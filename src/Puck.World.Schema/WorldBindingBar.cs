@@ -399,13 +399,13 @@ public sealed record WorldBindingBarAuthoring(
     public static WorldBindingBarAuthoring Resolve(WorldDefinition? identity, WorldDefinition world, out string source) {
         ArgumentNullException.ThrowIfNull(argument: world);
 
-        if (identity?.BindingOverlays.FirstOrDefault()?.BindingBar is { } owned) {
+        if (identity is not null && FirstBar(identity) is { } owned) {
             source = "identity";
 
             return owned;
         }
 
-        if (world.BindingOverlays.FirstOrDefault()?.BindingBar is { } authored) {
+        if (FirstBar(world) is { } authored) {
             source = "world";
 
             return authored;
@@ -414,6 +414,15 @@ public sealed record WorldBindingBarAuthoring(
         source = "default";
 
         return Absent;
+    }
+
+    // The bar is the first overlay row that authors one: other rows (a feature's keys) compose ahead of it in import
+    // order and carry no bar.
+    private static WorldBindingBarAuthoring? FirstBar(WorldDefinition document) {
+        foreach (var overlay in document.BindingOverlays) {
+            if (overlay.BindingBar is { } bar) { return bar; }
+        }
+        return null;
     }
     /// <summary>The layout a selector value names: <see cref="Layouts"/>[<paramref name="name"/>] when it exists,
     /// else <see cref="Layouts"/>[<see cref="Layout"/>], else <see cref="WorldBindingBarLayout.Default"/> (no banks —
