@@ -398,7 +398,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private BodyFacts[] m_facts = [];
     // The occupant-owned procedural rig. This is deliberately distinct from the authority-local entity index: a
     // seamless transfer may move the occupant to another slot without changing its implicit shape.
-    private byte[] m_catalogRig = [];
     private int[] m_generation = [];
     private RenderErrorEaser[] m_easers = [];
     // The per-frame resolved render poses (alpha-interpolated + eased) — what the frame source and anchors read.
@@ -444,7 +443,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         Array.Resize(array: ref m_kit, newSize: length);
         Array.Resize(array: ref m_look, newSize: length);
         Array.Resize(array: ref m_facts, newSize: length);
-        Array.Resize(array: ref m_catalogRig, newSize: length);
         Array.Resize(array: ref m_generation, newSize: length);
         Array.Resize(array: ref m_easers, newSize: length);
         Array.Resize(array: ref m_renderPosition, newSize: length);
@@ -1282,7 +1280,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         );
     }
     /// <summary>The entity-owned procedural catalog rig from the latest snapshot.</summary>
-    public byte CatalogRig(int index) => ArrayCapacity.ElementOr(array: m_catalogRig, index: index);
     /// <inheritdoc/>
     public void DeliverAnswer(in QueryAnswer answer) {
         // Queries are synchronous over the loopback (the link returns the answer); nothing arrives on this lane yet.
@@ -1457,7 +1454,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 body: index,
                 values: entry.State.Span
             );
-            m_catalogRig[index] = entry.CatalogRig;
             m_generation[index] = entry.Generation;
 
             switch (admission.Step) {

@@ -304,7 +304,6 @@ public sealed class PrototypeMeshLawTests {
             );
             m_emitter = new WorldSceneEmitter(
                 animator: new WorldCreationInstances(),
-                audio: new SilentAudio(),
                 client: m_client,
                 continuum: new WorldContinuum(
                     m_client,
@@ -328,7 +327,7 @@ public sealed class PrototypeMeshLawTests {
             Entries: ((EntitySnapshot[])[new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-                CatalogRig: 0,
+
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 Index: 0,

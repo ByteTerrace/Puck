@@ -509,7 +509,6 @@ public sealed class WorldAdjacencyCornerContactLawTests {
 
         public Vector3 BodyColor(int index) => Vector3.Zero;
         public WorldBodyContactMode BodyContact(int index) => WorldBodyContactMode.Overlap;
-        public byte CatalogRig(int index) => 0;
         public FixedWorldCollider? Collider(int index) => null;
         public Quaternion CurrentOrientation(int index) => Quaternion.Identity;
         public Vector3 CurrentPosition(int index) => Vector3.Zero;
@@ -590,7 +589,6 @@ public sealed class WorldAdjacencyCornerContactLawTests {
 
         public Vector3 BodyColor(int index) => Vector3.Zero;
         public WorldBodyContactMode BodyContact(int index) => WorldBodyContactMode.Overlap;
-        public byte CatalogRig(int index) => 0;
         public FixedWorldCollider? Collider(int index) => null;
         public Quaternion CurrentOrientation(int index) => Quaternion.Identity;
         public Vector3 CurrentPosition(int index) => Vector3.Zero;

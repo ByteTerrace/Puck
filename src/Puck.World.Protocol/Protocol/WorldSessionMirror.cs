@@ -53,7 +53,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
     // against it (At): a slot past it reads as never delivered.
     private sealed class Extras(int length) {
         public readonly Vector3[] BodyColor = new Vector3[length];
-        public readonly byte[] CatalogRig = new byte[length];
         public readonly BodyFacts[] Facts = new BodyFacts[length];
         public readonly int[] Generation = new int[length];
         public readonly float[] Heading = new float[length];
@@ -68,7 +67,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
             var grown = new Extras(length: length);
 
             BodyColor.CopyTo(array: grown.BodyColor, index: 0);
-            CatalogRig.CopyTo(array: grown.CatalogRig, index: 0);
             Facts.CopyTo(array: grown.Facts, index: 0);
             Generation.CopyTo(array: grown.Generation, index: 0);
             Heading.CopyTo(array: grown.Heading, index: 0);
@@ -590,7 +588,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
         );
     }
     /// <summary>The entity-owned procedural rig mirrored from the authoritative snapshot.</summary>
-    public byte CatalogRig(int index) => ArrayCapacity.ElementOr(array: Volatile.Read(location: ref m_extras).CatalogRig, index: index);
     public FixedWorldCollider? Collider(int index) {
         var colliders = Volatile.Read(location: ref m_kitColliders);
         var kit = ArrayCapacity.ElementOr(array: Volatile.Read(location: ref m_extras).Kit, index: index);
@@ -675,7 +672,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
                 CurrentOrientation: entry.CurrentOrientation,
                 Color: entry.Color,
                 Look: WorldDefinitionRows.ResolveLook(index: entry.Look, rows: Definition.Looks),
-                CatalogRig: entry.CatalogRig,
                 Collider: (entry.Kit < Colliders.Length) ? Colliders[entry.Kit] : null,
                 Contact: (entry.Kit < Contacts.Length) ? Contacts[entry.Kit] : WorldBodyContactMode.Overlap
             );
@@ -798,7 +794,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
     /// <summary>One slot from a retained body image, with its look and collider resolved against the delivered document.</summary>
     public readonly record struct Body(bool Active, WorldEntityAddress Address, int PoseEpoch, string? PlacementId,
         Vector3 PreviousPosition, Quaternion PreviousOrientation, Vector3 CurrentPosition, Quaternion CurrentOrientation,
-        Vector3 Color, WorldLook Look, byte CatalogRig, FixedWorldCollider? Collider, WorldBodyContactMode Contact);
+        Vector3 Color, WorldLook Look, FixedWorldCollider? Collider, WorldBodyContactMode Contact);
 
     // Publishes the entity table, inputs and arrival history as one complete image (see m_images). Called by a writer
     // holding m_snapshotWriteGate once its writes are done.
@@ -849,7 +845,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
     // One slot as the mirror holds it now. Under m_snapshotWriteGate.
     private ImageEntry Entry(int index, Extras extras) => new(
         Active: m_poses.IsActive(index: index),
-        CatalogRig: extras.CatalogRig[index],
         Color: extras.BodyColor[index],
         CurrentOrientation: m_poses.CurrentOrientation(index: index),
         CurrentPosition: m_poses.CurrentPosition(index: index),
@@ -897,7 +892,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
         Quaternion CurrentOrientation,
         Vector3 Color,
         byte Look,
-        byte CatalogRig,
         byte Kit,
         float Heading,
         BodyFacts Facts
@@ -1156,7 +1150,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
                     (extras.BodyColor[index] != entry.BodyColor) ||
                     (extras.Kit[index] != entry.Kit) ||
                     (extras.Look[index] != entry.Look) ||
-                    (extras.CatalogRig[index] != entry.CatalogRig) ||
                     (extras.Heading[index] != entry.Heading) ||
                     !string.Equals(a: m_poses.PlacementId(index: index), b: entry.PlacementId, comparisonType: StringComparison.Ordinal)
                 );
@@ -1164,7 +1157,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
                 extras.BodyColor[index] = entry.BodyColor;
                 extras.Kit[index] = entry.Kit;
                 extras.Look[index] = entry.Look;
-                extras.CatalogRig[index] = entry.CatalogRig;
                 Volatile.Write(
                     location: ref extras.Generation[index],
                     value: entry.Generation
@@ -1631,7 +1623,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
             extras.BodyColor[index] = route.BodyColor;
             extras.Kit[index] = route.Kit;
             extras.Look[index] = route.Look;
-            extras.CatalogRig[index] = route.CatalogRig;
             // A route describes no action state, so a new occupant of the slot reads none until its first snapshot
             // entry, and a reader takes its own default (a body's scale reads one) in place of a stale or zero value.
             if (extras.Generation[index] != route.Entity.Generation) {

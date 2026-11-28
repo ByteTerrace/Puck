@@ -424,7 +424,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
             DeadlineSourceTick: 60, Border: "", BorderCapacity: null, PartyAllOrNothing: true,
             PeerAdmission: false, Members: [new WorldTransferReservationMember(
                 Principal: Principal.Console, PreferredSlot: 0, Identity: Owned().Project(),
-                Source: IntentSource.Live, BodyColor: default, CatalogRig: 0,
+                Source: IntentSource.Live, BodyColor: default,
                 Mobility: new WorldMobilityIdentity(DepartedFrom: address, Epoch: 0, Incarnation: address)
             )]
         );
@@ -475,7 +475,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
             DeadlineSourceTick: 60, Border: "", BorderCapacity: null, PartyAllOrNothing: true,
             PeerAdmission: false, Members: [new WorldTransferReservationMember(
                 Principal: Principal.Console, PreferredSlot: 0, Identity: carried,
-                Source: IntentSource.Live, BodyColor: owned.Color, CatalogRig: 0,
+                Source: IntentSource.Live, BodyColor: owned.Color,
                 Mobility: new WorldMobilityIdentity(DepartedFrom: address, Epoch: 1, Incarnation: address)
             )]
         );
@@ -1031,7 +1031,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
 
                 return new WorldTransferReservationMember(
                     Principal: Principal.Console, PreferredSlot: slot, Identity: projection,
-                    Source: IntentSource.Live, BodyColor: owned.Color, CatalogRig: 0,
+                    Source: IntentSource.Live, BodyColor: owned.Color,
                     Mobility: new WorldMobilityIdentity(DepartedFrom: address, Epoch: 1, Incarnation: address)
                 );
             })]
@@ -1408,7 +1408,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
             DeadlineSourceTick: 60, Border: "", BorderCapacity: null, PartyAllOrNothing: true,
             PeerAdmission: false, Members: [new WorldTransferReservationMember(
                 Principal: Principal.Console, PreferredSlot: 1, Identity: owned.Project(),
-                Source: IntentSource.Live, BodyColor: owned.Color, CatalogRig: 0,
+                Source: IntentSource.Live, BodyColor: owned.Color,
                 Mobility: new WorldMobilityIdentity(DepartedFrom: address, Epoch: 1, Incarnation: address)
             )]
         );

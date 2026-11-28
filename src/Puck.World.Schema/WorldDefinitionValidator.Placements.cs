@@ -1406,7 +1406,7 @@ public static partial class WorldDefinitionValidator {
             section: "looks.assignment"
         );
     }
-    // A look names a catalog rig or a creation and admits the motion and poses that source supports.
+    // A look selects an empty appearance or a creation and admits the motion and poses that source supports.
     private static void ValidateLookRows(WorldDefinition definition, IReadOnlyList<int>? rows, List<string> errors) {
         var looks = definition.Looks;
         var creations = definition.Creations;
@@ -1423,23 +1423,12 @@ public static partial class WorldDefinitionValidator {
                 continue;
             }
 
-            var isCatalog = false;
+            var invisible = false;
             WorldPrototype? resolvedCreation = null;
 
             switch (look.Source) {
-                case WorldLookSource.Catalog catalog:
-                    isCatalog = true;
-
-                    if (catalog.Index is { } catalogIndex) {
-                        RequireIntRange(
-                            errors: errors,
-                            max: (WorldLookSource.Catalog.RigCount - 1),
-                            min: 0,
-                            name: $"{path}.source.index",
-                            value: catalogIndex
-                        );
-                    }
-
+                case WorldLookSource.None:
+                    invisible = true;
                     break;
                 case WorldLookSource.Creation creation:
                     if (
@@ -1479,11 +1468,6 @@ public static partial class WorldDefinitionValidator {
             }
 
             RequireNonNegative(
-                value: look.Motion.GaitAmplitude,
-                name: new Subject(Member: ".motion.gaitAmplitude", Path: path),
-                errors: errors
-            );
-            RequireNonNegative(
                 value: look.Motion.SecondsPerFrame,
                 name: new Subject(Member: ".motion.secondsPerFrame", Path: path),
                 errors: errors
@@ -1491,9 +1475,9 @@ public static partial class WorldDefinitionValidator {
 
             if (
                 look.Motion.ReplayFrames &&
-                isCatalog
+                invisible
             ) {
-                errors.Add(item: $"{path}.motion.replayFrames cannot be set on a catalog source — there is no timeline to replay.");
+                errors.Add(item: $"{path}.motion.replayFrames cannot be set on an empty look — there is no timeline to replay.");
             }
 
             if (
@@ -1537,19 +1521,19 @@ public static partial class WorldDefinitionValidator {
                 }
             }
             if (look.Motion.Poses is { } poses) {
-                var poseFrames = ((!isCatalog && (look.Source is WorldLookSource.Creation poseCreation))
+                var poseFrames = ((!invisible && (look.Source is WorldLookSource.Creation poseCreation))
                     ? WorldDefinitionRows.FindCreation(creations: creations, id: poseCreation.PrototypeId)?.Document.Frames
                     : null
                 );
 
-                if (isCatalog) {
-                    errors.Add(item: $"{path}.motion.poses cannot be set on a catalog source — there is no timeline to select from.");
+                if (invisible) {
+                    errors.Add(item: $"{path}.motion.poses cannot be set on an empty look — there is no timeline to select from.");
                 }
 
                 foreach (var (frame, reference) in poses) {
                     var posePath = $"{path}.motion.poses['{frame}']";
 
-                    if (!isCatalog && !(poseFrames ?? []).Any(predicate: candidate => string.Equals(a: candidate?.Name, b: frame, comparisonType: StringComparison.Ordinal))) {
+                    if (!invisible && !(poseFrames ?? []).Any(predicate: candidate => string.Equals(a: candidate?.Name, b: frame, comparisonType: StringComparison.Ordinal))) {
                         errors.Add(item: $"{posePath} names no frame of the look's creation timeline.");
                     }
 
@@ -1568,13 +1552,13 @@ public static partial class WorldDefinitionValidator {
             }
 
             if (look.Motion.Cues is { } cues) {
-                var frames = ((!isCatalog && (look.Source is WorldLookSource.Creation cueCreation))
+                var frames = ((!invisible && (look.Source is WorldLookSource.Creation cueCreation))
                     ? WorldDefinitionRows.FindCreation(creations: creations, id: cueCreation.PrototypeId)?.Document.Frames
                     : null
                 );
 
-                if (isCatalog) {
-                    errors.Add(item: $"{path}.motion.cues cannot be set on a catalog source — there is no timeline to cue.");
+                if (invisible) {
+                    errors.Add(item: $"{path}.motion.cues cannot be set on an empty look — there is no timeline to cue.");
                 }
 
                 for (var cueIndex = 0; (cueIndex < cues.Count); cueIndex++) {
@@ -1589,7 +1573,7 @@ public static partial class WorldDefinitionValidator {
 
                     if (string.IsNullOrWhiteSpace(value: cue.Frame)) {
                         errors.Add(item: $"{cuePath}.frame is required.");
-                    } else if (!isCatalog && (frames is not null) && !frames.Any(predicate: frame => string.Equals(a: frame?.Name, b: cue.Frame, comparisonType: StringComparison.Ordinal))) {
+                    } else if (!invisible && (frames is not null) && !frames.Any(predicate: frame => string.Equals(a: frame?.Name, b: cue.Frame, comparisonType: StringComparison.Ordinal))) {
                         errors.Add(item: $"{cuePath}.frame '{cue.Frame}' names no frame of the look's creation timeline.");
                     }
 
@@ -1621,8 +1605,8 @@ public static partial class WorldDefinitionValidator {
             }
 
             if (look.Motion.PartDynamics is { } partDynamics) {
-                if (isCatalog) {
-                    errors.Add(item: $"{path}.motion.partDynamics cannot be set on a catalog source — a catalog rig exports no parts.");
+                if (invisible) {
+                    errors.Add(item: $"{path}.motion.partDynamics cannot be set on an empty look — the look has no parts.");
                 }
 
                 foreach (var (partId, partRow) in partDynamics) {
@@ -1633,7 +1617,7 @@ public static partial class WorldDefinitionValidator {
                     }
 
                     if (
-                        !isCatalog &&
+                        !invisible &&
                         (resolvedCreation is { } partCreation)
                     ) {
                         var part = (partCreation.Document.Parts ?? []).FirstOrDefault(predicate: part => string.Equals(a: part.Id, b: partId, comparisonType: StringComparison.Ordinal));

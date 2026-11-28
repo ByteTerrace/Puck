@@ -14,11 +14,12 @@ public sealed partial class WorldBody {
     // input is written, so the per-tick broadphase reads it instead of taking three roots per volume per body.
     private FixedQ4816 m_broadphaseRadius;
 
-    /// <summary>Gets this body's live scale multiplier — 1 unless <c>bodies.scale</c> names a <c>state.body</c> register
-    /// carrying this body's size. Collider volumes, resolved move speed, authored launch and impulse velocities,
-    /// gravity, engage reach and hold probe/standoff/reach all read it; turn rates do not, an angle being the same at
-    /// every size. Presentation multiplies it into the rendered rig independently (the same state row read
-    /// client-side).</summary>
+    private FixedQ4816 MotionFactor(int input) => input switch {
+        0 => FixedQ4816.One,
+        -1 => m_scale,
+        _ => FixedQ4816.Max(FixedQ4816.Zero, StateCounter(input - 1)),
+    };
+    /// <summary>Gets the geometry scale accepted by the collision clearance check.</summary>
     public FixedQ4816 Scale => m_scale;
     /// <summary>Gets the rotation-independent sphere enclosing <see cref="ScaledColliderVolumes"/>
     /// (<see cref="FixedDynamicBodyContacts.BroadphaseRadius"/>), zero for a body with no collider. It is derived
@@ -28,12 +29,11 @@ public sealed partial class WorldBody {
     /// or collider, and never on a tick that writes neither.</summary>
     public long BroadphaseRadiusComputations { get; private set; }
 
-    /// <summary>Returns how far this body reaches for an authored engage radius: the radius, in metres, times its live
-    /// <see cref="Scale"/>, so a body a quarter its authored size must stand a quarter as far from a screen or a
-    /// table to engage it.</summary>
-    /// <param name="radius">The authored engage radius, in metres.</param>
-    /// <returns>The reach, in metres.</returns>
-    public FixedQ4816 EngageReach(double radius) => (FixedQ4816.FromDouble(value: radius) * m_scale);
+    /// <summary>Applies the reach factor selected by the motion program to an interaction radius.</summary>
+    public FixedQ4816 EngageReach(double radius) => EngageReach(FixedQ4816.FromDouble(radius));
+
+    /// <inheritdoc cref="EngageReach(double)"/>
+    public FixedQ4816 EngageReach(FixedQ4816 radius) => radius * MotionFactor(m_tuning.Factors.Reach);
 
     // The growth clearance test: how far the grown body is lifted off its floor before it is asked what holds it, so a
     // floor it rests on cannot answer, and the pushes past which the answer refuses the size: a 1/256 m push down its

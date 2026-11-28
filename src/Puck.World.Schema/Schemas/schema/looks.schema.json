@@ -24,31 +24,21 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the appearance resolves from (a catalog rig or a creation).",
+            "description": "Where the appearance resolves from (an authored creation or an empty appearance).",
             "type": "object",
             "required": [
               "$type"
             ],
             "anyOf": [
               {
-                "description": "The procedural humanoid catalog (WorldRigCatalog) \u2014 one look source among others.",
+                "description": "No body geometry or gait.",
                 "properties": {
                   "$type": {
-                    "const": "catalog"
-                  },
-                  "index": {
-                    "description": "The procedural renderer catalog rig to pin, or null for the occupant-owned pick. A fresh occupant seeds that pick from its first local slot and carries it across authority transfers, so ordinary admission does not restyle it.",
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
+                    "const": "none"
                   }
                 },
-                "required": [
-                  "index"
-                ],
                 "additionalProperties": false,
-                "title": "WorldLookSourceCatalog"
+                "title": "WorldLookSourceNone"
               },
               {
                 "description": "A sculpted creation worn by the body \u2014 resolved against the world\u0027s WorldPrototype rows.",
@@ -79,10 +69,6 @@
             "description": "How the look animates with the body (see WorldLookMotion).",
             "type": "object",
             "properties": {
-              "gaitAmplitude": {
-                "description": "The catalog rig\u0027s limb-swing scale (1 = the pre-look default; 0 stills the gait).",
-                "type": "number"
-              },
               "replayFrames": {
                 "description": "Whether a creation look replays its authored timeline on the render clock.",
                 "type": "boolean"
@@ -145,7 +131,7 @@
                 ]
               },
               "partDynamics": {
-                "description": "A creation part id to dynamics row map \u2014 each named part follows the root\u0027s own resolved transform with its own personality, layered ON TOP of Dynamics. Legitimate only on a creation source (a catalog rig exports no parts); each key must name a part the creation\u0027s own part table declares.",
+                "description": "A creation part id to dynamics row map \u2014 each named part follows the root\u0027s own resolved transform with its own personality, layered ON TOP of Dynamics. Legitimate only on a creation source; each key must name a part the creation\u0027s own part table declares.",
                 "type": [
                   "object",
                   "null"

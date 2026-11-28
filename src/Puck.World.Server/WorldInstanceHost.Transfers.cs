@@ -400,7 +400,7 @@ public sealed partial class WorldInstanceHost {
                     authority: source.Server.AuthorityIdentity
                 );
 
-                return (Identity: body?.Profile?.Project(), Source: (body?.Source ?? IntentSource.Idle), BodyColor: source.Server.Population.BodyColor(index: sourceSlot), CatalogRig: source.Server.Population.CatalogRig(index: sourceSlot), Mobility: mobility);
+                return (Identity: body?.Profile?.Project(), Source: (body?.Source ?? IntentSource.Idle), BodyColor: source.Server.Population.BodyColor(index: sourceSlot), Mobility: mobility);
             });
             // A human is a seat or an admitted remote human, never read from its control source. Anything else (a
             // companion an addon drives, a census bot) crosses autonomous: its driver stays here, so a Live source
@@ -433,7 +433,6 @@ public sealed partial class WorldInstanceHost {
                 Identity: traveler.Identity,
                 Source: ((!human && traveler.Source.IsLive) ? IntentSource.Idle : traveler.Source),
                 BodyColor: traveler.BodyColor,
-                CatalogRig: traveler.CatalogRig,
                 Mobility: traveler.Mobility,
                 RemoteHuman: human
             );

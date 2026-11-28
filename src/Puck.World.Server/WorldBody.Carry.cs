@@ -80,7 +80,7 @@ public sealed partial class WorldBody {
         );
         var reach = SaturatingNonnegativeProduct(
             left: carry.MaxReach,
-            right: m_scale
+            right: MotionFactor(m_tuning.Factors.Reach)
         );
         var distance = (target.m_position - m_position).Length;
 

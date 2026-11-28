@@ -96,7 +96,7 @@ template leadWorld(led) {
     }
     rows [{
         name: "lead", scale: 1, source: creation(prototypeId: leadBody)
-        motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+        motion { cues [], replayFrames: false, secondsPerFrame: 0 }
       }
     ]
   }

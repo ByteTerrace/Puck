@@ -157,6 +157,7 @@ public sealed class SdfGlassSumsDeviceLawTests {
                 new GpuGroupBinding(binding: 3, kind: GpuBindingKind.ReadWriteBuffer),
                 new GpuGroupBinding(binding: 4, kind: GpuBindingKind.StorageImage),
                 new GpuGroupBinding(binding: 5, kind: GpuBindingKind.ReadWriteBuffer),
+                new GpuGroupBinding(binding: 6, kind: GpuBindingKind.ReadWriteBuffer),
             ])], pushesIndex: false, stages: GpuShaderStage.Compute));
         using var module = services.ShaderModuleFactory.Create(stage: GpuShaderStage.Compute,
             bytecode: File.ReadAllBytes(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "Assets", path3: "Shaders", path4: (Kernel + extension))));
@@ -164,7 +165,10 @@ public sealed class SdfGlassSumsDeviceLawTests {
         using var faceBuffer = services.BufferFactory.CreateHostVisible(name: default, sizeBytes: ((ulong)faces.Length * 16UL), usage: GpuBufferUsage.Storage);
         using var absorptionBuffer = services.BufferFactory.CreateHostVisible(name: default, sizeBytes: ((ulong)absorptions.Length * 16UL), usage: GpuBufferUsage.Storage);
         using var orderBuffer = services.BufferFactory.CreateHostVisible(name: default, sizeBytes: ((ulong)orders.Length * 4UL), usage: GpuBufferUsage.Storage);
-        using var sums = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: (Orders * (ulong)Words * 4UL), usage: GpuBufferUsage.Storage);
+        var tileCount = new ShaderPipelineStorageCounts(Orders, 1).UnitsOf(ShaderPipelineCountBasis.ExtentTiles);
+        using var tiles = services.BufferFactory.CreateDeviceLocal(name: default,
+            sizeBytes: (SdfWorldPackage.GlassTileHeaderWords + tileCount * SdfWorldPackage.GlassTileWords) * sizeof(uint), usage: GpuBufferUsage.Storage);
+        using var sums = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: (tileCount * SdfWorldPackage.GlassTilePixels * Words * sizeof(uint)), usage: GpuBufferUsage.Storage);
         using var output = services.ImageFactory.Create(format: GpuPixelFormat.R32G32B32A32Float, height: Rows, name: default,
             usage: GpuImageUsage.Storage, width: Orders);
         using var readback = services.SurfaceTransferFactory.CreateReadback();
@@ -188,11 +192,14 @@ public sealed class SdfGlassSumsDeviceLawTests {
             services.Bindings.WriteStorageImage(arrayElement: 0, binding: 4, descriptorSetHandle: set, imageViewHandle: output.ImageViewHandle);
             services.Bindings.WriteBuffer(binding: 5, bufferHandle: sums.BufferHandle, bufferSize: sums.SizeBytes,
                 descriptorSetHandle: set, elementStride: 8, kind: GpuBindingKind.ReadWriteBuffer);
+            services.Bindings.WriteBuffer(binding: 6, bufferHandle: tiles.BufferHandle, bufferSize: tiles.SizeBytes,
+                descriptorSetHandle: set, elementStride: sizeof(uint), kind: GpuBindingKind.ReadWriteBuffer);
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
 
             recorder.BeginCommandBuffer(commandBufferHandle: command);
             recorder.ClearStorageBuffer(commandBufferHandle: command, bufferHandle: sums.BufferHandle, sizeBytes: sums.SizeBytes);
+            recorder.ClearStorageBuffer(commandBufferHandle: command, bufferHandle: tiles.BufferHandle, sizeBytes: tiles.SizeBytes);
             recorder.TransitionImageLayout(commandBufferHandle: command, imageHandle: output.ImageHandle,
                 sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe, oldLayout: GpuImageLayout.Undefined,
                 destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader, newLayout: GpuImageLayout.General);

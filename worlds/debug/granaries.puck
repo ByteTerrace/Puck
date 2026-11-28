@@ -47,7 +47,7 @@ let granaryCursorColor = "#3FA9F5"
 
 looks [
   {
-    motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     name: "granaryCursor"
     scale: 1
     source: creation(prototypeId: granaryCursor)

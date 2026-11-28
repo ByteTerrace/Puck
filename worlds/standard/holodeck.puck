@@ -166,7 +166,7 @@ template holodeckState(bodies, pools, shown = 0, rows = holodeckRows) {
 // presentation reads the new creation when the body is admitted again. `looks` is a list of `{ name, prototype }`, the
 // prototype the look starts with.
 function holodeckLooks(looks, scale = 1) = map(looks, look => {
-  motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+  motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   name: look.name
   scale: scale
   source: creation(prototypeId: $"state.holodeckLook.{look.name}")

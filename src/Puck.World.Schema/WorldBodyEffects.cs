@@ -34,6 +34,7 @@ public enum WorldBodyEffectScope : byte {
 /// zero when the point is computed. A timed move's offset from the placement it ends at.</param>
 /// <param name="Arc">The height a timed move's path stands off the straight line at its middle.</param>
 /// <param name="Exclusive">Whether a timed move owns the body's translation while it runs.</param>
+/// <param name="Contact">The body contact query supplying a destination.</param>
 public readonly record struct WorldBodyEffectForm(
     string Verb,
     BodyMotionOp Operation,
@@ -50,7 +51,8 @@ public readonly record struct WorldBodyEffectForm(
     string? Placement = null,
     FixedVector3 Offset = default,
     FixedQ4816 Arc = default,
-    bool Exclusive = false
+    bool Exclusive = false,
+    FixedContactTarget? Contact = null
 );
 /// <summary>The one check and lowering of the body-motion effects — <see cref="WorldEffect.SetVerticalVelocity"/>,
 /// <see cref="WorldEffect.ScaleVerticalVelocity"/>, <see cref="WorldEffect.PlanarImpulse"/> and
@@ -119,6 +121,7 @@ public static class WorldBodyEffects {
         var offset = default(FixedVector3);
         var arc = FixedQ4816.Zero;
         var exclusive = false;
+        FixedContactTarget? contact = null;
         StateChannelRef? targetKey = null;
         BodyMotionOp operation;
 
@@ -180,6 +183,22 @@ public static class WorldBodyEffects {
                     return false;
                 }
 
+                if (move.Contact is { } query) {
+                    if (scope != WorldBodyEffectScope.Kit || move.Toward is not null ||
+                        !Enum.IsDefined(query.Sample) || !Enum.IsDefined(query.Direction) ||
+                        query.Reach < 0 || query.Height < 0 || query.Depth <= 0 ||
+                        (query.Sample == BodyContactSample.Support && (query.Height <= 0 || query.Bind)) ||
+                        (query.Sample == BodyContactSample.Grip && query.Direction == BodyContactDirection.Command)) {
+                        reason = $"'{verb}' has an invalid contact query";
+                        return false;
+                    }
+                    if (!TryFixed(query.Reach, "contact.reach", verb, out var reach, out reason)
+                        || !TryFixed(query.Height, "contact.height", verb, out var height, out reason)
+                        || !TryFixed(query.Depth, "contact.depth", verb, out var depth, out reason)
+                        || !TryFixed(query.Via, "contact.via", verb, out var via, out reason)
+                        || !TryFixed(query.Carry, "contact.carry", verb, out var carry, out reason)) { return false; }
+                    contact = new(query.Sample, query.Direction, depth, reach, height, via, carry, query.Bind, query.Face);
+                }
                 if (move.Toward is { } toward) {
                     if (scope == WorldBodyEffectScope.Kit) {
                         reason = $"'{verb}' names toward '{toward}' — a kit's action travels in its own body's frame; only a world rule moves a body to a placement";
@@ -236,6 +255,7 @@ public static class WorldBodyEffects {
         }
 
         form = new WorldBodyEffectForm(
+            Contact: contact,
             Arc: arc,
             Exclusive: exclusive,
             Curve: curve,

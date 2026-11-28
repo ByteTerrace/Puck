@@ -99,6 +99,7 @@ public static class WorldEffect {
     /// body stands to that placement's position plus <paramref name="TowardOffset"/>, in place of
     /// <paramref name="Right"/>, <paramref name="Forward"/> and <paramref name="Up"/>. A world rule's only.</param>
     /// <param name="TowardOffset">The offset from <paramref name="Toward"/>'s position, in world axes.</param>
+    /// <param name="Contact">A swept destination sampled at firing time from the command or the held face.</param>
     public sealed record TimedMove(
         decimal Right,
         decimal Forward,
@@ -112,29 +113,8 @@ public static class WorldEffect {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Exclusive = false,
         [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Toward = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? TowardOffset = null
-    ) : ActionEffect;
-    /// <summary>Pulls a kit's own body up over a ledge in front of it, on any surface, with no hold row and no
-    /// holdable grip: the direction the body is commanded to move must meet a steep face within
-    /// <paramref name="Reach"/>, and the body's own sweep must prove a place to stand past its top, higher than the
-    /// kit's step and no higher than <paramref name="Height"/> above the feet. The body travels there over
-    /// <paramref name="Seconds"/> as an exclusive move (rising beside the face, then in over the edge) and leaves it at
-    /// <paramref name="Carry"/> of the speed it was commanding, so it runs on the moment it is up. A firing that finds
-    /// no such ledge is refused whole, so a timer or a spend beside it is not paid. A kit's own action only.</summary>
-    /// <param name="Height">The highest ledge above the body's feet it pulls up over, in body-sized world units.
-    /// Positive.</param>
-    /// <param name="Depth">How far past the face the body steps in, in body-sized world units. Positive.</param>
-    /// <param name="Seconds">How long the pull takes, an exact whole number of engine ticks. Positive.</param>
-    /// <param name="Reach">How far ahead of the body, in body-sized world units, the face may stand. Not
-    /// negative.</param>
-    /// <param name="Carry">The fraction of the commanded move speed the body keeps when the pull ends, in
-    /// <c>[0, 1]</c>.</param>
-    public sealed record Mantle(
-        decimal Height,
-        decimal Depth,
-        decimal Seconds,
-        decimal Reach = 0.5m,
-        decimal Carry = 1m
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? TowardOffset = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldContactTarget? Contact = null
     ) : ActionEffect;
     /// <summary>Starts a named timer slot with an authored duration.</summary>
     public sealed record StartTimer(
@@ -483,3 +463,8 @@ public sealed record ActionFactTrigger(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ActionPredicate? Gate = null,
     ActionTriggerMode Mode = ActionTriggerMode.Level
 );
+/// <summary>Samples a destination and a clearance point using the moving body's contact field. Via weights the
+/// clearance point's offset from the chord midpoint. Carry sets the fraction of commanded velocity on exit.
+/// Bind takes the sampled grip and Face turns to its normal.</summary>
+public sealed record WorldContactTarget(BodyContactSample Sample, BodyContactDirection Direction, decimal Depth,
+    decimal Reach = 0m, decimal Height = 0m, decimal Via = 0m, decimal Carry = 0m, bool Bind = false, bool Face = false);

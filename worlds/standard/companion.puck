@@ -285,7 +285,6 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
       source: creation(prototypeId: companion)
       motion {
         cues []
-        gaitAmplitude: 0
         replayFrames: false
         secondsPerFrame: 0
         lanes [$"companionGlow{owner}"["level"]]

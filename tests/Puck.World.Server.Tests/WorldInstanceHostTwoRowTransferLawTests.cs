@@ -187,7 +187,7 @@ public sealed class WorldInstanceHostTwoRowTransferLawTests {
             var reservation = source.Server.ReserveTransfer(request: new WorldTransferReservationRequest(
                 Border: "seam", BorderCapacity: null, DeadlineSourceTick: 60,
                 Members: [new WorldTransferReservationMember(
-                    BodyColor: default, CatalogRig: 0, Identity: null, Mobility: mobility,
+                    BodyColor: default, Identity: null, Mobility: mobility,
                     PreferredSlot: PeerSlot, Principal: Principal.Console, Source: IntentSource.Live
                 )],
                 PartyAllOrNothing: true, PeerAdmission: true, SourceAuthority: Upstream,

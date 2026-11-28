@@ -21,7 +21,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
             }),
         });
         using var north = Endpoint(definition: destination, identity: Away, position: AwayPose);
-        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), bodyColor: north.Mirror.BodyColor, endpoint: north, hostFrame: static () => null);
+        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), endpoint: north, hostFrame: static () => null);
         var frame = Capture(source: scene.FrameSource);
         var sky = new WorldEnvironmentResolve(domains: new WorldValueDomainGuard()).Resolve(
             definition: destination,
@@ -60,7 +60,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
         domains.Report = reports.Add;
 
         using var north = Endpoint(definition: Scaled(value: 0.5d), identity: Away, position: AwayPose);
-        var scene = new WorldRoutedScene(domains: domains, bodyColor: north.Mirror.BodyColor, endpoint: north, hostFrame: static () => null);
+        var scene = new WorldRoutedScene(domains: domains, endpoint: north, hostFrame: static () => null);
 
         Assert.Equal(expected: 0.5f, actual: Capture(source: scene.FrameSource).Sky.First<SdfSkyClouds>().Scale);
 
@@ -91,7 +91,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
         domains.Report = static _ => { };
 
         using var north = Endpoint(definition: Scaled(value: 0.5d), identity: Away, position: AwayPose);
-        var scene = new WorldRoutedScene(domains: domains, bodyColor: north.Mirror.BodyColor, endpoint: north, hostFrame: static () => null);
+        var scene = new WorldRoutedScene(domains: domains, endpoint: north, hostFrame: static () => null);
 
         north.Mirror.DeliverDefinition(definition: Scaled(value: 0.5d), version: first, stream: default);
 
@@ -190,7 +190,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
         Names(refusing: () => _ = new WorldSeatViewState().ResolveChase(bodyOrientation: System.Numerics.Quaternion.Identity, definition: document, domains: null!, mirror: mirror, views: WorldViewDefaults.Absent));
         Names(refusing: () => _ = WorldSessionSceneEmitter.ResolveCamera(cameraName: null, domains: null!, height: 1u, mirror: north.Mirror, width: 1u));
         Names(refusing: () => _ = new WorldSessionSceneEmitter(domains: null!, effectiveCameraName: null, mirror: north.Mirror));
-        Names(refusing: () => _ = new WorldRoutedScene(bodyColor: north.Mirror.BodyColor, domains: null!, endpoint: north, hostFrame: static () => null));
+        Names(refusing: () => _ = new WorldRoutedScene(domains: null!, endpoint: north, hostFrame: static () => null));
 
         // The two roots that take a long list of services refuse the guard before anything else.
         foreach (var type in new[] { typeof(WorldFramePresenter), Assert.IsAssignableFrom<Type>(@object: Type.GetType(typeName: "Puck.World.WorldScreenBinder, Puck.World.Presentation")) }) {
@@ -210,7 +210,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
     public void ARoutedViewsSkyClockIsTheDestinationsTick() {
         using var north = Endpoint(definition: AwayDocument(), identity: Away, position: AwayPose);
         SdfFrame? viewer = null;
-        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), bodyColor: north.Mirror.BodyColor, endpoint: north, hostFrame: () => viewer);
+        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), endpoint: north, hostFrame: () => viewer);
 
         viewer = (Capture(source: scene.FrameSource) with {
             Clock = new PresentedTick(

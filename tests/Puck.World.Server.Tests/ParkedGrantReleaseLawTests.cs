@@ -103,7 +103,7 @@ public sealed class ParkedGrantReleaseLawTests {
         IdentitySubject: "peer",
         AuthorityTransferred: false,
         PlacementId: null,
-        CatalogRig: 0,
+
         TravelTurn: default,
         RemoteHuman: true
     );

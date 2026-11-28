@@ -126,7 +126,6 @@ template citizenLooks(coats, hats, skin = "#E2B48C", trousers = "#4A4038") {
     scale: 1
     source: creation(prototypeId: $"citizen-{c}-{h}")
     motion {
-      gaitAmplitude: 0
       replayFrames: false
       secondsPerFrame: 0
     }

@@ -54,7 +54,6 @@ public sealed partial class WorldPopulation {
         entry.Titled = (inhabit.Role is not null);
         entry.KitIndex = kitIndex;
         entry.LookIndex = ResolveInhabitLook(placement: placement);
-        entry.CatalogRig = WorldLookSource.Catalog.DefaultIndex(entityIndex: index);
         entry.TravelTurn = FixedQ4816.Zero;
         SeedInhabitantProducer(altitude: altitude, entry: entry, index: index, kitIndex: kitIndex);
         entry.AutonomyState.Clear();
@@ -97,7 +96,6 @@ public sealed partial class WorldPopulation {
     // its kit row (tuning + primary-action binding) spawned at that pose with the stored peer-source default. The
     // Warp/Face is a server-authoritative spawn (a one-time write into the sim); from here the pose flows only out.
     private void ActivateSimulated(int index, int? generation = null, IntentSource? source = null, bool remoteHuman = false) {
-        m_entries[index].CatalogRig = WorldLookSource.Catalog.DefaultIndex(entityIndex: index);
         m_entries[index].TravelTurn = FixedQ4816.Zero;
         m_entries[index].IsRemoteHuman = remoteHuman;
         m_entries[index].ProducerState = BodyProducerState.Fresh;
@@ -171,7 +169,6 @@ public sealed partial class WorldPopulation {
             Tier: entry.AdmissionTier,
             AuthorityTransferred: entry.IsAuthorityTransferred,
             PlacementId: entry.PlacementId,
-            CatalogRig: entry.CatalogRig,
             TravelTurn: entry.TravelTurn,
             RemoteHuman: entry.IsRemoteHuman
         );
@@ -243,7 +240,6 @@ public sealed partial class WorldPopulation {
         entry.IsAuthorityTransferred = authorityTransferred;
         // Before the admitted event is taken, so the event a tape records carries the arrival's turn.
         if (occupant is { } transferred) {
-            entry.CatalogRig = transferred.CatalogRig;
             entry.TravelTurn = transferred.TravelTurn;
         }
         // The server-authored PeerAdmitted event applies the requested rows through the live grant door immediately
@@ -303,7 +299,6 @@ public sealed partial class WorldPopulation {
         SeedSeatSteeringProducer(slot: slot);
         entry.Body = body;
         entry.BodyColor = (profile?.Color ?? Vector3.Zero);
-        entry.CatalogRig = WorldLookSource.Catalog.DefaultIndex(entityIndex: slot);
         entry.TravelTurn = FixedQ4816.Zero;
         entry.Generation = checked((entry.Generation + 1));
         entry.Titled = false;
@@ -353,7 +348,6 @@ public sealed partial class WorldPopulation {
 
         entry.IsAuthorityTransferred = peer.AuthorityTransferred;
         entry.PlacementId = peer.PlacementId;
-        entry.CatalogRig = peer.CatalogRig;
         entry.TravelTurn = peer.TravelTurn;
 
         // Live admission already installed these fields before emitting the event, so this is idempotent there.

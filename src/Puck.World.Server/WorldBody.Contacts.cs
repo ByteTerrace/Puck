@@ -387,7 +387,7 @@ public sealed partial class WorldBody {
         }
     }
     // The body's contact step at the pose the step is integrating: the one binding the ordinary step, the support search
-    // and the hold's mantle and corner proofs sweep through, so each proof resolves against what the next step will.
+    // and contact-target queries sweep through, so each proof resolves against what the next step will.
     private BodyContactStep ContactStep(IContactField field, ref BodyMotionScratch scratch) => new(
         body: this,
         field: field,

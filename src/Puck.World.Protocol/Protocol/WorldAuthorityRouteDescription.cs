@@ -19,7 +19,6 @@ public readonly record struct WorldAuthorityRouteDescription(
     Vector3 BodyColor,
     byte Kit,
     byte Look,
-    byte CatalogRig,
     FixedQ4816 TravelTurn,
     string? PlacementId,
     WorldDefinition Definition,

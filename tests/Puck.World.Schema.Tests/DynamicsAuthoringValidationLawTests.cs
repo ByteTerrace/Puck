@@ -158,7 +158,7 @@ public sealed class DynamicsAuthoringValidationLawTests {
         var dangling = document with {
             LookRowsRaw = [new WorldLook(
                 Name: "avatar",
-                Source: new WorldLookSource.Catalog(Index: null),
+                Source: new WorldLookSource.None(),
                 Scale: 1f,
                 Motion: WorldLookMotion.Default with { Dynamics = "missing" }
             )],
@@ -166,7 +166,7 @@ public sealed class DynamicsAuthoringValidationLawTests {
         var resolving = document with {
             LookRowsRaw = [new WorldLook(
                 Name: "avatar",
-                Source: new WorldLookSource.Catalog(Index: null),
+                Source: new WorldLookSource.None(),
                 Scale: 1f,
                 Motion: WorldLookMotion.Default with { Dynamics = "chase" }
             )],
@@ -197,7 +197,7 @@ public sealed class DynamicsAuthoringValidationLawTests {
         var denied = document with {
             LookRowsRaw = [new WorldLook(
                 Name: "avatar",
-                Source: new WorldLookSource.Catalog(Index: null),
+                Source: new WorldLookSource.None(),
                 Scale: 1f,
                 Motion: WorldLookMotion.Default with {
                 PartDynamics = new Dictionary<string, string> { ["head"] = "chase" },
@@ -207,7 +207,7 @@ public sealed class DynamicsAuthoringValidationLawTests {
         var admitted = document with {
             LookRowsRaw = [new WorldLook(
                 Name: "avatar",
-                Source: new WorldLookSource.Catalog(Index: null),
+                Source: new WorldLookSource.None(),
                 Scale: 1f,
                 Motion: WorldLookMotion.Default
             )],
@@ -221,7 +221,7 @@ public sealed class DynamicsAuthoringValidationLawTests {
         Assert.Contains(
             actualString: deniedReason,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "looks[0].motion.partDynamics cannot be set on a catalog source"
+            expectedSubstring: "looks[0].motion.partDynamics cannot be set on an empty look"
         );
         Assert.True(
             condition: WorldDefinitionValidator.TryValidate(

@@ -2455,8 +2455,7 @@ counts in `sdf.transforms`, never in `records.posed`.
   pool registers by the creation it shows, `WorldCreationInstances.PoolOwns`) or `StaticTemplateRevision` (a template set the latest emission did not write); a new path that
   presents a response goes through one of the two. A solid row's response still rebuilds the presentation query field
   whole (`WorldFramePresenter.RebuildStaticField`).
-- **A pack visits only what woke.** The stamp pool, its rigid bodies (`WorldRigidAssets.Pack`) and the catalog
-  avatars (`WorldCatalogAvatars.Pack`) each keep an awake set, so a frame costs the registrations something woke, never
+- **A pack visits only what woke.** The stamp pool and its rigid bodies (`WorldRigidAssets.Pack`) each keep an awake set, so a frame costs the registrations something woke, never
   the pool: a body's presented inputs through the source's journal (`IWorldStampSource.BodyChanges`, which
   `WorldClient` fills as it resolves poses and admits snapshots), a leased state cell through the mirror's change log
   (`WorldLeaseWatch`, `WorldStateMirror.TryChangedSince`), a replay cursor or cue coming due (a deadline heap; nothing

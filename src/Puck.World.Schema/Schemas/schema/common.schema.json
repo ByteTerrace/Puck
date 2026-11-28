@@ -8223,6 +8223,67 @@
       "additionalProperties": false,
       "title": "WorldEffectPlanarImpulse"
     },
+    "BodyContactDirection": {
+      "enum": [
+        "Command",
+        "HeldUp",
+        "HeldSide"
+      ],
+      "title": "BodyContactDirection"
+    },
+    "WorldContactTarget": {
+      "description": "Samples a destination and a clearance point using the moving body\u0027s contact field. Via weights the clearance point\u0027s offset from the chord midpoint. Carry sets the fraction of commanded velocity on exit. Bind takes the sampled grip and Face turns to its normal.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sample": {
+          "enum": [
+            "Support",
+            "Grip"
+          ],
+          "title": "BodyContactSample"
+        },
+        "direction": {
+          "$ref": "#/$defs/BodyContactDirection"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "reach": {
+          "type": "number",
+          "default": 0
+        },
+        "height": {
+          "type": "number",
+          "default": 0
+        },
+        "via": {
+          "type": "number",
+          "default": 0
+        },
+        "carry": {
+          "type": "number",
+          "default": 0
+        },
+        "bind": {
+          "type": "boolean",
+          "default": false
+        },
+        "face": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "sample",
+        "direction",
+        "depth"
+      ],
+      "additionalProperties": false,
+      "title": "WorldContactTarget"
+    },
     "WorldEffectTimedMove": {
       "description": "Moves a body over time, turning it through a signed relative yaw: across its launch plane and along its up in its own frame, or to a point of the world.",
       "properties": {
@@ -8286,6 +8347,11 @@
           "$ref": "#/$defs/DocumentVector3",
           "description": "The offset from Toward\u0027s position, in world axes.",
           "default": null
+        },
+        "contact": {
+          "$ref": "#/$defs/WorldContactTarget",
+          "description": "A swept destination sampled at firing time from the command or the held face.",
+          "default": null
         }
       },
       "required": [
@@ -8320,43 +8386,6 @@
       ],
       "additionalProperties": false,
       "title": "WorldEffectStartTimer"
-    },
-    "WorldEffectMantle": {
-      "description": "Pulls a kit\u0027s own body up over a ledge in front of it, on any surface, with no hold row and no holdable grip: the direction the body is commanded to move must meet a steep face within Reach, and the body\u0027s own sweep must prove a place to stand past its top, higher than the kit\u0027s step and no higher than Height above the feet. The body travels there over Seconds as an exclusive move (rising beside the face, then in over the edge) and leaves it at Carry of the speed it was commanding, so it runs on the moment it is up. A firing that finds no such ledge is refused whole, so a timer or a spend beside it is not paid. A kit\u0027s own action only.",
-      "properties": {
-        "$type": {
-          "const": "mantle"
-        },
-        "height": {
-          "description": "The highest ledge above the body\u0027s feet it pulls up over, in body-sized world units. Positive.",
-          "type": "number"
-        },
-        "depth": {
-          "description": "How far past the face the body steps in, in body-sized world units. Positive.",
-          "type": "number"
-        },
-        "seconds": {
-          "description": "How long the pull takes, an exact whole number of engine ticks. Positive.",
-          "type": "number"
-        },
-        "reach": {
-          "description": "How far ahead of the body, in body-sized world units, the face may stand. Not negative.",
-          "type": "number",
-          "default": 0.5
-        },
-        "carry": {
-          "description": "The fraction of the commanded move speed the body keeps when the pull ends, in [0, 1].",
-          "type": "number",
-          "default": 1
-        }
-      },
-      "required": [
-        "height",
-        "depth",
-        "seconds"
-      ],
-      "additionalProperties": false,
-      "title": "WorldEffectMantle"
     },
     "WorldBodyDesignationKind": {
       "description": "How a rule-triggered body designation chooses its target.",
@@ -11220,9 +11249,6 @@
         },
         {
           "$ref": "#/$defs/WorldEffectStartTimer"
-        },
-        {
-          "$ref": "#/$defs/WorldEffectMantle"
         },
         {
           "$ref": "#/$defs/WorldEffectDesignate"

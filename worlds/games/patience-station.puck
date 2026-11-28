@@ -113,14 +113,14 @@ template patienceDeck() {
 
   looks: concat(
     map(patienceFaces, name => {
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
       name: name
       scale: patienceCardScale
       source: creation(prototypeId: name)
       transition: holodeckTransition
     }),
     map(["patienceCursor", "patienceHeld"], name => {
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
       name: name
       scale: 1
       source: creation(prototypeId: name)

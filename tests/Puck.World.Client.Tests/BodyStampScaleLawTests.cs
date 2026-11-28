@@ -34,7 +34,7 @@ public sealed class BodyStampScaleLawTests {
                 Active: true,
                 Kit: 0,
                 Look: 0,
-                CatalogRig: 0,
+
                 Continuity: default,
                 State: new long[] { FixedQ4816.FromDouble(value: scale).Value }
             ),

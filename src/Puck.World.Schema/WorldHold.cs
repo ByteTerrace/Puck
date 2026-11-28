@@ -31,36 +31,6 @@ public sealed record WorldHoldRestore(
     float RatePerSecond,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ActionPredicate? When = null
 );
-/// <summary>How a body climbing a <see cref="BodyHoldKind.Pull"/> row gets over the end of its face. While the body
-/// is driven up the face and the face ends within <paramref name="Height"/> above its feet, the body's own sweep
-/// proves a place to stand <paramref name="Depth"/> past the edge (raise, step in, lower onto walkable support), and
-/// the body travels there over <paramref name="Seconds"/>, rising first and then stepping in. Where the face ends and
-/// nothing is proven, in any direction, the part of the command that would carry the body off the face is removed, so
-/// a row with a mantle holds the body at its edges.</summary>
-/// <param name="Height">The greatest height above the body's feet, world units at unit scale, at which the edge is
-/// felt and over which the body is raised. Positive.</param>
-/// <param name="Depth">How far past the face the body steps in, world units at unit scale. Positive.</param>
-/// <param name="Seconds">How long the mantle takes. Positive.</param>
-/// <param name="State">A declared <c>state.body</c> Timer slot the mantle starts for its own length, so rules and a
-/// rig can tell a mantle from a climb, or <see langword="null"/>.</param>
-public sealed record WorldHoldMantle(
-    float Height,
-    float Depth,
-    float Seconds,
-    [property: DocumentText("a per-body slot name")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? State = null
-);
-/// <summary>How a body traversing a <see cref="BodyHoldKind.Pull"/> row gets round an outside corner. While the body is
-/// driven sideways and its face ends one body radius ahead, the row's own probe looks round the edge for a face inside
-/// the row's cone that faces the way the body is going. The body's own sweep then proves the way round (out past the
-/// corner, then in along the new face), and the body travels it over <paramref name="Seconds"/>, still held and facing
-/// the new face when it arrives. Where no such face is found or the way is not clear, the edge is an edge as before.</summary>
-/// <param name="Depth">How far past the corner, along the new face, the body's middle arrives, world units at unit
-/// scale. Positive.</param>
-/// <param name="Seconds">How long the wrap takes. Positive.</param>
-public sealed record WorldHoldCorner(
-    float Depth,
-    float Seconds
-);
 /// <summary>What the medium does to a body standing in it — the authored half of a <see cref="BodyHoldBond.Medium"/>
 /// hold. Required for that bond and refused on every other. <see cref="SettleRate"/> is the one law that turns the
 /// equilibrium error into a target velocity; the governing shaping row's own along/dynamics facet then rate-limits
@@ -150,13 +120,11 @@ public sealed record WorldHoldEnvelope(
 /// nothing.</param>
 /// <param name="When">The gate that must hold for the row to be taken or kept: facts, body registers, timers and
 /// held channels. <see langword="null"/> is a row with no condition of its own.</param>
-/// <param name="Mantle">How a body climbing off the end of this row's face gets onto what lies past it. Admitted on
-/// a <see cref="BodyHoldKind.Pull"/> row only.</param>
 /// <param name="DriveSeconds">How long a body standing on ground must keep driving into a face before
 /// <paramref name="OnDrive"/> takes it, so brushing a wall is not a grab. A body in the air takes it at once. Zero,
 /// the default, takes it at once on the ground too.</param>
-/// <param name="Corner">How a body traversing off the side of this row's face gets round an outside corner onto the
-/// face past it. Admitted on a <see cref="BodyHoldKind.Pull"/> row only.</param>
+/// <param name="EdgeReach">Height above the feet at which to guard the upper edge. Zero disables the edge guard.</param>
+/// <param name="TrackDegrees">Allowed change of face normal when tracking a surface.</param>
 public sealed record WorldHold(
     [property: DocumentText("a hold name, local to its kit")] string Name,
     BodyHoldBond Bond,
@@ -178,9 +146,9 @@ public sealed record WorldHold(
     float Thrust = 0f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldHoldRestore? Restore = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ActionPredicate? When = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldHoldMantle? Mantle = null,
     float DriveSeconds = 0f,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldHoldCorner? Corner = null
+    float EdgeReach = 0f,
+    float TrackDegrees = 0f
 );
 /// <summary>The one-time compilation of an authored hold list into the fixed-point form simulation reads. Channel
 /// names resolve through the world's compiled channel table here, the same resolved-outside/consumed-as-ordinal
@@ -203,7 +171,6 @@ public static class WorldHoldFactory {
             var hold = holds[index];
 
             names[index] = new FixedBodyHoldNames(
-                MantleState: hold.Mantle?.State,
                 Name: hold.Name,
                 RestoreState: hold.Restore?.State,
                 SpendState: hold.Spend?.State
@@ -222,12 +189,6 @@ public static class WorldHoldFactory {
 
             compiled[index] = new FixedBodyHold(
                 Bond: hold.Bond,
-                Corner: ((hold.Corner is { } corner)
-                ? new FixedBodyCorner(
-                    Depth: FixedQ4816.FromDouble(value: corner.Depth),
-                    DurationTicks: FixedTickConversion.DurationEngineTicks(seconds: ((decimal)corner.Seconds))
-                )
-                : default),
                 ConeAdmitsAbove: (cone.Y >= 90f),
                 ConeAdmitsBelow: (cone.X <= 90f),
                 ConeCosFar: FixedQ4816.Cos(angle: FixedQ4816.FromDegrees(degrees: cone.Y)),
@@ -248,13 +209,8 @@ public static class WorldHoldFactory {
                 : FixedQ4816.Zero),
                 Medium: CompileMedium(medium: hold.Medium),
                 Speed: FixedQ4816.FromDouble(value: (hold.Speed ?? 0f)),
-                Mantle: ((hold.Mantle is { } mantle)
-                ? new FixedBodyMantle(
-                    Depth: FixedQ4816.FromDouble(value: mantle.Depth),
-                    DurationTicks: FixedTickConversion.DurationEngineTicks(seconds: ((decimal)mantle.Seconds)),
-                    Height: FixedQ4816.FromDouble(value: mantle.Height)
-                )
-                : default),
+                EdgeReach: FixedQ4816.FromDouble(hold.EdgeReach),
+                TrackAlignment: FixedQ4816.Cos(FixedQ4816.FromDegrees(hold.TrackDegrees)),
                 RestorePerSecond: FixedQ4816.FromDouble(value: (hold.Restore?.RatePerSecond ?? 0f)),
                 SpendPerSecond: FixedQ4816.FromDouble(value: (hold.Spend?.RatePerSecond ?? 0f)),
                 SpendRestingPerSecond: FixedQ4816.FromDouble(value: (hold.Spend?.RestingRatePerSecond ?? hold.Spend?.RatePerSecond ?? 0f)),

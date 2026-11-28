@@ -230,7 +230,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
                 var minted = new WorldEntityAddress(Authority: ns, Generation: 1, Index: body);
                 var member = new WorldTransferReservationMember(
                     BodyColor: default,
-                    CatalogRig: 0,
+
                     Identity: null,
                     Mobility: new WorldMobilityIdentity(DepartedFrom: minted, Epoch: 0, Incarnation: minted),
                     PreferredSlot: -1,

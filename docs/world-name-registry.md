@@ -6542,7 +6542,12 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].motion.holds[].when[compareValue].right{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].motion.holds[].when[timerElapsed].state` | `WorldPredicate.TimerElapsed.State` | a per-body slot name |
 | `kits.rows[].motion.holds[].when[held].channel` | `WorldPredicate.Held.Channel` | logical input channels |
-| `kits.rows[].motion.holds[].mantle.state` | `WorldHoldMantle.State` | a per-body slot name |
+| `kits.rows[].motion.factors.speed` | `WorldMotionFactors.Speed` | a body counter or $size |
+| `kits.rows[].motion.factors.launch` | `WorldMotionFactors.Launch` | a body counter or $size |
+| `kits.rows[].motion.factors.gravity` | `WorldMotionFactors.Gravity` | a body counter or $size |
+| `kits.rows[].motion.factors.caps` | `WorldMotionFactors.Caps` | a body counter or $size |
+| `kits.rows[].motion.factors.medium` | `WorldMotionFactors.Medium` | a body counter or $size |
+| `kits.rows[].motion.factors.reach` | `WorldMotionFactors.Reach` | a body counter or $size |
 | `kits.rows[].producers{*}.channels` | `BodyProgramParameters.Channels` | logical input channels |
 | `kits.rows[].producers{*}.flock.movementDomain` | `WorldFlockProfile.MovementDomain` | a navigation domain |
 | `kits.rows[].producers{*}.flock.cohesionAffinity{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |

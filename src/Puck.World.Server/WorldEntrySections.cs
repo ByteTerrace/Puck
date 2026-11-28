@@ -157,11 +157,9 @@ public readonly record struct EntryDesignationsSection(ReadOnlyMemory<WorldTarge
 /// continuation, so no digest folds it.</summary>
 /// <param name="SelectedLook">The look row the body's own selector cell picks, or -1.</param>
 /// <param name="BodyColor">The rendered body colour.</param>
-/// <param name="CatalogRig">The occupant's implicit procedural rig.</param>
 public readonly record struct EntryLookSection(
     int SelectedLook,
-    Vector3 BodyColor,
-    byte CatalogRig
+    Vector3 BodyColor
 ) : IContinuationSection<EntryLookSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Look;
@@ -172,13 +170,11 @@ public readonly record struct EntryLookSection(
     public static void Write(WireWriter writer, in EntryLookSection section) {
         writer.WriteInt32(value: section.SelectedLook);
         writer.WriteVector(value: section.BodyColor);
-        writer.WriteByte(value: section.CatalogRig);
     }
     /// <inheritdoc/>
     public static EntryLookSection Read(ref WireReader reader) => new(
         SelectedLook: reader.ReadInt32(),
-        BodyColor: reader.ReadFiniteVector(field: "population entry body color"),
-        CatalogRig: reader.ReadByte()
+        BodyColor: reader.ReadFiniteVector(field: "population entry body color")
     );
 }
 /// <summary>A slot's producer and flock runtime: the active producer's phases, curve progress and bindings, and the

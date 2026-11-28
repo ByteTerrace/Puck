@@ -84,7 +84,7 @@ public sealed class WorldCreationInstancesAwakeLawTests {
             Entries: Enumerable.Range(start: 0, count: Bodies).Select(selector: body => new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-                CatalogRig: 0,
+
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 Index: body,

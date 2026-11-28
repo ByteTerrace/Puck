@@ -117,6 +117,16 @@ function dashAction(speed = 14, duration = 0.2, cooldown = 0.8) = noAction with 
   hook: "dashActive"
 }
 
+// Move to a destination proven by the body's contact field. The path bends toward its swept
+// clearance point by via. Shape, duration, arrival speed and grip are properties of this action.
+function contactTravel(query, seconds, curve) = timedMove(
+  right: 0, forward: 0, yawDegrees: 0, durationSeconds: seconds, curve: curve, exclusive: true, contact: query
+)
+function supportTravel(direction, height, depth, reach, carry, seconds, curve) = contactTravel(
+  { sample: Support, direction: direction, height: height, depth: depth, reach: reach, carry: carry, via: 0.5 },
+  seconds, curve
+)
+
 // Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. In the air it takes
 // any ledge whose top is within `height` of its feet the moment it is driven into the face, so a jump that falls short
 // of a top still lands on it; on the ground it takes one while the `run` channel is held, so walking against a counter
@@ -134,7 +144,7 @@ function mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, c
           mode: "Level"
           gate: all(predicates: concat([{ $type: "not", predicate: now(fact: HoldingUnwalkable) }], when))
           effects [
-            mantle(height: height, depth: depth, seconds: seconds, reach: reach, carry: carry)
+            supportTravel(Command, height, depth, reach, carry, seconds, Linear)
             startTimer(state: mantling, seconds: seconds)
           ]
         }
@@ -143,7 +153,7 @@ function mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, c
           mode: "Level"
           gate: all(predicates: concat([held(channel: "run")], when))
           effects [
-            mantle(height: height, depth: depth, seconds: seconds, reach: reach, carry: carry)
+            supportTravel(Command, height, depth, reach, carry, seconds, Linear)
             startTimer(state: mantling, seconds: seconds)
           ]
         }
@@ -173,7 +183,7 @@ function staminaRestore(rate = 3) = {
 // its edge. At an outside corner it swings round onto the face past it in `cornerSeconds`. Which surfaces can be
 // climbed is the world's `collision.defaultHold` and a placement's `grip { holdable }`; the mantle action pulls over
 // any ledge, holdable or not.
-function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, driveAlignment = 0.5, driveSeconds = 0.2, airGrabSeconds = 0.2, staminaMax = 10, moveSpend = 1, restSpend = 0, jumpCost = 2, jumpSpeed = 9, jumpSeconds = 0.2, regrabSeconds = 0.4, mantleHeight = 2.3, mantleDepth = 0.8, mantleSeconds = 0.5, cornerDepth = 0.45, cornerSeconds = 0.4) = noAction with {
+function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, driveAlignment = 0.5, driveSeconds = 0.2, airGrabSeconds = 0.2, staminaMax = 10, moveSpend = 1, restSpend = 0, jumpCost = 2, jumpSpeed = 9, jumpSeconds = 0.2, regrabSeconds = 0.4, mantleHeight = 2.3, mantleDepth = 0.8, mantleSeconds = 0.5, cornerDepth = 0.45, cornerSeconds = 0.4, edgeReach = 0.35) = noAction with {
   name: "climb"
   registers [
     {
@@ -215,16 +225,8 @@ function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, drive
         ratePerSecond: moveSpend
         restingRatePerSecond: restSpend
       }
-      mantle {
-        height: mantleHeight
-        depth: mantleDepth
-        seconds: mantleSeconds
-        state: "mantling"
-      }
-      corner {
-        depth: cornerDepth
-        seconds: cornerSeconds
-      }
+      edgeReach: edgeReach
+      trackDegrees: 60
     }
   ]
   restore: staminaRestore()
@@ -232,6 +234,22 @@ function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, drive
     climb {
       onFact: concat(
         [
+          {
+            fact: "HoldingUnwalkable"
+            mode: "Level"
+            effects [
+              supportTravel(HeldUp, mantleHeight, mantleDepth, 0, 0, mantleSeconds, Smoothstep)
+              startTimer(state: mantling, seconds: mantleSeconds)
+            ]
+          }
+          {
+            fact: "HoldingUnwalkable"
+            mode: "Level"
+            effects [
+              contactTravel({ sample: Grip, direction: HeldSide, reach: cornerDepth, depth: cornerDepth, via: 1, bind: true, face: true },
+                cornerSeconds, Smoothstep)
+            ]
+          }
           // A jump press on the face is a leap along it: the trigger fires on the edge of "on a face and jump held",
           // which is the press, and never off a face.
           {
@@ -456,6 +474,7 @@ template crawlHold(kit, name = "crawl", cone = [60, 180], speed = 2, reach = 0.8
             upLean: upLean
             forward: Heading
             onDrive: true
+            trackDegrees: 60
             driveAlignment: 0.3
             release: release
             spend {

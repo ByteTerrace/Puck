@@ -52,7 +52,6 @@ public sealed class WorldEditorFrameLawTests {
         public Quaternion CurrentOrientation(int index) => Quaternion.Identity;
         public Vector3 BodyColor(int index) => Vector3.One;
         public WorldLook Look(int index) => WorldLook.Implicit;
-        public byte CatalogRig(int index) => 0;
         public FixedWorldCollider? Collider(int index) => null;
         public WorldBodyContactMode BodyContact(int index) => WorldBodyContactMode.Solid;
     }

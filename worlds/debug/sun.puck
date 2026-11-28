@@ -251,7 +251,7 @@ heldKit(name: "sun")
 
 looks [
   {
-    motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     name: "sun"
     scale: 1
     source: creation(prototypeId: `hidden`)

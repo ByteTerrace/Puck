@@ -371,7 +371,7 @@ public sealed partial class WorldTick {
                 if (index == slot ||
                     Host.Population.MountFacet(index) is not { Board: { Interaction: { Enter: not null } policy } board } facet ||
                     Host.Body(index) is not { } mount ||
-                    !WorldRouteDistance.Within(body.FixedPosition - mount.FixedPosition, facet.BoardRadius * mount.Scale, board.Distance, out var distance)) {
+                    !WorldRouteDistance.Within(body.FixedPosition - mount.FixedPosition, mount.EngageReach(facet.BoardRadius), board.Distance, out var distance)) {
                     continue;
                 }
 

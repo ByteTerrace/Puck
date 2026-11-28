@@ -60,10 +60,10 @@ public abstract record WorldSeatProgramOp {
     public sealed record Move(
         [property: DocumentText("an input-source id, in the input vocabulary")]
         [property: JsonPropertyName("source")] string Source,
-        [property: JsonPropertyName("brake")] float Brake = 30f,
-        [property: JsonPropertyName("cornerSpeed")] float CornerSpeed = 4f,
-        [property: JsonPropertyName("cornerDegrees")] float CornerDegrees = 30f,
-        [property: JsonPropertyName("least")] float Least = 0.2f
+        [property: JsonPropertyName("brake")] float Brake,
+        [property: JsonPropertyName("cornerSpeed")] float CornerSpeed,
+        [property: JsonPropertyName("cornerDegrees")] float CornerDegrees,
+        [property: JsonPropertyName("least")] float Least = 0f
     ) : WorldSeatProgramOp {
         /// <inheritdoc/>
         public override string Driven => Source;
@@ -78,8 +78,8 @@ public abstract record WorldSeatProgramOp {
     public sealed record Turn(
         [property: DocumentText("an input-source id, in the input vocabulary")]
         [property: JsonPropertyName("source")] string Source,
-        [property: JsonPropertyName("gain")] float Gain = 0.5f,
-        [property: JsonPropertyName("deadbandDegrees")] float DeadbandDegrees = 1f
+        [property: JsonPropertyName("gain")] float Gain,
+        [property: JsonPropertyName("deadbandDegrees")] float DeadbandDegrees = 0f
     ) : WorldSeatProgramOp {
         /// <inheritdoc/>
         public override string Driven => Source;
@@ -138,8 +138,8 @@ public abstract record WorldSeatProgramOp {
         [property: DocumentText("an input-source id, in the input vocabulary")]
         [property: JsonPropertyName("source")] string Source,
         [property: JsonPropertyName("toward")] WorldSeatRiseDirection Toward,
-        [property: JsonPropertyName("band")] float Band = 2f,
-        [property: JsonPropertyName("brake")] float Brake = 10f
+        [property: JsonPropertyName("band")] float Band,
+        [property: JsonPropertyName("brake")] float Brake
     ) : WorldSeatProgramOp {
         /// <inheritdoc/>
         public override string Driven => Source;

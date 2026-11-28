@@ -177,7 +177,6 @@ public sealed partial class WorldPopulation {
     );
     /// <summary>The entity-owned procedural appearance rig. Unlike a look row, this follows the occupant when
     /// authority transfer assigns it a different population slot.</summary>
-    public byte CatalogRig(int index) => m_entries[index].CatalogRig;
     /// <summary>The occupant's accumulated arrival turn (<see cref="WorldFrameIsometry.AccumulateTurn"/>), which follows
     /// it through every authority transfer.</summary>
     public FixedQ4816 TravelTurn(int index) => m_entries[index].TravelTurn;
@@ -882,12 +881,6 @@ public sealed partial class WorldPopulation {
     public void SetBodyColor(int slot, Vector3 color) {
         if (((uint)slot) < ((uint)Capacity)) {
             m_entries[slot].BodyColor = color;
-        }
-    }
-    /// <summary>Restores a transferred occupant's procedural appearance identity.</summary>
-    public void SetCatalogRig(int slot, byte catalogRig) {
-        if (((uint)slot) < Capacity) {
-            m_entries[slot].CatalogRig = catalogRig;
         }
     }
     /// <summary>Restores a transferred occupant's accumulated arrival turn.</summary>

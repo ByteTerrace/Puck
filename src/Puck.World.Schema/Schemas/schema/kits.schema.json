@@ -114,8 +114,11 @@
                   },
                   "maxPitch": {
                     "description": "The drive pitch clamp (radians): how far the flying variant\u0027s facing may climb or dive before the integrator holds it, so it can never flip past vertical and invert the yaw frame mid-flight. Unread while PitchRate is zero.",
-                    "type": "number",
-                    "default": 1.2
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "default": null
                   }
                 },
                 "required": [
@@ -236,9 +239,9 @@
                 "title": "MotionMoveFrame"
               },
               "facingSnap": {
-                "description": "Under a frame that submits world axes only (SubmitsWorldAxes): whether the body\u0027s drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) \u2014 the body angles toward its travel, a strafe included \u2014 while its HEADING (the Turn role\u0027s integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. true is the default.",
+                "description": "Under a frame that submits world axes only (SubmitsWorldAxes): whether the body\u0027s drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) \u2014 the body angles toward its travel, a strafe included \u2014 while its HEADING (the Turn role\u0027s integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. Omission leaves the attitude unsnapped.",
                 "type": "boolean",
-                "default": true
+                "default": false
               },
               "holds": {
                 "description": "The ordered list of what may hold this body \u2014 see WorldHold \u2014 read by the ResolveHold/ApplyHold operations. A Motion-kind kit authoring none refuses validation by name: the hold list is the only spelling of a vertical channel, so a kit with no vertical law of its own still authors one row of kind None.",
@@ -487,71 +490,20 @@
                       "description": "The gate that must hold for the row to be taken or kept: facts, body registers, timers and held channels. null is a row with no condition of its own.",
                       "default": null
                     },
-                    "mantle": {
-                      "description": "How a body climbing off the end of this row\u0027s face gets onto what lies past it. Admitted on a Pull row only.",
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "properties": {
-                        "height": {
-                          "description": "The greatest height above the body\u0027s feet, world units at unit scale, at which the edge is felt and over which the body is raised. Positive.",
-                          "type": "number"
-                        },
-                        "depth": {
-                          "description": "How far past the face the body steps in, world units at unit scale. Positive.",
-                          "type": "number"
-                        },
-                        "seconds": {
-                          "description": "How long the mantle takes. Positive.",
-                          "type": "number"
-                        },
-                        "state": {
-                          "description": "A declared state.body Timer slot the mantle starts for its own length, so rules and a rig can tell a mantle from a climb, or null.",
-                          "type": [
-                            "string",
-                            "null"
-                          ],
-                          "default": null
-                        }
-                      },
-                      "required": [
-                        "height",
-                        "depth",
-                        "seconds"
-                      ],
-                      "additionalProperties": false,
-                      "default": null,
-                      "title": "WorldHoldMantle"
-                    },
                     "driveSeconds": {
                       "description": "How long a body standing on ground must keep driving into a face before OnDrive takes it, so brushing a wall is not a grab. A body in the air takes it at once. Zero, the default, takes it at once on the ground too.",
                       "type": "number",
                       "default": 0
                     },
-                    "corner": {
-                      "description": "How a body traversing off the side of this row\u0027s face gets round an outside corner onto the face past it. Admitted on a Pull row only.",
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "properties": {
-                        "depth": {
-                          "description": "How far past the corner, along the new face, the body\u0027s middle arrives, world units at unit scale. Positive.",
-                          "type": "number"
-                        },
-                        "seconds": {
-                          "description": "How long the wrap takes. Positive.",
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "depth",
-                        "seconds"
-                      ],
-                      "additionalProperties": false,
-                      "default": null,
-                      "title": "WorldHoldCorner"
+                    "edgeReach": {
+                      "description": "Height above the feet at which to guard the upper edge. Zero disables the edge guard.",
+                      "type": "number",
+                      "default": 0
+                    },
+                    "trackDegrees": {
+                      "description": "Allowed change of face normal when tracking a surface.",
+                      "type": "number",
+                      "default": 0
                     }
                   },
                   "required": [
@@ -574,12 +526,12 @@
                   "field": {
                     "description": "The ceiling on how fast a solved gravity field may turn the up axis. Crossing this rate lets an attractor\u0027s pull replace the world\u0027s own as one continuous roll rather than a single-tick inversion; every ordinary reorientation turns far slower and is untouched.",
                     "type": "number",
-                    "default": 1.5707964
+                    "default": 0
                   },
                   "contact": {
                     "description": "The ceiling on how fast a measured ground-contact normal may turn the up axis \u2014 a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit\u0027s own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Both rates must remain positive after Q48.16 compilation.",
                     "type": "number",
-                    "default": 6.2831855
+                    "default": 0
                   }
                 },
                 "additionalProperties": false,
@@ -596,17 +548,17 @@
                   "displacement": {
                     "description": "World units a body must move from where the witness last (re)latched before it is considered to have genuinely moved on. Its squared comparison threshold must remain positive after Q48.16 compilation.",
                     "type": "number",
-                    "default": 2
+                    "default": 0
                   },
                   "idleThreshold": {
                     "description": "The raw MoveAdvance/MoveStrafe role-channel magnitude (each reads in [-1, 1]) below which the body counts as not actively driving.",
                     "type": "number",
-                    "default": 0.05
+                    "default": 0
                   },
                   "graceSeconds": {
                     "description": "How long, in real time, an un-refreshed latch survives a solver pass reporting no push at all \u2014 absorbs ordinary query noise near a surface (a gradient/quantization boundary, or a body settled into a wall/ground corner under blended contact geometry). Must convert to a positive exact whole engine-tick count.",
                     "type": "number",
-                    "default": 0.5
+                    "default": 0
                   }
                 },
                 "additionalProperties": false,
@@ -616,12 +568,66 @@
               "groundSnap": {
                 "description": "The greatest downward distance a grounded walker follows a surface across a crest, down a slope or off a small edge. Scaled with the body. Jumping and deliberate upward launches release support. Zero disables snapping; must be finite and non-negative.",
                 "type": "number",
-                "default": 0.3
+                "default": 0
               },
               "stepHeight": {
                 "description": "The tallest riser, in world units scaled with the body, a grounded body walks up onto rather than stopping against (see FixedStepUp). A step the ordinary contact solve finds blocked is retried raised by this height, moved, and lowered back, and is kept only when it lands grounded on a walkable surface no higher than this above where it started. Read only by a program that owns the vertical contact channel, and never while the body is airborne or held by a pull. Zero, the default, never steps. Must be finite and non-negative, and a positive value must remain positive after Q48.16 compilation.",
                 "type": "number",
                 "default": 0
+              },
+              "factors": {
+                "description": "The live multipliers read by the motion program.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "speed": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "launch": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "gravity": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "caps": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "medium": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "reach": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldMotionFactors"
               }
             },
             "required": [

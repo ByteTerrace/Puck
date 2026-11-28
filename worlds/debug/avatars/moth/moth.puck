@@ -61,7 +61,6 @@ text {
 looks [
   {
     motion {
-      gaitAmplitude: 0
       replayFrames: false
       secondsPerFrame: 0
       lanes [
@@ -81,7 +80,6 @@ looks [
   }
   {
     motion {
-      gaitAmplitude: 0
       replayFrames: false
       secondsPerFrame: 0
       lanes [0, dashPose[$body], dashPose[$body], 0]
@@ -100,7 +98,6 @@ looks [
   }
   {
     motion {
-      gaitAmplitude: 0
       replayFrames: false
       secondsPerFrame: 0
       // Lane 0 stays 0: it is every weathering's default lane.

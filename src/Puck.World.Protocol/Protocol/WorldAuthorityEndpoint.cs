@@ -160,24 +160,6 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
     public IDisposable Observe(IClientSink sink) => m_observe(sink);
     /// <summary>Atomically seeds a newly discovered committed route before publishing its new seat epoch.</summary>
     public void SeedRoute(in WorldAuthorityRouteDescription route) => m_mirror.SeedRoute(route: in route);
-    /// <summary>Reads the render identity belonging to the same complete entity claim as <see cref="TryEntityPose(in WorldEntityAddress, out Vector3, out Quaternion)"/>.</summary>
-    public bool TryEntityAppearance(in WorldEntityAddress entity, out Vector3 bodyColor, out WorldLook look, out byte catalogRig) {
-        if (
-            (((uint)entity.Index) < WorldBodiesLimits.IndexLimit) &&
-            m_mirror.IsActive(index: entity.Index) &&
-            (m_mirror.Address(index: entity.Index) == entity)
-        ) {
-            bodyColor = m_mirror.BodyColor(index: entity.Index);
-            look = m_mirror.Look(index: entity.Index);
-            catalogRig = m_mirror.CatalogRig(index: entity.Index);
-            return true;
-        }
-
-        bodyColor = default;
-        look = WorldLook.Implicit;
-        catalogRig = 0;
-        return false;
-    }
     /// <summary>Reads one entity's authoritative heading (<see cref="EntitySnapshot.Heading"/>) in this authority's
     /// coordinate frame — what a heading-framed movement composition rotates against.</summary>
     public bool TryEntityHeading(int index, out float heading) => TryEntityHeading(heading: out heading, index: index, poseEpoch: out _);

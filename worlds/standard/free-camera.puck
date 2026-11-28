@@ -90,7 +90,7 @@ template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "f
       name: bead
       scale: 1
       source: creation(prototypeId: bead)
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     }
   ]
 

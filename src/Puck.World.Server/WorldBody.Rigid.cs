@@ -515,7 +515,7 @@ public sealed partial class WorldBody {
     // A spatial rate, so the threshold scales with the body like a hold's own travel speed does: a shrunk body
     // settles at a proportionally smaller absolute wobble.
     private bool RigidUnderRestSpeed(FixedQ4816 boundingRadius, RigidContactPolicy policy) =>
-        (RigidSurfaceSpeed(boundingRadius: boundingRadius) <= (policy.RestSpeedThreshold * m_scale));
+        (RigidSurfaceSpeed(boundingRadius: boundingRadius) <= (policy.RestSpeedThreshold * MotionFactor(m_tuning.Factors.Speed)));
     // Undoes everything the prepared step wrote: a refused sweep is a full block, and the body keeps the pose and
     // velocity it began the tick with (WorldBody.SweepRefusal.cs).
     private void RestoreRigidStart() {

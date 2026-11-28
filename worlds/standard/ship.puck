@@ -155,6 +155,9 @@ template shipFlight(kit = "ship", cruise = 60, boost = 4, taxi = 4, approach = 2
       // kit wherever it lands needs no rule of the world it starts in, and marks itself in space where nothing pulls.
       actions: shipSpaceActions()
       motion {
+        factors: relativeMotion
+        obstruction: contactLatch
+        groundSnap: 0.3
         facingSnap: false
         holds [
           {
@@ -232,6 +235,9 @@ template shipSpace(kit = "ship-space", cruise = 120, boost = 4, drift = 2, turn 
       }
       actions: shipSpaceActions()
       motion {
+        factors: relativeMotion
+        obstruction: contactLatch
+        groundSnap: 0.3
         facingSnap: false
         holds [
           {
@@ -413,7 +419,7 @@ template shipLook(name = "ship", hull = "#E8DCC4", trim = "#C5533A", metal = "#4
       name: name
       scale: 1
       source: creation(prototypeId: name)
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     }
   ]
 }

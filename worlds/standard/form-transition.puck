@@ -10,7 +10,7 @@
 //     {
 //       name: "hero"
 //       source: creation(prototypeId: "hero")
-//       motion { cues [], gaitAmplitude: 1, replayFrames: false, secondsPerFrame: 0 }
+//       motion { cues [], replayFrames: false, secondsPerFrame: 0 }
 //       scale: 1
 //       transition: formMotes()                       // dissolves into motes and rebuilds behind a sweeping band
 //     }

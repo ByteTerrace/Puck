@@ -43,7 +43,7 @@ public sealed class CreationEffectorLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-                CatalogRig: 0,
+
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 Index: 0,
@@ -365,8 +365,8 @@ public sealed class CreationEffectorLawTests {
             client.DeliverSnapshot(snapshot: new WorldSnapshot(
                 Authority: "a",
                 Entries: new[] {
-                    new EntitySnapshot(Active: true, BodyColor: Vector3.One, CatalogRig: 0, Continuity: EntityContinuity.Continuous, Generation: 1, Index: 0, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: Vector3.Zero),
-                    new EntitySnapshot(Active: true, BodyColor: Vector3.One, CatalogRig: 0, Continuity: EntityContinuity.Continuous, Generation: 1, Index: 1, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: target),
+                    new EntitySnapshot(Active: true, BodyColor: Vector3.One, Continuity: EntityContinuity.Continuous, Generation: 1, Index: 0, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: Vector3.Zero),
+                    new EntitySnapshot(Active: true, BodyColor: Vector3.One, Continuity: EntityContinuity.Continuous, Generation: 1, Index: 1, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: target),
                 },
                 Revision: 0,
                 StepTicks: 1UL,
@@ -438,8 +438,8 @@ public sealed class CreationEffectorLawTests {
             client.DeliverSnapshot(snapshot: new WorldSnapshot(
                 Authority: "a",
                 Entries: new[] {
-                    new EntitySnapshot(Active: true, BodyColor: Vector3.One, CatalogRig: 0, Continuity: EntityContinuity.Continuous, Generation: 1, Index: 0, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: Vector3.Zero),
-                    new EntitySnapshot(Active: true, BodyColor: Vector3.One, CatalogRig: 0, Continuity: EntityContinuity.Continuous, Generation: 1, Index: 1, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: Vector3.Zero),
+                    new EntitySnapshot(Active: true, BodyColor: Vector3.One, Continuity: EntityContinuity.Continuous, Generation: 1, Index: 0, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: Vector3.Zero),
+                    new EntitySnapshot(Active: true, BodyColor: Vector3.One, Continuity: EntityContinuity.Continuous, Generation: 1, Index: 1, Kit: 0, Look: 0, Orientation: Quaternion.Identity, Position: Vector3.Zero),
                 },
                 Revision: 0,
                 StepTicks: 1UL,

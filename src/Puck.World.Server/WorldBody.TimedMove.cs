@@ -87,8 +87,8 @@ public sealed partial class WorldBody {
             // the body's own frame at the body's scale. The arc stands along the body's up either way.
             displacement = (instruction.WorldFrame
                 ? instruction.Direction
-                : checked((((right * instruction.Direction.X) + (back * instruction.Direction.Z)) + (up * instruction.Direction.Y)) * m_scale));
-            arc = checked((up * instruction.Arc) * m_scale);
+                : checked((((right * instruction.Direction.X) + (back * instruction.Direction.Z)) + (up * instruction.Direction.Y)) * MotionFactor(m_tuning.Factors.Reach)));
+            arc = checked((up * instruction.Arc) * MotionFactor(m_tuning.Factors.Reach));
         } catch (OverflowException) {
             return false;
         }
@@ -129,7 +129,7 @@ public sealed partial class WorldBody {
             scratch.Orientation = TimedYawFrame(scratch.Up, scratch.AttitudeUp) * rotation;
         }
         if (sample.Elapsed == m_timedMove.Motion.DurationTicks) {
-            // An exclusive move ends at rest unless it hands the body on at a speed (a mantle carries its run on).
+            // An exclusive move ends at rest unless it hands the body on at a speed.
             if (m_timedMove.Motion.Exclusive) {
                 m_planarVelocity = m_timedMove.ExitVelocity;
             }
