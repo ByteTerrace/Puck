@@ -205,6 +205,15 @@ The pattern contract (`WorldInputPattern.cs`, `WorldInputOwner.Patterns.cs`):
   cancellation from focus loss, reload or a map change) on the next tick
   ([commands](../../../docs/reference/commands.md#quick-start)).
 
+## The standard's controls are a minimal base
+
+The standard's binds are the owner's blank slate ([the decision](../../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)):
+the keyboard binds the backtick (the always-active plane's console key), WASD, Left Shift and Space; the pad binds
+each context's neutral page; every modifier page (`pad-lt`, `pad-rt`, the debug world's `pad-lt-rt` and `pad-rt-lt`, the
+instrument's) is defined with no entries; the play wheel is one ring on LB. A feature without a bind is pressed from
+the console: `body.press <channel>` presses any channel, and each bound command is a verb. A new bind goes into the
+standard's data (`worlds/standard/`), never into a world's own overlay for a standard feature.
+
 ## The always-active plane and reserved gestures
 
 - `InputRouter` asks `IAlwaysActiveInputBindings` for a source the seat's

@@ -28,9 +28,9 @@ its own drag, in either press order). A command row targeting a channel may auth
 breaking the physical chord leaves that latch untouched. This is the first-class
 authoring model for auto-actions: auto-X toggles channel X without inventing a
 bespoke command or simulation state. A page entry takes `mode: Toggle` the same way, and the
-standard authors its auto-actions so: the on-foot page (`contexts/on-foot.puck`) toggles `run` on the left stick's press beside the
-held `run` on Left Shift (West/J now dash), and the bar's View page (`pad-lt`, held on LT or Z, `controls.puck`) toggles `forward` on the left
-stick's press (autorun) and `rise` on the right stick's press (autofly). The page's entry replaces the resting page's at
+standard authors one so: the on-foot page (`contexts/on-foot.puck`) toggles `run` on the left stick's press beside the
+held `run` on Left Shift. The standard's trigger pages are empty (the owner's ruling, [a minimal base](../../../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)),
+so autorun and autofly (`forward` and `rise` toggled on a trigger page) are no longer authored. A page entry's toggle replaces the resting page's at
 that source, and the latch outlives the page, so the trigger lets go and she keeps going. Toggle contributions are owned by the compiled command destination,
 not by the button that flipped them; synthesized chord edges carry that stable
 logical source through press, reassertion, and release. Parallel auto-actions
@@ -233,8 +233,8 @@ matching the existing first-row binding-layer consumer in `WorldIdentity`.
 its live visibility override.
 
 `declaredModifiersOnly` (default `false`) narrows what `modifiers` draws. The compiler mints a single-source modifier
-for every raw source a chord or held row names, so a bar over a profile with a Tab-or-LB wheel, a both-mouse-buttons
-walk and a Q chord lists them all beside the page-holding triggers (`BindingModifierView.Declared` tells them apart);
+for every raw source a chord or held row names, so a bar over a profile with an LB wheel, a both-mouse-buttons
+walk and a keyboard chord lists them all beside the page-holding triggers (`BindingModifierView.Declared` tells them apart);
 with the flag on, the row and the chord hints it places keep to the declared ones, and a chord of minted modifiers
 shows only where `slotSet` places each member.
 
@@ -432,7 +432,7 @@ profile-unique and is the merge/runtime-continuity identity: several radials
 may share one binding GROUP, and a later layer replaces a re-declared radial
 WHOLESALE by id. `holdPages` is a non-empty list of distinct chord-row page
 ids from that same group. Any one of those pages presents the radial, so an
-author may bind several physical openers to one wheel (Tab and LT, for
+author may bind several physical openers to one wheel (a key and LT, for
 example), while other hold pages in the group present different wheels (LT
 for wheel A and RT for wheel B). Releasing one opener defers commit while
 another hold page still presents the same radial.
@@ -501,8 +501,8 @@ out a later mouse selection. Losing the pointer ends its hover.
 
 Axis selection, ring navigation, commit, and cancel sources are ordinary entries
 on each hold page. `worlds/standard/controls.puck`'s `play-primary` is the live
-example: two hold pages (Tab, LB) that inherit the resting page and step the ring
-with `player.wheel.ring` (Up and Down, a constant Axis1D value of +1 outward and -1
+example: one hold page (LB) that inherits the resting page and steps the ring
+with `player.wheel.ring` (the d-pad's Up and Down, a constant Axis1D value of +1 outward and -1
 inward, `activateOn: Started`). The hold pages also bind `mouse.wheel` to the
 Axis2D `player.wheel.scroll`: vertical notches accumulate fractionally within one
 gesture and step its ring immediately. The pointer projection drains its copy
@@ -521,7 +521,7 @@ Later samples resume on the new page. Rings read their labels and icons through
 rings fit the overlay reservation, whose writer and schema share one bound.
 
 **Trigger-held pages** (the live example is `controls.puck`'s `pad-pages` row): declare
-the trigger modifiers (`id: "lt"`, `sources ["gamepad.leftTrigger", "keyboard.z"]`,
+the trigger modifiers (`id: "lt"`, `sources ["gamepad.leftTrigger"]`,
 with press and release thresholds for hysteresis) and one chord row per page in the same group.
 A chord is a press-order prefix of the held modifiers and the deepest matching row wins, so
 `["lt"]`, `["rt"]`, `["lt", "rt"]` and `["rt", "lt"]` are four pages (the two squeezes differ

@@ -31,9 +31,8 @@ point in client pixels (display pixels offscreen); `clear` returns to hardware
 input. The point follows the published pane or whole-display view even without
 a local seat or drawn HUD cursor. A true headless host refuses GPU inspection.
 
-`view.annotate` circles problem areas on screen to point them out. F3 in the
-debug world (a `view.annotate toggle` binding row in `avatars/moth/suits.puck`) or
-`view.annotate on|off|toggle` switches annotate mode. In annotate mode a left
+`view.annotate` circles problem areas on screen to point them out.
+`view.annotate on|off|toggle` switches annotate mode (the standard binds no key to it). In annotate mode a left
 drag in the window draws the ellipse that fits the drag box, a click draws a
 small dot ring, a right click clears every outline, and no pointer button or
 drag reaches a binding or the camera. The outlines are magenta over a dark halo,
@@ -48,8 +47,8 @@ presentation only: nothing reaches the simulation. A headless boot keeps and
 lists outlines but has no window to draw them in; offscreen draws no overlay.
 
 `view.isolate toggle <prototype> <shape-name>...` flips between the named
-shapes alone and the whole creation; F4 in the debug world toggles the Moth's
-jetpack alone (`toggle moth pod* nozzle*`).
+shapes alone and the whole creation; `view.isolate toggle moth pod* nozzle*` shows the Moth's
+jetpack alone.
 
 `world.inspect on|off|toggle` shows or hides the acting seat's editor panel; bare
 `world.inspect` prints the same formatted snapshot. It includes the completed
@@ -616,7 +615,7 @@ changes, held commands and chord/page latches from the old group are cleared.
 Build mode is authored: the standard's `worlds/standard/editor.puck` gives a
 world its `editor` section and build page, and a world without the section has
 no build controls (its editor verbs refuse by name). `player.build [seat]`
-(F2, or Back on a pad, in the standard) flips the seat between the `play` and
+(Back on a pad, in the standard) flips the seat between the `play` and
 `build` states of the built-in `editor` context family; `player.mode editor
 build|play` makes the same flip. The engine composes the section's `toggle`
 entry beneath the resting page of every group the world binds

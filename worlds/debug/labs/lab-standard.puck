@@ -10,7 +10,7 @@
 //   the engine reads a world's bar from, so nothing that adds an overlay row is imported ahead of this.
 // - Noclip is the debug world's (../noclip.puck): the seat's `noclip` channel, which `body.press noclip` presses, and the
 //   free-flight kit it switches to. The skiff's rows (../ship-rows.puck) come with it because the kit and look selectors
-//   noclip installs name the ship. This layer binds nothing; noclip.puck authors its own bindings.
+//   noclip installs name the ship. No key or button is bound to it (`body.press noclip` presses it).
 // - The sky mode (lab-time.puck) is day, night or active, booting in day. It holds the `day` clock a day cycle declares,
 //   so a lab imports a day cycle beside this: still-noon.puck, the labs' default, or one of its own.
 
