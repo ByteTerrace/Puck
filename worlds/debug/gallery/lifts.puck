@@ -679,7 +679,7 @@ template galleryLifts(frame) {
 
   looks [
     {
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
       name: "lift-car"
       scale: 1
       source: creation(prototypeId: `lift-hidden`)

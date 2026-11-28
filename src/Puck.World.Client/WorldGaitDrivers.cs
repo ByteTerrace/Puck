@@ -29,7 +29,7 @@ public static class WorldGaitDrivers {
     /// <summary>The travel one frame may charge to an integrating phase, world units — clamps a teleport or an
     /// authority snap so it cannot spin a limb through dozens of cycles in one frame. Shared with the procedural
     /// catalog rig's own gait so a creation limb and a catalog limb answer a jump the same way.</summary>
-    public const float MaxTravelPerFrame = WorldMirroredAvatarBand.MaxGaitTravelPerFrame;
+    public const float MaxTravelPerFrame = 0.25f;
     /// <summary>The fastest body motion, metres per second, a rate signal (<c>speed</c>, the accelerations and the travel
     /// direction) reads — four times the rate <see cref="MaxTravelPerFrame"/> allows at 60 Hz. A rate is travel over
     /// the frame's seconds, so it bounds the rate and never the travel: a frame that runs long still reads the body's

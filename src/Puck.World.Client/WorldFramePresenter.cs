@@ -2762,7 +2762,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // audio director's boot derivation follows (a booted world may already author speakers/facets/sounds).
         m_emitter = new WorldSceneEmitter(
             animator: animator,
-            audio: audio,
             client: client,
             continuum: continuum,
             envelope: envelope,
@@ -2770,15 +2769,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         );
         m_adjacencies = new WorldAdjacencySceneEmitter(
             client: client,
-            source: adjacencies,
-            suppressEntity: entity => continuum.IsFollowed(entity: in entity)
+            source: adjacencies
         );
         m_audio.ReconcileSpeakers(definition: definition);
         m_fields = new WorldFieldEmitter(client: client);
-        // Composing the emitter runs the ONE capacity probe (its worst-case branch: WorldRigCatalog.DetailedAvatarCapacity
-        // detailed avatars plus the remaining coarse crowd bodies, the reserved
-        // placement instances, the worst-case animated pool, and the authoring headroom), freezing the word, instance,
-        // and dynamic-transform envelopes every live rebuild fits inside by construction.
         try {
             // ParkPosition rides SdfCompositionFrameSource's own default (below the floor, outside the camera and
             // tile-cull reach) — every emitter that hides a slot reads it back from SdfEmitContext.ParkPosition

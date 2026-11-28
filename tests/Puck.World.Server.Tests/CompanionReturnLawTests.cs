@@ -121,7 +121,7 @@ public sealed class CompanionReturnLawTests {
             DeadlineSourceTick: (tick + 30UL),
             Members: [new WorldTransferReservationMember(
                 BodyColor: default,
-                CatalogRig: 0,
+
                 Companion: new WorldTransferCompanion(Driver: null, FollowsMember: null, Home: companion.Authority, Role: "companion", Ticket: new WorldCustodyTicket(Epoch: epoch, Home: companion.Authority, Hop: key, Incarnation: companion)),
                 Identity: null,
                 MemberId: 0,

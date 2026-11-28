@@ -420,27 +420,28 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"{path}.falloff {turn.Falloff} must be within [0, 1].");
         }
 
+        if (turn.MaxPitch is not { } maxPitch) { return; }
         // Strictly inside a right angle: the drive frame is built by rotating the flat frame's forward through this
         // scalar, and a clamp at or past pi/2 would let it reach or pass vertical, where the yaw frame it derives
         // from inverts.
         if (
-            !float.IsFinite(f: turn.MaxPitch) ||
+            !float.IsFinite(f: maxPitch) ||
             (turn.MaxPitch <= 0f) ||
             (turn.MaxPitch >= ((float)(Math.PI / 2.0)))
         ) {
             errors.Add(item: $"{path}.maxPitch {turn.MaxPitch} must be within (0, pi/2).");
-        } else if (FixedQ4816.FromDouble(value: turn.MaxPitch) <= FixedQ4816.Zero) {
+        } else if (FixedQ4816.FromDouble(value: maxPitch) <= FixedQ4816.Zero) {
             errors.Add(item: $"{path}.maxPitch {turn.MaxPitch} is positive but quantizes to zero in Q48.16.");
         }
     }
     // A kit's up-axis steering ceilings: both positive, finite half-angle rates.
     private static void ValidateUpTurn(WorldUpTurnRates upTurn, string path, List<string> errors) {
-        RequirePositiveFixed(
+        RequireNonNegativeFixed(
             value: upTurn.Field,
             name: new Subject(Member: ".field", Path: path),
             errors: errors
         );
-        RequirePositiveFixed(
+        RequireNonNegativeFixed(
             value: upTurn.Contact,
             name: new Subject(Member: ".contact", Path: path),
             errors: errors
@@ -448,7 +449,7 @@ public static partial class WorldDefinitionValidator {
     }
     // A kit's obstruction-witness latch: a positive displacement and grace window, a non-negative idle threshold.
     private static void ValidateObstructionLatch(WorldObstructionLatch obstruction, string path, List<string> errors) {
-        RequirePositiveFixed(
+        RequireNonNegativeFixed(
             value: obstruction.Displacement,
             name: new Subject(Member: ".displacement", Path: path),
             errors: errors
@@ -465,7 +466,8 @@ public static partial class WorldDefinitionValidator {
         ) {
             errors.Add(item: $"{path}.displacement {obstruction.Displacement} is positive but its squared Q48.16 comparison threshold quantizes to zero.");
         }
-        if (obstruction.GraceSeconds <= 0m) {
+        if (obstruction.GraceSeconds == 0m) { return; }
+        if (obstruction.GraceSeconds < 0m) {
             errors.Add(item: $"{path}.graceSeconds {obstruction.GraceSeconds} must be positive.");
         } else if (
             !FixedTickConversion.TryDurationEngineTicksExact(
@@ -774,69 +776,23 @@ public static partial class WorldDefinitionValidator {
                 stateSlots: stateSlots
             );
 
-            if (hold.Mantle is { } mantle) {
-                if (hold.Hold != BodyHoldKind.Pull) {
-                    errors.Add(item: $"{rowPath}.mantle is refused for a {hold.Hold} hold — only a Pull row climbs a face that has an edge to get over.");
-                }
-
-                RequirePositiveFixed(
-                    errors: errors,
-                    name: new Subject(Member: ".mantle.height", Path: rowPath),
-                    value: mantle.Height
-                );
-                RequirePositiveFixed(
-                    errors: errors,
-                    name: new Subject(Member: ".mantle.depth", Path: rowPath),
-                    value: mantle.Depth
-                );
-
-                RequirePositive(
-                    errors: errors,
-                    name: new Subject(Member: ".mantle.seconds", Path: rowPath),
-                    value: mantle.Seconds
-                );
-                if (mantle.State is { } mantleState) {
-                    if (!stateSlots.TryGetValue(
-                        key: mantleState,
-                        value: out var mantleSlot
-                    )) {
-                        errors.Add(item: $"{rowPath}.mantle.state '{mantleState}' names no declared body or identity state slot.");
-                    } else if (mantleSlot.Kind != ActionStateKind.Timer) {
-                        errors.Add(item: $"{rowPath}.mantle.state '{mantleState}' is a {mantleSlot.Kind} slot — a mantle starts a Timer.");
-                    }
-                }
-            }
-            if (hold.Corner is { } corner) {
-                if (hold.Hold != BodyHoldKind.Pull) {
-                    errors.Add(item: $"{rowPath}.corner is refused for a {hold.Hold} hold — only a Pull row traverses a face that has a corner to get round.");
-                }
-
-                RequirePositiveFixed(
-                    errors: errors,
-                    name: new Subject(Member: ".corner.depth", Path: rowPath),
-                    value: corner.Depth
-                );
-                RequirePositive(
-                    errors: errors,
-                    name: new Subject(Member: ".corner.seconds", Path: rowPath),
-                    value: corner.Seconds
-                );
-            }
+            RequireNonNegativeFixed(value: hold.EdgeReach, name: new Subject(Member: ".edgeReach", Path: rowPath), errors: errors);
+            RequireRange(value: hold.TrackDegrees, min: 0f, max: 180f, name: new Subject(Member: ".trackDegrees", Path: rowPath), errors: errors);
         }
     }
     // The world motion defaults: positive speeds and correction smoothing distance.
     private static void ValidateMotionDefaults(in WorldMotionDefaults motion, string path, List<string> errors) {
-        RequirePositiveFixed(
+        RequireNonNegativeFixed(
             value: motion.MoveSpeed,
             name: new Subject(Member: ".moveSpeed", Path: path),
             errors: errors
         );
-        RequirePositiveFixed(
+        RequireNonNegativeFixed(
             value: motion.TurnSpeed,
             name: new Subject(Member: ".turnSpeed", Path: path),
             errors: errors
         );
-        RequirePositiveFixed(
+        RequireNonNegativeFixed(
             value: motion.MaxSmoothError,
             name: new Subject(Member: ".maxSmoothError", Path: path),
             errors: errors
@@ -861,6 +817,14 @@ public static partial class WorldDefinitionValidator {
         )
         ) {
             errors.Add(item: $"{path} {reason}");
+        }
+        if (motion.Factors is { } factors) {
+            foreach (var source in new[] { factors.Speed, factors.Launch, factors.Gravity, factors.Caps, factors.Medium, factors.Reach }) {
+                if (source is not (null or "$size") &&
+                    (!stateSlots.TryGetValue(source, out var slot) || slot.Kind != ActionStateKind.Counter)) {
+                    errors.Add($"{path}.factors '{source}' must name a body counter or $size.");
+                }
+            }
         }
         // The hold list is the only spelling of a vertical channel, so a Motion-kind program requires one regardless
         // of which facets its own selected operations happen to read — a kit with no vertical law of its own still

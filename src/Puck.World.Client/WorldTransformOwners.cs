@@ -108,50 +108,6 @@ public sealed class WorldTransformOwners {
 
         return (resident && !moved.Everything);
     }
-    /// <summary>Packs one catalog body into its reserved range and settles it with the moved set.</summary>
-    /// <param name="table">The whole shared dynamic-transform table.</param>
-    /// <param name="catalogBase">The table slot the catalog's first body range starts at.</param>
-    /// <param name="avatar">The 0-based body index.</param>
-    /// <param name="moved">The frame's moved set.</param>
-    /// <param name="rootPosition">The body's root position.</param>
-    /// <param name="rootOrientation">The body's root orientation.</param>
-    /// <param name="gaitPhase">The body's gait phase, radians.</param>
-    /// <param name="rig">The resolved catalog rig, or -1 for the body's default pick.</param>
-    /// <param name="scale">The look's uniform render scale.</param>
-    /// <param name="reseat">Whether the body's slots changed owner (<see cref="Reseats"/>).</param>
-    /// <returns><see langword="true"/> when the pack moved any of the body's slots.</returns>
-    /// <param name="firstSlot">The scene's dense packed slot offset, or null for catalog-local slots.</param>
-    public static bool PackBody(Span<DynamicTransform> table, int catalogBase, int avatar, SdfMovedTransforms moved, Vector3 rootPosition, Quaternion rootOrientation, float gaitPhase, int rig, float scale, bool reseat, int? firstSlot = null) {
-        ArgumentNullException.ThrowIfNull(argument: moved);
-
-        var (first, count) = WorldRigCatalog.BodySlots(avatar: avatar);
-        var start = (catalogBase + (firstSlot ?? first));
-        Span<DynamicTransform> previous = stackalloc DynamicTransform[count];
-
-        table.Slice(
-            length: count,
-            start: start
-        ).CopyTo(destination: previous);
-        WorldRigCatalog.PackTransforms(
-            avatar: ((firstSlot is null) ? avatar : 0),
-            gaitPhase: gaitPhase,
-            rig: rig,
-            rootOrientation: rootOrientation,
-            rootPosition: rootPosition,
-            scale: scale,
-            transforms: table.Slice(
-                length: ((firstSlot is null) ? (first + count) : count),
-                start: ((firstSlot is null) ? catalogBase : start)
-            )
-        );
-
-        return moved.Commit(
-            previous: previous,
-            reseat: reseat,
-            slots: table,
-            start: start
-        );
-    }
     /// <summary>Parks a range of the table and owes it.</summary>
     /// <param name="table">The whole shared dynamic-transform table.</param>
     /// <param name="start">The range's first slot.</param>

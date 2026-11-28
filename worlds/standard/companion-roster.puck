@@ -74,7 +74,6 @@ template companionRoster(kinds, granted = []) {
       scale: 1
       source: creation(prototypeId: k.prototype)
       motion {
-        gaitAmplitude: 0
         replayFrames: false
         secondsPerFrame: 0
       }

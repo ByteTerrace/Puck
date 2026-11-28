@@ -175,7 +175,6 @@ public sealed class WorldPresentationManifestLawTests {
                       "source": { "$type": "creation", "prototypeId": "dancer" },
                       "motion": {
                         "cues": [],
-                        "gaitAmplitude": 0,
                         "replayFrames": false,
                         "secondsPerFrame": 0,
                         "poses": { "wave": "state.pose.$body", "bow": "state.pose.$body" }

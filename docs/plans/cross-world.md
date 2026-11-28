@@ -104,17 +104,11 @@ Left in this interaction, in order:
 
 ## 3. A body across a joined seam
 
-Not built. Where an edge presents its two worlds as one place, a seat that
-crossed keeps the boot scene's catalog avatar and the neighbour's bodies are
-rigs inside the band (`WorldAdjacencySceneEmitter`). The fix is the one
-[valley-and-moons gap 3](valley-and-moons.md#the-trip-to-the-moon) names: the
-boot scene's stamp pool (`WorldBodyStampCensus`) takes the travelling seat and
-the band's delivered bodies as stamp sources, resolving each body's creation
-from its own world's document (`WorldBodyStampCensus.TryResolveCreation` over
-the neighbour's `IWorldStampSource`). The debug world has no joined seam yet
-(the sky seam is authored apart), so the step that builds it also authors one:
-a ground seam between the valley and a neighbour. *Check:* a capture from each
-side of the seam with a seat standing across it.
+The border resolves a delivered body’s authored creation from its own world's document
+and projects the root pose through the seam (`WorldAdjacencySceneEmitter`). An empty look on a
+body without a placement draws nothing. Articulated motion inside the border still needs the
+neighbour’s live stamp state. The ground-seam check is a capture of a moving, articulated body
+from each side. The sky seam is authored apart.
 
 ## 4. Crossing pre-start
 

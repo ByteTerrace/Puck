@@ -51,7 +51,6 @@ looks [
     scale: 1
     source: creation(prototypeId: post)
     motion {
-      gaitAmplitude: 0
       replayFrames: false
       secondsPerFrame: 0
     }

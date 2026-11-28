@@ -167,7 +167,7 @@ public sealed class OutboxLawTests {
                 stampedOnWire = Stopwatch.GetTimestamp() - (Stopwatch.Frequency / 4);
                 using (WorldDeliveryClock.ReplayAt(stampedOnWire)) {
                     var entries = new[] {
-                        new EntitySnapshot(0, Vector3.UnitX, Quaternion.Identity, Vector3.One, true, 0, 0, 0,
+                        new EntitySnapshot(0, Vector3.UnitX, Quaternion.Identity, Vector3.One, true, 0, 0,
                             new EntityContinuity(EntityContinuityKind.Continuous, 1), 1, null, 0f, default, default),
                     };
                     var cells = new[] {
@@ -188,10 +188,10 @@ public sealed class OutboxLawTests {
 
                 travelerRemote.ObserveRoute(new WorldAuthorityRouteDescription(
                     "127.0.0.1:49152", new WorldEntityAddress("hop-1", 0, 1), 3UL, default, FixedQuaternion.Identity,
-                    Vector3.One, 0, 0, 0, FixedQ4816.One, null, definition, version));
+                    Vector3.One, 0, 0, FixedQ4816.One, null, definition, version));
                 travelerRemote.ObserveRoute(new WorldAuthorityRouteDescription(
                     "127.0.0.1:49152", new WorldEntityAddress("hop-2", 2, 4), 5UL, default, FixedQuaternion.Identity,
-                    Vector3.One, 0, 0, 0, FixedQ4816.FromInteger(2), null, definition, version));
+                    Vector3.One, 0, 0, FixedQ4816.FromInteger(2), null, definition, version));
             });
 
             Assert.False(mirror.IsActive(0));

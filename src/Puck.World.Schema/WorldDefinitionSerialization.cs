@@ -227,7 +227,7 @@ namespace Puck.World;
 // look-source derived types carry explicit TypeInfoPropertyName entries so the source-gen simple names never collide
 // with WorldPrototype / other "Catalog"/"Creation" nouns (SYSLIB1031), following the WorldSpeaker precedent above.
 [JsonSerializable(typeof(WorldLook))]
-[JsonSerializable(typeof(WorldLookSource.Catalog), TypeInfoPropertyName = "WorldLookSourceCatalog")]
+[JsonSerializable(typeof(WorldLookSource.None), TypeInfoPropertyName = "WorldLookSourceNone")]
 [JsonSerializable(typeof(WorldLookSource.Creation), TypeInfoPropertyName = "WorldLookSourceCreation")]
 // The dynamics section rows (the world.row.set dynamics payload shape). Also reachable from WorldDefinition already;
 // this entry exposes the typed WorldJsonContext.Default.DynamicsRow accessor the verb deserializes through.
@@ -299,7 +299,6 @@ namespace Puck.World;
 [JsonSerializable(typeof(WorldEffect.ScaleVerticalVelocity))]
 [JsonSerializable(typeof(WorldEffect.PlanarImpulse))]
 [JsonSerializable(typeof(WorldEffect.TimedMove))]
-[JsonSerializable(typeof(WorldEffect.Mantle))]
 [JsonSerializable(typeof(WorldEffect.StartTimer))]
 [JsonSerializable(typeof(WorldEffect.Designate))]
 [JsonSerializable(typeof(WorldEffect.EmitCue))]

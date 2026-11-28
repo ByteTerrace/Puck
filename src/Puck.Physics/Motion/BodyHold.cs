@@ -92,32 +92,6 @@ public readonly record struct FixedVerticalEnvelope(
     FixedQ4816 RiseSpeed,
     FixedQ4816 SinkSpeed
 );
-/// <summary>The compiled mantle of a <see cref="BodyHoldKind.Pull"/> row: how a body that climbs to the end of its
-/// face gets onto what lies past it. Zeroed, and inert, on a row that authors none.</summary>
-/// <param name="Height">The greatest height above the body's feet, world units at unit scale, at which the end of
-/// the face is felt and over which the body is raised; zero for a row with no mantle.</param>
-/// <param name="Depth">How far past the face the body steps in to stand, world units at unit scale.</param>
-/// <param name="DurationTicks">How long the mantle takes, in engine ticks.</param>
-public readonly record struct FixedBodyMantle(
-    FixedQ4816 Height,
-    FixedQ4816 Depth,
-    ulong DurationTicks
-) {
-    /// <summary>Gets whether the row authors a mantle at all.</summary>
-    public bool Exists => (Height > FixedQ4816.Zero);
-}
-/// <summary>The compiled corner wrap of a <see cref="BodyHoldKind.Pull"/> row: how a body traversing to the side end of
-/// its face gets round an outside corner onto the face past it. Zeroed, and inert, on a row that authors none.</summary>
-/// <param name="Depth">How far past the corner, along the new face, the body's middle arrives, world units at unit
-/// scale.</param>
-/// <param name="DurationTicks">How long the wrap takes, in engine ticks; zero for a row with no corner wrap.</param>
-public readonly record struct FixedBodyCorner(
-    FixedQ4816 Depth,
-    ulong DurationTicks
-) {
-    /// <summary>Gets whether the row authors a corner wrap at all.</summary>
-    public bool Exists => (DurationTicks != 0UL);
-}
 /// <summary>
 /// One compiled hold: the fixed-point form of an authored hold row, in the ordered list a kit's motion row
 /// declares. <see cref="BodyMotionOp.ResolveHold"/> walks the list in order and takes the first hold the world
@@ -153,10 +127,6 @@ public readonly record struct FixedBodyCorner(
 /// <param name="SpendPerSecond">The rate that slot drains at, per second, while the body is commanded to move.</param>
 /// <param name="SpendRestingPerSecond">The rate that slot drains at, per second, while nothing is commanded.</param>
 /// <param name="RestorePerSecond">The rate that slot refills at, per second.</param>
-/// <param name="Mantle">How a body climbing off the end of this row's face gets onto what lies past it. A row
-/// carrying one also keeps the body on its face where nothing lies past the edge.</param>
-/// <param name="Corner">How a body traversing off the side of this row's face gets round an outside corner onto the
-/// face past it.</param>
 /// <param name="Medium">The displacement law of a <see cref="BodyHoldBond.Medium"/> bond; zeroed on every
 /// other.</param>
 /// <param name="Gravity">The vertical arc a <see cref="BodyHoldKind.Gravity"/> or <see cref="BodyHoldKind.Lift"/>
@@ -167,6 +137,8 @@ public readonly record struct FixedBodyCorner(
 /// whose channel decays rather than clamps).</param>
 /// <param name="Thrust">The fraction of the kit's resolved move speed the <c>MoveUp</c> role commands vertically
 /// while this row holds, in every bond; <c>0</c> is no thrust at all.</param>
+/// <param name="EdgeReach">Height of the hold edge guard.</param>
+/// <param name="TrackAlignment">Minimum dot product between successive surface normals.</param>
 public readonly record struct FixedBodyHold(
     BodyHoldBond Bond,
     BodyHoldKind Kind,
@@ -188,8 +160,8 @@ public readonly record struct FixedBodyHold(
     FixedQ4816 SpendPerSecond,
     FixedQ4816 SpendRestingPerSecond,
     FixedQ4816 RestorePerSecond,
-    FixedBodyMantle Mantle,
-    FixedBodyCorner Corner,
+    FixedQ4816 EdgeReach,
+    FixedQ4816 TrackAlignment,
     FixedBodyMedium Medium,
     FixedBodyHoldGravity Gravity,
     FixedVerticalEnvelope Envelope,
@@ -222,16 +194,13 @@ public readonly record struct FixedBodyHold(
 /// that spends nothing.</param>
 /// <param name="RestoreState">The body-lane state slot the hold refills while held, or <see langword="null"/> for a hold
 /// that restores nothing.</param>
-/// <param name="MantleState">The body-lane Timer slot a mantle starts for its length, or <see langword="null"/>.</param>
 public readonly record struct FixedBodyHoldNames(
     string Name,
     string? SpendState,
-    string? RestoreState,
-    string? MantleState
+    string? RestoreState
 ) {
-    /// <summary>Gets whether the row names a state slot it writes while held: one it spends, restores or times a mantle
-    /// with.</summary>
-    public bool WritesState => ((SpendState is not null) || (RestoreState is not null) || (MantleState is not null));
+    /// <summary>Gets whether the row names a state slot it writes while held: one it spends or restores.</summary>
+    public bool WritesState => ((SpendState is not null) || (RestoreState is not null));
 }
 /// <summary>A kit's compiled hold list in preference order: each row (<see cref="FixedBodyHold"/>, plain memory the
 /// resolve reads by reference) and its names (<see cref="FixedBodyHoldNames"/>) at the same index. The list never

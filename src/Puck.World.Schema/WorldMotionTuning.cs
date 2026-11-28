@@ -35,7 +35,7 @@ namespace Puck.World;
 /// <c>WorldBody.FixedYaw</c>, the frame a <see cref="ChannelFrame.Heading"/> pair moves in) holds, and the
 /// attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored
 /// under <see cref="MotionMoveFrame.Heading"/>, where attitude is the integrated heading by construction.
-/// <see langword="true"/> is the default.</param>
+/// Omission leaves the attitude unsnapped.</param>
 /// <param name="Holds">The ordered list of what may hold this body — see <see cref="WorldHold"/> — read by the
 /// <c>ResolveHold</c>/<c>ApplyHold</c> operations. A Motion-kind kit authoring none refuses validation by name: the
 /// hold list is the only spelling of a vertical channel, so a kit with no vertical law of its own still authors
@@ -55,17 +55,19 @@ namespace Puck.World;
 /// surface no higher than this above where it started. Read only by a program that owns the vertical contact
 /// channel, and never while the body is airborne or held by a pull. Zero, the default, never steps. Must be finite
 /// and non-negative, and a positive value must remain positive after Q48.16 compilation.</param>
+/// <param name="Factors">The live multipliers read by the motion program.</param>
 public sealed record WorldMotion(
     WorldSpeed Speed,
     WorldTurn Turn,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldShaping>? Shaping = null,
     MotionMoveFrame MoveFrame = MotionMoveFrame.World,
-    bool FacingSnap = true,
+    bool FacingSnap = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldHold>? Holds = null,
     [property: JsonPropertyName("upTurn"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldUpTurnRates? UpTurnRaw = null,
     [property: JsonPropertyName("obstruction"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldObstructionLatch? ObstructionRaw = null,
-    float GroundSnap = 0.3f,
-    float StepHeight = 0f
+    float GroundSnap = 0f,
+    float StepHeight = 0f,
+    WorldMotionFactors? Factors = null
 ) {
     /// <summary>Gets the obstruction witness latch tuning, defaulted when the kit authors none.</summary>
     [JsonIgnore]
@@ -74,6 +76,16 @@ public sealed record WorldMotion(
     [JsonIgnore]
     public WorldUpTurnRates UpTurn => (UpTurnRaw ?? WorldUpTurnRates.Default);
 }
+/// <summary>Multiplier inputs for physical quantities. Omission uses world units, "$size" reads the admitted
+/// geometric size, and a body counter supplies an independently authored factor.</summary>
+public sealed record WorldMotionFactors(
+    [property: DocumentText("a body counter or $size")] string? Speed = null,
+    [property: DocumentText("a body counter or $size")] string? Launch = null,
+    [property: DocumentText("a body counter or $size")] string? Gravity = null,
+    [property: DocumentText("a body counter or $size")] string? Caps = null,
+    [property: DocumentText("a body counter or $size")] string? Medium = null,
+    [property: DocumentText("a body counter or $size")] string? Reach = null
+);
 /// <summary>How fast a body's up axis may turn to follow ambient gravity versus a measured ground contact, both as
 /// the HALF angle the steering rotor is built from (a rate of <c>r</c> turns the body a half angle of <c>r</c>
 /// radians in one second — an actual reorientation of <c>2r</c> radians).</summary>
@@ -85,7 +97,7 @@ public sealed record WorldMotion(
 /// kit's own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread
 /// across a few ticks. Both rates must remain positive after Q48.16 compilation.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldUpTurnRates(float Field = 1.5707963267948966f, float Contact = 6.283185307179586f) {
+public sealed record WorldUpTurnRates(float Field = 0f, float Contact = 0f) {
     /// <summary>Gets the rates every kit authoring none advances under.</summary>
     public static WorldUpTurnRates Default { get; } = new();
 }
@@ -102,7 +114,7 @@ public sealed record WorldUpTurnRates(float Field = 1.5707963267948966f, float C
 /// at all — absorbs ordinary query noise near a surface (a gradient/quantization boundary, or a body settled into a
 /// wall/ground corner under blended contact geometry). Must convert to a positive exact whole engine-tick count.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldObstructionLatch(float Displacement = 2f, float IdleThreshold = 0.05f, decimal GraceSeconds = 0.5m) {
+public sealed record WorldObstructionLatch(float Displacement = 0f, float IdleThreshold = 0f, decimal GraceSeconds = 0m) {
     /// <summary>Gets the latch every kit authoring none advances under.</summary>
     public static WorldObstructionLatch Default { get; } = new();
 }
@@ -124,14 +136,8 @@ public readonly record struct WorldMotionDefaults(
     float TurnSpeed,
     float MaxSmoothError
 ) {
-    /// <summary>Gets the inert profileless fallback — the smallest positive speeds the validator's finite-and-
-    /// positive floor admits, so an unseated stand-in with no profile advances negligibly rather than not at
-    /// all.</summary>
-    public static WorldMotionDefaults Default { get; } = new(
-        MaxSmoothError: 0.01f,
-        MoveSpeed: 0.01f,
-        TurnSpeed: 0.01f
-    );
+    /// <summary>Gets the motion of an unconfigured world.</summary>
+    public static WorldMotionDefaults Default => default;
 }
 /// <summary>An authored inclusive bound on one overridable motion scalar — the reusable shape every
 /// overridable scalar clamps through (today: <see cref="WorldSpeed.Envelope"/>). Applied at the
@@ -190,7 +196,7 @@ public sealed record WorldTurn(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ReferenceSpeed = null,
     float Falloff = 1f,
     float PitchRate = 0f,
-    float MaxPitch = 1.2f
+    float? MaxPitch = null
 );
 /// <summary>The along-the-target (whole vector) or along-the-heading (drive longitudinal) facet of one
 /// <see cref="WorldShaping"/> row. An absent convergence rate means exact, immediate convergence; zero is never a
@@ -367,6 +373,12 @@ public static class WorldMotionTuningFactory {
                 paramName: nameof(tuning)
             );
         }
+        int Factor(string? source) => source switch {
+            null => 0,
+            "$size" => -1,
+            _ when stateSlots is not null && stateSlots.TryGetValue(source, out var slot) => slot + 1,
+            _ => throw new ArgumentException($"Unknown motion factor '{source}'."),
+        };
         var recencyFacts = new List<ActionFact>();
         var recencyWindows = new List<ulong>();
         var shaping = CompileShaping(
@@ -421,13 +433,14 @@ public static class WorldMotionTuningFactory {
                 ReferenceSpeed: FixedQ4816.FromDouble(value: (tuning.Turn.ReferenceSpeed ?? 0f)),
                 Falloff: FixedQ4816.FromDouble(value: tuning.Turn.Falloff),
                 PitchRate: FixedQ4816.FromDouble(value: tuning.Turn.PitchRate),
-                MaxPitch: FixedQ4816.FromDouble(value: tuning.Turn.MaxPitch)
+                MaxPitch: FixedQ4816.FromDouble(value: tuning.Turn.MaxPitch ?? (float)(Math.PI / 2 - 1.0 / FixedQ4816.One.Value))
             ),
             Shaping: shaping,
             ShapingRecencyFacts: recencyFacts.ToArray(),
             ShapingRecencyWindows: recencyWindows.ToArray(),
             HoldGates: holdGates,
             HoldRestoreGates: holdRestoreGates,
+            Factors: new(Factor(tuning.Factors?.Speed), Factor(tuning.Factors?.Launch), Factor(tuning.Factors?.Gravity), Factor(tuning.Factors?.Caps), Factor(tuning.Factors?.Medium), Factor(tuning.Factors?.Reach)),
             MoveFrame: tuning.MoveFrame,
             FacingSnap: tuning.FacingSnap,
             UpTurn: new FixedUpTurnRates(

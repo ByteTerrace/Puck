@@ -27,7 +27,7 @@ public sealed class CrossingHandoffTokenLawTests {
             Identity: null,
             Source: default,
             BodyColor: default,
-            CatalogRig: 0,
+
             Mobility: new WorldMobilityIdentity(
                 DepartedFrom: new WorldEntityAddress(
                     Authority: "machine-a/boot",

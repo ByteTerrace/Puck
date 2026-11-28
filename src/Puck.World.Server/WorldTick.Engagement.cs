@@ -497,7 +497,7 @@ public sealed partial class WorldTick {
                     continue;
                 }
 
-                var radius = (facet.BoardRadius * mount.Scale);
+                var radius = mount.EngageReach(facet.BoardRadius);
                 var distance = (mount.FixedPosition - body.FixedPosition).LengthSquared;
                 var subject = GrantSubject.Body(index: index);
 

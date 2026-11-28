@@ -6,10 +6,6 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
-    // How closely a tracking probe's normal must still agree with the held normal for it to be the same face:
-    // cos 60 degrees. A representation tolerance rather than a feel knob — it separates the face the body is on,
-    // turning, from a different face entirely, and one step of travel turns a real face by far less than this.
-    private static readonly FixedQ4816 HoldTrackAlignment = FixedQ4816.FromDouble(value: 0.5);
     private FixedBodyHoldList m_holds = FixedBodyHoldList.Empty;
     private int m_holdIndex = -1;
 
@@ -151,9 +147,9 @@ public sealed partial class WorldBody {
     // The row the body holds, read in place; only while Holding.
     private ref readonly FixedBodyHold HeldRow => ref m_holds[m_holdIndex];
 
-    // The register slots one hold row writes, resolved against this body's register file: what it spends, restores and
-    // times a mantle with, or -1 for none.
-    private readonly record struct HoldRowSlots(int Spend, int Restore, int Mantle);
+    // The register slots one hold row writes, resolved against this body's register file: what it spends and
+    // restores, or -1 for none.
+    private readonly record struct HoldRowSlots(int Spend, int Restore);
 
     // A view derived from m_holds and m_actionStateDefinitions, both replaced whole and never written in place, so the
     // pair of references it was resolved against is its version. HoldSlots is its only reader and rebuilds it when
@@ -170,7 +166,6 @@ public sealed partial class WorldBody {
                 ref readonly var names = ref m_holds.Names(index: row);
 
                 slots[row] = new HoldRowSlots(
-                    Mantle: StateSlotNamed(name: names.MantleState),
                     Restore: StateSlotNamed(name: names.RestoreState),
                     Spend: StateSlotNamed(name: names.SpendState)
                 );
@@ -360,7 +355,7 @@ public sealed partial class WorldBody {
             TryCommandedDirection(direction: out _, intent: in intent)
         ) {
             var fullStep = FixedTickConversion.ShareOfStep(
-                perSecond: (hold.Speed * m_scale),
+                perSecond: (hold.Speed * MotionFactor(m_tuning.Factors.Speed)),
                 stepTicks: stepTicks
             );
             var share = ((fullStep > FixedQ4816.Zero)
@@ -509,7 +504,7 @@ public sealed partial class WorldBody {
             candidate: out var hit,
             direction: in direction,
             origin: in origin,
-            reach: (hold.Reach * m_scale)
+            reach: (hold.Reach * MotionFactor(m_tuning.Factors.Reach))
         )) {
             return false;
         }
@@ -528,64 +523,8 @@ public sealed partial class WorldBody {
         return true;
     }
 
-    // The body span every reach-past probe is measured in: the probe sits a mid-height above the feet and the body
-    // stands one standoff out from whatever it holds, so this is how far a body has to travel to arrive on a face
-    // whose edge it has just cleared.
     private FixedQ4816 HoldSpan => (HoldProbeHeight + HoldStandoff);
 
-    // Reaches past a face whose edge the body has just cleared: up the last tangent by one body span and in past
-    // that face by one body width, then the ordinary probes from there. A body climbing a wall loses the wall when
-    // its middle passes the lip, and what it is reaching for is over the lip, not below its feet — this is the one
-    // probe that can see it. On a hit the body ARRIVES on the face, one body span off it along its own normal,
-    // which is what standing on a ledge is.
-    private bool TryReachPastLostSurface(in FixedBodyHold hold, in FixedVector3 lostNormal, in FixedVector3 lostTangent, in FixedVector3 up, out FixedSurfaceAttachCandidate candidate) {
-        candidate = default;
-
-        if (
-            (lostNormal == FixedVector3.Zero) ||
-            (lostTangent == FixedVector3.Zero)
-        ) {
-            return false;
-        }
-
-        var span = HoldSpan;
-        var standoff = HoldStandoff;
-        var origin = ((HoldProbeOrigin + (lostTangent * span)) - (lostNormal * (standoff + standoff)));
-        var reach = ((hold.Reach * m_scale) + standoff);
-
-        if (
-            (hold.ConeAdmitsBelow && TryCastHoldable(
-            candidate: out var below,
-            direction: -up,
-            maxDistance: reach,
-            origin: in origin
-        ) && hold.ConeAdmits(alignment: FixedVector3.Dot(
-            left: below.Normal.Normalize(),
-            right: up
-        )))
-        ) {
-            candidate = (below with { Normal = below.Normal.Normalize() });
-
-            return true;
-        }
-        if (
-            (hold.ConeAdmitsAbove && TryCastHoldable(
-            candidate: out var above,
-            direction: in up,
-            maxDistance: reach,
-            origin: in origin
-        ) && hold.ConeAdmits(alignment: FixedVector3.Dot(
-            left: above.Normal.Normalize(),
-            right: up
-        )))
-        ) {
-            candidate = (above with { Normal = above.Normal.Normalize() });
-
-            return true;
-        }
-
-        return false;
-    }
     // Whether a held surface row has been outlived by the body simply standing: the contact resolve has stood the
     // body on something walkable and the body has stopped pulling itself along the face. A body still driving up a
     // face keeps holding it however close the ground is, which is what lets a hold be taken at a wall's foot.
@@ -612,9 +551,7 @@ public sealed partial class WorldBody {
         }
     }
     private void ResolveHoldRows(ref BodyMotionScratch scratch) {
-        if (Mantling || Wrapping) {
-            // The move owns the body's translation until it lands, so no row is taken or tracked meanwhile. A mantle
-            // holds no row; a wrap keeps the row it began under, already on the face it arrives at.
+        if (ExclusiveTravel) {
             SetFreeAttitude(scratch: ref scratch);
 
             return;
@@ -622,18 +559,9 @@ public sealed partial class WorldBody {
 
         var up = HoldGravityUp;
         var previousIndex = m_holdIndex;
-        var previousNormal = m_holdNormal;
-        var previousTangent = HoldTangentForward(
-            normal: in previousNormal,
-            up: in up
-        );
         var chosen = -1;
         var normal = FixedVector3.Zero;
         var anchor = FixedVector3.Zero;
-        var arrive = false;
-        // Whether the face the body was holding has ENDED, as opposed to the row having been released, spent out, or
-        // outlived by the body standing. Only an ended face is worth reaching past.
-        var lostFace = false;
         // Whether the drive pass found a face this tick, taken or still dwelling; the dwell lasts only while it does.
         var driving = false;
 
@@ -749,49 +677,8 @@ public sealed partial class WorldBody {
                     break;
                 }
 
-                lostFace = (previousNormal != FixedVector3.Zero);
             }
         }
-        if (
-            lostFace &&
-            (HoldAdvance(
-                intent: in scratch.Intent,
-                normal: in previousNormal,
-                up: in up
-            ) > FixedQ4816.Zero)
-        ) {
-            // The body was travelling along a face whose edge it has just cleared, so what it is arriving at is past
-            // that edge, not under its feet. This outranks the ordinary pass, whose probes cannot see past an edge
-            // at all.
-            for (var index = 0; (index < m_holds.Length); index++) {
-                ref readonly var hold = ref m_holds[index];
-
-                if (
-                    (hold.Bond != BodyHoldBond.Surface) ||
-                    !HoldEligible(
-                    index: index,
-                    intent: in scratch.Intent
-                )
-                ) {
-                    continue;
-                }
-                if (TryReachPastLostSurface(
-                    candidate: out var reached,
-                    hold: in hold,
-                    lostNormal: in previousNormal,
-                    lostTangent: in previousTangent,
-                    up: in up
-                )) {
-                    anchor = reached.Point;
-                    arrive = true;
-                    chosen = index;
-                    normal = reached.Normal;
-
-                    break;
-                }
-            }
-        }
-
         if (chosen != m_holdIndex) {
             m_holdSpendAccumulator.Reset();
             m_holdRestoreAccumulator.Reset();
@@ -813,20 +700,11 @@ public sealed partial class WorldBody {
 
         ref readonly var held = ref m_holds[chosen];
 
-        if (arrive) {
-            m_position = ((anchor + (normal * HoldSpan)) - (FixedVector3.UnitY * HoldProbeHeight));
-            m_positionAccumulator.Reset();
-            m_planarVelocity = FixedVector3.Zero;
-            m_verticalVelocity = FixedQ4816.Zero;
-            m_verticalVelocityAccumulator.Reset();
-            ClearBallisticTangent();
-            scratch.NextPosition = m_position;
-        }
         if (held.Speed > FixedQ4816.Zero) {
             // The row's own travel speed along its tangent plane, replacing the kit's resolved move speed for as
             // long as it holds; a row authoring none rides the kit's. Scaled like every other speed the resolved
             // kit reads, so a shrunk body climbs proportionally slower rather than at the row's full authored rate.
-            scratch.MoveSpeed = (held.Speed * m_scale);
+            scratch.MoveSpeed = (held.Speed * MotionFactor(m_tuning.Factors.Speed));
         }
 
         RestoreHold(
@@ -855,16 +733,7 @@ public sealed partial class WorldBody {
         Right = (1 << 3),
     }
 
-    // How many heights between the body's middle and a mantle's reach are probed for the end of the face. The lowest
-    // that misses bounds the edge from above, so the raise the mantle proves overshoots the edge by at most one gap.
-    private const int MantleLipSamples = 4;
-
-    // Whether a mantle is carrying the body: the exclusive move TryBeginMantle starts, with no row held while it runs.
-    private bool Mantling => ((m_holdIndex < 0) && m_timedMove.IsActive && m_timedMove.Motion.Exclusive);
-
-    // Whether an exclusive move is carrying a body a pull still holds: the wrap round a corner TryBeginCornerWrap
-    // starts, whose held face is the one the move arrives on. The row is neither probed nor seated to until it lands.
-    private bool Wrapping => (m_timedMove.IsActive && m_timedMove.Motion.Exclusive && HoldOwnsVerticalChannel);
+    private bool ExclusiveTravel => m_timedMove.IsActive && m_timedMove.Motion.Exclusive;
 
     // The commanded planar direction in world space, before any surface bends it: a world-framed pair is the seat's own
     // world axes carried into the body's up frame, a heading-framed pair is the body's forward and right.
@@ -958,34 +827,25 @@ public sealed partial class WorldBody {
         );
     }
     // Whether the held face is still there, the same face and inside the row's cone, behind a point. The track probe
-    // asks it of the body's middle, the edge guard of the points the body is about to move over, and a corner wrap of
+    // asks it of the body's middle, the edge guard of the points the body is about to move over, and a surface query of
     // where its sweeps ended against the face it found. `normal` is the face's unit normal.
     private bool TryFaceBehind(in FixedBodyHold hold, in FixedVector3 origin, in FixedVector3 normal, in FixedVector3 up, out FixedSurfaceAttachCandidate candidate) {
-        candidate = default;
+        if (normal == FixedVector3.Zero || !TryTakeHoldAlong(in hold, in origin, -normal, in up, out candidate)) {
+            candidate = default;
+            return false;
+        }
+        if (hold.TrackAlignment != FixedQ4816.One) {
+            return FixedVector3.Dot(candidate.Normal, normal) >= hold.TrackAlignment;
+        }
 
-        return (
-            (normal != FixedVector3.Zero) &&
-            TryTakeHoldAlong(
-                candidate: out candidate,
-                direction: -normal,
-                hold: in hold,
-                origin: in origin,
-                up: in up
-            ) &&
-            (FixedVector3.Dot(
-                left: candidate.Normal,
-                right: normal
-            ) >= HoldTrackAlignment)
-        );
+        // Collider indices belong to the current field. Resolve both ends against that same field image.
+        return TryTakeHoldAlong(in hold, m_holdAnchor + normal * HoldStandoff, -normal, in up, out var previous) &&
+            previous.Source == candidate.Source && previous.ColliderIndex == candidate.ColliderIndex;
     }
-    // A pull row with a mantle keeps its body on the face. Each direction the command or an impulse would move it is
-    // probed one body extent ahead: where the face ends above within the mantle's reach, a landing is proven and the
-    // mantle begins; where it ends at a side and the row's corner wrap finds and proves the face past it, the wrap
-    // begins; where it ends and nothing is proven, that part of the motion is refused for the step, so the body hangs
-    // at the edge instead of walking or leaping off it. A row with a corner wrap and no mantle wraps and guards nothing.
+    // Clip commanded travel where the current hold ends.
     private void GuardHeldFace(in FixedBodyHold hold, in FixedVector3 gravityUp, ref BodyMotionScratch scratch) {
         if (
-            (!hold.Mantle.Exists && !hold.Corner.Exists) ||
+            (hold.EdgeReach <= FixedQ4816.Zero) ||
             (hold.Kind != BodyHoldKind.Pull) ||
             (HoldTangentForward(normal: in m_holdNormal, up: in gravityUp) == FixedVector3.Zero) ||
             (m_tuning.MoveFrame.SubmitsWorldAxes() && (scratch.FaceInto == FixedVector3.Zero))
@@ -993,107 +853,34 @@ public sealed partial class WorldBody {
             return;
         }
 
-        var (forward, strafe) = PlanarIntent(intent: in scratch.Intent);
-        var (along, across) = CommandOnFace(
-            forward: forward,
-            into: in scratch.FaceInto,
-            right: in scratch.Right,
-            strafe: strafe
-        );
-
-        // An impulse along the face (a leap) carries the body as the command does, so the edges are read for where the
-        // two together take it.
-        if (m_overlayRemaining != 0UL) {
-            along = ((along * scratch.MoveSpeed) + FixedVector3.Dot(left: m_overlayVelocity, right: scratch.Facing));
-            across = ((across * scratch.MoveSpeed) + FixedVector3.Dot(left: m_overlayVelocity, right: scratch.Right));
-        }
-
+        var (along, across) = HeldMotionInput(ref scratch);
         var edges = HeldFaceEdges(
             across: across,
             along: along,
             gravityUp: in gravityUp,
             hold: in hold,
-            lipRaise: out var lipRaise,
             right: in scratch.Right
         );
 
-        if (
-            (lipRaise > FixedQ4816.Zero) &&
-            TryBeginMantleOver(hold: in hold, lipRaise: lipRaise, scratch: ref scratch)
-        ) {
-            return;
-        }
-        if (
-            hold.Corner.Exists &&
-            ((edges & (FaceEdges.Left | FaceEdges.Right)) != 0) &&
-            TryBeginCornerWrap(
-                gravityUp: in gravityUp,
-                hold: in hold,
-                scratch: ref scratch,
-                traverse: (((edges & FaceEdges.Right) != 0) ? scratch.Right : -scratch.Right)
-            )
-        ) {
-            return;
-        }
-        if (
-            !hold.Mantle.Exists ||
-            (edges == FaceEdges.None)
-        ) {
-            return;
-        }
+        if (edges == FaceEdges.None) { return; }
 
         scratch.FaceGuard = edges;
-
-        // What the guard refuses of the command it refuses of an impulse, so a leap ends at the edge its face ends at.
-        if (m_overlayRemaining != 0UL) {
-            var (leapAlong, leapAcross) = GuardFace(
-                command: (FixedVector3.Dot(left: m_overlayVelocity, right: scratch.Facing), FixedVector3.Dot(left: m_overlayVelocity, right: scratch.Right)),
-                guard: edges
-            );
-
-            m_overlayVelocity = ((scratch.Facing * leapAlong) + (scratch.Right * leapAcross));
-
-            if (m_overlayVelocity == FixedVector3.Zero) {
-                CancelImpulse();
-            }
-        }
     }
-    // The directions, of those a motion (along, across) on the held face takes the body in, in which the face ends
-    // within one body extent. `lipRaise` is the lowest probed height above the feet at which the face has ended above a
-    // body moving up it, within the row's mantle reach, or zero: the raise a mantle clears the edge by. A row with no
-    // mantle is not probed above or below.
-    private FaceEdges HeldFaceEdges(in FixedBodyHold hold, in FixedVector3 gravityUp, in FixedVector3 right, FixedQ4816 along, FixedQ4816 across, out FixedQ4816 lipRaise) {
+    private (FixedQ4816 Along, FixedQ4816 Across) HeldMotionInput(ref BodyMotionScratch scratch) {
+        var (forward, strafe) = PlanarIntent(in scratch.Intent);
+        var (along, across) = CommandOnFace(forward, strafe, in scratch.FaceInto, in scratch.Right);
+        if (m_overlayRemaining == 0) { return (along, across); }
+        return (along * scratch.MoveSpeed + FixedVector3.Dot(m_overlayVelocity, scratch.Facing),
+            across * scratch.MoveSpeed + FixedVector3.Dot(m_overlayVelocity, scratch.Right));
+    }
+
+    private FaceEdges HeldFaceEdges(in FixedBodyHold hold, in FixedVector3 gravityUp, in FixedVector3 right, FixedQ4816 along, FixedQ4816 across) {
         var edges = FaceEdges.None;
 
-        lipRaise = FixedQ4816.Zero;
-
-        if (hold.Mantle.Exists && (along > FixedQ4816.Zero)) {
-            var middle = HoldProbeHeight;
-            var top = (hold.Mantle.Height * m_scale);
-
-            for (var sample = 1; (sample <= MantleLipSamples); sample++) {
-                var height = (middle + (((top - middle) * FixedQ4816.FromInteger(value: sample)) / FixedQ4816.FromInteger(value: MantleLipSamples)));
-
-                if (TryFaceBehind(
-                    candidate: out _,
-                    hold: in hold,
-                    normal: in m_holdNormal,
-                    origin: (m_position + (m_up * height)),
-                    up: in gravityUp
-                )) {
-                    continue;
-                }
-
-                lipRaise = height;
-
-                if (sample == 1) {
-                    edges |= FaceEdges.Up;
-                }
-
-                break;
-            }
+        if (along > FixedQ4816.Zero && !TryFaceBehind(candidate: out _, hold: in hold, normal: in m_holdNormal,
+            origin: HoldProbeOrigin + m_up * (hold.EdgeReach * MotionFactor(m_tuning.Factors.Reach)), up: in gravityUp)) {
+            edges |= FaceEdges.Up;
         } else if (
-            hold.Mantle.Exists &&
             (along < FixedQ4816.Zero) &&
             !TryFaceBehind(
             candidate: out _,
@@ -1127,20 +914,7 @@ public sealed partial class WorldBody {
 
         return edges;
     }
-    // Begins a mantle over an edge HeldFaceEdges found at `lipRaise`: the tight raise first, just over the edge, and the
-    // row's full reach second, which clears what stands on the edge (a rail) when the tight one is blocked.
-    private bool TryBeginMantleOver(in FixedBodyHold hold, FixedQ4816 lipRaise, ref BodyMotionScratch scratch) {
-        var top = (hold.Mantle.Height * m_scale);
-
-        return (
-            TryBeginMantle(hold: in hold, raise: lipRaise, scratch: ref scratch) ||
-            ((lipRaise < top) && TryBeginMantle(hold: in hold, raise: top, scratch: ref scratch))
-        );
-    }
-    // Whether a firing's planar impulse would be stopped whole by the edge of the face a pull holds the body on: the
-    // face ends, within one body extent, every way the impulse would carry it. Such a firing is refused, so nothing it
-    // would have spent is spent. An impulse up a face that ends above with a landing the body's sweep proves begins the
-    // mantle in the firing's place.
+    // Refuse the whole firing if the edge clips every component of its impulse.
     private bool ImpulseStopsAtFaceEdge(CompiledBodyInstruction[] effects, ref BodyMotionScratch scratch) {
         if (!Holding) {
             return false;
@@ -1149,7 +923,7 @@ public sealed partial class WorldBody {
         ref readonly var hold = ref HeldRow;
 
         if (
-            !hold.Mantle.Exists ||
+            hold.EdgeReach <= FixedQ4816.Zero ||
             (hold.Kind != BodyHoldKind.Pull)
         ) {
             return false;
@@ -1168,8 +942,8 @@ public sealed partial class WorldBody {
             ) {
                 continue;
             }
-            if (Wrapping) {
-                // The wrap owns the translation, so an impulse fired under it would be spent and never travelled.
+            if (ExclusiveTravel) {
+                // The exclusive move owns the translation, so an impulse fired under it would be spent and never travelled.
                 return true;
             }
 
@@ -1183,395 +957,16 @@ public sealed partial class WorldBody {
                 along: along,
                 gravityUp: in gravityUp,
                 hold: in hold,
-                lipRaise: out var lipRaise,
-                right: in right
+                    right: in right
             );
 
             if (GuardFace(command: (along, across), guard: edges) != (FixedQ4816.Zero, FixedQ4816.Zero)) {
                 continue;
             }
-            if (lipRaise > FixedQ4816.Zero) {
-                _ = TryBeginMantleOver(hold: in hold, lipRaise: lipRaise, scratch: ref scratch);
-            }
-
             return true;
         }
 
         return false;
-    }
-    // Begins a traverse round an outside corner, when the row's own probe finds the face past it and the body's own
-    // sweep proves the way: out along the traverse until the body stands one standoff off the new face, then in along
-    // that face to the row's corner depth. The probe looks back at the corner from beyond it, one corner depth behind the
-    // held face, so the face it finds is the one the body arrives on; it must lie inside the row's cone, face the way
-    // the body is going, and be another face than the held one. The body keeps its row, which takes the new face at
-    // once, and travels as an exclusive timed move through the corner of the proven path, turning to face the new face
-    // where the row's forward is its surface. A wrap carries a body only where both sweeps passed and where the new
-    // face still stands behind where they ended, which is what keeps it out of geometry and on a face at arrival.
-    private bool TryBeginCornerWrap(in FixedBodyHold hold, in FixedVector3 gravityUp, in FixedVector3 traverse, ref BodyMotionScratch scratch) {
-        if (
-            !CanStartTimedMove ||
-            (m_contactField is not { } field) ||
-            (m_collider is null)
-        ) {
-            return false;
-        }
-
-        var standoff = HoldStandoff;
-        var depth = (hold.Corner.Depth * m_scale);
-        var probe = HoldProbeOrigin;
-
-        if (
-            !TryTakeHoldAlong(
-                candidate: out var past,
-                direction: -traverse,
-                hold: in hold,
-                origin: ((probe + (traverse * (standoff + standoff))) - (m_holdNormal * (standoff + depth))),
-                up: in gravityUp
-            ) ||
-            (FixedVector3.Dot(left: past.Normal, right: m_holdNormal) >= HoldTrackAlignment)
-        ) {
-            return false;
-        }
-
-        var turned = FixedVector3.Dot(left: past.Normal, right: traverse);
-
-        if (turned < HoldTrackAlignment) {
-            return false;
-        }
-
-        // Where the body's middle arrives, and how far along the traverse it must go before the rest of the way runs
-        // level with the new face.
-        var offset = ((past.Point + (past.Normal * standoff)) - probe);
-        var outDistance = (FixedVector3.Dot(left: offset, right: past.Normal) / turned);
-
-        if (outDistance <= FixedQ4816.Zero) {
-            return false;
-        }
-
-        var start = m_position;
-        var still = FixedVector3.Zero;
-        var step = ContactStep(field: field, scratch: ref scratch);
-        var corner = (start + (traverse * outDistance));
-        var around = corner;
-        var outward = step.Sweep(position: ref around, previousPosition: in start, velocity: ref still);
-
-        if (
-            (outward.Refusal != ContactRefusal.None) ||
-            outward.Unproved
-        ) {
-            return false;
-        }
-
-        var landed = (around + ((start + offset) - corner));
-        var inward = step.Sweep(position: ref landed, previousPosition: in around, velocity: ref still);
-
-        if (
-            (inward.Refusal != ContactRefusal.None) ||
-            inward.Unproved ||
-            (FixedVector3.Dot(left: (landed - start), right: traverse) <= FixedQ4816.Zero) ||
-            !TryFaceBehind(
-                candidate: out var arrived,
-                hold: in hold,
-                normal: past.Normal,
-                origin: (landed + (m_up * HoldProbeHeight)),
-                up: in gravityUp
-            )
-        ) {
-            return false;
-        }
-
-        var travel = (landed - start);
-        var frame = TimedYawFrame(up: scratch.Up, attitudeUp: scratch.AttitudeUp).Conjugate();
-        var startYaw = (frame * scratch.Orientation).Yaw();
-        var turn = FixedQ4816.Zero;
-
-        if (hold.Forward == BodyHoldForward.Surface) {
-            var facing = frame.Rotate(vector: -arrived.Normal);
-            var level = new FixedVector3(
-                X: facing.X,
-                Y: FixedQ4816.Zero,
-                Z: facing.Z
-            );
-
-            if (level != FixedVector3.Zero) {
-                turn = FixedQ4816.WrapAngle(radians: (level.Yaw() - startYaw));
-            }
-        }
-
-        m_timedMove = new(
-            ElapsedTicks: 0UL,
-            Motion: new FixedTimedMove(
-                Arc: ((around - start) - (travel / FixedQ4816.FromInteger(value: 2L))),
-                Curve: BodyMotionCurve.Smoothstep,
-                Displacement: travel,
-                DurationTicks: hold.Corner.DurationTicks,
-                Exclusive: true,
-                Yaw: turn
-            ),
-            StartYaw: startYaw
-        );
-
-        if (HasTimedYaw) {
-            m_rotationAccumulator.Reset();
-        }
-
-        m_holdAnchor = arrived.Point;
-        m_holdNormal = arrived.Normal;
-        m_planarVelocity = FixedVector3.Zero;
-        m_verticalVelocity = FixedQ4816.Zero;
-        m_verticalVelocityAccumulator.Reset();
-        ClearBallisticTangent();
-        CancelImpulse();
-        scratch.FaceGuard = FaceEdges.None;
-
-        return true;
-    }
-    // Begins a mantle over the edge above the body, when the body's own sweep proves one: raised by `raise`, stepped
-    // the mantle's depth into the face, and lowered onto walkable support (FixedStepUp.TryStep, the step a kerb
-    // takes) that it stands on rather than rolls off (FixedStepUp.Stands: a top too narrow for the landing leaves its
-    // axis over the drop beyond, and she hangs instead). The landing it proves is the only place a mantle carries a
-    // body, which is what keeps a mantle from putting one inside geometry or on an edge. The body lets go of its row and
-    // travels as an exclusive timed move (MantleMove), rising beside the face before it moves in over the edge.
-    private bool TryBeginMantle(in FixedBodyHold hold, FixedQ4816 raise, ref BodyMotionScratch scratch) {
-        if (
-            (hold.Mantle.DurationTicks == 0UL) ||
-            !TryFaceInto(
-            into: out var into,
-            normal: in m_holdNormal,
-            up: in scratch.Up
-        ) ||
-            !TryProveMantle(
-            depth: (hold.Mantle.Depth * m_scale),
-            into: in into,
-            raise: raise,
-            scratch: ref scratch,
-            travel: out var travel
-        )
-        ) {
-            return false;
-        }
-
-        m_timedMove = MantleMove(
-            durationTicks: hold.Mantle.DurationTicks,
-            curve: BodyMotionCurve.Smoothstep,
-            exitVelocity: FixedVector3.Zero,
-            raise: raise,
-            travel: in travel,
-            up: in scratch.Up
-        );
-
-        // `hold` is the row the body holds: a mantle begins only from the held face, which every caller guards.
-        if (
-            Holding &&
-            (HoldSlots(index: m_holdIndex).Mantle is var slot and >= 0)
-        ) {
-            ApplyRawState(
-                reason: "mantle",
-                requested: checked((long)hold.Mantle.DurationTicks),
-                slot: slot,
-                writer: "hold"
-            );
-            MarkDurableDirty(slot: slot);
-        }
-
-        LetGoForMantle(scratch: ref scratch);
-
-        return true;
-    }
-    // A mantle's exclusive move owns the body: it lets go of whatever row holds it (a climbed face, the ground it ran
-    // on), so `Mantling` reads true and no row seats or snaps it while the move carries it, and it drops the velocity
-    // and impulse it had, which the move's own exit hands back.
-    private void LetGoForMantle(ref BodyMotionScratch scratch) {
-        m_holdSpendAccumulator.Reset();
-        m_holdRestoreAccumulator.Reset();
-        m_holdAnchor = FixedVector3.Zero;
-        m_holdIndex = -1;
-        m_holdNormal = FixedVector3.Zero;
-        m_planarVelocity = FixedVector3.Zero;
-        m_verticalVelocity = FixedQ4816.Zero;
-        m_verticalVelocityAccumulator.Reset();
-        ClearBallisticTangent();
-        CancelImpulse();
-        scratch.FaceGuard = FaceEdges.None;
-        scratch.FaceInto = FixedVector3.Zero;
-    }
-    // The one proof every mantle passes, a climb's off the top of its face and a mantle action's off any ledge: raised
-    // by `raise`, carried `depth` along the level direction `into`, and lowered onto walkable support
-    // (FixedStepUp.TryStep, the step a kerb takes) that it stands on rather than rolls off (FixedStepUp.Stands). The
-    // landing it proves is the only place a mantle carries a body, which keeps a mantle out of geometry and off edges.
-    private bool TryProveMantle(in FixedVector3 into, FixedQ4816 raise, FixedQ4816 depth, ref BodyMotionScratch scratch, out FixedVector3 travel) {
-        travel = FixedVector3.Zero;
-
-        if (
-            !CanStartTimedMove ||
-            (m_contactField is not { } field) ||
-            (m_collider is null)
-        ) {
-            return false;
-        }
-
-        var start = m_position;
-        var still = FixedVector3.Zero;
-        var step = ContactStep(field: field, scratch: ref scratch);
-
-        if (!FixedStepUp.TryStep(
-            blocked: in start,
-            intended: (start + (into * depth)),
-            result: out var landing,
-            start: in start,
-            step: ref step,
-            stepHeight: raise,
-            up: in scratch.Up,
-            velocity: in still
-        ) || !FixedStepUp.Stands(
-            field: field,
-            groundNormal: landing.Resolution.GroundNormal,
-            orientation: scratch.Orientation,
-            position: landing.Position,
-            up: scratch.Up,
-            volumes: ScaledColliderVolumes()
-        )) {
-            return false;
-        }
-
-        travel = (landing.Position - start);
-
-        return true;
-    }
-    // A mantle's exclusive move: the quadratic Bézier from the body's feet to the landing whose control point stands
-    // `raise` straight above the start. It leaves straight up and arrives moving in over the top, never steps back from
-    // the face, and it peaks (raise − rise)² / (2·raise − rise) above the landing at most, a few millimetres for the
-    // raise the proof picks, so the body pulls onto the ledge rather than hopping over it. The timed move's arc is the curve's offset from its chord at the
-    // middle: (control − travel / 2) / 2.
-    private static WorldTimedBodyMove MantleMove(in FixedVector3 travel, in FixedVector3 up, FixedQ4816 raise, ulong durationTicks, BodyMotionCurve curve, in FixedVector3 exitVelocity) => new(
-        ElapsedTicks: 0UL,
-        ExitVelocity: exitVelocity,
-        Motion: new FixedTimedMove(
-            Arc: (((up * raise) - (travel / FixedQ4816.FromInteger(value: 2L))) / FixedQ4816.FromInteger(value: 2L)),
-            Curve: curve,
-            Displacement: travel,
-            DurationTicks: durationTicks,
-            Exclusive: true,
-            Yaw: FixedQ4816.Zero
-        ),
-        StartYaw: FixedQ4816.Zero
-    );
-
-    // How many raises a mantle action tries between a step and its height; the lowest that lands wins, so the body
-    // clears the ledge by at most one gap.
-    private const int MantleActionRaises = 4;
-
-    // Whether a mantle action's firing finds a ledge: the level direction the body is commanded to move meets a face
-    // steeper than a walkable slope within the action's reach, and a raise between the kit's step and the action's
-    // height proves a landing past its top that stands higher than a step. `move` is the exclusive move that carries the
-    // body there, leaving it at the action's share of the commanded speed. A body already moving under a timed move,
-    // or held to a face by a pull, finds none: a climb's own mantle owns the top of a held face. Every other row (the
-    // ground it runs on, the fall it is in) is a row a mantle lets go of.
-    private bool TryPrepareMantleAction(in CompiledBodyInstruction instruction, ref BodyMotionScratch scratch, out WorldTimedBodyMove move) {
-        move = default;
-
-        if (
-            m_timedMove.IsActive ||
-            HoldOwnsVerticalChannel ||
-            !CanStartTimedMove ||
-            (m_contactField is not { } field) ||
-            (m_collider is null)
-        ) {
-            return false;
-        }
-
-        var (forward, strafe) = PlanarIntent(intent: in scratch.Intent);
-        var command = PlanarCommand(forward: forward, orientation: in scratch.Orientation, strafe: strafe).RejectFrom(unitAxis: scratch.Up);
-
-        if (!command.TryLength(length: out var commanded) || (commanded <= FixedQ4816.Zero)) {
-            return false;
-        }
-
-        var into = (command / commanded);
-        var start = m_position;
-        var still = FixedVector3.Zero;
-        var step = ContactStep(field: field, scratch: ref scratch);
-        var ahead = (start + (into * (instruction.Direction.X * m_scale)));
-        var probe = step.Sweep(position: ref ahead, previousPosition: in start, velocity: ref still);
-        // A face whose normal rises less than halfway to up (steeper than 60 degrees) is a face to pull up over;
-        // nothing ahead, or only ground the body walks up, is no ledge.
-        var steep = (FixedQ4816.One / FixedQ4816.FromInteger(value: 2L));
-
-        if (
-            (probe.Refusal != ContactRefusal.None) ||
-            probe.Unproved ||
-            (probe.ObstructionNormal == FixedVector3.Zero) ||
-            (FixedVector3.Dot(left: probe.ObstructionNormal, right: scratch.Up) >= steep) ||
-            (FixedVector3.Dot(left: probe.ObstructionNormal, right: into) >= FixedQ4816.Zero)
-        ) {
-            return false;
-        }
-
-        var reached = FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedVector3.Dot(left: (ahead - start), right: into));
-        var depth = (reached + (instruction.Direction.Z * m_scale));
-        var lowest = StepHeight;
-        var highest = (instruction.Direction.Y * m_scale);
-
-        if (highest <= lowest) {
-            return false;
-        }
-
-        for (var sample = 1; (sample <= MantleActionRaises); sample++) {
-            var raise = (lowest + (((highest - lowest) * FixedQ4816.FromInteger(value: sample)) / FixedQ4816.FromInteger(value: MantleActionRaises)));
-
-            if (
-                !TryProveMantle(depth: depth, into: in into, raise: raise, scratch: ref scratch, travel: out var travel) ||
-                (FixedVector3.Dot(left: travel, right: scratch.Up) <= lowest)
-            ) {
-                continue;
-            }
-
-            var speed = (ApplySpeedHeld(baseSpeed: scratch.MoveSpeed, intent: in scratch.Intent) * FixedQ4816.Min(x: commanded, y: FixedQ4816.One));
-
-            move = MantleMove(
-                curve: BodyMotionCurve.Linear,
-                durationTicks: instruction.DurationTicks,
-                exitVelocity: (into * (speed * instruction.Value)),
-                raise: raise,
-                travel: in travel,
-                up: in scratch.Up
-            );
-
-            return true;
-        }
-
-        return false;
-    }
-    // Whether a firing holds a mantle action that finds no ledge, which refuses the firing whole so nothing beside it
-    // is spent; a firing whose mantle finds one carries the move it proved to the action's execution in `scratch`.
-    private bool MantleFindsNoLedge(CompiledBodyInstruction[] effects, ref BodyMotionScratch scratch) {
-        scratch.PreparedMantle = default;
-
-        for (var index = 0; (index < effects.Length); index++) {
-            if (effects[index].Operation != BodyMotionOp.Mantle) {
-                continue;
-            }
-
-            if (!TryPrepareMantleAction(instruction: in effects[index], move: out var move, scratch: ref scratch)) {
-                return true;
-            }
-
-            scratch.PreparedMantle = move;
-
-            return false;
-        }
-
-        return false;
-    }
-    // Starts the mantle a firing's proof prepared: the body lets go of its velocity and travels the move.
-    private void BeginPreparedMantle(ref BodyMotionScratch scratch) {
-        if (!scratch.PreparedMantle.IsActive) {
-            return;
-        }
-
-        m_timedMove = scratch.PreparedMantle;
-        scratch.PreparedMantle = default;
-        LetGoForMantle(scratch: ref scratch);
     }
     // An impulse fired while a pull holds the body lies in the held face: the commanded direction laid onto the face
     // when the effect follows the move direction, else the authored body direction with its part through the face
@@ -1996,6 +1391,20 @@ public sealed partial class WorldBody {
             return;
         }
 
+        // What the guard refuses of the command it refuses of an impulse, so a leap ends at the edge its face ends at.
+        if (scratch.FaceGuard != FaceEdges.None && m_overlayRemaining != 0UL) {
+            var (leapAlong, leapAcross) = GuardFace(
+                command: (FixedVector3.Dot(left: m_overlayVelocity, right: scratch.Facing), FixedVector3.Dot(left: m_overlayVelocity, right: scratch.Right)),
+                guard: scratch.FaceGuard
+            );
+
+            m_overlayVelocity = ((scratch.Facing * leapAlong) + (scratch.Right * leapAcross));
+
+            if (m_overlayVelocity == FixedVector3.Zero) {
+                CancelImpulse();
+            }
+        }
+
         ref readonly var hold = ref HeldRow;
 
         switch (hold.Kind) {
@@ -2058,9 +1467,7 @@ public sealed partial class WorldBody {
     // own arc otherwise. The rise/fall asymmetry is SHAPING, not a source — under a solved field it rides as the
     // row's authored Rise:Fall ratio so a floaty top of the arc survives on a planetoid, and the row's own
     // hold.Envelope.SinkSpeed clamps either way. `scale` is the fraction of the arc still reaching the body — a lift row's own fraction
-    // cancels the rest; one is the unscaled arc. m_scale (the body's own geometric scale, distinct from `scale`)
-    // multiplies both the acceleration and the terminal speed, so a shrunk body falls proportionally slower and
-    // settles under proportionally less overshoot than its own tiny collider skin margin.
+    // cancels the rest; one is the unscaled arc. The kit selects independent factors for acceleration and terminal speed.
     //
     // A solved field is applied as the vector it is. Its component against the body's up drives the vertical channel,
     // signed, so a field that has come to pull toward the body's head lifts it off its ground the way a jump does; the
@@ -2094,9 +1501,9 @@ public sealed partial class WorldBody {
 
         var gravityStep = m_verticalVelocityAccumulator.Integrate(
             elapsedTicks: stepTicks,
-            ratePerSecond: -((gravity * scale) * m_scale)
+            ratePerSecond: -((gravity * scale) * MotionFactor(m_tuning.Factors.Gravity))
         );
-        var terminalVelocity = -(hold.Envelope.SinkSpeed * m_scale);
+        var terminalVelocity = -(hold.Envelope.SinkSpeed * MotionFactor(m_tuning.Factors.Caps));
         var acceleratedVelocity = (m_verticalVelocity + gravityStep);
 
         if (acceleratedVelocity < terminalVelocity) {
@@ -2112,7 +1519,7 @@ public sealed partial class WorldBody {
         if (!m_grounded && (tangent != FixedVector3.Zero) && m_bodyMotionProgram.OwnsVerticalContactState) {
             m_ballisticTangent += m_ballisticTangentAccumulator.Integrate(
                 elapsedTicks: stepTicks,
-                ratePerSecond: ((tangent * scale) * m_scale)
+                ratePerSecond: ((tangent * scale) * MotionFactor(m_tuning.Factors.Gravity))
             );
         }
     }
@@ -2133,7 +1540,7 @@ public sealed partial class WorldBody {
 
         if (m_verticalVelocity > FixedQ4816.Zero) {
             var bleed = m_verticalVelocityAccumulator.Integrate(
-                ratePerSecond: -(hold.Gravity.Rise * m_scale),
+                ratePerSecond: -(hold.Gravity.Rise * MotionFactor(m_tuning.Factors.Gravity)),
                 elapsedTicks: scratch.StepTicks
             );
             var next = (m_verticalVelocity + bleed);
@@ -2144,7 +1551,7 @@ public sealed partial class WorldBody {
             );
         } else {
             var bleed = m_verticalVelocityAccumulator.Integrate(
-                ratePerSecond: (hold.Gravity.Rise * m_scale),
+                ratePerSecond: (hold.Gravity.Rise * MotionFactor(m_tuning.Factors.Gravity)),
                 elapsedTicks: scratch.StepTicks
             );
             var next = (m_verticalVelocity + bleed);
@@ -2186,7 +1593,7 @@ public sealed partial class WorldBody {
     // below is trusted at: past roughly an 87-degree tilt between the two, the ray a body would have to travel
     // along its own up to reach the field's horizontal plane blows up (division by a near-zero denominator), so the
     // medium law treats that tick as no medium at all rather than wrap the division into a nonsense displacement. A
-    // tolerance rather than a feel knob, the same register as HoldTrackAlignment: it separates a genuinely
+    // tolerance rather than a feel knob, it it separates a genuinely
     // near-tangent field from an ordinary tilt, far past any angle an authored gravity/medium pairing runs at.
     private static readonly FixedQ4816 MinMediumUpAlignment = FixedQ4816.FromDouble(value: 0.05);
 
@@ -2217,8 +1624,8 @@ public sealed partial class WorldBody {
             return;
         }
 
-        var riseSpeed = (hold.Envelope.RiseSpeed * m_scale);
-        var sinkSpeed = (hold.Envelope.SinkSpeed * m_scale);
+        var riseSpeed = (hold.Envelope.RiseSpeed * MotionFactor(m_tuning.Factors.Caps));
+        var sinkSpeed = (hold.Envelope.SinkSpeed * MotionFactor(m_tuning.Factors.Caps));
 
         // Positive when the field's plane sits ahead of the body along up — the body is below the free surface.
         var displacement = (FixedVector3.Dot(
@@ -2228,10 +1635,10 @@ public sealed partial class WorldBody {
         var error = (displacement - medium.EquilibriumOffset);
         FixedQ4816 drift;
 
-        // The whole vertical-channel envelope scales by m_scale, matching ApplyHoldGravity: IdleDrift and the
+        // The vertical-channel envelope uses the kit's medium factor, matching ApplyHoldGravity: IdleDrift and the
         // error*SettleRate target are body-relative velocities, exactly like RiseSpeed/SinkSpeed above, so a
         // shrunk/grown body drifts and settles proportionally slower/faster rather than at its unscaled baseline.
-        var idleDrift = (medium.IdleDrift * m_scale);
+        var idleDrift = (medium.IdleDrift * MotionFactor(m_tuning.Factors.Medium));
 
         if (error > medium.EquilibriumOffset) {
             drift = FixedQ4816.Clamp(
@@ -2246,7 +1653,7 @@ public sealed partial class WorldBody {
             );
 
             drift = FixedQ4816.Clamp(
-                value: ((error * medium.SettleRate) * m_scale),
+                value: ((error * medium.SettleRate) * MotionFactor(m_tuning.Factors.Medium)),
                 minimum: -sinkSpeed,
                 maximum: upwardCap
             );
@@ -2373,7 +1780,7 @@ public sealed partial class WorldBody {
             !Holding ||
             (HeldRow.Kind != BodyHoldKind.Pull) ||
             (m_holdNormal == FixedVector3.Zero) ||
-            Wrapping
+            ExclusiveTravel
         ) {
             return;
         }
@@ -2391,7 +1798,7 @@ public sealed partial class WorldBody {
         }
 
         var reach = FixedTickConversion.ShareOfStep(
-            perSecond: (HeldRow.Pull * m_scale),
+            perSecond: (HeldRow.Pull * MotionFactor(m_tuning.Factors.Speed)),
             stepTicks: stepTicks
         );
 

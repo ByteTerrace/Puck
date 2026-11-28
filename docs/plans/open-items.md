@@ -5809,10 +5809,6 @@ Looks and rules of play held in engine code:
   glow and idle waves as literals in `sdf-environment.hlsli`. Design one
   `ripple` material carrying feel and look, with the standard's values as the
   default; it changes the GPU data layout.
-- [medium] The procedural avatar catalog owns a fixed look (`WorldRigCatalog`:
-  the humanoid's part table, leaf counts, bound radius and anchors). Design
-  how a catalog rig is authored, with this humanoid as the standard's default
-  data, before moving any of it.
 - [medium] `WorldOverviewCamera.Resolve`, the view of a world with no local
   seat or camera, bakes in its eye offset, target lift and field of view. Move
   them into the standard's camera program over a neutral framing.

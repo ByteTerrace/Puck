@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Numerics;
 using Puck.SdfVm;
 
 namespace Puck.World.Client;
@@ -124,7 +123,7 @@ public sealed partial class WorldFramePresenter {
         ArgumentNullException.ThrowIfNull(argument: mirror);
 
         if (!m_routedScenes.TryGetValue(key: mirror, value: out var scene)) {
-            scene = NewScene(authority: authority, bodyColor: mirror.BodyColor, endpoint: null, key: mirror, mirror: mirror, name: name);
+            scene = NewScene(authority: authority, endpoint: null, key: mirror, mirror: mirror, name: name);
             m_routedScenes.Add(key: mirror, value: scene);
         }
         scene.HostDemand = (presented ? HostDemand : null);
@@ -177,25 +176,6 @@ public sealed partial class WorldFramePresenter {
 
         m_retiredScenes.Clear();
     }
-    // A local seat is painted with its roster's color in the world it is presented in, as it is in the boot world; every
-    // other body with the color its authority delivered.
-    private Vector3 RoutedBodyColor(WorldAuthorityEndpoint endpoint, int index) {
-        for (var slot = 0; (slot < PlayerRoster.MaxSlots); slot++) {
-            if (
-                (m_roster.Seat(slot: slot) is not null) &&
-                (m_continuum.Route(slot: slot) is { } route) &&
-                ReferenceEquals(
-                    objA: route.Endpoint,
-                    objB: endpoint
-                ) &&
-                (route.Entity == endpoint.Mirror.Address(index: index))
-            ) {
-                return m_client.BodyColor(index: slot);
-            }
-        }
-
-        return endpoint.Mirror.BodyColor(index: index);
-    }
     // Latches a view into the scene of the world its seat is presented in, creating the scene the first frame a seat is
     // presented there.
     private void RouteView(WorldAuthorityEndpoint endpoint, int view, int seat) {
@@ -227,10 +207,6 @@ public sealed partial class WorldFramePresenter {
     private WorldRoutedScene CreateRoutedScene(WorldAuthorityEndpoint endpoint) {
         var scene = NewScene(
             authority: endpoint.Identity,
-            bodyColor: index => RoutedBodyColor(
-                endpoint: endpoint,
-                index: index
-            ),
             endpoint: endpoint,
             key: endpoint,
             mirror: endpoint.Mirror,
@@ -243,9 +219,8 @@ public sealed partial class WorldFramePresenter {
     }
     // A scene under this presentation's levers: its programs build in the background, it takes the dressed frame's
     // clock, and it follows the presentation's shadow slots, sky audition and render levers.
-    private WorldRoutedScene NewScene(object key, WorldAuthorityEndpoint? endpoint, WorldSessionMirror mirror, string authority, string name, Func<int, Vector3> bodyColor) => new(
+    private WorldRoutedScene NewScene(object key, WorldAuthorityEndpoint? endpoint, WorldSessionMirror mirror, string authority, string name) => new(
         authority: authority,
-        bodyColor: bodyColor,
         buildsInBackground: true,
         domains: m_domains,
         endpoint: endpoint,

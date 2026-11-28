@@ -307,7 +307,6 @@ public sealed partial class WorldPopulation {
         } else {
             image.Look = new(
                 BodyColor: entry.BodyColor,
-                CatalogRig: entry.CatalogRig,
                 SelectedLook: entry.SelectedLook
             );
         }
@@ -471,7 +470,6 @@ public sealed partial class WorldPopulation {
         entry.SelectedKit = admission.SelectedKit;
         entry.SelectedLook = captured.Look.SelectedLook;
         entry.BodyColor = captured.Look.BodyColor;
-        entry.CatalogRig = captured.Look.CatalogRig;
         entry.TravelTurn = admission.TravelTurn;
         entry.Generation = admission.Generation;
         entry.IsAuthorityTransferred = admission.IsAuthorityTransferred;

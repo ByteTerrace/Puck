@@ -26,7 +26,7 @@ public sealed class ObserverDisclosureLawTests {
             Active: true,
             Kit: 0,
             Look: 0,
-            CatalogRig: 0,
+
             Continuity: EntityContinuity.Continuous
         );
 

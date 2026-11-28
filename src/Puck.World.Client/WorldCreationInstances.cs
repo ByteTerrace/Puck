@@ -13,17 +13,6 @@ namespace Puck.World.Client;
 /// <summary>Live creation presentation: articulated instances retain animation state and actual motion-owner transforms; rigid bodies share local geometry assets and own only a root pose. Animated, attached and inhabited placements use the same pose and anchor machinery.</summary>
 /// <remarks>Articulated instances allocate their actual root and motion-owner slots. Rigid bodies share local geometry through <see cref="WorldRigidAssets"/>.</remarks>
 public sealed partial class WorldCreationInstances : IWorldBodyPoses {
-    private WorldCatalogBand? m_catalog;
-
-    private int m_catalogBase;
-
-    /// <summary>Publishes the catalog looks' actual packed slot map for part anchors.</summary>
-    internal void SetCatalogSlots(WorldCatalogBand band, int slotBase) { m_catalog = band; m_catalogBase = slotBase; }
-    /// <summary>Reads a procedural look's part through its dense slot map.</summary>
-    public bool TryCatalogPartPose(int body, string part, int rig, float scale, ReadOnlySpan<DynamicTransform> transforms, out SdfAnchor pose) {
-        if ((m_catalog?.SlotOf(body: body) ?? -1) is not (>= 0 and var slot)) { pose = default; return false; }
-        return WorldRigCatalog.TryPartPose(0, part, rig, transforms[(m_catalogBase + slot)..], out pose, scale);
-    }
 
     private const float GroupBoundMargin = 0.4f;
 

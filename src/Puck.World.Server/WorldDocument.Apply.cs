@@ -990,7 +990,6 @@ public sealed partial class WorldDocument {
                 Active: true,
                 Kit: population.KitIndex(index: index),
                 Look: population.LookIndex(index: index),
-                CatalogRig: population.CatalogRig(index: index),
                 Continuity: (consumeContinuity
                 ? body.TakeContinuity()
                 : body.PeekContinuity()),

@@ -222,14 +222,9 @@ Left open, in the order they matter to the trip:
    own, the device's memory account refused a mesh region's growth and the
    frame threw (`SdfMeshRegionStore.EnsureCapacity`). A refusal has to
    shed detail, not end the run.
-3. **A body across a joined seam is drawn as a catalog rig.** Where an edge
-   presents its two worlds as one place, a seat that crossed keeps the boot
-   scene's catalog avatar and the neighbour's bodies are rigs inside the
-   seam's band (`WorldAdjacencySceneEmitter`), whatever looks they wear. The
-   sky seam is authored apart and does not meet it; a ground seam between two
-   worlds will. The pools that stamp a creation look read one world's bodies
-   (`WorldBodyStampCensus`), so the fix gives the boot scene's pool the
-   travelling seat and the band's bodies as stamp sources.
+3. **Articulation across a joined seam.** A neighbour's delivered bodies show their
+   authored roots in the seam's band. The band still needs to follow their part poses and size
+   from the same pinned image. See [cross-world interaction](cross-world.md#3-a-body-across-a-joined-seam).
 4. **One day across both authorities** is built: the moon's `day` row follows
    the debug world's (`follows`, [cross-world interaction](cross-world.md#1-one-day-across-both-authorities)),
    so writing `day` in the valley moves the moon's sun on the next tick, and

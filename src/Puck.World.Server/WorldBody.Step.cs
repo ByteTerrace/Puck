@@ -111,16 +111,29 @@ public sealed partial class WorldBody {
         if ((m_stateLane?.Input is { } input) && !input.TryValidateEffects(body: scratch.EntityIndex, effects: effects, reason: out _, targets: scratch.EffectTargets)) {
             return false;
         }
-        if (
-            ImpulseStopsAtFaceEdge(effects: effects, scratch: ref scratch) ||
-            MantleFindsNoLedge(effects: effects, scratch: ref scratch)
-        ) {
-            return false;
+        if (ImpulseStopsAtFaceEdge(effects, ref scratch)) { return false; }
+
+        // A firing samples every destination against its entry pose before spending anything. Most have
+        // no sample, and a single sample stays on the stack.
+        ContactMove first = default;
+        ContactMove[]? others = null;
+        var sampled = 0;
+        for (var index = 0; index < effects.Length; index++) {
+            if (effects[index].Contact is null) { continue; }
+            if (!TryPrepareContactMove(in effects[index], ref scratch, out var target)) { return false; }
+            if (sampled++ == 0) { first = target; }
+            else { (others ??= new ContactMove[effects.Length])[index] = target; }
         }
         var epoch = InputEpoch;
         var writesState = false;
 
-        foreach (var effect in effects) {
+        sampled = 0;
+        for (var index = 0; index < effects.Length; index++) {
+            ref readonly var effect = ref effects[index];
+            if (effect.Contact is not null) {
+                BeginContactMove(sampled++ == 0 ? first : others![index], ref scratch);
+                continue;
+            }
             if (effect.Target == ActionTarget.Self) {
                 writesState |= (effect.Operation is BodyMotionOp.SetState or BodyMotionOp.AddState or BodyMotionOp.StartTimer);
                 ExecuteOperation(
@@ -253,13 +266,13 @@ public sealed partial class WorldBody {
             case BodyMotionOp.SetVerticalVelocity:
             case BodyMotionOp.ScaleVerticalVelocity:
                 m_verticalVelocity = ((instruction.Operation == BodyMotionOp.SetVerticalVelocity)
-                    ? (instruction.Value * m_scale)
+                    ? (instruction.Value * MotionFactor(m_tuning.Factors.Launch))
                     : (m_verticalVelocity * instruction.Value));
                 if (m_verticalVelocity > FixedQ4816.Zero) { m_grounded = false; }
                 m_verticalVelocityAccumulator.Reset();
                 return true;
             case BodyMotionOp.PlanarImpulse:
-                m_overlayVelocity = (ImpulseDirection(in instruction, in intent, orientation) * (instruction.Value * m_scale));
+                m_overlayVelocity = (ImpulseDirection(in instruction, in intent, orientation) * (instruction.Value * MotionFactor(m_tuning.Factors.Launch)));
                 m_overlayRemaining = instruction.DurationTicks;
                 m_overlayAccumulator.Reset();
                 return true;
@@ -551,9 +564,6 @@ public sealed partial class WorldBody {
                 if (!TryApplyKinematicEffect(in instruction, in scratch.Intent, scratch.Orientation, scratch.Up, scratch.AttitudeUp)) {
                     NoteSweepRefusal(refusal: ContactRefusal.UnrepresentableSweep);
                 }
-                break;
-            case BodyMotionOp.Mantle:
-                BeginPreparedMantle(scratch: ref scratch);
                 break;
             case BodyMotionOp.SetState:
                 ApplyRawState(
@@ -1125,7 +1135,7 @@ public sealed partial class WorldBody {
         var resolved = (Profile?.FixedMoveSpeed ?? m_tuning.Speed.Value);
         var clamped = (m_tuning.Speed.Envelope?.Clamp(value: resolved) ?? resolved);
 
-        return ((clamped * m_scale) * m_travelMultiplier);
+        return ((clamped * MotionFactor(m_tuning.Factors.Speed)) * m_travelMultiplier);
     }
     // A body's own authored-field answer this tick, or false when the world authors no field or this body matched no
     // local area in an area-only field. True does NOT imply a nonzero vector: Replace can author a zero-G pocket,
@@ -1224,6 +1234,11 @@ public sealed partial class WorldBody {
     private FixedQuaternion SteerUpToward(FixedVector3 target, ulong stepTicks, FixedQ4816 halfRate, ref FixedRateAccumulator accumulator) {
         // The budget is accumulated as the HALF angle the rotor is built from, so the turn it authorizes is twice
         // halfRate and no runtime halving is needed.
+        if (halfRate == FixedQ4816.Zero) {
+            var full = FixedQuaternion.FromTo(from: m_up, to: target);
+            SetUp(next: target);
+            return full;
+        }
         var budget = accumulator.Integrate(
             elapsedTicks: stepTicks,
             ratePerSecond: halfRate
@@ -2050,8 +2065,5 @@ public sealed partial class WorldBody {
         public List<WorldGeneratorInvocation>? GeneratorInvocations;
         public int GoverningShapingRow;
         public BodySupportMemo SupportMemo;
-        // The move a firing's mantle action proved before any of its effects ran (WorldBody.Hold.cs's
-        // MantleFindsNoLedge), which the action's execution starts.
-        public WorldTimedBodyMove PreparedMantle;
     }
 }

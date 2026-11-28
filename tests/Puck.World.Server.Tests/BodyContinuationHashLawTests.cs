@@ -20,14 +20,12 @@ public sealed class BodyContinuationHashLawTests {
         var pose = WorldReplaySnapshot.HashState(population: fixture.Server.Population);
 
         fixture.Server.Population.SetBodyColor(slot: 0, color: new Vector3(x: 0.125f, y: 0.25f, z: 0.5f));
-        fixture.Server.Population.SetCatalogRig(catalogRig: 7, slot: 0);
 
         Assert.Equal(expected: pose, actual: WorldReplaySnapshot.HashState(population: fixture.Server.Population));
         Assert.Equal(expected: before, actual: WorldStateHashComposition.HashAuthoritative(server: fixture.Server, tick: 0UL));
         var captured = fixture.Server.Population.Capture().Entries.Single(predicate: entry => (entry.Index == 0));
 
         Assert.Equal(expected: new Vector3(x: 0.125f, y: 0.25f, z: 0.5f), actual: captured.Look.BodyColor);
-        Assert.Equal(expected: ((byte)7), actual: captured.Look.CatalogRig);
     }
     [Fact]
     public void RevokedAdmissionKeysHaveCanonicalOrder() {

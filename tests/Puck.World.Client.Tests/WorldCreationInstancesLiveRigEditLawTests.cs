@@ -167,7 +167,6 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
             m_client.DeliverDefinition(definition: definition, version: new WorldDocumentVersion(Activation: m_activation, Sequence: m_sequence), stream: default);
             m_emitter = new WorldSceneEmitter(
                 animator: Pool,
-                audio: new SilentAudio(),
                 client: m_client,
                 continuum: new WorldContinuum(
                     m_client,
@@ -221,7 +220,7 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
                 Entries: ((EntitySnapshot[])[new EntitySnapshot(
                     Active: true,
                     BodyColor: Vector3.One,
-                    CatalogRig: 0,
+
                     Continuity: EntityContinuity.Continuous,
                     Generation: 1,
                     Index: 0,

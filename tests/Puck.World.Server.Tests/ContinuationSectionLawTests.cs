@@ -227,7 +227,7 @@ public sealed class ContinuationSectionLawTests {
 
         population.AppendContinuationHash(hash: ref live);
         Assert.Equal(expected: live.Value, actual: steady);
-        Assert.Equal(expected: steady, actual: Fold(image: entry with { Look = entry.Look with { CatalogRig = ((byte)(entry.Look.CatalogRig + 1)) } }));
+        Assert.Equal(expected: steady, actual: Fold(image: entry with { Look = entry.Look with { SelectedLook = entry.Look.SelectedLook + 1 } }));
         Assert.Equal(expected: steady, actual: Fold(image: entry with { Tail = entry.Tail with { Registers = new long[] { 7L, 9L } } }));
         Assert.Equal(expected: steady, actual: Fold(image: entry with { Tail = entry.Tail with { ContactFieldObservationCurrent = false } }));
         Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Body = entry.Body with { Motion = entry.Body.Motion with { InMedium = !entry.Body.Motion.InMedium } } }));

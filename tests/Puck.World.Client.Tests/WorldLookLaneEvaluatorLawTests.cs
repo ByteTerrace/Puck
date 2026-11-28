@@ -215,7 +215,7 @@ public sealed class WorldLookLaneEvaluatorLawTests {
         WorldDefinition Wearing(string text) => definition with {
             LooksRaw = new(Rows: [new(
                 "probe",
-                new WorldLookSource.Catalog(Index: 0),
+                new WorldLookSource.None(),
                 1f,
                 WorldLookMotion.Default with { Lanes = [ExpressionProgram.Parse(text: text)] }
             )]),
@@ -245,7 +245,7 @@ public sealed class WorldLookLaneEvaluatorLawTests {
         var document = Fixtures.BuildDocument() with {
             LooksRaw = new(Rows: [new(
                 "probe",
-                new WorldLookSource.Catalog(Index: 0),
+                new WorldLookSource.None(),
                 1f,
                 WorldLookMotion.Default with { Lanes = [ExpressionProgram.Parse(text: "0.6"), null, ExpressionProgram.Parse(text: "1")] }
             )]),

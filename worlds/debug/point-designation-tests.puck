@@ -110,7 +110,6 @@ looks [
     scale: 1
     source: creation(prototypeId: citizen)
     motion {
-      gaitAmplitude: 0
       replayFrames: false
       secondsPerFrame: 0
     }

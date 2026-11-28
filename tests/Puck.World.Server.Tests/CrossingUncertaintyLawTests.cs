@@ -78,7 +78,7 @@ public sealed class CrossingUncertaintyLawTests {
             Identity: null,
             Source: default,
             BodyColor: default,
-            CatalogRig: 0,
+
             Mobility: new WorldMobilityIdentity(
                 DepartedFrom: incarnation,
                 Epoch: 0,

@@ -217,7 +217,7 @@ public sealed class ModuleNamespaceLawTests {
               looks {
                 rows [{
                   name: "fin", scale: 1, source: creation(prototypeId: fin)
-                  motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+                  motion { cues [], replayFrames: false, secondsPerFrame: 0 }
                 }]
               }
             }

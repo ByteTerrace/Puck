@@ -347,7 +347,7 @@ export type WorldDefinition = {
 /**
  * An authored effect row a rule fires when its gate holds. The arms declared here are the ones this library owns — every one addresses a state row and nothing else; a document project appends its own derived arms (a participant's kinematics, a presentation cue, a whole-row document upsert) through its own rule vocabulary (RuleVocabulary.ExtendJson) rather than by editing this list.
  */
-export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStartTimer | WorldEffectMantle | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
+export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
 
 /**
  * Adds to a named state cell — the same shape as SetState, here the source is the addend rather than the replacement.
@@ -1047,6 +1047,10 @@ export type BloomQuality = "Off" | "Low" | "High";
  */
 export type BoardCombineOp = "Copy" | "Fill" | "Clear" | "And" | "Or" | "Xor" | "AndNot" | "Not" | "Shift" | "Image" | "Reach";
 
+export type BodyContactDirection = "Command" | "HeldUp" | "HeldSide";
+
+export type BodyContactSample = "Support" | "Grip";
+
 export type BodyFaceSlots = {
   active: string;
   x: string;
@@ -1061,7 +1065,7 @@ export type BodyHoldKind = "None" | "Gravity" | "Pull" | "Lift";
 
 export type BodyMotionCurve = "Linear" | "Smoothstep";
 
-export type BodyMotionOp = "SenseNearestInCone" | "ProduceSteeringIntent" | "FaceSensorTarget" | "ProduceFlockIntent" | "ResolveYawAttitudeAndPlanarFrame" | "IntegrateLocalAttitude" | "ComputePlanarTargetVelocity" | "ComputeLocalTargetVelocity" | "ShapeVelocity" | "SnapYawToPlanarIntent" | "ResolveDriveFrame" | "ResolveHold" | "RunActionTriggers" | "ApplyHold" | "IntegratePlanarAndVerticalVelocity" | "IntegrateScratchVelocity" | "CommitPose" | "SetVerticalVelocity" | "ScaleVerticalVelocity" | "PlanarImpulse" | "SetState" | "AddState" | "StartTimer" | "Designate" | "Generate" | "TimedMove" | "Mantle";
+export type BodyMotionOp = "SenseNearestInCone" | "ProduceSteeringIntent" | "FaceSensorTarget" | "ProduceFlockIntent" | "ResolveYawAttitudeAndPlanarFrame" | "IntegrateLocalAttitude" | "ComputePlanarTargetVelocity" | "ComputeLocalTargetVelocity" | "ShapeVelocity" | "SnapYawToPlanarIntent" | "ResolveDriveFrame" | "ResolveHold" | "RunActionTriggers" | "ApplyHold" | "IntegratePlanarAndVerticalVelocity" | "IntegrateScratchVelocity" | "CommitPose" | "SetVerticalVelocity" | "ScaleVerticalVelocity" | "PlanarImpulse" | "SetState" | "AddState" | "StartTimer" | "Designate" | "Generate" | "TimedMove";
 
 export type BodyMotionProgram = {
   /**
@@ -7473,6 +7477,21 @@ export type WorldConsoleCommandParameterKind = "Text" | "Number" | "Integer" | "
 export type WorldContactRequirement = "SmoothUnionContact" | "GradientDerivedUp";
 
 /**
+ * Samples a destination and a clearance point using the moving body's contact field. Via weights the clearance point's offset from the chord midpoint. Carry sets the fraction of commanded velocity on exit. Bind takes the sampled grip and Face turns to its normal.
+ */
+export type WorldContactTarget = {
+  sample: BodyContactSample;
+  direction: BodyContactDirection;
+  depth: number;
+  reach?: number;
+  height?: number;
+  via?: number;
+  carry?: number;
+  bind?: boolean;
+  face?: boolean;
+};
+
+/**
  * How long a filled WorldPlacementContribution slot keeps the piece a federation partner put in it.
  */
 export type WorldContributionTenure = "Presence" | "Endowed";
@@ -8101,33 +8120,6 @@ export type WorldEffectHoldProducer = {
 };
 
 /**
- * Pulls a kit's own body up over a ledge in front of it, on any surface, with no hold row and no holdable grip: the direction the body is commanded to move must meet a steep face within Reach, and the body's own sweep must prove a place to stand past its top, higher than the kit's step and no higher than Height above the feet. The body travels there over Seconds as an exclusive move (rising beside the face, then in over the edge) and leaves it at Carry of the speed it was commanding, so it runs on the moment it is up. A firing that finds no such ledge is refused whole, so a timer or a spend beside it is not paid. A kit's own action only.
- */
-export type WorldEffectMantle = {
-  $type?: "mantle";
-  /**
-   * The highest ledge above the body's feet it pulls up over, in body-sized world units. Positive.
-   */
-  height: number;
-  /**
-   * How far past the face the body steps in, in body-sized world units. Positive.
-   */
-  depth: number;
-  /**
-   * How long the pull takes, an exact whole number of engine ticks. Positive.
-   */
-  seconds: number;
-  /**
-   * How far ahead of the body, in body-sized world units, the face may stand. Not negative.
-   */
-  reach?: number;
-  /**
-   * The fraction of the commanded move speed the body keeps when the pull ends, in [0, 1].
-   */
-  carry?: number;
-};
-
-/**
  * Paints one lattice field cell, or the cube of Radius around it.
  */
 export type WorldEffectPaintField = {
@@ -8454,6 +8446,10 @@ export type WorldEffectTimedMove = {
    * The offset from Toward's position, in world axes.
    */
   towardOffset?: DocumentVector3;
+  /**
+   * A swept destination sampled at firing time from the command or the held face.
+   */
+  contact?: WorldContactTarget | null;
 };
 
 /**
@@ -9493,28 +9489,17 @@ export type WorldHold = {
    */
   when?: ActionPredicateNullable2 | null;
   /**
-   * How a body climbing off the end of this row's face gets onto what lies past it. Admitted on a Pull row only.
-   */
-  mantle?: WorldHoldMantle | null;
-  /**
    * How long a body standing on ground must keep driving into a face before OnDrive takes it, so brushing a wall is not a grab. A body in the air takes it at once. Zero, the default, takes it at once on the ground too.
    */
   driveSeconds?: number;
   /**
-   * How a body traversing off the side of this row's face gets round an outside corner onto the face past it. Admitted on a Pull row only.
+   * Height above the feet at which to guard the upper edge. Zero disables the edge guard.
    */
-  corner?: WorldHoldCorner | null;
-};
-
-export type WorldHoldCorner = {
+  edgeReach?: number;
   /**
-   * How far past the corner, along the new face, the body's middle arrives, world units at unit scale. Positive.
+   * Allowed change of face normal when tracking a surface.
    */
-  depth: number;
-  /**
-   * How long the wrap takes. Positive.
-   */
-  seconds: number;
+  trackDegrees?: number;
 };
 
 export type WorldHoldEnvelope = {
@@ -9537,25 +9522,6 @@ export type WorldHoldGravity = {
    * The downward acceleration while falling (u/s²) — the snappy descent (heavier than the rise). The world's own solved gravity field, where one is authored, overrides the MAGNITUDE but keeps this row's rise-to-fall ratio as the arc's asymmetry.
    */
   fall: number;
-};
-
-export type WorldHoldMantle = {
-  /**
-   * The greatest height above the body's feet, world units at unit scale, at which the edge is felt and over which the body is raised. Positive.
-   */
-  height: number;
-  /**
-   * How far past the face the body steps in, world units at unit scale. Positive.
-   */
-  depth: number;
-  /**
-   * How long the mantle takes. Positive.
-   */
-  seconds: number;
-  /**
-   * A declared state.body Timer slot the mantle starts for its own length, so rules and a rig can tell a mantle from a climb, or null.
-   */
-  state?: string | null;
 };
 
 export type WorldHoldMedium = {
@@ -10575,7 +10541,7 @@ export type WorldLook = {
    */
   name: DocumentIdentifier;
   /**
-   * Where the appearance resolves from (a catalog rig or a creation).
+   * Where the appearance resolves from (an authored creation or an empty appearance).
    */
   source: WorldLookSource;
   /**
@@ -10613,10 +10579,6 @@ export type WorldLookCue = {
 
 export type WorldLookMotion = {
   /**
-   * The catalog rig's limb-swing scale (1 = the pre-look default; 0 stills the gait).
-   */
-  gaitAmplitude?: number;
-  /**
    * Whether a creation look replays its authored timeline on the render clock.
    */
   replayFrames?: boolean;
@@ -10633,7 +10595,7 @@ export type WorldLookMotion = {
    */
   dynamics?: string | null;
   /**
-   * A creation part id to dynamics row map — each named part follows the root's own resolved transform with its own personality, layered ON TOP of Dynamics. Legitimate only on a creation source (a catalog rig exports no parts); each key must name a part the creation's own part table declares.
+   * A creation part id to dynamics row map — each named part follows the root's own resolved transform with its own personality, layered ON TOP of Dynamics. Legitimate only on a creation source; each key must name a part the creation's own part table declares.
    */
   partDynamics?: {
     [k: string]: string | null;
@@ -10650,15 +10612,7 @@ export type WorldLookMotion = {
   lanes?: ExpressionProgramNonNullable2[] | null;
 };
 
-export type WorldLookSource = WorldLookSourceCatalog | WorldLookSourceCreation | null;
-
-export type WorldLookSourceCatalog = {
-  $type?: "catalog";
-  /**
-   * The procedural renderer catalog rig to pin, or null for the occupant-owned pick. A fresh occupant seeds that pick from its first local slot and carries it across authority transfers, so ordinary admission does not restyle it.
-   */
-  index: number | null;
-};
+export type WorldLookSource = WorldLookSourceNone | WorldLookSourceCreation | null;
 
 export type WorldLookSourceCreation = {
   $type?: "creation";
@@ -10666,6 +10620,10 @@ export type WorldLookSourceCreation = {
    * The referenced Id, authored literally or through a Text state cell; it must resolve at validation.
    */
   prototypeId: DocumentIdentifier;
+};
+
+export type WorldLookSourceNone = {
+  $type?: "none";
 };
 
 export type WorldLooksSection = {
@@ -10959,7 +10917,7 @@ export type WorldMotion = {
    */
   moveFrame?: MotionMoveFrame;
   /**
-   * Under a frame that submits world axes only (SubmitsWorldAxes): whether the body's drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) — the body angles toward its travel, a strafe included — while its HEADING (the Turn role's integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. true is the default.
+   * Under a frame that submits world axes only (SubmitsWorldAxes): whether the body's drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) — the body angles toward its travel, a strafe included — while its HEADING (the Turn role's integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. Omission leaves the attitude unsnapped.
    */
   facingSnap?: boolean;
   /**
@@ -10982,6 +10940,10 @@ export type WorldMotion = {
    * The tallest riser, in world units scaled with the body, a grounded body walks up onto rather than stopping against (see FixedStepUp). A step the ordinary contact solve finds blocked is retried raised by this height, moved, and lowered back, and is kept only when it lands grounded on a walkable surface no higher than this above where it started. Read only by a program that owns the vertical contact channel, and never while the body is airborne or held by a pull. Zero, the default, never steps. Must be finite and non-negative, and a positive value must remain positive after Q48.16 compilation.
    */
   stepHeight?: number;
+  /**
+   * The live multipliers read by the motion program.
+   */
+  factors?: WorldMotionFactors | null;
 };
 
 export type WorldMotionDefaults = {
@@ -10997,6 +10959,15 @@ export type WorldMotionDefaults = {
    * The largest server-correction position error, in world units, that presentation may ease instead of snapping.
    */
   maxSmoothError?: number;
+};
+
+export type WorldMotionFactors = {
+  speed?: string | null;
+  launch?: string | null;
+  gravity?: string | null;
+  caps?: string | null;
+  medium?: string | null;
+  reach?: string | null;
 };
 
 export type WorldMount = {
@@ -15642,15 +15613,15 @@ export type WorldSeatProgramOpMove = {
   /**
    * The deceleration, in m/s², the slowing plans for.
    */
-  brake?: number;
+  brake: number;
   /**
    * The speed, in m/s, a sharp corner is taken at.
    */
-  cornerSpeed?: number;
+  cornerSpeed: number;
   /**
    * The turn, in degrees, from which a corner is sharp.
    */
-  cornerDegrees?: number;
+  cornerDegrees: number;
   /**
    * The least deflection the stick keeps while the body is still short of its point.
    */
@@ -15688,11 +15659,11 @@ export type WorldSeatProgramOpRise = {
   /**
    * The height, in metres, inside which the button is let go.
    */
-  band?: number;
+  band: number;
   /**
    * The deceleration, in metres per second squared, the body is taken to coast at once the button is let go: the button is let go early enough to stop at the band's edge from the speed the body was delivered at.
    */
-  brake?: number;
+  brake: number;
   driven?: string | null;
 };
 
@@ -15718,7 +15689,7 @@ export type WorldSeatProgramOpTurn = {
   /**
    * The fraction of the remaining turn taken each tick, in (0, 1].
    */
-  gain?: number;
+  gain: number;
   /**
    * The turn, in degrees, inside which the stick stays centred.
    */
@@ -16903,7 +16874,7 @@ export type WorldTurn = {
   /**
    * The drive pitch clamp (radians): how far the flying variant's facing may climb or dive before the integrator holds it, so it can never flip past vertical and invert the yaw frame mid-flight. Unread while PitchRate is zero.
    */
-  maxPitch?: number;
+  maxPitch?: number | null;
 };
 
 export type WorldUpTurnRates = {

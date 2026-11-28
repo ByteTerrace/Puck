@@ -369,6 +369,11 @@ Why: a default that carries one game's look is a cost every other game pays to
 undo, and a token named after a feature cannot be retuned without that
 feature's vocabulary.
 
+A ledge climb or a turn around a wall comes from the body's contact and motion
+programs (the owner's ruling). The standard selects which surfaces the body
+can hold and which contact queries its actions aim at. The engine proves the
+destination and sweeps the authored motion. [Motion primitives](../reference/physics.md#the-motion-program-core-motion)
+
 ## Combat is world content on generic queries, fields and input
 
 - **The engine stays generic.** Spatial queries, named physical regions, input

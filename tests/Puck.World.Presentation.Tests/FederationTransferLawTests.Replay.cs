@@ -21,7 +21,7 @@ public sealed partial class FederationTransferLawTests {
             Identity: null,
             Source: IntentSource.Idle,
             BodyColor: Vector3.One,
-            CatalogRig: 73,
+
             Mobility: Mobility(index: slot)
         ))],
     });
@@ -300,7 +300,7 @@ public sealed partial class FederationTransferLawTests {
                     ? IntentSource.Live
                     : IntentSource.Idle),
                     BodyColor: Vector3.One,
-                    CatalogRig: 73,
+
                     Mobility: Mobility(index: 4)
                 )],
             };
@@ -369,7 +369,6 @@ public sealed partial class FederationTransferLawTests {
         var slot = Assert.Single(collection: reservation.BodyIndices);
         var live = (
             Position: fixture.Server.Population.EntryBody(index: slot)!.FixedPosition,
-            Rig: fixture.Server.Population.CatalogRig(index: slot),
             Turn: fixture.Server.Population.TravelTurn(index: slot)
         );
         var occupant = (peer
@@ -403,7 +402,6 @@ public sealed partial class FederationTransferLawTests {
         Assert.Equal(
             actual: (
                 Position: isolated.Server.Population.EntryBody(index: slot)!.FixedPosition,
-                Rig: isolated.Server.Population.CatalogRig(index: slot),
                 Turn: isolated.Server.Population.TravelTurn(index: slot)
             ),
             expected: live

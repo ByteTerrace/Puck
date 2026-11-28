@@ -52,7 +52,7 @@ public sealed class BodyStampLookLawTests {
                 Active: true,
                 Kit: 0,
                 Look: look,
-                CatalogRig: 0,
+
                 Continuity: default
             ),
         },

@@ -39,7 +39,6 @@ public static partial class WorldAuthorityCheckpointCodec {
             source: member.Source
         );
         writer.WriteVector(value: member.BodyColor);
-        writer.WriteByte(value: member.CatalogRig);
         writer.WriteOptional(
             value: member.Mobility,
             writeValue: WorldWireLeaves.WriteMobility
@@ -57,7 +56,6 @@ public static partial class WorldAuthorityCheckpointCodec {
         var identity = WorldIdentityProjectionWire.ReadOptional(reader: ref reader);
         var source = WorldWireCodec.ReadIntentSource(reader: ref reader);
         var bodyColor = reader.ReadFiniteVector(field: "reservation member body color");
-        var catalogRig = reader.ReadByte();
         var mobility = reader.ReadOptional(
             readValue: static (ref WireReader r) => WorldWireLeaves.ReadMobility(reader: ref r)
         );
@@ -66,7 +64,6 @@ public static partial class WorldAuthorityCheckpointCodec {
 
         return new WorldTransferReservationMember(
             BodyColor: bodyColor,
-            CatalogRig: catalogRig,
             Companion: companion,
             Identity: identity,
             MemberId: memberId,

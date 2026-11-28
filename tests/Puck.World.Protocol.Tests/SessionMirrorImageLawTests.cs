@@ -25,7 +25,7 @@ public sealed class SessionMirrorImageLawTests {
             entries[index] = new EntitySnapshot(
                 Active: true,
                 BodyColor: new Vector3(value: value),
-                CatalogRig: 0,
+
                 Continuity: default,
                 Generation: value,
                 Index: index,
@@ -39,7 +39,7 @@ public sealed class SessionMirrorImageLawTests {
     }
     private static WorldAuthorityRouteDescription Route(int value) => new(
         BodyColor: Vector3.One,
-        CatalogRig: 0,
+
         Definition: WorldProjection.Undisclosed,
         Endpoint: "127.0.0.1:1",
         Entity: new WorldEntityAddress(Authority: "a", Generation: value, Index: SeedIndex),

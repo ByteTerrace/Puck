@@ -18,6 +18,7 @@ let groundHold = {
   bond: Surface
   hold: Gravity
   cone [0, 60]
+  trackDegrees: 60
   reach: 1.2
   forward: Heading
   gravity: standardGravity
@@ -61,11 +62,17 @@ let stillTurn = { rate: 0.001 }
 
 // A body the rules pose: held where they put it, with no gait. A piece derives its own from it (its hold, a facing
 // snap, a pitch limit).
-let stillMotion = { holds [heldHold], shaping: stillShaping, speed: stillSpeed, turn: stillTurn }
+let relativeMotion = { speed: "$size", launch: "$size", gravity: "$size", caps: "$size", medium: "$size", reach: "$size" }
+let contactTurn = { field: 1.5707963, contact: 6.2831853 }
+let contactLatch = { displacement: 2, idleThreshold: 0.05, graceSeconds: 0.5 }
+let stillMotion = { factors: relativeMotion, upTurn: contactTurn, obstruction: contactLatch, holds [heldHold], shaping: stillShaping, speed: stillSpeed, turn: stillTurn }
 
 // A walking body's motion: it stands on the ground and falls off it, walks at 4 m/s and runs at twice that while the run
 // channel is held, steps up a kerb, and turns towards where it is driven. An avatar derives its own pace from it.
 let walkerMotion = {
+  factors: relativeMotion
+  upTurn: contactTurn
+  obstruction: contactLatch
   facingSnap: false
   groundSnap: 0.3
   holds [groundHold, fallHold]

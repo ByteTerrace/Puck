@@ -119,7 +119,7 @@ function chessStationBodies(station) = map(range(0, 32), i => {
 template chessStationSet(stations) {
   looks: concat(
     map(chessStationKinds, name => {
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
       name: name
       scale: chessStationPieceScale
       source: creation(prototypeId: name)

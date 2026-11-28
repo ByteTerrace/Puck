@@ -4,32 +4,15 @@ using Puck.Assets.Documents;
 
 namespace Puck.World;
 
-/// <summary>Where a <see cref="WorldLook"/> resolves an entity's appearance from — a pinned catalog rig or a sculpted
-/// creation. The appearance peer of a way of moving: a new way of looking is a row, never a new renderer.</summary>
-[JsonDerivedType(typeof(WorldLookSource.Catalog), typeDiscriminator: "catalog")]
+/// <summary>Where a <see cref="WorldLook"/> resolves an entity's appearance from. The appearance peer of a way of moving: a new way of looking is a row, never a new renderer.</summary>
+[JsonDerivedType(typeof(WorldLookSource.None), typeDiscriminator: "none")]
 [JsonDerivedType(typeof(WorldLookSource.Creation), typeDiscriminator: "creation")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 public abstract record WorldLookSource {
     private WorldLookSource() { }
 
-    /// <summary>The procedural humanoid catalog (<c>WorldRigCatalog</c>) — one look source among others.</summary>
-    /// <param name="Index">The procedural renderer catalog rig to pin, or
-    /// <see langword="null"/> for the occupant-owned pick. A fresh occupant seeds that pick from its first local
-    /// slot and carries it across authority transfers, so ordinary admission does not restyle it.</param>
-    public sealed record Catalog(int? Index) : WorldLookSource {
-        /// <summary>The procedural renderer's fixed rig count.</summary>
-        public const int RigCount = 128;
-
-        /// <summary>Selects a fresh occupant's catalog look independently of population-table capacity.
-        /// Slots cycle through the finite appearance catalog; this is not an entity identity.</summary>
-        /// <param name="entityIndex">A nonnegative population slot.</param>
-        /// <returns>The catalog index, carried with the occupant across later transfers.</returns>
-        /// <exception cref="ArgumentOutOfRangeException">The entity index is negative.</exception>
-        public static byte DefaultIndex(int entityIndex) {
-            ArgumentOutOfRangeException.ThrowIfNegative(entityIndex);
-            return checked((byte)(entityIndex % RigCount));
-        }
-    }
+    /// <summary>No body geometry or gait.</summary>
+    public sealed record None : WorldLookSource;
     /// <summary>A sculpted creation worn by the body — resolved against the world's <see cref="WorldPrototype"/> rows.</summary>
     /// <param name="PrototypeId">The referenced <see cref="WorldPrototype.Id"/>, authored literally or through a Text
     /// state cell; it must resolve at validation.</param>
@@ -57,10 +40,7 @@ public sealed record WorldLookCue(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? MinSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? MaxSeconds = null
 );
-/// <summary>How a look animates with the body it clothes. presentation-only: read by the client's stamp pool and the
-/// catalog packer, never by <c>WorldBody</c>. Catalog looks read <see cref="GaitAmplitude"/>; creation looks read
-/// <see cref="ReplayFrames"/>, <see cref="SecondsPerFrame"/>, and <see cref="Cues"/>.</summary>
-/// <param name="GaitAmplitude">The catalog rig's limb-swing scale (1 = the pre-look default; 0 stills the gait).</param>
+/// <summary>Presentation controls for a creation worn by a body.</summary>
 /// <param name="ReplayFrames">Whether a creation look replays its authored timeline on the render clock.</param>
 /// <param name="SecondsPerFrame">The creation timeline cadence when <see cref="ReplayFrames"/> is set.</param>
 /// <param name="Cues">The creation look's cues (see <see cref="WorldLookCue"/>); a firing cue's frame overrides the
@@ -70,7 +50,7 @@ public sealed record WorldLookCue(
 /// (the default) is today's behavior: the root follows the interpolated pose exactly, no lag.</param>
 /// <param name="PartDynamics">A creation part id to <c>dynamics</c> row map — each named part follows the root's own
 /// resolved transform with its own personality, layered ON TOP of <see cref="Dynamics"/>. Legitimate only on a
-/// creation source (a catalog rig exports no parts); each key must name a part the creation's own part table
+/// creation source; each key must name a part the creation's own part table
 /// declares.</param>
 /// <param name="Poses">A creation frame name to <c>state.&lt;row&gt;[.&lt;key&gt;]</c> map (a key that is exactly
 /// <c>$body</c> is the wearing body's index): the frame holds while its cell's stored value is nonzero, and the first holding
@@ -79,7 +59,6 @@ public sealed record WorldLookCue(
 /// <param name="Lanes">Up to four optional expressions, in x/y/z/w order. Missing entries read zero.
 /// Expressions read eased state; each consumer defines its own numeric range.</param>
 public readonly record struct WorldLookMotion(
-    float GaitAmplitude,
     bool ReplayFrames,
     float SecondsPerFrame,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldLookCue>? Cues = null,
@@ -93,9 +72,8 @@ public readonly record struct WorldLookMotion(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [property: JsonConverter(typeof(WorldRenderLanesConverter))] IReadOnlyList<ExpressionProgram?>? Lanes = null
 ) {
-    /// <summary>Gets the implicit look motion — full gait, no timeline replay — every body wore before this arc.</summary>
+    /// <summary>Gets the motion of an empty appearance.</summary>
     public static WorldLookMotion Default { get; } = new WorldLookMotion(
-        GaitAmplitude: 1f,
         ReplayFrames: false,
         SecondsPerFrame: 0f
     );
@@ -104,7 +82,7 @@ public readonly record struct WorldLookMotion(
 /// offers is a row of this data, never a renderer branch; <c>world.looks</c> prints these names.</summary>
 /// <param name="Name">The look's stable kebab-case name, authored literally or through a Text state cell; it is unique
 /// within the definition and assignable by the look table.</param>
-/// <param name="Source">Where the appearance resolves from (a catalog rig or a creation).</param>
+/// <param name="Source">Where the appearance resolves from (an authored creation or an empty appearance).</param>
 /// <param name="Scale">The uniform render scale. Appearance only — it does not resize the body's motion tuning or its
 /// collision volume.</param>
 /// <param name="Motion">How the look animates with the body (see <see cref="WorldLookMotion"/>).</param>
@@ -114,10 +92,10 @@ public sealed record WorldLook(DocumentIdentifier Name, WorldLookSource Source, 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorldFormTransition? Transition { get; init; }
     /// <summary>Gets the implicit single look every body wears when a world authors no <c>looks</c> section — the
-    /// occupant-owned catalog pick at full gait.</summary>
+    /// empty appearance.</summary>
     public static WorldLook Implicit { get; } = new WorldLook(
-        Name: "catalog",
-        Source: new WorldLookSource.Catalog(Index: null),
+        Name: "none",
+        Source: new WorldLookSource.None(),
         Scale: 1f,
         Motion: WorldLookMotion.Default
     );

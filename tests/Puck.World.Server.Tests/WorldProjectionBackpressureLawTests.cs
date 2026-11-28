@@ -412,7 +412,7 @@ public sealed class WorldProjectionBackpressureLawTests(ITestOutputHelper output
         var leases = new IDisposable[Sessions];
         var receivers = new WorldSnapshotReceiver[Sessions];
         var rows = Enumerable.Range(0, 64).Select(i => new EntitySnapshot(i, new Vector3(i, 0, 0),
-            Quaternion.Identity, Vector3.One, true, 0, 0, 0, EntityContinuity.Continuous)).ToArray();
+            Quaternion.Identity, Vector3.One, true, 0, 0, EntityContinuity.Continuous)).ToArray();
         var state = new long[] { 1 };
         rows[1] = rows[1] with { State = state };
 
