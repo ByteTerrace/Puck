@@ -179,7 +179,8 @@ uploads its code and parameters after the scene's appearance words.
 
 `SdfAppearance.Pack` alone places admitted programs in the appearance tail.
 Its material stride is generated from `MaterialVectorsPerEntry`. Row 32 carries
-program and parameter ranges; row 33 carries demand and read flags.
+program and parameter ranges; row 33 carries demand and read flags, with the
+runtime's specialization readiness in z.
 `SdfShadeReads.Edges` (a live read of an `edge.*` member in any phase) is what
 makes a frame's views search for edges (`SdfFrameBlock`'s `inkEdges`). All program
 operands and shape side-table addresses are slice-relative. `sdfShadeRead` checks
@@ -238,214 +239,107 @@ the exactly opposite face for every-side demand. `sdfLightVisibility` keeps an
 unqueried authored slot at zero even during a shadow handoff. `world.budget` reports admitted program identities,
 author names, static cost and demand. `shade-cost` displays the sum of explicit
 phase work over `MaxPhaseWork`; `shade-tier` shows a pixel's tier: grey for no
-program (a program whose specialization is still compiling included), cyan
+program, cyan for a program whose specialization is pending or explicitly
 interpreted, green specialized. There are no quarantined kernels yet.
 
-## The three views and glass kernels
+## Per-program views and glass kernels
 
-Every views and glass recording takes its kernel from one door,
-`SdfShadeSlots.RecordPipeline`, which asks the residency's selection:
+`SdfShadeKernels.Plan` emits three independent outputs per program: unsplit
+views, glass, and binned views. Each generated include holds one program only;
+editing it changes only those outputs' content keys. `world prepare` uses the
+same plans and exports each output separately. No interpreter arm is embedded
+in a specialized permutation.
 
-- **Plain** (`sdf-world-views-plain`, `sdf-glass-plain`, fixed kernels compiled
-  with `SDF_SHADE_EMPTY`): a frame with no active program (the lever on layers,
-  or no material and no default with a program), and a frame whose programs no
-  specialization has been published for yet. `sdfShadeBinding` folds to none,
-  so every program branch of the stages compiles out, not only the interpreter.
-- **Interpreter** (`sdf-world-views`, `sdf-glass`): only under
-  `world.shaders.tier interpreted`. It costs 60 to 420 ms a frame on the debug
-  world, so no edit falls back to it
-  ([the decision](../../../../docs/decisions/rendering.md#authored-shading)).
-- **Specialized** (`sdf-world-views.shade-<set>`, `sdf-glass.shade-<set>`,
-  `sdf-world-views-shade.shade-<set>`): `SdfShadeHlsl.Specialize` spliced in as
-  `isa/sdf-shade.hlsli`, each program an
-  arm of straight-line `precise` phases chosen once a pixel by the identity its
-  header carries (`SdfShadeProgram.IdentityVector`). An arm is emitted from the
-  program's straight-line form (`SdfShadeProgram.Straight`: each canonical value
-  once, without the rematerialization only the interpreter's sixteen registers
-  need), and its light phase's values that read no light input (parameters,
-  constants, the surface and material members) are computed once before the walk
-  (`sdfShadeLightPrologue`, the arm's `Carry` function) and read from an
-  `SdfShadeCarry` by every light: DXC leaves loop-invariant work inside a switch arm
-  in the walk, which the hoist hand-written shading has removes. There is no interpreter arm:
-  one would keep the interpreter's registers allocated for the whole kernel. The
-  published set keeps recording while the frame's active programs leave it: a
-  binding whose identity matches no arm binds none (`sdfShadeBinding`, under
-  `SDF_SHADE_ARMS`), so an edited or added program shades as a material with no
-  program, as the plain kernels shade it, until the set that holds every active
-  program (`SdfShadeKernels.Covers`) publishes. A parameter value is no part of
-  an identity, so a parameter edit keeps its arm and shows at once.
+`SdfWorldResidency.PrepareShade` owns a build per program. It first schedules
+programs on visible draws, then other active programs, then unused declarations.
+Each completed unit publishes independently at a frame boundary. Pending or
+failed programs keep running through the fixed interpreter. An edit retains
+every unaffected unit; a kernel reload retires units built from replaced sources.
+`world.shaders.status` distinguishes queued, compiling, specialized, failed and
+explicitly interpreted programs. Build logs separate bytecode compilation from
+reflection and driver pipeline creation.
 
-A frame with active programs shades its views **in bins** while
-`world.shaders.bins` is on (`SdfWorldPackage.WithBins`; the residency's
-`ShadesInBins`, taken once a frame by `PrepareShade` with the selection):
-`views-filter` writes each hit's filtered occlusion and shadows into a filter
-record and each 8×8 tile's bin (no pixel with a program, or any) and light masks
-into the shade bins; `views-bins` sorts the tiles and writes each job's indirect arguments; and
-`views` shades bin zero with `sdf-world-views-shade-plain` and bin one with the
-selection's `sdf-world-views-shade` (interpreter or specialization), each bin's
-jobs through `SdfShadeDispatch.RecordBin`. The three passes share one plan a
-frame (`SdfWorldPasses.ShadePlanOf`) and the views recording takes every bin's
-kernel from one capture (`SdfShadeSlots.RecordSelection`). The binned kernels
-join the pipeline set on demand (`SdfWorldPipelines.AcquiredOnDemand`). A frame
-with no program, or the lever off, records the unsplit kernels above; a binned
-graph records unsplit on such a frame until the rebuild its revision asks for
-installs. A dispatch that runs no program (the plain kernels, the plain bin, the
-filter) is one dispatch within the group-count limit: `MaxWork` bounds only
-what a program adds. `[pipeline-statistics]` names the binned kernels apart, and
-`world.counters gpu` counts the bins pass's tiles in its `no-program` and
-`program` detail rows.
+The frame's selection is an immutable array of ready units.
+`SdfWorldTables.PublishShadeSelection` writes readiness into material row 33.z
+and the default program's `shadeDemand.w`, in the same ring-uploaded data as the
+bindings. The generated `sdfShadeOwnsMaterial` gives unpublished programs and
+unprogrammed pixels to the interpreter, and each ready identity to its own
+permutation. The views stage decides ownership after the tile's barriers and
+before the light walk; its caller stores only owned pixels. Publication
+invalidates shading once, so a standing scene and the tier diagnostic show the
+arrival immediately, without clearing history or rebaking geometry. Parameter
+values remain outside program identity and require no compilation.
 
-`SdfWorldResidency.PrepareShade` is the one publication door, once a frame
-after packing, on the frame the passes record. It requests the frame's active
-programs together with the documents' declared ones (`SdfFrame.ShadeDeclared`,
-`WorldRenderSettings.DeclaredShades`, the same set `world prepare` compiles),
-compiles them off the frame thread on `ShaderCompileTurns` through the World's
-`ShaderCompiler` (counted in `shaders.compiler`, a hit runs no tool), reflects
-and builds the pipelines (`SdfShadePipelines`), and publishes only an arrival
-whose identity (programs, op fingerprint, `SdfShadeKernels.InterpreterOf`: the
-specialized kernels' bytecode and source keys) is still requested and which
-covers the active set. A set compiles the `SdfKernelSource` its kernel set
-carries for views and glass (`SdfKernelSet.SourceOf`, read when the bytecode was
-taken and replaced only with it), never the tree as it stands: an include the
-source lacks refuses the plan, and bytecode installed without its source keeps
-the automatic tier on plain shading. An overtaken or released build is retired to the catalog's
-`RetiredBuilds`, disposed on the pool as it finishes and drained at device
-loss and World root teardown, so neither waits on the frame thread.
-A frame whose active set leaves the published one keeps it, shading the programs
-it holds and every other as no program, so a frame never drops to the
-interpreter's cost while an edit compiles; only a kernel reload that replaces
-its interpreter key retires it. `world.iteration`'s `shaded` stage holds once
-the frame's programs all have their arms (`SdfWorldResidency.ShadesWhole`).
-A recording pins the set it records
-with; the pin moves to its submission and drops only on a completion proof,
-abandonment before submission or a device loss, and a retired set is freed only
-at zero pins (or at device teardown and the residency's final idle drain).
-Publication moves no revision; `world.shaders.tier` and `world.shaders.bins`,
-and a tier that grows costlier (the interpreter after a specialization), alone
-invalidate the shading passes, from the frame `PrepareShade` takes them on.
-`world.shaders.status` lists each program's state.
-The compile-start line names the automatic fallback (plain or the published
-set); the explicit interpreted tier remains available for comparisons.
-`puck shaders specialize <world> --compile` plans and compiles the same set
-offline, reporting DXC runs and closure bytes for a round and its warm repeat.
-`SdfShadeKernels.Plan` refuses a plan whose closure lacks the generated text: the
-closure looks generated includes up by `Path.GetFullPath`'s spelling (derived
-from the stage's path, `passes/../isa/`), and a key spelled otherwise silently
-compiles the interpreter under the specialization's name.
+With `world.shaders.bins` enabled, the filter and bins passes keep the existing
+plain and programmed tile lists. The plain list dispatches once. The interpreter
+and ready permutations reuse the programmed list, rejecting other identities
+before shading. This avoids additional tile-list storage, but adds classification
+dispatches per active program; inspect that cost in the lead's GPU pass.
+A frame with no program uses plain kernels. Disabling bins runs the same
+ownership rule over unsplit jobs.
 
-## The GPU-lifetime invariants
+A glass pixel can contain several interfaces. `sdfGlassProgramMaterial`
+compares their program identities: a stack sharing one program uses that
+permutation, while a stack with different programs stays interpreted. A
+conservative extra layer can therefore keep a pixel interpreted. The interpreter
+alone maintains tile shown bits and the complete probe history; permutations
+gather only their owned pixels and write disjoint colors and sky-filter words.
+Glass plans always price interpreter work, including after all units publish.
+The shared irradiance gather and directional reads keep their outer corner
+loops rolled, so their nested helper bodies enter DXC once rather than being
+copied for every corner.
 
-Each names what enforces it and where that stops. A change to the shading
-kernels' lifetime, publication or binning keeps all nine.
+`puck shaders specialize <world> --compile --serial --profile <directory>`
+audits these outputs without a World or GPU. It reports each unit's source and
+bytecode bytes, elapsed compile time, DXC invocations and a warm repeat.
+`--edit-probe` changes one admitted output after warming and checks that only
+one program's three keys change.
 
-**Publication and specialization.**
+## Publication, ownership and GPU lifetime
 
-1. *A specialized set is published only at a frame boundary, and only when it
-   holds every active program; once published it shades the programs it holds
-   and binds none for any other.* The one publication
-   door is `SdfWorldResidency.PrepareShade`, which runs once a produced frame
-   after the frame is packed and before any pass records, with the frame the
-   passes record. A frame whose kernels a reload replaced retires the set there
-   before any recording; an arrival
-   publishes only while its identity (the sorted program identities, the op
-   fingerprint and `SdfShadeKernels.InterpreterOf`: only each specialized kernel's
-   bytecode content and the key of its
-   `SdfKernelSource`) is still the request and it covers the active set
-   (`SdfShadeKernels.Covers`). Every views
-   and glass recording takes its kernel from `SdfShadeSlots.RecordPipeline`
-   alone, which reads that selection, so the passes of one frame record one
-   selection.
-2. *A kernel is freed only after the last submission that recorded it.*
-   `RecordPipeline` pins the set before a native handle reaches the recorder; the
-   pin moves to the slot's submission and drops only on that submission's
-   completion proof (the node's wait of the slot, or a released recorder's next
-   package frame), on abandonment before submission, or on a device loss. A
-   retired set is disposed by `PrepareShade` only at zero pins; device teardown
-   and the residency's final release (after `TryWaitIdle`) dispose every set.
-3. *Nothing on the frame thread waits for a compile or a driver.* Compilation
-   (on the shared `ShaderCompileTurns`), reflection and pipeline creation run in
-   `SdfShadePipelines.BuildAsync` on the thread pool; `PrepareShade` only polls
-   it. A build an edit overtook, and one still running at the residency's final
-   release, is detached into the catalog's `RetiredBuilds`
-   (`RetiredBuilds`), which disposes its result on the pool as it finishes; the
-   sets a final release disposes are built, so their leases wait for nothing.
-   The catalog outlives every residency, so the device's end drains it: a
-   residency's device loss (`RetiredBuilds.Drain`) before recovery, and the World
-   root's teardown (its last `Holdings` entry) while the device is alive. Where
-   it stops: a device loss that reaches no live residency drains nothing (the
-   World root holds its world residency for its whole life), and the residency's
-   own pipeline set and a reload still in flight still wait on release
-   (`SdfWorldPipelineSource.Release`, `CancelShaderReload`; the
-   [frame-time findings](../../../../docs/plans/open-items.md#other-frame-time-findings) hold that).
-4. *Publication changes no scene revision and no render history.* Only the
-   comparison levers `world.shaders.tier` and `world.shaders.bins`, and a tier
-   that grows costlier (`SdfShadeTier`, whose plans a standing pass's cheaper
-   plan does not bound), invalidate the shading passes, from the frame
-   `PrepareShade` takes them on. A publication moves to a cheaper tier, which a
-   standing pass's plan bounds (`SdfShadeSlots.RecordSelection` refuses the
-   reverse).
-5. *A set compiles exactly the source its interpreter was compiled from.* A
-   kernel set carries, beside the views and glass bytecode, the `SdfKernelSource`
-   it was compiled from (`SdfKernelSet.SourceOf`): the stage and every include's
-   text, read once when the bytecode was taken (the deployed tree's at load, a
-   reload's compile plan) and replaced only with that bytecode
-   (`SdfKernelSet.With`). `SdfShadeKernels.Plan` reads nothing else: every
-   include comes from the source (`ShaderCompiler.Plan`'s `readInclude`), so one
-   it does not hold refuses the plan, and a tree edited since cannot enter the
-   set. Bytecode installed without its source refuses the specialization, which
-   keeps automatic shading on its plain fallback. Views and glass each specialize their own interpreter's
-   source, so a reload that has installed one and not yet the other specializes
-   the mixed state the interpreter runs. Where it stops: the deployed tree's
-   sources are taken as its bytecode's because the build publishes them
-   together; a process whose output directory is rebuilt between those two reads
-   is outside it.
+- **Only current requests publish.** `PrepareShade` removes superseded entries
+  before polling arrivals; detached builds retire into the catalog's
+  `RetiredBuilds`. `SdfShadePipelines.BuildAsync` accepts exactly one program
+  and validates its reflected interface before returning a unit.
+- **A recording pins every unit before exposing a handle.**
+  `SdfShadeSlots.RecordSelection` captures the frame's array;
+  `SdfShadeSubmission` pins its units and transfers those pins through
+  submission retirement. Completion, pre-submit abandonment and device loss
+  drop the pins. A retired unit is disposed at zero pins; device teardown and
+  the residency's final idle drain dispose all built units.
+- **The frame thread waits for neither compiler nor driver.** Compilation uses
+  `ShaderCompileTurns`; reflection and pipeline construction remain in
+  `SdfShadePipelines.BuildAsync`. Canceled builds are detached and drained
+  before their device or catalog is destroyed.
+- **The selection and its readiness flags agree for the entire frame.**
+  `PrepareShade` publishes both after packing and before any recorder captures
+  them. Readiness belongs to the tables' ring slots, never to authored words.
+  Every views or glass pass takes its selection through `RecordSelection`.
+- **A unit compiles the sources its interpreter was compiled from.**
+  `SdfKernelSource` carries the stage and include closure beside the bytecode.
+  `SdfShadeKernels.Plan` reads only that snapshot and checks that its closure
+  actually contains the generated include. Unknown sources refuse specialization
+  while the interpreter continues. Deployed source and bytecode must be
+  installed together.
+- **Ownership never skips an unsplit barrier.** Views tests it after filtering
+  and tile lights. Glass changes a permutation's covered pixels before its
+  uniform group setup, and all participating lanes still reach every barrier.
+- **Plain tiles contain no programmed hit.** The filter classifies through
+  `sdfShadeBinding`; readiness changes execution, never that classification.
+  Filter records and tile light masks retain their existing cadence inputs.
+- **All permutations share the arguments the bins pass wrote.**
+  `SdfWorldPasses.ShadePlanOf` and `SdfFrameBlock.WriteShadeBins` keep job
+  widths and buffer strides together. Graph ordering still places clear,
+  classification, offsets and scatter before indirect reads. Only the
+  programmed list repeats; each pixel has one writer.
+- **Graph storage and pipeline ownership stay separate.** Filter records,
+  lists and indirect arguments retire with their graph. Ready permutations
+  retire through submission pins. Sharing an argument list creates no ownership
+  of its storage beyond the graph.
 
-**Binning.**
-
-6. *Every pass of a frame records one shading selection and one bins
-   decision.* `SdfWorldResidency.PrepareShade` takes both once a produced frame
-   (`ShadeSelection`, `ShadesInBins`), after publication and before any pass
-   records; `world.shaders.tier` and `world.shaders.bins` only set the levers,
-   which take effect there, and a lever change, never a publication,
-   invalidates the shading passes. A views recording takes every bin's kernel
-   from one capture (`SdfShadeSlots.RecordSelection`), which pins the set for
-   the whole recording, so no bin can record with a set another bin did not.
-7. *A tile in the plain bin holds no pixel with a program.* The filter
-   classifies a pixel through the generated `sdfShadeBinding`, the function
-   the shading kernels bind a pixel's program through, so the plain kernel only
-   ever shades pixels whose binding is none, which it shades as the full
-   kernel does. A tile whose pixels part between bins takes bin one, whose
-   kernel shades every program the frame runs. The bins depend on the bindings
-   and the visibility record alone, which the views signature (the lighting
-   signature) and the visibility input's generation cover, so a views pass that
-   re-records while its filter stands (a screen changed) reads bins that are
-   still the frame's. A tile's light masks and traced-light shares, which the
-   filter writes beside its bin, depend on the lights table, the rows a light
-   rides, the probe records and the screens' emission, all of which that
-   signature covers as well; they
-   test no screen's binding, which it does not cover, and the walk asks that
-   itself.
-8. *Every job the views pass records reads arguments the bins pass wrote for
-   it this frame, and covers its own tiles.* The three passes of one view share
-   one plan a frame (`SdfWorldPasses.ShadePlanOf`, cached by its inputs), so the
-   widths the bins pass reads from its pass block (`SdfFrameBlock.WriteShadeBins`)
-   are the widths the views pass's jobs advance by; the argument record of bin
-   `b`'s job `k` is `b × tiles + k` on both sides (`SdfShadeDispatch.RecordBin`,
-   `sdfShadeArgumentWord`), and the buffer holds a record a tile a bin, so no
-   plan can name a record past it. The graph orders the arguments' write before
-   their indirect read (the views pass's `Dispatch`); the recorder orders its
-   own clear before the filter's atomics and the offsets before the scatter.
-9. *The binned storages and kernels live only while a binned graph does.* The
-   filter record, the bins and the arguments are the binned fragment's graph
-   storages, allocated with that graph and retired with it; the binned kernels
-   are on-demand slots of the residency's pipeline set (`BuildOnDemandAsync`
-   before a binned pass's recorder exists, `RequestOnDemand` when a view
-   follows another residency), owned and released with the set.
-
-Where these stop: the bins plan's widths are a pure function of the frame and
-the passes' common extent, which every pass of one view shares; a recorder
-that recorded a binned pass at another extent than its siblings would break
-invariant 8, and no type prevents it beyond the one door all three passes call.
+The disjoint-write and lifetime guarantees require a GPU review when changed.
+An offline compile checks neither driver cost nor pixel ownership in motion;
+the lead checks both backends in the gallery.
 
 Check changes with the `shade-*` spelling pairs and `ShadeLoweringTests` in
 `Puck.World.Transpiler.Tests`, plus `puck test` of those authored admission worlds.

@@ -857,7 +857,7 @@ program with a glass shape (`SdfProgram.HasGlass`) inserts `glass-clear` →
 raster wrote in, and every later reader of the lit image reads `glassLit` where
 the glass tiles show a pixel's tile (`frame/sdf-glass-tiles.hlsli`). A view of a frame that runs authored programs inserts
 `views-filter` → `views-bins` before `views`, which then shades in bins
-(`SdfWorldPackage.WithBins`, [authored shading](references/authored-shading.md#the-three-views-and-glass-kernels)). The surface and
+(`SdfWorldPackage.WithBins`, [authored shading](references/authored-shading.md#per-program-views-and-glass-kernels)). The surface and
 views passes share one head and entry (`passes/sdf-pixel-pass.hlsli`,
 `passes/sdf-pixel-entry.hlsli`) and call no field query. The table in
 [kernels](references/kernels.md#the-frame) says what each writes.
@@ -1391,7 +1391,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   skipped (`ShaderPipelineRenderNode.KeepsHistory`). `passes/sdf-views-split.hlsli` holds the
   views pass's compile-out switches for reading each part's share of
   `sdf.world$views` with a reload; a reload re-specializes the authored shading
-  sets, which takes minutes, so read `world.shaders.status` for `specialized=` equal
+  programs independently; read `world.shaders.status` for `specialized=` equal
   to `programs=` before reading a views timing.
   Each probe publishes its own measured cubes, without neighbour filtering.
   Visibility uses a 12×12 octahedral first-hit surface map, one bounded ray

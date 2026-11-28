@@ -1,4 +1,3 @@
-using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Shaders;
 
@@ -102,18 +101,14 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         // The plan whose job widths the glass tiles pass wrote this pass's arguments at.
         m_shadePlan = m_owner.ShadePlanOf(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
             tableLights: tables.Lights.Count, lightMask: tables.GlassLightMaskOf(frame: frame, view: index), glass: true);
-        var pipeline = m_shade.RecordPipeline(recording.Slot, residency, m_shadePlan, SdfKernel.Glass);
+        var selection = m_shade.RecordSelection(recording.Slot, residency, m_shadePlan);
 
-        recording.Recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, pipelineHandle: pipeline.Handle);
-        m_sets.Bind(bindPoint: GpuBindPoint.Compute, commandBuffer: recording.CommandBuffer, pipelineLayout: pipeline.LayoutHandle, recorder: recording.Recorder, slot: recording.Slot);
-        recording.Recorder.BindDescriptorSet(
-            bindPoint: GpuBindPoint.Compute,
-            commandBufferHandle: recording.CommandBuffer,
-            descriptorSetHandle: tables.WorldSet(slot: tables.CurrentSlot),
-            group: ((uint)ShaderInterfaceGroup.World),
-            pipelineLayoutHandle: pipeline.LayoutHandle
-        );
-        m_shadePlan.RecordIndirect(in recording, pipeline);
+        for (var unit = -1; unit < selection.Programs.Count; unit++) {
+            var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Glass) : selection.Programs[unit].Pipeline(SdfKernel.Glass);
+
+            BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
+            m_shadePlan.RecordIndirect(in recording, pipeline);
+        }
         return RenderGraphPackageOutcome.Drew;
     }
     public ulong ReadbackBytes => 0;

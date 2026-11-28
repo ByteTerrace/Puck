@@ -285,6 +285,35 @@ bool sdfGlassPixelNeeds(uint2 pixel, uint2 extent, out bool gathers) {
     return ((shows && (final || diagnostic)) || (final && (sdfGlassWindingAt(sdfGlassSumWord(pixel, extent)) > 0)));
 }
 
+// A pixel can be specialized by one program only when all its interfaces agree. Different programs in one stack
+// stay on the interpreter; no permutation silently drops another layer's authored phases. Comparing the immutable
+// identity rather than the slice address also covers several materials binding copies of the same program.
+int sdfGlassProgramMaterial(uint2 pixel, uint2 extent) {
+    float4 front = glassVisibility.Load(int3(pixel, 0));
+    SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
+    float opaque = sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(worldView());
+    if (front.y < 1.0 || front.x >= opaque) return -1;
+    int owner = -1;
+    uint4 identityA = 0u, identityB = 0u;
+    uint word = sdfGlassSumWord(pixel, extent);
+    [loop] for (uint layer = 0u; layer <= SDF_GLASS_LAYERS; layer++) {
+        uint draw = (uint)front.y - 1u;
+        uint triangleIndex = (uint)front.z;
+        if (layer != 0u && !sdfGlassLayerAt(word, layer - 1u, draw, triangleIndex)) break;
+        SdfMeshHit hit;
+        if (!sdfMeshResolveHit(draw, triangleIndex, hit)) continue;
+        int material = sdfMeshMaterial(hit);
+        uint4 range = sdfShadeMaterialRange(material);
+        if (range.y == 0u) continue;
+        uint4 a = sdfShadeRead(range.xy, SDF_SHADE_IDENTITY_VECTOR), b = sdfShadeRead(range.xy, SDF_SHADE_IDENTITY_VECTOR + 1u);
+        if (owner >= 0 && (any(a != identityA) || any(b != identityB))) return -1;
+        owner = material;
+        identityA = a;
+        identityB = b;
+    }
+    return owner;
+}
+
 // Shades one pixel of a tile the glass tiles show: the glass image and the pixel's sky filter word at its place in the
 // tile (frame/sdf-glass-tiles.hlsli), both written for every pixel, the lit image and a filter that passes the sky as it is
 // for a pixel that shows no glass. `nearProbes` is the near interface's gather (CSMain), none for a pixel with no near
@@ -677,6 +706,13 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
 
     uint2 pixel = sdfGlassTilePixel(tile, place, extent);
     bool covered = all(pixel < extent);
+    bool owns = false;
+    if (covered) { owns = sdfShadeOwnsMaterial(sdfGlassProgramMaterial(pixel, extent)); }
+#if SDF_SHADE_ARMS != 0u
+    // The interpreter maintains the whole tile's shown bit and probe history once. A permutation only needs gathers
+    // for pixels it will shade, and writes neither shared metadata nor another permutation's pixels.
+    covered = owns;
+#endif
     uint2 inTile = (pixel % SDF_GLASS_TILE_EDGE);
     uint cell = (((inTile.y / SDF_VIEWS_PROBE_RATE) * SDF_GLASS_TILE_CELL_EDGE) + (inTile.x / SDF_VIEWS_PROBE_RATE));
     bool gathers = false;
@@ -699,6 +735,7 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
 
     bool needed = (sdfGlassTileNeeded != 0u);
 
+#if SDF_SHADE_ARMS == 0u
     if (place == 0u) {
         uint bit = (1u << (tile & 31u));
 
@@ -708,6 +745,7 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
             InterlockedAnd(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], ~bit);
         }
     }
+#endif
     puckCountDetail(SdfGlassTilesListedDetail, ((place == 0u) ? 1u : 0u), 0u, 0u, 0u, 0u);
     if (!needed) {
         return;
@@ -789,6 +827,7 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     uint writer = sdfGlassCellWriter[cell];
     bool writesCell = (keeps && ((writer != 0xFFFFFFFFu) ? ((writer & 0xFFu) == place) : all((pixel % SDF_VIEWS_PROBE_RATE) == 0u)));
 
+#if SDF_SHADE_ARMS == 0u
     if (writesCell) {
         uint entry = sdfProbeHistoryEntry((pixel / SDF_VIEWS_PROBE_RATE), 0u);
 
@@ -802,7 +841,8 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
             sdfProbeHistoryStore(sdfGlassProbeHistoryRW, entry, false, float3(0.0, 0.0, 0.0), 0u, 0u, sdfMeshProbesNone());
         }
     }
-    if (covered) {
+#endif
+    if (covered && owns) {
         sdfGlassPixel(pixel, nearProbes);
     }
     puckCountDetail(SdfGlassTilesShownDetail, ((place == 0u) ? 1u : 0u), 0u, 0u, 0u, 0u);

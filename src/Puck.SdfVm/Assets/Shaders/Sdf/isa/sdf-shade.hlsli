@@ -6,6 +6,7 @@
 #define SDF_SHADE_MAX_OPS 4096u
 #define SDF_SHADE_MAX_PHASE_WORK 33554432u
 #define SDF_SHADE_ARMS 0u
+#define SDF_SHADE_IDENTITY_VECTOR 5u
 #define SDF_SHADE_READ_PAINT 2048u
 #define SDF_SHADE_READ_PROBE_SHARE 4096u
 #define SDF_SHADE_READ_EDGES 8192u
@@ -999,14 +1000,34 @@ uint sdfShadeAssigned(SdfShadeBinding binding, uint phase) { return 0u; }
 SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) { return (SdfShadeCarry)0; }
 void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) { outputs = (SdfShadeOutputs)0; }
 #endif
+uint4 sdfShadeMaterialRange(int material) {
+    uint address;
+    if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return 0u;
+    uint4 own = asuint(sdfWords[address + 32u]);
+    return own.y != 0u ? own : passGroup.shadeDefault;
+}
+// The interpreter owns every unpublished program and every unprogrammed pixel. Each published permutation owns
+// only its own identity. The host writes readiness into material row 33.z in the same ring slot as the bindings.
+bool sdfShadeOwnsMaterial(int material) {
+#ifdef SDF_SHADE_EMPTY
+    return true;
+#elif SDF_SHADE_ARMS != 0u
+    uint4 range = sdfShadeMaterialRange(material);
+    return range.y != 0u && sdfShadeArm(range.xy) != 0u;
+#else
+    uint address;
+    if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return true;
+    uint4 own = asuint(sdfWords[address + 32u]);
+    return own.y != 0u ? asuint(sdfWords[address + 33u]).z == 0u : passGroup.shadeDemand.w == 0.0;
+#endif
+}
 SdfShadeBinding sdfShadeBinding(int material) {
     SdfShadeBinding binding = (SdfShadeBinding)0;
 #ifndef SDF_SHADE_EMPTY
     uint address;
     if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return binding;
     binding.unstyled = sdfToonSuppressed() && sdfToonAuthored(asfloat(sdfWords[address + 22u]).x);
-    uint4 own = asuint(sdfWords[address + 32u]);
-    binding.range = own.y != 0u ? own : passGroup.shadeDefault;
+    binding.range = sdfShadeMaterialRange(material);
     if (binding.range.y != 0u) binding.arm = sdfShadeArm(binding.range.xy);
     if ((SDF_SHADE_ARMS != 0u) && (binding.arm == 0u)) return (SdfShadeBinding)0;
 #endif

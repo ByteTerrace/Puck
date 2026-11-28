@@ -234,7 +234,8 @@ public sealed partial class SdfWorldTables {
         Lights: m_shadedLights,
         MeshDraws: (m_hitBoundForced ? 0u : MeshDrawCount),
         ScreenCount: BoundScreenCount(),
-        ShadeDefaultFirst: m_shadeDefaultFirst
+        ShadeDefaultFirst: m_shadeDefaultFirst,
+        ShadeDefaultReady: m_shadeDefaultReady
     );
 
     // Frames still to prepare with the hit door's bound forced to zero, and whether the frame being prepared is one.

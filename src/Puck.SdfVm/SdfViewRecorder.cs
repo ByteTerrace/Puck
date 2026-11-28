@@ -1,5 +1,6 @@
 using Puck.Hosting;
 using Puck.Shaders;
+using Puck.Abstractions.Gpu;
 
 namespace Puck.SdfVm;
 
@@ -14,6 +15,16 @@ internal abstract class SdfViewRecorder(SdfWorldPasses owner, string instance, S
     private protected readonly bool m_temporal = SdfWorldPackage.IsTemporal(fragment: owner.FragmentOf(instance: instance)!);
 
     public object? RecordingDomain => m_view.Residency;
+
+    // Direct3D 12 resets the root signature at a pipeline bind. Every compute recorder therefore binds its pass and
+    // World sets after the pipeline, through this shared sequence, including each program permutation.
+    private protected static void BindCompute(IGpuComputePipeline pipeline, in RenderGraphPackageRecording recording,
+        SdfWorldTables tables, RenderGraphPackageSets sets) {
+        recording.Recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, pipelineHandle: pipeline.Handle);
+        sets.Bind(bindPoint: GpuBindPoint.Compute, commandBuffer: recording.CommandBuffer, pipelineLayout: pipeline.LayoutHandle, recorder: recording.Recorder, slot: recording.Slot);
+        recording.Recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer,
+            descriptorSetHandle: tables.WorldSet(slot: tables.CurrentSlot), group: (uint)ShaderInterfaceGroup.World, pipelineLayoutHandle: pipeline.LayoutHandle);
+    }
 
     public void PrepareRecord(in FrameContext context) {
         if (owner.PrepareRecord(instance: instance, view: ref m_view, context: in context)) {

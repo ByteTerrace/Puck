@@ -7,7 +7,7 @@ rulings are in [the rendering decisions](../decisions/rendering.md#authored-shad
 the implemented contract (admission, the canonical form, the two tiers, the
 publication door, binning, the planner and its checks) is in
 [the authored-shading reference](../../.claude/skills/rendering/references/authored-shading.md).
-The language, the lowering, the interpreter, specialization by program set,
+The language, the lowering, the interpreter, specialization by program,
 binning, the work planner and the shared program identity are built. A world
 holds each program once in its `shades` table under the program's content
 identity, and every use (a palette row, a look case, `render.shade`) names it by
@@ -84,15 +84,11 @@ decided:
   asks for it; and a specialized arm computes its light-invariant values once
   before the walk. The specialized kernels hold the plain kernels' register
   count on Vulkan. The quiet window's paired reading is queued.
-- *The interpreter does not fit on the RTX 4070.* It costs tens of times the
-  specialized kernels wherever `terrain+cel` covers the view (hundreds of
-  milliseconds a views pass at 2560×1440), so a cold specialization (a first
-  boot after an engine change, a program edit) shows frames of that length
-  until the set publishes. That is settled
-  ([the decision](../decisions/rendering.md#authored-shading)): the frame
-  keeps the last specialized kernel while a new one compiles, draws plain
-  shading for a program no specialization has seen, and runs the interpreter
-  only when asked.
+- *Compilation preserves authored appearance.* Pending programs stay interpreted
+  while unaffected programs retain their individual kernels. Visible programs
+  compile first and each arrival publishes independently. The matrix must price
+  that transition and the repeated classification dispatches, rather than infer
+  their cost from the former combined-program kernels.
 - *Bins stay on by default.* On Vulkan the binned views pass, its filter
   included, is at or under the unsplit one at every stop; on Direct3D 12 it is
   slower at the slope, which no longer comes from dispatch count and waits on
@@ -116,10 +112,10 @@ read under the recipe, and each device's worst frame is stated with its cause.
 **4. Binning's remainder** (GPU leg). The matrix's binned columns on the
 RTX 2060 and the Deck; Direct3D 12 occupancy per bin, which no capture has
 read; and per-program bins only if a device's program bin misses its bar.
-Per-program bins are a variant of the built mechanism, not a new one: the
-classifier already resolves a pixel's arm through `sdfShadeBinding`, so they
-add a specialized filter, per-program shading kernels and more bins
-(`SdfWorldPackage.ShadeBins`). Check: the matrix's rule names one column per
+Per-program bins reuse the independent kernels already built: the classifier
+resolves bindings through `sdfShadeBinding`, while the current permutations
+share the programmed tile list. If repeating classification misses the bar,
+partition that list by identity instead. Check: the matrix's rule names one column per
 device, and `world.shaders.bins off` still records the unsplit columns.
 
 **5. The work bound calibrated, and the quarantine** (GPU leg for the fault

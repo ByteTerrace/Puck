@@ -159,10 +159,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
     private IGpuComputePipeline Bind(in RenderGraphPackageRecording recording, SdfWorldTables tables) {
         var pipeline = tables.Pipeline(kernel: SdfKernel.GlassTiles);
 
-        recording.Recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, pipelineHandle: pipeline.Handle);
-        m_sets.Bind(bindPoint: GpuBindPoint.Compute, commandBuffer: recording.CommandBuffer, pipelineLayout: pipeline.LayoutHandle, recorder: recording.Recorder, slot: recording.Slot);
-        recording.Recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, descriptorSetHandle: tables.WorldSet(slot: tables.CurrentSlot),
-            group: ((uint)ShaderInterfaceGroup.World), pipelineLayoutHandle: pipeline.LayoutHandle);
+        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
         return pipeline;
     }
     private static void Dispatch(in RenderGraphPackageRecording recording, IGpuComputePipeline pipeline, uint step, uint groups) {

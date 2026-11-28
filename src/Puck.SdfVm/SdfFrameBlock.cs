@@ -19,7 +19,8 @@ namespace Puck.SdfVm;
 /// <param name="Field">The field views the field pass and the composite read, all zero for none.</param>
 /// <param name="Lights">The lights the tables packed (<see cref="SdfWorldTables.Lights"/>: the frame's lights and its
 /// screens' face lights), or <see langword="null"/> for the frame's own.</param>
-public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null);
+/// <param name="ShadeDefaultReady">Whether the default program has a published straight-line permutation.</param>
+public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, bool ShadeDefaultReady = false);
 /// <summary>
 /// Writes what one view's passes read of a frame into an <c>sdf.world</c> pass block: the world values, the view's camera,
 /// the frame's levers, its light count and shadow slots, and its curvature shading, each at the offset the generated
@@ -295,6 +296,7 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: LightScale, value: (tables.Exposures?.LightScaleOf(view: view) ?? 1f));
         WriteFlag(block, Offset(SdfWorldPackage.ShadePrograms), frame.ShadePrograms);
         WriteShadeDefault(block, tables.ShadeDefaultFirst, frame.ShadeDefault);
+        WriteSingle(block, Offset(SdfWorldPackage.ShadeDemand) + 12, tables.ShadeDefaultReady ? 1f : 0f);
         WriteSingle(block: block, offset: ToonMode, value: frame.Toon.Mode);
         // One unit for a line's width, the display pixel: a view shown at its own output spans one over its render
         // grid, and a view rendered into an image apart from the output (a window fitted to its glass, a camera filmed

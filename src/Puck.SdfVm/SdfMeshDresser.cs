@@ -525,7 +525,7 @@ public sealed class SdfMeshDresser : IDisposable {
                 var copy = frame.MeshInstances[m_copyIndex];
                 var firstInstance = (m_group?.FirstInstance ?? -1);
 
-                if (ReferenceEquals(objA: copy, objB: m_copy) && (m_copyRevision == copy.Revision) && (m_draw.FrameSlot == copy.FrameSlot) && (m_pickIdentity?.FirstInstance == firstInstance)) {
+                if (ReferenceEquals(objA: copy, objB: m_copy) && (m_copyRevision == copy.Revision) && (m_draw.FrameSlot == copy.FrameSlot) && (m_pickIdentity?.FirstInstance == firstInstance) && ReferenceEquals(m_draw.MaterialIndices, m_group?.MaterialOrder)) {
                     return false;
                 }
                 m_copy = copy;
@@ -543,6 +543,7 @@ public sealed class SdfMeshDresser : IDisposable {
                 m_draw = new SdfMeshDraw(identity: m_pickIdentity, material: ((m_group is null) ? copy.Material : 0),
                     mesh: ((m_group is null) ? copy.Mesh! : m_mesh), objectToWorld: copy.Matrix) {
                     Audience = copy.Audience,
+                    MaterialIndices = m_group?.MaterialOrder,
                     FrameSlot = copy.FrameSlot,
                     Glass = (m_group?.Glass ?? false),
                     CastsNoShadow = (m_group?.CastsNoShadow ?? false),
@@ -560,7 +561,7 @@ public sealed class SdfMeshDresser : IDisposable {
             }
             var scale = (((m_group!.Dynamic) && (m_group.Slot < frame.DynamicTransforms.Count)) ? SdfMeshGeometryBuilder.UnitsOf(transform: frame.DynamicTransforms[m_group.Slot]) : m_scale);
 
-            if (m_posed && (m_scale == scale) && (m_draw.FrameSlot == (m_group.Dynamic ? m_group.Slot : null)) && (m_draw.Glass == m_group.Glass) &&
+            if (m_posed && (m_scale == scale) && ReferenceEquals(m_draw.MaterialIndices, m_group.MaterialOrder) && (m_draw.FrameSlot == (m_group.Dynamic ? m_group.Slot : null)) && (m_draw.Glass == m_group.Glass) &&
                 (m_draw.CastsNoShadow == m_group.CastsNoShadow) && (m_draw.Displacement == m_group.Displacement)) {
                 return false;
             }
@@ -570,6 +571,7 @@ public sealed class SdfMeshDresser : IDisposable {
 
             m_draw = new SdfMeshDraw(identity: (m_chunked ? m_mesh : m_group), material: 0, mesh: m_mesh,
                 objectToWorld: (m_group.Dynamic ? Matrix4x4.CreateScale(scale: scale) : Matrix4x4.Identity)) {
+                MaterialIndices = m_group.MaterialOrder,
                 FrameSlot = (m_group.Dynamic ? m_group.Slot : null),
                 Glass = m_group.Glass,
                 CastsNoShadow = m_group.CastsNoShadow,

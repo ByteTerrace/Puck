@@ -93,15 +93,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         BindPorts(recording: in recording, set: set, tables: tables);
         var pipeline = tables.Pipeline(kernel: SdfKernel.Resolve);
 
-        recording.Recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, pipelineHandle: pipeline.Handle);
-        m_sets.Bind(bindPoint: GpuBindPoint.Compute, commandBuffer: recording.CommandBuffer, pipelineLayout: pipeline.LayoutHandle, recorder: recording.Recorder, slot: recording.Slot);
-        recording.Recorder.BindDescriptorSet(
-            bindPoint: GpuBindPoint.Compute,
-            commandBufferHandle: recording.CommandBuffer,
-            descriptorSetHandle: tables.WorldSet(slot: tables.CurrentSlot),
-            group: ((uint)ShaderInterfaceGroup.World),
-            pipelineLayoutHandle: pipeline.LayoutHandle
-        );
+        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
         recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: recording.Width.CeilingDivide(divisor: 8u), groupCountY: recording.Height.CeilingDivide(divisor: 8u), groupCountZ: 1);
         return RenderGraphPackageOutcome.Drew;
     }

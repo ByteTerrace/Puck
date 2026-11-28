@@ -107,6 +107,10 @@ public sealed class SdfShadeDispatch {
     public static SdfShadeDispatch For(SdfShadeDispatch? previous, SdfFrame frame, uint width, uint height, int tableLights, UInt128 lightMask, bool glass, SdfShadeTier tier, bool binned = false) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
+        // A pixel whose glass interfaces use different programs stays on the interpreter. Its work must remain
+        // bounded even after every individual program's straight-line permutation is ready.
+        if (glass && tier == SdfShadeTier.Straight) { tier = SdfShadeTier.Interpreted; }
+
         var lights = WalkBound(lightMask: lightMask, tableLights: tableLights);
         var key = new PlanKey(
             binned: binned,

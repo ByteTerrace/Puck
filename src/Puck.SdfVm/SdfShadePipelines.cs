@@ -1,13 +1,14 @@
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Shaders;
+using System.Diagnostics;
 
 namespace Puck.SdfVm;
 
 // One program set's specialized views and glass pipelines, fully built before the residency can publish it, each a lease
 // on the composition's pass-pipeline cache under its kernel's own description (so its sets bind as the fixed kernel's
 // do) and a name of its own (sdf-world-views.shade-<set>) that captures and pipeline statistics tell apart. The residency
-// owns the leases. A recording pins the set it records with (SdfShadeSlots.RecordPipeline) and the pin moves to the
+// owns the leases. A recording pins each unit it records with (SdfShadeSlots.RecordSelection) and the pin moves to the
 // submission, which drops it only on a proof of completion, an abandonment before submission, or a device loss; the
 // residency frees a retired set only once its pins reach zero, and frees every set at device teardown and after its
 // final idle drain.
@@ -31,7 +32,11 @@ internal sealed class SdfShadePipelines : IDisposable {
     // kernel that reads anything but this host's interface refuses the whole set, keeping the automatic plain fallback.
     internal static async Task<SdfShadePipelines> BuildAsync(SdfShadeKernels request, ShaderCompiler compiler,
         ShaderTarget target, GpuPassPipelineCache cache, IGpuDeviceContext device, CancellationToken cancellationToken) {
+        if (request.Programs.Count != 1) { throw new ArgumentException("A pipeline permutation owns exactly one program.", nameof(request)); }
+        var started = Stopwatch.GetTimestamp();
         var bytecodes = await request.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, target: target).ConfigureAwait(continueOnCapturedContext: false);
+        Console.Error.WriteLine($"[world.shaders: bytecode program={request.Programs[0].Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
+        started = Stopwatch.GetTimestamp();
         var leases = new Dictionary<SdfKernel, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>>();
 
         try {
@@ -50,6 +55,7 @@ internal sealed class SdfShadePipelines : IDisposable {
                 )));
             }
             await Task.WhenAll(tasks: leases.Values.Select(selector: lease => lease.WaitAsync(cancellationToken: cancellationToken))).ConfigureAwait(continueOnCapturedContext: false);
+            Console.Error.WriteLine($"[world.shaders: pipelines program={request.Programs[0].Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
             cancellationToken.ThrowIfCancellationRequested();
             return new SdfShadePipelines(leases: leases, request: request);
         } catch {

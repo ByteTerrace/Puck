@@ -40,7 +40,7 @@ uint2 sdfViewsSampleAirAt(ViewportData view, uint2 pixel, uint viewIndex) {
 // real coverage so the composite can measure the visible sky. A lane past the render extent returns black, which the
 // caller never stores. `sampleAir` receives the sample's air (sdfPackSampleAir) from that one evaluation of the
 // atmosphere, zero for a miss, which a view that resolves stores for its resolve.
-float3 sdfViewsStage(SdfPixel p, bool shadesPixel, out float coverage, out float reactivity, out uint2 sampleAir) {
+float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out float reactivity, out uint2 sampleAir) {
     coverage = 0.0;
     reactivity = 0.0;
     sampleAir = uint2(0u, 0u);
@@ -75,6 +75,9 @@ float3 sdfViewsStage(SdfPixel p, bool shadesPixel, out float coverage, out float
     // does. A screen's face walks no light (sdfLightStage), so it joins neither the tile's boxes nor its seen lights; the
     // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl).
     SdfLightMasks lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+
+    // All lanes have passed the unsplit tile's barriers. Only the permutation owning this pixel may shade or store it.
+    shadesPixel = shadesPixel && sdfShadeOwnsMaterial(material);
 
     if (!p.active || !shadesPixel) {
         return float3(0.0, 0.0, 0.0);

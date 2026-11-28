@@ -406,6 +406,9 @@ public readonly record struct SdfMeshDraw {
     public SdfMesh Mesh { get; init; }
     /// <summary>Gets the material-table index the triangles shade with.</summary>
     public int Material { get; init; }
+    // Absolute palette indices supplied by the producer for host demand queries, without restoring triangle planes.
+    // Null leaves the draw's root material as the demand hint. This metadata does not enter GPU rows or equality.
+    internal IReadOnlyList<int>? MaterialIndices { get; init; }
     /// <summary>Gets the host's picking identity, also the fallback motion key when <see cref="MotionIdentity"/> is
     /// absent.</summary>
     public object Identity { get; init; }

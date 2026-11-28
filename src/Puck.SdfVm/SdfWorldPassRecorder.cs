@@ -729,21 +729,23 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             case SdfWorldPackage.Parts.Views: {
                     var selection = m_decided.Selection;
 
-                    if (!m_shadePlan!.Binned) {
-                        var pipeline = selection.Pipeline(kernel: SdfKernel.Views);
-
-                        BindCompute(pipeline: pipeline, recording: in recording, tables: tables);
-                        m_shadePlan.Record(pipeline: pipeline, recording: in recording);
-                        return;
-                    }
-                    // Bin zero's tiles hold no program, so the plain kernel shades them; every other bin's take the
-                    // selection's kernel, which shades every program the frame runs.
-                    for (var bin = 0; (bin < m_shadePlan.Bins.Count); bin++) {
-                        if (m_shadePlan.Bins[bin].Jobs == 0) { continue; }
-                        var pipeline = ((bin == 0) ? selection.Plain(kernel: SdfKernel.ViewsShade) : selection.Pipeline(kernel: SdfKernel.ViewsShade));
-
-                        BindCompute(pipeline: pipeline, recording: in recording, tables: tables);
-                        m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording);
+                    // The fixed interpreter owns only pending programs; each ready permutation writes only pixels
+                    // of its own identity. Bin zero runs once. All permutations reuse the shaded tile list and reject
+                    // other identities before their light walk; no authored program enters another's compile closure.
+                    for (var unit = -1; unit < selection.Programs.Count; unit++) {
+                        if (!m_shadePlan!.Binned) {
+                            var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Views) : selection.Programs[unit].Pipeline(SdfKernel.Views);
+                            BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                            m_shadePlan.Record(pipeline: pipeline, recording: in recording);
+                            continue;
+                        }
+                        for (var bin = unit < 0 ? 0 : 1; bin < m_shadePlan.Bins.Count; bin++) {
+                            if (m_shadePlan.Bins[bin].Jobs == 0) { continue; }
+                            var pipeline = bin == 0 ? selection.Plain(SdfKernel.ViewsShade)
+                                : unit < 0 ? selection.Pipeline(SdfKernel.ViewsShade) : selection.Programs[unit].Pipeline(SdfKernel.ViewsShade);
+                            BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                            m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording);
+                        }
                     }
                     return;
                 }
@@ -759,7 +761,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle,
                         sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
                         destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables);
+                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                     m_shadePlan!.Record(pipeline: pipeline, recording: in recording);
                     return;
                 }
@@ -772,7 +774,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsReflections);
                     var block = (1u << (int)SdfWorldPackage.ReflectionColorLevels);
 
-                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables);
+                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                     recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: 0u,
                         pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
                     recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: recording.FrameWidth.CeilingDivide(divisor: block),
@@ -794,7 +796,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var bins = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Buffer!;
                     var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsBins);
                     var tiles = (recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels) * recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
-                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables);
+                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                     recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: 0u,
                         pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
                     recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: 1, groupCountY: 1, groupCountZ: 1);
@@ -853,7 +855,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                             sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
                             destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
                     }
-                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables);
+                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                     recorder.Dispatch(
                         commandBufferHandle: commandBuffer,
                         groupCountX: x,
@@ -863,29 +865,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     return;
                 }
         }
-    }
-    // Binds a compute kernel with the slot's pass set and the residency's World set. A pipeline bind can drop the bound
-    // sets (Direct3D 12 sets the kernel's root signature again), so the sets follow every bind.
-    private void BindCompute(IGpuComputePipeline pipeline, in RenderGraphPackageRecording recording, SdfWorldTables tables) {
-        recording.Recorder.BindPipeline(
-            bindPoint: GpuBindPoint.Compute,
-            commandBufferHandle: recording.CommandBuffer,
-            pipelineHandle: pipeline.Handle
-        );
-        m_sets!.Bind(
-            bindPoint: GpuBindPoint.Compute,
-            commandBuffer: recording.CommandBuffer,
-            pipelineLayout: pipeline.LayoutHandle,
-            recorder: recording.Recorder,
-            slot: recording.Slot
-        );
-        recording.Recorder.BindDescriptorSet(
-            bindPoint: GpuBindPoint.Compute,
-            commandBufferHandle: recording.CommandBuffer,
-            descriptorSetHandle: tables.WorldSet(slot: tables.CurrentSlot),
-            group: ((uint)ShaderInterfaceGroup.World),
-            pipelineLayoutHandle: pipeline.LayoutHandle
-        );
     }
     // The mesh set a frame slot draws through while the tables upload into their current ring slot. The tables' ring and
     // the frame slots' turn at different lengths, so a set per pair keeps each set's buffers those of one ring slot, and

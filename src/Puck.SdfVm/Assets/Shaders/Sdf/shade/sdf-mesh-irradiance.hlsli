@@ -397,7 +397,8 @@ float sdfMeshProbesGather(uint level, float3 spacing, int3 low, int3 dims, float
 
     SdfMeshProbeStage stage = sdfMeshProbeStageOf(probes.cage);
 
-    [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
+    // Keep one copy of the depth-visibility helper, rather than expanding its nested surface searches eight times.
+    [loop] for (uint corner = 0u; (corner < 8u); corner++) {
         probes.weight[corner] = 0.0;
 
         int3 offset = int3((corner & 1u), ((corner >> 1) & 1u), ((corner >> 2) & 1u));
@@ -632,7 +633,8 @@ void sdfMeshIrradianceAt(SdfMeshProbes probes, float3 direction, out float skyVi
 
     SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
 
-    [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
+    // Probe decoding is substantial; duplicating it for every corner inflates both DXC and the driver's input.
+    [loop] for (uint corner = 0u; (corner < 16u); corner++) {
         uint address;
         if (!sdfMeshProbeAt(probes, stages, corner, address)) {
             continue;
@@ -712,7 +714,7 @@ float sdfMeshLightVisibility(SdfMeshProbes probes, uint lightIndex) {
 
     SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
 
-    [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
+    [loop] for (uint corner = 0u; (corner < 16u); corner++) {
         uint address;
         if (!sdfMeshProbeAt(probes, stages, corner, address) || !((corner < 8u) ? probes.measured : probes.remainderMeasured)) {
             continue;

@@ -20,7 +20,6 @@ public sealed class SdfShadeKernels {
     public static IReadOnlyList<SdfKernel> Specialized { get; } = [SdfKernel.Views, SdfKernel.Glass, SdfKernel.ViewsShade];
 
     private readonly SdfShadeProgram[] m_programs;
-    private readonly HashSet<string> m_identities;
     private readonly SdfKernelSource?[] m_sources;
     private readonly string?[] m_sourceRefusals;
 
@@ -35,12 +34,11 @@ public sealed class SdfShadeKernels {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentNullException.ThrowIfNull(kernels);
         m_programs = SdfShadeHlsl.Canonical(programs: programs);
-        m_identities = new HashSet<string>(collection: m_programs.Select(selector: static p => p.Identity), comparer: StringComparer.Ordinal);
         m_sources = [.. Specialized.Select(selector: kernels.SourceOf)];
         m_sourceRefusals = [.. Specialized.Select(selector: kernels.SourceRefusalOf)];
         Interpreter = InterpreterOf(kernels: kernels);
         Identity = ContentDigest.HexOfText(
-            text: $"{Interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: m_identities.Order(comparer: StringComparer.Ordinal))}");
+            text: $"{Interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: m_programs.Select(static p => p.Identity))}");
     }
 
     /// <summary>Gets the identity a publication must still match: the program identities, the op semantics and the
@@ -50,21 +48,6 @@ public sealed class SdfShadeKernels {
     public string Interpreter { get; }
     /// <summary>Gets the canonical programs, ordered by identity.</summary>
     public IReadOnlyList<SdfShadeProgram> Programs => m_programs;
-
-    /// <summary>Returns whether the set holds a program of the given identity, so its kernels shade it.</summary>
-    /// <param name="identity">The program identity (<see cref="SdfShadeProgram.Identity"/>).</param>
-    /// <returns><see langword="true"/> when the set holds it.</returns>
-    public bool Holds(string identity) => m_identities.Contains(item: identity);
-    /// <summary>Returns whether the set holds every program a frame may invoke, the one condition under which its
-    /// kernels may record that frame: a program outside the set would execute nothing.</summary>
-    /// <param name="active">The identities of the frame's active programs.</param>
-    /// <returns><see langword="true"/> when the set holds every one.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="active"/> is <see langword="null"/>.</exception>
-    public bool Covers(IReadOnlySet<string> active) {
-        ArgumentNullException.ThrowIfNull(active);
-
-        return m_identities.IsSupersetOf(other: active);
-    }
 
     /// <summary>Returns the identity a specialization replaces: the bytecode content of each specialized kernel
     /// and the content key of the source it was compiled
@@ -100,7 +83,7 @@ public sealed class SdfShadeKernels {
     /// <param name="target">The target the kernels compile to.</param>
     /// <param name="sources">The source of each kernel in <see cref="Specialized"/> order: the running interpreter's
     /// (<see cref="SdfKernelSet.SourceOf"/>), or a tree's (<see cref="SourcesOf"/>).</param>
-    /// <returns>One plan a kernel, in <see cref="Specialized"/> order.</returns>
+    /// <returns>Three plans per canonical program, each in <see cref="Specialized"/> order.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="sources"/> does not hold one source per specialized
     /// kernel.</exception>
@@ -116,27 +99,29 @@ public sealed class SdfShadeKernels {
             throw new ArgumentException(message: $"A specialization plans {Specialized.Count} kernels; {sources.Count} sources were given.", paramName: nameof(sources));
         }
 
-        var text = SdfShadeHlsl.Specialize(programs: programs);
-        var hash = ShaderSourceClosure.HashOf(text: text);
+        // A compile unit owns exactly one program. Its closure and cache key cannot contain another program's bytes.
+        return [.. SdfShadeHlsl.Canonical(programs).SelectMany(program => {
+            var text = SdfShadeHlsl.Specialize(programs: [program]);
+            var hash = ShaderSourceClosure.HashOf(text: text);
+            return Specialized.Select(selector: (kernel, index) => {
+                var source = sources[index];
+                // A kernel's entry point lies in its tree's passes directory, beside the tree's isa directory; the closure
+                // resolves each include to Path.GetFullPath's spelling and looks generated text up by it.
+                var include = Path.GetFullPath(path: Path.Combine(path1: Path.GetDirectoryName(path: source.Stage.Path)!, path2: "..", path3: "isa", path4: SdfShadeHlsl.FileName));
+                var plan = compiler.Plan(
+                    generated: new Dictionary<string, string>(comparer: PuckPaths.Comparer) { [include] = text },
+                    readInclude: source.Include,
+                    stage: source.Stage,
+                    target: target
+                );
 
-        return [.. Specialized.Select(selector: (kernel, index) => {
-            var source = sources[index];
-            // A kernel's entry point lies in its tree's passes directory, beside the tree's isa directory; the closure
-            // resolves each include to Path.GetFullPath's spelling and looks generated text up by it.
-            var include = Path.GetFullPath(path: Path.Combine(path1: Path.GetDirectoryName(path: source.Stage.Path)!, path2: "..", path3: "isa", path4: SdfShadeHlsl.FileName));
-            var plan = compiler.Plan(
-                generated: new Dictionary<string, string>(comparer: PuckPaths.Comparer) { [include] = text },
-                readInclude: source.Include,
-                stage: source.Stage,
-                target: target
-            );
-
-            // The one place a specialization's closure is checked to hold its programs: a kernel that never reached the
-            // generated include would compile the interpreter under the specialization's name.
-            if (!plan.Includes.Any(predicate: dependency => PuckPaths.Comparer.Equals(x: dependency.Path, y: include) && (dependency.ContentHash == hash))) {
-                throw new InvalidOperationException(message: $"The specialized '{SdfKernelSet.StemOf(kernel: kernel)}' does not include the generated programs at '{include}'.");
-            }
-            return (kernel, plan);
+                // The one place a specialization's closure is checked to hold its programs: a kernel that never reached the
+                // generated include would compile the interpreter under the specialization's name.
+                if (!plan.Includes.Any(predicate: dependency => PuckPaths.Comparer.Equals(x: dependency.Path, y: include) && (dependency.ContentHash == hash))) {
+                    throw new InvalidOperationException(message: $"The specialized '{SdfKernelSet.StemOf(kernel: kernel)}' does not include the generated programs at '{include}'.");
+                }
+                return (kernel, plan);
+            });
         })];
     }
     /// <summary>Compiles this set's kernels off the calling thread on the shared compile turns, the shorter recorded
@@ -153,8 +138,8 @@ public sealed class SdfShadeKernels {
     public Task<(SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[]> CompileAsync(ShaderCompiler compiler, ShaderTarget target, CancellationToken cancellationToken = default) {
         if (Array.IndexOf(array: m_sources, value: null) is var missing and >= 0) {
             throw new InvalidOperationException(message: ((m_sourceRefusals[missing] is { } refusal)
-                ? $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' source was refused when its kernels loaded, so no specialization can describe it; automatic shading stays on the plain fallback: {refusal}"
-                : $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' was installed without its source, so no specialization can describe it; automatic shading stays on the plain fallback."));
+                ? $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' source was refused when its kernels loaded, so no specialization can describe it; shading stays interpreted: {refusal}"
+                : $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' was installed without its source, so no specialization can describe it; shading stays interpreted."));
         }
 
         return CompileAsync(compiler: compiler, plans: Plan(compiler: compiler, programs: m_programs, sources: [.. m_sources.Select(selector: static source => source!)], target: target), cancellationToken: cancellationToken);

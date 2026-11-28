@@ -25,7 +25,7 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.shaders.tier",
-            description: "Selects which tier shades authored programs, for comparing them: [automatic|interpreted]. automatic records with the published specialized kernels wherever they hold every active program; interpreted records with the interpreter. Changing it re-renders the shading passes; specialization continues in either mode, and world.shaders.status reports each program's state.",
+            description: "Selects which tier shades authored programs: [automatic|interpreted]. automatic uses each program's published kernels as they arrive and interprets pending programs; interpreted forces the interpreter. A glass pixel whose interfaces use different programs remains interpreted. Changing the tier re-renders shading; specialization continues in either mode.",
             handler: (_, args) => {
                 if (renderProbe.Residency is not { } node) { return new CommandResult(Output: "[world.shaders.tier: renderer not ready]"); }
                 if ((args.Count > 1) || ((args.Count == 1) && !args.Is(index: 0, value: "automatic") && !args.Is(index: 0, value: "interpreted"))) {
@@ -106,7 +106,7 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
                     $"[world.shaders.program: identity={p.Identity} name={p.Name} state={p.State}{((p.Error is { } error) ? $" error={error}" : string.Empty)}]");
 
                 return reload with {
-                    Output = string.Join(separator: '\n', values: lines.Prepend(element: $"[world.shaders.tier: {(node.InterpretShade ? "interpreted" : "automatic")} programs={programs.Count} specialized={programs.Count(static p => p.State == "specialized")} compiling={programs.Count(static p => p.State == "compiling")} interpreted={programs.Count(static p => p.State == "interpreted")} plain={programs.Count(static p => p.State == "plain")} bins={(node.BinShade ? "on" : "off")}]").Prepend(element: reload.Output)),
+                    Output = string.Join(separator: '\n', values: lines.Prepend(element: $"[world.shaders.tier: {(node.InterpretShade ? "interpreted" : "automatic")} programs={programs.Count} specialized={programs.Count(static p => p.State == "specialized")} compiling={programs.Count(static p => p.State == "compiling")} queued={programs.Count(static p => p.State == "queued")} failed={programs.Count(static p => p.State == "failed")} interpreted={programs.Count(static p => p.State == "interpreted")} bins={(node.BinShade ? "on" : "off")}]").Prepend(element: reload.Output)),
                 };
             }
         );

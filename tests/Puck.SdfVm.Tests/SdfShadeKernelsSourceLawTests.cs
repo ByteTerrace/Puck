@@ -1,5 +1,6 @@
 using Puck.Shaders;
 using Puck.Testing;
+using Puck.SignedDistance;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -24,7 +25,7 @@ public sealed class SdfShadeKernelsSourceLawTests {
         var compiler = new ShaderCompiler(cacheDirectory: Path.Combine(path1: scratch.RootPath, path2: "cache"));
         var plans = SdfShadeKernels.Plan(
             compiler: compiler,
-            programs: [],
+            programs: [SdfShadeProgram.Compile(new SdfShadeDefinition("source", [], []))],
             sources: [.. SdfShadeKernels.Specialized.Select(selector: kernel => running.SourceOf(kernel: kernel)!)],
             target: ShaderTarget.Dxil
         );
@@ -75,7 +76,7 @@ public sealed class SdfShadeKernelsSourceLawTests {
         // The generated include resolves inside each real kernel's closure, which only the taken source supplies.
         var plans = SdfShadeKernels.Plan(
             compiler: new ShaderCompiler(cacheDirectory: Path.Combine(path1: scratch.RootPath, path2: "cache")),
-            programs: [],
+            programs: [SdfShadeProgram.Compile(new SdfShadeDefinition("source", [], []))],
             sources: [.. sources.Select(selector: static source => source!)],
             target: ShaderTarget.Spirv
         );

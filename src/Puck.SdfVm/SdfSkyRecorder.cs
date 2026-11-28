@@ -223,24 +223,13 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             // composite composes; its writes reach the composite through the barrier after it.
             var motePipeline = tables.Pipeline(kernel: SdfKernel.Motes);
 
-            recording.Recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, pipelineHandle: motePipeline.Handle);
-            m_sets.Bind(bindPoint: GpuBindPoint.Compute, commandBuffer: recording.CommandBuffer, pipelineLayout: motePipeline.LayoutHandle, recorder: recording.Recorder, slot: recording.Slot);
-            recording.Recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, descriptorSetHandle: tables.WorldSet(slot: tables.CurrentSlot),
-                group: ((uint)ShaderInterfaceGroup.World), pipelineLayoutHandle: motePipeline.LayoutHandle);
+            BindCompute(pipeline: motePipeline, recording: in recording, tables: tables, sets: m_sets);
             recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: ((uint)tables.FormMoteTotal).CeilingDivide(divisor: 64u), groupCountY: 1, groupCountZ: 1);
             recording.Recorder.TransitionBuffer(bufferHandle: motes.BufferHandle, commandBufferHandle: recording.CommandBuffer,
                 destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader);
         }
-        recording.Recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, pipelineHandle: pipeline.Handle);
-        m_sets.Bind(bindPoint: GpuBindPoint.Compute, commandBuffer: recording.CommandBuffer, pipelineLayout: pipeline.LayoutHandle, recorder: recording.Recorder, slot: recording.Slot);
-        recording.Recorder.BindDescriptorSet(
-            bindPoint: GpuBindPoint.Compute,
-            commandBufferHandle: recording.CommandBuffer,
-            descriptorSetHandle: tables.WorldSet(slot: tables.CurrentSlot),
-            group: ((uint)ShaderInterfaceGroup.World),
-            pipelineLayoutHandle: pipeline.LayoutHandle
-        );
+        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
         var dispatchWidth = ((m_kernel == SdfKernel.Sky) ? fieldWidth : recording.Width);
         var dispatchHeight = ((m_kernel == SdfKernel.Sky) ? fieldHeight : recording.Height);
 

@@ -354,32 +354,31 @@ table does not hold, or a row whose key is not its program's identity, is
 refused there. Nothing changes for the renderer: it already compiled programs
 by content and specialized by identity. The bake never reads a program.
 
-**Specialize behind, and keep frames smooth while compiling.** A specialized
-kernel replaces the running one at a frame boundary when its background compile
-arrives. Measured on the RTX 4070, the interpreter costs 60 to 420 ms a frame on
-the debug world, which breaks the rapid-iteration ruling more than a few seconds
-of an older look does, so while a compile runs the frame keeps the last
-specialized kernel for the programs it already had and draws plain shading for
-a program no specialization has seen yet; the interpreter runs only when asked
-(`world.shaders.tier interpreted`). Following from the owner's rapid-iteration
-ruling (AGENTS.md). Compiling a views-sized kernel takes
-seconds per target, which is why specialization is never on the edit path. A
-world's programs are declared in its documents, so `world prepare` compiles
-them for a player build and the interpreter covers only edits and misses. Both
-tiers are generated from the one op table under one stated semantics (32-bit
-values, `precise` results, folding only of exactly rounded operations,
-sanitized outputs), and equivalence is claimed only for the program classes a
-threshold-sensitive corpus holds on both backends.
+**Specialize each program independently while preserving its appearance.**
+A program compiles to its own views, glass and binned-views permutations.
+`SdfShadeKernels.Plan` generates one program per closure, so an edit invalidates
+only its three outputs. The shared compiler cache, compile turns and
+`world prepare` exports serve those same units. A completed program publishes
+without waiting for other programs; visible draw programs enter the first
+compile wave, followed by other active programs and unused declarations.
 
-**Specialization is by program set, with no interpreter arm.** A specialized
-kernel holds every program the frame's set names and selects a pixel's arm
-once. An interpreter default arm was set aside: registers are allocated for
-the whole kernel, so it would keep the interpreter's register count in every
-specialized kernel. A frame whose active programs the published set holds only
-in part records with that set while the new one compiles: a program with no arm
-binds none and shades as a material with no program, so the default arm is the
-plain shading, which costs no registers. A frame with no program, or with no
-published set yet, records plain kernels that hold no program state.
+Pending programs run through the fixed interpreter. Published permutations
+hold no interpreter arm: readiness in the material tables partitions pixels
+between the interpreter and the program owning their identity. This preserves
+authored shading during an edit without keeping interpreter state in every
+specialized kernel. A glass stack whose interfaces name different programs
+remains interpreted; a stack sharing one program uses its permutation.
+Publication re-renders shading once while retaining geometry and history, so
+the tier diagnostic makes the transition visible even in a still scene.
+
+Compiling all programs into one switch was rejected because its optimizer and
+driver work grew together and any program edit invalidated the whole set.
+Drawing pending programs as plain materials was rejected because it removed
+their authored appearance while compiling. Both execution tiers still derive
+from the same typed op functions with precise results and sanitized outputs;
+the lead judges their visual agreement on both backends. Offline compiler
+reports identify DXC passes, while separate runtime bytecode and pipeline
+completion reports distinguish compiler work from driver construction.
 
 **Pixels shade in bins by whole tiles.** A frame that runs programs classifies
 8×8 tiles after the tile-coherent filter and shades the tiles with no program
