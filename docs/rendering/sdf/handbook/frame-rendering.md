@@ -843,7 +843,7 @@ phase alike. The standard's stained glass opts in; water and window panes
 keep their grey shadow or none.
 
 A view of a program with a glass shape runs the glass fragment
-(`SdfWorldPackage.WithGlass`), four passes between views and the sky, and
+(`SdfWorldPackage.WithGlass`), between views and the sky, and
 every later reader of the lit image reads the image the last of them writes
 wherever the glass tiles show the pixel's tile:
 
@@ -852,6 +852,7 @@ wherever the glass tiles show the pixel's tile:
 | `glass-clear` | Zeroes the glass sums (`SdfWorldPackage.GlassSumWords` words a pixel, laid out tile by tile) of the tiles the previous raster listed, and the glass tiles' count and mask. |
 | `glass` | Rasterizes the glass draws. Its reversed-Z target retains the nearest front face before the opaque hit. Integer sums hold the clipped path length, RGB optical depth, winding, and material key. The layer list holds the nearest `SdfWorldPackage.GlassLayers` front faces in distance order, and a word holds the nearest back face. Every tile it writes sums in is marked in the glass tiles. |
 | `glass-tiles` | Lists the marked tiles in tile order and writes `glass-shade`'s indirect arguments from their count. |
+| `glass-probes` | Resolves lighting at the nearest glass interfaces through the shared spatial probe lookup (`sdf-probe-lookup-stage.hlsli`): compatible 4×4 representatives with neighbouring interpolation and extra slots at discontinuities, independent history, and resolved cubes and traced-light visibility. |
 | `glass-shade` | Shades each listed tile into the glass image, writing every pixel of a tile where some pixel shows glass (the lit image's own texel where none covers it) and giving back the mark of a tile where none does; at a glass pixel, shading the target's nearest front face and the layer list's faces after it, nearest first, each by the one loop body: the glass surface's normal and material are resolved from the target as the surface pass resolves an opaque hit; the light behind is the lit image, read once where the ray, bent by Snell's law at each interface and carried through its share of the glass, carries on parallel to the pixel's ray to the opaque hit's depth, and absorbed by Beer–Lambert over the optical depth the sums hold; the interfaces compose front to back, each showing its own light under what the nearer ones pass; an emissive glass adds its emission (the material's `emissive`, scaled by its emissive lane) to what it shows; a material's flow layer (`sdfShadeFlow`, the one the light stage runs) tilts the normal it reflects and refracts by; the surroundings reflect by Fresnel as an opaque surface's do (`worldEnvironmentReflection` blurred by the roughness, then `sdfMeshReflection` from the pixel's one probe gather, the sky alone where no probe answers), and each light adds its highlight through the one light interface (`sdfLightResponse`), its shadowing the probes'; the medium and the contact (below) add their light; frost spreads the read over a disc of taps whose radius grows with each interface's roughness and its distance to what lies behind. |
 
 For a closed solid each back face adds and each front face subtracts the

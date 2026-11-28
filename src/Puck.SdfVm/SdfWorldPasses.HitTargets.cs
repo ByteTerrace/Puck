@@ -58,6 +58,7 @@ public sealed partial class SdfWorldPasses {
             case SdfWorldPackage.Resolve:
                 entry.Check(revision: HitRevisionOf(entry: entry, instance: instance, tables: tables, target: HitTarget.Visibility), tables: tables, target: HitTarget.Visibility);
                 break;
+            case SdfWorldPackage.Parts.GlassProbes:
             case SdfWorldPackage.Parts.GlassShade:
                 entry.Check(revision: HitRevisionOf(entry: entry, instance: instance, tables: tables, target: HitTarget.Glass), tables: tables, target: HitTarget.Glass);
                 break;

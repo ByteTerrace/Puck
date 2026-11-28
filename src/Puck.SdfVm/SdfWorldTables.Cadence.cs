@@ -358,6 +358,7 @@ public sealed partial class SdfWorldTables {
             case SdfWorldPackage.Parts.ViewsFilter:
             case SdfWorldPackage.Parts.ViewsBins:
             case SdfWorldPackage.Parts.GlassTiles:
+            case SdfWorldPackage.Parts.GlassProbes:
             case SdfWorldPackage.Parts.GlassShade:
             case SdfWorldPackage.Resolve:
                 hash.Add(value: lighting.Value);

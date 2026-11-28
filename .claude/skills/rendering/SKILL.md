@@ -1375,20 +1375,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   mixes follow the pool, a word a pixel (`sdfViewsProbeMixWord`).
   A slot lists at most `SdfViewsProbePartialLights` lights its corners disagree on and
   rounds the rest to seen or unseen. The gather
-  supplies indirect light, reflections and traced static-light visibility. Glass
-  gathers at its own pane (`passes/sdf-glass-stage.hlsli`), since a pane is lit
-  apart from the surface behind it, and keeps the near face's gathers in a history
-  of its own (`glassProbeHistory`, the shading pass's `CSMain`) on the same functions
-  and reuse test (`passes/sdf-probe-reuse.hlsli`); the cell's most central glass
-  pixel writes its entry (`sdfGlassCellKey`). Glass gathers and keys its history at
-  the surface's own normal and reads the gather along the shading normal, as views
-  does: a history keyed at the normal a program or the flow tilts (a relief, moving
-  water) fails the reuse test's facing and plane checks at nearly every pixel of
-  such a surface. The receivers
-  the history does not serve go into the group's list, one gather a lane, so a wave
-  runs a gather once with every lane busy. The glass pass draws nothing in a frame with no glass in view, which a
-  history output allows only because the runtime keeps a history its one writer
-  skipped (`ShaderPipelineRenderNode.KeepsHistory`). `passes/sdf-views-split.hlsli` holds the
+  supplies indirect light, reflections and traced static-light visibility. The glass lookup
+  (`glass-probes`, `passes/sdf-glass-probes.comp.hlsl`) uses the same implementation
+  (`passes/sdf-probe-lookup-stage.hlsli`) at the nearest glass interfaces, with independent
+  records and history. It gathers at the surface's own normal before flow or programs tilt it;
+  shading reads the resolved slots along its shading normal. Far interfaces and a medium
+  containing the camera still gather at their own receivers. The lookup skips with the glass
+  raster when `GlassSeen` is false, preserving history without reading stale hits.
+  `passes/sdf-views-split.hlsli` holds the
   views pass's compile-out switches for reading each part's share of
   `sdf.world$views` with a reload; a reload re-specializes the authored shading
   sets, which takes minutes, so read `world.shaders.status` for `specialized=` equal
@@ -1556,8 +1550,8 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   groups over the screen. `glass-shade` runs a group a listed tile, shows a
   tile where some pixel needs glass (`sdfGlassPixelNeeds`) and writes the glass
   image and the filter for all of its pixels, and clears the shown bit of any
-  other; it writes each probe cell's glass probe history entry from the cell's
-  most central glass pixel (`sdfGlassCellKey`). `glass-clear`
+  other. The preceding `glass-probes` lookup resolves the nearest interfaces through
+  the shared spatial lookup and writes their history. `glass-clear`
   (`SdfGlassTilesRecorder`, `passes/sdf-glass-tiles.comp.hlsl`) zeroes only the
   sums of the tiles the last tiles pass listed, then the count and both masks.
   Two invariants hold it, each at one door: every sums word outside the listed
@@ -1578,16 +1572,21 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   [glass section](../../../docs/rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)
   states the limits. A frame in which no glass draw's host box meets the view's
   frustum (`SdfWorldPasses.GlassSeen`, decided once per instance and frame for
-  the four passes) skips the clear, the raster and the tiles pass and answers
+  the glass passes) skips the clear, raster, tiles and probe lookup and answers
   `DrewNothing` from the shading pass. The sums, the tiles and the glass target
   are never read on such a frame, so a new reader of any must not run on one.
   `world.counters gpu pass sdf.world$glass-shade counter texels` counts the
   pixels of the tiles it shaded, `$glass-tiles` the pixels of the tiles it
   listed, and `$glass-clear` the pixels whose sums it zeroed; `glass-shade`'s
   detail rows (`SdfGlassRecorder.WorkDetails`) count the tiles listed and shown
-  and its irradiance gathers by kind (the near interface's reused from the history
-  and taken, the far interfaces', a starting medium's), which say what one glass
-  pixel costs. A timing window keeps a skipped pass's last samples: toggle
+  and its spatially served pixels, far gathers and starting-medium gathers.
+  `glass-probes`'s rows (`SdfWorldPassRecorder.GlassProbeDetails`) count temporal hits
+  and fresh representative gathers separately. Store failures count incomplete and empty
+  gathers; camera/grid failures count requests; geometry, empty-entry, reach, plane,
+  facing and window failures count rejected candidates; projection failures count
+  requests or candidates outside the previous grid. Multiple candidates can fail per
+  request, including before a later candidate succeeds.
+  A timing window keeps a skipped pass's last samples: toggle
   `world.gpu-timing off` and `on` before reading the glass passes at a stop.
 - **A flow moves shading, never geometry, and never reads a clock.** A palette
   slot's `flow` (`SdfFlow`, material rows 27 to 30) runs `sdfApplyFlow`

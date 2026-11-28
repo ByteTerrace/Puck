@@ -95,8 +95,7 @@ public static partial class SdfWorldPackage {
 
     /// <summary>The glass passes' interface: the common frame values, the lit image views wrote (sampled), the glass
     /// visibility target (sampled), the visibility records and the glass sums it reads, the reactivity it raises at a
-    /// glass pixel in a temporal view (a filler elsewhere), the image it writes, the preceding render's glass probe
-    /// gathers it reuses and this render's it keeps (<see cref="GlassProbeHistory"/>), the glass tiles it shades and
+    /// glass pixel in a temporal view (a filler elsewhere), the image it writes, the resolved probe slots, the glass tiles it shades and
     /// marks, the work counters and the World group's tables. The glass clear and the glass tiles pass read the same
     /// interface (<c>passes/sdf-glass-tiles.comp.hlsl</c>): the sums they zero, the tiles they read and the arguments they
     /// write, with the plan's jobs (<see cref="GlassJobs"/>).</summary>
@@ -112,8 +111,7 @@ public static partial class SdfWorldPackage {
             Read(element: ShaderValueType.Uint, name: GlassSums),
             Written(element: ShaderValueType.Float, name: ReactivityWritten),
             ShaderInterfaceMember.StorageImage(format: RenderGraphPackageCatalog.WorkingFormat, group: ShaderInterfaceGroup.Pass, name: Output, type: ShaderValueType.Float4),
-            Read(element: ShaderValueType.Uint, name: GlassProbeHistory),
-            Written(element: ShaderValueType.Uint, name: GlassProbeHistoryWritten),
+            Read(element: ShaderValueType.Uint, name: ViewsProbeRecords),
             Written(element: ShaderValueType.Uint, name: GlassTilesWritten),
             Written(element: ShaderValueType.Uint, name: GlassSumsClearWritten),
             Written(element: ShaderValueType.Uint, name: GlassArgumentsWritten),
@@ -124,12 +122,13 @@ public static partial class SdfWorldPackage {
 
     /// <summary>Returns a fragment with the glass contract added after its views pass, for a view of a program that
     /// holds a glass shape (<c>SdfProgram.HasGlass</c>); a view of any other program runs the fragment as it stands and
-    /// pays nothing. Four passes follow views, each costing the tiles the glass covers rather than the image:
+    /// pays nothing. The glass passes follow views:
     /// <see cref="Parts.GlassClear"/> zeroes the sums of the tiles the preceding frame listed and the tiles' masks;
     /// <see cref="Parts.Glass"/> rasterizes the glass draws, every face accumulating its signed ray distance into the sums
     /// where it lies before the opaque hit, the nearest front face winning the glass target through a depth of its own,
     /// and every tile it writes in marked in the glass tiles; <see cref="Parts.GlassTiles"/> lists the marked tiles in
-    /// tile order and writes the shading pass's indirect arguments from their count; and <see cref="Parts.GlassShade"/>
+    /// tile order and writes the shading pass's indirect arguments from their count; <see cref="Parts.GlassProbes"/>
+    /// resolves spatially shared lighting at the nearest glass faces; and <see cref="Parts.GlassShade"/>
     /// shades each listed tile's pixels into the glass image: the opaque image sampled along the refracted ray and
     /// absorbed over the distance through the glass, the sky reflected by Fresnel, the lights' highlights, frosted by the
     /// material's roughness. The sky, a temporal view's resolve and a native view's composite read the glass image and
@@ -167,7 +166,8 @@ public static partial class SdfWorldPackage {
         ShaderPipelineCountTerm[] tileCount = [Term(GlassTileHeaderWords, ShaderPipelineCountBasis.Viewports), .. PerTile(pixels: visibility.Count!, elements: GlassTileWords, perViewport: false)];
         // The glass pass runs on the render grid, the probe history's basis in every fragment.
         var probeHistory = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.ProbeHistory));
-        var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 4));
+        var probeRecords = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Probes));
+        var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 5));
         var after = false;
 
         foreach (var pass in fragment.Passes) {
@@ -195,21 +195,26 @@ public static partial class SdfWorldPackage {
                 ));
                 // The tiles pass compacts the marked mask into the list in place, a version preserving the marks.
                 passes.Add(item: Pass(name: Parts.GlassTiles, outputs: [Parts.GlassTilesListed, Parts.GlassArguments]) with { Members = GlassMembers });
+                passes.Add(item: ProbeLookup with {
+                    Name = Parts.GlassProbes,
+                    Inputs = [new ResourceReference(Name: Parts.Visibility), new ResourceReference(Name: Parts.GlassProbeHistory, PreviousFrame: true), new ResourceReference(Name: Parts.GlassTarget)],
+                    InputAccesses = [RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead],
+                    Outputs = [new ResourceReference(Name: Parts.GlassProbes), new ResourceReference(Name: Parts.GlassProbeHistory)],
+                });
                 var shade = Pass(
                     inputs: [lit, Parts.Visibility, Parts.GlassTarget, Parts.GlassSums],
                     name: Parts.GlassShade,
                     outputs: (temporal ? [Parts.GlassLit, Parts.GlassReactivity] : [Parts.GlassLit])
                 );
 
-                // The glass pass reuses the preceding render's gathers at its nearest faces and keeps this render's, and
-                // shades the listed tiles, writing their sky filter and taking back a tile that shows no glass.
+                // The shading reads the lookup's resolved slots, writes the sky filter and takes back empty tiles.
                 passes.Add(item: shade with {
                     Dispatch = ShaderPipelineDispatch.Indirect(arguments: Parts.GlassArguments),
                     InputAccesses = [.. shade.InputAccesses, RenderGraphPortAccess.ComputeRead],
-                    Inputs = [.. shade.Inputs, new ResourceReference(Name: Parts.GlassProbeHistory, PreviousFrame: true)],
+                    Inputs = [.. shade.Inputs, new ResourceReference(Name: Parts.GlassProbes)],
                     Members = GlassMembers,
-                    OutputAccesses = [.. shade.OutputAccesses, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
-                    Outputs = [.. shade.Outputs, new ResourceReference(Name: Parts.GlassProbeHistory), new ResourceReference(Name: Parts.GlassTilesShaded)],
+                    OutputAccesses = [.. shade.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
+                    Outputs = [.. shade.Outputs, new ResourceReference(Name: Parts.GlassTilesShaded)],
                 });
                 continue;
             }
@@ -243,6 +248,7 @@ public static partial class SdfWorldPackage {
                 .. fragment.Resources,
                 litResource with { Name = Parts.GlassLit },
                 probeHistory with { Name = Parts.GlassProbeHistory },
+                probeRecords with { Name = Parts.GlassProbes },
                 meshTarget with { Name = Parts.GlassTarget },
                 meshDepth with { Name = Parts.GlassDepth },
                 Buffer(count: sumCount, name: Parts.GlassSumsCleared, sizeBytes: null, strideBytes: sizeof(uint)),
@@ -310,6 +316,8 @@ public static partial class SdfWorldPackage {
         /// <summary>The glass shading pass: each listed tile's pixels shaded over the opaque image behind them into the
         /// glass image.</summary>
         public const string GlassShade = "glass-shade";
+        /// <summary>The spatial lookup of resolved lighting at the nearest glass interfaces.</summary>
+        public const string GlassProbes = "glass-probes";
         /// <summary>The glass visibility target the glass raster pass draws: the nearest glass front face before the
         /// opaque hit, as the mesh target holds a hit.</summary>
         public const string GlassTarget = "glassTarget";
@@ -338,7 +346,7 @@ public static partial class SdfWorldPackage {
         /// <summary>The reactivity with each glass pixel's raised where its refracted sample comes from elsewhere on
         /// screen, which a temporal view's resolve reads in the reactivity's place.</summary>
         public const string GlassReactivity = "glassReactivity";
-        /// <summary>The glass pass's history of probe gathers at its nearest faces (<see cref="GlassProbeHistory"/>).</summary>
+        /// <summary>The glass lookup's history of gathers at the nearest interfaces, in the shared probe-history layout.</summary>
         public const string GlassProbeHistory = "glassProbeHistory";
     }
 }
