@@ -804,11 +804,10 @@ The owner's rulings:
     device's unlock open for 15 minutes. Working out to do that is the
     puzzle's social second half.
 
-How the build reads them (`worlds/standard/time-field.puck`): a field slows
-targets, the timers a world names, and a target's local time is a closed form
-over the world's seconds, rebased only when a field starts or ends over it, so
-nothing counts while nothing changes. A field covers what its sphere holds when
-it is cast, since it stays where it was cast. "Tuned per target" is read as the
+The standard field writes each body's [local time rate](../reference/physics.md#a-bodys-local-clock)
+from its current position and the active fields. Stationary puzzle timers use a
+closed form over world seconds. Their clocks rebase when a field starts or
+ends over them. "Tuned per target" is read as the
 field taking the tuning of the targets it is cast at (the least slowdown, the
 longest duration and cooldown, each target's own reach), which is how a field
 cast at a device holds its unlock for fifteen minutes and keeps its caster from

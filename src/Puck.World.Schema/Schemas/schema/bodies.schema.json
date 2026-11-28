@@ -120,6 +120,12 @@
     },
     "sleepAfterSeconds": {
       "type": "number"
+    },
+    "localTimeRate": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "additionalProperties": false,

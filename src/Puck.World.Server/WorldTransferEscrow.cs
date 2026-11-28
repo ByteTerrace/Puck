@@ -160,7 +160,8 @@ public readonly record struct WorldTransferActionRegister(string Name, ActionSta
 /// <summary>Committed action registers carried across authorities. Input holds, edges and partial patterns reset
 /// at the crossing and never travel with these simulation effects.</summary>
 public sealed record WorldTransferActionContinuity(
-    IReadOnlyList<WorldTransferActionRegister> Registers
+    IReadOnlyList<WorldTransferActionRegister> Registers,
+    ushort LocalTimeFraction = 0
 ) {
     /// <summary>Gets the continuity that carries no register.</summary>
     public static WorldTransferActionContinuity Empty { get; } = new(
@@ -611,13 +612,13 @@ public sealed partial class WorldTransferEscrow {
         (ReferenceEquals(
             objA: left,
             objB: right
-        ) || ((left.Registers is not null) && (right.Registers is not null) &&
+        ) || ((left.LocalTimeFraction == right.LocalTimeFraction) && (left.Registers is not null) && (right.Registers is not null) &&
         left.Registers.SequenceEqual(second: right.Registers)));
     // IReadOnlyList does not imply immutable storage. Retain a value image of continuity, including at checkpoint
     // capture/restore, so caller edits cannot rewrite which commit this idempotency receipt accepted.
     private static WorldTransferCommitMember CopyCommitMember(WorldTransferCommitMember member) => member with {
         ActionContinuity = new WorldTransferActionContinuity(
-            Registers: [.. member.ActionContinuity.Registers]
+            Registers: [.. member.ActionContinuity.Registers], LocalTimeFraction: member.ActionContinuity.LocalTimeFraction
         ),
     };
     // The lowest free body in [first, limit) whose kit runs the source, or -1.

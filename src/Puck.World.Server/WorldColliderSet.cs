@@ -1108,12 +1108,12 @@ public sealed partial class WorldColliderSet : IContactField {
     private int[] m_previousAttachedNetRevisions;
 
     // A net row's movement over its latest step at a point on it, or null for a row that is no net or a point off it.
-    private FixedVector3? NetDisplacement(int row, in FixedVector3 point, ulong stepTicks) {
+    private FixedVector3? NetDisplacement(int row, in FixedVector3 point) {
         if ((m_attachedRows[row].Placement.Net is null) || !Nets.TryPanel(id: m_attachedRows[row].Placement.Id, panel: out var panel) ||
             !panel.TryLocate(column: out var column, contactReach: ContactReach, point: in point, row: out var gridRow)) {
             return null;
         }
-        return panel.Net.DisplacementAt(column: column, row: gridRow, stepTicks: stepTicks);
+        return panel.Net.DisplacementAt(column: column, row: gridRow, stepTicks: panel.LastStepTicks);
     }
     /// <summary>Returns how far the net a body holds moved under its hold's anchor over its latest step: what the body
     /// rides before its own step, as a body standing on a carrier rides it (<see cref="TryRideDisplacement"/>).</summary>
@@ -1124,7 +1124,7 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <returns>Whether the anchor lies on a net row that moved it.</returns>
     public bool TryHeldDisplacement(in FixedVector3 anchor, ulong stepTicks, out FixedVector3 displacement, out int supportRow) {
         for (var row = 0; (row < m_attachedRows.Count); row++) {
-            if (Excludes(row: row) || (NetDisplacement(row: row, point: in anchor, stepTicks: stepTicks) is not { } moved)) { continue; }
+            if (Excludes(row: row) || (NetDisplacement(row: row, point: in anchor) is not { } moved)) { continue; }
             displacement = moved;
             supportRow = row;
             return (moved != FixedVector3.Zero);
@@ -1342,7 +1342,7 @@ public sealed partial class WorldColliderSet : IContactField {
                 }
                 var carriedPoint = position;
 
-                if (NetDisplacement(row: row, point: (position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -push.Normal)), stepTicks: stepTicks) is { } carried) {
+                if (NetDisplacement(row: row, point: (position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -push.Normal))) is { } carried) {
                     found = true;
                     supportRow = row;
                     bestDepth = push.Penetration;

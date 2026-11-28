@@ -13,6 +13,20 @@ public static class FixedTickConversion {
     /// composite counts that trade it for the unused prime 11 do not.</summary>
     public const ulong TicksPerSecond = 50400UL;
 
+    /// <summary>Converts an elapsed world interval to whole local ticks at a fixed-point clock rate.</summary>
+    /// <param name="elapsed">World ticks since the previous sample.</param>
+    /// <param name="rate">Local ticks per world tick. A non-positive rate pauses the clock.</param>
+    /// <param name="fraction">Unspent 1/65536 tick units, carried between samples.</param>
+    /// <returns>The elapsed whole local ticks.</returns>
+    public static ulong LocalTicks(ulong elapsed, FixedQ4816 rate, ref ushort fraction) {
+        if (rate == FixedQ4816.One) { return elapsed; }
+        if (rate <= FixedQ4816.Zero) { return 0; }
+
+        var credit = (UInt128)elapsed * (ulong)rate.Value + fraction;
+        fraction = unchecked((ushort)credit);
+        return checked((ulong)(credit >> FixedQ4816.FractionBitCount));
+    }
+
     /// <summary>Converts an authored duration to the smallest whole engine-tick count no less than its exact decimal
     /// value — <see cref="DurationTicks(decimal, ulong)"/> at <see cref="TicksPerSecond"/>.</summary>
     /// <param name="seconds">The authored duration, in seconds.</param>

@@ -71,6 +71,8 @@ public sealed partial class WorldBody {
     // The step the rigid solve is preparing: its engine ticks (zero when no step is prepared) and the body's state at its
     // start, which a refused sweep restores.
     private ulong m_rigidStepTicks;
+    private ulong m_rigidLocalTicks;
+    private FixedQ4816 m_rigidClockRatio = FixedQ4816.One;
     private FixedVector3 m_rigidStartPosition;
     private FixedQuaternion m_rigidStartOrientation;
     private FixedVector3 m_rigidStartVelocity;
@@ -187,18 +189,6 @@ public sealed partial class WorldBody {
         var inverseScaleFifth = InversePower(
             inverseScaleRaw: inverseScale.Value,
             exponent: 5
-        );
-
-        static long ScaleRaw(long raw, int fractionBits, long factorRaw) => (FusedArithmetic.TryMixedScaleProduct(
-            a: raw,
-            b: factorRaw,
-            fractionBitsA: fractionBits,
-            fractionBitsB: InverseFractionBits,
-            fractionBitsOut: fractionBits,
-            result: out var scaled
-        )
-            ? scaled
-            : RepresentableInverseCeiling
         );
 
         return rigid with {
@@ -437,7 +427,7 @@ public sealed partial class WorldBody {
         handle.Orientation = m_orientation;
 
         // A body whose sweep was refused this tick is immovable until the tick ends: its partner meets it as static.
-        if (m_sweepRefusedThisTick) {
+        if (m_sweepRefusedThisTick || (RigidStepPrepared && m_rigidLocalTicks == 0)) {
             handle.LinearVelocity = FixedVector3.Zero;
             handle.AngularVelocity = FixedVector3.Zero;
             handle.InverseMassRaw = 0L;
@@ -447,14 +437,15 @@ public sealed partial class WorldBody {
         } else if ((m_carriedByIndex < 0) && (m_rigid is { } rigid)) {
             var scaledRigid = ScaleRigid(rigid: rigid);
 
-            handle.LinearVelocity = m_rigidVelocity;
-            handle.AngularVelocity = m_angularVelocity;
-            handle.InverseMassRaw = scaledRigid.InverseMassRaw;
-            handle.InverseInertiaXX = scaledRigid.InverseInertiaXX;
-            handle.InverseInertiaYY = scaledRigid.InverseInertiaYY;
-            handle.InverseInertiaZZ = scaledRigid.InverseInertiaZZ;
+            var ratio = RigidStepPrepared ? m_rigidClockRatio : LocalTimeRate;
+            handle.LinearVelocity = m_rigidVelocity * ratio;
+            handle.AngularVelocity = m_angularVelocity * ratio;
+            handle.InverseMassRaw = ScaleRaw(scaledRigid.InverseMassRaw, FixedWorldRigid.Scales.InverseMass, ratio.Value, FixedQ4816.FractionBitCount);
+            handle.InverseInertiaXX = ScaleRaw(scaledRigid.InverseInertiaXX, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
+            handle.InverseInertiaYY = ScaleRaw(scaledRigid.InverseInertiaYY, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
+            handle.InverseInertiaZZ = ScaleRaw(scaledRigid.InverseInertiaZZ, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
         } else {
-            handle.LinearVelocity = ApproximateWorldVelocity();
+            handle.LinearVelocity = ApproximateWorldVelocity() * LocalTimeRate;
             handle.AngularVelocity = FixedVector3.Zero;
             handle.InverseMassRaw = 0L;
             handle.InverseInertiaXX = 0L;
@@ -469,6 +460,11 @@ public sealed partial class WorldBody {
 
         return handle;
     }
+
+    private static long ScaleRaw(long raw, int fractionBits, long factorRaw, int factorBits = InverseFractionBits) =>
+        factorRaw == (1L << factorBits) ? raw :
+        FusedArithmetic.TryMixedScaleProduct(raw, fractionBits, factorRaw, factorBits, fractionBits, out var scaled)
+            ? scaled : RepresentableInverseCeiling;
 
     // The saturation ceiling ScaleRigid's InverseMass/InverseInertia scaling falls back to when the correctly
     // rounded Scale⁻³/Scale⁻⁵ product overflows the signed 64-bit raw — long.MaxValue right-shifted 8 leaves two
@@ -544,9 +540,11 @@ public sealed partial class WorldBody {
         }
 
         var rigid = ScaleRigid(rigid: authored);
-        var seconds = StepSeconds(stepTicks: stepTicks);
-
         m_rigidStepTicks = stepTicks;
+        m_rigidLocalTicks = LocalTicks(stepTicks);
+        m_rigidClockRatio = new FixedQ4816((long)(((UInt128)m_rigidLocalTicks << FixedQ4816.FractionBitCount) / stepTicks));
+        if (m_rigidLocalTicks != 0) { AdvanceActionState(m_rigidLocalTicks); }
+        var seconds = StepSeconds(stepTicks: m_rigidLocalTicks);
         m_rigidStartPosition = m_position;
         m_rigidStartOrientation = m_orientation;
         m_rigidStartVelocity = m_rigidVelocity;
@@ -600,7 +598,7 @@ public sealed partial class WorldBody {
     /// <param name="stepTicks">The exact engine ticks the step advances.</param>
     /// <returns>The travel, in metres, non-negative.</returns>
     internal FixedQ4816 ContactTravel(ulong stepTicks) {
-        var seconds = StepSeconds(stepTicks: stepTicks);
+        var seconds = RigidStepPrepared ? StepSeconds(m_rigidLocalTicks) : StepSeconds(stepTicks) * LocalTimeRate;
 
         if (!IsRigid) {
             return SaturatingNonnegativeProduct(left: ApproximateWorldVelocity().Length, right: seconds);
@@ -635,7 +633,7 @@ public sealed partial class WorldBody {
     /// <param name="surfaces">The destination for the surfaces; holds at least <see cref="MaximumRigidSurfaces"/>.</param>
     /// <returns>The probe.</returns>
     internal RigidSurfaceProbe ProbeRigidSurface(FixedQ4816 reach, Span<RigidSurface> surfaces) {
-        var seconds = StepSeconds(stepTicks: m_rigidStepTicks);
+        var seconds = StepSeconds(stepTicks: m_rigidLocalTicks);
         // The step's mean velocity: the exact displacement of a constant acceleration over the step is (v + a·dt/2)·dt.
         var velocity = (m_rigidVelocity + (m_rigidAcceleration * (seconds / FixedQ4816.FromInteger(value: 2L))));
         var root = m_position;
@@ -771,7 +769,7 @@ public sealed partial class WorldBody {
     internal FixedRigidBody RigidSolverHandle() {
         var handle = TwoBodyHandle();
 
-        handle.Acceleration = (handle.IsDynamic ? m_rigidAcceleration : FixedVector3.Zero);
+        handle.Acceleration = (handle.IsDynamic ? (m_rigidAcceleration * m_rigidClockRatio) * m_rigidClockRatio : FixedVector3.Zero);
 
         return handle;
     }
@@ -785,10 +783,11 @@ public sealed partial class WorldBody {
     /// <returns><see langword="true"/> when a guard sweep ran.</returns>
     internal bool CommitRigidStep(FixedRigidBody handle, FixedVector3 probedRoot, RigidContactPolicy policy) {
         var rigid = ScaleRigid(rigid: m_rigid!.Value);
+        if (m_rigidClockRatio == FixedQ4816.Zero) { return false; }
         var startCenter = (m_position + m_orientation.Rotate(vector: rigid.CenterOffset));
         var orientation = (handle.DeltaRotation * m_orientation).Normalize();
         var root = ((startCenter + handle.DeltaPosition) - orientation.Rotate(vector: rigid.CenterOffset));
-        var velocity = handle.LinearVelocity;
+        var velocity = ToLocalVelocity(handle.LinearVelocity, m_rigidVelocity);
         var bound = FixedQ4816.Max(
             x: (rigid.BoundingRadius * policy.SubstepTravelFraction),
             y: policy.SubstepMinimumTravel
@@ -823,23 +822,26 @@ public sealed partial class WorldBody {
         m_position = root;
         m_orientation = orientation;
         m_rigidVelocity = velocity;
-        m_angularVelocity = handle.AngularVelocity;
+        m_angularVelocity = ToLocalVelocity(handle.AngularVelocity, m_angularVelocity);
         m_continuity = EntityContinuity.Continuous;
 
         return guarded;
     }
+    private FixedVector3 ToLocalVelocity(FixedVector3 solved, FixedVector3 local) =>
+        local + (solved - local * m_rigidClockRatio) / m_rigidClockRatio;
+
     /// <summary>Finishes the step: publishes the measured support and counts the rest hold window, latching rest (and
     /// zeroing both velocities) once the body has stayed supported under the rest speed for the authored hold.</summary>
     /// <param name="supported">Whether a contact under the walkable slope carried load this step.</param>
     /// <param name="loadedPoint">The world point of the most loaded surface contact, for the contact diagnostics.</param>
     /// <param name="policy">The compiled rigid policy.</param>
     internal void FinishRigidStep(bool supported, FixedVector3? loadedPoint, RigidContactPolicy policy) {
-        var stepTicks = m_rigidStepTicks;
+        var stepTicks = m_rigidLocalTicks;
 
         m_rigidStepTicks = 0UL;
 
         if (
-            (m_rigid is not { } authored) ||
+            (stepTicks == 0) || (m_rigid is not { } authored) ||
             m_sweepRefusedThisTick
         ) {
             return;

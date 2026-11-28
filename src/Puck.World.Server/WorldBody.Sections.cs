@@ -82,6 +82,7 @@ public sealed partial class WorldBody {
             DirectVerticalVelocity: m_directVerticalVelocity
         );
         clocks = new(
+            LocalTimeFraction: m_localTimeFraction,
             IdleSleepGravity: IdleSleepGravity,
             AsleepSinceTick: m_asleepSinceTick,
             ContactUpTurnRemainder: m_contactUpTurnAccumulator.Remainder,
@@ -363,6 +364,7 @@ public sealed partial class WorldBody {
         // (WorldPopulation.RestoreSleepingIslands, AdoptRestoredIsland), the one writer of island membership.
         m_ordinaryAdvanceAdmitted = clocks.OrdinaryAdvanceAdmitted;
         m_continuumConsumedThroughEngineTick = clocks.ContinuumConsumedThroughEngineTick;
+        m_localTimeFraction = clocks.LocalTimeFraction;
         m_overlayRemaining = clocks.OverlayRemainingTicks;
         m_restingHoldTicks = clocks.RigidRestingHoldTicks;
         CopyClamped(destination: m_motionRecency, source: sections.MotionRecency.Clocks.Span);

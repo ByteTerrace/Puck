@@ -49,6 +49,7 @@ namespace Puck.World;
 /// non-negative.</param>
 /// <param name="Opening">Where and how the net parts while a state cell says open (<see cref="WorldNetOpening"/>), or
 /// <see langword="null"/> for a net that never parts.</param>
+/// <param name="LocalTimeRate">The net's local ticks per world tick, a scalar or state cell. Omission gives unit rate.</param>
 public sealed record WorldPlacementNet(
     int Columns,
     int Rows,
@@ -70,7 +71,8 @@ public sealed record WorldPlacementNet(
     float RestSpeed = 0.01f,
     float SleepSeconds = 1f,
     float Gravity = 9.81f,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldNetOpening? Opening = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldNetOpening? Opening = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? LocalTimeRate = null
 ) {
     /// <summary>The most nodes a net takes along either edge.</summary>
     public const int MaxNodesPerEdge = 16;

@@ -158,6 +158,14 @@ same change.
 - A kit change whose collider would embed the body steps it out along up or
   world X/Z, never down (`WorldBody.EscapeEmbedding`).
 
+## Body-local time
+
+Bind `bodies.localTimeRate` to an authored body counter. Read `WorldBody.MotionStepTicks` at ordinary admission and `WorldBody.PrepareRigidStep` at rigid admission. Each advances the fractional clock once. Pass the resulting local duration through producers, holds, timed moves and timers. Use world ticks for authority ownership and authored world deadlines. The rigid solver consumes velocities in world seconds and writes the resulting velocity change back in local seconds. Keep the fractional tick in both the checkpoint and the transfer.
+
+For independently stepped nets, `WorldPopulation.StepNets` reads the net facet's scalar or state binding. Both kinds of clock use `FixedTickConversion.LocalTicks`. Preserve the net's latest local step width because a rider reads its displacement on the next tick.
+
+The [standard time field](../../../worlds/standard/time-field.puck) owns coverage, rate selection and caster exemption. The [half-rate scenario](../../../worlds/debug/local-time-tests.puck) advances two bodies through the same linear move.
+
 ## Kinematic witnesses
 
 `WorldBody.ResolveProgramContacts` folds every contact phase that resolved into

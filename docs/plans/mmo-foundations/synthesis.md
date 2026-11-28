@@ -308,7 +308,7 @@ assigned (a search for `DurableImages =` over `src/` finds nothing) **[opened]**
 ```
 
 The destination's consumed-epoch fence is real and per destination
-**[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:2471-2473`):
+**[opened]** (`WorldTransferEscrow.TravelerRefusal`):
 
 ```csharp
                 (knownEpoch >= mobility.Epoch)

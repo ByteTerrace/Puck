@@ -421,6 +421,7 @@ public static class WorldWireLeaves {
             items: continuity.Registers,
             writeItem: WriteActionRegister
         );
+        writer.WriteUInt16(continuity.LocalTimeFraction);
     }
     public static WorldTransferActionContinuity ReadActionContinuity(ref WireReader reader) {
         var registers = reader.ReadArray(
@@ -430,7 +431,7 @@ public static class WorldWireLeaves {
         );
 
         return new WorldTransferActionContinuity(
-            Registers: registers
+            Registers: registers, LocalTimeFraction: reader.ReadUInt16()
         );
     }
     /// <summary>Writes a <see cref="WorldTransferCommitMember"/>'s arrival motion: everything but its profile, which

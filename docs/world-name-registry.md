@@ -1479,6 +1479,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.opening.effect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.localTimeRate` | State | Binding | Binding | `WorldPlacementNet.LocalTimeRate` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.localTimeRate.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.localTimeRate{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.shift.x` | State | Binding | Binding | `WorldPlacementShift.X` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.shift.x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.shift.x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -2087,6 +2090,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.opening.effect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.localTimeRate` | State | Binding | Binding | `WorldPlacementNet.LocalTimeRate` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.localTimeRate.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.localTimeRate{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.shift.x` | State | Binding | Binding | `WorldPlacementShift.X` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.shift.x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.shift.x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -2695,6 +2701,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.opening.effect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.localTimeRate` | State | Binding | Binding | `WorldPlacementNet.LocalTimeRate` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.localTimeRate.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.localTimeRate{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.shift.x` | State | Binding | Binding | `WorldPlacementShift.X` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.shift.x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.shift.x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -3168,6 +3177,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `placements.rows[].net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `placements.rows[].net.opening.effect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `placements.rows[].net.localTimeRate` | State | Binding | Binding | `WorldPlacementNet.LocalTimeRate` |
+| `placements.rows[].net.localTimeRate.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `placements.rows[].net.localTimeRate{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `placements.rows[].shift.x` | State | Binding | Binding | `WorldPlacementShift.X` |
 | `placements.rows[].shift.x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `placements.rows[].shift.x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -4067,6 +4079,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].effects[][upsertPlacement].placement.net.opening.effect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `rules[].effects[][upsertPlacement].placement.net.localTimeRate` | State | Binding | Binding | `WorldPlacementNet.LocalTimeRate` |
+| `rules[].effects[][upsertPlacement].placement.net.localTimeRate.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `rules[].effects[][upsertPlacement].placement.net.localTimeRate{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].effects[][upsertPlacement].placement.shift.x` | State | Binding | Binding | `WorldPlacementShift.X` |
 | `rules[].effects[][upsertPlacement].placement.shift.x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].effects[][upsertPlacement].placement.shift.x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -4693,6 +4708,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.opening.effect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.net.localTimeRate` | State | Binding | Binding | `WorldPlacementNet.LocalTimeRate` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.net.localTimeRate.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.net.localTimeRate{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.shift.x` | State | Binding | Binding | `WorldPlacementShift.X` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.shift.x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.shift.x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -5342,6 +5360,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.opening.effect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.net.localTimeRate` | State | Binding | Binding | `WorldPlacementNet.LocalTimeRate` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.net.localTimeRate.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.net.localTimeRate{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.shift.x` | State | Binding | Binding | `WorldPlacementShift.X` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.shift.x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.shift.x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -5933,6 +5954,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.opening.effect.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.net.localTimeRate` | State | Binding | Binding | `WorldPlacementNet.LocalTimeRate` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.net.localTimeRate.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.net.localTimeRate{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.shift.x` | State | Binding | Binding | `WorldPlacementShift.X` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.shift.x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.shift.x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -6448,6 +6472,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `bodies.seatVariation.activity.name` | `WorldSequence.Name` | a sequence name |
 | `bodies.peerColors.name` | `WorldSequence.Name` | a sequence name |
 | `bodies.scale` | `WorldBodiesDefaults.Scale` | a per-body scale register |
+| `bodies.localTimeRate` | `WorldBodiesDefaults.LocalTimeRate` | a per-body clock rate counter |
 | `seatDefaults.identities[].name` | `WorldIdentitySeed.Name` | an identity display name |
 | `seatDefaults.identities[].color` | `WorldIdentitySeed.Color` | a color literal |
 | `seatDefaults.neutralColor` | `WorldPlayerDefaults.NeutralColorRaw` | a color literal |

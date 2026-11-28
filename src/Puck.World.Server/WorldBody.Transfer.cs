@@ -80,6 +80,7 @@ public sealed partial class WorldBody {
             Orientation: m_orientation,
             DrivePitch: m_drivePitch,
             OverlayVelocity: m_overlayVelocity,
+            LocalTimeFraction: m_localTimeFraction,
             OverlayRemainingTicks: m_overlayRemaining,
             TimedMove: m_timedMove,
             ChannelTimerTicks: CopyInto(buffers: buffers, source: ((ReadOnlySpan<ulong>)Action.TimerTicks)),
@@ -191,6 +192,7 @@ public sealed partial class WorldBody {
     /// authored initial, so the caller can narrate it; <see langword="null"/> collects nothing.</param>
     public void ApplyTransferActionContinuity(WorldTransferActionContinuity continuity, ICollection<string>? settledToInitial = null) {
         ArgumentNullException.ThrowIfNull(continuity);
+        m_localTimeFraction = continuity.LocalTimeFraction;
 
         // An arrival loads the carried register file into this body's slot lanes. A carried value the destination's
         // own envelope does not admit settles by the envelope's shape: a range has a nearest admitted value and
@@ -329,6 +331,7 @@ public sealed partial class WorldBody {
         m_orientation = state.Orientation;
         m_drivePitch = state.DrivePitch;
         m_overlayVelocity = state.OverlayVelocity;
+        m_localTimeFraction = state.LocalTimeFraction;
         m_overlayRemaining = state.OverlayRemainingTicks;
         m_timedMove = (CanStartTimedMove ? state.TimedMove : default);
         InputImagesEdit.Source = state.Source;

@@ -1046,6 +1046,9 @@ public static partial class WorldDefinitionValidator {
 
         ValidatePopulationCapacityRow(definition.Population, definition.State, errors);
 
+        if (definition.Population.LocalTimeRate is { } rate && WorldBodyStateReads.PlanFor(definition).LocalTimeRate < 0) {
+            errors.Add($"bodies.localTimeRate '{rate}' must name a counter register.");
+        }
         if (definition.Population.Scale is { } scaleName) {
             ValidateBodyScale(
                 definition: definition,

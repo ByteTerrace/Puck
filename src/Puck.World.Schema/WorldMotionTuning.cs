@@ -276,7 +276,7 @@ public static class WorldMotionTuningFactory {
             initialResponse: FixedQ4816.FromDouble(value: row.Response)
         );
 
-        return new FixedMotionDynamics(Planar: compiled.Compile(
+        return new FixedMotionDynamics(Source: compiled, Planar: compiled.Compile(
             stepTicks: FixedTickConversion.PerRate(ratePerSecond: checked((uint)simulationRateHz)),
             ticksPerSecond: FixedTickConversion.TicksPerSecond
         ));

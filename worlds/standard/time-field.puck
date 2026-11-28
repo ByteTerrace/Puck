@@ -28,8 +28,7 @@
 // cast, since it stays where it was cast and its targets stand still.
 //
 // The caster keeps normal time: a target owned by a body (`timeOwner`, -1 for none, which a world may write: a body's own
-// timer, a machine its body operates) is never slowed by that body's own field. Slowing bodies' motion, physics and the
-// emulated machines inside a field is the second slice (open items, "Time dilation fields"); this one slows timers.
+// timer, a machine its body operates) is never slowed by that body's own field. Bodies sample the fields at their current positions. The same caster exemption applies to them.
 //
 // The rows:
 //
@@ -96,7 +95,9 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
 
   timeFieldControls()
 
+  bodies { localTimeRate: "localTimeRate" }
   state {
+    body [{ name: "localTimeRate", kind: Counter, initial: 1 }]
     world {
       row {
         name: "timeNow"
@@ -113,7 +114,7 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
         capacity: capacity
         cells: map(keys, k => { key: k, value: 0 })
       }
-      for axis in ["timeFieldX", "timeFieldZ", "timeFieldSlow", "timeFieldUntil", "timeFieldReady"] {
+      for axis in ["timeFieldX", "timeFieldZ", "timeFieldBoundary", "timeFieldSlow", "timeFieldUntil", "timeFieldReady"] {
         row {
           name: axis
           kind: "Fixed"
@@ -181,6 +182,9 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
     timeFieldX[$each] = cx
     timeFieldY[$each] = cy
     timeFieldZ[$each] = cz
+    // For a body at p and field centre c, |p-c|² <= r² iff |p|² - 2(p·c) <= r² - |c|².
+    // The right side stays fixed for the whole cast; every body evaluates its left side once per centre.
+    timeFieldBoundary[$each] = field.radius * field.radius - (cx * cx + cy * cy + cz * cz)
     timeFieldSlow[$each] = field.slowdown
     timeFieldUntil[$each] = timeNow + field.duration
     timeFieldReady[$each] = timeNow + field.cooldown
@@ -215,6 +219,26 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
     timeFieldOn[$each] = 0
     timeFieldMask[$each] = 0
     timeFieldY[$each] = timeFieldPark
+  }
+
+  if length(casters) > 0 {
+    rule "time-field-body-rate" {
+      local px = bodyPosition(each, x)
+      local py = bodyPosition(each, y)
+      local pz = bodyPosition(each, z)
+      local squared = px * px + py * py + pz * pz
+      local self = bodyIndex(each)
+      for (m, i) in casters {
+        local $"fieldRate{i}" = ((timeFieldOn[m] == 1 and self != m and
+          squared - 2 * (px * timeFieldX[m] + py * timeFieldY[m] + pz * timeFieldZ[m]) <= timeFieldBoundary[m])
+          ? timeFieldSlow[m] : 1)
+      }
+      local rate = minimum(range(0, length(casters)), i => $"fieldRate{i}")
+      when bodyState(each, localTimeRate) != rate
+      mode: Level
+      forEach: $bodies
+      setBodyState(key: $each, state: "localTimeRate", expression: rate)
+    }
   }
 
   // Each target's rate follows the fields that cover it; a change keeps its local time continuous by rebasing its clock
