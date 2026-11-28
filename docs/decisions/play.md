@@ -65,11 +65,13 @@ with a competitive FPS or really any multiplayer game). Single player pause
 menus are 'true' pauses.", and later ruled that the journal is the menu. There
 is one menu, the player's menu (the standard's `menu.puck`), made of pages
 (companions, quests, marks, notes) that a screen worn on the body shows.
-- The pad's Menu button, the keyboard's Escape and I open the menu for the seat
-  that pressed them, and the View page's West on a pad does too (LT+X). They are
-  ordinary rows of the standard's `menuPlay` overlay, which an author overrides
-  by id like any other binding. No source is reserved to the host and no second
-  menu exists beneath this one.
+- The pad's Menu button opens the menu for the seat that pressed it (the
+  keyboard's Escape and I and the View page's West no longer do: the standard's
+  controls are [a minimal base](input-channels.md#the-standards-controls-are-a-minimal-base)).
+  It is an ordinary row of the standard's `menuPlay` overlay, which an author
+  overrides by id like any other binding, and `body.press menu` opens it from the
+  console. No source is reserved to the host and no second menu exists beneath
+  this one.
 - Whether opening the menu pauses the world is the world's pause policy (the
   owner's ruling, below). Pause or not, the seat's held input releases as its
   mode switches.

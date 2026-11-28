@@ -24,15 +24,11 @@
 // left in this world. A seat playing under no identity has nowhere to keep a mark: the claim is refused for it by name,
 // and its pings still work.
 
-import "pad-kit"
-
 // The parts every world with marks shares. `place` is the world's name a mark records, so a character's marks show only
 // in the world they were left in; `seats` the local seats, each with its own mirror rows; `slots` how many of a seat's
-// marks a world shows; `pingSeconds` how long a ping lasts. The sources are the keys bound to `ping`, `mark` and
-// `markClear` on the play page.
-template playerMarks(place, seats = 4, members = null, audience = "group", capacity = 16, slots = 8, pingSeconds = 6s, reach = 5, height = 1, pingSources = [
-  "keyboard.g"
-], markSources = ["keyboard.h"], clearSources = ["keyboard.backspace"]) {
+// marks a world shows; `pingSeconds` how long a ping lasts. The standard binds no key to the `ping`, `mark` and
+// `markClear` channels (`body.press ping` presses one).
+template playerMarks(place, seats = 4, members = null, audience = "group", capacity = 16, slots = 8, pingSeconds = 6s, reach = 5, height = 1) {
   let group = ((members == null) ? range(0, seats) : members)
   let markVisibility = ((audience == "public") ? null : { readers: map(group, m => $"seat{m + 1}") })
 
@@ -69,12 +65,12 @@ template playerMarks(place, seats = 4, members = null, audience = "group", capac
       }
       table pingGroup capacity(capacity) {
         for m in group {
-          [$"{m}"] = 1
+          $"{m}" = 1
         }
       }
       table markSlots capacity(slots) {
         for i in range(0, slots) {
-          [$"{i}"] = i
+          $"{i}" = i
         }
       }
       for s in range(0, seats) {
@@ -155,7 +151,9 @@ template playerMarks(place, seats = 4, members = null, audience = "group", capac
       local mx = record(body, s, marks, $each, x) ?? 0
       local my = record(body, s, marks, $each, y) ?? 0
       local mz = record(body, s, marks, $each, z) ?? 0
-      when ($"markOn{s}"[$each] != here) or ((here == 1) and (($"markX{s}"[$each] != mx) or ($"markY{s}"[$each] != my) or ($"markZ{s}"[$each] != mz)))
+      when $"markOn{s}"[$each] != here or (here == 1 and ($"markX{s}"[$each] != mx or
+            $"markY{s}"[$each] != my or
+            $"markZ{s}"[$each] != mz))
       mode: Level
       forEach: markSlots
       $"markOn{s}"[$each] = here
@@ -172,30 +170,6 @@ template playerMarks(place, seats = 4, members = null, audience = "group", capac
       releaseIdentityRecord(key: s, pool: "marks", slot: index)
     }
   }
-
-  bindingOverlays [
-    {
-      id: "marks-keys"
-      document {
-        version: "puck.input.bindings.v1"
-        modifiers: padModifiers
-        chords [
-          {
-            chord []
-            group: "play"
-            page {
-              id: "base"
-              entries [
-                { channel: "ping", id: "ping", label: "Ping", scale: 1, sources: pingSources }
-                { channel: "mark", id: "mark", label: "Mark", scale: 1, sources: markSources }
-                { channel: "markClear", id: "markClear", label: "Clear marks", scale: 1, sources: clearSources }
-              ]
-            }
-          }
-        ]
-      }
-    }
-  ]
 }
 
 // An owner's companion follows its group's pings: it flies to each new ping of a body in `pingGroup` and hovers there,
@@ -205,12 +179,14 @@ template companionMarks(owner, capacity = 16) {
   // The array form, as companion.puck's own rows are written, so it composes into the document beside the companion.
   state {
     world [
-      { name: $"companionPingSeen{owner}", kind: "Int", capacity: capacity, cells: [] }
+      { name: $"companionPingSeen{owner}", kind: "Int", capacity: capacity, cells [] }
     ]
   }
 
   rule $"companion{owner}-pings" {
-    when pingOn[$each] == 1 and (pingGroup[$each] ?? 0) == 1 and ($"companionPingSeen{owner}"[$each] ?? -1) != pingUntil[$each]
+    when (pingOn[$each] == 1 and
+      (pingGroup[$each] ?? 0) == 1 and
+      ($"companionPingSeen{owner}"[$each] ?? -1) != pingUntil[$each])
     mode: Level
     forEach: pingOn
     $"companionPingSeen{owner}"[$each] = pingUntil[$each]

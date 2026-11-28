@@ -1,7 +1,7 @@
 import "../standard/inputs"
 import "../standard/kits"
-// Noclip, the debug world's own: a seat's noclip channel (P, or the left stick's press while the right trigger is held;
-// `body.press noclip` from the console) switches her collision off and on. `noclip` is a body register (state.body)
+// Noclip, the debug world's own: a seat's noclip channel (no key is bound to it; `body.press noclip` from the
+// console presses it) switches her collision off and on. `noclip` is a body register (state.body)
 // holding 1 while her collision is off, and the kit assignment selects by it as it selects by the suit (suit.puck):
 // with noclip on she runs the `noclip` kit, which has no collider and overlaps every other body, so she passes through
 // walls, floors, placements and bodies, and flies, in the suit or out of it. Switching noclip off hands her back the kit
@@ -18,7 +18,6 @@ import "../standard/kits"
 
 import "../standard/ship"
 import "../standard/size-hold"
-import "pad-kit"
 import "suit"
 
 shipCraft()
@@ -188,51 +187,3 @@ rule "noclip-toggle" {
   forEach: $players
   setBodyState(key: $each, state: "noclip", expression: 1 - bodyState(each, noclip))
 }
-
-bindingOverlays [
-  {
-    id: "noclip-keys"
-    document {
-      version: "puck.input.bindings.v1"
-      modifiers: padModifiers
-      chords [
-        {
-          chord []
-          group: "play"
-          page {
-            id: "base"
-            entries [
-              {
-                channel: "noclip"
-                id: "noclip"
-                label: "Noclip"
-                scale: 1
-                sources ["keyboard.p"]
-              }
-            ]
-          }
-        }
-        // The pad's toggle is a bar plate on the Debug page (controls.puck), the right trigger's: hold it (or X) and press
-        // the left stick (or N).
-        {
-          chord ["rt"]
-          group: "play"
-          page {
-            id: "pad-rt"
-            inherits: "base"
-            label: "Debug"
-            entries [
-              {
-                channel: "noclip"
-                id: "dbgNoclip"
-                label: "Noclip"
-                scale: 1
-                sources: padLeftStick
-              }
-            ]
-          }
-        }
-      ]
-    }
-  }
-]

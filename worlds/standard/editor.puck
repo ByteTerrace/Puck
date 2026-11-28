@@ -5,17 +5,13 @@
 // imports it; a world refines any row by id (`editor { snap { angleStepDegrees: 45 } }`) or replaces the page.
 
 // The build page's sources in page order, one row of plates per device family on the bar: the keyboard's above the
-// gamepad's, each row centred on the bar's anchor. The left mouse button scrubs the history row and has no plate.
-let buildKeys = [
-  "keyboard.f2", "keyboard.g", "keyboard.h", "keyboard.minus", "keyboard.equals", "keyboard.n", "keyboard.c",
-  "keyboard.enter", "keyboard.a", "keyboard.d", "keyboard.s", "keyboard.w", "keyboard.r", "keyboard.f", "keyboard.q",
-  "keyboard.e", "keyboard.z", "keyboard.x", "keyboard.v", "keyboard.b"
-]
+// gamepad's, each row centred on the bar's anchor. The keyboard's are the movement keys, which nudge the placement. The left mouse button scrubs the history row and has no plate.
+let buildKeys = ["keyboard.w", "keyboard.a", "keyboard.s", "keyboard.d"]
 let buildPads = [
   "gamepad.back", "gamepad.buttonNorth", "gamepad.buttonWest", "gamepad.buttonSouth", "gamepad.dpadLeft",
   "gamepad.dpadRight", "gamepad.dpadDown", "gamepad.dpadUp", "gamepad.leftShoulder", "gamepad.rightShoulder"
 ]
-let toggleSources = ["keyboard.f2", "gamepad.back"]
+let toggleSources = ["gamepad.back"]
 
 editor {
   grid {
@@ -69,8 +65,10 @@ editor {
 }
 
 // The build page: the toggle back to play, the grid and snapping, placing, nudging and turning the seat's current
-// placement by whole grid and angle steps, and scrubbing the in-session history: a tick back or on, resume, keep the
-// future as the `kept` branch, and a left-button drag along the scrubber row.
+// placement by whole grid and angle steps, and a left-button drag along the history scrubber row. The rest of what build
+// mode does (the grid's mode and pitch, aligning to a reference, nudging up and down, stepping the history, resuming and
+// keeping the future as the `kept` branch) is reached through the console (`world.grid`, `world.snap`, `world.nudge`,
+// `world.history`).
 bindingOverlays [
   {
     id: "editor"
@@ -94,48 +92,20 @@ bindingOverlays [
                 id: "editor.grid"
                 label: "Grid"
                 text: "toggle"
-                sources ["keyboard.g", "gamepad.buttonNorth"]
-              }
-              {
-                command: "world.grid"
-                id: "editor.grid.mode"
-                label: "Grid mode"
-                text: "next"
-                sources ["keyboard.h"]
-              }
-              {
-                command: "world.grid"
-                id: "editor.grid.finer"
-                label: "Finer"
-                text: "pitch down"
-                sources ["keyboard.minus"]
-              }
-              {
-                command: "world.grid"
-                id: "editor.grid.coarser"
-                label: "Coarser"
-                text: "pitch up"
-                sources ["keyboard.equals"]
+                sources ["gamepad.buttonNorth"]
               }
               {
                 command: "world.snap"
                 id: "editor.snap"
                 label: "Snap"
                 text: "toggle"
-                sources ["keyboard.n", "gamepad.buttonWest"]
-              }
-              {
-                command: "world.snap"
-                id: "editor.snap.reference"
-                label: "Align"
-                text: "reference"
-                sources ["keyboard.c"]
+                sources ["gamepad.buttonWest"]
               }
               {
                 command: "world.place"
                 id: "editor.place"
                 label: "Place"
-                sources ["keyboard.enter", "gamepad.buttonSouth"]
+                sources ["gamepad.buttonSouth"]
               }
               {
                 command: "world.nudge"
@@ -165,49 +135,19 @@ bindingOverlays [
                 text: "z -1"
                 sources ["keyboard.w", "gamepad.dpadUp"]
               }
-              { command: "world.nudge", id: "editor.nudge.up", label: "Up", text: "y 1", sources ["keyboard.r"] }
-              { command: "world.nudge", id: "editor.nudge.down", label: "Down", text: "y -1", sources ["keyboard.f"] }
               {
                 command: "world.turn"
                 id: "editor.turn.left"
                 label: "Turn left"
                 text: "-1"
-                sources ["keyboard.q", "gamepad.leftShoulder"]
+                sources ["gamepad.leftShoulder"]
               }
               {
                 command: "world.turn"
                 id: "editor.turn.right"
                 label: "Turn right"
                 text: "1"
-                sources ["keyboard.e", "gamepad.rightShoulder"]
-              }
-              {
-                command: "world.history"
-                id: "editor.history.back"
-                label: "Tick back"
-                text: "step -1"
-                sources ["keyboard.z"]
-              }
-              {
-                command: "world.history"
-                id: "editor.history.forward"
-                label: "Tick on"
-                text: "step 1"
-                sources ["keyboard.x"]
-              }
-              {
-                command: "world.history"
-                id: "editor.history.resume"
-                label: "Resume"
-                text: "resume"
-                sources ["keyboard.v"]
-              }
-              {
-                command: "world.history"
-                id: "editor.history.keep"
-                label: "Keep"
-                text: "branch kept"
-                sources ["keyboard.b"]
+                sources ["gamepad.rightShoulder"]
               }
               { command: "world.history.drag", id: "editor.history.drag", label: "Scrub", sources ["mouse.button1"] }
             ]

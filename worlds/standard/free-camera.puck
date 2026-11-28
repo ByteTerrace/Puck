@@ -21,9 +21,7 @@ import "kits"
 
 let freeCameraBodies = 1
 
-template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "free-camera", rig = "free-camera", flySpeed = 8, runMultiplier = 4, fieldOfView = 1.1, toggleSources = [
-  "keyboard.f9"
-]) {
+template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "free-camera", rig = "free-camera", flySpeed = 8, runMultiplier = 4, fieldOfView = 1.1) {
   seatModes [
     {
       name: "camera"
@@ -124,25 +122,4 @@ template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "f
       }
     }
   }
-
-  // The same key leaves the camera: while it flies, the seat's page is still the play page.
-  bindingOverlays [
-    {
-      id: "free-camera"
-      document {
-        version: "puck.input.bindings.v1"
-        modifiers []
-        chords [
-          {
-            chord []
-            group: "play"
-            page {
-              id: "base"
-              entries [{ command: "player.camera", id: "freeCamera", label: "Free camera", sources: toggleSources }]
-            }
-          }
-        ]
-      }
-    }
-  ]
 }

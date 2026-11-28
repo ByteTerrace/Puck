@@ -270,14 +270,46 @@ declare several pages. Undeclared pages and binds fall through to the player's
 own. Neither the engine nor an overlay strips them implicitly, and the bar's
 layout, model and scale stay the player's preference.
 
-The pad's Menu button and the keyboard's Escape are ordinary bindings, not
-reservations (the owner's ruling that the menu is the journal,
-[play decisions](play.md#the-game)): the standard's menu overlay binds them, with
-I and the View page's West, to the `menu` channel that opens the menu. An engaged
+The pad's Menu button is an ordinary binding, not a reservation (the owner's
+ruling that the menu is the journal, [play decisions](play.md#the-game)): the
+standard's menu overlay binds it to the `menu` channel that opens the menu. An engaged
 machine reads a tap of the Menu button as its own Start and a hold of about a
 second opens the menu; the overlay binds the button to both channels, the seat's
 mode decides, and a rule over the held `start` level takes the hold
 ([hub plan](../plans/hub-and-saves.md#11-menu-routing)).
+
+## The standard's controls are a minimal base
+
+The standard's controls are the default controls of the MMO action game being
+refined with the gallery, and they are a minimal base the owner alone fills in
+(the owner's ruling). The owner's intent: every command stays available through
+the console, so nothing is lost, and the board is cleared for ergonomic and
+sensible binds to come from research and playtesting.
+
+- **The neutral page keeps the pad.** The neutral page is the one with no
+  trigger or shoulder modifier held: the base chord, and each context's own
+  page (piloting, the tabletop, swimming, the terminal, the menu, conversation,
+  build mode). The pad's binds there stay. Every modifier page (a chord held
+  on a trigger or shoulder: the bar's View and Debug, the debug world's Go and
+  Tour, the instrument) stays defined and has no entries.
+- **The keyboard binds four things.** The tilde (the console key, the always
+  active plane's `keyboard.backtick`), WASD (movement, and each context's
+  equivalent), Left Shift (the run) and Space (the jump, and rise). The mouse's
+  look, orbit, steer, wheel and pointer are not keyboard binds and stay. No
+  other key does anything. A console's typed line (the host's, or a terminal's
+  console that the console key opened) still takes its text and Enter, since
+  typing the command is the console.
+- **The play wheel is one page.** It holds the sectors the neutral controls
+  need, a ring of the console, build mode and stop (the debug world set adds
+  Respawn), opened by the left shoulder, whose hold page is the wheel's own
+  mechanism (select, commit, step) and stays.
+- **Binds go, channels and commands stay.** A channel is pressed with
+  `body.press <channel>` and every bound command is a console verb, so a
+  feature without a bind is reached from the console. A feature a bind alone
+  reached gets a console path first.
+
+The change that cleared the board lists each removed bind and what it did, in
+its commit message, as the starting inventory for choosing new ones.
 
 ## Switching releases input
 

@@ -1,51 +1,10 @@
-// The debug world set's play-wheel rings: the standard's rings (../standard/pad-kit.puck) with the sectors only these
-// worlds provide. A library: set-controls.puck draws the set's rings in every world of the set, and controls.puck the
-// debug world's, with its Places ring.
+// The debug world set's play-wheel ring: the standard's ring (../standard/pad-kit.puck) with the sector only these worlds
+// provide. A library: set-controls.puck draws it in every world of the set, and controls.puck in the debug world.
 import "../standard/pad-kit"
 
 // Back to the debug world's stage from anywhere, a fall or a portal loop included; from a painting's world the seat
 // is carried home.
 let respawnSector = { id: "respawn", command: "body.pose", text: "spawn:stage", sources: null }
-let suitSector = { id: "suit", command: "body.press", text: "suit 1 0.2", sources: null }
 
-// The Moth's inspection layouts (stage.puck).
-let mothViewEntries = [
-  { id: "play", command: "view.override", text: "layout play", value: neverRead, sources: null }
-  { id: "threeQuarter", command: "view.override", text: "layout three-quarter", value: neverRead, sources: null }
-  { id: "front", command: "view.override", text: "layout front", value: neverRead, sources: null }
-  { id: "rear", command: "view.override", text: "layout rear", value: neverRead, sources: null }
-  { id: "wide", command: "view.override", text: "layout flight-stage", value: neverRead, sources: null }
-  { id: "face", command: "view.override", text: "layout face", value: neverRead, sources: null }
-]
-
-let setActRing = { id: "play-acts", label: "Act", entries: concat(actEntries, [respawnSector, suitSector]) }
-let setViewRing = { id: "play-views", label: "View", entries: concat(mothViewEntries, viewEntries) }
-let setRings = [setActRing, setViewRing, barRing]
-
-let placesRing = {
-  id: "play-places"
-  label: "Places"
-  entries [
-    { id: "goStage", command: "debug.go", text: "stage", sources: null }
-    { id: "goHero", command: "debug.go", text: "hero", sources: null }
-    { id: "goGallery", command: "debug.go", text: "gallery", sources: null }
-    { id: "goPortals", command: "debug.go", text: "portals", sources: null }
-    { id: "goChess", command: "debug.go", text: "chess", sources: null }
-    { id: "goDesktop", command: "debug.go", text: "desktop", sources: null }
-    { id: "goDevices", command: "debug.go", text: "devices", sources: null }
-    { id: "goWonderland", command: "debug.go", text: "wonderland", sources: null }
-  ]
-}
-
-// The debug world's View ring adds its computer's desktop layout (desktop.puck).
-let debugViewRing = {
-  id: "play-views"
-  label: "View"
-  entries: concat(
-    mothViewEntries,
-    [{ id: "desktop", command: "view.override", text: "layout desktop", value: neverRead, sources: null }],
-    viewEntries
-  )
-}
-
-let debugRings = [setActRing, debugViewRing, placesRing, barRing]
+let setActRing = { id: "play-acts", label: "Act", entries: concat(actEntries, [respawnSector]) }
+let setRings = [setActRing]

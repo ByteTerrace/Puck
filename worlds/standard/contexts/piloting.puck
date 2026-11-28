@@ -13,13 +13,7 @@
 //   import "../standard/contexts/piloting"
 //   bindingOverlays [pilotControls()]
 
-let climbSources = [
-  "keyboard.space"
-  "gamepad.buttonSouth"
-  "keyboard.controlLeft"
-  "keyboard.m"
-  "gamepad.rightStickPress"
-]
+let climbSources = ["keyboard.space", "gamepad.buttonSouth", "gamepad.rightStickPress"]
 
 function pilotControls(family = "engagement", state = "body", restingPage = "base") = {
   id: "piloting"
@@ -42,13 +36,13 @@ function pilotControls(family = "engagement", state = "body", restingPage = "bas
             // The press stays a jump as well, as it is on foot, so an avatar's rule that reads rise without jump (a
             // jetpack's take-off) does not fire for the pilot's own body.
             { channel: "jump", id: "jump", scale: 1, sources: climbSources }
-            { channel: "rise", id: "descend", label: "Sink", scale: -1, sources ["keyboard.c", "gamepad.buttonEast"] }
+            { channel: "rise", id: "descend", label: "Sink", scale: -1, sources ["gamepad.buttonEast"] }
             {
               channel: "run"
               id: "run"
               label: "Boost"
               scale: 1
-              sources ["keyboard.shiftLeft", "gamepad.buttonWest", "keyboard.j"]
+              sources ["keyboard.shiftLeft", "gamepad.buttonWest"]
             }
             {
               channel: "run"
@@ -56,20 +50,20 @@ function pilotControls(family = "engagement", state = "body", restingPage = "bas
               label: "Boost on/off"
               mode: Toggle
               scale: 1
-              sources ["keyboard.n", "gamepad.leftStickPress"]
+              sources ["gamepad.leftStickPress"]
             }
             {
               command: "player.look.recenter"
               id: "recenter"
               label: "Recenter"
-              sources ["keyboard.r", "keyboard.f", "gamepad.buttonNorth"]
+              sources ["gamepad.buttonNorth"]
             }
             {
               channel: "interact"
               id: "interact"
               label: "Step out"
               scale: 1
-              sources ["keyboard.e", "gamepad.rightShoulder"]
+              sources ["gamepad.rightShoulder"]
             }
           ]
         }

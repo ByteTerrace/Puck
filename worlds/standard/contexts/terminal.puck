@@ -166,7 +166,8 @@ function terminalIn(terminal, body, px, py, pz, r, h) = reachedFrom(terminal.at,
 )
 // The registers terminalIn folds for a terminal: its `needs`, or, for a terminal with none, the module's own `terminal`
 // register, which is never below 0, so every terminal's fold has a term and reads true when nothing is needed.
-function terminalConditions(terminal) = ((length(terminal.needs) == 0) ? [{ register: "terminal", atLeast: 0 }] : terminal.needs)
+function terminalConditions(terminal) = ((length(terminal.needs) == 0) ? [{ register: "terminal", atLeast: 0 }] :
+  terminal.needs)
 // How many terminals one rule expression folds over: a rule expression holds at most 256 instructions, so the reach rule
 // folds its terminals a part at a time, each part into a local of its own.
 let terminalPart = 4
@@ -190,18 +191,17 @@ function terminalPartOf(part, count) = range((part * terminalPart), minimum(((pa
 // pointer capture's `scroll`, which a screen's rules read to scroll what it shows.
 template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near = 0, seats = 4, capacity = 16, tapSources = [
   "mouse.button1"
-], leaveSources = [
-  "keyboard.e"
-  "gamepad.rightShoulder"
-], backSources = [
-  "keyboard.backspace"
-  "gamepad.buttonEast"
-], restingPage = "base", console = null, consoleSources = ["keyboard.backtick"], consoleCloseSources = [], consoleEnterSources = [
+], leaveSources = ["gamepad.rightShoulder"], backSources = ["gamepad.buttonEast"], restingPage = "base", console = null, consoleSources = [
+  "keyboard.backtick"
+], consoleCloseSources = [], consoleEnterSources = [
   "keyboard.enter"
 ], consoleEraseSources = ["keyboard.backspace"], scrollSources = ["mouse.wheel"], consoleTerminals = null) {
   let count = length(terminals)
   let consoled = ((consoleTerminals == null) ? count : consoleTerminals)
-  let gated = map(terminals, terminal => (({ needs [] } with terminal) with { conditions: terminalConditions(({ needs [] } with terminal)) }))
+  let gated = map(
+    terminals,
+    terminal => (({ needs [] } with terminal) with { conditions: terminalConditions(({ needs [] } with terminal)) })
+  )
   let parts = range(0, floor((((count + terminalPart) - 1) / terminalPart)))
   // The terminals whose `needs` a body must hold, which the reach a body keeps checks besides the spot it stands at.
   let needy = filter(range(0, count), i => (length(gated[i].needs) > 0))
@@ -273,12 +273,19 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
     // Whether the body still stands in the reach of the terminal it is near, read at that one terminal's spot (and, where
     // a terminal needs registers, whether the body still holds those of the one it is near).
     for none in ((length(needy) == 0) ? [1] : []) {
-      local kept = near > 0 and reachedAt(terminalSpotX[near], terminalSpotY[near], terminalSpotZ[near], px, py, pz, radius + margin, height)
+      local kept = (
+        near > 0 and
+        reachedAt(terminalSpotX[near], terminalSpotY[near], terminalSpotZ[near], px, py, pz, radius + margin, height)
+      )
     }
     for some in ((length(needy) == 0) ? [] : [1]) {
-      local kept = near > 0 and reachedAt(terminalSpotX[near], terminalSpotY[near], terminalSpotZ[near], px, py, pz, radius + margin, height) and all(
-        needy,
-        i => (near != i + 1) or all(gated[i].needs, need => (bodyState(each, need.register) >= need.atLeast))
+      local kept = (
+        near > 0 and
+        reachedAt(terminalSpotX[near], terminalSpotY[near], terminalSpotZ[near], px, py, pz, radius + margin, height) and
+        all(
+          needy,
+          i => (near != i + 1) or all(gated[i].needs, need => (bodyState(each, need.register) >= need.atLeast))
+        )
       )
     }
     // The first terminal it would enter, folded a part of the terminals at a time (terminalPart), so the rule's locals

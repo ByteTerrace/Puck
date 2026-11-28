@@ -39,104 +39,58 @@ the window, so the drag keeps turning however far the mouse travels, Remote
 Desktop included; releasing the button shows the cursor again where the drag
 began.
 
-Every control the controller bar shows has a keyboard equivalent (the owner's
-rule).
+The standard's controls are a minimal base
+([the decision](../../../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)): the
+keyboard binds the console key, WASD, Left Shift and Space and nothing else, and
+every controller page held on a trigger is defined and empty, blank for the
+binds the owner fills in. Everything else the Moth does is reached through the
+console: `body.press <channel>` presses any channel, and each command is a verb.
 
 | Keyboard and mouse | Gamepad | Action |
 |---|---|---|
-| W / S, up / down arrows | Left stick, d-pad up / down | Move forward / backward |
+| W / S | Left stick, d-pad up / down | Move forward / backward |
 | A / D | Left stick, d-pad left / right | Strafe |
-| Left / right arrows | | Turn |
 | Left mouse drag | | Orbit the gameplay camera |
 | Right mouse drag | Right stick | Steer: orbit the camera, the body turning to face where it looks |
 | Left and right mouse buttons held | | Walk forward while the right button steers |
 | Left Shift (hold) | | Run: 10 m/s where she walks at 5, and 10 where she flies at 5 |
-| N | Left stick press | Switch running on or off |
-| J | West | Dash along movement, or facing while idle: a 0.2 s burst with a 0.8 s cooldown, torso lean and back-thruster flare |
-| Mouse wheel | | Zoom the camera boom between the standard's authored limits; while the play wheel is open its hold pages bind scrolling to the ring instead |
+| | Left stick press | Switch running on or off |
+| | West | Dash along movement, or facing while idle: a 0.2 s burst with a 0.8 s cooldown, torso lean and back-thruster flare |
+| Mouse wheel | | Zoom the camera boom between the standard's authored limits; while the play wheel is open its hold page binds scrolling to the ring instead |
 | Middle mouse button | | Reset camera angles and boom distance to the authored rig |
-| Z held, then N | Left trigger held, then left stick press | Autorun: switch walking forward on or off; it keeps going with the trigger released, and the stick still steers and strafes |
-| F | North | Switch flight mode on or off |
+| | North | Switch flight mode on or off |
 | Space | South | Jump, twice before landing; in flight mode, rise |
-| Left Ctrl or M (hold) | Right stick press (hold) | Fly: switch flight mode on if it is off and climb; letting go hovers |
-| Z held, then M | Left trigger held, then right stick press | Autofly: switch flying (flight mode on, climbing) on or off; it keeps climbing with the trigger released |
-| C | East | In flight mode, descend and land |
-| E | RB | Context button: engage the device in reach, and leave it again ([devices](../../devices.md#engaging-a-device)) |
-| L, or Z held, then L | Left trigger held, then East | While engaged, switch between the framed picture and the other view (`player.frame`) |
-| R (hold) | Left trigger held, then North (hold) | Recenter the camera behind the body |
-| Z held, then O (hold) | Left trigger held, then RB (hold) | Free look: the right stick orbits the camera without turning her (`player.look.free`) |
-| T | Right trigger held, then South | In the debug world, step to her next form while standing (the mech suit, the scout suit, her own body, [contract.puck](contract.puck)); out of a suit she is the 1.68 m pilot ([body.md](body.md)), who walks, runs and jumps once, with no flight mode ([`suit.puck`](../../suit.puck)). Keyboard equivalent on the Debug page: X held, then K |
-| P | Right trigger held, then left stick press | In the debug world, noclip: switch her collision off or on, anywhere ([`noclip.puck`](../../noclip.puck)). With it off she passes through walls, floors, placements and other bodies and flies, in the suit or out of it: the movement keys and stick at 5 m/s, 10 running, rise (Space, Left Ctrl, M) and descend (C) climb and sink, and letting go hovers. Switching it back on collides again where she is; in the suit she is left hovering in flight mode, and out of it she falls. Keyboard equivalent on the Debug page: X held, then N |
-| Enter | Start | Start on an engaged device; the Moth ignores it |
-| Right Shift | Back | Select on an engaged device; the Moth ignores it |
-| 1 | | Native three-quarter inspection |
-| 2 | | Native front inspection |
-| 3 | | Native rear inspection |
-| 4 | | Wide flight inspection |
-| 5 | | Following gameplay view |
-| F3 | | Toggle the annotation outlines (`view.annotate`) |
-| F4 | | Show the jetpack alone (`view.isolate`) |
-| F2 | The play wheel's Build sector | Switch between playing and building (`player.build`); in build mode the pad's Back returns to play |
-| Backspace | The play wheel's Respawn sector | Respawn at the stage spawn, standing still, from anywhere (a fall or the portal loop included) |
-| Tab (hold) | LB (hold) | Open the play wheel |
-| Q (hold) | | In the debug world, open the gallery wheel |
-| Z (hold) | Left trigger (hold) | The View page of the bar: camera layouts, autorun and autofly, recenter, free look and the frame toggle |
-| X (hold) | Right trigger (hold) | The Debug page: inspection verbs, noclip, frame comparison, stop and the suit |
-| Z then X (hold) | Left then right trigger | The Go page: the debug world's places (`debug.go`) |
-| X then Z (hold) | Right then left trigger | The Tour page: the gallery tour, its lights and motion, two paintings |
+| | Right stick press (hold) | Fly: switch flight mode on if it is off and climb; letting go hovers |
+| | East | In flight mode, descend and land |
+| | RB | Context button: engage the device in reach, and leave it again ([devices](../../devices.md#engaging-a-device)) |
+| | Start | Start on an engaged device; opens the menu otherwise |
+| | Back | Select on an engaged device; the Moth ignores it |
+| | LB (hold) | Open the play wheel |
 | Backtick | | Show or hide the console |
 
 Out of flight mode, letting go of Space while still rising cuts the jump short.
 In flight mode, releasing Space holds altitude. Fly is rise pressed without
 jump, which the `fly` rule reads as switching flight mode on, so Space and
 South, which press both, stay a jump; `body.press rise` from the console flies
-too. The run toggle, autorun and autofly latch the run, forward and rise
-channels on the input side: the simulation reads them as held, and a second
-press lets go. Inspection cameras stay at the studio origin; use **5** when
-moving away from it.
+too. The run toggle latches the run channel on the input side: the simulation
+reads it as held, and a second press lets go.
 
 The debug world, the garden and the night field draw these controls on screen
 from [`controls.puck`](../../controls.puck): the standard controller bar along the
 bottom edge (the d-pad diamond with LB and the left stick's press, the face
 diamond with RB and the right stick's press, each plate showing its action) and
-the play wheel. The bar has five pages of twelve plates, named under it, and a
-row on its anchor line that lights each trigger, bumper and key that opens a
-page or a wheel while it is held: nothing held is Move (the table above), and
-the Moth's own controls are everything above. Each trigger page keeps the
-sticks and the movement keys, and rebinds the twelve controls; its keyboard
-equivalents are the arrow keys for the d-pad, I, J, K, L for North, West, South
-and East, U and O for LB and RB and N and M for the stick presses
-([`pad-kit.puck`](../../pad-kit.puck)). N and M are the stick presses on Move
-too; Move's face buttons keep their own keys (F, Left Shift, Space, C, E).
+the play wheel. The bar's View and Debug pages (held on the left and right
+triggers) and the debug world's Go and Tour pages (both triggers, in either
+order) are defined and empty.
 
-| Page | Held | Plates (d-pad up, right, down, left; LB; L3; North, West, South, East; RB; R3) |
-|---|---|---|
-| Move | nothing | forward, strafe right, back, strafe left; wheel (LB); run on/off; flight, run, jump, descend; interact; fly |
-| View | LT or Z | chase, three-quarter, front, rear; wide; autorun; recenter, jetpack alone, face, frame; free look; autofly |
-| Debug | RT or X | where, history on, console, capture; inspector on/off; noclip; debug view, hold frame, suit, compare; clear hold; stop |
-| Go | LT then RT, Z then X | stage, gallery, portals, Wonderland; hero studio; devices; chess, computer, gallery levels 0 and 1; levels 2 and 3 on RB and R3 |
-| Tour | RT then LT, X then Z | next exhibit, flag, previous exhibit, quality; slice; update rates; lights off, lights on, motion off, motion on; garden painting; night painting |
-
-Go and Tour name the debug world's places and gallery
-([`controls.puck`](../../controls.puck)) and read empty in the garden and the night field.
-
-The play wheel has Act, View and Bar rings, with Places added in the debug world.
-Hold Tab and point with the mouse, or hold LB and aim the right stick,
-then release over a sector. Up or Down on the arrow keys, the d-pad or the mouse
-wheel steps the ring while it is open. Act: Console, Build, Where
-(`body.where`), Channels (`body.channels`), Respawn (back to the stage), Suit
-(`body.press suit`), Stop (`body.stop`) and Annotate. View: Play (the play view
-alone, `view.override layout play`), three-quarter, front, rear, wide, face,
-Desktop (the desktop pane, `view.override layout desktop`) and the chase
-camera. Places: the stage, the hero studio, the gallery, the portals, the chess
-table, the computer, the devices deck and Wonderland (`debug.go`). Bar selects
-clusters, keyboard/pad strips, wings, flanking sidebars, and compact/full size;
-the same per-seat settings are available through `run controls.bar` and
-`run controls.bar.compact` ([standard controls](../../../standard/README.md)). Releasing at
-the hub cancels. The bar fades after six seconds without input, and the bar and
-the cursor step aside while the seat's view frames an engaged screen (the held
-view of a carried screen keeps the bar); the bar also steps aside while a wheel
-is open.
+The play wheel is one ring: Console, Build, Stop (`body.stop`) and Respawn (back
+to the stage). Hold LB and aim the right stick, then release over a sector. Up or
+Down on the d-pad or the mouse wheel steps the ring while it is open. Releasing at
+the hub cancels. The bar's layout is chosen through `run controls.bar` and
+`run controls.bar.compact` ([standard controls](../../../standard/README.md)). The
+bar fades after six seconds without input, and the bar and the cursor step aside
+while the seat's view frames an engaged screen (the held view of a carried screen
+keeps the bar); the bar also steps aside while a wheel is open.
 
 ## Edit the native character live
 

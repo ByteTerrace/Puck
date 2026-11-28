@@ -524,7 +524,7 @@ bindingOverlays [
                 id: "deskLeave"
                 label: "Leave"
                 scale: 1
-                sources ["keyboard.e", "gamepad.rightShoulder"]
+                sources ["gamepad.rightShoulder"]
               }
             ]
           }

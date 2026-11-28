@@ -31,25 +31,25 @@ function tabletopControls() = {
               channel: "forward"
               id: "forward"
               scale: 1
-              sources ["keyboard.w", "keyboard.arrowUp", "gamepad.dpadUp"]
+              sources ["keyboard.w", "gamepad.dpadUp"]
             }
             {
               channel: "forward"
               id: "back"
               scale: -1
-              sources ["keyboard.s", "keyboard.arrowDown", "gamepad.dpadDown"]
+              sources ["keyboard.s", "gamepad.dpadDown"]
             }
             {
               channel: "strafe"
               id: "left"
               scale: -1
-              sources ["keyboard.a", "keyboard.arrowLeft", "gamepad.dpadLeft"]
+              sources ["keyboard.a", "gamepad.dpadLeft"]
             }
             {
               channel: "strafe"
               id: "right"
               scale: 1
-              sources ["keyboard.d", "keyboard.arrowRight", "gamepad.dpadRight"]
+              sources ["keyboard.d", "gamepad.dpadRight"]
             }
             { command: "player.move.strafe", id: "move", sources ["gamepad.leftStick"] }
             {
@@ -57,21 +57,21 @@ function tabletopControls() = {
               id: "confirm"
               label: "Pick"
               scale: 1
-              sources ["keyboard.space", "keyboard.enter", "mouse.button1", "gamepad.buttonSouth"]
+              sources ["keyboard.space", "mouse.button1", "gamepad.buttonSouth"]
             }
             {
               channel: "cancel"
               id: "cancel"
               label: "Cancel"
               scale: 1
-              sources ["keyboard.escape", "keyboard.backspace", "mouse.button2", "gamepad.buttonEast"]
+              sources ["mouse.button2", "gamepad.buttonEast"]
             }
             {
               channel: "interact"
               id: "interact"
               label: "Leave"
               scale: 1
-              sources ["keyboard.e", "gamepad.rightShoulder"]
+              sources ["gamepad.rightShoulder"]
             }
           ]
         }

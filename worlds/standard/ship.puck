@@ -305,7 +305,7 @@ template shipCamera(rig = "ship-camera", distance = 12, pitch = 0.2, pivot = [0,
 // The seat program a route flies a ship with (a `routes` row naming it, played by `world.benchmark run <route>`): a
 // pilot's hands on the standard controls. On foot the left stick walks and the context button boards and leaves. In
 // the air a route's `fly` step holds the left stick toward its point with the right stick turning the camera onto the
-// way, Space while the point stands more than `band` metres above the ship along its own up and C while it stands as
+// way, Space while the point stands more than `band` metres above the ship along its own up and the pad's East while it stands as
 // far below, each let go in time to coast to a stop at `brake` metres a second squared, and Left Shift, the boost,
 // through the `boost` pace. A landing flies at a point of the ground until the ship stands on it.
 template shipPilot(name = "pilot", brake = 10, band = 3) {
@@ -318,7 +318,7 @@ template shipPilot(name = "pilot", brake = 10, band = 3) {
         { $type: "hold", source: "keyboard.shiftLeft", paces ["boost"] }
         { $type: "tap", action: "interact", source: "gamepad.rightShoulder" }
         { $type: "rise", source: "keyboard.space", toward: Up, band: band, brake: brake }
-        { $type: "rise", source: "keyboard.c", toward: Down, band: band, brake: brake }
+        { $type: "rise", source: "gamepad.buttonEast", toward: Down, band: band, brake: brake }
       ]
     }
   ]

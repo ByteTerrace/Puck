@@ -5,8 +5,8 @@
 //
 // Every conversation goes the same way. The player walks within `radius` of a speaker's `at` (on the ground plane, and
 // within `height` of it up or down) and presses the context button (`interact`); the speaker greets it and lists its
-// choices, the first one marked. The step keys (`stepUpSources` and `stepDownSources`: W and S, the arrows, the pad's
-// d-pad) move the mark, the pick button (`pickSources`: Space or Enter, the pad's South) says the marked choice, and the
+// choices, the first one marked. The step keys (`stepUpSources` and `stepDownSources`: W and S, the pad's
+// d-pad) move the mark, the pick button (`pickSources`: Space, the pad's South) says the marked choice, and the
 // speaker answers it. The context button (`leaveSources`) or `cancel` (`backSources`) ends the conversation, and so does
 // a choice that `leaves`, as it is said. A world that suspends its movement while a seat talks (below) keeps the body in
 // reach for the whole conversation; a body carried off another way (a teleport) still talks until it presses either.
@@ -94,23 +94,14 @@ function conversationSaying(script) = concat(
 // the back button.
 template conversationPlay(speakers, script, radius = 1.5, height = 2, seats = 4, capacity = 16, stepUpSources = [
   "keyboard.w"
-  "keyboard.arrowUp"
   "gamepad.dpadUp"
 ], stepDownSources = [
   "keyboard.s"
-  "keyboard.arrowDown"
   "gamepad.dpadDown"
 ], pickSources = [
   "keyboard.space"
-  "keyboard.enter"
   "gamepad.buttonSouth"
-], leaveSources = [
-  "keyboard.e"
-  "gamepad.rightShoulder"
-], backSources = [
-  "keyboard.backspace"
-  "gamepad.buttonEast"
-]) {
+], leaveSources = ["gamepad.rightShoulder"], backSources = ["gamepad.buttonEast"]) {
   let count = length(speakers)
   let shown = ({ idle [""], greeting [], marker: "> ", unmarked: "  " } with script)
   let choices = map(shown.choices, choice => ({ reply [], sets [], action: 0, leaves: false } with choice))

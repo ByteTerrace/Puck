@@ -72,47 +72,17 @@ function timeTarget(name, at, resist = 0, slowdown = null, duration = null, cool
 function timeLocal(t) = timeBase[t] + (timeNow - timeAnchor[t]) * timeRate[t]
 function timeLocalOf(name) = timeBase[name] + (timeNow - timeAnchor[name]) * timeRate[name]
 // Whether the point (x, y, z) stands within `reach` of the target at (tx, ty, tz).
-function timeInside(tx, ty, tz, reach, x, y, z) = ((((x - tx) * (x - tx)) + ((y - ty) * (y - ty)) + ((z - tz) * (z - tz))) <= (reach * reach))
+function timeInside(tx, ty, tz, reach, x, y, z) = ((((x - tx) * (x - tx)) +
+  ((y - ty) * (y - ty)) +
+  ((z - tz) * (z - tz))) <=
+  (reach * reach))
 
-// The cast's input and its binding: T on the play page, and the pad's West under the left trigger (J with Z held). A world
-// whose `inputModes` families list their channels adds `timeField` where its players may cast (the debug world's
-// input-modes.puck `controls`).
-template timeFieldControls(sources = ["keyboard.t"], padSources = padWest) {
+// The cast's input: the `timeField` channel, pressed through the console (`body.press timeField`), since the standard
+// binds none. A world whose `inputModes` families list their channels adds `timeField` where its players may cast (the
+// debug world's input-modes.puck `controls`).
+template timeFieldControls() {
   channels [
     { composition: true, name: "timeField", shape: Binary }
-  ]
-  bindingOverlays [
-    {
-      id: "time-field-keys"
-      document {
-        version: "puck.input.bindings.v1"
-        modifiers: padModifiers
-        chords [
-          {
-            chord []
-            group: "play"
-            page {
-              id: "base"
-              entries [
-                { channel: "timeField", id: "timeField", label: "Time field", scale: 1, sources: sources }
-              ]
-            }
-          }
-          {
-            chord ["lt"]
-            group: "play"
-            page {
-              id: "pad-lt"
-              inherits: "base"
-              label: "View"
-              entries [
-                { channel: "timeField", id: "padTimeField", label: "Time field", scale: 1, sources: padSources }
-              ]
-            }
-          }
-        ]
-      }
-    }
   ]
 }
 
@@ -132,7 +102,10 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
         name: "timeNow"
         kind: "Fixed"
         value: "0"
-        advance { perSecondNumerator: 1, perSecondDenominator: 1 }
+        advance {
+          perSecondNumerator: 1
+          perSecondDenominator: 1
+        }
       }
       row {
         name: "timeFieldOn"
@@ -218,17 +191,17 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
       }
     }
     for t in filter(reaching, t => (t.slowdown != null)) {
-      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and (t.slowdown < timeFieldSlow[$each]) {
+      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and t.slowdown < timeFieldSlow[$each] {
         timeFieldSlow[$each] = t.slowdown
       }
     }
     for t in filter(reaching, t => (t.duration != null)) {
-      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and ((timeNow + t.duration) > timeFieldUntil[$each]) {
+      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and (timeNow + t.duration) > timeFieldUntil[$each] {
         timeFieldUntil[$each] = timeNow + t.duration
       }
     }
     for t in filter(reaching, t => (t.cooldown != null)) {
-      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and ((timeNow + t.cooldown) > timeFieldReady[$each]) {
+      if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and (timeNow + t.cooldown) > timeFieldReady[$each] {
         timeFieldReady[$each] = timeNow + t.cooldown
       }
     }
@@ -248,7 +221,15 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
   // at the change.
   if targetCount > 0 {
     rule "time-rate" {
-      local slowest = minimum(casters, m => (((timeFieldOn[m] == 1) and ((timeFieldMask[m] & timeBit[$each]) != 0) and (timeOwner[$each] != m)) ? timeFieldSlow[m] : 1))
+      local slowest = minimum(
+        casters,
+        m => (
+          (
+            (timeFieldOn[m] == 1) and ((timeFieldMask[m] & timeBit[$each]) != 0) and (timeOwner[$each] != m)
+          ) ? timeFieldSlow[m] :
+          1
+        )
+      )
       local rate = 1 - (1 - slowest) * (1 - timeResist[$each])
       local now = timeLocal($each)
       when timeRate[$each] != rate

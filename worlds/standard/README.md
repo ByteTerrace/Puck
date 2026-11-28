@@ -409,12 +409,12 @@ strength that a miss lowers by one, a run of misses that ends the phrase and a m
 all as rows and rules a world refines by id. One `forEach: $inputEvents` rule a seat judges every press a step admitted,
 oldest first, up to `pressesPerStep`. It names no
 instrument, so a dance's moves are the same call with different presses. `instrument.puck` is a library built on it:
-`instrumentPlay(...)` authors the breath and four vent channels, the binding page that opens while both triggers are
+`instrumentPlay(...)` authors the breath and four vent channels, the blank binding page that opens while both triggers are
 squeezed, the rules that raise and lower the instrument, the `instrumentBeat` beat-pulse state and its `haptics` row
 (`instrument-beat-<seat>`) while raised, and the judge over the vents, and `instrumentFamily(...)` is
 the input family a world lists in its `inputModes` so the vents are accepted only while the instrument is up. The debug
-world's [`bard.puck`](../debug/bard.puck) expands it against its [score](../debug/score.puck), with the breath on Y
-because its trigger pages are all spoken for.
+world's [`bard.puck`](../debug/bard.puck) expands it against its [score](../debug/score.puck); the breath and the vents
+are pressed through the console, since the standard binds no key or button to them.
 
 `typing.puck` is a library: `typingPlay(...)` authors a typing game with no place or look in it. Words come down lanes
 toward a seat on its world's beat, the seat types one to clear it, and one that arrives costs a life. It authors the
@@ -462,6 +462,10 @@ the camera never changes which push climbs.
 in a kit action to specify its travel, signed yaw and duration with a smooth
 start and end. [Timed moves](../../.claude/skills/puck-world/references/documents-motion.md#timed-moves)
 
+The standard's controls are a minimal base ([the decision](../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)):
+the keyboard binds the console key, WASD, Left Shift and Space, the pad binds its neutral page, and every page held on a
+trigger or shoulder is defined and empty. Its pages' plates are therefore empty beyond the resting page's.
+
 The standard authors two bar layouts; every page fills the same twelve pad
 slots (the d-pad, LB, L3, the face buttons, RB and R3) in both. `wings` is the
 default, drawn with the `single` model: the mirrored six-slot diamonds (45/600
@@ -478,8 +482,7 @@ strip. The debug refinement adds Go and Tour to both (below the primary in
 full wings, inside the side columns) without putting its places or pages in
 the standard.
 
-A player swaps live from the play wheel's Bar ring (Wings, Full wings,
-Sidebars, Full sidebars, Compact, Full size) or the console: `run controls.bar
+A player swaps live from the console: `run controls.bar
 wings`, `run controls.bar wings stacked`, `run controls.bar sidebars` and
 `run controls.bar sidebars stacked`.
 `run controls.bar.compact` applies a 0.72 plate multiplier and
@@ -499,7 +502,7 @@ A context overlay replaces only what it declares
 Sitting at a board (the `tabletop` overlay, `contexts/tabletop.puck`)
 makes its Board page replace page 1, the resting page. Every page and chord
 command the overlay does not declare stays the player's: the triggers still open
-View and Debug, the shoulder and Tab still open the wheel. An overlay page that
+View and Debug, the left shoulder still opens the wheel. An overlay page that
 binds a control takes that control over, so the board's two mouse buttons pick
 and cancel instead of walking. The layout, model and scale stay as the player
 or world set them, and leaving restores the page before. No bank names Board, so it takes the place

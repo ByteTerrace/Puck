@@ -21,7 +21,6 @@
 
 import "../standard/kits"
 import "../standard/machines"
-import "pad-kit"
 
 let laneX = -100
 let laneHead = 118
@@ -379,34 +378,3 @@ placements {
     }
   }
 }
-
-// F7 switches every world.rates lever, the same scene with and without them; F8 shows the tier view and puts the final
-// image back. The pad's Debug page (the right trigger, or X) carries the switch on View.
-bindingOverlays [
-  {
-    id: "range-keys"
-    document {
-      version: "puck.input.bindings.v1"
-      modifiers: padModifiers
-      chords [
-        {
-          chord []
-          group: "play"
-          page {
-            id: "base"
-            entries [
-              { command: "world.rates", id: "ratesToggle", label: "Rates A/B", text: "toggle", sources ["keyboard.f7"] }
-              {
-                command: "world.debug-view"
-                id: "ratesView"
-                label: "Rate tiers"
-                text: "toggle rates"
-                sources ["keyboard.f8"]
-              }
-            ]
-          }
-        }
-      ]
-    }
-  }
-]

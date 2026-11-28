@@ -9,6 +9,9 @@
 //   import "../standard/contexts/on-foot"
 //   bindingOverlays [onFootControls()]
 //
+// The keyboard binds only WASD, Left Shift and Space; the pad's binds are the neutral page's (no trigger or shoulder
+// modifier held), and the rest of what a body does is reached through the console (`body.press <channel>`, the verbs).
+//
 // The entry ids are the standard's action names, which the bar's icon row is keyed by (controls.puck's `barIcons`), so
 // another context's entry that names the same action wears the same icon.
 //
@@ -28,90 +31,40 @@ function onFootControls() = {
           id: "base"
           label: "Move"
           entries [
-            {
-              channel: "forward"
-              id: "forward"
-              scale: 1
-              sources ["keyboard.w", "keyboard.arrowUp", "gamepad.dpadUp"]
-            }
-            {
-              channel: "forward"
-              id: "back"
-              scale: -1
-              sources ["keyboard.s", "keyboard.arrowDown", "gamepad.dpadDown"]
-            }
+            { channel: "forward", id: "forward", scale: 1, sources ["keyboard.w", "gamepad.dpadUp"] }
+            { channel: "forward", id: "back", scale: -1, sources ["keyboard.s", "gamepad.dpadDown"] }
             { channel: "strafe", id: "left", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
             { channel: "strafe", id: "right", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
-            { channel: "turn", id: "turnLeft", scale: 1, sources ["keyboard.arrowLeft"] }
-            { channel: "turn", id: "turnRight", scale: -1, sources ["keyboard.arrowRight"] }
             { command: "player.move.strafe", id: "move", sources ["gamepad.leftStick"] }
             { command: "player.look.steer", id: "look", sources ["gamepad.rightStick"] }
-            // The pad's recenter is the View page's North: the right stick's press is fly.
-            { command: "player.look.recenter", id: "recenter", label: "Recenter", sources ["keyboard.r"] }
             { command: "player.orbit", id: "orbit", sources ["mouse.button1"] }
             { command: "player.steer", id: "steer", label: "Steer", sources ["mouse.button2"] }
             // The chase camera's boom: the mouse wheel changes the requested distance, and the middle button resets the
             // distance and the angles.
             { command: "player.camera.boom", id: "zoom", sources ["mouse.wheel"] }
             { command: "player.camera.reset", id: "cameraReset", activateOn: Started, sources ["mouse.button3"] }
-            // Run while held (Left Shift), or switched on and off (N, the left stick's press). The View page's left
-            // stick press is autorun.
+            // Run while held (Left Shift), or switched on and off (the left stick's press).
             { channel: "run", id: "run", label: "Run", scale: 1, sources ["keyboard.shiftLeft"] }
-            { channel: "dash", id: "dash", label: "Dash", scale: 1, sources ["gamepad.buttonWest", "keyboard.j"] }
+            { channel: "dash", id: "dash", label: "Dash", scale: 1, sources ["gamepad.buttonWest"] }
             {
               channel: "run"
               id: "runToggle"
               label: "Run on/off"
               mode: Toggle
               scale: 1
-              sources ["keyboard.n", "gamepad.leftStickPress"]
+              sources ["gamepad.leftStickPress"]
             }
-            {
-              channel: "flight"
-              id: "flight"
-              label: "Flight"
-              scale: 1
-              sources ["keyboard.f", "gamepad.buttonNorth"]
-            }
-            // Fly while held (Left Ctrl, M, the right stick's press): rise without jump, which a jetpack reads as
-            // switching flight mode on, so the body takes off and climbs, and letting go hovers. The View page's right
-            // stick press is autofly.
-            {
-              channel: "rise"
-              id: "fly"
-              label: "Fly"
-              scale: 1
-              sources ["keyboard.controlLeft", "keyboard.m", "gamepad.rightStickPress"]
-            }
+            { channel: "flight", id: "flight", label: "Flight", scale: 1, sources ["gamepad.buttonNorth"] }
+            // Fly while held (the right stick's press): rise without jump, which a jetpack reads as switching flight mode
+            // on, so the body takes off and climbs, and letting go hovers.
+            { channel: "rise", id: "fly", label: "Fly", scale: 1, sources ["gamepad.rightStickPress"] }
             { channel: "rise", id: "rise", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
             { channel: "jump", id: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
-            {
-              channel: "rise"
-              id: "descend"
-              label: "Descend"
-              scale: -1
-              sources ["keyboard.c", "gamepad.buttonEast"]
-            }
-            { channel: "start", id: "start", scale: 1, sources ["keyboard.enter", "gamepad.start"] }
-            { channel: "select", id: "select", scale: 1, sources ["keyboard.shiftRight", "gamepad.back"] }
+            { channel: "rise", id: "descend", label: "Descend", scale: -1, sources ["gamepad.buttonEast"] }
+            { channel: "start", id: "start", scale: 1, sources ["gamepad.start"] }
+            { channel: "select", id: "select", scale: 1, sources ["gamepad.back"] }
             // The context button: engage what is in reach (a terminal, a screen, a table, a craft), and leave it again.
-            {
-              channel: "interact"
-              id: "interact"
-              label: "Interact"
-              scale: 1
-              sources ["keyboard.e", "gamepad.rightShoulder"]
-            }
-            // The engaged screen's view: L switches between the framed picture and the other view, which is the held
-            // view of a carried screen and the room for any other. The pad's is the View page's East.
-            { command: "player.frame", id: "frame", label: "Frame", sources ["keyboard.l"] }
-            {
-              command: "view.annotate"
-              id: "annotate"
-              label: "Annotate"
-              sources ["keyboard.f3"]
-              text: "toggle"
-            }
+            { channel: "interact", id: "interact", label: "Interact", scale: 1, sources ["gamepad.rightShoulder"] }
           ]
         }
       }

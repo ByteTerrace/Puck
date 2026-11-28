@@ -1,6 +1,6 @@
 // The gallery's shape displays (../shapes.md): the plinths, consoles and turntables on level 0 (../shapes.puck), their
-// station views and terminals (../shape-station.puck), the exhibit tour that walks them in order, the keys and wheel
-// that step it, and the spawn points and gallery.* commands that reach every exhibit by name. A module library:
+// station views and terminals (../shape-station.puck), the exhibit tour that walks them in order, and the spawn points
+// and gallery.* commands that reach every exhibit by name. A module library:
 // `galleryDisplayModule(frame, terminals)` stands them in the frame the building stands in, and building.puck expands it
 // on a floor that enables `displays`. `terminals` are the building's other terminals (the portals' panels), which the
 // displays' one `terminalPlay` numbers after theirs.
@@ -35,26 +35,6 @@ template galleryDisplayModule(frame, terminals = []) {
       displayState(displays: displays)
       slot galleryStop = -1 bounds(-1..galleryLast)
       slot galleryStep = 0 bounds(-1..1)
-
-      // The gallery wheel's sector labels and icons, by sector id (icons rows in controls.puck).
-      table galleryWheelLabels {
-        next = "Next"
-        prev = "Previous"
-        flag = "Flag"
-        view = "View"
-        slice = "Slice"
-        entrance = "Entrance"
-        cancel = "Cancel"
-      }
-
-      table galleryWheelIcons {
-        next = "act.next"
-        prev = "act.prev"
-        flag = "act.flag"
-        view = "act.view"
-        slice = "act.slice"
-        entrance = "act.respawn"
-      }
     }
   }
 
@@ -111,108 +91,6 @@ template galleryDisplayModule(frame, terminals = []) {
       lines [
         "world.state.cell.set galleryStep $value -1"
       ]
-    }
-  ]
-
-  // The gallery's keys, on the debug world's own resting page: = steps the tour on, - steps it back, G flags the
-  // exhibit the seat stands at, V steps the debug view and B slices the exhibit at hand. Holding Q opens the gallery
-  // wheel, aimed with the mouse and committed on release, as Tab opens the play wheel. A pad reaches the tour through the
-  // bar's Tour page (pad.puck); its right shoulder is the context button. The garden shares the Moth's base page and has
-  // no gallery, so these live here.
-  bindingOverlays [
-    {
-      id: "gallery-keys"
-      document {
-        version: "puck.input.bindings.v1"
-        modifiers []
-        chords [
-          {
-            chord ["keyboard.q"]
-            group: "play"
-            page {
-              id: "gallery-wheel-keys"
-              inherits: "base"
-              label: "Gallery"
-              entries [
-                {
-                  command: "player.wheel.select"
-                  sources ["mouse.motion"]
-                }
-                {
-                  command: "player.wheel.commit"
-                  activateOn: Completed
-                  sources ["keyboard.q"]
-                }
-              ]
-            }
-          }
-          {
-            chord []
-            group: "play"
-            page {
-              id: "base"
-              entries [
-                {
-                  command: "gallery.next"
-                  id: "galleryNext"
-                  label: "Next exhibit"
-                  sources ["keyboard.equals"]
-                }
-                {
-                  command: "gallery.prev"
-                  id: "galleryPrev"
-                  label: "Previous exhibit"
-                  sources ["keyboard.minus"]
-                }
-                {
-                  command: "gallery.flag"
-                  id: "galleryFlag"
-                  label: "Flag exhibit"
-                  sources ["keyboard.g"]
-                }
-                {
-                  command: "gallery.view"
-                  id: "galleryView"
-                  label: "Debug view"
-                  sources ["keyboard.v"]
-                }
-                {
-                  command: "gallery.slice"
-                  id: "gallerySlice"
-                  label: "Slice exhibit"
-                  sources ["keyboard.b"]
-                }
-              ]
-            }
-          }
-        ]
-        wheels [
-          {
-            id: "gallery"
-            group: "play"
-            holdPages ["gallery-wheel-keys"]
-            labelRow: "state.galleryWheelLabels"
-            iconRow: "state.galleryWheelIcons"
-            style {
-              placement: ViewportCenter
-            }
-            rings [
-              {
-                id: "gallery-acts"
-                label: "Gallery"
-                entries [
-                  { id: "next", command: "gallery.next", sources: null }
-                  { id: "prev", command: "gallery.prev", sources: null }
-                  { id: "flag", command: "gallery.flag", sources: null }
-                  { id: "view", command: "gallery.view", sources: null }
-                  { id: "slice", command: "gallery.slice", sources: null }
-                  { id: "entrance", command: "gallery.go", sources: null }
-                ]
-              }
-            ]
-          }
-        ]
-      }
     }
   ]
 }

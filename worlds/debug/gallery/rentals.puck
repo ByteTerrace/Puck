@@ -43,7 +43,6 @@
 import "../../standard/architecture"
 import "../../standard/occlusion"
 import "../../standard/machines"
-import "../../standard/pad-kit"
 import "../../standard/reach"
 import "layout"
 import "look"
@@ -1329,54 +1328,6 @@ template galleryRentals(frame, home = "") {
 
   channels [
     { composition: true, name: "keyToggle", shape: Binary }
-  ]
-
-  // The key toggle's controls: H on the resting page, and the pad's North under the right trigger (I with X held), the
-  // Debug page's free plate.
-  bindingOverlays [
-    {
-      id: "rental-key-keys"
-      document {
-        version: "puck.input.bindings.v1"
-        modifiers: padModifiers
-        chords [
-          {
-            chord []
-            group: "play"
-            page {
-              id: "base"
-              entries [
-                {
-                  channel: "keyToggle"
-                  id: "keyToggle"
-                  label: "Key on/off"
-                  scale: 1
-                  sources ["keyboard.h"]
-                }
-              ]
-            }
-          }
-          {
-            chord ["rt"]
-            group: "play"
-            page {
-              id: "pad-rt"
-              inherits: "base"
-              label: "Debug"
-              entries [
-                {
-                  channel: "keyToggle"
-                  id: "dbgKeyToggle"
-                  label: "Key on/off"
-                  scale: 1
-                  sources: padNorth
-                }
-              ]
-            }
-          }
-        ]
-      }
-    }
   ]
 
   placements {

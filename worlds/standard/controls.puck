@@ -65,39 +65,12 @@ hud {
 
 icons {
   rows [
-    { name: "bar.wings", label: "WG" }
-    { name: "bar.wings.full", label: "W+" }
-    { name: "bar.sides", label: "||" }
-    { name: "bar.sides.full", label: "|+" }
-    { name: "bar.compact", label: "S" }
-    { name: "bar.full", label: "L" }
     // Key caps.
     { name: "key.w", label: "W" }
     { name: "key.a", label: "A" }
     { name: "key.s", label: "S" }
     { name: "key.d", label: "D" }
-    { name: "key.e", label: "E" }
-    { name: "key.f", label: "F" }
-    { name: "key.g", label: "G" }
-    { name: "key.q", label: "Q" }
-    { name: "key.v", label: "V" }
-    { name: "key.b", label: "B" }
-    { name: "key.equals", label: "=" }
-    { name: "key.minus", label: "-" }
-    { name: "key.1", label: "1" }
-    { name: "key.2", label: "2" }
-    { name: "key.3", label: "3" }
-    { name: "key.4", label: "4" }
-    { name: "key.5", label: "5" }
-    { name: "key.f2", label: "F2" }
-    { name: "key.f3", label: "F3" }
-    { name: "key.f4", label: "F4" }
-    { name: "key.f6", label: "F6" }
-    { name: "key.z", label: "Z" }
-    { name: "key.x", label: "X" }
     { name: "key.space", glyph { font: mono, glyph: "U+2423" } }
-    { name: "key.ctrl", glyph { font: mono, glyph: "U+2303" } }
-    { name: "key.tab", glyph { font: mono, glyph: "U+21E5" } }
     { name: "mouse.left", label: "LM" }
     { name: "mouse.right", label: "RM" }
 
@@ -134,22 +107,16 @@ icons {
     { name: "arrow.right", glyph { font: mono, glyph: "U+2192" } }
 
     // Actions.
-    { name: "act.turnLeft", glyph { font: mono, glyph: "U+21A9" } }
-    { name: "act.turnRight", glyph { font: mono, glyph: "U+21AA" } }
     { name: "act.move", glyph { font: mono, glyph: "U+2295" } }
     { name: "act.look", glyph { font: mono, glyph: "U+25CE" } }
-    { name: "act.recenter", glyph { font: mono, glyph: "U+2302" } }
     { name: "act.orbit", glyph { font: mono, glyph: "U+25CC" } }
     { name: "act.steer", glyph { font: mono, glyph: "U+279C" } }
     { name: "act.flight", glyph { font: mono, glyph: "U+26A1" } }
     { name: "act.rise", glyph { font: mono, glyph: "U+25B2" } }
     { name: "act.descend", glyph { font: mono, glyph: "U+25BC" } }
     { name: "act.jump", glyph { font: mono, glyph: "U+21A5" } }
-    { name: "act.annotate", glyph { font: mono, glyph: "U+22A1" } }
     { name: "act.build", glyph { font: mono, glyph: "U+229E" } }
     { name: "act.console", label: ">_" }
-    { name: "act.where", glyph { font: mono, glyph: "U+25C8" } }
-    { name: "act.channels", glyph { font: mono, glyph: "U+2261" } }
     { name: "act.interact", glyph { font: mono, glyph: "U+25C7" } }
     { name: "act.confirm", label: "OK" }
     { name: "act.cancel", glyph { font: mono, glyph: "U+2715" } }
@@ -157,19 +124,8 @@ icons {
     { name: "act.wheel", label: "WH" }
     { name: "act.run", glyph { font: mono, glyph: "U+00BB" } }
     { name: "act.dash", label: "DS" }
-    { name: "act.autorun", label: "AR" }
     { name: "act.fly", glyph { font: mono, glyph: "U+21D1" } }
-    { name: "act.autofly", label: "AF" }
-    { name: "act.frame", label: "FM" }
-    // The chase camera's sector of the play wheel.
-    { name: "view.auto", label: "AU" }
-    // The Debug page: the frame comparison, stopping, the capture and the history.
-    { name: "dbg.hold", label: "HO" }
-    { name: "dbg.split", label: "SP" }
-    { name: "dbg.clear", label: "CL" }
     { name: "dbg.stop", label: "ST" }
-    { name: "dbg.capture", label: "CP" }
-    { name: "dbg.history", label: "HI" }
   ]
 
   // Which cap each physical control wears on the bar, its modifier row and the build bar.
@@ -178,28 +134,7 @@ icons {
     { source: "keyboard.a", icon: "key.a" }
     { source: "keyboard.s", icon: "key.s" }
     { source: "keyboard.d", icon: "key.d" }
-    { source: "keyboard.e", icon: "key.e" }
-    { source: "keyboard.f", icon: "key.f" }
-    { source: "keyboard.g", icon: "key.g" }
-    { source: "keyboard.q", icon: "key.q" }
-    { source: "keyboard.v", icon: "key.v" }
-    { source: "keyboard.b", icon: "key.b" }
-    { source: "keyboard.equals", icon: "key.equals" }
-    { source: "keyboard.minus", icon: "key.minus" }
-    { source: "keyboard.1", icon: "key.1" }
-    { source: "keyboard.2", icon: "key.2" }
-    { source: "keyboard.3", icon: "key.3" }
-    { source: "keyboard.4", icon: "key.4" }
-    { source: "keyboard.5", icon: "key.5" }
-    { source: "keyboard.f2", icon: "key.f2" }
-    { source: "keyboard.f3", icon: "key.f3" }
-    { source: "keyboard.f4", icon: "key.f4" }
-    { source: "keyboard.f6", icon: "key.f6" }
     { source: "keyboard.space", icon: "key.space" }
-    { source: "keyboard.controlLeft", icon: "key.ctrl" }
-    { source: "keyboard.tab", icon: "key.tab" }
-    { source: "keyboard.z", icon: "key.z" }
-    { source: "keyboard.x", icon: "key.x" }
     {
       source: "gamepad.leftTrigger"
       icon: "pad.lt"
@@ -265,11 +200,8 @@ state {
       back = "arrow.down"
       left = "arrow.left"
       right = "arrow.right"
-      turnLeft = "act.turnLeft"
-      turnRight = "act.turnRight"
       move = "act.move"
       look = "act.look"
-      recenter = "act.recenter"
       orbit = "act.orbit"
       steer = "act.steer"
       flight = "act.flight"
@@ -278,36 +210,17 @@ state {
       runToggle = "act.run"
       dash = "act.dash"
       fly = "act.fly"
-      frame = "act.frame"
       descend = "act.descend"
       jump = "act.jump"
       interact = "act.interact"
       confirm = "act.confirm"
       cancel = "act.cancel"
       tap = "act.tap"
-      annotate = "act.annotate"
       build = "act.build"
 
       // A wheel's opener, keyed by the page it opens: a plate whose hold opens that page wears the icon (LB opens the play
       // wheel).
       "wheel-pad" = "act.wheel"
-
-      // The View page.
-      autorun = "act.autorun"
-      viewRecenter = "act.recenter"
-      viewFrame = "act.frame"
-      viewFreeLook = "act.look"
-      autofly = "act.autofly"
-
-      // The Debug page.
-      dbgWhere = "act.where"
-      dbgConsole = "act.console"
-      dbgCapture = "dbg.capture"
-      dbgHistory = "dbg.history"
-      dbgHold = "dbg.hold"
-      dbgSplit = "dbg.split"
-      dbgClear = "dbg.clear"
-      dbgStop = "dbg.stop"
     }
 
     // The bar draws one bar that swaps its page in place as a trigger is held, rather than every page's bank at once.
@@ -319,34 +232,14 @@ state {
     table wheelLabels {
       console = "Console"
       build = "Build"
-      where = "Where"
-      channels = "Channels"
-      annotate = "Annotate"
       stop = "Stop"
-      autoCamera = "Chase camera"
-      barWings = "Wings"
-      barWingsFull = "Full wings"
-      barSidebars = "Sidebars"
-      barSidebarsFull = "Full sidebars"
-      barCompact = "Compact"
-      barFull = "Full size"
       cancel = "Cancel"
     }
 
     table wheelIcons {
       console = "act.console"
       build = "act.build"
-      where = "act.where"
-      channels = "act.channels"
-      annotate = "act.annotate"
       stop = "dbg.stop"
-      autoCamera = "view.auto"
-      barWings = "bar.wings"
-      barWingsFull = "bar.wings.full"
-      barSidebars = "bar.sides"
-      barSidebarsFull = "bar.sides.full"
-      barCompact = "bar.compact"
-      barFull = "bar.full"
     }
   }
 }
@@ -471,51 +364,17 @@ bindingOverlays [
   pilotControls()
   tabletopControls()
 
-  // The play wheel, held open on Tab or LB over the seat's resting page so the seat keeps walking while it aims. The
-  // build toggle is the editor's (editor.puck's `build` toggle), and the wheel's Build sector is another door to it.
-  // While it is open the arrow keys (Tab) or the d-pad (LB) step its ring, Up to the next and Down to the previous, and
-  // the mouse wheel steps it too, in place of the resting page's zoom.
+  // The play wheel, held open on LB over the seat's resting page so the seat keeps walking while it aims. The build
+  // toggle is the editor's (editor.puck's `build` toggle), and the wheel's Build sector is another door to it. While it
+  // is open the d-pad steps its ring, Up to the next and Down to the previous, and the mouse wheel steps it too, in
+  // place of the resting page's zoom. The page is the wheel's own mechanism (select, commit, step), not a bind of the
+  // game: it stays while every modifier page below is empty.
   {
     id: "play-wheel"
     document {
       version: "puck.input.bindings.v1"
       modifiers []
       chords [
-        {
-          chord ["keyboard.tab"]
-          group: "play"
-          page {
-            id: "wheel-keys"
-            inherits: "base"
-            label: "Wheel"
-            entries [
-              { command: "player.wheel.scroll", sources ["mouse.wheel"] }
-              {
-                command: "player.wheel.select"
-                sources ["mouse.motion"]
-              }
-              {
-                command: "player.wheel.commit"
-                activateOn: Completed
-                sources ["keyboard.tab"]
-              }
-              {
-                command: "player.wheel.ring"
-                activateOn: Started
-                label: "Next ring"
-                sources ["keyboard.arrowUp"]
-                value { kind: "Axis1D", raw [1, 0, 0, 0] }
-              }
-              {
-                command: "player.wheel.ring"
-                activateOn: Started
-                label: "Previous ring"
-                sources ["keyboard.arrowDown"]
-                value { kind: "Axis1D", raw [-1, 0, 0, 0] }
-              }
-            ]
-          }
-        }
         {
           chord ["gamepad.leftShoulder"]
           group: "play"
@@ -556,10 +415,9 @@ bindingOverlays [
     }
   }
 
-  // The shared trigger pages: the left trigger (or Z) holds View, the right trigger (or X) holds Debug. A page inherits
-  // `base`, so the sticks and the keyboard's movement keep working while it is held. Their free plates are a
-  // refinement's: a world that authors layouts binds them on View and a world's own toggles join Debug (the debug
-  // world set's are ../debug/set-controls.puck), and the chase camera and annotation are the play wheel's.
+  // The shared trigger pages: the left trigger holds View and the right trigger holds Debug. Both are defined and empty,
+  // blank for the binds the standard's authors fill in. A page inherits `base`, so the sticks and the movement keys keep
+  // working while it is held.
   {
     id: "pad-pages"
     document {
@@ -573,15 +431,7 @@ bindingOverlays [
             id: "pad-lt"
             inherits: "base"
             label: "View"
-            entries [
-              // Autorun and autofly: each press switches the seat walking forward, or flying (flight mode on and climbing),
-              // on or off, and the latch outlives the page, so it keeps going with the trigger released.
-              { channel: "forward", id: "autorun", label: "Autorun", mode: Toggle, scale: 1, sources: padLeftStick }
-              { command: "player.look.recenter", id: "viewRecenter", label: "Recenter", sources: padNorth }
-              { command: "player.frame", id: "viewFrame", label: "Frame", sources: padEast }
-              { command: "player.look.free", id: "viewFreeLook", label: "Free look", sources: padRightShoulder }
-              { channel: "rise", id: "autofly", label: "Autofly", mode: Toggle, scale: 1, sources: padRightStick }
-            ]
+            entries []
           }
         }
         {
@@ -591,40 +441,9 @@ bindingOverlays [
             id: "pad-rt"
             inherits: "base"
             label: "Debug"
-            entries [
-              { command: "body.where", id: "dbgWhere", label: "Where", sources: padUp }
-              { command: "world.history", id: "dbgHistory", label: "History on", text: "on", sources: padRight }
-              { command: "console", id: "dbgConsole", label: "Console", sources: padDown }
-              { command: "world.screenshot", id: "dbgCapture", label: "Capture", sources: padLeft }
-              {
-                command: "world.compare"
-                id: "dbgHold"
-                label: "Hold frame"
-                text: "hold"
-                value: neverRead
-                sources: padWest
-              }
-              {
-                command: "world.compare"
-                id: "dbgSplit"
-                label: "Compare"
-                text: "split"
-                value: neverRead
-                sources: padEast
-              }
-              {
-                command: "world.compare"
-                id: "dbgClear"
-                label: "Clear hold"
-                text: "off"
-                value: neverRead
-                sources: padRightShoulder
-              }
-              { command: "body.stop", id: "dbgStop", label: "Stop", sources: padRightStick }
-            ]
+            entries []
           }
         }
-
       ]
     }
   }
