@@ -94,7 +94,7 @@ public abstract record WorldCameraProgramOp {
     /// <param name="Active">The authored view request, a literal or state binding in [0, 1].</param>
     /// <param name="TransitionSeconds">The duration of a complete eased move.</param>
     /// <param name="HideRadius">The head shell radius within which the own stamp is hidden.</param>
-    public sealed record FirstPerson(DocumentVector3 EyePoint, BindableScalar Active, float TransitionSeconds = 0.5f, float HideRadius = 0.45f) : WorldCameraProgramOp;
+    public sealed record FirstPerson(DocumentVector3 EyePoint, BindableScalar Active, float TransitionSeconds = 0f, float HideRadius = 0f) : WorldCameraProgramOp;
     /// <summary>Establishes the CURRENT subject — the pose <see cref="Offset"/>/<see cref="Orbit"/> place the eye
     /// relative to, and <see cref="LookAt"/> aims along the facing of when it names no subject of its own. Also
     /// re-seeds the eye at the resolved subject's own position (the "first person" default before any
@@ -117,8 +117,8 @@ public abstract record WorldCameraProgramOp {
     /// <param name="WorldAxes">Whether <paramref name="TargetOffset"/> uses world axes rather than the subject's
     /// own.</param>
     /// <param name="FocusDistance">The finite target distance along the current subject's forward axis, used only
-    /// when <paramref name="Subject"/> is <see langword="null"/>.</param>
-    public sealed record LookAt(WorldCameraSubject? Subject, DocumentVector3? TargetOffset = null, bool WorldAxes = false, float FocusDistance = 6f) : WorldCameraProgramOp;
+    /// when <paramref name="Subject"/> is <see langword="null"/>. Zero supplies the direction alone.</param>
+    public sealed record LookAt(WorldCameraSubject? Subject, DocumentVector3? TargetOffset = null, bool WorldAxes = false, float FocusDistance = 0f) : WorldCameraProgramOp;
     /// <summary>
     /// <para>Keeps a seat's chase eye in the room: the seat probes the static geometry and the framed body along the
     /// boom each frame and places the eye on a spring arm eased on the program's <see cref="Dynamics"/>. It shortens
@@ -220,7 +220,7 @@ public abstract record WorldCameraProgramOp {
     public sealed record FieldOfView(BindableScalar FieldOfViewRadians) : WorldCameraProgramOp;
     /// <summary>Evaluates two other authored programs by name and linearly interpolates their resolved eye, target,
     /// and field of view — the whole document's camera-program table (every <c>cameras[].rig</c> plus
-    /// <c>views.seatRig</c>/<c>views.cameraRig</c>/<c>views.programs</c>) is the namespace <paramref name="A"/>/<paramref name="B"/>
+    /// <c>views.seatRig</c>/<c>views.programs</c>) is the namespace <paramref name="A"/>/<paramref name="B"/>
     /// resolve against. At most one per program; refused when it would create a reference cycle.</summary>
     /// <param name="A">The program resolved at <paramref name="Weight"/> 0.</param>
     /// <param name="B">The program resolved at <paramref name="Weight"/> 1.</param>
@@ -248,7 +248,7 @@ public abstract record WorldCameraProgramOp {
 /// when the op's key rounds to <see cref="Value"/>.</summary>
 /// <param name="Value">The matching key value.</param>
 /// <param name="Program">The candidate program's name — the same blend namespace <see cref="WorldCameraProgramOp.Blend"/>
-/// resolves against (every <c>cameras[].rig</c>, plus <c>views.seatRig</c>/<c>views.cameraRig</c>/<c>views.programs</c>).</param>
+/// resolves against (every <c>cameras[].rig</c>, plus <c>views.seatRig</c>/<c>views.programs</c>).</param>
 public sealed record WorldCameraSelectCase(long Value, [property: DocumentText("a camera program name")] string Program);
 /// <summary>An authored camera program — the ordered op list a rig resolves through every frame.</summary>
 /// <param name="Name">The stable name a <see cref="WorldCameraProgramOp.Blend"/> op selects this program by.</param>

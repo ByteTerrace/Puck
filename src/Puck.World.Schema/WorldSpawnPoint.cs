@@ -1,5 +1,4 @@
 using Puck.Abstractions.Documents;
-using System.Numerics;
 using Puck.Assets.Documents;
 using Puck.Maths;
 
@@ -82,17 +81,6 @@ internal static class WorldSpawnPointFrames {
         return resolved;
     }
 }
-/// <summary>The implicit spawn point every world with no authored <c>spawnPoints</c> section resolves against.</summary>
-public static class WorldSpawnPointDefaults {
-    /// <summary>The spawn-point id an absent <c>population.seatSpawns</c> derives for every seat.</summary>
-    public const string ImplicitOriginId = "origin";
-
-    /// <summary>Gets the implicit spawn point at world-space zero, keyed <see cref="ImplicitOriginId"/>.</summary>
-    public static WorldSpawnPoint ImplicitOrigin { get; } = new(
-        Id: ImplicitOriginId,
-        Position: Vector3.Zero
-    );
-}
 /// <summary>The row-to-entity assignment declaration — nothing about <see cref="Sequence"/>/<see cref="Rows"/> is kit-specific,
 /// so the same primitive distributes the kit table (a way of moving) and the look table (a way of looking) across the
 /// population. Resolved once at construction into each entry's fixed row index (precompute; zero steady-state cost). The
@@ -131,6 +119,11 @@ public sealed record WorldRowAssignment(
         init => m_rows = (value ?? []);
     }
 }
+/// <summary>An unnamed initial pose for the local seats.</summary>
+/// <param name="Position">The world-space position.</param>
+/// <param name="YawDegrees">Yaw in degrees.</param>
+public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
+
 /// <summary>The deterministic pose compiled from one authored spawn point.</summary>
 /// <param name="Position">The fixed-point world position.</param>
 /// <param name="YawRadians">The fixed-point yaw in radians.</param>

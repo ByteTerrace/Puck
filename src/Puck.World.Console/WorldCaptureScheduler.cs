@@ -662,52 +662,8 @@ public sealed class WorldCaptureScheduler {
         return ((distance <= FixedQ4816.Zero), null);
     }
     private static bool TryFindCameraProgram(WorldDefinition definition, string name, out WorldCameraProgram program) {
-        foreach (var camera in definition.Cameras) {
-            if (
-                (camera?.Rig is { } rig) &&
-                string.Equals(
-                a: rig.Name,
-                b: name,
-                comparisonType: StringComparison.Ordinal
-            )
-            ) {
-                program = rig;
-
-                return true;
-            }
-        }
-
-        var views = definition.ViewsRaw;
-
-        if (
-            (views?.SeatRig is { } seatRig) &&
-            string.Equals(
-            a: seatRig.Name,
-            b: name,
-            comparisonType: StringComparison.Ordinal
-        )
-        ) {
-            program = seatRig;
-
-            return true;
-        }
-
-        if (
-            (views?.CameraRig is { } cameraRig) &&
-            string.Equals(
-            a: cameraRig.Name,
-            b: name,
-            comparisonType: StringComparison.Ordinal
-        )
-        ) {
-            program = cameraRig;
-
-            return true;
-        }
-
-        program = null!;
-
-        return false;
+        program = WorldCameraPrograms.Find(definition, name)!;
+        return program is not null;
     }
 
     /// <summary>Resolves the position of the camera the first authored layout slot names, as the inside-check of a

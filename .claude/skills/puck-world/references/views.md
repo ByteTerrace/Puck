@@ -75,7 +75,7 @@ distance.
 
 `views.programs` holds named camera programs no camera or seat resolves through
 directly: the cases a `selectProgram` or `blend` names. It joins the program
-namespace beside `views.seatRig`, `views.cameraRig` and every `cameras[].rig`.
+namespace beside `views.seatRig` and every `cameras[].rig`.
 A seat rig that selects or blends whole framings steers the orbit its default
 path reaches (a select's `default`, a blend's `a`) among the `views` section's
 own programs (`WorldCameraPrograms.SeatOrbit`); its live pitch clamps about that
@@ -335,7 +335,7 @@ op's parameters as the frame resolved them (`cutaway=`, `eyeRadius=`, …,
 After the boom ease, a seat framing its own body through `views.seatRig` places
 the eye on its own spring arm (`WorldCameraClearance`, owned by the seat's
 `WorldSeatViewState`, `Clear`), in the world the seat is presented in only; a
-seat presented elsewhere or framing through `views.cameraRig` keeps the eased eye
+seat presented elsewhere or framing through a mode’s authored camera keeps the eased eye
 and drops the arm's state. The eye is a sphere of `EyeRadius` (0.3 m) kept out
 of two things: the presenter's static query field (`WorldClient.StaticField`,
 the solid placements, screens and adjacency, never a body), and the framed body
@@ -429,7 +429,7 @@ never a new engine type. `version` is `puck.camera.program.v1`
 | `selectProgram` | evaluates exactly ONE of several other named programs, chosen by a live `key` (a literal, or the intended use, a `state.<row>[.<key>]` binding) rounded to the nearest whole number and matched against `cases` (each a `{value, program}` pair; at most one case per value); `default` names the program used when no case matches. The winning program's eye, target, field of view, and dynamics response pass through unchanged — no lerp, the discrete-switch counterpart of `blend`'s continuous mix: a rule-advanced integer row picks a whole framing outright rather than easing toward one. At most one per program; refused when it would create a reference cycle. |
 
 The blend namespace is the whole document's program table
-(`WorldCameraPrograms.Declared`): `views.seatRig`, `views.cameraRig`, every
+(`WorldCameraPrograms.Declared`): `views.seatRig`, every
 `views.programs` row and every `cameras[].rig`. `selectProgram`
 resolves its `cases`/`default` names against the SAME namespace. A dangling
 name, a reference cycle (carrying its trail — `blend` and `selectProgram`
@@ -438,10 +438,7 @@ are all refused by name.
 
 `views.seatRig` must reach an `orbit` op, its own or one its default path reaches
 among the `views` section's programs: `seatControl` declares a live yaw/pitch
-band, and only an orbit can express it. `views.cameraRig` — the
-first-person framing a camera control application resolves through — must author
-none of `orbit`, `offset`, or `path`, because it sits exactly at the possessed
-camera body's own pose.
+band, and only an orbit can express it. A seat mode can choose another named program for its view.
 
 Named `cameras` resolve through authored anchors independently of the seat
 state. `views.layouts` maps normalized slots to joined seats, named cameras,
@@ -619,23 +616,12 @@ OS window focus loss releases every held input. `world.view.camera <player> full
 two holds. A synthesized pointer never reports an absolute position, so
 `world.view.pointer` keeps answering `reason=no-position` under a scripted drag.
 
-Free Cam is a POSSESSION, not a second camera integrator. A `seatModes` state
-whose `target` is `"camera"` makes the seat possess its own authored
-`camera-seat-<0-based slot>` inhabited placement through the ordinary Engage
-door: the seat's own body intent diverts to Idle, and the camera body's pose
-becomes what the seat perceives, sees, and hears through. Its view resolves
-through `views.cameraRig` — the same compiler and evaluator every other program
-uses — anchored at the pose `WorldContinuum.TryResolvePresentedSeatPose` gives,
-which is the possessed body's (`WorldPerceptionAnchor.Possessed`) while the seat
-is routed to the boot authority; the seat's route still places its own avatar.
-Leaving the state disengages, restoring the seat's own body. A
-document authoring a camera-targeting state without a `views.cameraRig` or
-without an inhabited `camera-seat-` placement is refused by name. The camera
-body's intent source must be `Live`: an `Idle` body masks the submitted channels
-the possessing seat's passthrough arrives as (`WorldBody.NextIntent`), so it holds
-still. The standard's `freeCamera(...)` template (`worlds/standard/free-camera.puck`)
-authors the whole set (family, rig, body, flying kit, key), and the debug world
-expands it in `worlds/debug/free-camera.puck`.
+The standard's `freeCamera(...)` template assigns each participating seat a
+placement in the mode state's `possess` list and selects a named view program
+with `camera`. The authority changes the application and input tuple together.
+The selected rig looks from the seat's perception anchor, which follows the
+possessed body. That body's intent source is `Live` so it accepts the routed
+channels.
 
 `player.camera [seat]` is the bindable no-token toggle a wheel sector or a pad
 chord fires: it resolves the seat's own camera-targeting family/state from the

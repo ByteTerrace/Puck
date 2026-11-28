@@ -11,7 +11,7 @@ namespace Puck.World;
 /// <c>world.patrol</c>: walks body 0 across a grid and reports, per point, whether the seat's third-person view draws the
 /// body and whether the host kept its frame budget. It arms <c>world.at</c> lines, so every pose, pick request and read
 /// lands on an exact tick: a pose, a settle, then a pick of the centre of the seat's rendered view and, where the centre
-/// does not name the body, <see cref="Samples"/> less one more at pixels about it, each read <see cref="GapTicks"/> ticks after it is asked. The patrol is
+/// does not name the body, any authored samples around it, each read <see cref="GapTicks"/> ticks after it is asked. The patrol is
 /// presentation: it poses through <c>body.pose</c> and reads the view's picker, changing no state beyond the pose.
 /// </summary>
 /// <remarks>Every member runs on the host pump. A stall is a host iteration whose work, its interval less the pacer's
@@ -19,7 +19,7 @@ namespace Puck.World;
 /// <param name="script">The pinned-line scheduler the patrol arms.</param>
 /// <param name="view">Resolves the first seat's rendered view, or <see langword="null"/> without one.</param>
 /// <param name="timeline">The windowed host's frame timeline, or <see langword="null"/>.</param>
-public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Func<IWorldPatrolView?> view, HostFrameTimeline? timeline = null) : ICommandModule {
+public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Func<IWorldPatrolView?> view, HostFrameTimeline? timeline = null, Func<IReadOnlyList<WorldPatrolSample>?>? authoredSamples = null) : ICommandModule {
     /// <summary>The host work, in milliseconds, past which an iteration is a stall: one 60 Hz period.</summary>
     public const double BudgetMilliseconds = 16.7;
     /// <summary>The host work, in milliseconds, past which a stall is a hitch the default read-back lists: two budgets, a
@@ -27,24 +27,39 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
     public const double HitchMilliseconds = (2 * BudgetMilliseconds);
     /// <summary>The most points one patrol visits, which keeps its lines within what <c>world.at</c> holds armed.</summary>
     public const int MaxPoints = 200;
-    /// <summary>The pixels a point picks: the view's centre, then a ring about it.</summary>
-    public const int Samples = 6;
+    /// <summary>The largest supported number of picks per point, including the centre.</summary>
+    public const int MaxSamples = WorldPatrolSample.MaxAdditional + 1;
     /// <summary>The ticks between a sample's request and the read of its answer.</summary>
     public const int GapTicks = 3;
 
     private const int DefaultSettle = 15;
-    private static readonly CommandForms WorldPatrolForms = CommandForms.Of(verb: "world.patrol", "<x0> <z0> <x1> <z1> <step> [yawDegrees|-] [settleTicks] [y|-]", "all", "stop");
+    private static readonly CommandForms WorldPatrolForms = CommandForms.Of(verb: "world.patrol", "<x0> <z0> <x1> <z1> <step> [yawDegrees|-] [settleTicks] [y|-] [x,y/x,y]", "all", "stop");
 
-    // The sampled pixels as offsets from the view's centre in normalized coordinates: the centre, then its head, each foot
-    // and each shoulder, which a body of the Moth's size under the seat's chase framing spans while an exhibit in front of
-    // its middle covers only part of them.
-    private static readonly (float X, float Y)[] Offsets = [(0f, 0f), (0f, -0.2f), (-0.04f, 0.18f), (0.04f, 0.18f), (-0.08f, -0.12f), (0.08f, -0.12f)];
+    private WorldPatrolSample[] m_samples = [new(0.5f, 0.5f)];
 
-    private sealed class Point(float x, float z) {
+    private static WorldPatrolSample[]? ParseSamples(string text) {
+        var pairs = text.Split('/');
+        if (pairs.Length >= MaxSamples) { return null; }
+        var samples = new WorldPatrolSample[pairs.Length + 1];
+        samples[0] = new(0.5f, 0.5f);
+
+        for (var index = 0; index < pairs.Length; index++) {
+            var pair = pairs[index].Split(',');
+            if (pair.Length != 2 ||
+                !float.TryParse(pair[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) || !(x >= 0f && x <= 1f) ||
+                !float.TryParse(pair[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) || !(y >= 0f && y <= 1f)) {
+                return null;
+            }
+            samples[index + 1] = new(x, y);
+        }
+        return samples;
+    }
+
+    private sealed class Point(float x, float z, int samples) {
         public float X { get; } = x;
         public float Z { get; } = z;
-        public long[] Requests { get; } = new long[Samples];
-        public SdfPickResult?[] Answers { get; } = new SdfPickResult?[Samples];
+        public long[] Requests { get; } = new long[samples];
+        public SdfPickResult?[] Answers { get; } = new SdfPickResult?[samples];
         public bool Read { get; set; }
         public (int Iterations, int Over, double WorstWork, double WorstInterval) Frames { get; set; }
     }
@@ -65,7 +80,7 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
 
         return picker;
     }
-    private CommandResult Arm(float x0, float z0, float x1, float z1, float step, string yaw, int settle, string height) {
+    private CommandResult Arm(float x0, float z0, float x1, float z1, float step, string yaw, int settle, string height, WorldPatrolSample[]? samples) {
         if (PickerOf() is null) {
             return CommandResult.Error(output: "[world.patrol: needs a rendered seat view, so a windowed or offscreen World]");
         }
@@ -80,12 +95,14 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
             return CommandResult.Error(output: $"[world.patrol: {columns}x{rows} points exceed the {MaxPoints} one patrol visits; widen the step or patrol in parts]");
         }
 
+        m_samples = samples ?? [new(0.5f, 0.5f), .. (authoredSamples?.Invoke() ?? [])];
+        var sampleCount = m_samples.Length;
         m_points.Clear();
         for (var row = 0; (row < rows); row++) {
             for (var column = 0; (column < columns); column++) {
                 var across = (((row % 2) == 0) ? column : ((columns - 1) - column));
 
-                m_points.Add(item: new Point(x: (x0 + (across * ((x1 >= x0) ? step : -step))), z: (z0 + (row * ((z1 >= z0) ? step : -step)))));
+                m_points.Add(item: new Point(samples: sampleCount, x: (x0 + (across * ((x1 >= x0) ? step : -step))), z: (z0 + (row * ((z1 >= z0) ? step : -step)))));
             }
         }
 
@@ -93,8 +110,8 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
         m_mark = (timeline?.Recorded ?? 0L);
 
         var start = (script.CompletedTick + 2UL);
-        var stride = ((ulong)(settle + (Samples * GapTicks) + 1));
-        var lines = new List<(ulong Tick, string Line)>(capacity: (m_points.Count * (Samples * 2)));
+        var stride = ((ulong)(settle + (sampleCount * GapTicks) + 1));
+        var lines = new List<(ulong Tick, string Line)>(capacity: (m_points.Count * (sampleCount * 2)));
 
         for (var index = 0; (index < m_points.Count); index++) {
             var tick = (start + (stride * ((ulong)index)));
@@ -102,13 +119,13 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
 
             lines.Add(item: (tick, $"body.pose {F(m_points[index].X)} {height} {F(m_points[index].Z)} {yaw} - -"));
             // A tick runs its lines in arming order: the previous sample is read before the next is asked.
-            for (var sample = 0; (sample < Samples); sample++) {
+            for (var sample = 0; (sample < sampleCount); sample++) {
                 var at = (first + ((ulong)(sample * GapTicks)));
 
                 if (sample > 0) { lines.Add(item: (at, $"world.patrol read {index} {sample - 1}")); }
                 lines.Add(item: (at, $"world.patrol ask {index} {sample}"));
             }
-            lines.Add(item: ((first + ((ulong)(Samples * GapTicks))), $"world.patrol read {index} {Samples - 1}"));
+            lines.Add(item: ((first + ((ulong)(sampleCount * GapTicks))), $"world.patrol read {index} {sampleCount - 1}"));
         }
         m_lastTick = lines[^1].Tick;
 
@@ -118,10 +135,10 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
             return CommandResult.Error(output: $"[world.patrol: refused, nothing armed — {refusal}]");
         }
 
-        return new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.patrol: armed {m_points.Count} points ({columns}x{rows}), settle {settle} ticks and {Samples} picks each, through tick {m_lastTick} (now tick {script.CompletedTick}); world.wait until {m_lastTick}, then world.patrol reads the result]"));
+        return new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.patrol: armed {m_points.Count} points ({columns}x{rows}), settle {settle} ticks and {sampleCount} picks each, through tick {m_lastTick} (now tick {script.CompletedTick}); world.wait until {m_lastTick}, then world.patrol reads the result]"));
     }
     private CommandResult Ask(int index, int sample) {
-        if ((index < 0) || (index >= m_points.Count) || (sample < 0) || (sample >= Samples) || (PickerOf() is not { } picker)) {
+        if ((index < 0) || (index >= m_points.Count) || (sample < 0) || (sample >= m_samples.Length) || (PickerOf() is not { } picker)) {
             return CommandResult.Error(output: "[world.patrol: ask names no armed sample]");
         }
 
@@ -132,12 +149,12 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
             return new CommandResult(Output: $"[world.patrol: point {index} sample {sample} skipped]");
         }
 
-        m_points[index].Requests[sample] = picker.Request(x: (0.5f + Offsets[sample].X), y: (0.5f + Offsets[sample].Y));
+        m_points[index].Requests[sample] = picker.Request(x: m_samples[sample].X, y: m_samples[sample].Y);
 
         return new CommandResult(Output: $"[world.patrol: point {index} sample {sample} asked request={m_points[index].Requests[sample]}]");
     }
     private CommandResult Read(int index, int sample) {
-        if ((index < 0) || (index >= m_points.Count) || (sample < 0) || (sample >= Samples) || (PickerOf() is not { } picker)) {
+        if ((index < 0) || (index >= m_points.Count) || (sample < 0) || (sample >= m_samples.Length) || (PickerOf() is not { } picker)) {
             return CommandResult.Error(output: "[world.patrol: read names no armed sample]");
         }
 
@@ -146,7 +163,7 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
         if (point.Requests[sample] >= 0L) {
             point.Answers[sample] = ((picker.Result is { } answer) && (answer.Request == point.Requests[sample]) ? answer : null);
         }
-        if (sample == (Samples - 1)) {
+        if (sample == (m_samples.Length - 1)) {
             var now = (timeline?.Recorded ?? 0L);
 
             point.Read = true;
@@ -177,7 +194,7 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
             ? string.Create(provider: CultureInfo.InvariantCulture, handler: $" STALL {point.Frames.Over}/{point.Frames.Iterations} frames, worst work {point.Frames.WorstWork:0.0} ms")
             : string.Empty);
         var body = BodySamples(point: point);
-        var seen = (IsBody(answer: point.Answers[0]) ? "centre on body" : $"body at {body}/{Samples} picks");
+        var seen = (IsBody(answer: point.Answers[0]) ? "centre on body" : $"body at {body}/{point.Answers.Length} picks");
 
         if (body == 0) {
             return (point.Answers.All(predicate: static answer => (answer is null))
@@ -221,7 +238,7 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
             audience: CommandAudience.Operator,
             bindability: CommandBindability.Unbindable,
             name: "world.patrol",
-            description: $"Walks body 0 across a grid of its current level and reports, per point, whether the seat's rendered third-person view draws the body and whether the host kept its frame budget: {WorldPatrolForms.Spelling}. The first form arms one world.at script and answers with the tick it ends at. Each point is a body.pose of body 0 to (x, y, z), y held at the body's own by default (a grounded body re-pins to the floor under it; name y to patrol another level), a settle of settleTicks ticks (default {DefaultSettle}), then a pick of the centre of the first seat's rendered view (world.view.pick primary 0.5 0.5) and, only where the centre does not name the body, {Samples - 1} more at pixels about it, each read {GapTicks} ticks after it is asked (a clear point costs one pick); rows alternate direction, at most {MaxPoints} points. world.wait until <tick> holds a session until the patrol ends, and world.patrol alone reads it back: a summary line (points read, points off the body, points the centre pick shows an occluder in front of the body, points whose frames stalled, points that hitched, the worst host work in one iteration against {BudgetMilliseconds} ms) and a line for each point that is not plainly on screen or that hitched (host work past {HitchMilliseconds} ms); world.patrol all lists every point, the points that merely stalled included. A point reads OFF BODY when no pick names body:0, the failure (the centre's pick says what is drawn there, sky included); OCCLUDED when the centre names something else but another pick names the body (an exhibit between the camera and the body); NO ANSWER when no pick completed. A stall is a host iteration whose work (its interval less the pacer's wait) passed {BudgetMilliseconds} ms during the point; a World without a windowed host records none. world.patrol stop drops every armed line, the patrol's and any other world.at line, and keeps what was read. world.patrol ask <point> <sample> and world.patrol read <point> <sample> are the script's own lines. Refused without a rendered seat view, while a patrol runs, past {MaxPoints} points, or when the script would exceed what world.at holds armed.",
+            description: $"Walks body 0 across a grid of its current level and reports, per point, whether the seat's rendered third-person view draws the body and whether the host kept its frame budget: {WorldPatrolForms.Spelling}. The first form arms one world.at script and answers with the tick it ends at. Each point is a body.pose of body 0 to (x, y, z), y held at the body's own by default (a grounded body re-pins to the floor under it; name y to patrol another level), a settle of settleTicks ticks (default {DefaultSettle}), then a pick of the centre of the first seat's rendered view (world.view.pick primary 0.5 0.5) and, only where the centre does not name the body, any additional normalized x,y pairs passed as one slash-separated argument, each read {GapTicks} ticks after it is asked (a clear point costs one pick); rows alternate direction, at most {MaxPoints} points. world.wait until <tick> holds a session until the patrol ends, and world.patrol alone reads it back: a summary line (points read, points off the body, points the centre pick shows an occluder in front of the body, points whose frames stalled, points that hitched, the worst host work in one iteration against {BudgetMilliseconds} ms) and a line for each point that is not plainly on screen or that hitched (host work past {HitchMilliseconds} ms); world.patrol all lists every point, the points that merely stalled included. A point reads OFF BODY when no pick names body:0, the failure (the centre's pick says what is drawn there, sky included); OCCLUDED when the centre names something else but another pick names the body (an exhibit between the camera and the body); NO ANSWER when no pick completed. A stall is a host iteration whose work (its interval less the pacer's wait) passed {BudgetMilliseconds} ms during the point; a World without a windowed host records none. world.patrol stop drops every armed line, the patrol's and any other world.at line, and keeps what was read. world.patrol ask <point> <sample> and world.patrol read <point> <sample> are the script's own lines. Refused without a rendered seat view, while a patrol runs, past {MaxPoints} points, or when the script would exceed what world.at holds armed.",
             forms: WorldPatrolForms,
             handler: (_, args) => {
                 if (args.Count == 0) {
@@ -242,7 +259,7 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
                 var step = 0f;
 
                 if (
-                    (args.Count is < 5 or > 8) ||
+                    (args.Count is < 5 or > 9) ||
                     ((args.Count > 7) && !args.Is(index: 7, value: "-") && !args.TryFloat(index: 7, value: out var level)) ||
                     !args.TryFloat(index: 0, value: out var x0) ||
                     !args.TryFloat(index: 1, value: out var z0) ||
@@ -257,7 +274,9 @@ public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Fun
                 }
                 if (args.Count > 5) { yaw = args[5].ToString(); }
 
-                return Arm(height: (args.Count > 7 ? args[7].ToString() : "-"), settle: settle, step: step, x0: x0, x1: x1, yaw: yaw, z0: z0, z1: z1);
+                var samples = args.Count > 8 ? ParseSamples(args[8].ToString()) : null;
+                if (args.Count > 8 && samples is null) { return WorldPatrolForms.Refuse(args: in args); }
+                return Arm(samples: samples, height: (args.Count > 7 ? args[7].ToString() : "-"), settle: settle, step: step, x0: x0, x1: x1, yaw: yaw, z0: z0, z1: z1);
             }
         );
     }

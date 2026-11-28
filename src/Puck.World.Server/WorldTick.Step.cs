@@ -343,9 +343,7 @@ public sealed partial class WorldTick {
             m_contended[m_tickWrittenEntity[index]] = m_tickCollided[index];
         }
 
-        // The context-sensitive-button interception's eligibility pass (the RPG A-button) — resolved against the
-        // PRE-MOVE positions (this tick's population has not advanced yet), so a rising edge computed inside
-        // AdvanceSeats below diverts into an Engage instead of ever reaching the avatar's action track.
+        // Route input is resolved against the pre-move pose and consumed by the body step.
         Span<int> engageProbeOrdinals = stackalloc int[Host.Population.LocalSeatCount];
         var engageProbeTargets = m_engageProbeTargets.AsSpan(
             length: Host.Population.LocalSeatCount,
@@ -353,8 +351,10 @@ public sealed partial class WorldTick {
         );
         Span<bool> engageEdges = stackalloc bool[Host.Population.LocalSeatCount];
         Span<bool> engageProbeLeaving = stackalloc bool[Host.Population.LocalSeatCount];
+        Span<bool> engageProbeExclusive = stackalloc bool[Host.Population.LocalSeatCount];
 
         ResolveEngageProbes(
+            exclusive: engageProbeExclusive,
             leaving: engageProbeLeaving,
             ordinals: engageProbeOrdinals,
             targets: engageProbeTargets
@@ -451,11 +451,7 @@ public sealed partial class WorldTick {
             }
         }
 
-        // Route every fired probe into an ordinary Engage, through the SAME authority path a manual body.engage
-        // takes — see ResolveEngageProbes for why this is expected to succeed (its own eligibility pass already
-        // re-checks CheckEngage), so a denial here can only mean the grant table changed between the two passes on
-        // this single-threaded step (an admin revoke applied in between — not a concurrent race, the step runs one
-        // thread) — rare enough to accept as a swallowed press rather than a second suppression path.
+        // Route edges use the same composition and release operations as explicit commands.
         for (var slot = 0; (slot < Host.Population.LocalSeatCount); slot++) {
             if (!engageEdges[slot]) {
                 continue;
@@ -471,10 +467,11 @@ public sealed partial class WorldTick {
                 if (engageChannels[slot] >= 0) { Host.Input.ObserveHeld(principal, ((ushort)engageChannels[slot])); }
                 if (engageProbeLeaving[slot]) {
                     if (
-                        (Host.Engagement.Dissolve(
-                            actingPrincipal: principal,
+                        (Host.Engagement.ReleaseTarget(
+                            actor: principal,
                             entityIndex: slot,
-                            targetPrincipal: principal
+                            principal: principal,
+                            target: target
                         ) == ControlOutcome.Dissolved) &&
                         Host.Output.HasNarrationSink
                     ) {
@@ -487,10 +484,12 @@ public sealed partial class WorldTick {
                     continue;
                 }
 
+                if (target.Kind == GrantSubjectKind.Screen && !Host.Engagement.TryFreeSeat(target.Value, principal, out _)) { continue; }
+                if (target.Kind == GrantSubjectKind.Body && Host.Engagement.HasMountDriver(target)) { continue; }
                 if (Host.Engagement.Compose(
                     actingPrincipal: principal,
                     entityIndex: slot,
-                    exclusive: true,
+                    exclusive: engageProbeExclusive[slot],
                     target: target,
                     targetPrincipal: principal
                 )) {

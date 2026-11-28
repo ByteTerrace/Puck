@@ -6,9 +6,16 @@ public static partial class WorldDefinitionValidator {
     // activator. A member present as JSON null refuses by name: the serializer admits an explicit null for a required
     // member. The toggle's binding and the bar are admitted with the binding overlays they compose with
     // (ValidateBindingOverlays).
-    private static void ValidateEditor(WorldEditorDefaults? editor, List<string> errors) {
-        if (editor is null) {
+    private static void ValidateEditor(WorldDefinition definition, List<string> errors) {
+        if (definition.EditorRaw is not { } editor) {
             return;
+        }
+
+        if (editor.Mode is { } mode &&
+            !definition.SeatModes.Any(family => family is not null && family.Name == mode.Family &&
+                family.DefaultState != mode.ActiveState &&
+                family.States.Any(state => state is not null && state.Name == mode.ActiveState))) {
+            errors.Add(item: "editor.mode must name a non-default state of a declared seat mode family.");
         }
 
         if (editor.Grid is not { } grid) {

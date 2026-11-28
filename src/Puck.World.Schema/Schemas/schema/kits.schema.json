@@ -1024,7 +1024,7 @@
               "maxReach": {
                 "description": "The greatest distance, in world units, between the carrier\u0027s and the target\u0027s positions body.carry admits. Must be strictly positive.",
                 "type": "number",
-                "default": 1.5
+                "default": 0
               }
             },
             "required": [
@@ -1221,23 +1221,28 @@
                 "description": "Where the rider\u0027s origin is set down when it stops driving, in the same axes."
               },
               "board": {
-                "description": "The press that boards the body and leaves it, or null for a body boarded only by a composed control set.",
+                "description": "Optional interaction and reach for boarding the body.",
                 "type": [
                   "object",
                   "null"
                 ],
                 "properties": {
-                  "channel": {
-                    "description": "The declared channel whose press boards and leaves.",
-                    "type": "string"
-                  },
                   "radius": {
-                    "description": "The distance, in world units at full scale, from the body\u0027s origin within which the press boards. Positive.",
+                    "description": "Positive reach in world units at full scale.",
                     "type": "number"
+                  },
+                  "interaction": {
+                    "$ref": "./common.schema.json#/$defs/WorldRouteInteraction",
+                    "description": "Optional input edges for composing and releasing this route.",
+                    "default": null
+                  },
+                  "distance": {
+                    "$ref": "./common.schema.json#/$defs/WorldRouteDistance",
+                    "description": "Metric for measuring the route\u0027s reach.",
+                    "default": null
                   }
                 },
                 "required": [
-                  "channel",
                   "radius"
                 ],
                 "additionalProperties": false,

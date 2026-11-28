@@ -1127,15 +1127,8 @@
                 "description": "When set, engaging the screen first boots the selected magazine entry (the \u0022walk over, press the button, the screen lights\u0022 gesture), so the interaction is one act rather than an insert then an engage.",
                 "type": "boolean"
               },
-              "engageChannel": {
-                "description": "The world-event channel whose arrival on a body engages this screen, or null (the default) for a route that does not answer gestures. The author chooses this name freely; the engine never special-cases a spelling. Omitted from the wire when null.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
               "cycleChannel": {
-                "description": "Same, for advancing the magazine selector. Omitted from the wire when null.",
+                "description": "Channel for advancing the magazine selector.",
                 "type": [
                   "string",
                   "null"
@@ -1155,7 +1148,7 @@
                 }
               },
               "kit": {
-                "description": "The Name whose Pad map an application onto this screen wears, or null for the engine\u0027s default pad map. The named kit must carry a pad map \u2014 refused by name otherwise. Omitted from the wire when null.",
+                "description": "The Name whose Pad map an application onto this screen uses. A missing or empty map forwards no pad input. Omitted from the wire when null.",
                 "type": [
                   "string",
                   "null"
@@ -1250,6 +1243,39 @@
                 "items": {
                   "$ref": "#/$defs/WorldPointerRegion"
                 }
+              },
+              "interaction": {
+                "$ref": "#/$defs/WorldRouteInteraction",
+                "description": "Optional input edges for composing and releasing this route."
+              },
+              "distance": {
+                "$ref": "#/$defs/WorldRouteDistance",
+                "description": "Metric for measuring the route\u0027s reach."
+              },
+              "holderOnly": {
+                "description": "Whether a carried screen is usable only by its current holder.",
+                "type": "boolean"
+              },
+              "frames": {
+                "description": "The initial view followed by the views selected by successive frame commands. Omission keeps the room view.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "description": "A view of an engaged screen and its surroundings.",
+                  "enum": [
+                    "Room",
+                    "Picture",
+                    "Held"
+                  ],
+                  "title": "WorldScreenEngagementFrame",
+                  "x-enumDescriptions": {
+                    "Room": "The seat\u0027s ordinary view.",
+                    "Picture": "The picture fitted to the seat\u0027s viewport.",
+                    "Held": "The screen\u0027s authored carried-device camera, when available."
+                  }
+                }
               }
             },
             "additionalProperties": false,
@@ -1311,7 +1337,7 @@
                 "default": 0
               },
               "wrap": {
-                "description": "Whether advancing past the last entry returns to the first (the arcade cabinet\u0027s wrapping cycle); when false the selector clamps at both ends.",
+                "description": "Whether advancing past the last entry returns to the first; when false the selector clamps at both ends.",
                 "type": "boolean",
                 "default": true
               }
@@ -1697,6 +1723,24 @@
         },
         "sleepAfterSeconds": {
           "type": "number"
+        },
+        "seatPose": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "position": {
+              "$ref": "#/$defs/DocumentVector3",
+              "description": "The world-space position."
+            },
+            "yawDegrees": {
+              "description": "Yaw in degrees.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "title": "WorldSeatSpawnPose"
         }
       },
       "additionalProperties": false,
@@ -4209,17 +4253,17 @@
             "candidateBudget": {
               "description": "The most box-overlapping sweep candidates inspected for one body while discovering new overlaps; a body whose bounding box misses the searching body\u0027s is never charged. Must be at least MaxPairsPerBody.",
               "type": "integer",
-              "default": 32
+              "default": 0
             },
             "maxPairsPerBody": {
               "description": "The maximum retained overlap-event degree of one body; zero disables collision begin/end sensing.",
               "type": "integer",
-              "default": 8
+              "default": 0
             },
             "beginBudget": {
               "description": "The maximum collision-begin relationships admitted in one authority tick. Existing relationships and their ends are not delayed.",
               "type": "integer",
-              "default": 1024
+              "default": 0
             }
           },
           "additionalProperties": false,
@@ -4251,12 +4295,12 @@
             "rigidRestSpeed": {
               "description": "Below this speed (world units/second) of its fastest point, the centre\u0027s linear speed plus its angular speed times its bounding radius, a supported rigid body counts toward the resting hold window (RigidRestHoldSeconds). It scales with each body\u0027s live scale, so a long piece turning slowly about its centre stays awake while its ends still move. Non-negative.",
               "type": "number",
-              "default": 0.05
+              "default": 0
             },
             "rigidRestHoldSeconds": {
               "description": "How long a rigid body must stay under the rest speed while supported before the resting latch actually closes \u2014 long enough that crossing a contact skin\u0027s noise band for one tick never freezes a body mid-roll. Non-negative.",
               "type": "number",
-              "default": 0.25
+              "default": 0
             },
             "rigidSubstepTravelFraction": {
               "description": "The fraction of a rigid body\u0027s own bounding radius its solved motion may depart from the motion its contact probe certified before a guard sweep re-certifies it against the static field: a smaller fraction guards more often. Strictly positive.",
@@ -4271,7 +4315,7 @@
             "rigidPairRestitutionSpeed": {
               "description": "Below this closing speed (world units/second), a rigid contact restitutes at zero rather than its pair\u0027s coefficient, so two bodies at rest never micro-bounce. Non-negative; small enough that a real strike is unaffected.",
               "type": "number",
-              "default": 0.05
+              "default": 0
             },
             "contactHertz": {
               "description": "The contact spring frequency in hertz, clamped by the solver to one eighth of the substep rate. Non-negative; zero authors no soft push.",
@@ -4463,11 +4507,6 @@
           "additionalProperties": false,
           "default": null,
           "title": "WorldSeatViewControl"
-        },
-        "cameraRig": {
-          "$ref": "#/$defs/WorldCameraProgram",
-          "description": "The program a seat\u0027s view resolves through while its published mode state targets CameraTarget \u2014 null for a world that authors no camera-targeting mode state. Resolved through the ordinary Puck.World.Client.WorldCameraRigCompiler pipeline against whichever body the seat currently perceives from (the possessed camera body \u2014 see Puck.World.Server.WorldEngagement), exactly like SeatRig resolves against the seat\u0027s own avatar; no bespoke per-frame integrator reads this field.",
-          "default": null
         },
         "shaderToolchain": {
           "description": "The directory holding the graph compiler\u0027s dxc, or null to resolve it by bare name through the ordinary executable search path \u2014 never an environment variable.",
@@ -4902,6 +4941,30 @@
             "number",
             "null"
           ],
+          "default": null
+        },
+        "patrolSamples": {
+          "description": "Additional normalized viewport coordinates for the patrol tool.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "A viewport point to sample after the centre during a patrol.",
+            "type": "object",
+            "properties": {
+              "x": {
+                "description": "Normalized horizontal coordinate, from the left.",
+                "type": "number"
+              },
+              "y": {
+                "description": "Normalized vertical coordinate, from the top.",
+                "type": "number"
+              }
+            },
+            "additionalProperties": false,
+            "title": "WorldPatrolSample"
+          },
           "default": null
         },
         "nestingDepth": {
@@ -6833,13 +6896,11 @@
                     },
                     "threshold": {
                       "description": "The patch admission level in [0, 1); higher = sparser patches.",
-                      "type": "number",
-                      "default": 0.5
+                      "type": "number"
                     },
                     "octaves": {
                       "description": "Octave count, 1..4.",
-                      "type": "integer",
-                      "default": 3
+                      "type": "integer"
                     },
                     "seed": {
                       "description": "The hash seed, folded with the world seed.",
@@ -6853,7 +6914,9 @@
                   },
                   "required": [
                     "value",
-                    "frequency"
+                    "frequency",
+                    "threshold",
+                    "octaves"
                   ],
                   "additionalProperties": false,
                   "title": "WorldLatticeFillNoise"
@@ -7593,7 +7656,7 @@
             "title": "WorldAdjacencyPresentation",
             "x-enumDescriptions": {
               "Joined": "One place: a seat that crossed stays presented in the frame of the world it left, the neighbour\u0027s ground and bodies drawn in the seam\u0027s band (a doorway between two rooms of a quilt).",
-              "Apart": "Two places: a seat that crossed is presented in the neighbour\u0027s own scene, with its sky, its lights and its bodies as they look there, as a traveller through a portal is (a sky seam between a planet and a moon, where the crossing leaves the band far behind)."
+              "Apart": "Two places: a seat that crossed is presented in the neighbour\u0027s own scene, with its sky, its lights and its bodies as they look there."
             }
           }
         },
@@ -9411,8 +9474,22 @@
                   "description": "The state\u0027s stable name \u2014 the token player.mode \u003Cfamily\u003E \u003Cstate\u003E takes and the value WorldContextFamilies context rows key on.",
                   "type": "string"
                 },
-                "target": {
-                  "description": "The control application this state drives, or null for an ordinary state (the seat drives its own body normally). \u0022camera\u0022 is the only admitted value: entering the state possesses the seat\u0027s declared camera body (see CameraPlacementIdPrefix) through the authority\u0027s input runtime and ordinary Engage door, diverting the seat\u0027s own body intent to Idle and resolving its view through views.cameraRig instead.",
+                "possess": {
+                  "description": "Inhabited placements this state possesses, indexed by local seat slot. A missing entry leaves that seat\u0027s route unchanged.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "default": null
+                },
+                "camera": {
+                  "description": "Optional named view program selected by the state.",
                   "type": [
                     "string",
                     "null"
@@ -13406,6 +13483,72 @@
       "additionalProperties": false,
       "title": "WorldPointerRegion"
     },
+    "WorldRouteInteraction": {
+      "description": "Input edges and selection order for a route target. An omitted interaction leaves route composition to commands. Engaging targets are ranked by priority, then distance, then tie priority.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "enter": {
+          "description": "Channel whose rising edge composes the route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "leave": {
+          "description": "Channel whose rising edge releases the route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "exclusive": {
+          "description": "Whether to drop the operator\u0027s own-body route while composing.",
+          "type": "boolean",
+          "default": false
+        },
+        "priority": {
+          "description": "Larger values win before comparing distances.",
+          "type": "integer",
+          "default": 0
+        },
+        "tiePriority": {
+          "description": "Larger values win when priorities and distances match.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldRouteInteraction"
+    },
+    "WorldRouteDistance": {
+      "description": "Measures distance for route admission in three dimensions or in a bounded slab.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The slab normal. A missing normal measures spherical distance. In slab mode, radius bounds both the perpendicular distance from the plane and the distance projected onto it.",
+          "default": null
+        },
+        "halfDepth": {
+          "description": "Optional slab half-depth in world units. Omission uses the reach.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldRouteDistance"
+    },
     "StringListNullable": {
       "type": [
         "array",
@@ -13644,9 +13787,9 @@
           "default": false
         },
         "focusDistance": {
-          "description": "The finite target distance along the current subject\u0027s forward axis, used only when Subject is null.",
+          "description": "The finite target distance along the current subject\u0027s forward axis, used only when Subject is null. Zero supplies the direction alone.",
           "type": "number",
-          "default": 6
+          "default": 0
         },
         "opcode": {
           "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
@@ -13816,7 +13959,7 @@
       "title": "WorldCameraProgramOpFieldOfView"
     },
     "WorldCameraProgramOpBlend": {
-      "description": "Evaluates two other authored programs by name and linearly interpolates their resolved eye, target, and field of view \u2014 the whole document\u0027s camera-program table (every cameras[].rig plus views.seatRig/views.cameraRig/views.programs) is the namespace A/B resolve against. At most one per program; refused when it would create a reference cycle.",
+      "description": "Evaluates two other authored programs by name and linearly interpolates their resolved eye, target, and field of view \u2014 the whole document\u0027s camera-program table (every cameras[].rig plus views.seatRig/views.programs) is the namespace A/B resolve against. At most one per program; refused when it would create a reference cycle.",
       "properties": {
         "$type": {
           "const": "blend"
@@ -13861,7 +14004,7 @@
           "type": "integer"
         },
         "program": {
-          "description": "The candidate program\u0027s name \u2014 the same blend namespace Blend resolves against (every cameras[].rig, plus views.seatRig/views.cameraRig/views.programs).",
+          "description": "The candidate program\u0027s name \u2014 the same blend namespace Blend resolves against (every cameras[].rig, plus views.seatRig/views.programs).",
           "type": "string"
         }
       },
@@ -13926,12 +14069,12 @@
         "transitionSeconds": {
           "description": "The duration of a complete eased move.",
           "type": "number",
-          "default": 0.5
+          "default": 0
         },
         "hideRadius": {
           "description": "The head shell radius within which the own stamp is hidden.",
           "type": "number",
-          "default": 0.45
+          "default": 0
         },
         "opcode": {
           "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
@@ -14131,7 +14274,7 @@
         "PointerMotion": "The seat\u0027s pointer moved this tick.",
         "WheelOpen": "The seat\u0027s binding wheel is open.",
         "ConsoleOpen": "The seat\u0027s console is open.",
-        "SeatCameraApplication": "The seat\u0027s camera control application is active (see Target).",
+        "SeatCameraApplication": "A seat mode selects a view program (see Camera).",
         "ScreenFramed": "The seat is captured on a screen it engaged, and its view shows that screen\u0027s picture alone (not the held view of a carried screen, nor the room after player.frame)."
       }
     },
@@ -14696,13 +14839,11 @@
         },
         "threshold": {
           "description": "The patch admission level in [0, 1); higher = sparser patches.",
-          "type": "number",
-          "default": 0.5
+          "type": "number"
         },
         "octaves": {
           "description": "Octave count, 1..4.",
-          "type": "integer",
-          "default": 3
+          "type": "integer"
         },
         "seed": {
           "description": "The hash seed, folded with the world seed.",
@@ -14714,7 +14855,9 @@
         "cellSize",
         "width",
         "depth",
-        "frequency"
+        "frequency",
+        "threshold",
+        "octaves"
       ],
       "additionalProperties": false,
       "title": "WorldDistributionRegionNoise"
@@ -17410,30 +17553,38 @@
       "title": "WorldTabletopSeat"
     },
     "WorldTabletopEngage": {
-      "description": "A tabletop\u0027s engagement: a seat standing within Radius of the board\u0027s centre presses Channel (its context button) and sits down at the table, in the authored chair nearest it (Seats). The seat is captured (its avatar stands still) on a control placement:\u003Cid\u003E application, its camera eases to a view of the whole board from that chair\u0027s side, and the same button leaves. While engaged, the world\u0027s rules read the seat\u0027s channels as play (channel(...)), and the board reads where the seat points (board(pointer, \u003Crow\u003E, \u003Cseat\u003E)), whether the seat sits at it (board(engaged, \u2026)) and which chair\u0027s side it plays from (board(side, \u2026)), so the game itself stays document rules.",
+      "description": "How a seat engages and views a surface backed by a topology.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "channel": {
-          "description": "The declared channel whose press engages and leaves the table.",
-          "type": "string"
-        },
         "radius": {
-          "description": "How near the board\u0027s centre, on the ground plane in world units, a seat must stand to engage. Positive.",
-          "type": "number",
-          "default": 2.5
+          "description": "The positive reach in world units.",
+          "type": "number"
+        },
+        "interaction": {
+          "$ref": "#/$defs/WorldRouteInteraction",
+          "description": "Optional input edges for composing and releasing this route.",
+          "default": null
+        },
+        "distance": {
+          "$ref": "#/$defs/WorldRouteDistance",
+          "description": "Metric for measuring the route\u0027s reach.",
+          "default": null
         },
         "pitch": {
-          "description": "The board view\u0027s elevation above the horizontal, in degrees: 90 looks straight down, smaller leans toward the seat\u0027s side. In (0, 90].",
-          "type": "number",
-          "default": 60
+          "description": "The board view\u0027s elevation above the horizontal, in degrees: 90 looks straight down, smaller leans toward the seat\u0027s side. Omit it to keep the current view. In (0, 90].",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         },
         "margin": {
           "description": "World units of room the board view leaves around the board\u0027s footprint. Non-negative.",
           "type": "number",
-          "default": 0.1
+          "default": 0
         },
         "surface": {
           "description": "The height above the topology\u0027s origin, in world units, of the plane a pointer ray meets when it picks a cell: the playing surface, so a cell under the pointer is the cell the eye sees. Non-negative.",
@@ -17441,7 +17592,7 @@
           "default": 0
         },
         "seats": {
-          "description": "The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands (SeatSide). Absent, the table has a chair at each of its four edges. A board laid out for one player\u0027s view (a solitaire tableau, a lectern behind the board) names the chair it is laid out for, so its layout and controls read the right way round wherever the player walks up.",
+          "description": "The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands. Omission supplies no chairs.",
           "type": [
             "array",
             "null"
@@ -17453,13 +17604,13 @@
         }
       },
       "required": [
-        "channel"
+        "radius"
       ],
       "additionalProperties": false,
       "title": "WorldTabletopEngage"
     },
     "WorldPlacementBoard": {
-      "description": "A placement\u0027s board facet \u2014 the tabletop primitive. Anchors a state.lattices Grid topology (which already carries its own world-space origin/cellSize frame) to this placement, so a chess set, a checkers board, or a card table is one placement/body carrying one topology \u2014 carriable as a unit once an attachment primitive picks it up. A topology is carried by at most one placement (validated). Occupancy is the only row the engine reads; Turn/Verdict/ Move/Plan are author-named convenience bindings world.tabletop echoes together \u2014 ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive rather than a chess-specific feature.",
+      "description": "A placement\u0027s board facet \u2014 the tabletop primitive. Anchors a state.lattices Grid topology (which already carries its own world-space origin/cellSize frame) to this placement, so a board and its topology share one placement \u2014 carriable as a unit once an attachment primitive picks it up. A topology is carried by at most one placement (validated). Occupancy is the only row the engine reads; Turn/Verdict/ Move/Plan are author-named convenience bindings world.tabletop echoes together \u2014 ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive and can be shared across board designs.",
       "type": [
         "object",
         "null"
@@ -17876,7 +18027,7 @@
       "properties": {
         "clock": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "The clock the rate multiplies, in the clock\u0027s own unit (gallery seconds, say); usually a state binding to a slot that advances."
+          "description": "The clock the rate multiplies, in the clock\u0027s own unit; usually a state binding to a slot that advances."
         },
         "rate": {
           "$ref": "#/$defs/BindableScalar",
@@ -18069,14 +18220,14 @@
           "type": "number"
         },
         "openSeconds": {
-          "description": "The seconds a closed net takes to open fully; positive.",
+          "description": "The seconds a closed net takes to open fully. Zero applies the change on the next tick.",
           "type": "number",
-          "default": 0.6
+          "default": 0
         },
         "closeSeconds": {
-          "description": "The seconds an open net takes to close fully; positive.",
+          "description": "The seconds an open net takes to close fully. Zero applies the change on the next tick.",
           "type": "number",
-          "default": 0.8
+          "default": 0
         },
         "effect": {
           "$ref": "#/$defs/WorldFormEffect",
@@ -18124,37 +18275,37 @@
         "pinLeft": {
           "description": "Whether the first column, along Up at the origin, is held to the frame.",
           "type": "boolean",
-          "default": true
+          "default": false
         },
         "pinRight": {
           "description": "Whether the last column is held to the frame.",
           "type": "boolean",
-          "default": true
+          "default": false
         },
         "pinBottom": {
           "description": "Whether the first row, along Across at the origin, is held to the frame.",
           "type": "boolean",
-          "default": true
+          "default": false
         },
         "pinTop": {
           "description": "Whether the last row is held to the frame. At least one edge is held.",
           "type": "boolean",
-          "default": true
+          "default": false
         },
         "nodeMass": {
           "description": "The mass one free node carries, in kilograms; positive.",
           "type": "number",
-          "default": 0.2
+          "default": 0
         },
         "stiffness": {
           "description": "One strand\u0027s stiffness against stretch past its length, in newtons per metre; positive.",
           "type": "number",
-          "default": 20000
+          "default": 0
         },
         "damping": {
           "description": "The share of a node\u0027s speed lost each second; non-negative.",
           "type": "number",
-          "default": 3
+          "default": 0
         },
         "sag": {
           "description": "The slack each strand carries past its rest spacing, as a share of it, in [\u22120.5, 1]: positive hangs the net loose, so it gives freely until its strands draw taut; negative strings it taut, each strand that share shorter than the spacing, so a load bellies it in proportion to its weight.",
@@ -18164,7 +18315,7 @@
         "reach": {
           "description": "The farthest a node moves from rest, in metres before the row\u0027s scale; positive.",
           "type": "number",
-          "default": 0.3
+          "default": 0
         },
         "substeps": {
           "description": "The slices a step is cut into, each solving every strand once, 1 to MaxSubsteps: more converge a stiffer net, at a strand solve each per strand.",
@@ -18174,27 +18325,27 @@
         "strand": {
           "description": "The thickness the net collides at, in metres before the row\u0027s scale: each node cell is a box this thick about the nodes\u0027 surface, and a body leaning on the net pushes its nodes until they stand this far beyond the box\u0027s face; positive.",
           "type": "number",
-          "default": 0.035
+          "default": 0
         },
         "bodyMass": {
           "description": "The mass, in kilograms, a body of authored size loads the net with while it holds it, scaled by the cube of the body\u0027s size; non-negative.",
           "type": "number",
-          "default": 60
+          "default": 0
         },
         "restSpeed": {
           "description": "The speed, in metres a second, under which every node counts as still; non-negative.",
           "type": "number",
-          "default": 0.01
+          "default": 0
         },
         "sleepSeconds": {
           "description": "The seconds every node must stay still, untouched, before the net sleeps; non-negative.",
           "type": "number",
-          "default": 1
+          "default": 0
         },
         "gravity": {
-          "description": "The acceleration every free node falls at along world down, in metres a second squared; non-negative.",
-          "type": "number",
-          "default": 9.81
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "World-space acceleration of free nodes in metres per second squared. Omission gives zero.",
+          "default": null
         },
         "opening": {
           "$ref": "#/$defs/WorldNetOpening",
@@ -19216,7 +19367,7 @@
         "First": "Select the first cell of an ordered zone.",
         "Last": "Select the last cell of an ordered zone.",
         "Random": "Select by one draw from an explicitly named stream-draw state row.",
-        "Slice": "Select the keyed token and every token after it in the zone \u2014 a cascade\u0027s tail, moved in order as one run (a solitaire column\u0027s run from a card to its top)."
+        "Slice": "Select the keyed token and every token after it in the zone \u2014 a cascade\u0027s tail, moved in order as one run ending at the last token of its ordered zone."
       }
     },
     "StateTransformTransfer": {

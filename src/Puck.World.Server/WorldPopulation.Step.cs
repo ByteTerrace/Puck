@@ -941,7 +941,7 @@ public sealed partial class WorldPopulation {
     /// <param name="stepStartEngineTick">The inclusive engine-time boundary at which this authority step begins.</param>
     /// <param name="engageProbeOrdinals">Per-slot channel ordinal to probe for the context-sensitive-button rising
     /// edge, sentinel <c>-1</c> for "no probe", or empty for none
-    /// at all — the zero-cost path every world without an <c>engageChannel</c>-bearing screen takes.</param>
+    /// at all — the path a world without route input takes.</param>
     /// <param name="engageEdges">Receives, per slot, whether that slot's probe ordinal fired a rising edge this tick
     /// (the caller — <see cref="Puck.World.Server.WorldServer.Step"/> — routes each into
     /// <see cref="Puck.World.Server.WorldEngagement.Compose"/>). Every entry is written for an active slot; an inactive

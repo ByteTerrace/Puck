@@ -1124,7 +1124,7 @@ public sealed partial class WorldDocument {
             return;
         }
 
-        Host.Input.PrepareCameraReconfigure(definition);
+        Host.Input.PreparePossessionReconfigure(definition);
         authority.Install();
         var previousActionState = (rebuildKind.HasValue ? Host.Population.ActionStateLane.Definitions : null);
 

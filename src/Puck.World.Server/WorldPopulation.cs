@@ -415,10 +415,7 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
     // The construction's build from the document, after the boot-sized tables are allocated.
     [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(m_seatSpawns))]
     private void Build(WorldDefinition definition) {
-        m_seatSpawns = CompileSeatSpawns(
-            spawnPoints: definition.SpawnPoints,
-            seatSpawns: definition.Population.SeatSpawns
-        );
+        m_seatSpawns = CompileSeatSpawns(definition: definition);
         // Boot the live peer-source default from the document (the session write-back home). A live retune/swap keeps the
         // running session value — this seeds only at construction, so a saved world's authored default is honored at boot.
         m_defaultPeerSource = definition.Population.DefaultPeerSource;

@@ -31,6 +31,7 @@
 // left, and the engine hands its pilot the same body to drive.
 
 import "kits"
+import "contexts/route-interaction"
 
 // The body registers a ship is known by in every world it flies through: `craft`, 1 on a ship and 0 on everything else,
 // and `space`, 1 while the ship flies where no gravity pulls. A world's kit and look selectors read them (through
@@ -147,7 +148,7 @@ template shipFlight(kit = "ship", cruise = 60, boost = 4, taxi = 4, approach = 2
         seat: seat
         exit: exit
         // The context button boards the ship from beside it and steps out of it again.
-        board { channel: "interact", radius: 5 }
+        board { radius: 5, interaction: standardRouteInteraction(tiePriority: 0) }
         camera: camera
       }
       // A body of this kit marks itself a craft the first tick it stands or flies, so the register that selects the
@@ -226,7 +227,7 @@ template shipSpace(kit = "ship-space", cruise = 120, boost = 4, drift = 2, turn 
       mount {
         seat: seat
         exit: exit
-        board { channel: "interact", radius: 5 }
+        board { radius: 5, interaction: standardRouteInteraction(tiePriority: 0) }
         camera: camera
       }
       actions: shipSpaceActions()

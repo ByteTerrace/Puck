@@ -45,7 +45,7 @@ scatter alone. Screen fidelity fades scatter to zero and removes its pyramid at
 full fidelity. CRT material has no separate brightness knee.
 
 A seat takes its lens from the same active program and presented endpoint as its
-camera: camera mode selects `views.cameraRig`, and a routed seat inherits the
+camera: a seat mode can select a named camera program, and a routed seat inherits the
 destination world's render settings. Placement eligibility uses these composed
 views. Resolved lens settings are values and allocate no objects each frame.
 

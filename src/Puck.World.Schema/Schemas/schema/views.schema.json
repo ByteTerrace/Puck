@@ -153,11 +153,6 @@
       "default": null,
       "title": "WorldSeatViewControl"
     },
-    "cameraRig": {
-      "$ref": "./common.schema.json#/$defs/WorldCameraProgram",
-      "description": "The program a seat\u0027s view resolves through while its published mode state targets CameraTarget \u2014 null for a world that authors no camera-targeting mode state. Resolved through the ordinary Puck.World.Client.WorldCameraRigCompiler pipeline against whichever body the seat currently perceives from (the possessed camera body \u2014 see Puck.World.Server.WorldEngagement), exactly like SeatRig resolves against the seat\u0027s own avatar; no bespoke per-frame integrator reads this field.",
-      "default": null
-    },
     "shaderToolchain": {
       "description": "The directory holding the graph compiler\u0027s dxc, or null to resolve it by bare name through the ordinary executable search path \u2014 never an environment variable.",
       "type": [
@@ -591,6 +586,30 @@
         "number",
         "null"
       ],
+      "default": null
+    },
+    "patrolSamples": {
+      "description": "Additional normalized viewport coordinates for the patrol tool.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "description": "A viewport point to sample after the centre during a patrol.",
+        "type": "object",
+        "properties": {
+          "x": {
+            "description": "Normalized horizontal coordinate, from the left.",
+            "type": "number"
+          },
+          "y": {
+            "description": "Normalized vertical coordinate, from the top.",
+            "type": "number"
+          }
+        },
+        "additionalProperties": false,
+        "title": "WorldPatrolSample"
+      },
       "default": null
     },
     "nestingDepth": {

@@ -1047,10 +1047,11 @@ drew itself; `prototype=<id>` names the creation it was stamped from and
 `materialName=<prototype>.palette[<slot>]` the palette entry it hit (`none` for
 either when the pixel belongs to no registered stamp, such as the group of the
 program's segments no instance owns). A screen's face adds `screen=<index>`.
-`world.patrol <x0> <z0> <x1> <z1> <step> [yawDegrees|-] [settleTicks] [y|-]` walks
+`world.patrol <x0> <z0> <x1> <z1> <step> [yawDegrees|-] [settleTicks] [y|-] [x,y/x,y]` walks
 body 0 over a grid of its current level (or of the level whose floor `y` names) and
-picks the centre of the first seat's rendered view at each point (and five pixels
-about it where the centre misses the body): it arms one `world.at` script (pose,
+picks the centre of the first seat's rendered view at each point. When the centre misses,
+it also picks the viewport coordinates in `views.patrolSamples` or the coordinates supplied in the last argument.
+The command arms one `world.at` script (pose,
 settle, pick, read), answers with the tick it ends at, and `world.patrol` alone then
 reads back a summary (points where no pick names `body:0`, points whose centre an
 exhibit occludes, points whose frames stalled or hitched, the worst host work in one

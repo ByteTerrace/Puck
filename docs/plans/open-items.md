@@ -6247,12 +6247,12 @@ the model.
   nobody has counted, and a rule cannot read every press of a channel in a
   step in one expression: the rhythm judge wanted an
   `inputChannel(owner, each)` read. Count the idle cost first.
-- [medium] Free Cam admits only local seat owners: `WorldInputRuntime.TrySetCameraRoute`
-  requires a Seat principal whose index equals its body below LocalSeatCount.
-  Federated, routed peer and session input owners cannot enter the camera state.
-  Resolve the owner's camera placement and application through its admitted body
-  and route, rather than assuming a local seat index; keep the actor's Drive and
-  Control checks at the authority.
+- [medium] Authored seat-mode possession applies only to local seats.
+  `WorldInputRuntime.TrySetPossession` checks the local seat identity before
+  resolving its assigned placement. Federated peer and session input owners
+  need assignments resolved through their admitted identity and route, with
+  the same authority checks.
+
 
 - [medium] A seat's intent depends on presentation frames when its view is
   `auto`: automatic first person (`WorldCameraViewTransition.Advance`, from the

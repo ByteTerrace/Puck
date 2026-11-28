@@ -195,8 +195,7 @@ public enum WorldAdjacencyPresentation {
     Joined = 0,
 
     /// <summary>Two places: a seat that crossed is presented in the neighbour's own scene, with its sky, its lights
-    /// and its bodies as they look there, as a traveller through a portal is (a sky seam between a planet and a
-    /// moon, where the crossing leaves the band far behind).</summary>
+    /// and its bodies as they look there.</summary>
     Apart = 1,
 }
 /// <summary>One body's deterministic sweep through an invisible ownership boundary.</summary>

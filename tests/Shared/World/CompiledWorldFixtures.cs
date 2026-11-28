@@ -10,7 +10,7 @@ internal static partial class CompiledWorldFixtures {
         {
           "schema": "puck.world.definition.v1",
           "documentId": "compiled-world-law",
-          "bodies": { "localSeats": 1 },
+          "bodies": { "localSeats": 1, "seatPose": { "position": [0, 0, 0] } },
           "simulation": { "rateHz": 240 },
           "spawnPoints": [ { "id": "origin", "position": [ 0, 0, 0 ] } ],
           "channels": [

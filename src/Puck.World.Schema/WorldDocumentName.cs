@@ -4,14 +4,14 @@ namespace Puck.World;
 
 /// <summary>
 /// The one mapping between a world document's NAME and the files that carry it. A <c>basis</c>, an
-/// <c>imports[].document</c> and a <c>references[].document</c> each name a document, never a file form: <c>"klondike"</c>,
-/// <c>"../avatars/moth"</c>, <c>"shards/quilt-nw"</c>. The document itself lives in the directory the name leads to:
+/// <c>imports[].document</c> and a <c>references[].document</c> each name a document, never a file form: <c>"sample"</c>,
+/// <c>"../shared/actor"</c>, <c>"shards/quilt-nw"</c>. The document itself lives in the directory the name leads to:
 /// in the <c>.puck</c> source there that emits the name, whatever its stem (usually <see cref="SourceFile"/>; a
 /// composition emits each world it declares), which only the transpiler's document composer can read, or else in its
 /// <c>.world.json</c> document (<see cref="DocumentFile"/>), which is either a hand-authored JSON world or a build's
 /// compiled output. Owned worlds
 /// are stored under the same mapping, locally and in the cloud key space (<see cref="For"/>).
-/// <para>A reference spelled as a file (<c>"klondike.world.json"</c>, <c>"moth.puck"</c>) is refused by name
+/// <para>A reference spelled as a file (<c>"sample.world.json"</c>, <c>"sample.puck"</c>) is refused by name
 /// (<see cref="TryValidate"/>), never read, so a document has one spelling and a compiled document can never stand in
 /// for its source under a second one.</para>
 /// <para>The id-to-file mapping takes a <see cref="SafeName"/> rather than a raw string, so it escapes nothing: the
@@ -34,8 +34,8 @@ public static class WorldDocumentName {
     private static readonly string[] FileFormSuffixes = [".json", SourceSuffix];
 
     /// <summary>Returns the file a document named <paramref name="name"/> is stored in.</summary>
-    /// <param name="name">The document name, optionally carrying a directory (<c>"games/klondike"</c>).</param>
-    /// <returns>The document file (<c>"games/klondike.world.json"</c>).</returns>
+    /// <param name="name">The document name, optionally carrying a directory (<c>"packages/sample"</c>).</param>
+    /// <returns>The document file (<c>"packages/sample.world.json"</c>).</returns>
     public static string DocumentFile(string name) => (name + DocumentSuffix);
     /// <summary>Returns the file an owned world persists under, locally and in the cloud key space.</summary>
     /// <param name="id">The owned world id.</param>
@@ -103,8 +103,8 @@ public static class WorldDocumentName {
         );
     }
     /// <summary>Returns the sidecar file <c>&lt;stem&gt;&lt;suffix&gt;</c> beside a document's carrying file, where the
-    /// stem is the document name the file carries: a lock a compile of that source reads (<c>moth.puck</c> →
-    /// <c>moth.assets.json</c>).</summary>
+    /// stem is the document name the file carries: a lock a compile of that source reads (<c>sample.puck</c> →
+    /// <c>sample.assets.json</c>).</summary>
     /// <param name="sourcePath">The carrying file (a <c>.puck</c> source or a <c>.world.json</c> document), or the
     /// sidecar itself, which is returned as it stands.</param>
     /// <param name="suffix">The sidecar's suffix, including its leading dot (<c>".assets.json"</c>).</param>
@@ -137,7 +137,7 @@ public static class WorldDocumentName {
     }
     /// <summary>Returns the file a document named <paramref name="name"/> is authored in as source.</summary>
     /// <param name="name">The document name, optionally carrying a directory.</param>
-    /// <returns>The source file (<c>"games/klondike.puck"</c>).</returns>
+    /// <returns>The source file (<c>"packages/sample.puck"</c>).</returns>
     public static string SourceFile(string name) => (name + SourceSuffix);
     /// <summary>Names the documents a set of claims carries, one per document name. Each claim is a document name
     /// and a file carrying it: a <c>.world.json</c> document carries the name its path spells, and a <c>.puck</c>

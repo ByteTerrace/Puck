@@ -421,14 +421,7 @@ template gameStationPlacement(station, index) {
     board {
       occupancy: $"gameStationCells{index}"
       topology: $"gameStationCells{index}"
-      engage {
-        channel: "interact"
-        radius: 2.5
-        pitch: 62
-        margin: 0.12
-        surface: 0.02
-        seats [{ yawDegrees: 180 }, { yawDegrees: 0 }]
-      }
+      engage: tabletopEngagement(pitch: 62, margin: 0.12, surface: 0.02, seats: [{ yawDegrees: 180 }, { yawDegrees: 0 }])
     }
     position: station.at
     yawDegrees: gameStationYaw(station)

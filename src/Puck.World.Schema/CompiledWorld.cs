@@ -56,7 +56,7 @@ public static class CompiledWorld {
     /// A custom chunk registry owns its own <see cref="CompiledWorldChunks.EngineBuild"/>.</summary>
     public static string EngineBuild => CompiledWorldChunks.Standard.EngineBuild;
     /// <summary>Returns the file a compiled world of the document at <paramref name="documentPath"/> sits in beside
-    /// it: <c>moth.puck</c> maps to <c>moth.puckb</c>, and <c>puck.world.json</c> to <c>puck.puckb</c>.</summary>
+    /// it: <c>sample.puck</c> maps to <c>sample.puckb</c>, and <c>puck.world.json</c> to <c>puck.puckb</c>.</summary>
     /// <param name="documentPath">The document's <c>.puck</c> source or <c>.world.json</c> file.</param>
     /// <returns>The absolute path of the compiled world beside it.</returns>
     public static string Beside(string documentPath) => WorldDocumentName.SidecarFile(

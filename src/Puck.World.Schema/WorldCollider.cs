@@ -128,7 +128,7 @@ public sealed record WorldCollision(IReadOnlyList<WorldContactRequirement> Requi
 /// begin/end sensing.</param>
 /// <param name="BeginBudget">The maximum collision-begin relationships admitted in one authority tick. Existing
 /// relationships and their ends are not delayed.</param>
-public sealed record WorldCollisionEvents(int CandidateBudget = 32, int MaxPairsPerBody = 8, int BeginBudget = 1024) {
+public sealed record WorldCollisionEvents(int CandidateBudget = 0, int MaxPairsPerBody = 0, int BeginBudget = 0) {
     /// <summary>The largest accepted per-tick begin budget.</summary>
     public const int MaximumBeginBudget = 8192;
     /// <summary>The largest accepted per-body candidate budget.</summary>
@@ -176,8 +176,8 @@ public sealed record WorldCollisionEvents(int CandidateBudget = 32, int MaxPairs
 /// <param name="ContactSpeed">The maximum penetration push-out speed, in metres per second. Non-negative;
 /// zero authors no push-out bias.</param>
 public sealed record WorldBodyContactPolicy(int CandidateBudget = 32, int MaxPairsPerBody = 8, int RigidSubstepCeiling = 8,
-    float RigidRestSpeed = 0.05f, float RigidRestHoldSeconds = 0.25f,
-    float RigidSubstepTravelFraction = 0.5f, float RigidSubstepMinimumTravel = 0.001f, float RigidPairRestitutionSpeed = 0.05f,
+    float RigidRestSpeed = 0f, float RigidRestHoldSeconds = 0f,
+    float RigidSubstepTravelFraction = 0.5f, float RigidSubstepMinimumTravel = 0.001f, float RigidPairRestitutionSpeed = 0f,
     float ContactHertz = 0f, float ContactDampingRatio = 0f, float ContactSpeed = 0f) {
     /// <summary>The largest accepted candidate budget per solid body.</summary>
     public const int MaximumCandidateBudget = 256;

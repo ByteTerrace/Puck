@@ -87,5 +87,6 @@ let devicePadKit = {
 // engages it within 3 m and the same press leaves, since the pad does not play it, and the window shows its picture
 // alone on a black matte. The seat plays it through the device pad. A deck's screen seats a player on each of its
 // controller ports (`deckRoute`).
-let deviceRoute = (terminalRoute() with { kit: "devicePad" })
+let deviceRoute = (terminalRoute() with { kit: "devicePad", holderOnly: true })
+let heldDeviceRoute = (deviceRoute with { frames [Held, Picture] })
 let deckRoute = (deviceRoute with { ports ["controls", "controls-2"] })

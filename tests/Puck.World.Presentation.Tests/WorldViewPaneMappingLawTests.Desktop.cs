@@ -44,7 +44,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
         Assert.False(condition: passthrough.PadKey(key: KeyCode.ArrowUp, pressed: true, slot: 0));
 
         // Seat 1 frames it: the chord is claimed, and the pad's first press opens it at the cursor, wherever that is.
-        anchor.PublishEngagedScreen(screenIndex: 0, slot: 0);
+        anchor.PublishEngagedScreen(screenIndex: 0, slot: 0, frames: [WorldScreenEngagementFrame.Picture, WorldScreenEngagementFrame.Room]);
         Assert.Null(@object: passthrough.TakeWarp());
         Assert.True(condition: desktop.ClaimsChord);
         Assert.True(condition: passthrough.PadButton(button: 0, pressed: true, slot: 0));
@@ -134,7 +134,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
         m_views.Add(item: new SdfViewSnapshot(Camera: Camera(x: 0f), Region: WholeDisplay));
         FramedFrame(framed: true);
         FramedFrame(framed: true);
-        anchor.PublishEngagedScreen(screenIndex: 0, slot: 0);
+        anchor.PublishEngagedScreen(screenIndex: 0, slot: 0, frames: [WorldScreenEngagementFrame.Picture, WorldScreenEngagementFrame.Room]);
         desktop.Chords++;
 
         Assert.Null(@object: deviceFree.TakeWarp());

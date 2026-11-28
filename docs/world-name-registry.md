@@ -871,6 +871,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `screens[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `screens[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
 | `screens[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
+| `screens[].route.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `screens[].magazine.entries[][machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `screens[].magazine.entries[][view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
 | `screens[].magazine.entries[][text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
@@ -980,6 +981,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `bodies.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `bodies.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `bodies.capacityRow` | State | Names | Read | `WorldBodiesDefaults.CapacityRow` |
+| `bodies.seatPose.position` | State | Binding | Binding | `WorldSeatSpawnPose.Position` |
 | `seatDefaults.seatCameraFeel.gyro.deadZone` | State | Binding | Binding | `WorldSeatGyro.DeadZoneRaw` |
 | `seatDefaults.seatCameraFeel.gyro.yaw` | State | Binding | Binding | `WorldSeatGyro.YawRaw` |
 | `seatDefaults.seatCameraFeel.gyro.pitch` | State | Binding | Binding | `WorldSeatGyro.PitchRaw` |
@@ -1450,6 +1452,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.board.verdict` | State | Names | Read | `WorldPlacementBoard.Verdict` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.board.move` | State | Names | Read | `WorldPlacementBoard.Move` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.board.plan` | State | Names | Read | `WorldPlacementBoard.Plan` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.board.engage.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.parent` | Placement | Names | Read | `WorldPlacement.Parent` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.deal.row` | State | Names | Read | `WorldPlacementDeal.Row` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.deal.variants.row` | State | Names | Read | `WorldPlacementDealVariants.Row` |
@@ -1475,6 +1478,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.origin` | State | Binding | Binding | `WorldPlacementNet.Origin` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.across` | State | Binding | Binding | `WorldPlacementNet.Across` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.up` | State | Binding | Binding | `WorldPlacementNet.Up` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.gravity` | State | Binding | Binding | `WorldPlacementNet.Gravity` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.opening.by` | State | Binding | Binding | `WorldNetOpening.By` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -2058,6 +2062,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.board.verdict` | State | Names | Read | `WorldPlacementBoard.Verdict` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.board.move` | State | Names | Read | `WorldPlacementBoard.Move` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.board.plan` | State | Names | Read | `WorldPlacementBoard.Plan` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.board.engage.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.parent` | Placement | Names | Read | `WorldPlacement.Parent` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.deal.row` | State | Names | Read | `WorldPlacementDeal.Row` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.deal.variants.row` | State | Names | Read | `WorldPlacementDealVariants.Row` |
@@ -2083,6 +2088,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.origin` | State | Binding | Binding | `WorldPlacementNet.Origin` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.across` | State | Binding | Binding | `WorldPlacementNet.Across` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.up` | State | Binding | Binding | `WorldPlacementNet.Up` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.gravity` | State | Binding | Binding | `WorldPlacementNet.Gravity` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.opening.by` | State | Binding | Binding | `WorldNetOpening.By` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -2666,6 +2672,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.board.verdict` | State | Names | Read | `WorldPlacementBoard.Verdict` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.board.move` | State | Names | Read | `WorldPlacementBoard.Move` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.board.plan` | State | Names | Read | `WorldPlacementBoard.Plan` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.board.engage.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.parent` | Placement | Names | Read | `WorldPlacement.Parent` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.deal.row` | State | Names | Read | `WorldPlacementDeal.Row` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.deal.variants.row` | State | Names | Read | `WorldPlacementDealVariants.Row` |
@@ -2691,6 +2698,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.origin` | State | Binding | Binding | `WorldPlacementNet.Origin` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.across` | State | Binding | Binding | `WorldPlacementNet.Across` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.up` | State | Binding | Binding | `WorldPlacementNet.Up` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.gravity` | State | Binding | Binding | `WorldPlacementNet.Gravity` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.opening.by` | State | Binding | Binding | `WorldNetOpening.By` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -2975,6 +2983,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].carry.offset` | State | Binding | Binding | `WorldCarry.Offset` |
 | `kits.rows[].mount.seat` | State | Binding | Binding | `WorldMount.Seat` |
 | `kits.rows[].mount.exit` | State | Binding | Binding | `WorldMount.Exit` |
+| `kits.rows[].mount.board.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `kits.assignment.rows` | State | Binding | Binding | `WorldRowAssignment.Rows` |
 | `bindingOverlays[].document.chords[].group` | State | Binding | Binding | `BindingChordDefinition.Group` |
 | `bindingOverlays[].document.contexts[].group` | State | Binding | Binding | `BindingContextDefinition.Group` |
@@ -3139,6 +3148,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].board.verdict` | State | Names | Read | `WorldPlacementBoard.Verdict` |
 | `placements.rows[].board.move` | State | Names | Read | `WorldPlacementBoard.Move` |
 | `placements.rows[].board.plan` | State | Names | Read | `WorldPlacementBoard.Plan` |
+| `placements.rows[].board.engage.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `placements.rows[].parent` | Placement | Names | Read | `WorldPlacement.Parent` |
 | `placements.rows[].deal.row` | State | Names | Read | `WorldPlacementDeal.Row` |
 | `placements.rows[].deal.variants.row` | State | Names | Read | `WorldPlacementDealVariants.Row` |
@@ -3164,6 +3174,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].net.origin` | State | Binding | Binding | `WorldPlacementNet.Origin` |
 | `placements.rows[].net.across` | State | Binding | Binding | `WorldPlacementNet.Across` |
 | `placements.rows[].net.up` | State | Binding | Binding | `WorldPlacementNet.Up` |
+| `placements.rows[].net.gravity` | State | Binding | Binding | `WorldPlacementNet.Gravity` |
 | `placements.rows[].net.opening.by` | State | Binding | Binding | `WorldNetOpening.By` |
 | `placements.rows[].net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `placements.rows[].net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -3306,91 +3317,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `views.seatControl.headingFrame` | State | Binding | Binding | `WorldSeatViewControl.HeadingFrame` |
 | `views.seatControl.headingFrame.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `views.seatControl.headingFrame{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][anchor].subject[placement].placementId` | Placement | Names | Read | `WorldCameraSubject.Placement.PlacementId` |
-| `views.cameraRig.operations[][anchor].subject[worldPoint].point` | State | Binding | Binding | `WorldCameraSubject.WorldPoint.Point` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].x` | State | Binding | Binding | `WorldCameraSubject.BoundPoint.X` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].y` | State | Binding | Binding | `WorldCameraSubject.BoundPoint.Y` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].y.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].y{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].z` | State | Binding | Binding | `WorldCameraSubject.BoundPoint.Z` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].z.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][anchor].subject[boundPoint].z{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][offset].value` | State | Binding | Binding | `WorldCameraProgramOp.Offset.Value` |
-| `views.cameraRig.operations[][lookAt].subject[placement].placementId` | Placement | Names | Read | `WorldCameraSubject.Placement.PlacementId` |
-| `views.cameraRig.operations[][lookAt].subject[worldPoint].point` | State | Binding | Binding | `WorldCameraSubject.WorldPoint.Point` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].x` | State | Binding | Binding | `WorldCameraSubject.BoundPoint.X` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].x.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].x{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].y` | State | Binding | Binding | `WorldCameraSubject.BoundPoint.Y` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].y.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].y{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].z` | State | Binding | Binding | `WorldCameraSubject.BoundPoint.Z` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].z.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][lookAt].subject[boundPoint].z{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][lookAt].targetOffset` | State | Binding | Binding | `WorldCameraProgramOp.LookAt.TargetOffset` |
-| `views.cameraRig.operations[][orbit].yaw` | State | Binding | Binding | `WorldCameraProgramOp.Orbit.Yaw` |
-| `views.cameraRig.operations[][orbit].yaw.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][orbit].yaw{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][orbit].pitch` | State | Binding | Binding | `WorldCameraProgramOp.Orbit.Pitch` |
-| `views.cameraRig.operations[][orbit].pitch.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][orbit].pitch{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][orbit].pivotOffset` | State | Binding | Binding | `WorldCameraProgramOp.Orbit.PivotOffset` |
-| `views.cameraRig.operations[][path].fraction` | State | Binding | Binding | `WorldCameraProgramOp.Path.Fraction` |
-| `views.cameraRig.operations[][path].fraction.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][path].fraction{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][dynamics].row` | Dynamics | Names | Binding | `WorldCameraProgramOp.Dynamics.Row` |
-| `views.cameraRig.operations[][fieldOfView].fieldOfViewRadians` | State | Binding | Binding | `WorldCameraProgramOp.FieldOfView.FieldOfViewRadians` |
-| `views.cameraRig.operations[][fieldOfView].fieldOfViewRadians.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][fieldOfView].fieldOfViewRadians{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][blend].weight` | State | Binding | Binding | `WorldCameraProgramOp.Blend.Weight` |
-| `views.cameraRig.operations[][blend].weight.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][blend].weight{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][selectProgram].key` | State | Binding | Binding | `WorldCameraProgramOp.SelectProgram.Key` |
-| `views.cameraRig.operations[][selectProgram].key.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][selectProgram].key{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][firstPerson].eyePoint` | State | Binding | Binding | `WorldCameraProgramOp.FirstPerson.EyePoint` |
-| `views.cameraRig.operations[][firstPerson].active` | State | Binding | Binding | `WorldCameraProgramOp.FirstPerson.Active` |
-| `views.cameraRig.operations[][firstPerson].active.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][firstPerson].active{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].cutaway` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.Cutaway` |
-| `views.cameraRig.operations[][clearance].cutaway.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].cutaway{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].eyeRadius` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.EyeRadius` |
-| `views.cameraRig.operations[][clearance].eyeRadius.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].eyeRadius{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].surfaceSkin` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.SurfaceSkin` |
-| `views.cameraRig.operations[][clearance].surfaceSkin.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].surfaceSkin{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].maxRise` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.MaxRise` |
-| `views.cameraRig.operations[][clearance].maxRise.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].maxRise{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].minimumBoom` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.MinimumBoom` |
-| `views.cameraRig.operations[][clearance].minimumBoom.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].minimumBoom{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].fadeStart` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.FadeStart` |
-| `views.cameraRig.operations[][clearance].fadeStart.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].fadeStart{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].fadeEnd` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.FadeEnd` |
-| `views.cameraRig.operations[][clearance].fadeEnd.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].fadeEnd{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].closeTargetStartFraction` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.CloseTargetStartFraction` |
-| `views.cameraRig.operations[][clearance].closeTargetStartFraction.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].closeTargetStartFraction{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].closeTargetFullFraction` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.CloseTargetFullFraction` |
-| `views.cameraRig.operations[][clearance].closeTargetFullFraction.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].closeTargetFullFraction{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].nearMargin` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.NearMargin` |
-| `views.cameraRig.operations[][clearance].nearMargin.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].nearMargin{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].retractionSkin` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.RetractionSkin` |
-| `views.cameraRig.operations[][clearance].retractionSkin.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].retractionSkin{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].obstructedTargetSkin` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.ObstructedTargetSkin` |
-| `views.cameraRig.operations[][clearance].obstructedTargetSkin.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].obstructedTargetSkin{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `views.cameraRig.operations[][clearance].closeTargetOffset` | State | Binding | Binding | `WorldCameraProgramOp.Clearance.CloseTargetOffset` |
 | `views.graphs[].parameters` | State | Binding | Binding | `WorldViewGraph.Parameters` |
 | `views.graphs[].parameters{*}{*}.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `views.graphs[].parameters{*}{*}{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -4038,6 +3964,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.board.verdict` | State | Names | Read | `WorldPlacementBoard.Verdict` |
 | `rules[].effects[][upsertPlacement].placement.board.move` | State | Names | Read | `WorldPlacementBoard.Move` |
 | `rules[].effects[][upsertPlacement].placement.board.plan` | State | Names | Read | `WorldPlacementBoard.Plan` |
+| `rules[].effects[][upsertPlacement].placement.board.engage.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `rules[].effects[][upsertPlacement].placement.parent` | Placement | Names | Read | `WorldPlacement.Parent` |
 | `rules[].effects[][upsertPlacement].placement.deal.row` | State | Names | Read | `WorldPlacementDeal.Row` |
 | `rules[].effects[][upsertPlacement].placement.deal.variants.row` | State | Names | Read | `WorldPlacementDealVariants.Row` |
@@ -4063,6 +3990,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.net.origin` | State | Binding | Binding | `WorldPlacementNet.Origin` |
 | `rules[].effects[][upsertPlacement].placement.net.across` | State | Binding | Binding | `WorldPlacementNet.Across` |
 | `rules[].effects[][upsertPlacement].placement.net.up` | State | Binding | Binding | `WorldPlacementNet.Up` |
+| `rules[].effects[][upsertPlacement].placement.net.gravity` | State | Binding | Binding | `WorldPlacementNet.Gravity` |
 | `rules[].effects[][upsertPlacement].placement.net.opening.by` | State | Binding | Binding | `WorldNetOpening.By` |
 | `rules[].effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -4664,6 +4592,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.board.verdict` | State | Names | Read | `WorldPlacementBoard.Verdict` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.board.move` | State | Names | Read | `WorldPlacementBoard.Move` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.board.plan` | State | Names | Read | `WorldPlacementBoard.Plan` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.board.engage.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.parent` | Placement | Names | Read | `WorldPlacement.Parent` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.deal.row` | State | Names | Read | `WorldPlacementDeal.Row` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.deal.variants.row` | State | Names | Read | `WorldPlacementDealVariants.Row` |
@@ -4689,6 +4618,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.origin` | State | Binding | Binding | `WorldPlacementNet.Origin` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.across` | State | Binding | Binding | `WorldPlacementNet.Across` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.up` | State | Binding | Binding | `WorldPlacementNet.Up` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.net.gravity` | State | Binding | Binding | `WorldPlacementNet.Gravity` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.opening.by` | State | Binding | Binding | `WorldNetOpening.By` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -5313,6 +5243,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.board.verdict` | State | Names | Read | `WorldPlacementBoard.Verdict` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.board.move` | State | Names | Read | `WorldPlacementBoard.Move` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.board.plan` | State | Names | Read | `WorldPlacementBoard.Plan` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.board.engage.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.parent` | Placement | Names | Read | `WorldPlacement.Parent` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.deal.row` | State | Names | Read | `WorldPlacementDeal.Row` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.deal.variants.row` | State | Names | Read | `WorldPlacementDealVariants.Row` |
@@ -5338,6 +5269,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.origin` | State | Binding | Binding | `WorldPlacementNet.Origin` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.across` | State | Binding | Binding | `WorldPlacementNet.Across` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.up` | State | Binding | Binding | `WorldPlacementNet.Up` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.net.gravity` | State | Binding | Binding | `WorldPlacementNet.Gravity` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.opening.by` | State | Binding | Binding | `WorldNetOpening.By` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -5904,6 +5836,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.board.verdict` | State | Names | Read | `WorldPlacementBoard.Verdict` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.board.move` | State | Names | Read | `WorldPlacementBoard.Move` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.board.plan` | State | Names | Read | `WorldPlacementBoard.Plan` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.board.engage.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.parent` | Placement | Names | Read | `WorldPlacement.Parent` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.deal.row` | State | Names | Read | `WorldPlacementDeal.Row` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.deal.variants.row` | State | Names | Read | `WorldPlacementDealVariants.Row` |
@@ -5929,6 +5862,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.origin` | State | Binding | Binding | `WorldPlacementNet.Origin` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.across` | State | Binding | Binding | `WorldPlacementNet.Across` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.up` | State | Binding | Binding | `WorldPlacementNet.Up` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.net.gravity` | State | Binding | Binding | `WorldPlacementNet.Gravity` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.opening.by` | State | Binding | Binding | `WorldNetOpening.By` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.opening.by.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.net.opening.by{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -6167,6 +6101,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][releaseProducer].key` | State | Key | Read | `WorldEffect.ReleaseProducer.Key` |
 | `generators[].name` | Generator | Declares |  | `GeneratorRow.Name` |
 | `adjacencies[].boundary.center` | State | Binding | Binding | `WorldAdjacencyBoundary.Center` |
+| `seatModes[].states[].possess` | Placement | Names | Read | `WorldSeatModeState.Possess` |
 | `probes[].inputs{*}[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
 | `probes[].bindings[][parameter].range` | State | Binding | Binding | `WorldProbeBinding.Parameter.Range` |
 | `curves[].knots[].position` | State | Binding | Binding | `WorldCurveKnot.Position` |
@@ -6404,13 +6339,14 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `screens[].source[text].foreground` | `WorldScreenSource.Text.Foreground` | a color literal |
 | `screens[].source[text].background` | `WorldScreenSource.Text.Background` | a color literal |
 | `screens[].source[probe].id` | `WorldScreenSource.Probe.Id` | a probe id |
-| `screens[].route.engageChannel` | `WorldScreenRoute.EngageChannel` | logical input channels |
 | `screens[].route.cycleChannel` | `WorldScreenRoute.CycleChannel` | logical input channels |
 | `screens[].route.channels` | `WorldScreenRoute.Channels` | logical input channels |
 | `screens[].route.kit` | `WorldScreenRoute.Kit` | a kit in the composed world |
 | `screens[].route.ports` | `WorldScreenRoute.Ports` | a selector in the machine provider vocabulary |
 | `screens[].route.display.fill` | `WorldScreenDisplay.Fill` | a color literal |
 | `screens[].route.regions[].id` | `WorldPointerRegion.Id` | a pointer region name |
+| `screens[].route.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `screens[].route.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `screens[].solid.passes` | `WorldSolid.Passes` | a per-body slot name |
 | `screens[].magazine.entries[][machine].output` | `WorldScreenSource.Machine.Output` | a selector in the machine provider vocabulary |
 | `screens[].magazine.entries[][producer].id` | `WorldScreenSource.Producer.Id` | an image producer id |
@@ -6848,7 +6784,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].routes.fallback.destination` | `WorldFaceRoute.Destination` | a destination name |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].routes.fallback.counterpart` | `WorldFaceRoute.Counterpart` | a counterpart in the destination world |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].routes.fallback.fallback` | `WorldFaceRoute.Fallback` | a fallback color |
-| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.board.engage.channel` | `WorldTabletopEngage.Channel` | logical input channels |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.board.engage.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.board.engage.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.deal.reflow.costKey` | `WorldPlacementReflow.CostKey` | a literal payer cell key |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.spatial[].name` | `WorldPlacementSpatialVolume.Name` | a placement-local spatial volume name |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.spatial[].channel` | `WorldPlacementSpatialVolume.Channel` | an author-defined spatial influence channel |
@@ -7303,7 +7240,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].routes.fallback.destination` | `WorldFaceRoute.Destination` | a destination name |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].routes.fallback.counterpart` | `WorldFaceRoute.Counterpart` | a counterpart in the destination world |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].routes.fallback.fallback` | `WorldFaceRoute.Fallback` | a fallback color |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.board.engage.channel` | `WorldTabletopEngage.Channel` | logical input channels |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.board.engage.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.board.engage.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.deal.reflow.costKey` | `WorldPlacementReflow.CostKey` | a literal payer cell key |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.spatial[].name` | `WorldPlacementSpatialVolume.Name` | a placement-local spatial volume name |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.spatial[].channel` | `WorldPlacementSpatialVolume.Channel` | an author-defined spatial influence channel |
@@ -7758,7 +7696,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.destination` | `WorldFaceRoute.Destination` | a destination name |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.counterpart` | `WorldFaceRoute.Counterpart` | a counterpart in the destination world |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.fallback` | `WorldFaceRoute.Fallback` | a fallback color |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.board.engage.channel` | `WorldTabletopEngage.Channel` | logical input channels |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.board.engage.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.board.engage.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.deal.reflow.costKey` | `WorldPlacementReflow.CostKey` | a literal payer cell key |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.spatial[].name` | `WorldPlacementSpatialVolume.Name` | a placement-local spatial volume name |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.spatial[].channel` | `WorldPlacementSpatialVolume.Channel` | an author-defined spatial influence channel |
@@ -8008,7 +7947,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].tether.detachChannel` | `WorldTether.DetachChannel` | logical input channels |
 | `kits.rows[].tether.reelChannel` | `WorldTether.ReelChannel` | logical input channels |
 | `kits.rows[].tether.modeState` | `WorldTether.ModeState` | a per-body slot name |
-| `kits.rows[].mount.board.channel` | `WorldMountBoard.Channel` | logical input channels |
+| `kits.rows[].mount.board.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `kits.rows[].mount.board.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `kits.rows[].mount.camera` | `WorldMount.Camera` | a camera program name |
 | `kits.assignment.sequence.name` | `WorldSequence.Name` | a sequence name |
 | `kits.assignment.select[].name` | `WorldRowSelector.Name` | a row selector's name |
@@ -8109,7 +8049,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].faceSources[].routes.fallback.destination` | `WorldFaceRoute.Destination` | a destination name |
 | `placements.rows[].faceSources[].routes.fallback.counterpart` | `WorldFaceRoute.Counterpart` | a counterpart in the destination world |
 | `placements.rows[].faceSources[].routes.fallback.fallback` | `WorldFaceRoute.Fallback` | a fallback color |
-| `placements.rows[].board.engage.channel` | `WorldTabletopEngage.Channel` | logical input channels |
+| `placements.rows[].board.engage.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `placements.rows[].board.engage.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `placements.rows[].deal.reflow.costKey` | `WorldPlacementReflow.CostKey` | a literal payer cell key |
 | `placements.rows[].spatial[].name` | `WorldPlacementSpatialVolume.Name` | a placement-local spatial volume name |
 | `placements.rows[].spatial[].channel` | `WorldPlacementSpatialVolume.Channel` | an author-defined spatial influence channel |
@@ -8169,13 +8110,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `views.seatRig.operations[][blend].b` | `WorldCameraProgramOp.Blend.B` | a camera program name |
 | `views.seatRig.operations[][selectProgram].cases[].program` | `WorldCameraSelectCase.Program` | a camera program name |
 | `views.seatRig.operations[][selectProgram].default` | `WorldCameraProgramOp.SelectProgram.Default` | a camera program name |
-| `views.cameraRig.name` | `WorldCameraProgram.Name` | a camera program name |
-| `views.cameraRig.version` | `WorldCameraProgram.Version` | a schema or program version |
-| `views.cameraRig.operations[][path].curve` | `WorldCameraProgramOp.Path.Curve` | a curve name |
-| `views.cameraRig.operations[][blend].a` | `WorldCameraProgramOp.Blend.A` | a camera program name |
-| `views.cameraRig.operations[][blend].b` | `WorldCameraProgramOp.Blend.B` | a camera program name |
-| `views.cameraRig.operations[][selectProgram].cases[].program` | `WorldCameraSelectCase.Program` | a camera program name |
-| `views.cameraRig.operations[][selectProgram].default` | `WorldCameraProgramOp.SelectProgram.Default` | a camera program name |
 | `views.shaderToolchain` | `WorldViewDefaults.ShaderToolchain` | a shader toolchain id |
 | `views.graphs[].name` | `WorldViewGraph.Name` | a view graph instance name |
 | `views.graphs[].source` | `WorldViewGraph.Source` | a view graph's source is a document path |
@@ -8550,7 +8484,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.destination` | `WorldFaceRoute.Destination` | a destination name |
 | `rules[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.counterpart` | `WorldFaceRoute.Counterpart` | a counterpart in the destination world |
 | `rules[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.fallback` | `WorldFaceRoute.Fallback` | a fallback color |
-| `rules[].effects[][upsertPlacement].placement.board.engage.channel` | `WorldTabletopEngage.Channel` | logical input channels |
+| `rules[].effects[][upsertPlacement].placement.board.engage.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `rules[].effects[][upsertPlacement].placement.board.engage.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `rules[].effects[][upsertPlacement].placement.deal.reflow.costKey` | `WorldPlacementReflow.CostKey` | a literal payer cell key |
 | `rules[].effects[][upsertPlacement].placement.spatial[].name` | `WorldPlacementSpatialVolume.Name` | a placement-local spatial volume name |
 | `rules[].effects[][upsertPlacement].placement.spatial[].channel` | `WorldPlacementSpatialVolume.Channel` | an author-defined spatial influence channel |
@@ -9022,7 +8957,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.destination` | `WorldFaceRoute.Destination` | a destination name |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.counterpart` | `WorldFaceRoute.Counterpart` | a counterpart in the destination world |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.fallback` | `WorldFaceRoute.Fallback` | a fallback color |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.board.engage.channel` | `WorldTabletopEngage.Channel` | logical input channels |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.board.engage.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.board.engage.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.deal.reflow.costKey` | `WorldPlacementReflow.CostKey` | a literal payer cell key |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.spatial[].name` | `WorldPlacementSpatialVolume.Name` | a placement-local spatial volume name |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.spatial[].channel` | `WorldPlacementSpatialVolume.Channel` | an author-defined spatial influence channel |
@@ -9512,7 +9448,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].routes.fallback.destination` | `WorldFaceRoute.Destination` | a destination name |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].routes.fallback.counterpart` | `WorldFaceRoute.Counterpart` | a counterpart in the destination world |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].routes.fallback.fallback` | `WorldFaceRoute.Fallback` | a fallback color |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.board.engage.channel` | `WorldTabletopEngage.Channel` | logical input channels |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.board.engage.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.board.engage.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.deal.reflow.costKey` | `WorldPlacementReflow.CostKey` | a literal payer cell key |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.spatial[].name` | `WorldPlacementSpatialVolume.Name` | a placement-local spatial volume name |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.spatial[].channel` | `WorldPlacementSpatialVolume.Channel` | an author-defined spatial influence channel |
@@ -9975,7 +9912,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.destination` | `WorldFaceRoute.Destination` | a destination name |
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.counterpart` | `WorldFaceRoute.Counterpart` | a counterpart in the destination world |
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].routes.fallback.fallback` | `WorldFaceRoute.Fallback` | a fallback color |
-| `interactions.interactions[].effects[][upsertPlacement].placement.board.engage.channel` | `WorldTabletopEngage.Channel` | logical input channels |
+| `interactions.interactions[].effects[][upsertPlacement].placement.board.engage.interaction.enter` | `WorldRouteInteraction.Enter` | a logical input channel |
+| `interactions.interactions[].effects[][upsertPlacement].placement.board.engage.interaction.leave` | `WorldRouteInteraction.Leave` | a logical input channel |
 | `interactions.interactions[].effects[][upsertPlacement].placement.deal.reflow.costKey` | `WorldPlacementReflow.CostKey` | a literal payer cell key |
 | `interactions.interactions[].effects[][upsertPlacement].placement.spatial[].name` | `WorldPlacementSpatialVolume.Name` | a placement-local spatial volume name |
 | `interactions.interactions[].effects[][upsertPlacement].placement.spatial[].channel` | `WorldPlacementSpatialVolume.Channel` | an author-defined spatial influence channel |
@@ -10220,7 +10158,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `seatModes[].name` | `WorldSeatModeFamily.Name` | a seat mode family name |
 | `seatModes[].defaultState` | `WorldSeatModeFamily.DefaultState` | a seat mode state token |
 | `seatModes[].states[].name` | `WorldSeatModeState.Name` | a seat mode state token |
-| `seatModes[].states[].target` | `WorldSeatModeState.Target` | a seat control target |
+| `seatModes[].states[].camera` | `WorldSeatModeState.Camera` | a camera program name |
 | `probes[].id` | `WorldProbe.Id` | a probe id |
 | `probes[].kind` | `WorldProbe.Kind` | a probe kind |
 | `probes[].inputs{*}[producer].id` | `WorldScreenSource.Producer.Id` | an image producer id |
@@ -10353,6 +10291,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `editor.bar.visible[state].text` | `OverlayPredicate.State.Text` | literal text |
 | `editor.bar.visible[reading].name` | `OverlayPredicate.Reading.Name` | a presentation reading's source name, in the readings vocabulary |
 | `editor.readOnlyLabel` | `WorldEditorDefaults.ReadOnlyLabel` | literal text |
+| `editor.mode.family` | `WorldEditorMode.Family` | a seat mode family name |
+| `editor.mode.activeState` | `WorldEditorMode.ActiveState` | a seat mode state token |
 | `timeline.clocks[].anchor.curve` | `WorldClockAnchor.Curve` | exact rational coefficients |
 | `commands[].name` | `WorldConsoleCommand.Name` | a console verb name, in the command registry's namespace |
 | `commands[].help` | `WorldConsoleCommand.Help` | literal text |

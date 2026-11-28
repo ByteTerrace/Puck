@@ -321,8 +321,7 @@ public sealed partial class WorldBody {
     }
     /// <summary>Moves the body to <paramref name="position"/> as continuous motion: its attitude, velocity
     /// and previous-pose anchor stay. A changed rigid pose invalidates its rest and contact latches. A client interpolates from where it was, where <see cref="Pose(FixedVector3,
-    /// FixedQ4816, FixedQ4816, FixedQ4816)"/> snaps. For a body a rule moves a short step every tick (the debug world's
-    /// lift car); a long move glided this way streaks across the gap for one tick.</summary>
+    /// FixedQ4816, FixedQ4816, FixedQ4816)"/> snaps. Use it for incremental movement. A long move interpolates across the gap for one tick.</summary>
     /// <param name="position">The new world position.</param>
     public void Glide(FixedVector3 position) {
         if (m_position == position) { return; }

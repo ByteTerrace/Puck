@@ -6602,6 +6602,7 @@ export type WorldBodiesDefaults = {
   disclosure?: WorldObserverDisclosure | null;
   scale?: string | null;
   sleepAfterSeconds?: number;
+  seatPose?: WorldSeatSpawnPose | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";
@@ -6777,7 +6778,7 @@ export type WorldCameraProgramOpAnchor = {
 };
 
 /**
- * Evaluates two other authored programs by name and linearly interpolates their resolved eye, target, and field of view — the whole document's camera-program table (every cameras[].rig plus views.seatRig/views.cameraRig/views.programs) is the namespace A/B resolve against. At most one per program; refused when it would create a reference cycle.
+ * Evaluates two other authored programs by name and linearly interpolates their resolved eye, target, and field of view — the whole document's camera-program table (every cameras[].rig plus views.seatRig/views.programs) is the namespace A/B resolve against. At most one per program; refused when it would create a reference cycle.
  */
 export type WorldCameraProgramOpBlend = {
   $type?: "blend";
@@ -6958,7 +6959,7 @@ export type WorldCameraProgramOpLookAt = {
    */
   worldAxes?: boolean;
   /**
-   * The finite target distance along the current subject's forward axis, used only when Subject is null.
+   * The finite target distance along the current subject's forward axis, used only when Subject is null. Zero supplies the direction alone.
    */
   focusDistance?: number;
   /**
@@ -7072,7 +7073,7 @@ export type WorldCameraSelectCase = {
    */
   value: number;
   /**
-   * The candidate program's name — the same blend namespace Blend resolves against (every cameras[].rig, plus views.seatRig/views.cameraRig/views.programs).
+   * The candidate program's name — the same blend namespace Blend resolves against (every cameras[].rig, plus views.seatRig/views.programs).
    */
   program: string;
 };
@@ -7780,11 +7781,11 @@ export type WorldDistributionRegionNoise = {
   /**
    * The patch admission level in [0, 1); higher = sparser patches.
    */
-  threshold?: number;
+  threshold: number;
   /**
    * Octave count, 1..4.
    */
-  octaves?: number;
+  octaves: number;
   /**
    * The hash seed, folded with the world seed.
    */
@@ -7899,6 +7900,10 @@ export type WorldEditorDefaults = {
    * The page label a building seat's bar shows in place of its page's own when the seat's principal may not edit placements.
    */
   readOnlyLabel: string;
+  /**
+   * The state that activates the editor, when authored.
+   */
+  mode?: WorldEditorMode | null;
 };
 
 export type WorldEditorGrid = {
@@ -7925,6 +7930,17 @@ export type WorldEditorGrid = {
 };
 
 export type WorldEditorGridMode = "Surface" | "Follow" | "Plane";
+
+export type WorldEditorMode = {
+  /**
+   * The declared seat mode family.
+   */
+  family: string;
+  /**
+   * The state that activates edit controls. A second toggle returns to the family's default.
+   */
+  activeState: string;
+};
 
 export type WorldEditorSnap = {
   /**
@@ -10304,8 +10320,8 @@ export type WorldInputModes = {
 export type WorldInputPattern = {
   name: string;
   steps: (WorldInputPatternStep | null)[];
-  maximumDurationSeconds?: number;
-  maximumGapSeconds?: number;
+  maximumDurationSeconds?: number | null;
+  maximumGapSeconds?: number | null;
   bufferTicks?: number | null;
   held?: (string | null)[] | null;
   consumptionGroup?: string | null;
@@ -10498,11 +10514,11 @@ export type WorldLatticeFillNoise = {
   /**
    * The patch admission level in [0, 1); higher = sparser patches.
    */
-  threshold?: number;
+  threshold: number;
   /**
    * Octave count, 1..4.
    */
-  octaves?: number;
+  octaves: number;
   /**
    * The hash seed, folded with the world seed.
    */
@@ -11009,7 +11025,7 @@ export type WorldMount = {
    */
   exit: DocumentVector3;
   /**
-   * The press that boards the body and leaves it, or null for a body boarded only by a composed control set.
+   * Optional interaction and reach for boarding the body.
    */
   board?: WorldMountBoard | null;
   /**
@@ -11020,13 +11036,17 @@ export type WorldMount = {
 
 export type WorldMountBoard = {
   /**
-   * The declared channel whose press boards and leaves.
-   */
-  channel: string;
-  /**
-   * The distance, in world units at full scale, from the body's origin within which the press boards. Positive.
+   * Positive reach in world units at full scale.
    */
   radius: number;
+  /**
+   * Optional input edges for composing and releasing this route.
+   */
+  interaction?: WorldRouteInteraction | null;
+  /**
+   * Metric for measuring the route's reach.
+   */
+  distance?: WorldRouteDistance | null;
 };
 
 export type WorldMusicRow = {
@@ -11251,11 +11271,11 @@ export type WorldNetOpening = {
    */
   halfHeight: number;
   /**
-   * The seconds a closed net takes to open fully; positive.
+   * The seconds a closed net takes to open fully. Zero applies the change on the next tick.
    */
   openSeconds?: number;
   /**
-   * The seconds an open net takes to close fully; positive.
+   * The seconds an open net takes to close fully. Zero applies the change on the next tick.
    */
   closeSeconds?: number;
   /**
@@ -11322,6 +11342,17 @@ export type WorldPatch = {
    * The SHA-256 hex64 of the referenced document's canonical bytes.
    */
   hash: string;
+};
+
+export type WorldPatrolSample = {
+  /**
+   * Normalized horizontal coordinate, from the left.
+   */
+  x?: number;
+  /**
+   * Normalized vertical coordinate, from the top.
+   */
+  y?: number;
 };
 
 /**
@@ -11461,7 +11492,7 @@ export type WorldPlacementAttach = {
 };
 
 /**
- * A placement's board facet — the tabletop primitive. Anchors a state.lattices Grid topology (which already carries its own world-space origin/cellSize frame) to this placement, so a chess set, a checkers board, or a card table is one placement/body carrying one topology — carriable as a unit once an attachment primitive picks it up. A topology is carried by at most one placement (validated). Occupancy is the only row the engine reads; Turn/Verdict/ Move/Plan are author-named convenience bindings world.tabletop echoes together — ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive rather than a chess-specific feature.
+ * A placement's board facet — the tabletop primitive. Anchors a state.lattices Grid topology (which already carries its own world-space origin/cellSize frame) to this placement, so a board and its topology share one placement — carriable as a unit once an attachment primitive picks it up. A topology is carried by at most one placement (validated). Occupancy is the only row the engine reads; Turn/Verdict/ Move/Plan are author-named convenience bindings world.tabletop echoes together — ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive and can be shared across board designs.
  */
 export type WorldPlacementBoard = {
   /**
@@ -11767,9 +11798,9 @@ export type WorldPlacementNet = {
    */
   sleepSeconds?: number;
   /**
-   * The acceleration every free node falls at along world down, in metres a second squared; non-negative.
+   * World-space acceleration of free nodes in metres per second squared. Omission gives zero.
    */
-  gravity?: number;
+  gravity?: DocumentVector3;
   /**
    * Where and how the net parts while a state cell says open (WorldNetOpening), or null for a net that never parts.
    */
@@ -12090,7 +12121,7 @@ export type WorldPlacementTranslation = [number, number, number] | string;
  */
 export type WorldPlacementTurn = {
   /**
-   * The clock the rate multiplies, in the clock's own unit (gallery seconds, say); usually a state binding to a slot that advances.
+   * The clock the rate multiplies, in the clock's own unit; usually a state binding to a slot that advances.
    */
   clock: BindableScalar;
   /**
@@ -14592,6 +14623,46 @@ export type WorldRouteChapter = {
   timeoutSeconds?: number;
 };
 
+/**
+ * Measures distance for route admission in three dimensions or in a bounded slab.
+ */
+export type WorldRouteDistance = {
+  /**
+   * The slab normal. A missing normal measures spherical distance. In slab mode, radius bounds both the perpendicular distance from the plane and the distance projected onto it.
+   */
+  axis?: DocumentVector3;
+  /**
+   * Optional slab half-depth in world units. Omission uses the reach.
+   */
+  halfDepth?: number | null;
+};
+
+/**
+ * Input edges and selection order for a route target. An omitted interaction leaves route composition to commands. Engaging targets are ranked by priority, then distance, then tie priority.
+ */
+export type WorldRouteInteraction = {
+  /**
+   * Channel whose rising edge composes the route.
+   */
+  enter?: string | null;
+  /**
+   * Channel whose rising edge releases the route.
+   */
+  leave?: string | null;
+  /**
+   * Whether to drop the operator's own-body route while composing.
+   */
+  exclusive?: boolean;
+  /**
+   * Larger values win before comparing distances.
+   */
+  priority?: number;
+  /**
+   * Larger values win when priorities and distances match.
+   */
+  tiePriority?: number;
+};
+
 export type WorldRouteStep = WorldRouteStepPoseBody | WorldRouteStepLine | WorldRouteStepGo | WorldRouteStepCross | WorldRouteStepFly | WorldRouteStepRest | WorldRouteStepPressAction | null;
 
 export type WorldRouteStepCross = {
@@ -15032,6 +15103,8 @@ export type WorldScreenDisplay = {
   fill?: string | null;
 };
 
+export type WorldScreenEngagementFrame = "Room" | "Picture" | "Held";
+
 export type WorldScreenMagazine = {
   /**
    * The ordered source list (at least one entry).
@@ -15042,7 +15115,7 @@ export type WorldScreenMagazine = {
    */
   selected?: number;
   /**
-   * Whether advancing past the last entry returns to the first (the arcade cabinet's wrapping cycle); when false the selector clamps at both ends.
+   * Whether advancing past the last entry returns to the first; when false the selector clamps at both ends.
    */
   wrap?: boolean;
 };
@@ -15126,11 +15199,7 @@ export type WorldScreenRoute = {
    */
   autoInsert?: boolean;
   /**
-   * The world-event channel whose arrival on a body engages this screen, or null (the default) for a route that does not answer gestures. The author chooses this name freely; the engine never special-cases a spelling. Omitted from the wire when null.
-   */
-  engageChannel?: string | null;
-  /**
-   * Same, for advancing the magazine selector. Omitted from the wire when null.
+   * Channel for advancing the magazine selector.
    */
   cycleChannel?: string | null;
   /**
@@ -15138,7 +15207,7 @@ export type WorldScreenRoute = {
    */
   channels?: (string | null)[] | null;
   /**
-   * The Name whose Pad map an application onto this screen wears, or null for the engine's default pad map. The named kit must carry a pad map — refused by name otherwise. Omitted from the wire when null.
+   * The Name whose Pad map an application onto this screen uses. A missing or empty map forwards no pad input. Omitted from the wire when null.
    */
   kit?: string | null;
   /**
@@ -15161,6 +15230,22 @@ export type WorldScreenRoute = {
    * The named rectangles of the face a Simulation screen's pointer read hit-tests (WorldPointerRegion), or null for none. Only a Simulation route may author them. Omitted from the wire when null.
    */
   regions?: (WorldPointerRegion | null)[] | null;
+  /**
+   * Optional input edges for composing and releasing this route.
+   */
+  interaction?: WorldRouteInteraction | null;
+  /**
+   * Metric for measuring the route's reach.
+   */
+  distance?: WorldRouteDistance | null;
+  /**
+   * Whether a carried screen is usable only by its current holder.
+   */
+  holderOnly?: boolean;
+  /**
+   * The initial view followed by the views selected by successive frame commands. Omission keeps the room view.
+   */
+  frames?: WorldScreenEngagementFrame[] | null;
 };
 
 /**
@@ -15349,7 +15434,7 @@ export type WorldSearchRow = {
    */
   verdict?: string | null;
   /**
-   * The candidate shapes the walk enumerates, in declared order, ahead of token and target/direction; absent or empty, the one default shape (Relocate, displace: true).
+   * The candidate shapes the walk enumerates, in declared order, ahead of token and target or direction. Omission or an empty list yields no candidates.
    */
   shapes?: (WorldSearchShape | null)[] | null;
   /**
@@ -15437,6 +15522,10 @@ export type WorldSearchShapeJump = {
    * How many hops one candidate may chain.
    */
   maxHops?: number;
+  /**
+   * Whether each hop evicts the tokens it passes over.
+   */
+  displace?: boolean;
 };
 
 export type WorldSearchShapePromote = {
@@ -15449,6 +15538,10 @@ export type WorldSearchShapePromote = {
    * The codes a token may take, at most MaxPromotions.
    */
   to: number[];
+  /**
+   * Whether the tokens standing on the target leave the board.
+   */
+  displace?: boolean;
 };
 
 export type WorldSearchShapeRelocate = {
@@ -15602,9 +15695,13 @@ export type WorldSeatModeState = {
    */
   name: string;
   /**
-   * The control application this state drives, or null for an ordinary state (the seat drives its own body normally). "camera" is the only admitted value: entering the state possesses the seat's declared camera body (see CameraPlacementIdPrefix) through the authority's input runtime and ordinary Engage door, diverting the seat's own body intent to Idle and resolving its view through views.cameraRig instead.
+   * Inhabited placements this state possesses, indexed by local seat slot. A missing entry leaves that seat's route unchanged.
    */
-  target?: string | null;
+  possess?: (string | null)[] | null;
+  /**
+   * Optional named view program selected by the state.
+   */
+  camera?: string | null;
 };
 
 export type WorldSeatProgram = {
@@ -15727,6 +15824,17 @@ export type WorldSeatProgramOpTurn = {
 };
 
 export type WorldSeatRiseDirection = "Up" | "Down";
+
+export type WorldSeatSpawnPose = {
+  /**
+   * The world-space position.
+   */
+  position?: DocumentVector3;
+  /**
+   * Yaw in degrees.
+   */
+  yawDegrees?: number;
+};
 
 export type WorldSeatViewControl = {
   /**
@@ -16377,7 +16485,7 @@ export type WorldStateRow = {
    */
   witness?: string;
   /**
-   * A state row's federated import: the row holds another world's published value, the value of a row that world discloses to this one, and only that world writes it. The world it follows is a global destination this document declares; its authority observes that world as a session and adopts the delivered value at a tick boundary, as an ordinary state write its tape records, whenever this row no longer reads what the followed row reads. One value therefore has one writer, the authority that owns it, wherever it is read: the moon's day is the debug world's day, a lever's pull in one world is a fact the other world's rules read, and neither world reaches into the other's state.
+   * A state row's federated import: the row holds another world's published value, the value of a row that world discloses to this one, and only that world writes it. The world it follows is a global destination this document declares; its authority observes that world as a session and adopts the delivered value at a tick boundary, as an ordinary state write its tape records, whenever this row no longer reads what the followed row reads. One value has one writer, the authority that owns it. Rules can read the adopted value on either authority.
    */
   follows?: {
     /**
@@ -16446,21 +16554,25 @@ export type WorldStorageDefaults = {
 };
 
 /**
- * A tabletop's engagement: a seat standing within Radius of the board's centre presses Channel (its context button) and sits down at the table, in the authored chair nearest it (Seats). The seat is captured (its avatar stands still) on a control placement:<id> application, its camera eases to a view of the whole board from that chair's side, and the same button leaves. While engaged, the world's rules read the seat's channels as play (channel(...)), and the board reads where the seat points (board(pointer, <row>, <seat>)), whether the seat sits at it (board(engaged, …)) and which chair's side it plays from (board(side, …)), so the game itself stays document rules.
+ * How a seat engages and views a surface backed by a topology.
  */
 export type WorldTabletopEngage = {
   /**
-   * The declared channel whose press engages and leaves the table.
+   * The positive reach in world units.
    */
-  channel: string;
+  radius: number;
   /**
-   * How near the board's centre, on the ground plane in world units, a seat must stand to engage. Positive.
+   * Optional input edges for composing and releasing this route.
    */
-  radius?: number;
+  interaction?: WorldRouteInteraction | null;
   /**
-   * The board view's elevation above the horizontal, in degrees: 90 looks straight down, smaller leans toward the seat's side. In (0, 90].
+   * Metric for measuring the route's reach.
    */
-  pitch?: number;
+  distance?: WorldRouteDistance | null;
+  /**
+   * The board view's elevation above the horizontal, in degrees: 90 looks straight down, smaller leans toward the seat's side. Omit it to keep the current view. In (0, 90].
+   */
+  pitch?: number | null;
   /**
    * World units of room the board view leaves around the board's footprint. Non-negative.
    */
@@ -16470,7 +16582,7 @@ export type WorldTabletopEngage = {
    */
   surface?: number;
   /**
-   * The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands (SeatSide). Absent, the table has a chair at each of its four edges. A board laid out for one player's view (a solitaire tableau, a lectern behind the board) names the chair it is laid out for, so its layout and controls read the right way round wherever the player walks up.
+   * The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands. Omission supplies no chairs.
    */
   seats?: (WorldTabletopSeat | null)[] | null;
 };
@@ -16946,10 +17058,6 @@ export type WorldViewDefaults = {
    */
   seatControl?: WorldSeatViewControl | null;
   /**
-   * The program a seat's view resolves through while its published mode state targets CameraTarget — null for a world that authors no camera-targeting mode state. Resolved through the ordinary Puck.World.Client.WorldCameraRigCompiler pipeline against whichever body the seat currently perceives from (the possessed camera body — see Puck.World.Server.WorldEngagement), exactly like SeatRig resolves against the seat's own avatar; no bespoke per-frame integrator reads this field.
-   */
-  cameraRig?: WorldCameraProgram | null;
-  /**
    * The directory holding the graph compiler's dxc, or null to resolve it by bare name through the ordinary executable search path — never an environment variable.
    */
   shaderToolchain?: string | null;
@@ -16989,6 +17097,10 @@ export type WorldViewDefaults = {
    * How early the world's portals warm the worlds behind them, in metres of walk, or null for DefaultPortalLead; PortalLead is what a reader resolves through. Finite and non-negative.
    */
   portalLead?: number | null;
+  /**
+   * Additional normalized viewport coordinates for the patrol tool.
+   */
+  patrolSamples?: WorldPatrolSample[] | null;
   /**
    * Gets the authored limit on nested screens, or null for the default limit.
    */

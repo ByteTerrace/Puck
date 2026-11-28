@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Assets.Documents;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.World.Protocol;
@@ -51,8 +52,10 @@ public sealed class TabletopEngagementLawTests {
                         Topology: TopologyName,
                         Occupancy: OccupancyRowName,
                         Engage: (!engageable ? null : (engage ?? new WorldTabletopEngage(
-                            Channel: Interact,
-                            Radius: 3d
+                            Interaction: new(Enter: Interact, Leave: Interact, Exclusive: true),
+                            Distance: new(new DocumentVector3(0, 1, 0)),
+                            Radius: 3d,
+                            Seats: [new(180d), new(0d), new(90d), new(270d)]
                         )))
                     )
                 )]
@@ -248,9 +251,9 @@ public sealed class TabletopEngagementLawTests {
         var down = new FixedVector3(X: FixedQ4816.Zero, Y: -Full, Z: FixedQ4816.Zero);
 
         Assert.Equal(expected: new FixedVector3(X: FixedQ4816.FromInteger(value: 4L), Y: FixedQ4816.Zero, Z: Full), actual: WorldTabletopFrame.Centre(topology: topology));
-        var everyEdge = new WorldTabletopEngage(Channel: "interact");
-        var facingEachOther = new WorldTabletopEngage(Channel: "interact", Seats: [new WorldTabletopSeat(YawDegrees: 180d), new WorldTabletopSeat(YawDegrees: 0d)]);
-        var oneChair = new WorldTabletopEngage(Channel: "interact", Seats: [new WorldTabletopSeat(YawDegrees: 180d)]);
+        var everyEdge = new WorldTabletopEngage(Radius: 2.5d, Seats: [new(180d), new(0d), new(90d), new(270d)]);
+        var facingEachOther = new WorldTabletopEngage(Radius: 2.5d, Seats: [new WorldTabletopSeat(YawDegrees: 180d), new WorldTabletopSeat(YawDegrees: 0d)]);
+        var oneChair = new WorldTabletopEngage(Radius: 2.5d, Seats: [new WorldTabletopSeat(YawDegrees: 180d)]);
         var east = FixedVector3.FromVector3(value: new Vector3(x: 12f, y: 0f, z: 2f));
         var west = FixedVector3.FromVector3(value: new Vector3(x: -4f, y: 0f, z: 2f));
         var north = FixedVector3.FromVector3(value: new Vector3(x: 4f, y: 0f, z: 3f));
@@ -293,7 +296,7 @@ public sealed class TabletopEngagementLawTests {
         ), userMessage: cleanReason);
         Assert.False(condition: WorldDefinitionValidator.TryValidate(
             definition: Document(engage: new WorldTabletopEngage(
-                Channel: "wave",
+                Interaction: new(Enter: "wave"),
                 Margin: -1d,
                 Pitch: 0d,
                 Radius: 0d,
@@ -304,7 +307,7 @@ public sealed class TabletopEngagementLawTests {
         ));
 
         foreach (var expected in new[] {
-            "board.engage.channel 'wave' names no declared channel",
+            "board.engage.interaction.enter 'wave' names no declared channel",
             "board.engage.radius must be a finite positive distance",
             "board.engage.pitch must be in (0, 90] degrees",
             "board.engage.margin must be a finite non-negative distance",
