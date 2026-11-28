@@ -6622,6 +6622,7 @@ export type WorldBodiesDefaults = {
   scale?: string | null;
   sleepAfterSeconds?: number;
   seatPose?: WorldSeatSpawnPose | null;
+  localTimeRate?: string | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";
@@ -11791,6 +11792,10 @@ export type WorldPlacementNet = {
    * Where and how the net parts while a state cell says open (WorldNetOpening), or null for a net that never parts.
    */
   opening?: WorldNetOpening | null;
+  /**
+   * The net's local ticks per world tick, a scalar or state cell. Omission gives unit rate.
+   */
+  localTimeRate?: BindableScalar;
 };
 
 export type WorldPlacementPolicyDefaults = {

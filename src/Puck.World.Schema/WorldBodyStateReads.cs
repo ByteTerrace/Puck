@@ -9,8 +9,9 @@ namespace Puck.World;
 /// any of them admits).</summary>
 /// <param name="KitSelect">The kit assignment's selectors' registers, one a selector in its assignment's order.</param>
 /// <param name="LookSelect">The look assignment's selectors' registers, one a selector in its assignment's order.</param>
+/// <param name="LocalTimeRate">The counter supplying local engine ticks per authority tick.</param>
 /// <param name="Scale">The register <c>bodies.scale</c> names.</param>
-public sealed record BodyRegisterPlan(int[] KitSelect, int[] LookSelect, int Scale) {
+public sealed record BodyRegisterPlan(int[] KitSelect, int[] LookSelect, int Scale, int LocalTimeRate = -1) {
     /// <summary>Gets every register the plan watches: the scale and each selector's, -1 entries included.</summary>
     public int[] Watched { get; } = [Scale, .. KitSelect, .. LookSelect];
     /// <summary>Gets whether either assignment carries a selector.</summary>
@@ -58,6 +59,7 @@ public static class WorldBodyStateReads {
             derive: static document => new BodyRegisterPlan(
                 KitSelect: SelectorSlots(definition: document, selectors: document.Assignment.Selectors),
                 LookSelect: SelectorSlots(definition: document, selectors: document.LookAssignment.Selectors),
+                LocalTimeRate: CounterSlot(definition: document, name: document.Population.LocalTimeRate),
                 Scale: CounterSlot(definition: document, name: document.Population.Scale)
             ),
             definition: definition

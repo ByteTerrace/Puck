@@ -345,6 +345,8 @@ public static partial class WorldAuthorityCheckpointCodec {
         WriteAttachedSolids(rows: (section.AttachedSolids ?? []), writer: writer);
         writer.WriteArray(items: (section.Nets ?? []), writeItem: static (w, net) => {
             w.WriteString(value: net.Placement);
+            w.WriteUInt16(net.TimeFraction);
+            w.WriteUInt64(net.LastStepTicks);
             w.WriteBoolean(value: net.State.Awake);
             w.WriteUInt64(value: net.State.StillTicks);
             w.WriteUInt64(value: net.State.Touch);
@@ -385,6 +387,8 @@ public static partial class WorldAuthorityCheckpointCodec {
         var attached = ReadAttachedSolids(reader: ref reader);
         var nets = reader.ReadArray(field: "population nets", maximum: MaxCollectionCount, readItem: static (ref WireReader r) => {
             var placement = r.ReadRequiredString(field: "net placement");
+            var fraction = r.ReadUInt16();
+            var lastStep = r.ReadUInt64();
             var awake = r.ReadBoolean();
             var still = r.ReadUInt64();
             var touch = r.ReadUInt64();
@@ -398,7 +402,7 @@ public static partial class WorldAuthorityCheckpointCodec {
             var openness = FixedQ4816.FromRawBits(value: r.ReadInt64());
             var opening = r.ReadBoolean();
 
-            return new WorldNetCheckpoint(Placement: placement, State: new FixedNetState(Offsets: offsets, Velocities: velocities, SliceVelocities: slices, Awake: awake, StillTicks: still, Touch: touch,
+            return new WorldNetCheckpoint(Placement: placement, TimeFraction: fraction, LastStepTicks: lastStep, State: new FixedNetState(Offsets: offsets, Velocities: velocities, SliceVelocities: slices, Awake: awake, StillTicks: still, Touch: touch,
                 Openness: openness, Opening: opening));
         });
 

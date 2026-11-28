@@ -1794,6 +1794,12 @@
           },
           "additionalProperties": false,
           "title": "WorldSeatSpawnPose"
+        },
+        "localTimeRate": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -18395,6 +18401,11 @@
         "opening": {
           "$ref": "#/$defs/WorldNetOpening",
           "description": "Where and how the net parts while a state cell says open (WorldNetOpening), or null for a net that never parts.",
+          "default": null
+        },
+        "localTimeRate": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "The net\u0027s local ticks per world tick, a scalar or state cell. Omission gives unit rate.",
           "default": null
         }
       },

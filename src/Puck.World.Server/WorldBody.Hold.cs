@@ -1676,10 +1676,8 @@ public sealed partial class WorldBody {
             : default
         );
 
-        if (row.Dynamics is { Planar: { } planar }) {
-            // scratch.StepTicks can differ from planar.StepTicks for exactly one tick — a world-load/reload swap
-            // recompiles the propagator at the NEW rate but the batch already in flight still advances at its OLD
-            // width. The follower steps through the mismatched width rather than fault on it.
+        if (row.Dynamics is { } dynamics) {
+            var planar = FollowerStep(in dynamics, scratch.StepTicks);
             StepVerticalFollower(
                 maximum: riseSpeed,
                 minimum: -sinkSpeed,

@@ -59,7 +59,9 @@ public readonly record struct FixedObstructionLatch(FixedQ4816 DisplacementSquar
 /// hold whose governing row also names this facet, the same compiled step also drives the one-dimensional vertical
 /// lane that hold's law reads (one authored row, one compiled propagator, two lane counts) — never a second
 /// compile.</summary>
-public readonly record struct FixedMotionDynamics(SecondOrderStep Planar);
+/// <param name="Planar">The compiled follower at the world step duration.</param>
+/// <param name="Source">The dynamics used to bind an exact step at a different local duration.</param>
+public readonly record struct FixedMotionDynamics(SecondOrderStep Planar, SecondOrderDynamics Source);
 /// <summary>The compiled fixed-point form of an authored motion scalar envelope — the reusable seat-time clamp bound
 /// every overridable motion-arm scalar shares. Authoring validation has already refused <see cref="Max"/> &lt;
 /// <see cref="Min"/> by the time this compiles, so <see cref="Clamp"/> never faults.</summary>

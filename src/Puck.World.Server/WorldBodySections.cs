@@ -294,6 +294,7 @@ public readonly record struct BodyMotionSection(
 /// continuum trajectory, or <see langword="null"/> when none is in flight.</param>
 /// <param name="OverlayRemainingTicks">The engine ticks left on the live impulse overlay.</param>
 /// <param name="RigidRestingHoldTicks">A rigid kit's engine ticks under the resting thresholds so far.</param>
+/// <param name="LocalTimeFraction">The unspent Q16 fraction of a local engine tick.</param>
 /// <param name="ProducerRests">Whether the body's producer was found at rest at its last run with no wake since.</param>
 public readonly record struct BodyClocksSection(
     FixedQuaternion Frame,
@@ -308,7 +309,8 @@ public readonly record struct BodyClocksSection(
     ulong? ContinuumConsumedThroughEngineTick,
     ulong OverlayRemainingTicks,
     ulong RigidRestingHoldTicks,
-    bool ProducerRests = false
+    bool ProducerRests = false,
+    ushort LocalTimeFraction = 0
 ) : IContinuationSection<BodyClocksSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Clocks;
@@ -331,6 +333,7 @@ public readonly record struct BodyClocksSection(
         );
         writer.WriteUInt64(value: section.OverlayRemainingTicks);
         writer.WriteUInt64(value: section.RigidRestingHoldTicks);
+        writer.WriteUInt16(section.LocalTimeFraction);
     }
     /// <inheritdoc/>
     public static BodyClocksSection Read(ref WireReader reader) {
@@ -350,6 +353,7 @@ public readonly record struct BodyClocksSection(
             ContinuumConsumedThroughEngineTick: reader.ReadOptional(readValue: static (ref WireReader r) => r.ReadUInt64()),
             OverlayRemainingTicks: reader.ReadUInt64(),
             RigidRestingHoldTicks: reader.ReadUInt64(),
+            LocalTimeFraction: reader.ReadUInt16(),
             ProducerRests: (flags & 4) != 0
         );
     }

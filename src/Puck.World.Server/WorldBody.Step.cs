@@ -1641,9 +1641,8 @@ public sealed partial class WorldBody {
 
         var row = m_tuning.Shaping[governingRow];
 
-        if (row.Dynamics is { Planar: { } planar }) {
-            // scratch.StepTicks can differ from planar.StepTicks for exactly one tick — see the identical note in
-            // ApplyMedium.
+        if (row.Dynamics is { } dynamics) {
+            var planar = FollowerStep(in dynamics, scratch.StepTicks);
             var ceiling = ApplySpeedHeld(
                 baseSpeed: ResolveMoveSpeed(),
                 intent: in scratch.Intent

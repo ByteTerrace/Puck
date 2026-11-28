@@ -6400,19 +6400,12 @@ built and wired into the debug world (`worlds/debug/targeting.puck`).
 
 ### Time dilation fields
 
-Owner: play lane · ordinary · Next: the second slice. The field
-(`worlds/standard/time-field.puck`), the parting net (`WorldNetOpening`) and the
-play floor's two puzzles (`worlds/debug/gallery/time-puzzles.puck`) are built
-([the rulings](../decisions/play.md#time-dilation-fields)); a field slows
-timers, never motion.
+Owner: play lane. The standard field slows puzzle timers and body motion in
+the gallery. See [body-local time](../reference/physics.md#a-bodys-local-clock)
+and [the field rulings](../decisions/play.md#time-dilation-fields).
 
-- [high] The second slice: bodies, their physics and the emulated machines inside
-  a field run slow. A body's step and a rigid body's integration would read a
-  per-body rate (its owner exempt as the timers' `timeOwner` is), and a machine's
-  host its engine-tick budget times its rate, except the machine its caster
-  operates. The kernels take a step length already (`FixedNet.Step`'s
-  `stepTicks`, the machines' tick budgets), so the rate is a step length per body
-  or machine; it changes the tick's partition plan, so it is its own design.
+- [high] Give an emulated machine an authored rate on its host tick budget.
+  The field can then slow a cabinet while exempting the machine its caster operates.
 - [medium] The field's shell is a glass sphere under the time film with no form
   band: its placement is a riding copy (`WorldRigidAssets.PackRiding`), which has
   a dynamic slot a band could take, but no play begins on a placement's arrival.

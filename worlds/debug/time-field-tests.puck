@@ -34,6 +34,8 @@ state {
       releasedOpen = -1
       afterRun = -1
       longAfter = -1
+      bodyRate = -1
+      casterRate = -1
       rate = -1
       tilesUnlocked = -1
       tilesTitle = -1
@@ -75,6 +77,8 @@ rule "time-probe-run" {
   when $tick == 70
   mode: Edge
   timeProbe.afterRun = timeNetOpen
+  timeProbe.bodyRate = toInt(bodyState(body, 1, localTimeRate) * 100)
+  timeProbe.casterRate = toInt(bodyState(body, 0, localTimeRate) * 100)
   timeProbe.rate = toInt(timeRate["time-button"] * 100)
 }
 rule "time-probe-long" {
@@ -130,16 +134,22 @@ test "a field cast over the button slows its rise enough to run through" {
   when {
     ticks 2
     seat1: body.pose 29.5 4.6 13.5 0 0 0 0
+    seat2: body.pose 29.5 4.6 14.9 0 0 0 1
     ticks 10
     seat1: body.press timeField 1 0.2 0
     ticks 30
     seat1: body.pose 29.5 4.6 15.5 0 0 0 0
-    ticks 130
+    ticks 40
+    seat2: body.pose 29.5 4.6 8.5 0 0 0 1
+    ticks 90
   }
   expect {
     timeProbe.heldOpen == 1
     timeProbe.releasedOpen == 1
     timeProbe.afterRun == 1
+    timeProbe.bodyRate == 10
+    timeProbe.casterRate == 100
+    bodyState(body, 1, localTimeRate) == 1
     timeProbe.rate == 10
     timeProbe.longAfter == 0
     timeProbeOpenness.settled == 0

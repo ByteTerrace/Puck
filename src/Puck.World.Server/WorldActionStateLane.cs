@@ -10,6 +10,7 @@ namespace Puck.World.Server;
 /// resolved once per installed catalog rather than per body or per kit. Both lanes are sized to the population's
 /// capacity, so every entity index addresses both.</remarks>
 public sealed class WorldActionStateLane {
+    internal int LocalTimeRateSlot { get; set; } = -1;
     private StateArena? m_arena;
     private CompiledActionStateSlot[] m_definitions = [];
     private int[] m_rows = [];

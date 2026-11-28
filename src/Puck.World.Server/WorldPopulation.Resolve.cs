@@ -873,6 +873,10 @@ public sealed partial class WorldPopulation {
                 continue;
             }
 
+            if (body.IsRigid && body.CarriedBy is null && m_rigidTickStepTicks != 0) {
+                body.PrepareRigidStep(index, m_rigidTickStepTicks);
+            }
+
             // A body reaches as far as it can move this step, plus half the rest band a pair keeps its contact within,
             // so a rigid pair is found before it overlaps.
             var travel = body.ContactTravel(stepTicks: m_rigidTickStepTicks);

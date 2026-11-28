@@ -102,7 +102,7 @@ public sealed partial class WorldBody {
                 // hands the whole step to the population's rigid solve: it is prepared here and solved with every other
                 // rigid body once all of them have advanced (WorldPopulation.Rigid.cs).
                 m_previousPosition = m_position;
-                if (m_carriedByIndex < 0) { PrepareRigidStep(entityIndex: entityIndex, stepTicks: stepTicks); }
+                if (m_carriedByIndex >= 0) { AdvanceActionState(stepTicks); }
             }
             return false;
         }

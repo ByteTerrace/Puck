@@ -89,7 +89,9 @@ public readonly record struct WorldBodiesDefaults(
     // Seconds, a whole number of engine ticks (FixedTickConversion.TryDurationEngineTicksExact): a body's own idle
     // floor before its motion program and contact solve stop running. 0 (the default) means never sleep.
     decimal SleepAfterSeconds = 0m,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSeatSpawnPose? SeatPose = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSeatSpawnPose? SeatPose = null,
+    [property: DocumentText("a per-body clock rate counter")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalTimeRate = null
 ) {
     /// <summary>Gets the total authoritative body capacity, including reserved local seats — ABSENT resolves to
     /// <see cref="LocalSeats"/> plus <see cref="NetworkPlayers"/> (no simulated peers beyond the seats the document

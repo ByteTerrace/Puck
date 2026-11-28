@@ -185,6 +185,16 @@ with [State and rules](state.md). Authored enums use the strict by-name converte
 from Puck.Abstractions. The [project declaration](../../src/Puck.Physics/Puck.Physics.csproj)
 and [project map](../project-map.md) own the dependency list.
 
+### A body's local clock
+
+Set `bodies.localTimeRate` to the name of a `Counter` in `state.body`. Give the counter an initial value of 1 for normal time. A rule can write 0.5 to make that body travel for half a second during a world second, 0 to pause it, or a value above 1 to speed it up. An unbound clock runs at 1. Negative rates clamp to zero.
+
+The population samples the rate before stepping each body. Fractional engine ticks carry into the next step, including across checkpoints and authority transfers. Steering, motion programs, holds, timed moves, action timers and rigid integration consume the resulting duration. A projectile implemented as a swept body reads its own clock just like its launcher. Rigid contacts still meet in the same solve, with velocities expressed per world second for the solve and per local second in the body.
+
+A deformable net can bind its own `localTimeRate` to a scalar or world state cell. Its nodes, rest timer and opening consume that interval together. A rider follows the net's actual displacement on the previous step.
+
+World rules keep world time, so they can resume a paused body. The [standard field](../../worlds/standard/time-field.puck) chooses a rate from the spheres covering each body, excludes its own caster and restores normal time on exit.
+
 ## Contact and rigid-body kernels
 
 `FixedBodyColliderVolume` is the shared sphere/capsule/oriented-box vocabulary.

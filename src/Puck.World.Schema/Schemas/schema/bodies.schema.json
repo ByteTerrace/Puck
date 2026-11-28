@@ -138,6 +138,12 @@
       },
       "additionalProperties": false,
       "title": "WorldSeatSpawnPose"
+    },
+    "localTimeRate": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "additionalProperties": false,
