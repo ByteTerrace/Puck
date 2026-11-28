@@ -18,7 +18,10 @@
 // The share of the probes about a surface that see a traced light (sdfMeshLightVisibility). The views pass reads it
 // from its pixel's probe slot (sdfViewsLightVisibility, sdf-views-probes.hlsli), which the probe lookup resolved from the
 // corners.
-#if defined(SDF_VIEWS_PASS) && !defined(SDF_VIEWS_PROBES_PASS) && !defined(SDF_VIEWS_FILTER_PASS)
+#if defined(SDF_GLASS_SPATIAL_PROBES)
+float sdfGlassProbeVisibility(SdfMeshProbes probes, uint lightIndex);
+#define sdfLightProbeVisibility sdfGlassProbeVisibility
+#elif defined(SDF_VIEWS_PASS) && !defined(SDF_VIEWS_PROBES_PASS) && !defined(SDF_VIEWS_FILTER_PASS)
 float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex);
 #define sdfLightProbeVisibility sdfViewsLightVisibility
 #else

@@ -25,7 +25,7 @@ public sealed class SdfPassBindingLawTests {
     // lights for the shade bins (sdfViewsTileLights). The screen-space reflections read the sky block and its
     // environment for the air's in-scatter the composite added where a ray lands, which the history colour does not hold.
     private static readonly (string Table, SdfKernel[] Readers)[] Readers = [
-        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.ViewsFilter, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsFilter, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.Resolve, SdfKernel.SkyEnvironment, SdfKernel.ViewsReflections, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyCoefficients, [.. GlassKernels, .. ViewsKernels]),

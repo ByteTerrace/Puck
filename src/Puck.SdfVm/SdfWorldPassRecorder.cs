@@ -31,11 +31,17 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_part switch {
         SdfWorldPackage.Parts.Views => m_view.Residency.SkyDetails.Labels,
         SdfWorldPackage.Parts.ViewsProbes => ProbeDetails,
+        SdfWorldPackage.Parts.GlassProbes => GlassProbeDetails,
         SdfWorldPackage.Parts.ViewsBins => BinDetails,
         _ => [],
     };
 
     private static readonly string[] ProbeDetails = ["tiles-1x1", "tiles-2x1", "tiles-1x2", "tiles-2x2", "lights-rounded", "groups-without-extras"];
+    private static readonly string[] GlassProbeDetails = [
+        .. ProbeDetails, "near-gathers-reused", "near-gathers", "history-store-incomplete", "history-store-empty",
+        "history-no-camera-grid", "history-geometry", "history-reach", "history-plane", "history-facing",
+        "history-window", "history-empty", "history-projection",
+    ];
     private static readonly string[] BinDetails = ["no-program", "program"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.
     private static readonly string[] ScratchMembers = [
@@ -447,7 +453,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 }
             // The glass raster skips a frame in which no glass draw meets the view's frustum (SdfWorldPasses.GlassSeen),
             // with the clear and the tiles pass; the shading pass, which reads their sums and target, then draws nothing.
-            case SdfWorldPackage.Parts.Glass: {
+            case SdfWorldPackage.Parts.Glass:
+            case SdfWorldPackage.Parts.GlassProbes: {
                     return !m_owner.GlassSeen(instance: m_context.Instance, view: m_view, context: in context);
                 }
             // The surface pass reads the pyramid only for a pixel the mesh covers, which a frame with no draws has none of.
@@ -810,6 +817,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var pipeline = tables.Pipeline(kernel: m_part switch {
                         SdfWorldPackage.Parts.Pyramid => SdfKernel.MeshPyramid,
                         SdfWorldPackage.Parts.ViewsProbes => SdfKernel.ViewsProbes,
+                        SdfWorldPackage.Parts.GlassProbes => SdfKernel.GlassProbes,
                         SdfWorldPackage.Parts.Field => SdfKernel.FieldView,
                         _ => SdfKernel.Surface,
                     });
@@ -818,7 +826,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         // One invocation a texel of the pyramid's first level, half the extent rounded up.
                         SdfWorldPackage.Parts.Pyramid => (recording.Width.CeilingDivide(divisor: 2u).CeilingDivide(divisor: 8u), recording.Height.CeilingDivide(divisor: 2u).CeilingDivide(divisor: 8u)),
                         // One invocation a cell of the probe lookup, the extent over its rate rounded up.
-                        SdfWorldPackage.Parts.ViewsProbes => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.ViewsProbeRate).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), recording.Height.CeilingDivide(divisor: SdfWorldPackage.ViewsProbeRate).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels)),
+                        SdfWorldPackage.Parts.ViewsProbes or SdfWorldPackage.Parts.GlassProbes => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.ViewsProbeRate).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), recording.Height.CeilingDivide(divisor: SdfWorldPackage.ViewsProbeRate).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels)),
                         // One invocation a render pixel, a group a tile of the field pass.
                         SdfWorldPackage.Parts.Field => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge), recording.Height.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge)),
                         _ => (recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels)),
@@ -839,7 +847,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                             sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
                             destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
                     }
-                    if (m_part == SdfWorldPackage.Parts.ViewsProbes) {
+                    if (m_part is SdfWorldPackage.Parts.ViewsProbes or SdfWorldPackage.Parts.GlassProbes) {
                         // The pool's count of extra slots starts from zero before any group takes one; it follows the
                         // records' planes (sdfViewsProbePoolWord in sdf-views-probes.hlsli).
                         var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsProbeRecordsWritten)].Buffer!;
@@ -1068,11 +1076,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 if (!SdfHistoryPorts.IsHistory(version: name) && (ReadMemberOf(version: name) is { } member)) {
                     tables.WriteInterfaceBuffer(buffer: buffer, layout: layout, member: member, set: set);
                 }
-            } else if (string.Equals(
-                a: name,
-                b: SdfWorldPackage.Parts.MeshTarget,
-                comparisonType: StringComparison.Ordinal
-            )) {
+            } else if (name is SdfWorldPackage.Parts.MeshTarget or SdfWorldPackage.Parts.GlassTarget) {
                 meshVisibility = bound.ReadImage(latch: recording.Latch).ImageViewHandle;
             }
         }
@@ -1138,7 +1142,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecords,
         SdfWorldPackage.Parts.MeshPyramid => SdfWorldPackage.MeshPyramid,
         SdfWorldPackage.Parts.Filter => SdfWorldPackage.ViewsFilterRecords,
-        SdfWorldPackage.Parts.Probes => SdfWorldPackage.ViewsProbeRecords,
+        SdfWorldPackage.Parts.Probes or SdfWorldPackage.Parts.GlassProbes => SdfWorldPackage.ViewsProbeRecords,
         SdfWorldPackage.Parts.Reflections => SdfWorldPackage.ViewsReflections,
         SdfWorldPackage.Parts.ReflectionDepth => SdfWorldPackage.ReflectionDepth,
         SdfWorldPackage.Parts.ShadeTiles or SdfWorldPackage.Parts.ShadeBinned => SdfWorldPackage.ShadeTiles,
@@ -1158,7 +1162,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.SampleAir => SdfWorldPackage.SampleAirWritten,
         SdfWorldPackage.Parts.MeshPyramid => SdfWorldPackage.MeshPyramidWritten,
         SdfWorldPackage.Parts.Filter => SdfWorldPackage.ViewsFilterRecordsWritten,
-        SdfWorldPackage.Parts.Probes => SdfWorldPackage.ViewsProbeRecordsWritten,
+        SdfWorldPackage.Parts.Probes or SdfWorldPackage.Parts.GlassProbes => SdfWorldPackage.ViewsProbeRecordsWritten,
         SdfWorldPackage.Parts.Reflections => SdfWorldPackage.ViewsReflectionsWritten,
         SdfWorldPackage.Parts.ReflectionDepth => SdfWorldPackage.ReflectionDepthWritten,
         SdfWorldPackage.Parts.ReflectionColor => SdfWorldPackage.ReflectionColorWritten,

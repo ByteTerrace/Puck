@@ -22,11 +22,9 @@
 //   (sdfGlassReceived), and what lies behind over the rest;
 // - a contact (sdfGlassContact) adds coverage to the flow's where the opaque hit lies within its reach of the surface,
 //   and the coverage the flow reveals covers the interface as its revealed surface, lit diffusely by the same light;
-// - the near interface's irradiance gather comes from the glass probe history where a preceding render kept one for a
-//   receiver its own passes the reuse test against (CSMain, sdf-probe-history.hlsli), and is gathered, one gather a lane of
-//   the group's list of the receivers the history did not serve, and kept for the next render otherwise; the far interfaces
-//   and a medium the ray starts in gather every time; every gather is taken at the surface's own normal and read along the
-//   shading normal, as the views pass reads its gathers;
+// - the nearest interface reads spatially interpolated, resolved lighting slots from the probe lookup
+//   (sdf-probe-lookup-stage.hlsli); far interfaces and a medium the ray starts in gather at their own receivers.
+//   Every gather uses the surface's own normal and is read along its shading normal;
 // - its surroundings reflect in it by Fresnel (Schlick over the index's normal reflectance): the sky the lighting sees,
 //   blurred by the roughness (worldEnvironmentReflection), occluded by the irradiance volume and replaced by the light its
 //   probes measured where they do not see the sky (sdfMeshReflection), as an opaque surface reflects them; where no probe
@@ -55,6 +53,7 @@
 // assume panes alike, since the sums hold only the nearest exit. A ray that starts in glass takes its starting segment in
 // front of these interfaces.
 #define SDF_DYNAMIC_TRANSFORMS
+#define SDF_GLASS_SPATIAL_PROBES
 #include "../isa/sdf-glass.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-visibility.hlsli"
@@ -74,7 +73,8 @@
 #include "../shade/shade-layers.hlsli"
 #include "../isa/sdf-shade.hlsli"
 #include "../shade/sdf-transport.hlsli"
-#include "sdf-probe-history.hlsli"
+#include "../frame/sdf-pixel.hlsli"
+#include "sdf-views-probes.hlsli"
 
 // The pass's detail rows (SdfGlassRecorder.WorkDetails, in its order), each counted as steps where the event happens so
 // no count stays live through the shading: the tiles the list dispatched a group for and those that show glass (CSMain),
@@ -82,10 +82,13 @@
 // interfaces and of a medium the ray starts in, which take one every time.
 static const uint SdfGlassTilesListedDetail = 0u;
 static const uint SdfGlassTilesShownDetail = 1u;
-static const uint SdfGlassNearReusedDetail = 2u;
-static const uint SdfGlassNearGatheredDetail = 3u;
-static const uint SdfGlassFarGatheredDetail = 4u;
-static const uint SdfGlassMediumGatheredDetail = 5u;
+static const uint SdfGlassSpatialPixelsDetail = 2u;
+static const uint SdfGlassFarGatheredDetail = 3u;
+static const uint SdfGlassMediumGatheredDetail = 4u;
+
+float sdfGlassProbeVisibility(SdfMeshProbes probes, uint lightIndex) {
+    return ((probes.slotStride != 0u) ? sdfViewsLightVisibility(probes, lightIndex) : sdfMeshLightVisibility(probes, lightIndex));
+}
 
 // The frost's taps and the most render pixels their disc spans.
 static const uint GlassFrostTaps = 8u;
@@ -188,7 +191,7 @@ float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal
         if (sdfShadeBound(shadeBinding)) { rim += response.rim; attenuation *= response.attenuation; }
     }
 
-    indirect = (sdfMeshIndirectSeen(probes, normal) * analyticOcclusion);
+    indirect = ((probes.slotStride != 0u ? sdfViewsIndirectSeen(probes, normal) : sdfMeshIndirectSeen(probes, normal)) * analyticOcclusion);
 
     incoming = dot((radiance + indirect), PuckRec709Luminance);
 
@@ -450,7 +453,7 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
                 material.roughness = roughness;
             }
 
-            // The near interface's probes come from the group's compacted gathers or the glass probe history (CSMain).
+            // The nearest interface reads resolved slots; farther interfaces keep their own receivers.
             SdfMeshProbes probes = nearProbes;
 
             if (!isNear) {
@@ -467,7 +470,13 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
             float3 received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, probes, shadeBinding, shadeStamp, highlights, incoming,
                 radiance, indirect, rim, attenuation);
             float3 reflectDirection = reflect(rayDirection, normal);
-            float3 environment = sdfMeshReflectionSeen(probes, reflectDirection, worldEnvironmentReflection(reflectDirection, roughness));
+            float3 environment = worldEnvironmentReflection(reflectDirection, roughness);
+            if (probes.slotStride != 0u) {
+                SdfReflectionShare reflection = sdfViewsReflectionShare(probes, reflectDirection);
+                environment = reflection.added + reflection.sky * environment;
+            } else {
+                environment = sdfMeshReflectionSeen(probes, reflectDirection, environment);
+            }
 
             // The surface's local adaptation (sdfLocalAdaptationGain) scales all it reflects and scatters, as it scales an
             // opaque surface's whole shade; the light through it was adapted at the opaque surface behind.
@@ -587,225 +596,45 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
     sdfWorkTexels = 1u;
 }
 
-// The probe cells of one tile, which lie wholly inside it.
-#define SDF_GLASS_TILE_CELL_EDGE (SDF_GLASS_TILE_EDGE / SDF_VIEWS_PROBE_RATE)
-#define SDF_GLASS_TILE_CELLS (SDF_GLASS_TILE_CELL_EDGE * SDF_GLASS_TILE_CELL_EDGE)
-// The words of one compacted gather in group memory: the receiver's point and normal it is asked at, then the gather as
-// SdfMeshProbes holds it (cages, sixteen weights, share) with its flags (measured, remainder measured, complete,
-// window-bound) in the last word.
-#define SDF_GLASS_GATHER_ASK_WORDS 6u
-#define SDF_GLASS_GATHER_WORDS 20u
-static const uint SdfGlassGatherMeasured = 1u;
-static const uint SdfGlassGatherRemainderMeasured = 2u;
-static const uint SdfGlassGatherComplete = 4u;
-static const uint SdfGlassGatherWindowBound = 8u;
-
-// Whether any pixel of the group's tile needs its shading (sdfGlassPixelNeeds), for each probe cell of the tile the key of
-// the pixel that writes its entry of the glass probe history (sdfGlassCellKey), all ones for a cell with none, and the near
-// interfaces' gathers the glass probe history did not serve, compacted so a lane takes one each (CSMain).
 groupshared uint sdfGlassTileNeeded;
-groupshared uint sdfGlassCellWriter[SDF_GLASS_TILE_CELLS];
-groupshared uint sdfGlassGatherCount;
-groupshared float sdfGlassGatherAsk[SDF_GLASS_TILE_PIXELS * SDF_GLASS_GATHER_ASK_WORDS];
-groupshared uint sdfGlassGathered[SDF_GLASS_TILE_PIXELS * SDF_GLASS_GATHER_WORDS];
 
-// The key that chooses a cell's writer among its pixels that gather at a near glass face: the nearest the cell's centre,
-// then the first in the tile, so the entry's receiver lies where the most of the cell's pixels find it within reach and a
-// cell that shows glass anywhere keeps a gather.
-uint sdfGlassCellKey(uint2 pixel, uint place) {
-    uint2 inCell = (pixel % SDF_VIEWS_PROBE_RATE);
-    uint2 offCentre = (uint2)abs((int2(inCell) * 2) - int(SDF_VIEWS_PROBE_RATE - 1u));
-
-    return (((offCentre.x + offCentre.y) << 8u) | place);
-}
-// Keeps a compacted gather, and reads one back.
-void sdfGlassGatherKeep(uint slot, SdfMeshProbes probes, bool complete, bool windowBound) {
-    uint at = (slot * SDF_GLASS_GATHER_WORDS);
-
-    sdfGlassGathered[at] = probes.cage;
-    sdfGlassGathered[at + 1u] = probes.remainderCage;
-    [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
-        sdfGlassGathered[at + 2u + corner] = asuint(probes.weight[corner]);
-    }
-    sdfGlassGathered[at + 18u] = asuint(probes.share);
-    sdfGlassGathered[at + 19u] = ((probes.measured ? SdfGlassGatherMeasured : 0u) | (probes.remainderMeasured ? SdfGlassGatherRemainderMeasured : 0u)
-        | (complete ? SdfGlassGatherComplete : 0u) | (windowBound ? SdfGlassGatherWindowBound : 0u));
-}
-SdfMeshProbes sdfGlassGatherTake(uint slot, out bool complete, out bool windowBound) {
-    uint at = (slot * SDF_GLASS_GATHER_WORDS);
-    SdfMeshProbes probes = sdfMeshProbesNone();
-    uint flags = sdfGlassGathered[at + 19u];
-
-    probes.cage = sdfGlassGathered[at];
-    probes.remainderCage = sdfGlassGathered[at + 1u];
-    [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
-        probes.weight[corner] = asfloat(sdfGlassGathered[at + 2u + corner]);
-    }
-    probes.share = asfloat(sdfGlassGathered[at + 18u]);
-    probes.measured = ((flags & SdfGlassGatherMeasured) != 0u);
-    probes.remainderMeasured = ((flags & SdfGlassGatherRemainderMeasured) != 0u);
-    complete = ((flags & SdfGlassGatherComplete) != 0u);
-    windowBound = ((flags & SdfGlassGatherWindowBound) != 0u);
-    return probes;
-}
-
-// A group a listed tile, the list in tile order: the pushed index is the job's first entry in the glass tiles' list, and
-// the job's indirect arguments dispatch a group for each listed entry from it (passes/sdf-glass-tiles.comp.hlsl), so no
-// group shades a tile the raster wrote nothing in. The group's answer sets or clears the tile's shown bit every recording:
-// a tile none of whose pixels needs its shading writes nothing more, and the readers read the lit image there.
-// In a shown tile each pixel with a near glass face finds its receiver (its point and the surface's own normal, before a
-// program or the flow tilts it) and asks the glass probe history for a gather a preceding render kept there; the pixels it
-// does not serve go into a list, and each lane takes one gather of the list, so a wave runs the gather once with every lane
-// busy rather than once for each lane that missed. Each cell's chosen pixel then writes the cell's entry for the next
-// render: the gather it reused, carried, or the one taken for it, kept where it is complete; a cell with no near glass
-// face writes from its first pixel that it keeps none. Every view's glass shades one view, so its cells are view zero's.
+// One group per listed tile. The lookup has already resolved the nearest interfaces into slots;
+// every covered lane shades after the uniform tile-eligibility decision.
 [numthreads(8, 8, 1)]
 void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     uint2 extent = passGroup.imageExtent;
     uint words;
     uint stride;
-
     sdfGlassTilesRW.GetDimensions(words, stride);
-
     uint capacity = sdfGlassTileCapacity(words);
-    uint tile = sdfGlassTilesRW[sdfGlassTileListWord(capacity, (pushedIndex.index + group.x))];
-
-    // A listed tile lies below the capacity; the guard keeps every word this group addresses inside the buffers.
-    if (tile >= capacity) {
-        return;
-    }
-
+    uint tile = sdfGlassTilesRW[sdfGlassTileListWord(capacity, pushedIndex.index + group.x)];
+    if (tile >= capacity) { return; }
     uint2 pixel = sdfGlassTilePixel(tile, place, extent);
     bool covered = all(pixel < extent);
-    uint2 inTile = (pixel % SDF_GLASS_TILE_EDGE);
-    uint cell = (((inTile.y / SDF_VIEWS_PROBE_RATE) * SDF_GLASS_TILE_CELL_EDGE) + (inTile.x / SDF_VIEWS_PROBE_RATE));
     bool gathers = false;
-
-    if (place == 0u) {
-        sdfGlassTileNeeded = 0u;
-        sdfGlassGatherCount = 0u;
-    }
-    if (place < SDF_GLASS_TILE_CELLS) {
-        sdfGlassCellWriter[place] = 0xFFFFFFFFu;
-    }
+    if (place == 0u) { sdfGlassTileNeeded = 0u; }
     GroupMemoryBarrierWithGroupSync();
     if (covered && sdfGlassPixelNeeds(pixel, extent, gathers)) {
-        sdfGlassTileNeeded = 1u;
-    }
-    if (covered && gathers) {
-        InterlockedMin(sdfGlassCellWriter[cell], sdfGlassCellKey(pixel, place));
+        InterlockedOr(sdfGlassTileNeeded, 1u);
     }
     GroupMemoryBarrierWithGroupSync();
-
     bool needed = (sdfGlassTileNeeded != 0u);
-
     if (place == 0u) {
         uint bit = (1u << (tile & 31u));
-
-        if (needed) {
-            InterlockedOr(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], bit);
-        } else {
-            InterlockedAnd(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], ~bit);
-        }
+        if (needed) { InterlockedOr(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], bit); }
+        else { InterlockedAnd(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], ~bit); }
     }
-    puckCountDetail(SdfGlassTilesListedDetail, ((place == 0u) ? 1u : 0u), 0u, 0u, 0u, 0u);
-    if (!needed) {
-        return;
-    }
-
-    // The near receiver, as sdfGlassPixel's first interface finds it.
-    bool keeps = sdfProbeHistoryKeeps(sdfGlassProbeHistoryRW, 0u);
-    bool reads = sdfProbeHistoryReads(sdfGlassProbeHistory, keeps, extent, 0u);
-    bool hasNear = false;
-    float3 nearPoint = float3(0.0, 0.0, 0.0);
-    float3 nearNormal = float3(0.0, 0.0, 1.0);
-
-    if (covered && gathers) {
-        ViewportData view = worldView();
-        float4 front = glassVisibility.Load(int3(pixel, 0));
-        SdfMeshHit hit = (SdfMeshHit)0;
-
-        if (sdfMeshResolveHit(((uint)front.y - 1u), (uint)front.z, hit)) {
-            float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
-            float3 face;
-            float curvature;
-            int frameSlot;
-
-            nearPoint = (view.position.xyz + (rayDirection * front.x));
-            nearNormal = sdfMeshSurfaceNormal(hit, nearPoint, rayDirection, face, curvature, frameSlot);
-            hasNear = true;
-        }
-    }
-
-    // The history serves a receiver compatible with the one it kept (sdfProbeHistoryFind); the rest join the list.
-    uint previous = 0u;
-    bool reused = false;
-    uint ask = 0xFFFFFFFFu;
-
-    if (hasNear && reads) {
-        ViewportData view = worldView();
-        float footprint = (((2.0 * view.right.w) / max(float(extent.y), 1.0)) * length(nearPoint - view.position.xyz));
-        float cosine = abs(dot(normalize(nearPoint - view.position.xyz), nearNormal));
-
-        reused = sdfProbeHistoryFind(sdfGlassProbeHistory, 0u, nearPoint, nearNormal, sdfViewsProbeTolerance(footprint, cosine), previous);
-    }
-    if (hasNear && !reused) {
-        InterlockedAdd(sdfGlassGatherCount, 1u, ask);
-        sdfGlassGatherAsk[(ask * SDF_GLASS_GATHER_ASK_WORDS)] = nearPoint.x;
-        sdfGlassGatherAsk[(ask * SDF_GLASS_GATHER_ASK_WORDS) + 1u] = nearPoint.y;
-        sdfGlassGatherAsk[(ask * SDF_GLASS_GATHER_ASK_WORDS) + 2u] = nearPoint.z;
-        sdfGlassGatherAsk[(ask * SDF_GLASS_GATHER_ASK_WORDS) + 3u] = nearNormal.x;
-        sdfGlassGatherAsk[(ask * SDF_GLASS_GATHER_ASK_WORDS) + 4u] = nearNormal.y;
-        sdfGlassGatherAsk[(ask * SDF_GLASS_GATHER_ASK_WORDS) + 5u] = nearNormal.z;
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    // One gather a lane, the list's first lanes.
-    if (place < sdfGlassGatherCount) {
-        uint at = (place * SDF_GLASS_GATHER_ASK_WORDS);
-        float3 askPoint = float3(sdfGlassGatherAsk[at], sdfGlassGatherAsk[at + 1u], sdfGlassGatherAsk[at + 2u]);
-        float3 askNormal = float3(sdfGlassGatherAsk[at + 3u], sdfGlassGatherAsk[at + 4u], sdfGlassGatherAsk[at + 5u]);
-        bool complete;
-        bool windowBound;
-        SdfMeshProbes probes = sdfMeshProbesAtComplete(askPoint, askNormal, complete, windowBound);
-
-        sdfGlassGatherKeep(place, probes, complete, windowBound);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    SdfMeshProbes nearProbes = sdfMeshProbesNone();
-    bool nearComplete = false;
-    bool nearWindowBound = false;
-
-    if (reused) {
-        nearProbes = sdfProbeHistoryLoad(sdfGlassProbeHistory, previous);
-        puckCountDetail(SdfGlassNearReusedDetail, 1u, 0u, 0u, 0u, 0u);
-    } else if (ask != 0xFFFFFFFFu) {
-        nearProbes = sdfGlassGatherTake(ask, nearComplete, nearWindowBound);
-        puckCountDetail(SdfGlassNearGatheredDetail, 1u, 0u, 0u, 0u, 0u);
-    }
-
-    // The cell's entry, from its chosen pixel.
-    uint writer = sdfGlassCellWriter[cell];
-    bool writesCell = (keeps && ((writer != 0xFFFFFFFFu) ? ((writer & 0xFFu) == place) : all((pixel % SDF_VIEWS_PROBE_RATE) == 0u)));
-
-    if (writesCell) {
-        uint entry = sdfProbeHistoryEntry((pixel / SDF_VIEWS_PROBE_RATE), 0u);
-
-        if (reused) {
-            sdfProbeHistoryCarry(sdfGlassProbeHistory, sdfGlassProbeHistoryRW, entry, previous);
-        } else if (ask != 0xFFFFFFFFu) {
-            uint hold = sdfProbeHistoryHoldOf((nearPoint + (nearNormal * SDF_MESH_IRRADIANCE_NORMAL_BIAS)), nearWindowBound);
-
-            sdfProbeHistoryStore(sdfGlassProbeHistoryRW, entry, (nearComplete && (nearProbes.share > 0.0)), nearPoint, sdfVisibilityPackNormal(nearNormal), hold, nearProbes);
-        } else {
-            sdfProbeHistoryStore(sdfGlassProbeHistoryRW, entry, false, float3(0.0, 0.0, 0.0), 0u, 0u, sdfMeshProbesNone());
-        }
-    }
+    puckCountDetail(SdfGlassTilesListedDetail, place == 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
+    if (!needed) { return; }
     if (covered) {
-        sdfGlassPixel(pixel, nearProbes);
+        SdfMeshProbes probes = sdfMeshProbesNone();
+        if (gathers) {
+            probes = sdfViewsProbesAt(sdfPixelAt(worldView(), pixel, 0u));
+            puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
+        }
+        sdfGlassPixel(pixel, probes);
     }
-    puckCountDetail(SdfGlassTilesShownDetail, ((place == 0u) ? 1u : 0u), 0u, 0u, 0u, 0u);
+    puckCountDetail(SdfGlassTilesShownDetail, place == 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
     puckCountLights(sdfWorkLights, sdfWorkFaceLights);
     puckCountShading(sdfWorkShadeOperations, sdfWorkEnvironmentLookups);

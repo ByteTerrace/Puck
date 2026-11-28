@@ -41,10 +41,14 @@ float2 sdfViewsProbeTolerance(float footprint, float cosine) {
 // (sdfViewsProbeTolerance), on its tangent plane within the tolerance's plane distance, and facing as it does. The probe
 // lookup decides with it which pixels of a cell gather for themselves, and every history which receivers reuse a
 // preceding render's gather (sdf-probe-history.hlsli).
+uint sdfViewsProbesIncompatible(float3 offset, float3 representativeNormal, float3 normal, float2 tolerance) {
+    if (!(dot(offset, offset) <= (tolerance.x * tolerance.x))) { return 1u; }
+    if (!(abs(dot(offset, representativeNormal)) <= tolerance.y)) { return 2u; }
+    if (!(dot(normal, representativeNormal) >= SdfViewsProbeFacing)) { return 3u; }
+    return 0u;
+}
 bool sdfViewsProbesCompatible(float3 offset, float3 representativeNormal, float3 normal, float2 tolerance) {
-    return ((dot(offset, offset) <= (tolerance.x * tolerance.x))
-        && (abs(dot(offset, representativeNormal)) <= tolerance.y)
-        && (dot(normal, representativeNormal) >= SdfViewsProbeFacing));
+    return (sdfViewsProbesIncompatible(offset, representativeNormal, normal, tolerance) == 0u);
 }
 // The cells a view's records cover along each axis: the view's 8x8 tiles at SDF_VISIBILITY_GROUP_EDGE /
 // SDF_VIEWS_PROBE_RATE cells a side, as SdfWorldPackage allocates them per tile of the extent.

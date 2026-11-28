@@ -11,16 +11,17 @@ namespace Puck.SdfVm;
 // material table, the lights and the sky's environment map, and a pass group binding the lit image and the glass target
 // as sampled images, the visibility records and the glass sums as buffers, the reactivity a temporal view's resolve reads
 // (the tables' dummy in any other view), the image it writes, the glass tiles it reads, marks and writes the filter into,
-// and the glass probe history it reads and writes (SdfHistoryPorts). Its block holds the frame's common values, copied by
+// and the resolved slots of the glass probe lookup. Its block holds the frame's common values, copied by
 // name from the world layout, the temporal ones every part of a frame writes alike among them.
 internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRecorder, IRenderGraphPackageReadback {
     private static readonly SdfFrameBlock.Copy[] FrameCopies = SdfFrameBlock.CopiesInto(layout: SdfWorldInterfaces.GlassParameters);
-    // The pass's inputs by position: the lit image, the visibility records, the glass target and the glass sums, then
+    // The pass's inputs by position: the lit image, visibility records, glass target, glass sums and resolved slots, then
     // the environment's buffers the graph orders the pass after, which the World set already binds.
     private const int LitInput = 0;
     private const int VisibilityInput = 1;
     private const int GlassTargetInput = 2;
     private const int GlassSumsInput = 3;
+    private const int ProbesInput = 4;
 
     private readonly RenderGraphPackageRecorderContext m_context;
     private readonly SdfWorldPasses m_owner;
@@ -28,8 +29,6 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     private readonly RenderGraphPackageWorkCounters m_work;
     // Per frame slot, the tables the slot's pass set was written against.
     private readonly SdfWorldTables?[] m_portTables;
-    // The glass probe history's ports (SdfWorldPackage.GlassProbeHistory).
-    private readonly SdfHistoryPorts m_history;
     // The output position of the glass tiles the pass marks and writes the sky filter into (SdfWorldPackage.GlassTiles).
     private readonly int m_tilesOutput;
 
@@ -44,11 +43,6 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
         var outputs = LocalNames(pass: context.Pass, part: SdfWorldPackage.Parts.GlassShade, ports: context.Outputs);
 
-        m_history = new SdfHistoryPorts(
-            inputs: LocalNames(pass: context.Pass, part: SdfWorldPackage.Parts.GlassShade, ports: context.Inputs),
-            outputs: outputs,
-            slots: context.InFlightFrames
-        );
         // The shaded tiles are a version of the clear's storage, so the compiled port may carry any of its names.
         m_tilesOutput = Array.FindIndex(array: outputs, match: SdfGlassTilesRecorder.IsTilesVersion);
         if (m_tilesOutput < 0) {
@@ -67,10 +61,9 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         LeaveView();
     }
     // The pass's detail rows (passes/sdf-glass-stage.hlsli, CSMain), each counted as steps: the tiles the list dispatched a
-    // group for and those of them that show glass, then the irradiance gathers of the shading, the near interface's served
-    // by the glass probe history and taken, the later interfaces' and a starting medium's.
+    // group for and those of them that show glass, spatially served near pixels, and the later interfaces' and a starting medium's gathers.
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => ShadeDetails;
-    private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "near-gathers-reused", "near-gathers", "far-gathers", "medium-gathers"];
+    private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "spatial-pixels", "far-gathers", "medium-gathers"];
     public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) =>
         m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassShade, temporal: m_temporal, context: in context, reads: reads);
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
@@ -98,7 +91,6 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
 
         m_work.Write(passSet: set, recording: recording);
         BindPorts(recording: in recording, set: set, tables: tables);
-        m_history.Bind(layout: SdfWorldInterfaces.GlassParameters.Layout, pass: m_context.Pass, recording: in recording, set: set, tables: tables);
         // The plan whose job widths the glass tiles pass wrote this pass's arguments at.
         m_shadePlan = m_owner.ShadePlanOf(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
             tableLights: tables.Lights.Count, lightMask: tables.GlassLightMaskOf(frame: frame, view: index), glass: true);
@@ -139,13 +131,13 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         tables.WriteInterfaceBuffer(buffer: recording.Inputs[VisibilityInput].Buffer!, layout: layout, member: SdfWorldPackage.VisibilityRecords, set: set);
         bindings.WriteSampledImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.GlassVisibility), descriptorSetHandle: set, imageViewHandle: recording.Inputs[GlassTargetInput].ReadImage(latch: recording.Latch).ImageViewHandle);
         tables.WriteInterfaceBuffer(buffer: recording.Inputs[GlassSumsInput].Buffer!, layout: layout, member: SdfWorldPackage.GlassSums, set: set);
+        tables.WriteInterfaceBuffer(buffer: recording.Inputs[ProbesInput].Buffer!, layout: layout, member: SdfWorldPackage.ViewsProbeRecords, set: set);
         bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.Output), descriptorSetHandle: set, imageViewHandle: recording.Outputs[0].ReadImage(latch: recording.Latch).ImageViewHandle);
         tables.WriteInterfaceBuffer(buffer: ((m_temporal ? recording.Outputs[1].Buffer : null) ?? tables.DummyBuffer), layout: layout, member: SdfWorldPackage.ReactivityWritten, set: set);
         tables.WriteInterfaceBuffer(buffer: recording.Outputs[m_tilesOutput].Buffer!, layout: layout, member: SdfWorldPackage.GlassTilesWritten, set: set);
         // The members only the glass tiles' upkeep reads or writes.
         tables.WriteInterfaceBuffer(buffer: tables.DummyBuffer, layout: layout, member: SdfWorldPackage.GlassSumsClearWritten, set: set);
         tables.WriteInterfaceBuffer(buffer: tables.DummyBuffer, layout: layout, member: SdfWorldPackage.GlassArgumentsWritten, set: set);
-        m_history.Forget(slot: slot);
         m_portTables[slot] = tables;
     }
 }
