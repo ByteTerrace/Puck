@@ -1,0 +1,20 @@
+// What every lab (README.md) carries beside lab-kit.puck's way back: the controller UI, noclip and a sky mode, under one
+// import, so a new lab gets all three by importing this and nothing else. A lab imports it where it would import
+// `../set-controls`.
+//
+// A source of imports alone is a document fragment that composes what it imports; lab-kit.puck is a library, which
+// cannot import a document.
+//
+// - The controller UI is the debug world set's controls (../set-controls.puck): the standard's binding bar, play wheel,
+//   trigger pages and HUD defaults, with the set's View ring. The bar is the first `bindingOverlays` row, which is where
+//   the engine reads a world's bar from, so nothing that adds an overlay row is imported ahead of this.
+// - Noclip is the debug world's (../noclip.puck): the seat's `noclip` channel, which `body.press noclip` presses, and the
+//   free-flight kit it switches to. The skiff's rows (../ship-rows.puck) come with it because the kit and look selectors
+//   noclip installs name the ship. This layer binds nothing; noclip.puck authors its own bindings.
+// - The sky mode (lab-time.puck) is day, night or active, booting in day. It holds the `day` clock a day cycle declares,
+//   so a lab imports a day cycle beside this: still-noon.puck, the labs' default, or one of its own.
+
+import "../set-controls"
+import "../noclip"
+import "../ship-rows"
+import "lab-time"

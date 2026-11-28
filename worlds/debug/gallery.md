@@ -68,6 +68,21 @@ The owner walked the gallery and ruled its shape:
    stepping out at full size looks straight up at the climbing wall and its
    stained glass.
 
+10. **A new top level is the holodeck floor**, so the building grows a storey.
+    It holds twelve segregated rooms, six to a side as on the other floors. Each
+    is a small walk-in studio, not a painting or a doorway like a portal, with a
+    control panel in the portals' design,
+    and choosing a lab works as the portal panels do. Everyone may use it, and it
+    draws players up through the board game floor. While a room's door is open,
+    the room shows one shared, neutral but intriguing void. When the door closes,
+    the room connects and carries its occupant into another world, a lab among
+    them: bigger on the inside. The floor exists to stress the engine's room
+    separation. A closed room is an isolated, effectively infinite space, and
+    everything outside it (the rest of the gallery) goes neutral, so the world
+    inside gets nearly all of the CPU and GPU, within reason. Every lab offers a
+    uniform base and a diegetic way for players to learn and test as developers
+    do.
+
 ## The plan
 
 [`gallery/layout.puck`](gallery/layout.puck) holds every dimension below, and

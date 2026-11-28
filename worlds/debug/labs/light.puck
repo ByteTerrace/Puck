@@ -18,9 +18,7 @@ basis: "../stage"
 documentId: "lab-light"
 
 import "light-noon"
-import "../set-controls"
-import "../noclip"
-import "../ship-rows"
+import "lab-standard"
 import "../gallery/look"
 import "../../standard/bounds"
 import "../../standard/architecture"
@@ -31,6 +29,15 @@ import "lab-kit"
 metadata {
   title: "Light lab"
   description: "One room a subject: occluders under a lamp, a dark room of bulbs, a screen and an emitter face, stained glass, the magic barrier and indoor haze."
+}
+
+// The day mode holds the hour light-noon.puck places the stained room's patch for, not noon.
+state {
+  world {
+    table labHours {
+      day = (11.5 / 24)
+    }
+  }
 }
 
 // Twelve seats, and the citizen above them.

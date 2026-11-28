@@ -1,0 +1,51 @@
+// A lab's sky mode, carried by lab-standard.puck: `labTime` is 0 for day (the default), 1 for night and 2 for active.
+// Day and night hold the sky clock at the hour `labHours` names, as a pinned sky for judging a look or timing a run; active
+// leaves the cycle to run as the lab's day cycle (a `dayCycle` call, as still-noon.puck makes) advances it.
+//
+// Holding is writing the clock row: a held mode writes the `day` row back to its hour whenever the cycle's own advance has
+// moved it, so a lab's cycle is the one clock and this adds none. A lab whose day should hold another hour (surface.puck's
+// morning light) declares `labHours` again with its own value.
+//
+// From the console: `lab.sky.day`, `lab.sky.night` and `lab.sky.active`, or `world.state.cell.set labTime $value <0|1|2>`.
+
+state {
+  world {
+    slot labTime = 0 bounds(0..2)
+    // The hour of each held mode, as a fraction of the day (0.25 is six, 0.5 noon).
+    table labHours {
+      day = 0.5
+      night = 0.0
+    }
+  }
+}
+
+rule "lab-sky-hold" {
+  local target = (labTime == 1) ? labHours.night : labHours.day
+  when labTime != 2 and day != target
+  mode: Level
+  day = target
+}
+
+commands [
+  {
+    name: "lab.sky.day"
+    help: "Holds the lab's sky at its day hour, noon unless the lab authors another (the default)."
+    lines [
+      "world.state.cell.set labTime $value 0"
+    ]
+  }
+  {
+    name: "lab.sky.night"
+    help: "Holds the lab's sky at midnight."
+    lines [
+      "world.state.cell.set labTime $value 1"
+    ]
+  }
+  {
+    name: "lab.sky.active"
+    help: "Lets the lab's sky run its day cycle from the hour it stands at."
+    lines [
+      "world.state.cell.set labTime $value 2"
+    ]
+  }
+]

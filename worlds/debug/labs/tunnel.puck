@@ -18,7 +18,7 @@ basis: "../stage"
 documentId: "lab-tunnel"
 
 import "../day-alone"
-import "../set-controls"
+import "lab-standard"
 import "../size"
 import "../gallery/layout"
 import "../gallery/look"
