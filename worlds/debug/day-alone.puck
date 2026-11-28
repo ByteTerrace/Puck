@@ -22,4 +22,5 @@ timeline {
 
 exports {
   reads [day, pair, altitude]
+  actions [day]
 }

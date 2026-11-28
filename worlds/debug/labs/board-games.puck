@@ -28,7 +28,8 @@ schema: "puck.world.definition.v1"
 basis: "../stage"
 documentId: "board-games"
 
-import "../set-controls"
+import "lab-standard"
+import "../still-noon"
 import "../../standard/skies"
 import "../../standard/inputs"
 import "../game-stations"
@@ -77,14 +78,6 @@ state {
 
 render {
   farDistance: 200
-  lighting {
-    lights [
-      sunlight(direction: [-2, 4, -3], color: "#FFF1D6", illuminance: 60000lx)
-    ]
-  }
-  sky {
-    clearDay()
-  }
   atmosphere {
     clearDayAir()
   }

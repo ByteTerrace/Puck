@@ -13,6 +13,7 @@ import "moon-frame"
 // The hall keys its exposure floor on the day.
 exports {
   reads [day]
+  actions [day]
 }
 
 // The air thins as the viewer climbs toward the sky seam (launch.puck's `altitude` clock, a view clock over the seam's

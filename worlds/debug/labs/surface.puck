@@ -19,9 +19,7 @@ schema: "puck.world.definition.v1"
 basis: "../stage"
 documentId: "lab-surface"
 
-import "../set-controls"
-import "../noclip"
-import "../ship-rows"
+import "lab-standard"
 import "../../standard/shading"
 import "lab-kit"
 import "surface-sky"
@@ -29,6 +27,15 @@ import "surface-sky"
 metadata {
   title: "Surface lab"
   description: "Relief panels near, middle and far, each band limited beside unlimited, down a long fogged sight line toward a low sun."
+}
+
+// The day mode holds this lab's own hour (surface-sky.puck's `surfaceSunHour`), not noon.
+state {
+  world {
+    table labHours {
+      day = (8.5 / 24)
+    }
+  }
 }
 
 bodies {

@@ -33,3 +33,9 @@ render {
     }
   }
 }
+
+// The lab's sky mode (lab-time.puck) holds this clock.
+exports {
+  reads [day]
+  actions [day]
+}

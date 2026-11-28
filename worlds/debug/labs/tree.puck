@@ -11,7 +11,7 @@ basis: "../stage"
 documentId: "lab-tree"
 
 import "../day-alone"
-import "../set-controls"
+import "lab-standard"
 import "../size"
 import "../gallery/layout"
 import "../gallery/shell"

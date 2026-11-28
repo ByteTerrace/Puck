@@ -56,11 +56,49 @@ Start a lab directly with the `puck` server: `puck_world_start` with
 leg). By hand, `--world worlds/debug/labs/<lab>.puck` on the
 [puck-world recipe](../../../.claude/skills/puck-world/SKILL.md#running-it).
 Every lab is built on the stage (`basis: "../stage"`, which seats the Moth through
-the standard player module) and imports the debug world
-set's controls, so getting about needs nothing new; the climbing, light,
-surface, shape and Moth labs also import noclip. In those five, `debug.go <place>`
-(lab-kit.puck's `goCommand`, the debug world's own command) poses a body at any
-of the lab's places; elsewhere `body.pose spawn:<place>` does.
+the standard player module) and imports [lab-standard.puck](lab-standard.puck),
+so getting about needs nothing new. `debug.go <place>` (lab-kit.puck's
+`goCommand`, the debug world's own command) poses a body at any of the lab's
+places in the labs that author it; elsewhere `body.pose spawn:<place>` does.
+
+## What every lab carries
+
+A lab imports [lab-standard.puck](lab-standard.puck), one import that brings:
+
+- **The controller UI**: the debug world set's controls
+  ([set-controls.puck](../set-controls.puck), over the standard's), whose binding
+  bar, play wheel and HUD show what each button does.
+- **Noclip**: the debug world's ([noclip.puck](../noclip.puck)), the seat's
+  `noclip` channel, so `body.press noclip` switches collision off and on. Its
+  bindings are noclip.puck's own, and the lab layer binds nothing.
+- **A sky mode** ([lab-time.puck](lab-time.puck)): `day`, `night` or `active`,
+  booting in `day`. A lab's sky is never the debug world's 24-minute cycle by
+  default. Day holds the sky clock at noon and night at midnight, so a look or a
+  timing reading is judged under a pinned sky; active lets the lab's day cycle
+  run from where it stands.
+
+A new lab gets all three by importing `lab-standard` (and `lab-kit` for its way
+back), and a day cycle for the sky mode to hold: [still-noon.puck](../still-noon.puck)
+is the default, and a lab with a sky of its own (light, surface, tree, tunnel)
+imports that instead.
+
+The mode is one state cell, `labTime` (0 day, 1 night, 2 active). Set it with
+`lab.sky.day`, `lab.sky.night` or `lab.sky.active`, or
+`world.state.cell.set labTime $value <0|1|2>`. Holding writes the `day` row back
+to the hour `labHours` names whenever the cycle's advance has moved it, so the
+cycle's own clock is the only one. A lab whose day mode should hold another hour
+redeclares the table (`light.puck` holds half past eleven, `surface.puck` half
+past eight):
+
+```puck
+state {
+  world {
+    table labHours {
+      day = (8.5 / 24)
+    }
+  }
+}
+```
 
 ## What a settled judgement needs
 
@@ -72,8 +110,8 @@ earlier is marked partial and carries no verdict:
 - `world.shaders.tier` shows no program `compiling`;
 - the lighting counters hold steady across two reads (`world.counters sdf.mesh-gi`).
 
-Pin the time where the subject depends on it (each lab holds its day, but a
-`world.state` read of `day` confirms it) and read what the camera sees before
+Pin the time where the subject depends on it (each lab boots in its sky's day
+mode, `labTime` 0, and a `world.state` read of `day` confirms it) and read what the camera sees before
 naming anything in a frame (`world.view.camera`, `world.view.pick`).
 
 ## The labs

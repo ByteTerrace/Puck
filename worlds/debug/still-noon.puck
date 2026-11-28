@@ -8,3 +8,9 @@
 import "../standard/skies"
 
 dayCycle(daySeconds: 86400, start: 11.5, noonElevation: 60, heading: 37, cloudiness: 0.15)
+
+// The lab's sky mode (lab-time.puck) holds this clock.
+exports {
+  reads [day]
+  actions [day]
+}
