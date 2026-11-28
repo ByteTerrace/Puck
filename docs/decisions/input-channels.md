@@ -292,9 +292,9 @@ sensible binds to come from research and playtesting.
   build mode). The pad's binds there stay. Every modifier page (a chord held
   on a trigger or shoulder: the bar's View and Debug, the debug world's Go and
   Tour, the instrument) stays defined and has no entries.
-- **The keyboard binds four things.** The tilde (the console key, the always
-  active plane's `keyboard.backtick`), WASD (movement, and each context's
-  equivalent), Left Shift (the run) and Space (the jump, and rise). The mouse's
+- **The keyboard binds five things.** The tilde (the console key, the always
+  active plane's `keyboard.backtick`), Escape (the menu), WASD (movement, and
+  each context's equivalent), Left Shift (the run) and Space (the jump, and rise). The mouse's
   look, orbit, steer, wheel and pointer are not keyboard binds and stay. No
   other key does anything. A console's typed line (the host's, or a terminal's
   console that the console key opened) still takes its text and Enter, since

@@ -195,7 +195,7 @@ function menuScreenText(parent, half, box, template, ink, em, align, markup, wra
 // `pages` the menu's, the companions first. `glance` is how far the arm comes up (and the camera focuses in) in the
 // glance read; `moving` how far a movement key must be held for the body to be moving. `seats` sizes
 // the body cells (bodies 0 to seats - 1 are seeded; a visitor's body takes a cell when its menu first changes, up
-// to `capacity`). The sources are what the controls bind: `openSources` (the pad's Menu button) opens and
+// to `capacity`). The sources are what the controls bind: `openSources` (the pad's Menu button and Escape) opens and
 // closes it, and while it is open `stepUpSources`, `stepDownSources`,
 // `pageNextSources` and `pagePreviousSources` move the mark and turn the pages, `pickSources` confirm and `backSources`
 // close. An engaged machine reads the pad's Menu button as its own Start, and a mode offers a seat only one of the two
@@ -203,6 +203,7 @@ function menuScreenText(parent, half, box, template, ink, em, align, markup, wra
 // decides which one answers). `hold` is how long `start` is held at a machine to open the menu.
 template menuPlay(kinds, pages = menuPages, glance = 0.55, moving = 0.2, hold = 1s, seats = 4, capacity = 16, openSources = [
   "gamepad.start"
+  "keyboard.escape"
 ], startSources = ["gamepad.start"], stepUpSources = [
   "gamepad.dpadUp"
 ], stepDownSources = ["gamepad.dpadDown"], pageNextSources = ["gamepad.dpadRight"], pagePreviousSources = [
