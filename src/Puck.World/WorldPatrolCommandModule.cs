@@ -19,6 +19,7 @@ namespace Puck.World;
 /// <param name="script">The pinned-line scheduler the patrol arms.</param>
 /// <param name="view">Resolves the first seat's rendered view, or <see langword="null"/> without one.</param>
 /// <param name="timeline">The windowed host's frame timeline, or <see langword="null"/>.</param>
+/// <param name="authoredSamples">The authored view samples the patrol reads around the centre, or <see langword="null"/> for none.</param>
 public sealed partial class WorldPatrolCommandModule(WorldTickScript script, Func<IWorldPatrolView?> view, HostFrameTimeline? timeline = null, Func<IReadOnlyList<WorldPatrolSample>?>? authoredSamples = null) : ICommandModule {
     /// <summary>The host work, in milliseconds, past which an iteration is a stall: one 60 Hz period.</summary>
     public const double BudgetMilliseconds = 16.7;
