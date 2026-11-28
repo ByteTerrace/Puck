@@ -461,7 +461,7 @@ public static partial class WorldDefinitionValidator {
 
                     break;
                 }
-            case WorldRenderSkyLayer.SunDisc disc: {
+            case WorldRenderSkyLayer.Disc disc: {
                     RefuseStructure(
                         errors: errors,
                         path: $"{path}.light",

@@ -80,7 +80,7 @@ public static class WorldLightingText {
     );
     // A layer's fields, then what every layer of the stack carries as the engine resolves it: its blend, opacity,
     // visibility, lowest tier, clock, mask and transform.
-    private static string LayerChange(WorldRenderSkyLayer layer) => (((layer is not WorldRenderSkyLayer.SunDisc) && ((WorldSkyLayers.VisibilityOf(layer: layer) & SdfSkyVisibility.Lighting) != 0)) ? "lighting-visible" : "visual-only");
+    private static string LayerChange(WorldRenderSkyLayer layer) => (((layer is not WorldRenderSkyLayer.Disc) && ((WorldSkyLayers.VisibilityOf(layer: layer) & SdfSkyVisibility.Lighting) != 0)) ? "lighting-visible" : "visual-only");
     private static CommandEcho DescribeLayer(CommandEcho echo, int index, WorldRenderSkyLayer layer) {
         var change = LayerChange(layer: layer);
 
@@ -116,11 +116,11 @@ public static class WorldLightingText {
 
                     return echo;
                 }
-            case WorldRenderSkyLayer.SunDisc disc: {
+            case WorldRenderSkyLayer.Disc disc: {
                     return echo
                         .Field(
                         key: "type",
-                        value: "sunDisc"
+                        value: "skyDisc"
                     )
                         .Field(
                         key: "light",
@@ -388,18 +388,14 @@ public static class WorldLightingText {
         ),
         });
     }
-    // The atmosphere's kinds, each "none" when an authored section leaves it out and "default" when the section is absent.
+    // A missing atmosphere kind is reported the same way whether or not the section is present.
     private static CommandEcho DescribeAtmosphere(CommandEcho echo, WorldRenderAtmosphere? atmosphere) {
         static string Height(WorldRenderAirHeight? height) => ((height is { } profile)
             ? $"{Describe(value: profile.Base)}/{Describe(value: profile.Falloff)}"
             : "level");
 
         echo = echo.Segment().Head(head: "atmosphere");
-        if (atmosphere is null) {
-            return echo.Field(key: "fog", value: "default").Field(key: "haze", value: "none").Field(key: "medium", value: "none");
-        }
-
-        echo = ((atmosphere.Fog is { } fog)
+        echo = ((atmosphere?.Fog is { } fog)
             ? echo
                 .Field(key: "fog", value: "on")
                 .Field(key: "fogDensity", value: Describe(value: fog.Density))
@@ -407,7 +403,7 @@ public static class WorldLightingText {
                 .Field(key: "fogAnisotropy", value: Describe(value: fog.Anisotropy))
                 .Field(key: "fogHeight", value: Height(height: fog.Height))
             : echo.Field(key: "fog", value: "none"));
-        echo = ((atmosphere.Haze is { } haze)
+        echo = ((atmosphere?.Haze is { } haze)
             ? echo
                 .Field(key: "haze", value: "on")
                 .Field(key: "hazeAmount", value: Describe(value: haze.Amount))
@@ -415,7 +411,7 @@ public static class WorldLightingText {
                 .Field(key: "hazeHeight", value: Height(height: haze.Height))
             : echo.Field(key: "haze", value: "none"));
 
-        return ((atmosphere.Medium is { } medium)
+        return ((atmosphere?.Medium is { } medium)
             ? echo
                 .Field(key: "medium", value: "on")
                 .Field(key: "mediumSurface", value: Describe(value: medium.Surface))
@@ -441,9 +437,7 @@ public static class WorldLightingText {
             .Head(head: "lights")
             .Field(
             key: "count",
-            value: ((lighting?.Lights is { } authored)
-            ? authored.Count.ToString(provider: CultureInfo.InvariantCulture)
-            : "default")
+            value: (lighting?.Lights?.Count ?? 0).ToString(provider: CultureInfo.InvariantCulture)
         );
 
         if (lighting?.Lights is { } lights) {
@@ -520,7 +514,7 @@ public static class WorldLightingText {
         )
             .Segment()
             .Head(head: "exposure")
-            .Field(key: "mode", value: exposure.Mode.ToString().ToLowerInvariant())
+            .Field(key: "mode", value: (exposure.UnitGain ? "unit" : exposure.Mode.ToString().ToLowerInvariant()))
             .Field(key: "ev100", value: exposure.Ev100.ToString(format: "0.##", provider: CultureInfo.InvariantCulture))
             .Field(key: "minimum", value: exposure.Minimum.ToString(format: "0.##", provider: CultureInfo.InvariantCulture))
             .Field(key: "maximum", value: exposure.Maximum.ToString(format: "0.##", provider: CultureInfo.InvariantCulture))
@@ -556,14 +550,14 @@ public static class WorldLightingText {
         return echo.Close();
     }
     /// <summary>Returns exactly the sky and atmosphere segments of the lighting echo, before inspector wrapping.</summary>
-    /// <param name="sky">The authored sky, or null for the engine defaults.</param>
-    /// <param name="atmosphere">The authored atmosphere, or null for its defaults.</param>
+    /// <param name="sky">The authored sky, or null for an empty stack.</param>
+    /// <param name="atmosphere">The authored atmosphere, or null for clear air.</param>
     /// <returns>The shared sky and atmosphere text.</returns>
     public static string DescribeSky(WorldRenderSky? sky, WorldRenderAtmosphere? atmosphere) =>
         AppendSky(CommandEcho.Open(verb: "world.lighting"), sky, atmosphere).Close()["[world.lighting: ".Length..^1];
 
     private static CommandEcho AppendSky(CommandEcho echo, WorldRenderSky? sky, WorldRenderAtmosphere? atmosphere) {
-        echo = echo.Head(head: "sky").Field(key: "layers", value: (sky?.Layers?.Count.ToString(provider: CultureInfo.InvariantCulture) ?? "default"));
+        echo = echo.Head(head: "sky").Field(key: "layers", value: (sky?.Layers?.Count ?? 0).ToString(provider: CultureInfo.InvariantCulture));
         if (WorldRenderKeys.Expand(sky: sky)?.Layers is { } layers) {
             for (var index = 0; (index < layers.Count); index++) {
                 echo = DescribeLayer(echo: echo.Segment(), index: index, layer: layers[index]);

@@ -621,18 +621,16 @@ but a disc.
   share up to the surface transport's distance, and the sky share up to the far
   distance.
 
-An unauthored world renders the default look: the two-stop gradient `SdfSky`
-starts from and the default atmosphere's fog (`SdfAtmosphere.Default`), read like
-any authored sky. A debug view's lit image is its whole picture, so it passes
-through no atmosphere, the sky evaluates nothing and the composite passes it
-through.
+With no authored sky layers, the sky supplies zero radiance. Import
+`worlds/standard/skies.puck` for a gradient backdrop or a more detailed sky.
+A debug view's lit image bypasses the sky and atmosphere.
 
 ### The atmosphere
 
 `render.atmosphere` is the air between the camera and what it sees, written into
 the sky block's atmosphere lanes (`SdfAtmosphere`, packed by
-`SdfSky.PackAtmosphere`). An absent section is the default look's fog; an
-authored one is exactly the kinds it states, each off at zero:
+`SdfSky.PackAtmosphere`). An absent section gives clear air with unit
+transmittance. Each authored kind is off at zero density or extinction.
 
 - The **fog**, `density` per world unit, alike at every height or, with a
   `height` profile, falling by a factor of e over each `falloff` above its
@@ -648,7 +646,8 @@ authored one is exactly the kinds it states, each off at zero:
   Henyey-Greenstein phase of its `anisotropy`, so it glows toward a low sun. It
   lies before the sky as well as before the surfaces.
 - The **medium**, water below a level `surface`, has its own `extinction` and
-  in-scatter `color`. The fog and the haze fill the air above it, so a ray
+  in-scatter `color` and `luminance`, or a linear RGB `radiance` in nits.
+  The fog and the haze fill the air above it, so a ray
   crossing the surface passes through the air and the water in order, and a
   camera below the surface sees the world and the sky through the water.
 

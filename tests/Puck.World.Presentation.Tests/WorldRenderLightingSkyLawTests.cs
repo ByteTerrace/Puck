@@ -79,39 +79,13 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         Assert.Equal(1f, resolved.Sky.Block.Reflection);
     }
     [Fact]
-    public void AbsentLightingAndSky_ResolveToThePinnedEnvironmentBitExact() {
+    public void AbsentLightingAndSkyResolveToAnEmptyEnvironment() {
         var resolved = Resolve(defaults: BaseDefaults());
-        var pinned = SdfLights.Default();
-        var unauthored = new SdfSky();
 
-        Assert.True(condition: pinned.Records.SequenceEqual(other: resolved.Lights.Records));
-        Assert.Equal(expected: unauthored.Block, actual: resolved.Sky.Block);
-        Assert.True(condition: unauthored.Layers.SequenceEqual(other: resolved.Sky.Layers));
-        Assert.Equal(
-            expected: 1,
-            actual: resolved.Lights.Count
-        );
-        Assert.Equal(
-            expected: 0,
-            actual: resolved.Lights.ShadowSlots[0]
-        );
-        Assert.Equal(
-            expected: SdfLights.DefaultSunDirection,
-            actual: resolved.Lights[0].Direction
-        );
-        Assert.Equal(
-            expected: 0f,
-            actual: resolved.Lights[0].Param
-        );
-        Assert.Equal(
-            expected: 1f,
-            actual: resolved.Sky.Block.Ambient
-        );
-        Assert.Equal(expected: 2u, actual: resolved.Sky.First<SdfSkyGradient>().Count);
-        Assert.Equal(
-            expected: SdfSky.DefaultFogDensity,
-            actual: resolved.Sky.Atmosphere.FogDensity
-        );
+        Assert.Equal(0, resolved.Lights.Count);
+        Assert.Equal(-1, resolved.Lights.Key);
+        Assert.Equal(0, resolved.Sky.LayerCount);
+        Assert.Equal(SdfAtmosphere.None, resolved.Sky.Atmosphere);
     }
     [Fact]
     public void AngularRadius_PastThePenumbraCeiling_RefusesByName_ControlInRangeClean() {
@@ -256,7 +230,7 @@ public sealed partial class WorldRenderLightingSkyLawTests {
                     Color: new BindableColor(Raw: "#1B2350")
                 ),
             ]),
-            new WorldRenderSkyLayer.SunDisc(
+            new WorldRenderSkyLayer.Disc(
                 Radius: 0.045f,
                 Intensity: 6f
             ),
@@ -307,38 +281,18 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         );
     }
     [Fact]
-    public void AuthoredAtmosphere_FogAlone_KeepsTheDefaultGradient() {
+    public void AuthoredAtmosphereFogDoesNotAddASkyLayer() {
         var resolved = Resolve(defaults: BaseDefaults() with { Atmosphere = new WorldRenderAtmosphere(Fog: new WorldRenderFog(Density: 0.05f)) });
 
-        Assert.Equal(expected: 2u, actual: resolved.Sky.First<SdfSkyGradient>().Count);
-        Assert.Equal(
-            expected: 0.05f,
-            actual: resolved.Sky.Atmosphere.FogDensity
-        );
+        Assert.Equal(0, resolved.Sky.LayerCount);
+        Assert.Equal(0.05f, resolved.Sky.Atmosphere.FogDensity);
     }
     [Fact]
-    public void AuthoredSky_StarsAlone_DrawOverThePinnedGradient() {
-        // A drawn layer without an authored gradient draws over the default look's two-stop gradient, seeded into every
-        // environment, not a zeroed stop table.
+    public void AuthoredSkyStarsDoNotAddABackdrop() {
         var resolved = Resolve(defaults: BaseDefaults() with { Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Stars(Brightness: 1f)]) });
 
-        Assert.Equal(expected: 2u, actual: resolved.Sky.First<SdfSkyGradient>().Count);
-        Assert.Equal(
-            expected: SdfSky.DefaultLuminance,
-            actual: resolved.Sky.First<SdfSkyStars>().Brightness
-        );
-        Assert.Equal(
-            expected: 1,
-            actual: resolved.Sky.IndexOf(kind: SdfSkyLayerKind.Stars)
-        );
-        Assert.Equal(
-            expected: (Color: (SdfSky.DefaultGroundColor * SdfSky.DefaultLuminance), Elevation: -1f),
-            actual: resolved.Sky.First<SdfSkyGradient>().Stop(index: 0)
-        );
-        Assert.Equal(
-            expected: (Color: (SdfSky.DefaultZenithColor * SdfSky.DefaultLuminance), Elevation: 1f),
-            actual: resolved.Sky.First<SdfSkyGradient>().Stop(index: 1)
-        );
+        Assert.Equal(1, resolved.Sky.LayerCount);
+        Assert.Equal(0, resolved.Sky.IndexOf(kind: SdfSkyLayerKind.Stars));
     }
     [Fact]
     public void CurvatureInkBand_Inverted_RefusesByName_ControlOrderedClean() {
@@ -744,19 +698,18 @@ public sealed partial class WorldRenderLightingSkyLawTests {
     }
     [Fact]
     public void AnAuthoredAtmosphereIsExactlyTheKindsItStates() {
-        // An absent section renders the default look's fog; an authored one carries no kind it leaves out.
         var unauthored = Resolve(defaults: BaseDefaults());
         var hazeOnly = Resolve(defaults: BaseDefaults() with { Atmosphere = new WorldRenderAtmosphere(Haze: new WorldRenderHaze(Amount: 0.3f)) });
         var water = Resolve(defaults: BaseDefaults() with { Atmosphere = new WorldRenderAtmosphere(Medium: new WorldRenderMedium(Surface: -2f)) });
 
-        Assert.Equal(expected: SdfAtmosphere.Default, actual: unauthored.Sky.Atmosphere);
+        Assert.Equal(expected: SdfAtmosphere.None, actual: unauthored.Sky.Atmosphere);
         Assert.Equal(expected: 0f, actual: hazeOnly.Sky.Atmosphere.FogDensity);
         Assert.Equal(expected: 0.3f, actual: hazeOnly.Sky.Atmosphere.HazeAmount);
-        Assert.Equal(expected: SdfAtmosphere.DefaultHazeAnisotropy, actual: hazeOnly.Sky.Atmosphere.HazeAnisotropy);
+        Assert.Equal(expected: 0f, actual: hazeOnly.Sky.Atmosphere.HazeAnisotropy);
         Assert.Equal(expected: 0f, actual: water.Sky.Atmosphere.FogDensity);
         Assert.Equal(expected: -2f, actual: water.Sky.Atmosphere.MediumSurface);
-        Assert.Equal(expected: SdfAtmosphere.DefaultMediumExtinction, actual: water.Sky.Atmosphere.MediumExtinction);
-        Assert.Equal(expected: (SdfAtmosphere.DefaultMediumColor * SdfSky.DefaultLuminance), actual: water.Sky.Atmosphere.MediumColor);
+        Assert.Equal(expected: 0f, actual: water.Sky.Atmosphere.MediumExtinction);
+        Assert.Equal(expected: Vector3.Zero, actual: water.Sky.Atmosphere.MediumColor);
     }
     // The stack is open: a kind may appear as often as authored, each layer counting under its own label.
     [Fact]
@@ -832,13 +785,13 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         );
     }
     [Fact]
-    public void SkySunDiscLight_NotADirectional_RefusesByName_ControlDirectionalClean() {
+    public void SkyDiscLight_NotADirectional_RefusesByName_ControlDirectionalClean() {
         Laws.RefusalWithControl(
             lawId: "render.sky.sun-disc-light",
             deniedOutcome: static () => TryValidateLocal(definition: (Fixtures.BuildDocument() with {
                 RenderRaw = BaseDefaults() with {
                     Lighting = SunAndSky(),
-                    Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(
+                    Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(
                     Intensity: 1f,
                     Light: 1,
                     Radius: 0.05f
@@ -848,7 +801,7 @@ public sealed partial class WorldRenderLightingSkyLawTests {
             controlOutcome: static () => TryValidateLocal(definition: (Fixtures.BuildDocument() with {
                 RenderRaw = BaseDefaults() with {
                     Lighting = SunAndSky(),
-                    Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(
+                    Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(
                     Intensity: 1f,
                     Light: 0,
                     Radius: 0.05f
@@ -858,12 +811,12 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         );
     }
     [Fact]
-    public void SkySunDiscRadius_OutOfRange_RefusesByName_ControlInRangeClean() {
+    public void SkyDiscRadius_OutOfRange_RefusesByName_ControlInRangeClean() {
         Laws.RefusalWithControl(
             lawId: "render.sky.sun-disc-radius-range",
             deniedOutcome: static () => TryValidateLocal(definition: (Fixtures.BuildDocument() with {
                 RenderRaw = BaseDefaults() with {
-                    Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(
+                    Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(
                     Radius: 0f,
                     Intensity: 1f
                 )]),
@@ -871,7 +824,7 @@ public sealed partial class WorldRenderLightingSkyLawTests {
             })),
             controlOutcome: static () => TryValidateLocal(definition: (Fixtures.BuildDocument() with {
                 RenderRaw = BaseDefaults() with {
-                    Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(
+                    Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(
                     Radius: 0.05f,
                     Intensity: 1f
                 )]),
@@ -1068,7 +1021,7 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         Assert.Equal(expected: (SdfExposureMode.Manual, 9f, 9f, 9f), actual: (manual.Mode, manual.Ev100, manual.Minimum, manual.Maximum));
         var automatic = WorldRenderExposure.Resolve(exposure: new WorldRenderExposure(Mode: SdfExposureMode.Auto, Minimum: 6f, Maximum: 16f));
 
-        Assert.Equal(expected: (11f, 0f, SdfExposure.DefaultAdaptation), actual: (automatic.Ev100, automatic.Compensation, automatic.Adaptation));
+        Assert.Equal(expected: (11f, 0f, 0f), actual: (automatic.Ev100, automatic.Compensation, automatic.Adaptation));
         Assert.Equal(expected: SdfPhotometry.ExposureOf(ev100: 6f), actual: automatic.BrightestGain);
         Assert.Equal(expected: (SdfPhotometry.MinimumEv100, SdfPhotometry.MaximumEv100), actual: (WorldRenderExposure.Resolve(exposure: new WorldRenderExposure(Mode: SdfExposureMode.Auto)).Minimum, WorldRenderExposure.Resolve(exposure: new WorldRenderExposure(Mode: SdfExposureMode.Auto)).Maximum));
     }

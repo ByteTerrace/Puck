@@ -567,12 +567,12 @@ public sealed partial class SdfWorldPassesLawTests {
                 // static layer is drawn again on every upload, so no pass that samples the shadows could stand.
                 var frame = Frame() with {
                     EnableCadenceGate = cadence,
+                    Sky = SdfEnvironmentFixture.GradientSky(),
+                    Lights = (lights ?? SdfEnvironmentFixture.ShadowedDirectional()),
                     UpdateRates = (cadence ? (SdfUpdateRates.ShadowFar | SdfUpdateRates.ShadowDistant) : SdfUpdateRates.None),
                 };
 
                 if (glass) { frame = frame with { Program = GlassProgram() }; }
-
-                if (lights is not null) { frame = frame with { Lights = lights }; }
 
                 frame = frame with { Views = [frame.Views[0] with { Quality = new SdfViewQuality { Temporal = temporal }, RenderScale = renderScale }] };
 

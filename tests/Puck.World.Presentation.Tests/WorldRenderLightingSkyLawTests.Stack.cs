@@ -35,12 +35,10 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         });
         var sky = resolved.Sky;
 
-        // An authored stack without a gradient draws over the default look's, which stays beneath it.
-        Assert.Equal(expected: 6, actual: sky.LayerCount);
+        Assert.Equal(expected: 5, actual: sky.LayerCount);
         Assert.Equal(
             actual: sky.Layers.ToArray().Select(selector: static layer => (layer.Kind, layer.Blend, layer.Visibility)),
             expected: [
-                (SdfSkyLayerKind.Gradient, SdfSkyBlend.Over, SdfSkyVisibility.Both),
                 (SdfSkyLayerKind.Pattern, SdfSkyBlend.Over, SdfSkyVisibility.Camera),
                 (SdfSkyLayerKind.Stars, SdfSkyBlend.Add, SdfSkyVisibility.Camera),
                 (SdfSkyLayerKind.Clouds, SdfSkyBlend.Over, SdfSkyVisibility.Camera),
@@ -48,11 +46,11 @@ public sealed partial class WorldRenderLightingSkyLawTests {
                 (SdfSkyLayerKind.Aurora, SdfSkyBlend.Add, SdfSkyVisibility.Camera),
             ]
         );
-        Assert.Equal(expected: new[] { "gradient", "pattern", "stars", "clouds", "clouds#2", "aurora" }, actual: Enumerable.Range(count: 6, start: 0).Select(selector: sky.LabelAt));
-        Assert.Equal(expected: 0.2f, actual: sky.Parameters<SdfSkyClouds>(index: 4).Coverage);
-        Assert.Equal(expected: SdfSkyTier.Medium, actual: sky.TierAt(index: 4));
+        Assert.Equal(expected: new[] { "pattern", "stars", "clouds", "clouds#2", "aurora" }, actual: Enumerable.Range(count: 5, start: 0).Select(selector: sky.LabelAt));
+        Assert.Equal(expected: 0.2f, actual: sky.Parameters<SdfSkyClouds>(index: 3).Coverage);
+        Assert.Equal(expected: SdfSkyTier.Medium, actual: sky.TierAt(index: 3));
 
-        var masked = sky.LayerAt(index: 4);
+        var masked = sky.LayerAt(index: 3);
 
         Assert.Equal(actual: masked.Opacity, expected: 0.5f);
         Assert.Equal(actual: masked.Mask, expected: SdfSkyMask.Elevation);
@@ -65,7 +63,7 @@ public sealed partial class WorldRenderLightingSkyLawTests {
 
         sky.Pack(block: out var block, details: new SdfSkyDetails(), farDistance: 40f, layers: layers, lights: resolved.Lights);
         Assert.Equal(expected: Vector3.Normalize(value: new Vector3(x: 0f, y: 1f, z: 1f)), actual: block.FrameUp);
-        Assert.Equal(actual: block.LayerCount, expected: 6u);
+        Assert.Equal(actual: block.LayerCount, expected: 5u);
         Assert.Equal(actual: (block.BaseRun, block.UpperRuns), expected: (1u, 1u));
     }
     // A layer above the sky's quality tier writes no entry; the tier comes from world.sky-quality, or the definition's boot
@@ -85,11 +83,10 @@ public sealed partial class WorldRenderLightingSkyLawTests {
 
         Assert.Equal(expected: SdfSkyTier.Low, actual: low.Sky.Quality);
         low.Sky.Pack(block: out var lowBlock, details: new SdfSkyDetails(), farDistance: 40f, layers: layers, lights: low.Lights);
-        Assert.Equal(actual: lowBlock.LayerCount, expected: 1u);
-        Assert.Equal(expected: SdfSkyLayerKind.Gradient, actual: layers[0].Kind);
+        Assert.Equal(actual: lowBlock.LayerCount, expected: 0u);
         high.Sky.Pack(block: out var highBlock, details: new SdfSkyDetails(), farDistance: 40f, layers: layers, lights: high.Lights);
-        Assert.Equal(actual: highBlock.LayerCount, expected: 2u);
-        Assert.Equal(expected: SdfSkyLayerKind.Clouds, actual: layers[1].Kind);
+        Assert.Equal(actual: highBlock.LayerCount, expected: 1u);
+        Assert.Equal(expected: SdfSkyLayerKind.Clouds, actual: layers[0].Kind);
     }
     [Fact]
     public void SkyFieldRun_PastTheUpperRuns_RefusesByName_ControlTwoClean() {

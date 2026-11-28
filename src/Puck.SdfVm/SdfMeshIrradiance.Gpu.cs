@@ -287,8 +287,8 @@ public sealed partial class SdfMeshIrradiance {
     // (RelightRays), and on a queue without timestamps. A relight shades every hit texel of each probe toward every
     // shadowing light that reaches it (sdfProbeShade): a probe that reuses its local cube traces toward the directional
     // lights alone, a fresh one toward every point light in range as well, so one batch's cost spans two orders of
-    // magnitude for one probe count. A whole 384-probe batch of fresh probes beside the debug world's stage, 78 shadowing
-    // point lights in range of each (about 4.4 million rays), ran past the device's timeout as one dispatch.
+    // magnitude for one probe count. A batch with many shadowing lights per probe must be split before dispatch to
+    // stay inside the device timeout.
     internal const long RelightRaysPerJob = 1L << 17;
     // The predicted rays one relight job carries at most once the rate is measured, a quarter of that dispatch: the
     // measured rate cuts a job to the live frame allowance below it, and it bounds a job whose rays cost far

@@ -12,13 +12,11 @@
 #include "../frame/sdf-shadow-optical.hlsli"
 #include "../frame/sdf-shadow-blocks.hlsli"
 
-// The screen-space occlusion's world radius, taps and strength. A tap occludes only past the cosine bias and the lift (a
+// A screen-space occlusion tap occludes only past the cosine bias and the lift (a
 // height above the tangent plane in pixel footprints), which keep a tessellated curve's facets and a baked surface's
 // sub-pixel relief from occluding the interpolated normal beside them. The taps stay within the screen radius, which
 // bounds how far a near surface's taps scatter through the cache.
-static const float SdfMeshAoRadius = 0.75;
 static const uint SdfMeshAoSamples = 8u;
-static const float SdfMeshAoStrength = 2.5;
 static const float SdfMeshAoBias = 0.1;
 static const float SdfMeshAoLift = 2.0;
 static const float SdfMeshAoMaxPixels = 128.0;
@@ -91,7 +89,9 @@ float2 sdfMeshPattern(uint2 pixel) {
 float sdfMeshAmbient(SdfPixel p, float3 surfacePoint, float3 normal, float t) {
     float forward = (t * dot(p.rayDirection, p.view.forward.xyz));
     float footprint = (p.pixelFootprint * forward);
-    float pixels = min((min(SdfMeshAoRadius, (0.25 * t)) / footprint), SdfMeshAoMaxPixels);
+    float3 profile = passGroup.ambientObscurance;
+    float worldReach = ((profile.z > 0.0) ? min(profile.x, (profile.z * t)) : profile.x);
+    float pixels = min((worldReach / footprint), SdfMeshAoMaxPixels);
 
     if (pixels < 1.0) {
         return 1.0;
@@ -155,7 +155,7 @@ float sdfMeshAmbient(SdfPixel p, float3 surfacePoint, float3 normal, float t) {
     // Visibility falls exponentially with the taps' mean occlusion: its slope at no occlusion is the strength, and it
     // stays above zero for any partial cover. The ambient, the probes' indirect light and the traced lights' probe answers
     // all take this factor, so a zero here leaves a shadowed point with no light at all.
-    return exp(-((SdfMeshAoStrength * occlusion) / float(SdfMeshAoSamples)));
+    return exp(-((profile.y * occlusion) / float(SdfMeshAoSamples)));
 }
 // One cascade's light camera, from the pass block's rows.
 struct SdfMeshCascade {

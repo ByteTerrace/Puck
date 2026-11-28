@@ -27,10 +27,8 @@ namespace Puck.World.Client;
 /// </para>
 /// </summary>
 public sealed partial class WorldEnvironmentResolve : IDisposable {
-    // An unauthored lighting section seeds from the pinned sun; an authored list seeds from nothing.
-    private static readonly SdfLights Pinned = SdfLights.Default();
     private static readonly SdfLights Empty = new();
-    private static readonly SdfSky Unauthored = new();
+    private static readonly SdfSky EmptySky = new();
     // How many of its radii an occluder row darkens out to.
     private const float OccluderRowReachRadii = 3f;
     private readonly List<(int Slot, double Value)> m_bound = [];
@@ -170,7 +168,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         ApplyOccluderAnchors(output: occluders, resolveLightAnchor: resolveLightAnchor);
 
         ApplyShadows(lights: lights, mirror: mirror);
-        ApplySunDiscLight(lights: lights, sky: sky);
+        ApplyDiscLight(lights: lights, sky: sky);
         ApplySources(lights: lights, mirror: mirror, sky: sky);
         return new WorldResolvedEnvironment(Indirect: m_indirect, Lights: lights, Sky: sky, Exposure: m_exposure, Lanes: m_lanes) { Occluders = occluders };
     }
@@ -646,19 +644,14 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     private static float TwinklePhase(double cycles) => ((float)((cycles < 0d)
         ? (cycles + 1d)
         : cycles));
-    // The one document-to-records writer. The lights seed from the pinned ones when the world authors no light list (the
-    // pinned sun) and from nothing when it does, the sky from the unauthored one, and an absent field
-    // takes its kind's default.
-    // An absent atmosphere is the default look's (SdfAtmosphere.Default); an authored one is exactly the kinds it states.
+    // Rebuild both tables from authored rows on a resolution. An empty section contributes nothing.
     private void Write(WorldStateMirror mirror, WorldRenderLighting? lighting, WorldRenderSky? sky, WorldRenderAtmosphere? atmosphere, WorldRenderEnvironment? environment, in SdfExposure exposure) {
         var into = m_resolvedLights;
 
-        into.CopyFrom(source: ((lighting?.Lights is null)
-            ? Pinned
-            : Empty));
+        into.CopyFrom(source: Empty);
         m_resolvedOccluders.Clear();
         m_occluderAnchors.Clear();
-        m_resolvedSky.CopyFrom(source: Unauthored);
+        m_resolvedSky.CopyFrom(source: EmptySky);
 
         if (lighting?.Lights is { } lights) {
             var count = Math.Min(
@@ -818,19 +811,6 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
 
         var layers = (sky?.Layers ?? []);
 
-        if (m_layers is { Solo: >= 0 }) {
-            m_resolvedSky.ClearLayers();
-        }
-
-        // An authored gradient replaces the default look's; a stack with none draws over it.
-        for (var index = 0; (index < layers.Count); index++) {
-            if (layers[index] is WorldRenderSkyLayer.Gradient) {
-                m_resolvedSky.ClearLayers();
-
-                break;
-            }
-        }
-
         m_resolvedSky.FrameUp = ((sky?.Frame?.Up is { } up) ? ((Vector3)up) : Vector3.UnitY);
 
         if (m_skyLayerIndex.Length < layers.Count) {
@@ -868,7 +848,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     }
     private void WriteAtmosphere(WorldStateMirror mirror, WorldRenderAtmosphere? atmosphere, ref SdfAtmosphere into) {
         if (atmosphere is null) {
-            into = SdfAtmosphere.Default;
+            into = SdfAtmosphere.None;
 
             return;
         }
@@ -879,9 +859,9 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         if (atmosphere.Fog is { } fog) {
             var fogSite = site with { Inner = "fog" };
 
-            into.FogDensity = Scalar(fallback: SdfSky.DefaultFogDensity, field: WorldValueFields.FogDensity, mirror: mirror, scalar: fog.Density, site: fogSite);
+            into.FogDensity = Scalar(fallback: 0f, field: WorldValueFields.FogDensity, mirror: mirror, scalar: fog.Density, site: fogSite);
             into.FogColorAuthored = (fog.Color is not null);
-            into.FogColor = (Rgb(color: fog.Color, fallback: Vector3.Zero, mirror: mirror) * Scalar(fallback: SdfSky.DefaultLuminance, field: WorldValueFields.FogLuminance, mirror: mirror, scalar: fog.Luminance, site: fogSite));
+            into.FogColor = (Rgb(color: fog.Color, fallback: Vector3.Zero, mirror: mirror) * Scalar(fallback: 0f, field: WorldValueFields.FogLuminance, mirror: mirror, scalar: fog.Luminance, site: fogSite));
             into.FogAnisotropy = Scalar(fallback: 0f, field: WorldValueFields.FogAnisotropy, mirror: mirror, scalar: fog.Anisotropy, site: fogSite);
             (into.FogBase, into.FogFalloff) = Height(height: fog.Height, mirror: mirror, site: (fogSite with { Inner = "fog.height" }));
         }
@@ -889,23 +869,25 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
             var hazeSite = site with { Inner = "haze" };
 
             into.HazeAmount = Scalar(fallback: 0f, field: WorldValueFields.HazeAmount, mirror: mirror, scalar: haze.Amount, site: hazeSite);
-            into.HazeAnisotropy = Scalar(fallback: SdfAtmosphere.DefaultHazeAnisotropy, field: WorldValueFields.HazeAnisotropy, mirror: mirror, scalar: haze.Anisotropy, site: hazeSite);
+            into.HazeAnisotropy = Scalar(fallback: 0f, field: WorldValueFields.HazeAnisotropy, mirror: mirror, scalar: haze.Anisotropy, site: hazeSite);
             (into.HazeBase, into.HazeFalloff) = Height(height: haze.Height, mirror: mirror, site: (hazeSite with { Inner = "haze.height" }));
         }
         if (atmosphere.Medium is { } medium) {
             var mediumSite = site with { Inner = "medium" };
 
             into.MediumSurface = Scalar(fallback: 0f, field: WorldValueFields.MediumSurface, mirror: mirror, scalar: medium.Surface, site: mediumSite);
-            into.MediumExtinction = Scalar(fallback: SdfAtmosphere.DefaultMediumExtinction, field: WorldValueFields.MediumExtinction, mirror: mirror, scalar: medium.Extinction, site: mediumSite);
-            into.MediumColor = (Rgb(color: medium.Color, fallback: SdfAtmosphere.DefaultMediumColor, mirror: mirror) * Scalar(fallback: SdfSky.DefaultLuminance, field: WorldValueFields.MediumLuminance, mirror: mirror, scalar: medium.Luminance, site: mediumSite));
+            into.MediumExtinction = Scalar(fallback: 0f, field: WorldValueFields.MediumExtinction, mirror: mirror, scalar: medium.Extinction, site: mediumSite);
+            into.MediumColor = ((medium.Radiance is { } radiance)
+                ? (Vector3)radiance
+                : (Rgb(color: medium.Color, fallback: Vector3.One, mirror: mirror) * Scalar(fallback: 0f, field: WorldValueFields.MediumLuminance, mirror: mirror, scalar: medium.Luminance, site: mediumSite)));
         }
 
-        // An absent profile is a level kind, falloff zero; an authored one takes the default falloff unless it states one.
+        // An omitted falloff leaves the density uniform with height.
         (float Base, float Falloff) Height(WorldRenderAirHeight? height, WorldStateMirror mirror, in WorldValueSite site) => ((height is null)
             ? (0f, 0f)
             : (
                 Scalar(fallback: 0f, field: WorldValueFields.AirBase, mirror: mirror, scalar: height.Base, site: in site),
-                Scalar(fallback: SdfAtmosphere.DefaultFalloff, field: WorldValueFields.AirFalloff, mirror: mirror, scalar: height.Falloff, site: in site)
+                Scalar(fallback: 0f, field: WorldValueFields.AirFalloff, mirror: mirror, scalar: height.Falloff, site: in site)
             ));
     }
     // Writes one document layer into the stack, returning its index there: −1 for a layer past the stack's capacity,
@@ -925,7 +907,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         var nits = Scalar(fallback: SdfSky.DefaultLuminance, field: WorldValueFields.SkyLayerLuminance, mirror: mirror, scalar: layer.Luminance, site: site);
         var at = layer switch {
             WorldRenderSkyLayer.Gradient gradient => into.Add(blend: blend, label: label, opacity: opacity, parameters: GradientOf(gradient: gradient, mirror: mirror, nits: nits, site: site), tier: tier, visibility: visibility),
-            WorldRenderSkyLayer.SunDisc disc => into.Add(blend: blend, label: label, opacity: opacity, parameters: DiscOf(disc: disc, lights: lights, mirror: mirror, nits: nits, site: site), tier: tier, visibility: visibility),
+            WorldRenderSkyLayer.Disc disc => into.Add(blend: blend, label: label, opacity: opacity, parameters: DiscOf(disc: disc, lights: lights, mirror: mirror, nits: nits, site: site), tier: tier, visibility: visibility),
             WorldRenderSkyLayer.Stars stars => into.Add(blend: blend, label: label, opacity: opacity, parameters: StarsOf(mirror: mirror, nits: nits, site: site, stars: stars), tier: tier, visibility: visibility),
             WorldRenderSkyLayer.Clouds clouds => into.Add(blend: blend, label: label, opacity: opacity, parameters: CloudsOf(clouds: clouds, mirror: mirror, nits: nits, site: site), tier: tier, visibility: visibility),
             WorldRenderSkyLayer.Aurora aurora => into.Add(blend: blend, label: label, opacity: opacity, parameters: AuroraOf(aurora: aurora, mirror: mirror, nits: nits, site: site), tier: tier, visibility: visibility),
@@ -990,18 +972,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         return (mirror.TryPhase(clock: out _, name: clock, phase: out var phase) ? ((float)phase) : 0f);
     }
     private SdfSkyGradient GradientOf(WorldStateMirror mirror, WorldRenderSkyLayer.Gradient gradient, float nits, in WorldValueSite site) {
-        if (gradient.Stops is not { } stops) {
-            var fallback = SdfSky.DefaultGradient;
-
-            for (var index = 0; (index < fallback.Count); index++) {
-                var (color, elevation) = fallback.Stop(index: index);
-
-                fallback.SetStop(color: (color * nits), elevation: elevation, index: index);
-            }
-
-            return fallback;
-        }
-
+        var stops = (gradient.Stops ?? []);
         var parameters = new SdfSkyGradient();
         var count = Math.Min(
             val1: stops.Count,
@@ -1034,14 +1005,14 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         return parameters;
     }
     // A disc's light is its authored one, or the first directional; a disc that names none follows the first shadow slot
-    // once the frame's slots are known (ApplySunDiscLight).
-    private SdfSkyDisc DiscOf(WorldStateMirror mirror, WorldRenderSkyLayer.SunDisc disc, SdfLights lights, float nits, in WorldValueSite site) => new() {
+    // once the frame's slots are known (ApplyDiscLight).
+    private SdfSkyDisc DiscOf(WorldStateMirror mirror, WorldRenderSkyLayer.Disc disc, SdfLights lights, float nits, in WorldValueSite site) => new() {
         Color = (Rgb(color: disc.Color, fallback: Vector3.One, mirror: mirror) * nits),
         Intensity = Scalar(
             fallback: 0f,
             mirror: mirror,
             scalar: disc.Intensity,
-            field: WorldValueFields.SunDiscIntensity,
+            field: WorldValueFields.DiscIntensity,
             site: site
         ),
         Light = ((disc.Follows is { } follows) ? NamedDirectional(name: follows) : (disc.Light ?? FirstDirectional(lights: lights))),
@@ -1049,7 +1020,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
             angle: disc.Radius,
             fallback: SdfSkyDisc.DefaultRadius,
             mirror: mirror,
-            field: WorldValueFields.SunDiscRadius,
+            field: WorldValueFields.DiscRadius,
             site: site
         ),
         Screen = (disc.Texture?.Screen ?? -1),

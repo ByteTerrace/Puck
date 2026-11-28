@@ -36,6 +36,23 @@ author no `views.post`. `puck schema` emits `views.post[].package` as an enum
 over the post-process packages with each package's config schema, so a row's
 `config` also validates by package in an editor.
 
+## Scene rendering options
+
+`render.lighting.lights` and `render.sky.layers` start empty. Omit
+`render.atmosphere` for clear air and `render.exposure` for unit exposure.
+The standard's `stars.puck`, `skies.puck` and `tones.puck` provide authored
+presets.
+
+`render.ambientOcclusion` enables the `render.ambientObscurance` profile.
+The profile sets a world-space `radius`, `strength`, and an optional
+`distanceShare` that caps the radius relative to the surface distance.
+The standard authors this profile in `worlds/standard/quality.puck`.
+
+`render.screenStandby.color` sets the display-linear RGB shown by a screen
+without a picture. `keyShare` sets how much of that colour follows the
+primary light's visibility. The standard's screen finish comes from
+`worlds/standard/panel.puck`.
+
 ## Post-process packages
 
 A post-process package is a render graph package

@@ -39,7 +39,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         var sky = new SdfSky();
         var layers = new SdfSkyLayer[SdfSky.MaxLayers];
 
-        sky.Pack(SdfLights.Default(), 40f, new SdfSkyDetails(), out var block, layers);
+        sky.Pack(new SdfLights(), 40f, new SdfSkyDetails(), out var block, layers);
         var first = Run(services, extension, block, layers, pixels, screenWidth: 9, screenHeight: 7);
         var repeat = Run(services, extension, block, layers, pixels, screenWidth: 9, screenHeight: 7);
 

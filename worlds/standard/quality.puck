@@ -13,6 +13,7 @@
 // worked out on the machines that need them. `standard.puck` imports this table, so every world importing the standard
 // answers each tier, and a world without the standard imports it by name.
 render {
+  ambientObscurance { radius: 0.75, strength: 2.5, distanceShare: 0.25 }
   // The irradiance volume's budget: each presented frame relights at most `relightPerFrame` probes from their cached hits
   // (a light or sky change) and traces at most `tracePerFrame` probes' hits (a scene change or a window move), and a
   // relight cycle whose oldest lighting is older than `age` seconds prints `[sdf.mesh-gi] behind`. The grant is a count a

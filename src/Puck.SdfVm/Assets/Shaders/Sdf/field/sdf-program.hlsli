@@ -257,7 +257,6 @@ uint sdfInstanceCountClamped() {
 // fold it — it emits a runtime OpExtInst Normalize — so spelling the folded value here keeps the single most
 // load-bearing shading vector (sunDiffuse, sdfMaterialShade's half-vector) the SAME BITS on both
 // backends instead of "one compile-time constant, one driver rsqrt". Every kernel that lights a surface uses it.
-static const float3 SdfSunDirection = float3(0.51343602, 0.79349202, 0.32673201);
 
 // --- primitive lane layouts (Puck.SignedDistance.SdfShapeType) ---
 // Every ellipsoid is SDF_SHAPE_SUPERELLIPSOID at exponent 2.

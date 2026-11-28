@@ -440,13 +440,9 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         var farDistance = WorldRenderFarDistance.Resolve(defaults: server.Definition.Render);
         // A keyed fog is judged at its thinnest key, where the most of the far plane shows through.
         var atmosphere = server.Definition.Render.Atmosphere;
-        var fogDensity = ((atmosphere is null)
-            ? Puck.SignedDistance.SdfSky.DefaultFogDensity
-            : (atmosphere.Fog?.Density?.AuthoredValues().DefaultIfEmpty(defaultValue: Puck.SignedDistance.SdfSky.DefaultFogDensity).Min() ?? ((atmosphere.Fog is null) ? 0f : Puck.SignedDistance.SdfSky.DefaultFogDensity)));
+        var fogDensity = (atmosphere?.Fog?.Density?.AuthoredValues().DefaultIfEmpty(defaultValue: 0f).Min() ?? 0f);
         // The atmosphere kinds the composite may evaluate at a pixel, each counted in its atmosphere detail row.
-        var atmosphereKinds = ((atmosphere is null)
-            ? 1
-            : ((((atmosphere.Fog is null) ? 0 : 1) + ((atmosphere.Haze is null) ? 0 : 1)) + ((atmosphere.Medium is null) ? 0 : 1)));
+        var atmosphereKinds = (((atmosphere?.Fog is null) ? 0 : 1) + ((atmosphere?.Haze is null) ? 0 : 1) + ((atmosphere?.Medium is null) ? 0 : 1));
         var far = string.Create(
             provider: CultureInfo.InvariantCulture,
             handler: $"far {farDistance:0.##} unit(s) (reach x{(farDistance / Puck.SdfVm.SdfFrame.DefaultFarDistance):0.##} the {Puck.SdfVm.SdfFrame.DefaultFarDistance:0}-unit default; fog remnant at the far plane {MathF.Exp(x: (-fogDensity * farDistance)):0.###}; atmosphere {atmosphereKinds} kind(s), each at most one composite evaluation a pixel)"

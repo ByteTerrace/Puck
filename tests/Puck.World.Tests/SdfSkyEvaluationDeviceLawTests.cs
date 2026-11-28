@@ -12,8 +12,7 @@ namespace Puck.World.Tests;
 /// <summary>
 /// CONTRACT UNDER TEST: the shipped sky pass (<c>sdf-sky-runs.comp</c>) evaluates the sky once for a pixel the lit image
 /// leaves uncovered and never for one it covers, with the one-pixel dilation that keeps every texel beside an edge
-/// evaluated: a pixel is evaluated when it or one of its eight neighbours has coverage below one. Over the default look,
-/// whose one layer is its gradient, it counts each pixel it evaluates in the gradient's detail row as one
+/// evaluated: a pixel is evaluated when it or one of its eight neighbours has coverage below one. With one gradient layer, it counts each pixel it evaluates in the gradient's detail row as one
 /// <c>gpu.sky.evaluations</c>. It writes every pixel's texel, an evaluated one's base in the lowest run's detail row and an
 /// unevaluated one's as a zero base the composite filters out in the plain row, counting each as one texel written.
 /// On a 16x8 lit image, every pixel covered evaluates nothing,
@@ -92,11 +91,13 @@ public sealed class SdfSkyEvaluationDeviceLawTests {
         using var fillerStorage = services.ImageFactory.Create(format: GpuPixelFormat.R16G16B16A16Float, height: 1, name: default, usage: GpuImageUsage.Storage, width: 1);
         // The pass's row, then a row each of the sky's detail rows: its runs', then its layers'.
         const int Rows = (1 + SdfSkyDetails.InitialCapacity);
-        // The default look, packed as its tables are: the sky block and the layer table, bound in the World group.
+        // The test sky is packed as the sky block and the layer table, bound in the World group.
         var skyBlocks = new SdfSkyBlock[1];
         var skyLayers = new SdfSkyLayer[SdfSky.MaxLayers];
 
-        new SdfSky().Pack(block: out skyBlocks[0], details: new SdfSkyDetails(), farDistance: 40f, layers: skyLayers, lights: SdfLights.Default());
+        var sky = new SdfSky();
+        sky.Add(label: "gradient", parameters: new SdfSkyGradient { Count = 1, Color0 = System.Numerics.Vector3.One });
+        sky.Pack(block: out skyBlocks[0], details: new SdfSkyDetails(), farDistance: 40f, layers: skyLayers, lights: new SdfLights());
         using var skyBuffer = services.BufferFactory.CreateHostVisible(data: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: skyBlocks.AsSpan()), name: default, usage: GpuBufferUsage.Storage);
         using var layerBuffer = services.BufferFactory.CreateHostVisible(data: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: skyLayers.AsSpan()), name: default, usage: GpuBufferUsage.Storage);
         using var counters = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: ((ulong)(Rows * GpuKernelCounters.RowBytes)), usage: GpuBufferUsage.Storage);

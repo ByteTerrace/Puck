@@ -216,6 +216,8 @@ public static partial class WorldDefinitionValidator {
         if (!run.BoundUnit) {
             ValidateRenderFarDistance(definition.Render.FarDistance, errors);
             ValidateExposure(definition, definition.Render.Exposure, errors);
+            ValidateAmbientObscurance(definition.Render.AmbientObscurance, errors);
+            ValidateScreenStandby(definition.Render.ScreenStandby, errors);
             ValidateRenderResolution(definition, errors);
             lighting = ExpandValidatedLighting(definition, errors);
             ValidateRenderLighting(definition, lighting, errors);
@@ -224,7 +226,7 @@ public static partial class WorldDefinitionValidator {
             ValidateRenderAtmosphere(definition, definition.Render.Atmosphere, errors);
         }
         ValidateRenderSky(definition: definition, sky: ExpandValidatedSky(definition, errors), errors: errors,
-            lighting: ResolvedLightingShape(lighting));
+            lighting: lighting);
     }
 
     private static ValidationScope DeclaredPlacementScope(WorldDefinition definition) => DeclaredSourceScope(definition) with {

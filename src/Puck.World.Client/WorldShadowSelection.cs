@@ -55,7 +55,7 @@ public sealed class WorldShadowSelection {
                 if (reordered) { m_allocator.RemapLights(lights: m_lighting!.Lights!); } else { m_structure++; }
             }
             if (m_initialized && !changed && !installed && (m_tick == mirror.EngineTick)) { return; }
-            var lights = (m_lighting?.Lights ?? WorldRenderLighting.Pinned.Lights!);
+            var lights = (m_lighting?.Lights ?? []);
 
             m_count = 0;
             for (var index = 0; (index < lights.Count); index++) {

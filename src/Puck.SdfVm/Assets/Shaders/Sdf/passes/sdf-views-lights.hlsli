@@ -292,7 +292,7 @@ SdfLightMasks sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfa
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // The traced lights the tile kept, the same on every lane, so a tile that kept none (the open valley) reads no probe
+    // The traced lights the tile kept, the same on every lane, so a tile that kept none reads no probe
     // record here. The tile's pixels blend the tile's own cells and the ring of cells about them, a cell a lane; a pixel
     // that reads an extra or no slot adds its own.
     uint4 traced = uint4(sdfViewsLightTraced[0], sdfViewsLightTraced[1], sdfViewsLightTraced[2], sdfViewsLightTraced[3]);

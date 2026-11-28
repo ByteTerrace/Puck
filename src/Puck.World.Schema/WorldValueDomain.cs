@@ -183,13 +183,13 @@ public static class WorldValueFields {
         Minimum: -1f
     ));
     /// <summary>The sun disc's angular radius, in radians, above zero and up to a quarter turn.</summary>
-    public static WorldValueField SunDiscRadius { get; } = new(typeof(WorldRenderSkyLayer.SunDisc), nameof(WorldRenderSkyLayer.SunDisc.Radius), new WorldValueDomain(
+    public static WorldValueField DiscRadius { get; } = new(typeof(WorldRenderSkyLayer.Disc), nameof(WorldRenderSkyLayer.Disc.Radius), new WorldValueDomain(
         Maximum: (MathF.PI / 2f),
         Minimum: 0f,
         MinimumOpen: true
     ));
     /// <summary>The sun disc's intensity.</summary>
-    public static WorldValueField SunDiscIntensity { get; } = new(typeof(WorldRenderSkyLayer.SunDisc), nameof(WorldRenderSkyLayer.SunDisc.Intensity), WorldValueDomain.NonNegative);
+    public static WorldValueField DiscIntensity { get; } = new(typeof(WorldRenderSkyLayer.Disc), nameof(WorldRenderSkyLayer.Disc.Intensity), WorldValueDomain.NonNegative);
     /// <summary>The stars' brightness.</summary>
     public static WorldValueField StarBrightness { get; } = new(typeof(WorldRenderSkyLayer.Stars), nameof(WorldRenderSkyLayer.Stars.Brightness), WorldValueDomain.NonNegative);
     /// <summary>The share of stars that twinkle.</summary>
@@ -406,8 +406,8 @@ public static class WorldValueFields {
         CurvatureInkLow,
         CurvatureInkHigh,
         StopElevation,
-        SunDiscRadius,
-        SunDiscIntensity,
+        DiscRadius,
+        DiscIntensity,
         StarBrightness,
         TwinkleShare,
         TwinkleDepth,

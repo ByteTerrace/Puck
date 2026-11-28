@@ -205,7 +205,7 @@ synchronously, and the last observer retires its optional sample store.
 The boot render settings and each `WorldQualityPreset` carry `shadowLights`
 (K, 0..4), `shadowFadeSlots` (F, 0..2), `shadowFadeTicks` (nonnegative engine
 ticks), and `shadowOverflow` (`queue` or `instant`). The boot default is 1/0/0
-with `instant`, and the named pinned sun is an `always` candidate. A preset
+with `instant`. Only authored lights compete for those slots. A preset
 applies all four fields as one settings change. Validation checks the boot
 policy and every reachable preset,
 including `auto`: K > 0 with F = 0 and positive fade ticks, positive F with

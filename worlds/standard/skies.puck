@@ -10,15 +10,24 @@
 //     atmosphere { clearDayAir() }
 //   }
 //
-// A layer the presets name can be keyed by the section's keys like any authored layer. A world that authors no sky renders
-// the engine's default look (`SdfSky`), the two-stop gradient, and one that authors no atmosphere the default fog every
-// unauthored world shares (`SdfAtmosphere`).
+// A layer the presets name can be keyed like any authored layer. Omitted sky and atmosphere contribute no sky radiance
+// or fog. Call gradientBackdrop and studioAir for a simple gradient and uniform fog.
 //
-// A layer's colours are in units of its `luminance`, in nits. A day preset takes the default, a clear day's 10,000 nits,
+// A layer's colours are in units of its `luminance`, in nits. Day presets use a clear day's 10,000 nits,
 // so its pale horizon shows about 7,000 and its sky stands beside a 100,000-lux sun as the real one does; a night preset
 // passes its own, a dark sky's few nits, for a world whose exposure adapts down to night.
 
 import "stars"
+
+// A simple blue-grey backdrop, with both stops authored in sRGB.
+function gradientBackdrop(name = "backdrop") = gradient(name: name, luminance: 10000, stops: [
+  { elevation: -1, color: "#383F4B" }
+  { elevation: 1, color: "#59647C" }
+])
+
+template studioAir(density = 0.015) {
+  fog { density: density }
+}
 
 // A clear day: a pale horizon under a deep zenith, a sun disc about the first shadowed light, and a cloud layer whose
 // coverage is the cloudiness, drawn from `cloudTier` up. Its air is `clearDayAir`.
@@ -30,7 +39,7 @@ template clearDay(cloudiness = 0.25, sunLight = 0, cloudTier = low) {
       { elevation: 0.4, color: dayStops[2] }
       { elevation: 1, color: dayStops[3] }
     ])
-    sunDisc(name: "sun", light: sunLight, radius: 0.53deg, intensity: 12, color: "#FFF1D6")
+    skyDisc(name: "sun", light: sunLight, radius: 0.53deg, intensity: 12, color: "#FFF1D6")
     clouds(name: "cumulus", coverage: cloudiness, scale: 2, softness: 0.3, drift: [0.02, 0.005], tier: cloudTier)
   ]
 }

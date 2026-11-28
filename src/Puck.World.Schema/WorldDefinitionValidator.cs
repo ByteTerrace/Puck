@@ -502,13 +502,6 @@ public static partial class WorldDefinitionValidator {
 
         return false;
     }
-    // The lights a sun disc's slot indexes: the authored list, or the pinned sun when the section
-    // authors no list (a curvature-only section keeps the pinned lights).
-    private static WorldRenderLighting ResolvedLightingShape(WorldRenderLighting? lighting) => (lighting switch {
-        { Lights: not null } authored => authored,
-        { } curvatureOnly => (curvatureOnly with { Lights = WorldRenderLighting.Pinned.Lights }),
-        null => WorldRenderLighting.Pinned,
-    });
     // definition null = identity scope: a document authored independent of any world cannot resolve a placement id
     // or a state row, so those checks are skipped there and the reference is refused at the seam instead.
     private static void ValidateOverlaySubject(OverlaySubject? subject, string path, List<string> errors, WorldDefinition? definition) {

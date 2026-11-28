@@ -1548,11 +1548,11 @@
       "additionalProperties": false,
       "title": "WorldRenderSkyTexture"
     },
-    "WorldRenderSkyLayerSunDisc": {
-      "description": "The visible sun disc about one directional light\u0027s direction: an additive glow, or with Texture the image a screen shows across the disc.",
+    "WorldRenderSkyLayerDisc": {
+      "description": "The visible disc about one directional light\u0027s direction: an additive glow, or with Texture the image a screen shows across the disc.",
       "properties": {
         "$type": {
-          "const": "sunDisc"
+          "const": "skyDisc"
         },
         "light": {
           "description": "The Lights slot of a directional light. Absent is the shadow light, or the first directional when none shadows.",
@@ -1641,7 +1641,7 @@
         }
       },
       "additionalProperties": false,
-      "title": "WorldRenderSkyLayerSunDisc"
+      "title": "WorldRenderSkyLayerDisc"
     },
     "WorldRenderSkyTwinkle": {
       "description": "Scintillation: a hash-chosen share of the stars dip and recover on the simulation clock, each at its own harmonic and phase of one authored rate, so no two twinkle in step. Presentation-only, keyed on the tick.",
@@ -2817,7 +2817,7 @@
           "$ref": "#/$defs/WorldRenderSkyLayerGradient"
         },
         {
-          "$ref": "#/$defs/WorldRenderSkyLayerSunDisc"
+          "$ref": "#/$defs/WorldRenderSkyLayerDisc"
         },
         {
           "$ref": "#/$defs/WorldRenderSkyLayerStars"
@@ -2863,7 +2863,7 @@
         },
         "falloff": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "The rise over which the density thins by a factor of e, at least SdfAtmosphere.MinFalloff world units. Absent is SdfAtmosphere.DefaultFalloff.",
+          "description": "The rise over which the density thins by a factor of e, at least SdfAtmosphere.MinFalloff world units. Absent keeps density uniform.",
           "default": null
         }
       },

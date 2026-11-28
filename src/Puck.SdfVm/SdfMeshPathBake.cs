@@ -3247,7 +3247,7 @@ public sealed partial class SdfMeshPathBake {
     // (SdfSampledLattice.SurfaceSlope), that gives AnswerCreases a direction and distance to the surface. Gradient taps
     // straddling a sharp crease the vertex lies on read the two faces' gradients cancelling, a few hundredths of the
     // slope, and the value over that length puts the surface many cells off. A field that is no true distance reads well
-    // under its slope in places (a fifth of the distance on the Moth's shins), whose vertices still move.
+    // under its slope where curved geometry differs from the projection, and those vertices still move.
     private const float KinkGradient = 0.1f;
 
     // The contour's initial triangle facings and vertex-to-triangle rows, retained only during field projection.

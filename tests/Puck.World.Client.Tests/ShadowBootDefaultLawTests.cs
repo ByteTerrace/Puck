@@ -5,10 +5,10 @@ using Xunit;
 
 namespace Puck.World.Client.Tests;
 
-/// <summary>The unauthored shadow policy retains the pinned sun in the frame's first stable slot.</summary>
+/// <summary>An unauthored scene has no directional shadow owner.</summary>
 public sealed class ShadowBootDefaultLawTests {
     [Fact]
-    public void AnUnauthoredShadowPolicyBootsWithThePinnedSunInSlotZero() {
+    public void AnUnauthoredLightingSectionLeavesShadowSlotsVacant() {
         var document = Fixtures.BuildDocument() with { RenderRaw = null };
 
         Assert.True(condition: WorldDefinitionLoader.TryLoad(utf8: WorldDefinitionSerialization.Serialize(definition: document),
@@ -28,13 +28,9 @@ public sealed class ShadowBootDefaultLawTests {
         var readout = resolver.ShadowSlots.CopyTo(tick: new PresentedTick(Fraction: 0, Whole: 0), stable: slots,
             handoffs: new WorldShadowHandoff[WorldShadowAllocator.MaxFadeSlots], queued: new WorldShadowQueued[WorldShadowAllocator.MaxSlots]);
 
-        Assert.Equal(expected: 1, actual: readout.StableCount);
         Assert.Equal(expected: 0, actual: readout.FadeCount);
         Assert.Equal(expected: 0, actual: readout.QueuedCount);
-        Assert.Equal(expected: 0, actual: slots[0].Slot);
-        Assert.Equal(expected: "sun", actual: slots[0].Candidate.Name);
-        Assert.Equal(expected: WorldShadowMode.Always, actual: slots[0].Candidate.Mode);
-        Assert.Equal(expected: slots[0].Candidate.LightIndex, actual: frame.Lights.ShadowSlots[0]);
-        Assert.Equal(expected: 1u, actual: frame.Lights[frame.Lights.ShadowSlots[0]].Shadows);
+        Assert.Equal(expected: 0, actual: frame.Lights.Count);
+        Assert.Equal(expected: -1, actual: frame.Lights.Key);
     }
 }

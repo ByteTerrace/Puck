@@ -2512,21 +2512,20 @@ below—geometry beyond it is never drawn, so an infinite ground plane shows
 a horizon curve there unless the `render.atmosphere` fog absorbs it first.
 
 The lighting, sky, atmosphere and environment sections are re-read on every definition
-revision. `render.lighting.lights[]` holds at most eight typed lights:
-`directional`, `point`, `occluder` and `rim`. An absent list supplies the
-pinned sun. `render.lighting.curvature` adds cavity darkening, ridge light and
+revision. `render.lighting.lights[]` holds up to `SdfLights.MaxLights` typed
+lights. An absent list contributes no direct light.
+`render.lighting.curvature` adds cavity darkening, ridge light and
 an ink outline through the `inkLow`/`inkHigh` curvature band.
 
 `render.sky.layers[]` is the authored-order stack of repeatable `gradient`,
-`sunDisc`, `stars`, `clouds`, `aurora`, `noise`, `pattern`, `panorama`
+`skyDisc`, `stars`, `clouds`, `aurora`, `noise`, `pattern`, `panorama`
 and `panel` layers, with opacity, blend, visibility, masks, transforms and
 quality tiers. `render.atmosphere` controls the air outside that stack: a
 `fog { density, color, anisotropy, height { base, falloff } }` in-scatters the
 sky or its authored colour, and the light of the directional lights by its
 anisotropy's phase when positive (zero by default); a `haze { amount, anisotropy, height }` scatters the sky and
-directional lights; a `medium { surface, extinction, color }` fills the space
-below a level surface. An absent section supplies the default fog, and a
-present section contains exactly its authored kinds. A bounded volume's
+directional lights. A `medium { surface, extinction, radiance }` fills the
+space below a level surface. An absent atmosphere gives clear air. A bounded volume's
 `scatter` is the share of its extinction that scatters directional light.
 Lighting-visible layers supply the shared environment map and second-order
 spherical harmonics. `render.environment.ambient` scales the sky irradiance
@@ -2552,9 +2551,8 @@ and queued crossings with their capacity, identity or slot reason.
 The boot render settings and each quality preset carry four shadow-policy
 fields: `shadowLights` (K, 0..4), `shadowFadeSlots` (F, 0..2),
 `shadowFadeTicks` (nonnegative engine ticks) and `shadowOverflow` (`queue` or
-`instant`). The boot row defaults to 1/0/0 with `instant`; without authored
-lights, the named pinned sun occupies slot 0 as an `always` candidate. A load
-refuses positive K
+`instant`). The boot row defaults to 1/0/0 with `instant`. Only authored lights
+can occupy a shadow slot. A load refuses positive K
 and positive fade ticks with no F, positive F with zero fade ticks, and a
 queue policy that cannot progress, at every reachable tier including `auto`.
 The shipped quality table currently selects K = 0/1/2, F = 0, zero fade ticks
@@ -2613,7 +2611,7 @@ linearly—and the earlier key's `ease` (`Linear`, `Smooth` or `Step`) shapes
 the time. `render.lighting` and `render.sky` may also be keyed whole: a
 section's `clock` and `keys` hold partial records that address a light or a
 layer by its `name`, of its own kind (`keys [ { at: 0, layers { sun:
-sunDisc(intensity: 0) } } ]`), each field keyed through the keys that state it. A
+skyDisc(intensity: 0) } } ]`), each field keyed through the keys that state it. A
 key states values only: a count, a seed, a kind, a name, a light's shadowing,
 the sun disc's light slot and a gradient's stop count are structure and
 refused by name, as is a field keyed both by its own keys and by the
@@ -2646,8 +2644,8 @@ continue normally. Clock previews never save or enter replay.
 restores the stack. `world.sky-layer mute <index> on|off` toggles a row, with
 mute taking precedence over solo. Indices are the zero-based `sky[index]`
 rows in `world.lighting`. These render levers apply across World views and
-session screens and never save. Solo removes the default gradient; muting an
-authored gradient keeps that contribution absent. Atmosphere remains the
+session screens and never save. Solo draws only the selected row if it is
+unmuted. Atmosphere remains the
 separate fog, haze and medium authored under `render.atmosphere`.
 
 `world.debug-view sky-cost` shows evaluations in red (one quarter per layer or atmosphere

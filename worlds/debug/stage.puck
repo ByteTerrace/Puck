@@ -11,6 +11,7 @@ import "../standard/tones"
 import "../standard/kits"
 import "../standard/camera"
 import "../standard/stars"
+import "../standard/panel"
 import "player"
 
 documentId: "debug-stage"
@@ -147,6 +148,7 @@ prototypes {
 }
 
 render {
+  screenStandby: screenStandby
   ambientOcclusion: true
   farDistance: 80
   lighting {
@@ -179,7 +181,7 @@ render {
     minimum: 7
     maximum: 16
     compensation: 1.25
-    adaptation: 0.75
+    adaptation: exposureAdaptation
     local: 0.5
     band: 0.75
     low: 0.1

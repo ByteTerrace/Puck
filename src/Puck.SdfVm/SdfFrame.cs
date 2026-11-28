@@ -419,12 +419,11 @@ public sealed record SdfFrame(
     }
     // A default is written into the content on its first read, so a copy (a writer's, a `with`) carries the object a
     // producer that edits the default edits; a default held only beside the content is left behind by a writer's copy.
-    /// <summary>The lit path's lights table, its shadow slots and its curvature shading. The default is the pinned sun
-    /// an unauthored world renders.</summary>
+    /// <summary>The lit path's lights table, its shadow slots and curvature shading. An omitted table is empty.</summary>
     public SdfLights Lights {
         get {
             if (m_content.Lights is not { } lights) {
-                lights = (m_defaultLights ??= SdfLights.Default());
+                lights = (m_defaultLights ??= new SdfLights());
                 m_content = (m_content with { Lights = lights });
             }
             return lights;
@@ -438,8 +437,7 @@ public sealed record SdfFrame(
         init => m_content = (m_content with { Occluders = value });
     }
     /// <summary>The sky: its open layer stack, fog and environment gains.
-    /// The default is the default look an unauthored world renders: the two-stop gradient and the default fog, as
-    /// data.</summary>
+    /// An omitted sky has no layers and clear air.</summary>
     public SdfSky Sky {
         get {
             if (m_content.Sky is not { } sky) {

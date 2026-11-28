@@ -105,10 +105,10 @@ public sealed class PackLightsAndSkyLawTests {
         _ = sky.Add(label: "clouds", parameters: new SdfSkyClouds { Coverage = 0.5f });
 
         var layers = Sky(block: out var block, lights: lights, sky: sky);
-        var disc = SdfSky.PayloadOf<SdfSkyDisc>(layer: ref layers[1]);
-        var clouds = SdfSky.PayloadOf<SdfSkyClouds>(layer: ref layers[2]);
+        var disc = SdfSky.PayloadOf<SdfSkyDisc>(layer: ref layers[0]);
+        var clouds = SdfSky.PayloadOf<SdfSkyClouds>(layer: ref layers[1]);
 
-        Assert.Equal(actual: block.LayerCount, expected: 3u);
+        Assert.Equal(actual: block.LayerCount, expected: 2u);
         Assert.Equal(expected: Vector3.UnitY, actual: disc.Direction);
         Assert.Equal(expected: ((float)(Math.Log(d: 0.5d) / Math.Log(d: Math.Cos(d: 0.05d)))), actual: disc.Exponent);
         Assert.Equal(expected: Vector3.UnitX, actual: clouds.LightDirection);
@@ -120,10 +120,10 @@ public sealed class PackLightsAndSkyLawTests {
         _ = unlitSky.Add(label: "clouds", parameters: new SdfSkyClouds { Coverage = 0.5f });
 
         var unlit = Sky(block: out var unlitBlock, lights: new SdfLights(), sky: unlitSky);
-        var unlitClouds = SdfSky.PayloadOf<SdfSkyClouds>(layer: ref unlit[1]);
+        var unlitClouds = SdfSky.PayloadOf<SdfSkyClouds>(layer: ref unlit[0]);
 
-        Assert.Equal(actual: unlitBlock.LayerCount, expected: 2u);
-        Assert.Equal(expected: SdfSkyLayerKind.Clouds, actual: unlit[1].Kind);
+        Assert.Equal(actual: unlitBlock.LayerCount, expected: 1u);
+        Assert.Equal(expected: SdfSkyLayerKind.Clouds, actual: unlit[0].Kind);
         Assert.Equal(expected: SdfLights.DefaultSunDirection, actual: unlitClouds.LightDirection);
         Assert.Equal(expected: Vector3.One, actual: unlitClouds.LightColor);
     }

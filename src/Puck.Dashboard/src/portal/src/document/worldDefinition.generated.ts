@@ -3605,6 +3605,21 @@ export type RulePoolIteration = {
 
 export type SafeName = string;
 
+export type SdfAmbientOcclusion = {
+  /**
+   * The maximum search radius in world units.
+   */
+  radius?: number;
+  /**
+   * The exponential visibility falloff per unit of measured obscurance.
+   */
+  strength?: number;
+  /**
+   * The largest search radius as a fraction of the distance to the surface. Zero leaves the world-space radius unchanged.
+   */
+  distanceShare?: number;
+};
+
 export type SdfAxis = "X" | "Y" | "Z";
 
 export type SdfBlendOp = "Union" | "SmoothUnion" | "Subtraction" | "Intersection" | "Xor" | "SmoothIntersection" | "SmoothSubtraction" | "ChamferUnion" | "ChamferIntersection" | "ChamferSubtraction" | "GrooveUnion" | "PipeUnion" | "Morph" | "GrooveSubtraction" | "PipeSubtraction" | "StairsUnion" | "StairsSubtraction" | "CubicSmoothUnion" | "CubicSmoothIntersection" | "CubicSmoothSubtraction";
@@ -12766,7 +12781,7 @@ export type WorldRenderAirHeight = {
    */
   base?: BindableScalar;
   /**
-   * The rise over which the density thins by a factor of e, at least SdfAtmosphere.MinFalloff world units. Absent is SdfAtmosphere.DefaultFalloff.
+   * The rise over which the density thins by a factor of e, at least SdfAtmosphere.MinFalloff world units. Absent keeps density uniform.
    */
   falloff?: BindableScalar;
 };
@@ -12854,11 +12869,11 @@ export type WorldRenderDefaults = {
    */
   high?: WorldQualityPreset | null;
   /**
-   * The scene's direct lights and curvature shading. Optional, and every field within it is optional individually — an absent section, or an absent field within it, resolves to SdfFrame's pinned default for that field, so a world renders unchanged until it authors one.
+   * The scene's direct lights and curvature shading. Absent contributes neither.
    */
   lighting?: WorldRenderLighting | null;
   /**
-   * The repeatable sky-layer stack. Optional; an absent section renders the default look, the two-stop gradient SdfSky starts from, as data the kernels read like any authored sky.
+   * The repeatable sky-layer stack. Absent contributes zero sky radiance.
    */
   sky?: WorldRenderSky | null;
   /**
@@ -12866,7 +12881,7 @@ export type WorldRenderDefaults = {
    */
   environment?: WorldRenderEnvironment | null;
   /**
-   * Fog, height fog, haze and a medium between the camera and what it sees. An absent section renders the default fog; an authored section contains exactly the kinds it states.
+   * Fog, height fog, haze and a medium between the camera and what it sees. An absent section gives clear air.
    */
   atmosphere?: WorldRenderAtmosphere | null;
   /**
@@ -12878,7 +12893,7 @@ export type WorldRenderDefaults = {
    */
   farDistance?: number | null;
   /**
-   * The boot number of held shadow slots, from 0 through 4; one keeps the pinned sun selected.
+   * The boot number of held directional shadow slots, from 0 through 4.
    */
   shadowLights?: number;
   /**
@@ -12906,7 +12921,7 @@ export type WorldRenderDefaults = {
    */
   skyFieldScale?: number;
   /**
-   * The camera exposure each view maps the luminance it shades to the display by, before the tone curve. Absent is a manual exposure at SdfExposure.DefaultEv100, a sunlit day's.
+   * The camera exposure each view maps the luminance it shades to the display by, before the tone curve. Absent applies a gain of one.
    */
   exposure?: WorldRenderExposure | null;
   /**
@@ -12961,6 +12976,14 @@ export type WorldRenderDefaults = {
    * The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset's row replaces it. Absent, every view reflects the irradiance volume alone.
    */
   reflections?: SdfScreenReflections | null;
+  /**
+   * The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.
+   */
+  ambientObscurance?: SdfAmbientOcclusion | null;
+  /**
+   * The appearance of screen surfaces while they have no picture. Absent is black.
+   */
+  screenStandby?: WorldScreenStandby | null;
 };
 
 export type WorldRenderEnvironment = {
@@ -12980,7 +13003,7 @@ export type WorldRenderExposure = {
    */
   mode?: SdfExposureMode;
   /**
-   * The manual exposure value at ISO 100, in [−6, 20]: about 15 for a sunlit day, 7 for a lit room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent is SdfExposure.DefaultEv100, or with automatic exposure the middle of its bounds.
+   * The manual exposure value at ISO 100, in [−6, 20]: about 15 for a sunlit day, 7 for a lit room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent applies a gain of one in Manual mode. Auto starts in the middle of its bounds.
    */
   ev100?: BindableScalar;
   /**
@@ -12996,7 +13019,7 @@ export type WorldRenderExposure = {
    */
   compensation?: BindableScalar;
   /**
-   * The time constant an automatic exposure eases toward its meter with, in seconds, in [0, 60]; zero follows the meter at once. Absent is SdfExposure.DefaultAdaptation.
+   * The time constant an automatic exposure eases toward its meter with, in seconds, in [0, 60]; zero follows the meter at once. Absent is zero.
    */
   adaptation?: number | null;
   /**
@@ -13027,7 +13050,7 @@ export type WorldRenderExposure = {
 
 export type WorldRenderFog = {
   /**
-   * The density per world unit, at the base when Height is authored. Absent is the default look's density.
+   * The density per world unit, at the base when Height is authored. Absent is zero.
    */
   density?: BindableScalar;
   /**
@@ -13039,7 +13062,7 @@ export type WorldRenderFog = {
    */
   height?: WorldRenderAirHeight | null;
   /**
-   * The luminance, in nits, an authored Color of one in-scatters at. Absent is SdfSky.DefaultLuminance; a fog that reads the sky takes the sky's own.
+   * The luminance, in nits, an authored Color of one in-scatters at. Absent is zero for a supplied colour. Fog that reads the sky takes the sky's own radiance.
    */
   luminance?: BindableScalar;
   /**
@@ -13054,7 +13077,7 @@ export type WorldRenderHaze = {
    */
   amount?: BindableScalar;
   /**
-   * The Henyey-Greenstein anisotropy of its scattering toward the bodies, in [0, 0.9]: zero scatters alike in every direction. Absent is SdfAtmosphere.DefaultHazeAnisotropy.
+   * The Henyey-Greenstein anisotropy of its scattering toward the bodies, in [0, 0.9]: zero, the default, scatters alike in every direction.
    */
   anisotropy?: BindableScalar;
   /**
@@ -13519,17 +13542,21 @@ export type WorldRenderMedium = {
    */
   surface?: BindableScalar;
   /**
-   * The extinction per world unit below the surface. Absent is SdfAtmosphere.DefaultMediumExtinction.
+   * The extinction per world unit below the surface. Absent is zero.
    */
   extinction?: BindableScalar;
   /**
-   * BindableColor's grammar: the colour the medium in-scatters, which a deep view through it reaches. Absent is SdfAtmosphere.DefaultMediumColor.
+   * BindableColor's grammar: the colour the medium in-scatters, which a deep view through it reaches. Absent is white at the supplied luminance.
    */
   color?: BindableColor;
   /**
-   * The luminance, in nits, a Color of one in-scatters at. Absent is SdfSky.DefaultLuminance.
+   * The luminance, in nits, a Color of one in-scatters at. Absent is zero.
    */
   luminance?: BindableScalar;
+  /**
+   * The linear RGB in-scatter in nits. Supply this or the colour and luminance.
+   */
+  radiance?: DocumentVector3;
 };
 
 /**
@@ -13612,7 +13639,7 @@ export type WorldRenderSkyKey = {
 /**
  * One sky layer. The $type string is the JSON discriminator. Every layer also carries what any layer carries: its blend, opacity, mask, transform, clock, visibility and the lowest quality tier it draws at.
  */
-export type WorldRenderSkyLayer = WorldRenderSkyLayerGradient | WorldRenderSkyLayerSunDisc | WorldRenderSkyLayerStars | WorldRenderSkyLayerClouds | WorldRenderSkyLayerAurora | WorldRenderSkyLayerNoise | WorldRenderSkyLayerPattern | WorldRenderSkyLayerPanorama | WorldRenderSkyLayerPanel | WorldRenderSkyLayerView | WorldRenderSkyLayerFar | null;
+export type WorldRenderSkyLayer = WorldRenderSkyLayerGradient | WorldRenderSkyLayerDisc | WorldRenderSkyLayerStars | WorldRenderSkyLayerClouds | WorldRenderSkyLayerAurora | WorldRenderSkyLayerNoise | WorldRenderSkyLayerPattern | WorldRenderSkyLayerPanorama | WorldRenderSkyLayerPanel | WorldRenderSkyLayerView | WorldRenderSkyLayerFar | null;
 
 /**
  * Aurora curtains: rays rising from a wavering base, fading upward from Color to Top, moving with the layer's clock.
@@ -13755,6 +13782,74 @@ export type WorldRenderSkyLayerClouds = {
    * Beer's-law extinction per unit thickness: how quickly a cloud turns opaque. Absent is 3.5.
    */
   extinction?: number | null;
+  layerName?: string | null;
+  /**
+   * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
+   */
+  blend?: WorldSkyBlend | null;
+  /**
+   * Gets the layer's opacity, in [0, 1], which scales its alpha. Zero draws nothing and counts no work. Absent is one.
+   */
+  opacity?: BindableScalar;
+  /**
+   * Gets where the layer draws. Absent is everywhere.
+   */
+  mask?: WorldRenderSkyMask | null;
+  /**
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   */
+  luminance?: BindableScalar;
+  /**
+   * Gets the layer's own transform about the sky frame. Absent is none.
+   */
+  transform?: WorldRenderSkyTransform | null;
+  /**
+   * Gets the clock, by name in the timeline section, whose phase moves the layer's own motion: an aurora's curtains, a noise field's slide, a pattern's scroll. Absent holds them still.
+   */
+  clock?: string | null;
+  /**
+   * Gets who sees the layer. Absent is its kind's: the camera and the lighting for a gradient, the camera alone for every other kind.
+   */
+  visibility?: WorldSkyVisibility | null;
+  /**
+   * Gets the lowest quality tier the layer draws at; below it the layer writes no entry and counts no work. Absent is Low, every tier.
+   */
+  tier?: WorldSkyTier | null;
+};
+
+/**
+ * The visible disc about one directional light's direction: an additive glow, or with Texture the image a screen shows across the disc.
+ */
+export type WorldRenderSkyLayerDisc = {
+  $type?: "skyDisc";
+  /**
+   * The Lights slot of a directional light. Absent is the shadow light, or the first directional when none shadows.
+   */
+  light?: number | null;
+  /**
+   * The disc's angular half-radius, in (0, π/2] radians. Absent is the angular radius of the body its light comes from (WorldRenderLightSource), or the engine default for a light that names no body with a size.
+   */
+  radius?: BindableAngle;
+  /**
+   * The peak additive brightness. Absent is zero, which draws nothing.
+   */
+  intensity?: BindableScalar;
+  /**
+   * The name a section key addresses the layer by, unique among the layers.
+   */
+  name?: string | null;
+  /**
+   * BindableColor's grammar: the disc's tint. Absent is white.
+   */
+  color?: BindableColor;
+  /**
+   * The texture body shape: the screen whose image the disc shows. Absent is the glow.
+   */
+  texture?: WorldRenderSkyTexture | null;
+  /**
+   * The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document's lights merge in ahead of it. A name no directional light carries draws nothing.
+   */
+  follows?: string | null;
   layerName?: string | null;
   /**
    * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
@@ -14211,74 +14306,6 @@ export type WorldRenderSkyLayerStars = {
    * A star's angular radius as a share of one cell's angular pitch, in (0, 0.5]. Absent is the engine default.
    */
   size?: number | null;
-  layerName?: string | null;
-  /**
-   * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
-   */
-  blend?: WorldSkyBlend | null;
-  /**
-   * Gets the layer's opacity, in [0, 1], which scales its alpha. Zero draws nothing and counts no work. Absent is one.
-   */
-  opacity?: BindableScalar;
-  /**
-   * Gets where the layer draws. Absent is everywhere.
-   */
-  mask?: WorldRenderSkyMask | null;
-  /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
-   */
-  luminance?: BindableScalar;
-  /**
-   * Gets the layer's own transform about the sky frame. Absent is none.
-   */
-  transform?: WorldRenderSkyTransform | null;
-  /**
-   * Gets the clock, by name in the timeline section, whose phase moves the layer's own motion: an aurora's curtains, a noise field's slide, a pattern's scroll. Absent holds them still.
-   */
-  clock?: string | null;
-  /**
-   * Gets who sees the layer. Absent is its kind's: the camera and the lighting for a gradient, the camera alone for every other kind.
-   */
-  visibility?: WorldSkyVisibility | null;
-  /**
-   * Gets the lowest quality tier the layer draws at; below it the layer writes no entry and counts no work. Absent is Low, every tier.
-   */
-  tier?: WorldSkyTier | null;
-};
-
-/**
- * The visible sun disc about one directional light's direction: an additive glow, or with Texture the image a screen shows across the disc.
- */
-export type WorldRenderSkyLayerSunDisc = {
-  $type?: "sunDisc";
-  /**
-   * The Lights slot of a directional light. Absent is the shadow light, or the first directional when none shadows.
-   */
-  light?: number | null;
-  /**
-   * The disc's angular half-radius, in (0, π/2] radians. Absent is the angular radius of the body its light comes from (WorldRenderLightSource), or the engine default for a light that names no body with a size.
-   */
-  radius?: BindableAngle;
-  /**
-   * The peak additive brightness. Absent is zero, which draws nothing.
-   */
-  intensity?: BindableScalar;
-  /**
-   * The name a section key addresses the layer by, unique among the layers.
-   */
-  name?: string | null;
-  /**
-   * BindableColor's grammar: the disc's tint. Absent is white.
-   */
-  color?: BindableColor;
-  /**
-   * The texture body shape: the screen whose image the disc shows. Absent is the glow.
-   */
-  texture?: WorldRenderSkyTexture | null;
-  /**
-   * The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document's lights merge in ahead of it. A name no directional light carries draws nothing.
-   */
-  follows?: string | null;
   layerName?: string | null;
   /**
    * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
@@ -15291,6 +15318,17 @@ export type WorldScreenSourceView = {
    * The registered view name this slot samples.
    */
   cameraName: string;
+};
+
+export type WorldScreenStandby = {
+  /**
+   * The display-linear RGB colour under full light, each component from zero to one.
+   */
+  color: DocumentVector3;
+  /**
+   * The share of that colour modulated by the primary light's directional visibility.
+   */
+  keyShare?: number;
 };
 
 export type WorldSearchChance = {

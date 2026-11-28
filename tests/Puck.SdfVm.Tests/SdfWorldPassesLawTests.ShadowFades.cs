@@ -16,7 +16,7 @@ public sealed partial class SdfWorldPassesLawTests {
         const string Part = SdfWorldPackage.Parts.Views;
         var gpu = new UploadModelGpu();
         var pipelines = SdfTestPipelines.Cache(regionCopy: UploadModelGpu.RegionCopyBytecode);
-        var lights = SdfLights.Default();
+        var lights = SdfEnvironmentFixture.ShadowedDirectional();
 
         lights.ShadowSlots.Configure(fadeCapacity: 0, slots: 1);
         lights.ShadowSlots.SetSlot(light: 0, slot: 0);

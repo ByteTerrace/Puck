@@ -290,28 +290,28 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.sky.layers[][gradient].transform.tilt.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.sky.layers[][gradient].transform.tilt{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.sky.layers[][gradient].clock` | Clock | Names | Read | `WorldRenderSkyLayer.Clock` |
-| `render.sky.layers[][sunDisc].radius` | State | Binding | Binding | `WorldRenderSkyLayer.SunDisc.Radius` |
-| `render.sky.layers[][sunDisc].radius.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].radius{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].intensity` | State | Binding | Binding | `WorldRenderSkyLayer.SunDisc.Intensity` |
-| `render.sky.layers[][sunDisc].intensity.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].intensity{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].color` | State | Binding | Binding | `WorldRenderSkyLayer.SunDisc.Color` |
-| `render.sky.layers[][sunDisc].color.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].opacity` | State | Binding | Binding | `WorldRenderSkyLayer.Opacity` |
-| `render.sky.layers[][sunDisc].opacity.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].opacity{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].mask.cone.toward` | State | Binding | Binding | `WorldRenderSkyCone.Toward` |
-| `render.sky.layers[][sunDisc].luminance` | State | Binding | Binding | `WorldRenderSkyLayer.Luminance` |
-| `render.sky.layers[][sunDisc].luminance.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].luminance{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].transform.turn` | State | Binding | Binding | `WorldRenderSkyTransform.Turn` |
-| `render.sky.layers[][sunDisc].transform.turn.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].transform.turn{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].transform.tilt` | State | Binding | Binding | `WorldRenderSkyTransform.Tilt` |
-| `render.sky.layers[][sunDisc].transform.tilt.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].transform.tilt{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.layers[][sunDisc].clock` | Clock | Names | Read | `WorldRenderSkyLayer.Clock` |
+| `render.sky.layers[][skyDisc].radius` | State | Binding | Binding | `WorldRenderSkyLayer.Disc.Radius` |
+| `render.sky.layers[][skyDisc].radius.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].radius{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].intensity` | State | Binding | Binding | `WorldRenderSkyLayer.Disc.Intensity` |
+| `render.sky.layers[][skyDisc].intensity.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].intensity{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].color` | State | Binding | Binding | `WorldRenderSkyLayer.Disc.Color` |
+| `render.sky.layers[][skyDisc].color.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].opacity` | State | Binding | Binding | `WorldRenderSkyLayer.Opacity` |
+| `render.sky.layers[][skyDisc].opacity.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].opacity{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].mask.cone.toward` | State | Binding | Binding | `WorldRenderSkyCone.Toward` |
+| `render.sky.layers[][skyDisc].luminance` | State | Binding | Binding | `WorldRenderSkyLayer.Luminance` |
+| `render.sky.layers[][skyDisc].luminance.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].luminance{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].transform.turn` | State | Binding | Binding | `WorldRenderSkyTransform.Turn` |
+| `render.sky.layers[][skyDisc].transform.turn.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].transform.turn{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].transform.tilt` | State | Binding | Binding | `WorldRenderSkyTransform.Tilt` |
+| `render.sky.layers[][skyDisc].transform.tilt.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].transform.tilt{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.layers[][skyDisc].clock` | Clock | Names | Read | `WorldRenderSkyLayer.Clock` |
 | `render.sky.layers[][stars].brightness` | State | Binding | Binding | `WorldRenderSkyLayer.Stars.Brightness` |
 | `render.sky.layers[][stars].brightness.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.sky.layers[][stars].brightness{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -549,28 +549,28 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.sky.keys[].layers{*}[gradient].transform.tilt.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.sky.keys[].layers{*}[gradient].transform.tilt{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.sky.keys[].layers{*}[gradient].clock` | Clock | Names | Read | `WorldRenderSkyLayer.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].radius` | State | Binding | Binding | `WorldRenderSkyLayer.SunDisc.Radius` |
-| `render.sky.keys[].layers{*}[sunDisc].radius.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].radius{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].intensity` | State | Binding | Binding | `WorldRenderSkyLayer.SunDisc.Intensity` |
-| `render.sky.keys[].layers{*}[sunDisc].intensity.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].intensity{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].color` | State | Binding | Binding | `WorldRenderSkyLayer.SunDisc.Color` |
-| `render.sky.keys[].layers{*}[sunDisc].color.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].opacity` | State | Binding | Binding | `WorldRenderSkyLayer.Opacity` |
-| `render.sky.keys[].layers{*}[sunDisc].opacity.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].opacity{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].mask.cone.toward` | State | Binding | Binding | `WorldRenderSkyCone.Toward` |
-| `render.sky.keys[].layers{*}[sunDisc].luminance` | State | Binding | Binding | `WorldRenderSkyLayer.Luminance` |
-| `render.sky.keys[].layers{*}[sunDisc].luminance.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].luminance{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].transform.turn` | State | Binding | Binding | `WorldRenderSkyTransform.Turn` |
-| `render.sky.keys[].layers{*}[sunDisc].transform.turn.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].transform.turn{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].transform.tilt` | State | Binding | Binding | `WorldRenderSkyTransform.Tilt` |
-| `render.sky.keys[].layers{*}[sunDisc].transform.tilt.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].transform.tilt{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
-| `render.sky.keys[].layers{*}[sunDisc].clock` | Clock | Names | Read | `WorldRenderSkyLayer.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].radius` | State | Binding | Binding | `WorldRenderSkyLayer.Disc.Radius` |
+| `render.sky.keys[].layers{*}[skyDisc].radius.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].radius{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].intensity` | State | Binding | Binding | `WorldRenderSkyLayer.Disc.Intensity` |
+| `render.sky.keys[].layers{*}[skyDisc].intensity.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].intensity{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].color` | State | Binding | Binding | `WorldRenderSkyLayer.Disc.Color` |
+| `render.sky.keys[].layers{*}[skyDisc].color.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].opacity` | State | Binding | Binding | `WorldRenderSkyLayer.Opacity` |
+| `render.sky.keys[].layers{*}[skyDisc].opacity.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].opacity{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].mask.cone.toward` | State | Binding | Binding | `WorldRenderSkyCone.Toward` |
+| `render.sky.keys[].layers{*}[skyDisc].luminance` | State | Binding | Binding | `WorldRenderSkyLayer.Luminance` |
+| `render.sky.keys[].layers{*}[skyDisc].luminance.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].luminance{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].transform.turn` | State | Binding | Binding | `WorldRenderSkyTransform.Turn` |
+| `render.sky.keys[].layers{*}[skyDisc].transform.turn.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].transform.turn{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].transform.tilt` | State | Binding | Binding | `WorldRenderSkyTransform.Tilt` |
+| `render.sky.keys[].layers{*}[skyDisc].transform.tilt.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].transform.tilt{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.sky.keys[].layers{*}[skyDisc].clock` | Clock | Names | Read | `WorldRenderSkyLayer.Clock` |
 | `render.sky.keys[].layers{*}[stars].brightness` | State | Binding | Binding | `WorldRenderSkyLayer.Stars.Brightness` |
 | `render.sky.keys[].layers{*}[stars].brightness.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.sky.keys[].layers{*}[stars].brightness{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -821,6 +821,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.atmosphere.medium.luminance` | State | Binding | Binding | `WorldRenderMedium.Luminance` |
 | `render.atmosphere.medium.luminance.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.atmosphere.medium.luminance{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.atmosphere.medium.radiance` | State | Binding | Binding | `WorldRenderMedium.Radiance` |
 | `render.indirect.sources.lights` | State | Binding | Binding | `WorldRenderIndirectSources.Lights` |
 | `render.indirect.sources.lights.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.indirect.sources.lights{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -865,6 +866,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.lanes[].value` | State | Binding | Binding | `WorldRenderLane.Value` |
 | `render.lanes[].value.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.lanes[].value{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.screenStandby.color` | State | Binding | Binding | `WorldScreenStandby.Color` |
 | `screens[].origin` | State | Binding | Binding | `WorldScreen.Origin` |
 | `screens[].right` | State | Binding | Binding | `WorldScreen.Right` |
 | `screens[].up` | State | Binding | Binding | `WorldScreen.Up` |
@@ -6366,8 +6368,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.lighting.keys[].lights{*}[tube].anchor[recentSpeaker].partId` | `WorldAnchor.RecentSpeaker.PartId` | a part id local to a creation |
 | `render.lighting.keys[].lights{*}[tube].name` | `WorldRenderLight.Tube.Name` | a light name a section key addresses |
 | `render.sky.layers[][gradient].name` | `WorldRenderSkyLayer.Gradient.Name` | a sky layer name a section key addresses |
-| `render.sky.layers[][sunDisc].name` | `WorldRenderSkyLayer.SunDisc.Name` | a sky layer name a section key addresses |
-| `render.sky.layers[][sunDisc].follows` | `WorldRenderSkyLayer.SunDisc.Follows` | a light name a section key addresses |
+| `render.sky.layers[][skyDisc].name` | `WorldRenderSkyLayer.Disc.Name` | a sky layer name a section key addresses |
+| `render.sky.layers[][skyDisc].follows` | `WorldRenderSkyLayer.Disc.Follows` | a light name a section key addresses |
 | `render.sky.layers[][stars].name` | `WorldRenderSkyLayer.Stars.Name` | a sky layer name a section key addresses |
 | `render.sky.layers[][clouds].name` | `WorldRenderSkyLayer.Clouds.Name` | a sky layer name a section key addresses |
 | `render.sky.layers[][aurora].name` | `WorldRenderSkyLayer.Aurora.Name` | a sky layer name a section key addresses |
@@ -6379,8 +6381,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.sky.layers[][view].destination` | `WorldRenderSkyLayer.View.Destination` | a destination name |
 | `render.sky.layers[][far].name` | `WorldRenderSkyLayer.Far.Name` | a sky layer name a section key addresses |
 | `render.sky.keys[].layers{*}[gradient].name` | `WorldRenderSkyLayer.Gradient.Name` | a sky layer name a section key addresses |
-| `render.sky.keys[].layers{*}[sunDisc].name` | `WorldRenderSkyLayer.SunDisc.Name` | a sky layer name a section key addresses |
-| `render.sky.keys[].layers{*}[sunDisc].follows` | `WorldRenderSkyLayer.SunDisc.Follows` | a light name a section key addresses |
+| `render.sky.keys[].layers{*}[skyDisc].name` | `WorldRenderSkyLayer.Disc.Name` | a sky layer name a section key addresses |
+| `render.sky.keys[].layers{*}[skyDisc].follows` | `WorldRenderSkyLayer.Disc.Follows` | a light name a section key addresses |
 | `render.sky.keys[].layers{*}[stars].name` | `WorldRenderSkyLayer.Stars.Name` | a sky layer name a section key addresses |
 | `render.sky.keys[].layers{*}[clouds].name` | `WorldRenderSkyLayer.Clouds.Name` | a sky layer name a section key addresses |
 | `render.sky.keys[].layers{*}[aurora].name` | `WorldRenderSkyLayer.Aurora.Name` | a sky layer name a section key addresses |

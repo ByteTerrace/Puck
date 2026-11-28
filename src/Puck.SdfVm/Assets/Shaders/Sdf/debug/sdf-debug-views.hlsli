@@ -106,7 +106,7 @@ float3 sdfDebugView(SdfPixel p, SdfSurfaceSample s, float3 color) {
             viewColor = s.hit ? sdfShadeDiagnostic(s.material, p.viewMode) : 0.0;
             break;
         }
-        case 1: { // depth, logarithmic from the near to the far distance: a linear ramp to a valley-wide far distance
+        case 1: { // depth, logarithmic from the near to the far distance: a linear ramp towards a distant far plane
                   // draws every room in the first few levels of black
             float near = max(passGroup.nearDistance, 1.0e-3);
             float depth = saturate(log2(max(s.t, near) / near) / log2(max(p.farDistance / near, 2.0)));

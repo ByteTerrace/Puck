@@ -76,6 +76,7 @@ public sealed partial class SdfWorldTables {
     private static readonly (int Offset, int Length)[] LightingValues = Members(members: [
         SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
         SdfWorldPackage.ToonMode, SdfWorldPackage.DisplayPixels, SdfWorldPackage.InkEdges,
+        SdfWorldPackage.ScreenStandby, SdfWorldPackage.AmbientObscurance,
         SdfWorldPackage.LightCount, SdfWorldPackage.LightMask, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.DisableScreenLights, SdfWorldPackage.IndirectSources,
         SdfWorldPackage.IndirectSourceGains, SdfWorldPackage.IndirectApply, SdfWorldPackage.IndirectContact,
         SdfWorldPackage.ViewsRate, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
@@ -338,6 +339,11 @@ public sealed partial class SdfWorldTables {
                 // The surface pass queries the cascades wherever a material's wrap carries its light, so a palette's wraps
                 // decide which pixels it measures.
                 hash.Add(value: m_wrapSignature);
+                var obscurance = frame.Settings.AmbientObscurance;
+
+                hash.AddBits(value: obscurance.Radius);
+                hash.AddBits(value: obscurance.Strength);
+                hash.AddBits(value: obscurance.DistanceShare);
                 hash.Add(value: frame.ShadePrograms ? 1u : 0u);
                 if (frame.ShadePrograms && frame.ShadeDefault is { } shade) {
                     hash.AddBits(value: shade.Demand.MaxWrap);

@@ -5791,12 +5791,8 @@ Looks and rules of play held in engine code:
   shadow roles and an unmeasured probe's fade to its measured value are looks
   of the same kind, by the lane's report.
 
-- [medium] An unauthored world renders a baked atmosphere: `WriteAtmosphere`
-  falls back to `SdfAtmosphere.Default`, a fog of `SdfSky.DefaultFogDensity`,
-  and every authored sky layer, fog and medium without a luminance reads
-  `SdfSky.DefaultLuminance` (`WorldEnvironmentResolve.cs`). Make the
-  unauthored default neutral, author the atmosphere in each debug-world place
-  that leans on it, and look at the places on both backends before and after.
+- [medium] A sky layer without an authored luminance reads
+  `SdfSky.DefaultLuminance`. Move that luminance to the standard sky recipes.
 - [medium] Three looks the rendering research found in engine code, each with
   the authored home [its looks table](rendering-research/step-designs.md#where-each-look-is-authored)
   names: the share of its

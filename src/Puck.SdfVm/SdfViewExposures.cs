@@ -209,7 +209,7 @@ public sealed class SdfViewExposures {
         if (view.Elsewhere) {
             m_views[index].SampleSource = "elsewhere";
             m_views[index].MeterSource = "elsewhere";
-            m_views[index].Multiplier = SdfPhotometry.ExposureOf(ev100: (float.IsFinite(f: m_views[index].Ev100) ? m_views[index].Ev100 : exposure.Ev100));
+            m_views[index].Multiplier = exposure.GainAt(ev100: (float.IsFinite(f: m_views[index].Ev100) ? m_views[index].Ev100 : exposure.Ev100));
             m_views[index].LightScale = SdfPhotometry.StoredLightScale(held: m_views[index].LightScale, multiplier: m_views[index].Multiplier);
             return;
         }
@@ -230,7 +230,7 @@ public sealed class SdfViewExposures {
             }
         }
         m_views[index].Ev100 = ev100;
-        m_views[index].Multiplier = SdfPhotometry.ExposureOf(ev100: ev100);
+        m_views[index].Multiplier = exposure.GainAt(ev100: ev100);
         m_views[index].LightScale = SdfPhotometry.StoredLightScale(held: m_views[index].LightScale, multiplier: m_views[index].Multiplier);
 
         // The meter eases toward the reading it follows; once it arrives, the band holds again.

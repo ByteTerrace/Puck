@@ -1491,8 +1491,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         // The shares one redraw takes: the shares that keep each under the upload's budget by the entry's measured
         // vertices, never fewer than the distant map's authored frames or the far entry's refresh period (the authored far
         // rate, farShadows.hertz, spreads a redraw over the frames of one of its periods). Unmeasured, the near and
-        // secondary entries, whose light boxes hold a room's casters, take a few shares, and the far and distant entries,
-        // whose boxes hold a valley's, many.
+        // secondary entries take a few shares for their smaller bounds. The far and distant entries take more shares.
         private int SlicesOf(SdfFrame frame, SdfUpdateRates rates) {
             var authored = Index switch {
                 SdfMeshShadowCascades.DistantEntry when ((rates & SdfUpdateRates.ShadowDistant) != 0) => frame.DistantShadows.Slices,

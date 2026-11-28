@@ -471,8 +471,8 @@ public static class WorldRenderKeys {
                         ),
                     };
                 }
-            case WorldRenderSkyLayer.SunDisc disc: {
-                    var parts = Parts(keys: stated, select: static part => (part as WorldRenderSkyLayer.SunDisc));
+            case WorldRenderSkyLayer.Disc disc: {
+                    var parts = Parts(keys: stated, select: static part => (part as WorldRenderSkyLayer.Disc));
 
                     return disc with {
                         Color = Color(authored: disc.Color, clock: clock, field: static part => part.Color, parts: parts),

@@ -18,7 +18,7 @@ public static class WorldDocumentEmitterUnits {
     // Qualified `call.argument` keys only: `pitch`/`yaw` are radians as `orbit` arguments and degrees-or-anything
     // as a bare property elsewhere, so a bare name must never reach the radians conversion.
     private static readonly HashSet<string> RadiansCallArguments = new(comparer: StringComparer.Ordinal) {
-        "orbit.pitch", "orbit.yaw", "sunDisc.radius", "clouds.curl", "aurora.base", "aurora.height", "aurora.fold",
+        "orbit.pitch", "orbit.yaw", "skyDisc.radius", "clouds.curl", "aurora.base", "aurora.height", "aurora.fold",
         "spot.angle", "spot.innerAngle",
     };
     // The lights' photometric quantities, each a field whose number is in its one unit. `power` and `intensity` name

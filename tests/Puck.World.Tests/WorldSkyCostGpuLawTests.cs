@@ -75,6 +75,6 @@ public sealed class WorldSkyCostGpuLawTests {
         public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) => new(
             Program: m_program, ProgramChanged: false, Time: 0f, Views: [new SdfViewSnapshot(
                 Camera: CameraSnapshot.LookAt(new Vector3(x: 0, y: 0, z: -5), Vector3.Zero, 1f, width, height),
-                Region: new NormalizedRect(Height: 1, Width: 1, X: 0, Y: 0))]) { Sky = Sky, Lights = SdfLights.Default() };
+                Region: new NormalizedRect(Height: 1, Width: 1, X: 0, Y: 0))]) { Sky = Sky, Lights = new SdfLights() };
     }
 }

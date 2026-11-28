@@ -41,8 +41,8 @@ public sealed class WorldSkyInspectorLawTests {
         Format();
         var text = new string(value: formatter.Text);
 
-        Assert.Contains(actualString: text, expectedSubstring: "sky layers=default | atmosphere fog=on fogDensity=0.0125");
-        Assert.Contains("fog=default", WorldLightingText.DescribeSky(atmosphere: null, sky: null));
+        Assert.Contains(actualString: text, expectedSubstring: "sky layers=0 | atmosphere fog=on fogDensity=0.0125");
+        Assert.Contains("fog=none", WorldLightingText.DescribeSky(atmosphere: null, sky: null));
         Assert.Contains(actualString: text, expectedSubstring: "timeline clocks=1");
         Assert.Contains(actualString: text, expectedSubstring: "held=True");
         Assert.Contains(actualString: text, expectedSubstring: "tick=12600+0 phase=0.25");

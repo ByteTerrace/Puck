@@ -495,6 +495,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 // authority renders.
                 FarDistance = m_dressedFarDistance,
                 ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: m_mirror.Definition.Render),
+                AmbientObscurance = (m_mirror.Definition.Render.AmbientObscurance ?? default),
+                ScreenStandby = (m_mirror.Definition.Render.ScreenStandby?.Pack() ?? default),
                 // The destination's own authored tier: its views read its own irradiance volume, which also meters its
                 // exposure and occludes its fixtures, as a seat presented there would.
                 IndirectTier = (m_mirror.Definition.Render.Indirect?.Tier ?? SdfIndirectTier.Medium),

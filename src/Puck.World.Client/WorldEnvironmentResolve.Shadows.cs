@@ -54,7 +54,7 @@ public sealed partial class WorldEnvironmentResolve {
             var readout = ((m_externalShadows is { } selection)
                 ? selection.CopyPresented(mirror.PresentationFraction, m_shadowSlots, m_shadowHandoffs, m_shadowQueued, out tick, out settings)
                 : m_shadows.CopyTo(handoffs: m_shadowHandoffs, queued: m_shadowQueued, stable: m_shadowSlots, tick: tick));
-            var authored = (m_lighting?.Lights ?? WorldRenderLighting.Pinned.Lights!);
+            var authored = (m_lighting?.Lights ?? []);
             var gpuSlots = lights.ShadowSlots;
             Span<SdfShadowHandoff> controls = stackalloc SdfShadowHandoff[SdfShadowSlots.MaxFadeSlots];
             Span<bool> selected = stackalloc bool[SdfLights.MaxLights];
@@ -112,10 +112,10 @@ public sealed partial class WorldEnvironmentResolve {
     }
     // A sun disc that names no light follows the key light (the primary shadow role's), or the first directional when none
     // shadows.
-    private void ApplySunDiscLight(SdfLights lights, SdfSky sky) {
+    private void ApplyDiscLight(SdfLights lights, SdfSky sky) {
         if (m_sky?.Layers is not { } layers) { return; }
         for (var index = 0; ((index < layers.Count) && (index < m_skyLayerIndex.Length)); index++) {
-            if ((layers[index] is WorldRenderSkyLayer.SunDisc { Light: null, Follows: null }) && (m_skyLayerIndex[index] >= 0)) {
+            if ((layers[index] is WorldRenderSkyLayer.Disc { Light: null, Follows: null }) && (m_skyLayerIndex[index] >= 0)) {
                 sky.Parameters<SdfSkyDisc>(index: m_skyLayerIndex[index]).Light = ((lights.Key >= 0) ? lights.Key : FirstDirectional(lights: lights));
             }
         }

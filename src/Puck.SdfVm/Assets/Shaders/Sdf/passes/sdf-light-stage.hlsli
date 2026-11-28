@@ -25,11 +25,6 @@
 void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p);
 #endif
 
-// An unbound screen's face: dark glass with nothing behind it, tinted faintly by the sun.
-static const float3 ScreenGlassColor = float3(0.02, 0.025, 0.03);
-static const float ScreenGlassBase = 0.85;
-static const float ScreenGlassSunTint = 0.15;
-
 // The point a screen's image is read at: where the pixel's unjittered ray meets the plane of the face the jittered ray hit,
 // so the image a temporal view's reactive screen shows holds still while the jitter moves (the resolve shows a reactive
 // pixel's own sample on the unjittered grid).
@@ -116,23 +111,21 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
     if (useFinalShading && !sampledScreen) {
         // The surface sample's K row, which views filtered (sdfViewsFilter): each shadow role's cascade visibility and
         // coverage, which the light walk answers through (sdfShadowRoleAnswer); with shadows off every light takes the
-        // probes' answer. The unbound glass's faint tint reads the key light's (the primary role's) cascades alone.
+        // probes' answer. A screen on standby can read the primary shadow role.
         float4 shadowVisibility = float4(1.0, 1.0, 1.0, 1.0);
-        float3 keyDirection = worldSunDirection();
-        float sunDiffuse = max(dot(normal, keyDirection), 0.0);
+        float3 keyDirection = worldKeyDirection();
         bool cascaded = ((passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled());
 
         if (cascaded) {
             shadowVisibility = s.shadows;
-            sunDiffuse *= lerp(1.0, shadowVisibility.x, shadowVisibility.z);
         }
 
         if (material >= SDF_SCREEN_MATERIAL) {
-            // The unbound glass: a declared screen with no source bound this frame (or the plain sentinel), unlit apart
-            // from a faint sun tint, display-referred: the composite's exposure leaves it as this color. The whole
-            // sentinel range is tested: a screen-instance id is SDF_SCREEN_MATERIAL + 1 + screenIndex and never indexes
-            // the material table.
-            color = ((ScreenGlassColor * (ScreenGlassBase + (ScreenGlassSunTint * sunDiffuse))) / max(passGroup.exposure, 1.0e-12));
+            // The sentinel never indexes the material table. A missing picture contributes zero light, and the
+            // authored standby finish supplies the display-referred face.
+            float4 standby = passGroup.screenStandby;
+            float keyDiffuse = (max(dot(normal, keyDirection), 0.0) * lerp(1.0, shadowVisibility.x, shadowVisibility.z));
+            color = (standby.rgb * lerp(1.0, keyDiffuse, standby.a) / max(passGroup.exposure, 1.0e-12));
         } else {
             float3 layerPoint;
             float3 layerNormal;

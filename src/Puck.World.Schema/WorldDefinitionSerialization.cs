@@ -171,7 +171,7 @@ namespace Puck.World;
 [JsonSerializable(typeof(WorldRenderLight.Tube), TypeInfoPropertyName = "WorldRenderLightTube")]
 [JsonSerializable(typeof(WorldRenderSkyLayer))]
 [JsonSerializable(typeof(WorldRenderSkyLayer.Gradient), TypeInfoPropertyName = "WorldRenderSkyLayerGradient")]
-[JsonSerializable(typeof(WorldRenderSkyLayer.SunDisc), TypeInfoPropertyName = "WorldRenderSkyLayerSunDisc")]
+[JsonSerializable(typeof(WorldRenderSkyLayer.Disc), TypeInfoPropertyName = "WorldRenderSkyLayerDisc")]
 [JsonSerializable(typeof(WorldRenderSkyLayer.Stars), TypeInfoPropertyName = "WorldRenderSkyLayerStars")]
 [JsonSerializable(typeof(WorldRenderSkyLayer.Clouds), TypeInfoPropertyName = "WorldRenderSkyLayerClouds")]
 [JsonSerializable(typeof(WorldRenderSkyLayer.Aurora), TypeInfoPropertyName = "WorldRenderSkyLayerAurora")]

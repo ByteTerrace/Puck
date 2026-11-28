@@ -27,6 +27,21 @@ remain in the author-shader plan. A views or glass register reading names its
 kernel: `[pipeline-statistics]` lines (Vulkan) print `sdf-world-views`,
 `sdf-world-views-plain` and `sdf-world-views.shade-<set>` apart.
 
+## Authored environment and standby surfaces
+
+`SdfLights` and `SdfSky` start with empty tables. `SdfAtmosphere.None` gives
+clear air and `SdfExposure.Default` applies unit gain. Author the look in
+`render.lighting`, `render.sky`, `render.atmosphere` and `render.exposure`.
+The standard's light, backdrop, air and exposure presets live in `stars.puck`,
+`skies.puck` and `tones.puck` under `worlds/standard/`.
+
+The ambient occlusion quality switch gates the profile from
+`render.ambientObscurance`. Zero radius or strength means unit visibility.
+The standard authors the profile in `worlds/standard/quality.puck`.
+`render.screenStandby` supplies the screen face's display-linear colour and
+key-light share while the source is missing. The standard's value is in
+`worlds/standard/panel.puck`.
+
 ## Camera bloom
 
 The [bloom decision](../../../docs/decisions/rendering.md#bloom-is-a-cameras-scatter-applied-once-before-tonemapping)

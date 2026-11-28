@@ -178,7 +178,7 @@ public sealed class KeyedValueLawTests {
         );
         Assert.Contains(
             expectedSubstring: "render.sky.keys[0].layers.night must keep the kind of the layer it names",
-            actualString: Validate(definition: Definition(sky: KeyedSky(key: new WorldRenderSkyLayer.SunDisc(Intensity: 0.1f))))
+            actualString: Validate(definition: Definition(sky: KeyedSky(key: new WorldRenderSkyLayer.Disc(Intensity: 0.1f))))
         );
         var lighting = new WorldRenderLighting(
             Clock: "day",
@@ -199,7 +199,7 @@ public sealed class KeyedValueLawTests {
     }
     [Fact]
     public void A_key_on_an_undeclared_clock_or_out_of_order_is_refused_by_name() {
-        var keyed = new WorldRenderSkyLayer.SunDisc(Intensity: new BindableScalar(keys: new WorldKeyTrack<BindableScalar>(
+        var keyed = new WorldRenderSkyLayer.Disc(Intensity: new BindableScalar(keys: new WorldKeyTrack<BindableScalar>(
             clock: "night",
             keys: [new WorldKey<BindableScalar>(At: 0d, Ease: WorldEase.Linear, Value: 0f)]
         )));
@@ -210,20 +210,20 @@ public sealed class KeyedValueLawTests {
         );
         Assert.Contains(
             expectedSubstring: "render.sky.layers[0].intensity.keys[1].at 2 must exceed the previous key's",
-            actualString: Validate(definition: Definition(sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(Intensity: new BindableScalar(keys: Track(
+            actualString: Validate(definition: Definition(sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: new BindableScalar(keys: Track(
                 (4d, 0f, WorldEase.Linear),
                 (2d, 0.1f, WorldEase.Linear)
             )))])))
         );
         Assert.Contains(
             expectedSubstring: "must be finite and in [0, 24)",
-            actualString: Validate(definition: Definition(sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(Intensity: new BindableScalar(keys: Track(
+            actualString: Validate(definition: Definition(sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: new BindableScalar(keys: Track(
                 (24d, 0f, WorldEase.Linear)
             )))])))
         );
         // Control: ascending keys inside the span on a declared clock.
         Assert.Equal(
-            actual: Validate(definition: Definition(sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(Intensity: new BindableScalar(keys: Track(
+            actual: Validate(definition: Definition(sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: new BindableScalar(keys: Track(
                 (2d, 0f, WorldEase.Linear),
                 (4d, 0.1f, WorldEase.Smooth)
             )))]))),
@@ -235,7 +235,7 @@ public sealed class KeyedValueLawTests {
         // A negative disc intensity is refused at the key that states it, not only as a literal.
         Assert.Contains(
             expectedSubstring: "render.sky.layers[0].intensity.keys[1].value -0.1 must be finite and within [0, inf)",
-            actualString: Validate(definition: Definition(sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(Intensity: new BindableScalar(keys: Track(
+            actualString: Validate(definition: Definition(sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: new BindableScalar(keys: Track(
                 (2d, 0f, WorldEase.Linear),
                 (4d, -0.1f, WorldEase.Linear)
             )))])))
@@ -283,18 +283,18 @@ public sealed class KeyedValueLawTests {
         var sky = new WorldRenderSky(
             Clock: "day",
             Keys: [
-                new WorldRenderSkyKey(At: 0d, Layers: new Dictionary<string, WorldRenderSkyLayer> { ["haze"] = new WorldRenderSkyLayer.SunDisc(Intensity: 0f) }),
+                new WorldRenderSkyKey(At: 0d, Layers: new Dictionary<string, WorldRenderSkyLayer> { ["haze"] = new WorldRenderSkyLayer.Disc(Intensity: 0f) }),
                 new WorldRenderSkyKey(At: 6d, Ease: WorldEase.Smooth, Layers: new Dictionary<string, WorldRenderSkyLayer> { ["night"] = new WorldRenderSkyLayer.Stars(Brightness: 2f) }),
-                new WorldRenderSkyKey(At: 12d, Layers: new Dictionary<string, WorldRenderSkyLayer> { ["haze"] = new WorldRenderSkyLayer.SunDisc(Intensity: 0.2f) }),
+                new WorldRenderSkyKey(At: 12d, Layers: new Dictionary<string, WorldRenderSkyLayer> { ["haze"] = new WorldRenderSkyLayer.Disc(Intensity: 0.2f) }),
             ],
             Layers: [
-                new WorldRenderSkyLayer.SunDisc(Intensity: 0.05f, Name: "haze"),
+                new WorldRenderSkyLayer.Disc(Intensity: 0.05f, Name: "haze"),
                 new WorldRenderSkyLayer.Stars(Brightness: 1f, Name: "night"),
                 new WorldRenderSkyLayer.Gradient(Stops: [new WorldRenderSkyStop(Elevation: -1f, Color: new BindableColor(Raw: "#000000")), new WorldRenderSkyStop(Elevation: 1f, Color: new BindableColor(Raw: "#FFFFFF"))]),
             ]
         );
         var expanded = WorldRenderKeys.Expand(sky: sky)!;
-        var disc = Assert.IsType<WorldRenderSkyLayer.SunDisc>(@object: expanded.Layers![0]);
+        var disc = Assert.IsType<WorldRenderSkyLayer.Disc>(@object: expanded.Layers![0]);
         var stars = Assert.IsType<WorldRenderSkyLayer.Stars>(@object: expanded.Layers[1]);
 
         // The disc's keys are the two section keys that state it; the stars' the one that does, so it holds.

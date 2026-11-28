@@ -115,7 +115,7 @@ public sealed class SdfFrameDressingAllocationLawTests {
             DynamicTransforms = m_transforms!,
             MovedTransforms = m_moved,
             MeshDraws = m_draws,
-            Lights = SdfLights.Default(),
+            Lights = SdfEnvironmentFixture.ShadowedDirectional(),
             Sky = new SdfSky(),
         };
     }

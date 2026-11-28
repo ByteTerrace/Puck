@@ -39,7 +39,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         _ = sky.Add(blend: SdfSkyBlend.Add, label: "disc", parameters: new SdfSkyDisc { Intensity = 1f, Light = 0 }, visibility: SdfSkyVisibility.Both);
         var clouds = sky.Add(label: "clouds", parameters: new SdfSkyClouds { Coverage = 0.5f });
 
-        sky.Atmosphere.FogDensity = (2f * SdfSky.DefaultFogDensity);
+        sky.Atmosphere.FogDensity = (2f * SdfEnvironmentFixture.FogDensity);
         rig.Render();
         sky.Parameters<SdfSkyClouds>(index: clouds).DriftOffset = new Vector2(x: 3f, y: 1f);
         rig.Render();
@@ -86,7 +86,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         Assert.Equal(expected: 0L, actual: rig.Engine.SkyEnvironmentRenders);
         rig.AssertStanding();
 
-        rig.Frame.Sky.Atmosphere.FogDensity = SdfSky.DefaultFogDensity;
+        rig.Frame.Sky.Atmosphere.FogDensity = SdfEnvironmentFixture.FogDensity;
         rig.Render();
         rig.Render();
         Assert.Equal(expected: 1L, actual: rig.Engine.SkyEnvironmentRenders);
@@ -98,7 +98,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         // Isolate atmosphere from the two surface-lighting consumers. A fog in-scattering its own colour reads no sky.
         rig.Frame.Sky.Block.Ambient = 0f;
         rig.Frame.Sky.Block.Reflection = 0f;
-        rig.Frame.Sky.Atmosphere = (SdfAtmosphere.Default with { FogColor = Vector3.One, FogColorAuthored = true });
+        rig.Frame.Sky.Atmosphere = new SdfAtmosphere { FogDensity = SdfEnvironmentFixture.FogDensity, FogColor = Vector3.One, FogColorAuthored = true };
         rig.Render();
         rig.Render();
         Assert.Equal(expected: 0L, actual: rig.Engine.SkyEnvironmentRenders);

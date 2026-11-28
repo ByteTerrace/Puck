@@ -43,7 +43,7 @@ public static class WorldCreationLights {
         }
 
         return ((lighting ?? new WorldRenderLighting()) with {
-            Lights = [.. (lighting?.Lights ?? WorldRenderLighting.Pinned.Lights ?? []), .. carried],
+            Lights = [.. (lighting?.Lights ?? []), .. carried],
         });
     }
     /// <summary>Returns the lights the definition's placed creations carry, in placement order, then in the order of

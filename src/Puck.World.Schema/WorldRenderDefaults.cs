@@ -174,14 +174,10 @@ public sealed record WorldRenderLane(
 /// <param name="LowRaw">The <c>world.quality low</c> preset.</param>
 /// <param name="MediumRaw">The <c>world.quality medium</c> preset.</param>
 /// <param name="HighRaw">The <c>world.quality high</c> preset.</param>
-/// <param name="Lighting">The scene's direct lights and curvature shading. Optional, and every field within it is
-/// optional individually — an absent section, or an absent field within it, resolves to <c>SdfFrame</c>'s pinned
-/// default for that field, so a world renders unchanged until it authors one.</param>
-/// <param name="Sky">The repeatable sky-layer stack. Optional; an absent
-/// section renders the default look, the two-stop gradient <c>SdfSky</c> starts from, as data the kernels
-/// read like any authored sky.</param>
+/// <param name="Lighting">The scene's direct lights and curvature shading. Absent contributes neither.</param>
+/// <param name="Sky">The repeatable sky-layer stack. Absent contributes zero sky radiance.</param>
 /// <param name="Atmosphere">Fog, height fog, haze and a medium between the camera and what it sees. An absent
-/// section renders the default fog; an authored section contains exactly the kinds it states.</param>
+/// section gives clear air.</param>
 /// <param name="Environment">The sky's bindable ambient and reflection gains, each defaulting to one.
 /// Zero disables that lighting contribution.</param>
 /// <param name="Tone">The display transform every view of the world puts its exposed scene light through before the
@@ -194,7 +190,7 @@ public sealed record WorldRenderLane(
 /// 40. Must lie within [<see cref="MinFarDistance"/>, <see cref="MaxFarDistance"/>]. Re-read on every definition
 /// revision (a <c>world.row.set render</c> lands on the next frame); <c>world.budget</c> echoes it with its derived
 /// costs.</param>
-/// <param name="ShadowLights">The boot number of held shadow slots, from 0 through 4; one keeps the pinned sun selected.</param>
+/// <param name="ShadowLights">The boot number of held directional shadow slots, from 0 through 4.</param>
 /// <param name="ShadowFadeSlots">The boot number of additional shadow handoff slots, from 0 through 2.</param>
 /// <param name="ShadowFadeTicks">The boot length of a shadow handoff in delivered ticks; zero selects instant changes.</param>
 /// <param name="ShadowOverflow">How a crossing proceeds when its handoff capacity is occupied.</param>
@@ -203,7 +199,7 @@ public sealed record WorldRenderLane(
 /// <param name="Indirect">The world's diffuse indirect-light tier, sources and application.</param>
 /// <param name="SkyFieldScale">The boot sky field grid fraction, one or one half, independent of view render scale.</param>
 /// <param name="Exposure">The camera exposure each view maps the luminance it shades to the display by, before the
-/// tone curve. Absent is a manual exposure at <c>SdfExposure.DefaultEv100</c>, a sunlit day's.</param>
+/// tone curve. Absent applies a gain of one.</param>
 /// <param name="Toon">The world's default cel style (<see cref="ToonStyleDocument"/>), which every material that authors
 /// no style of its own takes: its ink, and the styled mark the live <c>world.toon off</c> suppresses with the
 /// <see cref="Shade"/> default it inks. On unless it says <c>enabled: false</c>; absent is off.</param>
@@ -233,6 +229,9 @@ public sealed record WorldRenderLane(
 /// <param name="Reflections">The screen-space reflections the world boots tracing in its temporal views
 /// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march; a quality
 /// preset's row replaces it. Absent, every view reflects the irradiance volume alone.</param>
+/// <param name="ScreenStandby">The appearance of screen surfaces while they have no picture. Absent is black.</param>
+/// <param name="AmbientObscurance">The screen-space ambient occlusion profile. Omitted or zero in radius or strength
+/// gives unit visibility.</param>
 /// <param name="FarProduct">What the world shows of itself to a far viewer (<see cref="WorldFarProduct"/>): the product a
 /// sky view asking for it draws. Declared, the boot world builds it from the start; absent, a product is built with the
 /// defaults only once a sky view asks for it, and a world nothing views from afar builds none.</param>
@@ -272,7 +271,9 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFarShadows? FarShadows = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfViewsRate? ViewsRate = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFarProduct? FarProduct = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfAmbientOcclusion? AmbientObscurance = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null
 ) {
     /// <summary>The most world lanes <see cref="Lanes"/> holds (<c>SdfLanes.WorldCount</c>).</summary>
     public const int MaxLanes = SdfLanes.WorldCount;
@@ -317,8 +318,7 @@ public sealed record WorldRenderDefaults(
 /// authored values reaches sizes each point and spot light's range, so a keyed floor never changes the lights.</summary>
 /// <param name="Mode">Manual or automatic. Absent is manual.</param>
 /// <param name="Ev100">The manual exposure value at ISO 100, in <c>[−6, 20]</c>: about 15 for a sunlit day, 7 for a lit
-/// room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent is
-/// <c>SdfExposure.DefaultEv100</c>, or with automatic exposure the middle of its bounds.</param>
+/// room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent applies a gain of one in Manual mode. Auto starts in the middle of its bounds.</param>
 /// <param name="Minimum">The lowest <c>EV100</c> an automatic exposure adapts to: the darkest scene it brightens. In
 /// <c>[−6, 20]</c>; absent is −6.</param>
 /// <param name="Maximum">The highest <c>EV100</c> an automatic exposure adapts to, at or above
@@ -326,7 +326,7 @@ public sealed record WorldRenderDefaults(
 /// <param name="Compensation">The stops an automatic exposure brightens the metered image by, in <c>[−10, 10]</c>.
 /// Absent is zero.</param>
 /// <param name="Adaptation">The time constant an automatic exposure eases toward its meter with, in seconds, in
-/// <c>[0, 60]</c>; zero follows the meter at once. Absent is <c>SdfExposure.DefaultAdaptation</c>.</param>
+/// <c>[0, 60]</c>; zero follows the meter at once. Absent is zero.</param>
 /// <param name="Local">The share of the local adaptation, in <c>[0, 1]</c>: how far each surface's exposure moves from
 /// the view's toward what its own illumination would meter against the view's image meter, within six stops either way,
 /// so a dim ceiling beside a sunlit window lifts and the sunlit ground seen through the window compresses, as the eye
@@ -423,17 +423,20 @@ public sealed record WorldRenderExposure(
     private static SdfExposure ResolveSection<TState>(WorldRenderExposure exposure, TState state, Func<TState, BindableScalar, WorldValueField, bool, float> value) {
         var automatic = (exposure.Mode == SdfExposureMode.Auto);
         float? ev100 = ((exposure.Ev100 is { } ev) ? value(state, ev, WorldValueFields.ExposureEv100, true) : null);
-        var minimum = ((exposure.Minimum is { } floor) ? value(state, floor, WorldValueFields.ExposureMinimum, true) : (automatic ? SdfPhotometry.MinimumEv100 : (ev100 ?? SdfExposure.DefaultEv100)));
-        var maximum = ((exposure.Maximum is { } high) ? value(state, high, WorldValueFields.ExposureMaximum, false) : (automatic ? SdfPhotometry.MaximumEv100 : (ev100 ?? SdfExposure.DefaultEv100)));
+        if (!automatic && (ev100 is null)) {
+            return SdfExposure.Default;
+        }
+        var minimum = ((exposure.Minimum is { } floor) ? value(state, floor, WorldValueFields.ExposureMinimum, true) : (automatic ? SdfPhotometry.MinimumEv100 : ev100.GetValueOrDefault()));
+        var maximum = ((exposure.Maximum is { } high) ? value(state, high, WorldValueFields.ExposureMaximum, false) : (automatic ? SdfPhotometry.MaximumEv100 : ev100.GetValueOrDefault()));
 
         return new SdfExposure(
-            Adaptation: (exposure.Adaptation ?? SdfExposure.DefaultAdaptation),
+            Adaptation: (exposure.Adaptation ?? 0f),
             Band: (automatic ? (exposure.Band ?? 0f) : 0f),
             Center: (automatic ? (exposure.Center ?? 0f) : 0f),
             High: (automatic ? (exposure.High ?? 1f) : 1f),
             Low: ((automatic && (exposure.Low is { } low)) ? value(state, low, WorldValueFields.ExposureLow, false) : 0f),
             Compensation: ((exposure.Compensation is { } compensation) ? value(state, compensation, WorldValueFields.ExposureCompensation, false) : 0f),
-            Ev100: (ev100 ?? (automatic ? ((minimum + maximum) / 2f) : SdfExposure.DefaultEv100)),
+            Ev100: (ev100 ?? ((minimum + maximum) / 2f)),
             Local: (automatic ? (exposure.Local ?? 0f) : 0f),
             Maximum: maximum,
             Minimum: minimum,
@@ -655,9 +658,9 @@ public sealed record WorldRenderIndirectApply(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Intensity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Tint = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Contact = null);
-/// <summary>The lit path's lights and stylization as world data. Absent renders the pinned sun; present, the list
-/// is exactly the authored direct lights. Ambient comes from the sky through the environment gain. Every field of every light is optional individually and resolves to the engine's pinned default for its
-/// kind. Every value a light or the curvature carries may be keyed on a clock on its own; the section may instead be
+/// <summary>The lit path's lights and stylization as world data. An absent list contributes no direct lights.
+/// Ambient comes from the sky through the environment gain. Each light and curvature field may key its own value on
+/// a clock. The section may instead be
 /// keyed whole (<paramref name="Clock"/>, <paramref name="Keys"/>), each key a partial record addressing lights by
 /// name.</summary>
 /// <param name="Lights">The lights, at most <c>SdfLights.MaxLights</c>, in authored order; each view shades only those
@@ -676,11 +679,14 @@ public sealed record WorldRenderLighting(
     [property: DocumentName(WorldNameKind.Clock, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Clock = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLightingKey>? Keys = null
-) {
-    /// <summary>The topology an absent <c>render.lighting</c> resolves to: the pinned shadowing sun.</summary>
-    public static WorldRenderLighting Pinned { get; } = new(Lights: [
-        new WorldRenderLight.Directional(Shadow: WorldShadowMode.Always, Name: "sun"),
-    ]);
+);
+/// <summary>The finish shown on a screen face when its picture is unavailable.</summary>
+/// <param name="Color">The display-linear RGB colour under full light, each component from zero to one.</param>
+/// <param name="KeyShare">The share of that colour modulated by the primary light's directional visibility.</param>
+public sealed record WorldScreenStandby(DocumentVector3 Color, float KeyShare = 0f) {
+    /// <summary>Returns the colour and key-light share for the pass block.</summary>
+    /// <returns>The packed standby response.</returns>
+    public System.Numerics.Vector4 Pack() => new((System.Numerics.Vector3)Color, KeyShare);
 }
 /// <summary>One key of <see cref="WorldRenderLighting.Keys"/>: a partial record of the section at one time.</summary>
 /// <param name="At">Where on the section's clock the key sits, in the clock's span units, in <c>[0, span)</c>.</param>
@@ -978,9 +984,8 @@ public sealed record WorldRenderCurvature(
     BindableScalar? InkHigh = null,
     BindableColor? InkColor = null
 );
-/// <summary>The procedural sky: a frame and an open, ordered stack of layers. Absent is the default look: the two-stop
-/// gradient <c>SdfSky</c> starts from, which a layer drawn over an unauthored gradient draws over too. The layers
-/// composite in the order they are authored, each by its blend, and a kind may appear more than once. The air before the
+/// <summary>The procedural sky: a frame and an open, ordered stack of layers. With no layers the sky supplies zero
+/// radiance. Layers composite in authored order, each by its blend, and a kind may appear more than once. The air before the
 /// sky is <see cref="WorldRenderDefaults.Atmosphere"/>'s. At most <c>SdfSky.MaxLayers</c> layers draw, and the layers the
 /// camera sees cut into at most <c>SdfSky.MaxUpperFieldRuns</c> field runs above the lowest run. Every value a layer
 /// carries may be keyed on a clock on its own; the section may instead be keyed whole (<paramref name="Clock"/>,
@@ -1013,7 +1018,7 @@ public sealed record WorldRenderSkyKey(
 /// <summary>One sky layer. The <c>$type</c> string is the JSON discriminator. Every layer also carries what any layer
 /// carries: its blend, opacity, mask, transform, clock, visibility and the lowest quality tier it draws at.</summary>
 [JsonDerivedType(typeof(WorldRenderSkyLayer.Gradient), typeDiscriminator: "gradient")]
-[JsonDerivedType(typeof(WorldRenderSkyLayer.SunDisc), typeDiscriminator: "sunDisc")]
+[JsonDerivedType(typeof(WorldRenderSkyLayer.Disc), typeDiscriminator: "skyDisc")]
 [JsonDerivedType(typeof(WorldRenderSkyLayer.Stars), typeDiscriminator: "stars")]
 [JsonDerivedType(typeof(WorldRenderSkyLayer.Clouds), typeDiscriminator: "clouds")]
 [JsonDerivedType(typeof(WorldRenderSkyLayer.Aurora), typeDiscriminator: "aurora")]
@@ -1099,7 +1104,7 @@ public abstract record WorldRenderSkyLayer {
         /// <inheritdoc/>
         public override string? LayerName => Name;
     }
-    /// <summary>The visible sun disc about one directional light's direction: an additive glow, or with
+    /// <summary>The visible disc about one directional light's direction: an additive glow, or with
     /// <paramref name="Texture"/> the image a screen shows across the disc.</summary>
     /// <param name="Light">The <see cref="WorldRenderLighting.Lights"/> slot of a directional light. Absent is the
     /// shadow light, or the first directional when none shadows.</param>
@@ -1114,7 +1119,7 @@ public abstract record WorldRenderSkyLayer {
     /// <param name="Follows">The name of the directional light the disc is drawn about, which outranks
     /// <paramref name="Light"/>: a name stays true when another document's lights merge in ahead of it. A name no
     /// directional light carries draws nothing.</param>
-    public sealed record SunDisc(
+    public sealed record Disc(
         int? Light = null,
         BindableAngle? Radius = null,
         BindableScalar? Intensity = null,
@@ -1404,13 +1409,12 @@ public sealed record WorldRenderAtmosphere(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderMedium? Medium = null
 );
 /// <summary>The fog: <paramref name="Density"/> per world unit, in-scattering the sky or <paramref name="Color"/>.</summary>
-/// <param name="Density">The density per world unit, at the base when <paramref name="Height"/> is authored. Absent is the
-/// default look's density.</param>
+/// <param name="Density">The density per world unit, at the base when <paramref name="Height"/> is authored. Absent is zero.</param>
 /// <param name="Color"><see cref="BindableColor"/>'s grammar: the colour the fog in-scatters. Absent is the sky in the
 /// pixel's direction, so a distant surface fades into the horizon behind it.</param>
 /// <param name="Height">The height fog's profile. Absent is a fog alike at every height.</param>
-/// <param name="Luminance">The luminance, in nits, an authored <paramref name="Color"/> of one in-scatters at. Absent is
-/// <c>SdfSky.DefaultLuminance</c>; a fog that reads the sky takes the sky's own.</param>
+/// <param name="Luminance">The luminance, in nits, an authored <paramref name="Color"/> of one in-scatters at. Absent is zero for a supplied
+/// colour. Fog that reads the sky takes the sky's own radiance.</param>
 /// <param name="Anisotropy">The Henyey-Greenstein anisotropy of the light of the bodies that cast light (every
 /// directional light) which the fog scatters toward the eye, in <c>[0, 0.9]</c>: the fog glows about them, brightest
 /// toward a low sun, the more sharply the higher it is. Absent or zero scatters none, so the fog is its colour alone.</param>
@@ -1426,7 +1430,7 @@ public sealed record WorldRenderFog(
 /// form.</summary>
 /// <param name="Base">The height at which the kind's density is its authored one. Absent is zero.</param>
 /// <param name="Falloff">The rise over which the density thins by a factor of e, at least
-/// <c>SdfAtmosphere.MinFalloff</c> world units. Absent is <c>SdfAtmosphere.DefaultFalloff</c>.</param>
+/// <c>SdfAtmosphere.MinFalloff</c> world units. Absent keeps density uniform.</param>
 public sealed record WorldRenderAirHeight(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Base = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Falloff = null
@@ -1438,7 +1442,7 @@ public sealed record WorldRenderAirHeight(
 /// <param name="Amount">The share of the light the haze takes over the far distance, in <c>[0, 0.99]</c>. Absent is
 /// zero, which draws none.</param>
 /// <param name="Anisotropy">The Henyey-Greenstein anisotropy of its scattering toward the bodies, in <c>[0, 0.9]</c>:
-/// zero scatters alike in every direction. Absent is <c>SdfAtmosphere.DefaultHazeAnisotropy</c>.</param>
+/// zero, the default, scatters alike in every direction.</param>
 /// <param name="Height">The haze's height profile, the amount taken at its base. Absent is a haze alike at every
 /// height.</param>
 public sealed record WorldRenderHaze(
@@ -1449,17 +1453,17 @@ public sealed record WorldRenderHaze(
 /// <summary>The medium: water below a level surface, which every ray below it crosses with its own extinction and
 /// in-scatter colour, a camera below it seeing the world and the sky through it.</summary>
 /// <param name="Surface">The surface's height. Absent is zero.</param>
-/// <param name="Extinction">The extinction per world unit below the surface. Absent is
-/// <c>SdfAtmosphere.DefaultMediumExtinction</c>.</param>
+/// <param name="Extinction">The extinction per world unit below the surface. Absent is zero.</param>
 /// <param name="Color"><see cref="BindableColor"/>'s grammar: the colour the medium in-scatters, which a deep view through
-/// it reaches. Absent is <c>SdfAtmosphere.DefaultMediumColor</c>.</param>
-/// <param name="Luminance">The luminance, in nits, a <paramref name="Color"/> of one in-scatters at. Absent is
-/// <c>SdfSky.DefaultLuminance</c>.</param>
+/// it reaches. Absent is white at the supplied luminance.</param>
+/// <param name="Luminance">The luminance, in nits, a <paramref name="Color"/> of one in-scatters at. Absent is zero.</param>
+/// <param name="Radiance">The linear RGB in-scatter in nits. Supply this or the colour and luminance.</param>
 public sealed record WorldRenderMedium(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Surface = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Extinction = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Color = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Luminance = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Luminance = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Radiance = null
 );
 /// <summary>A world's display transform (<see cref="WorldRenderDefaults.Tone"/>): Uchimura's toe, linear section and
 /// shoulder over exposed scene light, where one is SDR white. Every value is the author's; the standard package names

@@ -40,6 +40,8 @@ public static partial class SdfFrameBlock {
     private static readonly int DebugMode = Offset(member: SdfWorldPackage.DebugMode);
     private static readonly int DebugOptions = Offset(member: SdfWorldPackage.DebugOptions);
     private static readonly int DisableAmbientOcclusion = Offset(member: SdfWorldPackage.DisableAmbientOcclusion);
+    private static readonly int AmbientObscurance = Offset(member: SdfWorldPackage.AmbientObscurance);
+    private static readonly int ScreenStandby = Offset(member: SdfWorldPackage.ScreenStandby);
     private static readonly int GeometryOnly = Offset(member: SdfWorldPackage.GeometryOnly);
     private static readonly int ScreenFidelity = Offset(member: SdfWorldPackage.ScreenFidelity);
     private static readonly int ScreenReflections = Offset(member: SdfWorldPackage.ScreenReflections);
@@ -356,7 +358,11 @@ public static partial class SdfFrameBlock {
         WriteVector4(block: block, offset: FieldStyle, value: tables.Field.Style);
         WriteVector4(block: block, offset: FieldScope, value: tables.Field.Scope);
         WriteFlag(block: block, offset: DisableSoftShadows, value: quality.DisableSoftShadows);
-        WriteFlag(block: block, offset: DisableAmbientOcclusion, value: quality.DisableAmbientOcclusion);
+        var obscurance = frame.Settings.AmbientObscurance;
+
+        WriteFlag(block: block, offset: DisableAmbientOcclusion, value: (quality.DisableAmbientOcclusion || !obscurance.IsEnabled));
+        WriteVector3(block: block, offset: AmbientObscurance, value: new Vector3(x: obscurance.Radius, y: obscurance.Strength, z: obscurance.DistanceShare));
+        WriteVector4(block: block, offset: ScreenStandby, value: frame.Settings.ScreenStandby);
         WriteFlag(block: block, offset: DisableScreenLights, value: frame.DisableScreenLights);
         WriteFlag(block: block, offset: GeometryOnly, value: quality.GeometryOnly);
         WriteSingle(block: block, offset: ScreenFidelity, value: Math.Clamp(max: 1f, min: 0f, value: snapshot.ScreenFidelity));

@@ -125,7 +125,7 @@ public sealed class SdfWorldResidencyWorkLawTests {
             ) {
                 // A source supplies its lights and sky; a frame left without them builds the defaults again in each copy
                 // the dresser takes, which is no cost of counting.
-                Lights = SdfLights.Default(),
+                Lights = SdfEnvironmentFixture.ShadowedDirectional(),
                 Sky = new SdfSky(),
             };
 

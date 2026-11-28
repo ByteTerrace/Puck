@@ -2609,6 +2609,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 // lands on the next frame, like the lighting), or the engine's pinned default when unauthored.
                 FarDistance = WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render),
                 ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: m_client.Definition.Render),
+                AmbientObscurance = (m_client.Definition.Render.AmbientObscurance ?? default),
+                ScreenStandby = (m_client.Definition.Render.ScreenStandby?.Pack() ?? default),
                 // The distant shadow map: render.distantShadows at boot, then the device table's row a quality preset
                 // applies.
                 DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: m_settings.DistantShadows),

@@ -73,7 +73,7 @@ public sealed partial class SdfWorldPassesLawTests {
             _ = view.Produce(context: in context);
         }
         static SdfFrame ShadowFrame(int capacity, bool active, float weight) {
-            var lights = SdfLights.Default();
+            var lights = SdfEnvironmentFixture.ShadowedDirectional();
 
             for (var index = 1; (index < 4); index++) {
                 lights.Set(index: index, light: lights[0]);

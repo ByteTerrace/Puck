@@ -563,7 +563,7 @@ render {
         { elevation: 1, color: "#060818" }
       ])
       stars(name: "stars", luminance: 3000, density: 90, brightness: 1.3, seed: 11)
-      sunDisc(name: "sun", light: 0, radius: 0.53deg, intensity: 12, color: "#FFF1D6")
+      skyDisc(name: "sun", light: 0, radius: 0.53deg, intensity: 12, color: "#FFF1D6")
     ]
   }
 }
