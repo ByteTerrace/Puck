@@ -282,8 +282,11 @@ A glass pixel can contain several interfaces. `sdfGlassProgramMaterial`
 compares their program identities: a stack sharing one program uses that
 permutation, while a stack with different programs stays interpreted. A
 conservative extra layer can therefore keep a pixel interpreted. The interpreter
-alone maintains tile shown bits and the complete probe history; permutations
-gather only their owned pixels and write disjoint colors and sky-filter words.
+alone maintains tile shown bits and tile counts over all covered pixels. The
+separate glass-probes dispatch owns the spatial slots, probe history and gather
+counts for every program. Shading permutations read those slots only for their
+owned pixels and write disjoint colors and sky-filter words; spatial-pixel and
+shading work counts follow the same ownership guard in `sdf-glass-stage.hlsli`.
 Glass plans always price interpreter work, including after all units publish.
 The shared irradiance gather and directional reads keep their outer corner
 loops rolled, so their nested helper bodies enter DXC once rather than being
@@ -322,8 +325,9 @@ one program's three keys change.
   while the interpreter continues. Deployed source and bytecode must be
   installed together.
 - **Ownership never skips an unsplit barrier.** Views tests it after filtering
-  and tile lights. Glass changes a permutation's covered pixels before its
-  uniform group setup, and all participating lanes still reach every barrier.
+  and tile lights. Glass keeps tile eligibility independent of ownership and
+  tests ownership after the tile's barriers, before reading spatial slots or
+  shading a pixel.
 - **Plain tiles contain no programmed hit.** The filter classifies through
   `sdfShadeBinding`; readiness changes execution, never that classification.
   Filter records and tile light masks retain their existing cadence inputs.

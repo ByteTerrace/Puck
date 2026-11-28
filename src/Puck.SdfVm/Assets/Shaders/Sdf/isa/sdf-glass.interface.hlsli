@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-glass' (sha256/b89e065ef9dc9190b9b96888a11d4b06dfeb6014e048850f9081fe42abca4f50). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-glass' (sha256/4d0b1b8430cef1f01ec2f12d963351c01c5e1e01c07e63e671cceca601f873e9). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_GLASS
 #define PUCK_SHADER_INTERFACE_SDF_GLASS
 
@@ -289,12 +289,11 @@ struct SdfGlassPass {
 [[vk::binding(4, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t4, space3);
 [[vk::binding(5, 3)]] RWStructuredBuffer<float> reactivityRW : register(u5, space3);
 [[vk::binding(6, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u6, space3);
-[[vk::binding(7, 3)]] StructuredBuffer<uint> sdfGlassProbeHistory : register(t7, space3);
-[[vk::binding(8, 3)]] RWStructuredBuffer<uint> sdfGlassProbeHistoryRW : register(u8, space3);
-[[vk::binding(9, 3)]] RWStructuredBuffer<uint> sdfGlassTilesRW : register(u9, space3);
-[[vk::binding(10, 3)]] RWStructuredBuffer<uint> sdfGlassSumsClearRW : register(u10, space3);
-[[vk::binding(11, 3)]] RWStructuredBuffer<uint> sdfGlassArgumentsRW : register(u11, space3);
-[[vk::binding(12, 3)]] RWStructuredBuffer<uint> workCounters : register(u12, space3);
+[[vk::binding(7, 3)]] StructuredBuffer<uint> sdfViewsProbeRecords : register(t7, space3);
+[[vk::binding(8, 3)]] RWStructuredBuffer<uint> sdfGlassTilesRW : register(u8, space3);
+[[vk::binding(9, 3)]] RWStructuredBuffer<uint> sdfGlassSumsClearRW : register(u9, space3);
+[[vk::binding(10, 3)]] RWStructuredBuffer<uint> sdfGlassArgumentsRW : register(u10, space3);
+[[vk::binding(11, 3)]] RWStructuredBuffer<uint> workCounters : register(u11, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfGlassPushedIndex {

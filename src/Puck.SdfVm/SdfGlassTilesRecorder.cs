@@ -37,8 +37,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         SdfWorldPackage.VisibilityRecords,
         SdfWorldPackage.GlassSums,
         SdfWorldPackage.ReactivityWritten,
-        SdfWorldPackage.GlassProbeHistory,
-        SdfWorldPackage.GlassProbeHistoryWritten,
+        SdfWorldPackage.ViewsProbeRecords,
     ];
 
     private readonly RenderGraphPackageRecorderContext m_context;

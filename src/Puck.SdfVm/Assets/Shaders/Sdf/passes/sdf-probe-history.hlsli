@@ -3,7 +3,7 @@
 // one it was taken at (sdf-probe-reuse.hlsli) instead of gathering again. Two readers keep one, each in a history buffer
 // pair of its own that it passes to every function here: the probe lookup the gathers of the opaque surface
 // (SdfWorldPackage.ViewsProbeHistory, sdf-world-views-probes.comp.hlsl) and the glass pass the gathers of the nearest glass
-// face (SdfWorldPackage.GlassProbeHistory, sdf-glass-stage.hlsli). Every view keeps them, a nested view at the extent it
+// face (SdfWorldPackage.Parts.GlassProbeHistory, sdf-glass-probes.comp.hlsl). Every view keeps them, a nested view at the extent it
 // is shown at: reuse needs no jittered history, only the preceding render's camera and grid to find an entry by
 // (previousView). A pass bound to storage that does not hold every cell of its view (the dummy) neither reads nor writes
 // it (sdfProbeHistoryCovers).
@@ -50,6 +50,26 @@ static const uint SdfProbeHistorySurvives = 4u;
 #if SDF_VIEWS_PROBE_HISTORY_WORDS != 17
 #error The probe history's entry layout holds seventeen words.
 #endif
+
+// Glass lookup detail rows (SdfWorldPassRecorder.GlassProbeDetails). Rejections count candidates;
+// camera/grid and projection failures count lookup requests, and store failures count gathers.
+static const uint SdfGlassNearReusedDetail = 6u;
+static const uint SdfGlassNearGatheredDetail = 7u;
+static const uint SdfGlassHistoryIncompleteDetail = 8u;
+static const uint SdfGlassHistoryEmptyStoreDetail = 9u;
+static const uint SdfGlassHistoryCameraDetail = 10u;
+static const uint SdfGlassHistoryGeometryDetail = 11u;
+static const uint SdfGlassHistoryReachDetail = 12u;
+static const uint SdfGlassHistoryPlaneDetail = 13u;
+static const uint SdfGlassHistoryFacingDetail = 14u;
+static const uint SdfGlassHistoryWindowDetail = 15u;
+static const uint SdfGlassHistoryEmptyDetail = 16u;
+static const uint SdfGlassHistoryProjectionDetail = 17u;
+void sdfProbeHistoryReject(uint detail) {
+#if defined(SDF_GLASS_PROBES_PASS)
+    puckCountDetail(detail, 1u, 0u, 0u, 0u, 0u);
+#endif
+}
 
 // A cell's entry index: its place among every view's cells, raster order within a view.
 uint sdfProbeHistoryEntry(uint2 cell, uint viewIndex) {
@@ -184,14 +204,22 @@ bool sdfProbeHistoryStands(StructuredBuffer<uint> history, uint2 cell, uint view
     previous = sdfProbeHistoryEntry(cell, viewIndex);
     uint serial = passGroup.meshIrradianceGeometry.x;
 
-    if (any(cell >= cells) || (serial == 0u) || (sdfProbeHistoryRead(history, previous, SdfProbeHistoryGeometryWord) != serial)) {
+    if (any(cell >= cells)) {
+        sdfProbeHistoryReject(SdfGlassHistoryProjectionDetail);
+        return false;
+    }
+    uint keptSerial = sdfProbeHistoryRead(history, previous, SdfProbeHistoryGeometryWord);
+    if ((serial == 0u) || (keptSerial != serial)) {
+        sdfProbeHistoryReject((keptSerial == 0u) ? SdfGlassHistoryEmptyDetail : SdfGlassHistoryGeometryDetail);
         return false;
     }
 
     float3 kept = asfloat(uint3(sdfProbeHistoryRead(history, previous, 0u), sdfProbeHistoryRead(history, previous, 1u), sdfProbeHistoryRead(history, previous, 2u)));
     float3 keptNormal = sdfVisibilityUnpackNormal(sdfProbeHistoryRead(history, previous, SdfProbeHistoryNormalWord));
 
-    if (!sdfViewsProbesCompatible((surfacePoint - kept), keptNormal, normal, tolerance)) {
+    uint incompatible = sdfViewsProbesIncompatible((surfacePoint - kept), keptNormal, normal, tolerance);
+    if (incompatible != 0u) {
+        sdfProbeHistoryReject(SdfGlassHistoryReachDetail + incompatible - 1u);
         return false;
     }
     if (sdfProbeHistoryRead(history, previous, SdfProbeHistoryWindowsWord) == passGroup.meshIrradianceGeometry.y) {
@@ -200,8 +228,10 @@ bool sdfProbeHistoryStands(StructuredBuffer<uint> history, uint2 cell, uint view
 
     uint hold = (sdfProbeHistoryRead(history, previous, SdfProbeHistoryFlagsWord) >> SdfProbeHistoryHoldShift);
 
-    return (((hold & SdfProbeHistorySurvives) != 0u)
+    bool stands = (((hold & SdfProbeHistorySurvives) != 0u)
         && sdfProbeHistoryHolds((kept + (keptNormal * SDF_MESH_IRRADIANCE_NORMAL_BIAS)), (hold & 3u)));
+    if (!stands) { sdfProbeHistoryReject(SdfGlassHistoryWindowDetail); }
+    return stands;
 }
 // Finds a preceding entry of `history` a receiver of this render may reuse: the receiver projected into the preceding
 // view lands in one preceding cell, and the cells beside it toward that point are tried after it, since the preceding
@@ -212,6 +242,7 @@ bool sdfProbeHistoryFind(StructuredBuffer<uint> history, uint viewIndex, float3 
     float2 pixel;
 
     if (!sdfProjectView(passGroup.previousView, (surfacePoint - passGroup.previousView[0].xyz), pixel) || any(pixel < 0.0)) {
+        sdfProbeHistoryReject(SdfGlassHistoryProjectionDetail);
         return false;
     }
 

@@ -24,6 +24,15 @@ function gallerySizeRange(frame) = {
 }
 
 template galleryRoot(frame, floors) {
+  admission [
+    {
+      admits: Session
+      disclosure: Replica
+      domain: "*"
+      grants [ { budget: 64, capability: Observe, subject: "all" } ]
+      mode: FederatedAuthority
+    }
+  ]
   galleryBuilding(frame: frame, floors: floors, home: "gallery/")
 
   if frame.scale != 1 {

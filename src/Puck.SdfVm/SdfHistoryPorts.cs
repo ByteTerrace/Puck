@@ -64,7 +64,7 @@ internal sealed class SdfHistoryPorts {
     private static string? ReadMemberOf(string version) => version switch {
         SdfWorldPackage.Parts.HistorySurface => SdfWorldPackage.HistorySurface,
         SdfWorldPackage.Parts.ProbeHistory => SdfWorldPackage.ViewsProbeHistory,
-        SdfWorldPackage.Parts.GlassProbeHistory => SdfWorldPackage.GlassProbeHistory,
+        SdfWorldPackage.Parts.GlassProbeHistory => SdfWorldPackage.ViewsProbeHistory,
         SdfWorldPackage.Parts.HistoryColor => SdfWorldPackage.ReflectionHistory,
         _ => null,
     };
@@ -73,7 +73,7 @@ internal sealed class SdfHistoryPorts {
     // The member a pass writes a history through, or null for a version that is no history it writes.
     private static string? WrittenMemberOf(string version) => version switch {
         SdfWorldPackage.Parts.ProbeHistory => SdfWorldPackage.ViewsProbeHistoryWritten,
-        SdfWorldPackage.Parts.GlassProbeHistory => SdfWorldPackage.GlassProbeHistoryWritten,
+        SdfWorldPackage.Parts.GlassProbeHistory => SdfWorldPackage.ViewsProbeHistoryWritten,
         _ => null,
     };
 }
