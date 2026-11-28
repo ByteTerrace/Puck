@@ -141,7 +141,7 @@ public sealed class WorldFactsCompilerAdversarialLawTests {
     public void SpawnPointPose_WithLiteralAngles_RefusesRatherThanDiscardingAngles() => Refuses(
         rule: Rule(effects: [new WorldEffect.Pose(
                 Key: "0",
-                SpawnPoint: WorldSpawnPointDefaults.ImplicitOriginId,
+                SpawnPoint: "seat-1",
                 YawDegrees: 15f
             )]),
         expected: "angles are only legal with a literal 'position'"

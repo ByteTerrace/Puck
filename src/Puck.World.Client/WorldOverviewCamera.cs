@@ -8,7 +8,7 @@ namespace Puck.World.Client;
 /// world (the boot world with no local seats, a session destination that declares no camera).</summary>
 internal static class WorldOverviewCamera {
     /// <summary>Resolves the overview of a document.</summary>
-    /// <param name="definition">The document whose <c>population.seatSpawns</c> locate the centroid; no resolvable spawn centres the view on the origin.</param>
+    /// <param name="definition">The document whose seat spawns or shared seat pose locate the centroid.</param>
     /// <param name="width">The viewport width in pixels; at least one is used.</param>
     /// <param name="height">The viewport height in pixels; at least one is used.</param>
     /// <returns>The camera snapshot looking at one meter above the centroid from fourteen meters up and eighteen back.</returns>
@@ -26,9 +26,7 @@ internal static class WorldOverviewCamera {
             }
         }
 
-        if (resolved > 0) {
-            centroid /= resolved;
-        }
+        centroid = resolved > 0 ? centroid / resolved : definition.Population.SeatPose?.Position.Value ?? Vector3.Zero;
 
         return CameraSnapshot.LookAt(
             position: (centroid + new Vector3(

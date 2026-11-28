@@ -18,7 +18,7 @@ namespace Puck.World;
 /// (<c>Server.WorldColliderSet.RefreshAttached</c>), so a body standing on a turntable rides it. Parent frames, pointer
 /// surfaces, spatial volumes, boards and surface projections read the row's static frame, so a turning row carries none
 /// of them and parents no row (<see cref="WorldDefinitionValidator"/>).</remarks>
-/// <param name="Clock">The clock the rate multiplies, in the clock's own unit (gallery seconds, say); usually a state
+/// <param name="Clock">The clock the rate multiplies, in the clock's own unit; usually a state
 /// binding to a slot that advances.</param>
 /// <param name="Rate">The turns per clock unit; positive turns the row the way a growing
 /// <see cref="WorldPlacement.YawDegrees"/> does. Absent is one turn per unit.</param>

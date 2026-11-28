@@ -59,7 +59,7 @@ public enum WorldConsoleCommandParameterKind {
 /// <summary>Compiles a document's <c>commands</c> rows into the set a <see cref="CommandRegistry"/> answers.</summary>
 public static class WorldConsoleCommands {
     private static readonly Puck.Abstractions.CodeDerivedTable<IReadOnlyList<WorldConsoleCommand>, Puck.Abstractions.CodeDerivedTable<IReadOnlyList<WorldSpawnPoint>, AuthoredCommandSet>> Compiled = new();
-    private static readonly IReadOnlyList<WorldSpawnPoint> ImplicitSpawns = [WorldSpawnPointDefaults.ImplicitOrigin];
+    private static readonly IReadOnlyList<WorldSpawnPoint> EmptySpawns = [];
 
     /// <summary>Returns the authored command set of <paramref name="definition"/>, compiled once for its command
     /// and spawn declarations; a document whose rows do not compile answers the commands that do.</summary>
@@ -72,7 +72,7 @@ public static class WorldConsoleCommands {
         var rows = definition.Commands;
 
         if (rows.Count == 0) { return AuthoredCommandSet.Empty; }
-        var spawns = (definition.SpawnPointsRaw ?? ImplicitSpawns);
+        var spawns = (definition.SpawnPointsRaw ?? EmptySpawns);
         var cache = Compiled.GetValue(rows, static _ => new());
 
         return (cache.TryGetValue(key: spawns, value: out var commands) ? commands : CompileMissing(cache: cache, definition: definition, spawns: spawns));

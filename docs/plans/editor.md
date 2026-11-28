@@ -69,8 +69,7 @@ one refused instruction leaves the whole field null. The shared GPU picker is
 answer names the source and the winning shape's transform slot against the
 frame the record was rendered from (`SdfPickResult`).
 
-Free Cam exists as a gameplay mode that possesses an authored
-`camera-seat-<n>` body (`WorldSeatModeState.CameraTarget`).
+Free Cam exists as a gameplay mode that possesses the placement assigned to the seat by `WorldSeatModeState.Possess`.
 
 Prior art lives in git history under `experimental/Puck.Demo/`
 (`git log -- experimental/Puck.Demo` finds the last revision holding it): the

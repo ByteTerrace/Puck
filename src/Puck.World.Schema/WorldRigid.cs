@@ -4,7 +4,7 @@ using Puck.Physics;
 namespace Puck.World;
 
 /// <summary>A kit's rigid-dynamics facet: authoring a body as a passive rigid entity — a billiard ball, a bowling
-/// pin, a chess piece — rather than a locomotion-driven avatar. Presence is the whole switch: a kit authoring this
+/// pin, a movable token — rather than a locomotion-driven avatar. Presence is the whole switch: a kit authoring this
 /// hands its body's integration to the rigid solver instead of the grounded/free motion program, so <see cref="Mass"/>,
 /// <see cref="Restitution"/>, <see cref="Friction"/>, <see cref="RollingResistance"/>, <see cref="LinearDamping"/> and
 /// <see cref="AngularDamping"/> are the WHOLE authored physics — nothing here is a C# constant. Mass and inertia derive

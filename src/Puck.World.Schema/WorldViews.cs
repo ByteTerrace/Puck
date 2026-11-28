@@ -280,17 +280,19 @@ public static class WorldSeatFramingCapacity {
     /// <summary>The most rows <c>views.framings</c> holds: every seat reads each row's condition every frame.</summary>
     public const int MaxRows = 32;
 }
+/// <summary>A viewport point to sample after the centre during a patrol.</summary>
+/// <param name="X">Normalized horizontal coordinate, from the left.</param>
+/// <param name="Y">Normalized vertical coordinate, from the top.</param>
+public readonly record struct WorldPatrolSample(float X, float Y) {
+    /// <summary>The maximum authored point count in addition to the centre.</summary>
+    public const int MaxAdditional = 7;
+}
+
 /// <param name="Layouts">The authored named layouts (empty = the built-in ladder).</param>
 /// <param name="SeatRigRaw">The authored chase framing, or <see langword="null"/> for a document that seats no
 /// body; <see cref="SeatRig"/> is what a reader resolves through.</param>
 /// <param name="SeatControlRaw">The authored constraints for live seat camera input, or <see langword="null"/>
 /// for a document that seats no body; <see cref="SeatControl"/> is what a reader resolves through.</param>
-/// <param name="CameraRig">The program a seat's view resolves through while its published mode state targets
-/// <see cref="WorldSeatModeState.CameraTarget"/> — <see langword="null"/> for a world that authors no
-/// camera-targeting mode state. Resolved through the ordinary <c>Puck.World.Client.WorldCameraRigCompiler</c> pipeline
-/// against whichever body the seat currently perceives from (the possessed camera body — see
-/// <c>Puck.World.Server.WorldEngagement</c>), exactly like <see cref="SeatRig"/> resolves against the seat's own
-/// avatar; no bespoke per-frame integrator reads this field.</param>
 /// <param name="ShaderToolchain">The directory holding the graph compiler's <c>dxc</c>, or <see langword="null"/> to
 /// resolve it by bare name through the ordinary executable search path — never an environment variable.</param>
 /// <param name="Graphs">The authored <c>views.graphs</c> frame-graph instances (empty = none declared).</param>
@@ -318,11 +320,11 @@ public static class WorldSeatFramingCapacity {
 /// <param name="PortalLeadRaw">How early the world's portals warm the worlds behind them, in metres of walk, or
 /// <see langword="null"/> for <see cref="DefaultPortalLead"/>; <see cref="PortalLead"/> is what a reader resolves
 /// through. Finite and non-negative.</param>
+/// <param name="PatrolSamples">Additional normalized viewport coordinates for the patrol tool.</param>
 public sealed record WorldViewDefaults(
     IReadOnlyList<WorldViewLayout>? Layouts = null,
     [property: System.Text.Json.Serialization.JsonPropertyName("seatRig"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraProgram? SeatRigRaw = null,
     [property: System.Text.Json.Serialization.JsonPropertyName("seatControl"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldSeatViewControl? SeatControlRaw = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraProgram? CameraRig = null,
     [property: DocumentText("a shader toolchain id")]
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ShaderToolchain = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldViewGraph>? Graphs = null,
@@ -335,7 +337,8 @@ public sealed record WorldViewDefaults(
     [property: System.Text.Json.Serialization.JsonPropertyName("programs"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldCameraProgram>? ProgramsRaw = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldViewTransition? BuiltinTransition = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldSeatFraming>? Framings = null,
-    [property: System.Text.Json.Serialization.JsonPropertyName("portalLead"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] float? PortalLeadRaw = null
+    [property: System.Text.Json.Serialization.JsonPropertyName("portalLead"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] float? PortalLeadRaw = null,
+    IReadOnlyList<WorldPatrolSample>? PatrolSamples = null
 ) {
     /// <summary>The walk, in metres, within which a portal's glass out of sight keeps the world behind it resident when
     /// a document authors no <c>portalLead</c>.</summary>

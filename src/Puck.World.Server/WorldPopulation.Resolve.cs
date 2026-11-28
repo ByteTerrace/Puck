@@ -395,9 +395,18 @@ public sealed partial class WorldPopulation {
         message: null
     ),
     };
-    private static FixedSpawnPoint[] CompileSeatSpawns(IReadOnlyList<WorldSpawnPoint> spawnPoints, IReadOnlyList<string> seatSpawns) {
-        var compiled = new FixedSpawnPoint[seatSpawns.Count];
+    private static FixedSpawnPoint[] CompileSeatSpawns(WorldDefinition definition) {
+        var population = definition.Population;
+        var compiled = new FixedSpawnPoint[population.LocalSeats];
+        if (population.SeatPose is { } pose) {
+            Array.Fill(compiled, new FixedSpawnPoint(
+                Position: FixedVector3.FromVector3(value: pose.Position),
+                YawRadians: FixedQ4816.FromDegrees(degrees: pose.YawDegrees)));
+            return compiled;
+        }
 
+        var spawnPoints = definition.SpawnPoints;
+        var seatSpawns = population.SeatSpawns;
         for (var index = 0; (index < compiled.Length); index++) {
             var point = WorldDefinitionRows.FindSpawnPoint(
                 spawnPoints: spawnPoints,
@@ -743,10 +752,7 @@ public sealed partial class WorldPopulation {
     private void RebuildCore(WorldDefinition definition, WorldSolidField? solids) {
         var previousNavigation = m_navigation;
 
-        m_seatSpawns = CompileSeatSpawns(
-            spawnPoints: definition.SpawnPoints,
-            seatSpawns: definition.Population.SeatSpawns
-        );
+        m_seatSpawns = CompileSeatSpawns(definition: definition);
 
         var priorTargets = m_targets;
 

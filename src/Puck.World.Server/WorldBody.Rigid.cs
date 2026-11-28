@@ -136,8 +136,7 @@ public sealed partial class WorldBody {
     // rigid unchanged, touching no arithmetic.
     //
     // InverseInertia's Scale⁻⁵ law reaches FixedRigidScales.RoomScale's 40-fraction-bit placement (23 integer bits,
-    // magnitude ceiling ≈ 8.39e6) well before InverseMass's Scale⁻³ does; a garden billiard ball's unscaled 1/I ≈ 370
-    // already exceeds it below Scale ≈ 0.135, inside the garden's own authored floor of 0.05. ScaleRaw below
+    // magnitude ceiling ≈ 8.39e6) well before InverseMass's Scale⁻³ does. ScaleRaw below
     // saturates to RepresentableInverseCeiling on that overflow instead of reverting to the unscaled raw: reverting
     // would leave InverseInertia at the full-size body's magnitude while InverseMass (whose overflow threshold sits
     // far lower and is not reached in the validated envelope) already reflects the shrunk body, so friction couples
@@ -865,7 +864,7 @@ public sealed partial class WorldBody {
             return;
         }
 
-        if (RigidUnderRestSpeed(boundingRadius: rigid.BoundingRadius, policy: policy)) {
+        if (policy.RestHoldTicks > 0 && RigidUnderRestSpeed(boundingRadius: rigid.BoundingRadius, policy: policy)) {
             // Saturate before adding: the elapsed hold is continuation state, and a supported body can
             // remain here indefinitely (including a step larger than the remaining hold window).
             m_restingHoldTicks = (((policy.RestHoldTicks - Math.Min(

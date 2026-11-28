@@ -10,7 +10,7 @@ public static class SearchCapacity {
     /// <summary>The magnitude a terminal position (no accepted relocation) scores for the side to move, and the
     /// negamax search window's width — shifted down from <see cref="long.MaxValue"/> so a value repeatedly negated
     /// and compared across the deepest authored search never overflows.</summary>
-    public const long MateScore = (long.MaxValue >> 2);
+    public const long TerminalScoreBound = (long.MaxValue >> 2);
     /// <summary>The most outcomes one <see cref="SearchChancePlan"/> may bake — the cross product of its row's own
     /// generator's domain across every one of the row's cells (two six-sided dice bakes 36).</summary>
     public const int MaxChanceOutcomes = 256;
@@ -65,7 +65,7 @@ public enum SearchMethod : byte {
     /// accepted or at the depth cap, the most-visited root move landed.</summary>
     MonteCarlo,
 }
-/// <summary>Which board-state change one candidate shape makes. <see cref="Relocate"/> is the plain default shape.</summary>
+/// <summary>Which board-state change one candidate shape makes.</summary>
 public enum SearchShapeKind : byte {
     /// <summary>One own token moves onto any other cell.</summary>
     Relocate,
@@ -111,18 +111,15 @@ public sealed record SearchMovePlan(long[] Codes, bool AnyTurn, long Turn, int[]
 /// direction ordinals its authored shape names. <see cref="CompanionIndex"/> is populated for
 /// <see cref="SearchShapeKind.Tandem"/> alone — the fixed companion's ordinal in the job's tokens row.</summary>
 /// <param name="Kind">The shape.</param>
-/// <param name="Displace">Whether a <see cref="SearchShapeKind.Relocate"/> evicts the token standing on the
-/// target; unused by every other kind.</param>
+/// <param name="Displace">Whether a relocation or promotion evicts tokens at its destination, or a jump evicts
+/// tokens it hops over.</param>
 /// <param name="Directions">The resolved direction ordinals a <see cref="SearchShapeKind.Jump"/> tries.</param>
 /// <param name="CompanionIndex">The companion token's ordinal for a <see cref="SearchShapeKind.Tandem"/>, or -1.</param>
 /// <param name="Codes">The codes row a <see cref="SearchShapeKind.Promote"/> writes, or <see langword="null"/>.</param>
 /// <param name="PromoteTo">The codes a <see cref="SearchShapeKind.Promote"/> offers, or <see langword="null"/>.</param>
 /// <param name="Selector">The zone end a <see cref="SearchShapeKind.Transfer"/> moves from.</param>
 /// <param name="InsertFirst">Whether a <see cref="SearchShapeKind.Transfer"/> lands first rather than last.</param>
-/// <param name="MaxHops">How many hops a <see cref="SearchShapeKind.Jump"/> candidate may chain: 1 (the default)
-/// is the section's original single hop; past 1, one candidate is a whole chain of 1..<paramref name="MaxHops"/>
-/// hops, each over an occupied cell onto an empty one never repeating a cell of the chain (including the token's
-/// own starting cell), and none of the chain's intermediate cells are evicted.</param>
+/// <param name="MaxHops">The maximum number of hops in a jump candidate.</param>
 /// <param name="Moves">The move patterns a <see cref="SearchShapeKind.Relocate"/> narrows its targets to, or
 /// <see langword="null"/> to try every other cell. A pattern naming codes reads them from <paramref name="Codes"/>.</param>
 public sealed record SearchShapePlan(SearchShapeKind Kind, bool Displace, int[] Directions, int CompanionIndex, string? Codes = null, long[]? PromoteTo = null, ZoneSelector Selector = ZoneSelector.Last, bool InsertFirst = false, int MaxHops = 1, SearchMovePlan[]? Moves = null) {

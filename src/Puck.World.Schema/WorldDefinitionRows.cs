@@ -8,7 +8,7 @@ public static class WorldDefinitionRows {
     /// <summary>Resolves one mounted addon declaration by its stable name without a per-read closure.</summary>
     public static WorldAddonRow? FindAddon(IReadOnlyList<WorldAddonRow>? rows, string name) => WorldRowKeys.Addons.Find(rows, name);
     /// <summary>Enumerates every declared reference to a <c>curves</c> row across the document: a camera's own rig and
-    /// the world's <c>views.seatRig</c>/<c>views.cameraRig</c> <c>path</c> op (<c>Section</c> <c>"cameras"</c>), plus
+    /// the world's <c>views.seatRig</c> <c>path</c> op (<c>Section</c> <c>"cameras"</c>), plus
     /// whatever a body-motion program's <c>curve</c> target source contributes (<c>"follows"</c>) — the one walk both
     /// a <c>world.curves</c> census and a dangling-reference check can share. Yields nothing for a reference that is
     /// absent; never yields a section/row pairing that names no curves row.</summary>
@@ -100,7 +100,7 @@ public static class WorldDefinitionRows {
         return null;
     }
     /// <summary>Enumerates every declared reference to a <c>dynamics</c> row across the document: a camera's own rig
-    /// and the world's <c>views.seatRig</c>/<c>views.cameraRig</c> (<c>Section</c> <c>"cameras"</c>), a look's root
+    /// and the world's <c>views.seatRig</c> (<c>Section</c> <c>"cameras"</c>), a look's root
     /// follower (<c>"looks"</c>) and per-part followers (<c>"parts"</c>), a kit's planar shaping (<c>"kits"</c>), and
     /// a state row's or cell's own eased trait (<c>"state"</c>) — the one walk both the <c>world.dynamics</c> census
     /// and a dangling-reference check can share. Yields nothing for a reference that is absent; never yields a

@@ -1024,16 +1024,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             Orientation: bodyOrientation,
             Position: bodyPosition
         );
-        // views.cameraRig frames the seat instead of the ordinary chase rig while its published mode state targets
-        // camera (see WorldSeatBindings.IsCameraModeActive) — resolved through the SAME WorldCameraRigCompiler
-        // pipeline as chase/orbit, against this SAME anchor: the anchor above already resolved to the seat's
-        // PERCEIVED body, which possession has already retargeted onto the camera body by the time this runs, so no
-        // second anchor resolve is needed here.
-        var cameraMode = m_seatBindings.IsCameraModeActive(slot: slot);
-        var program = WorldSeatViewState.ProgramOf(cameraMode: cameraMode, views: views);
+        var modeProgram = WorldCameraPrograms.Named(views, m_seatBindings.ModeCamera(slot));
+        var program = modeProgram ?? views.SeatRig;
 
         bloom = m_settings.ResolveBloom(definition.Render, ((held is { } heldCamera) ? heldCamera.Bloom : program.Bloom), m_settings.BloomScale(seat: slot));
-        var rig = ((cameraMode && (views.CameraRig is not null))
+        var rig = ((modeProgram is not null)
             ? ResolveCameraModeRig(
                 cameraRig: program,
                 definition: definition,
@@ -2218,15 +2213,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 ? EngagedScreenRow(held: out holdCamera, slot: slot)
                 : null);
 
-            m_anchor.PublishHoldView(
-                holdView: (holdCamera is not null),
-                slot: slot
-            );
-
             var engaged = (m_anchor.ScreenFramed(slot: slot)
                 ? carried
                 : null);
-            WorldHeldView? held = (((carried is not null) && (holdCamera is not null))
+            WorldHeldView? held = (((carried is not null) && (holdCamera is not null) &&
+                m_anchor.Frame(slot) == WorldScreenEngagementFrame.Held)
                 ? HeldView(
                     camera: holdCamera,
                     carried: carried

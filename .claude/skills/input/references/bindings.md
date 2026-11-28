@@ -409,11 +409,9 @@ scalar/keyed state; or an AUTHORED `seatModes` family (`WorldSeatModeFamily`,
 document top-level `seatModes`) — a world-declared name plus its admitted
 states, flipped by `player.mode <family> <state> [seat]` and validated
 strictly (unknown states refused, the name may not collide with a built-in
-family or the `state:` prefix). A state whose `target` is `"camera"` composes the camera control application:
-the seat possesses its authored `camera-seat-<slot>` inhabited placement
-through the ordinary Engage door, its own body intent diverting to
-`body.control`'s idle contract, and its view resolving through
-`views.cameraRig` (see views.md). `player.camera [seat]` is the bindable
+family or the `state:` prefix). A state's `possess` list assigns inhabited placements by
+local seat slot. Its `camera` can name a program in `views.programs`.
+`player.camera [seat]` is the bindable
 no-token toggle onto the same state. Compile refuses a malformed/duplicate row or
 an undeclared group; the vocabulary gate refuses an unadmitted family/state —
 all by row. `player.bindings` leads with the derivation echo:

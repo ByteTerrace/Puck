@@ -16,10 +16,10 @@ public sealed class InputCameraModeLawTests {
             new Dictionary<string, string> { ["camera"] = "free", ["route"] = ((refusal == 1) ? "none" : "body") },
         ];
         var definition = basis with {
-            SeatModesRaw = [new(Name: "camera", DefaultState: "seat", States: [new("seat"), new("free", Target: WorldSeatModeState.CameraTarget)])],
+            SeatModesRaw = [new(Name: "camera", DefaultState: "seat", States: [new("seat"), new("free", Possess: ["fixture-camera-placement"], Camera: "test-camera")])],
             ViewsRaw = basis.Views with {
-                CameraRig = new("test-camera", WorldCameraProgram.CurrentVersion,
-                [new WorldCameraProgramOp.LookAt(Subject: null, FocusDistance: 1f), new WorldCameraProgramOp.FieldOfView(FieldOfViewRadians: new BindableScalar(literal: 0.9f))]),
+                ProgramsRaw = [new("test-camera", WorldCameraProgram.CurrentVersion,
+                [new WorldCameraProgramOp.LookAt(Subject: null, FocusDistance: 1f), new WorldCameraProgramOp.FieldOfView(FieldOfViewRadians: new BindableScalar(literal: 0.9f))])],
             },
             InputModes = new(basis.Channels.Select(selector: row => row.Name).ToArray(), [
                 new("camera", new(Kind: WorldInputModeSelectorKind.SeatState, Name: "camera"), "seat", [
@@ -38,7 +38,7 @@ public sealed class InputCameraModeLawTests {
         var owner = fixture.Server.Input.Admit(bodyIndex: 0, principal: principal, sources: []);
         var epoch = owner.Epoch;
         var camera = Enumerable.Range(0, fixture.Server.Population.Capacity).Single(predicate: index =>
-            (fixture.Server.Population.InhabitantPlacementId(index: index) == (WorldSeatModeState.CameraPlacementIdPrefix + "0")));
+            (fixture.Server.Population.InhabitantPlacementId(index: index) == "fixture-camera-placement"));
         var actor = ((refusal == 2) ? Principal.Addon(name: "camera-mode-test") : principal);
 
         if (refusal == 2) { fixture.Server.Grant(new(actor, WorldCapability.Drive, GrantSubject.Body(index: 0), false, Budget: 1), Principal.Console); }

@@ -193,7 +193,7 @@ public sealed partial class WorldSliceCommandModule(WorldServer server, WorldRen
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: SaveVerb,
-            description: $"Slices the field through a placement into the booted package's own {FolderName} folder: {WorldSliceSaveForms.Spelling}, as {Verb}'s placement form, writing <package>/{FolderName}/<placement>-<axis>.png. The caller names no path, so a binding row or an authored command (the debug world's gallery.slice) may call it; the placement id must be a file-safe token (letters, digits, '-', '_', '.').",
+            description: $"Slices the field through a placement into the booted package's own {FolderName} folder: {WorldSliceSaveForms.Spelling}, as {Verb}'s placement form, writing <package>/{FolderName}/<placement>-<axis>.png. The caller names no path, so a binding row or an authored command may call it; the placement id must be a file-safe token (letters, digits, '-', '_', '.').",
             forms: WorldSliceSaveForms,
             handler: (context, args) => {
                 if (args.Count < 2) {

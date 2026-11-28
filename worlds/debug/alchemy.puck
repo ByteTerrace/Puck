@@ -128,8 +128,7 @@ placements {
       turn: "alchemyTurn"
       verdict: "alchemyVerdict"
       // One chair, at the -Z edge facing the lectern across the board.
-      engage {
-        channel: "interact"
+      engage: tabletopEngagement() with {
         radius: 2.5
         pitch: 62
         margin: 0.12

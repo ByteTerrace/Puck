@@ -1070,13 +1070,11 @@
                         },
                         "threshold": {
                           "description": "The patch admission level in [0, 1); higher = sparser patches.",
-                          "type": "number",
-                          "default": 0.5
+                          "type": "number"
                         },
                         "octaves": {
                           "description": "Octave count, 1..4.",
-                          "type": "integer",
-                          "default": 3
+                          "type": "integer"
                         },
                         "seed": {
                           "description": "The hash seed, folded with the world seed.",
@@ -1090,7 +1088,9 @@
                       },
                       "required": [
                         "value",
-                        "frequency"
+                        "frequency",
+                        "threshold",
+                        "octaves"
                       ],
                       "additionalProperties": false,
                       "title": "WorldLatticeFillNoise"
@@ -1202,7 +1202,7 @@
             "type": "string"
           },
           "follows": {
-            "description": "A state row\u0027s federated import: the row holds another world\u0027s published value, the value of a row that world discloses to this one, and only that world writes it. The world it follows is a global destination this document declares; its authority observes that world as a session and adopts the delivered value at a tick boundary, as an ordinary state write its tape records, whenever this row no longer reads what the followed row reads. One value therefore has one writer, the authority that owns it, wherever it is read: the moon\u0027s day is the debug world\u0027s day, a lever\u0027s pull in one world is a fact the other world\u0027s rules read, and neither world reaches into the other\u0027s state.",
+            "description": "A state row\u0027s federated import: the row holds another world\u0027s published value, the value of a row that world discloses to this one, and only that world writes it. The world it follows is a global destination this document declares; its authority observes that world as a session and adopts the delivered value at a tick boundary, as an ordinary state write its tape records, whenever this row no longer reads what the followed row reads. One value has one writer, the authority that owns it. Rules can read the adopted value on either authority.",
             "type": "object",
             "properties": {
               "destination": {

@@ -24,6 +24,17 @@ function gallerySizeRange(frame) = {
 }
 
 template galleryRoot(frame, floors) {
+  // Sample the body around the viewport centre under this world's chase framing.
+  views {
+    patrolSamples [
+      { x: 0.5, y: 0.3 }
+      { x: 0.46, y: 0.68 }
+      { x: 0.54, y: 0.68 }
+      { x: 0.42, y: 0.38 }
+      { x: 0.58, y: 0.38 }
+    ]
+  }
+
   admission [
     {
       admits: Session

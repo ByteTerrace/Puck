@@ -215,7 +215,7 @@ public static partial class ArenaTransforms {
 
         return Applied(refusal: out refusal);
     }
-    // The keyed token and every token after it move as one run, in order: the cascade a solitaire column hands over
+    // The keyed token and every token after it move as one run, in order: the selected suffix of an ordered zone
     // from a card to its top. Onto the same zone the run rotates to the other end.
     private static bool TrySlice(in ArenaTransformContext context, int fromOrdinal, int toOrdinal, CellKey key, bool insertFirst, out bool moved, out EffectRefusal refusal) {
         moved = false;

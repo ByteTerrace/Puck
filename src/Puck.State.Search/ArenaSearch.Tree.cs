@@ -153,14 +153,16 @@ public sealed partial class ArenaSearch {
         if (onBoard != (shape.Kind != SearchShapeKind.Drop)) {
             return false;
         }
+        Span<int> captures = stackalloc int[JumpDigitCapacity];
         if (!TryResolveCandidate(
             candidateIndex: candidateIndex,
+            captures: captures,
+            captureCount: out var captureCount,
             code: out code,
             companionIndex: out var companionIndex,
             companionTarget: out var companionTarget,
             from: from,
             job: job,
-            mid: out var mid,
             shapeIndex: shapeIndex,
             target: out target,
             token: token
@@ -176,7 +178,7 @@ public sealed partial class ArenaSearch {
             companionIndex: companionIndex,
             companionTarget: companionTarget,
             job: job,
-            mid: mid,
+            captures: captures[..captureCount],
             shapeIndex: shapeIndex,
             target: target,
             token: token
@@ -225,7 +227,7 @@ public sealed partial class ArenaSearch {
         return 0L;
     }
     private void StartTree(Job job) {
-        job.Best = -SearchCapacity.MateScore;
+        job.Best = -SearchCapacity.TerminalScoreBound;
         job.BestTarget = -1;
         job.BestToken = -1;
         job.Iteration = 0;

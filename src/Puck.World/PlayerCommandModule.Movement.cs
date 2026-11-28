@@ -19,9 +19,6 @@ internal sealed partial class PlayerCommandModule {
     private static readonly CommandForms BodyPlaceForms = CommandForms.Of(verb: "body.place", OptionalBodyForm);
     // The body.reconcile smoothing window: the default when [seconds] is omitted, and the clamp a supplied value is
     // held to.
-    private const float DefaultReconcileSeconds = 0.25f;
-    private const float MaxReconcileSeconds = 2f;
-    private const float MinReconcileSeconds = 0.05f;
 
     // A resolved pose's current heading decomposed to degrees — the inverse of the Euler construction WorldBody.Pose
     // applies (Ry(yaw)·Rx(pitch)·Rz(roll)), read from an orientation quaternion so body.pose's "-" hold never
@@ -685,7 +682,7 @@ internal sealed partial class PlayerCommandModule {
             return CommandResult.Error(output: "[body.reconcile: could not parse <x> <z> <yawDegrees> as numbers]");
         }
 
-        var seconds = DefaultReconcileSeconds;
+        var seconds = 0f;
 
         if (
             hasSeconds &&
@@ -697,11 +694,9 @@ internal sealed partial class PlayerCommandModule {
             return CommandResult.Error(output: "[body.reconcile: could not parse <seconds> as a number]");
         }
 
-        seconds = Math.Clamp(
-            max: MaxReconcileSeconds,
-            min: MinReconcileSeconds,
-            value: seconds
-        );
+        if (!float.IsFinite(seconds) || seconds < 0f) {
+            return CommandResult.Error(output: "[body.reconcile: <seconds> must be finite and non-negative]");
+        }
 
         m_link.SubmitCommand(command: new WorldCommand.Reconcile(
             Principal: context.Principal,

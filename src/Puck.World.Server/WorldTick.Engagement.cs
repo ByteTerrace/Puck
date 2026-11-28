@@ -25,6 +25,7 @@ public sealed partial class WorldTick {
             if (screen.Index == target.Value) {
                 return CheckScreenEngagePolicy(
                     entityIndex: entityIndex,
+                    distanceSquared: out _,
                     reason: out reason,
                     screen: screen
                 );
@@ -51,8 +52,9 @@ public sealed partial class WorldTick {
     }
 
     // The reason names a refusal only when describe is set: the engage probe asks every screen every tick and reads none.
-    private bool CheckScreenEngagePolicy(int entityIndex, WorldScreen screen, out string reason, bool describe = true) {
+    private bool CheckScreenEngagePolicy(int entityIndex, WorldScreen screen, out string reason, out FixedQ4816 distanceSquared, bool describe = true) {
         reason = string.Empty;
+        distanceSquared = FixedQ4816.Zero;
 
         if (!screen.Route.Engageable) {
             if (describe) { reason = $"screen {screen.Index} is not engageable"; }
@@ -73,14 +75,14 @@ public sealed partial class WorldTick {
             if (describe) { reason = $"screen {screen.Index}'s device is held by no body"; }
             return false;
         }
-        if ((holder >= 0) && (holder != entityIndex)) {
+        if (screen.Route.HolderOnly && (holder >= 0) && (holder != entityIndex)) {
             if (describe) { reason = $"screen {screen.Index}'s device is held by body {holder}, and only its holder engages it"; }
             return false;
         }
 
         var radius = body.EngageReach(radius: screen.Route.EngageRadius);
 
-        if ((PlanarDistanceSquared(body: body, centre: centre) > (radius * radius)) || !WithinStorey(body: body, height: centre.Y, radius: radius)) {
+        if (!WorldRouteDistance.Within(body.FixedPosition - centre, radius, screen.Route.Distance, out distanceSquared)) {
             if (describe) { reason = $"body {entityIndex} is outside screen {screen.Index}'s engage radius ({((double)radius).ToString(format: "0.###", provider: System.Globalization.CultureInfo.InvariantCulture)} at its size)"; }
             return false;
         }
@@ -115,9 +117,7 @@ public sealed partial class WorldTick {
 
         var centre = WorldTabletopFrame.Centre(topology: topology);
 
-        distanceSquared = PlanarDistanceSquared(body: body, centre: centre);
-
-        if ((distanceSquared > (radius * radius)) || !WithinStorey(body: body, height: centre.Y, radius: radius)) {
+        if (!WorldRouteDistance.Within(body.FixedPosition - centre, radius, engage.Distance, out distanceSquared)) {
             reason = (describe ? $"body {entityIndex} is outside tabletop '{placementId}''s engage radius ({((double)radius).ToString(format: "0.###", provider: System.Globalization.CultureInfo.InvariantCulture)} at its size)" : string.Empty);
 
             return false;
@@ -152,7 +152,7 @@ public sealed partial class WorldTick {
         for (var row = 0; (row < screens.Count); row++) {
             var screen = screens[row];
 
-            if (screen.Carry is not { RidesPlacement: true }) {
+            if (!screen.Route.HolderOnly || screen.Carry is not { RidesPlacement: true }) {
                 continue;
             }
 
@@ -204,19 +204,6 @@ public sealed partial class WorldTick {
 
         return true;
     }
-    // Whether a body stands within an engage radius of a target's height, so a reach measured on the ground plane never
-    // takes a screen or a table a floor above or below the body.
-    private static bool WithinStorey(WorldBody body, FixedQ4816 height, FixedQ4816 radius) => (FixedQ4816.Abs(value: (body.FixedPosition.Y - height)) <= radius);
-    // The squared distance on the ground plane from a body to a point.
-    private static FixedQ4816 PlanarDistanceSquared(WorldBody body, in FixedVector3 centre) {
-        var position = body.FixedPosition;
-
-        return new FixedVector2(
-            X: (position.X - centre.X),
-            Y: (position.Z - centre.Z)
-        ).LengthSquared;
-    }
-
     // body.press and body.stop are read back SYNCHRONOUSLY by their console handlers immediately after a submit
     // (WorldPopulation.PressRefusal/StopRefusal, mirroring MotionRefusal) — so a refusal that reaches EITHER of
     // ApplyCommand's early returns above (the grant-table denial, the missing/inactive body) must leave a note
@@ -329,262 +316,110 @@ public sealed partial class WorldTick {
             m_tickWrittenCount++;
         }
     }
-    /// <summary>Returns the context-sensitive-button interception's eligibility pass (the RPG A-button, <c>AGENTS.md</c>'s
-    /// overworld intent) — for each active, un-routed local seat, the nearest target on the ground plane (the earlier in
-    /// document order on a tie, screens before tabletops): a tabletop whose board facet's engage block names a channel
-    /// this world resolves, within its radius of the board's centre, that would pass
-    /// <see cref="WorldEngagement.CheckEngage"/> (several seats may sit at one table), or a screen that is
-    /// engageable and backed by a live booted machine or showing a producer (the real gate is
-    /// <see cref="CheckScreenEngagePolicy"/>'s <see cref="ShowsEngageTarget"/> check over
-    /// <see cref="IWorldMachineHost.HasMachine"/> — the authoritative server-side boot signal; the host boots and
-    /// steps the machine in-process, so this project sees the real boot directly rather than a document-declared
-    /// proxy), names an <see cref="WorldScreenRoute.EngageChannel"/> this world's channel table resolves, has a seat
-    /// free (<see cref="WorldEngagement.TryFreeSeat"/>: a port of its route no live occupant holds, or no live occupant
-    /// at all for a route naming no ports), sits within <see cref="WorldScreenRoute.EngageRadius"/> of the
-    /// seat's pre-move position (this tick's population has not advanced yet — <c>Step</c> calls this before
-    /// <see cref="WorldPopulation.AdvanceSeats"/>), and would actually pass <see cref="WorldEngagement.CheckEngage"/>.
-    /// <para>
-    /// <see cref="WorldEngagement.Compose"/>'s own remarks leave engageable/proximity/machine policy to the caller
-    /// (ordinarily the client, ahead of a manual <c>body.engage</c>'s submission) — this is that same policy,
-    /// resolved here instead, from document and grant state alone. Pure sim state in, pure sim state out: a shadow
-    /// replay re-derives the identical decision at the identical tick from the identical taped inputs, with nothing
-    /// new to tape — the same "re-derived, not recorded" shape <see cref="WorldEngagement"/>'s own body-route
-    /// contributions already establish (see its class remarks).
-    /// </para></summary>
-    /// <param name="ordinals">Per-seat-slot output: the channel ordinal to probe this tick, or <c>-1</c> for none —
-    /// filled entirely (every slot without an eligible screen reads <c>-1</c>, the zero-cost default every world
-    /// without an <c>engageChannel</c>-bearing screen takes, which is every shipped world today).</param>
-    /// <param name="targets">Per-seat-slot output: the eligible screen or tabletop placement paired with
-    /// <paramref name="ordinals"/>'s entry, meaningful only beside an ordinal that is not <c>-1</c>.</param>
-    /// <param name="leaving">Per-seat-slot output: whether the probe LEAVES its target rather than engaging it. The
-    /// same button is the way out: a seat captured on a screen whose route names an engage channel, or at a tabletop,
-    /// probes that channel, and its rising edge dissolves the seat's applications (see
-    /// <see cref="ResolveLeaveProbe"/>).</param>
-    private void ResolveEngageProbes(Span<int> ordinals, Span<GrantSubject> targets, Span<bool> leaving) {
-        ordinals.Fill(value: -1);
-        targets.Clear();
-        leaving.Fill(value: false);
+    // Probes the authored route edges before motion, so the selected edge can be consumed in the body step.
+    private void ResolveEngageProbes(Span<int> ordinals, Span<GrantSubject> targets, Span<bool> leaving, Span<bool> exclusive) {
+        ordinals.Fill(-1);
+        leaving.Clear();
+        exclusive.Clear();
 
-        var screenRows = Host.Document.Definition.Screens;
-        var placementRows = Host.Document.Definition.Placements;
-        // Only the engageable tabletops, in list order, so the nearest still ties to the earlier row.
-        var tabletops = WorldPlacementIndex.Of(placements: placementRows).Tabletops;
+        var definition = Host.Document.Definition;
+        var tabletops = WorldPlacementIndex.Of(placements: definition.Placements).Tabletops;
 
-        for (var slot = 0; (slot < Host.Population.LocalSeatCount); slot++) {
+        for (var slot = 0; slot < Host.Population.LocalSeatCount; slot++) {
             if (Host.Body(index: slot) is not { } body) {
                 continue;
             }
 
             var principal = Principal.Seat(slot: slot);
-
-            if (body.Engaged) {
-                if (ResolveLeaveProbe(
-                    ordinal: out var leaveOrdinal,
-                    principal: principal,
-                    target: out var leaveTarget
-                )) {
-                    ordinals[slot] = leaveOrdinal;
-                    targets[slot] = leaveTarget;
-                    leaving[slot] = true;
+            if (HasComposedApplication(principal)) {
+                foreach (var application in Host.GrantTable.Applications(principal)) {
+                    if (application.Target == GrantSubject.Body(slot)) { continue; }
+                    if (InteractionFor(application.Target, definition)?.Leave is { } channel &&
+                        body.Channels.TryGetOrdinal(name: channel, ordinal: out var leave)) {
+                        ordinals[slot] = leave;
+                        targets[slot] = application.Target;
+                        leaving[slot] = true;
+                        break;
+                    }
                 }
 
                 continue;
             }
 
-            // A seat that has composed anything beyond its own body keeps that set — composing off an unrelated
-            // button press over an active possession/mirror is not this feature's job.
-            if (HasComposedApplication(principal: principal)) {
-                continue;
-            }
+            (int Ordinal, GrantSubject Target, bool Exclusive, int Priority, FixedQ4816 Distance, int TiePriority) best =
+                (-1, default, false, 0, default, 0);
 
-            var nearest = FixedQ4816.Zero;
-
-            for (var index = 0; (index < screenRows.Count); index++) {
-                var screen = screenRows[index];
-
-                if (
-                    (screen.Route.EngageChannel is not { Length: > 0 } channelName) ||
-                    !CheckScreenEngagePolicy(
-                    describe: false,
-                    entityIndex: slot,
-                    reason: out _,
-                    screen: screen
-                )
-                ) {
+            foreach (var screen in definition.Screens) {
+                if (screen.Route.Interaction is not { Enter: not null } policy ||
+                    !CheckScreenEngagePolicy(slot, screen, out _, out var distance, describe: false) ||
+                    !Host.Engagement.TryFreeSeat(screenIndex: screen.Index, except: principal, port: out _)) {
                     continue;
                 }
 
-                if (!body.Channels.TryGetOrdinal(
-                    name: channelName,
-                    ordinal: out var ordinal
-                )) {
-                    continue;
-                }
-
-                if (!Host.Engagement.TryFreeSeat(
-                    except: principal,
-                    port: out _,
-                    screenIndex: screen.Index
-                )) {
-                    continue;
-                }
-
-                if (!Host.Engagement.CheckEngage(
-                    target: GrantSubject.Screen(index: screen.Index),
-                    actingPrincipal: principal
-                ).IsAllowed) {
-                    continue;
-                }
-
-                if (!TryEngageCentre(centre: out var centre, holder: out _, screen: screen)) {
-                    continue;
-                }
-
-                var distance = PlanarDistanceSquared(body: body, centre: centre);
-
-                if ((ordinals[slot] < 0) || (distance < nearest)) {
-                    ordinals[slot] = ordinal;
-                    targets[slot] = GrantSubject.Screen(index: screen.Index);
-                    nearest = distance;
-                }
+                Consider(policy, GrantSubject.Screen(screen.Index), distance);
             }
 
             foreach (var tabletop in tabletops) {
-                var placement = placementRows[tabletop];
-
-                if (
-                    (placement.Board?.Engage is not { } engage) ||
-                    !body.Channels.TryGetOrdinal(
-                    name: engage.Channel,
-                    ordinal: out var ordinal
-                ) ||
-                    !CheckTabletopEngagePolicy(
-                    describe: false,
-                    distanceSquared: out var distance,
-                    entityIndex: slot,
-                    placementId: placement.Id,
-                    reason: out _
-                )
-                ) {
-                    continue;
-                }
-
-                var table = GrantSubject.Placement(id: placement.Id);
-
-                if (!Host.Engagement.CheckEngage(
-                    actingPrincipal: principal,
-                    target: table
-                ).IsAllowed) {
-                    continue;
-                }
-
-                if ((ordinals[slot] < 0) || (distance < nearest)) {
-                    ordinals[slot] = ordinal;
-                    targets[slot] = table;
-                    nearest = distance;
+                var placement = definition.Placements[tabletop];
+                if (placement.Board?.Engage?.Interaction is { Enter: not null } policy &&
+                    CheckTabletopEngagePolicy(slot, placement.Id, out _, out var distance, describe: false)) {
+                    Consider(policy, GrantSubject.Placement(placement.Id), distance);
                 }
             }
 
-            // A body whose kit boards on a press (WorldMountBoard): the seat stands within its radius, holds Drive
-            // over it, and nobody rides it yet.
-            for (var index = 0; (index < Host.Population.Capacity); index++) {
-                if (
-                    (index == slot) ||
-                    (Host.Population.MountFacet(index: index) is not { BoardChannel: { } channelName } facet) ||
-                    !body.Channels.TryGetOrdinal(name: channelName, ordinal: out var ordinal) ||
-                    (Host.Body(index: index) is not { } mount)
-                ) {
+            for (var index = 0; index < Host.Population.Capacity; index++) {
+                if (index == slot ||
+                    Host.Population.MountFacet(index) is not { Board: { Interaction: { Enter: not null } policy } board } facet ||
+                    Host.Body(index) is not { } mount ||
+                    !WorldRouteDistance.Within(body.FixedPosition - mount.FixedPosition, facet.BoardRadius * mount.Scale, board.Distance, out var distance)) {
                     continue;
                 }
 
-                var radius = (facet.BoardRadius * mount.Scale);
-                var distance = (mount.FixedPosition - body.FixedPosition).LengthSquared;
-                var subject = GrantSubject.Body(index: index);
-
-                if (
-                    (distance > (radius * radius)) ||
-                    Host.Population.HasRider(mount: index) ||
-                    !Host.GrantTable.Allows(principal: principal, capability: WorldCapability.Drive, subject: subject).IsAllowed ||
-                    !Host.Engagement.CheckEngage(actingPrincipal: principal, target: subject).IsAllowed
-                ) {
-                    continue;
+                var target = GrantSubject.Body(index);
+                if (!Host.Engagement.HasMountDriver(target) &&
+                    Host.GrantTable.Allows(principal: principal, capability: WorldCapability.Drive, subject: target).IsAllowed) {
+                    Consider(policy, target, distance);
                 }
-                if ((ordinals[slot] < 0) || (distance < nearest)) {
-                    ordinals[slot] = ordinal;
-                    targets[slot] = subject;
-                    nearest = distance;
+            }
+
+            ordinals[slot] = best.Ordinal;
+            targets[slot] = best.Target;
+            exclusive[slot] = best.Exclusive;
+
+            void Consider(WorldRouteInteraction policy, GrantSubject target, FixedQ4816 distance) {
+                if (best.Ordinal >= 0 &&
+                    (policy.Priority < best.Priority || (policy.Priority == best.Priority &&
+                        (distance > best.Distance || (distance == best.Distance && policy.TiePriority <= best.TiePriority))))) {
+                    return;
+                }
+                if (body.Channels.TryGetOrdinal(name: policy.Enter!, ordinal: out var ordinal) &&
+                    Host.Engagement.CheckEngage(target: target, actingPrincipal: principal).IsAllowed) {
+                    best = (ordinal, target, policy.Exclusive, policy.Priority, distance, policy.TiePriority);
                 }
             }
         }
     }
-    // The leave half of the context button: a seat captured on a screen or at a tabletop (its set holds that
-    // application and not its own body) whose engage channel this world resolves probes that channel, and its rising
-    // edge dissolves the set back to the own-body default. The validator refuses a screen engage channel the route's
-    // kit plays as a pad button, so the press that leaves is never also a machine button.
-    private bool ResolveLeaveProbe(Principal principal, out int ordinal, out GrantSubject target) {
-        target = default;
-        ordinal = -1;
-        if (Host.Body(index: principal.Index) is not { } body) { return false; }
 
-        foreach (var application in Host.GrantTable.Applications(principal: principal)) {
-            // A rider leaves the body it rides on the press that boarded it.
-            if (
-                (application.Target.Kind == GrantSubjectKind.Body) &&
-                (Host.Population.MountFacet(index: application.Target.Value) is { BoardChannel: { } boardChannel }) &&
-                body.Channels.TryGetOrdinal(name: boardChannel, ordinal: out ordinal)
-            ) {
-                target = application.Target;
-
-                return true;
-            }
-            if (
-                (application.Target.Kind == GrantSubjectKind.Placement) &&
-                WorldTabletopFrame.TryFind(
-                definition: Host.Document.Definition,
-                engage: out var engage,
-                placementId: (application.Target.Id ?? string.Empty),
-                topology: out _
-            ) &&
-                body.Channels.TryGetOrdinal(
-                name: engage.Channel,
-                ordinal: out ordinal
-            )
-            ) {
-                target = application.Target;
-
-                return true;
-            }
-
-            if (application.Target.Kind != GrantSubjectKind.Screen) {
-                continue;
-            }
-
-            foreach (var screen in Host.Document.Definition.Screens) {
-                if (
-                    (screen.Index == application.Target.Value) &&
-                    (screen.Route.EngageChannel is { Length: > 0 } channelName) &&
-                    body.Channels.TryGetOrdinal(
-                        name: channelName,
-                        ordinal: out ordinal
-                    )
-                ) {
-                    target = application.Target;
-
-                    return true;
+    private WorldRouteInteraction? InteractionFor(GrantSubject target, WorldDefinition definition) {
+        switch (target.Kind) {
+            case GrantSubjectKind.Body:
+                return Host.Population.MountFacet(target.Value)?.Board?.Interaction;
+            case GrantSubjectKind.Placement:
+                return (target.Id is { } id && WorldPlacementIndex.Of(definition.Placements).Rows.TryGetValue(id, out var placement))
+                    ? placement.Board?.Engage?.Interaction
+                    : null;
+            case GrantSubjectKind.Screen:
+                foreach (var screen in definition.Screens) {
+                    if (screen.Index == target.Value) { return screen.Route.Interaction; }
                 }
-            }
+                break;
         }
-
-        ordinal = -1;
-
-        return false;
+        return null;
     }
 
     /// <summary>Determines whether <paramref name="bodyIndex"/> carries a nonzero cell on a state row declaring
-    /// <see cref="WorldStateRow.GatesDrive"/> — Composition-core's CC/death gating (Seam A), the one rule both
-    /// Drive-admission doors consult (<see cref="ApplyIntentSubmission"/>'s per-tick channel submission,
-    /// <see cref="WorldDocument.ApplyCommand"/>'s generic Drive gate over an authority command such as
-    /// <c>EnqueueSegment</c>/<c>SnapPose</c>). The door reads state — this never touches the grant table, and neither
+    /// <see cref="WorldStateRow.GatesDrive"/>. Both
+    /// <see cref="ApplyIntentSubmission"/> and <see cref="WorldDocument.ApplyCommand"/> consult this gate. The door reads state — this never touches the grant table, and neither
     /// caller consults it before this check: a status effect refuses regardless of what <see cref="WorldGrants.Allows"/>
     /// would otherwise answer, including for a principal that genuinely holds Drive (an exclusive reserver
     /// included).</summary>

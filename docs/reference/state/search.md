@@ -95,6 +95,7 @@ search {
       enabled: aiEnabled
       revision: aiRevision
       legal: legal
+      shapes [relocate(displace: true)]
       best: aiBest
       depth: 2
       score: (turn == 1) ? pieceCell[red] - pieceCell[blue] : pieceCell[blue] - pieceCell[red]
@@ -106,7 +107,7 @@ search {
 While `aiEnabled` is 1, the job works like this:
 
 1. It takes each piece in `pieceCell` in turn and tries moving it to every
-   other cell of `board`. That's the default candidate shape, `relocate`.
+   other cell of `board`. The declared `relocate` shape enumerates those moves.
 2. For each try, it writes the move into the arena inside a journal scope, runs
    the judge rules, and reads `verdict` and `turn` back.
 3. The move counts as legal when `verdict` reads 1 and `turn` changed. The
@@ -183,16 +184,15 @@ Preparing reach has a separate allowance charge.
 
 ## Choose the candidate shapes
 
-A job declares one or more shapes. Without any, it uses `relocate` with
-`displace: true`.
+A job with omitted or empty `shapes` offers no candidates. Set `displace: true` on a shape to remove occupants it reaches.
 
 | Shape | `.puck` spelling | What one candidate does |
 |---|---|---|
 | Relocate | `relocate(displace: true)` | Moves the token onto any other cell. With `displace: true` the token standing there leaves the board; with `false` both stay and your judge decides. |
 | Relocate with moves | `relocate(codes: pieceCode, moves: [{ codes [2], turn: 0, offsets [[1, 2], [2, 1]] }])` | Moves the token onto a cell one of its move patterns reaches: each offset stepped up to `range` times (1 by default, 0 to the edge), a ray ending on the first occupied cell, which it still reaches. `codes` and `turn` limit which tokens and turns a pattern applies to. |
 | Drop | `drop()` | Puts a token that is off the board onto an empty cell. It's the only shape that walks off-board tokens. |
-| Jump | `jump(over: ["N", "E"], maxHops: 1)` | Steps two cells along a direction, over an occupied cell onto an empty one. The jumped token leaves the board. With `maxHops` above 1, one candidate is a whole chain of 1 to `maxHops` hops that never revisits a cell and evicts nothing. `["any"]` tries every direction the topology declares. |
-| Promote | `promote(codes: pieceCode, to: [5, 4])` | Relocates the token, evicting the occupant, and changes its code in the `codes` row to each offered value in turn: one candidate per cell and code. |
+| Jump | `jump(over: ["N", "E"], maxHops: 1)` | Steps two cells along a direction, over an occupied cell onto an empty one. A chain can take up to `maxHops` hops. Set `displace: true` to remove occupants from every intermediate cell as the chain proceeds. `["any"]` tries every direction the topology declares. |
+| Promote | `promote(codes: pieceCode, to: [5, 4])` | Relocates the token and changes its code in the `codes` row to each offered value in turn: one candidate per cell and code. |
 | Tandem | `tandem(with: "rookA")` | Relocates the token and moves a fixed companion by the same lattice translation, when the companion's destination is empty. |
 | Transfer | `transfer(selector: last, insertFirst: false)` | Moves a token standing at the chosen end of one ordered zone onto another of the job's zones. |
 
@@ -263,7 +263,7 @@ because the value always belongs to the side that just moved. The job uses
 on up to `depth`, so the answer in `best` is always from the deepest completed
 pass. **Alpha-beta pruning** skips replies that can't change the choice, at
 every ply below the root. A position where no candidate is accepted scores
-`-SearchCapacity.MateScore` for the side to move.
+`-SearchCapacity.TerminalScoreBound` for the side to move.
 
 A scored negamax job keeps a **transposition table**: a cache of values for
 positions reached along more than one path. The table has 8,192 entries per job.

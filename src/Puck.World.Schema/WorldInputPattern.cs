@@ -10,8 +10,8 @@ namespace Puck.World;
 public sealed record WorldInputPattern(
     [property: DocumentText("a shared semantic input-pattern name")] string Name,
     IReadOnlyList<WorldInputPatternStep> Steps,
-    decimal MaximumDurationSeconds = 0.5m,
-    decimal MaximumGapSeconds = 0.25m,
+    decimal? MaximumDurationSeconds = null,
+    decimal? MaximumGapSeconds = null,
     ulong? BufferTicks = null,
     [property: DocumentText("shared logical input channel names")] IReadOnlyList<string>? Held = null,
     [property: DocumentText("an input pattern group")] string? ConsumptionGroup = null
@@ -78,6 +78,9 @@ public sealed class CompiledWorldInputPattern {
                 (row.MaximumDurationSeconds < 0) || (row.MaximumDurationSeconds > policy.RetentionSeconds) || (row.MaximumGapSeconds < 0)) {
                 throw Invalid(reason: "expected a unique name, 1..16 steps, and durations within retained history");
             }
+            if (row.Steps.Count > 1 && (row.MaximumDurationSeconds is null || row.MaximumGapSeconds is null)) {
+                throw Invalid(reason: "multi-step patterns require maximumDurationSeconds and maximumGapSeconds");
+            }
             var stages = new List<WorldInputPatternStage>();
             var seenGroups = new HashSet<string>(comparer: StringComparer.Ordinal);
 
@@ -132,8 +135,8 @@ public sealed class CompiledWorldInputPattern {
             compiled[index] = new() {
                 Name = row.Name,
                 Stages = stages.ToArray(),
-                Duration = Parse(value: row.MaximumDurationSeconds),
-                Gap = Parse(value: row.MaximumGapSeconds),
+                Duration = Parse(value: row.MaximumDurationSeconds ?? 0),
+                Gap = Parse(value: row.MaximumGapSeconds ?? 0),
                 BufferTicks = row.BufferTicks,
                 Held = held,
                 Group = group,

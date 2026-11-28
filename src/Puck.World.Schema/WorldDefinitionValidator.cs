@@ -1003,7 +1003,7 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
         ValidateEditor(
-            editor: definition.EditorRaw,
+            definition: definition,
             errors: errors
         );
         ValidateScreenMaterials(
@@ -1108,6 +1108,7 @@ public static partial class WorldDefinitionValidator {
 
         ValidateSeatSpawns(
             seatSpawns: definition.Population.SeatSpawns,
+            pose: definition.Population.SeatPose,
             spawnPointIds: spawnPointIds,
             localSeats: localSeats,
             errors: errors
@@ -1609,7 +1610,7 @@ public static partial class WorldDefinitionValidator {
             }
 
             if ((definition.ViewsRaw is not { } riderViews) || (WorldCameraPrograms.Named(views: riderViews, name: riderCamera) is null)) {
-                errors.Add(item: $"kits[{index}].mount.camera '{riderCamera}' names no camera program of the views section (views.programs, views.seatRig or views.cameraRig).");
+                errors.Add(item: $"kits[{index}].mount.camera '{riderCamera}' names no camera program of the views section (views.programs or views.seatRig).");
             } else if (WorldCameraPrograms.SeatOrbit(views: WorldCameraPrograms.RiderViews(views: riderViews, camera: riderCamera)) is null) {
                 errors.Add(item: $"kits[{index}].mount.camera '{riderCamera}' must reach an 'orbit' op, its own or through its select's default or its blend's 'a', because the rider's look steers it as it steers the seat rig.");
             }

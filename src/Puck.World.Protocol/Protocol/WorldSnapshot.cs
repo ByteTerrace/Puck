@@ -40,10 +40,9 @@ public readonly record struct EntityContinuity(EntityContinuityKind Kind, float 
     /// <summary>Creates a server-correction hint — the client snaps authority but eases the pre-snap render error to zero over
     /// <paramref name="seconds"/>.</summary>
     /// <param name="seconds">The smoothing window.</param>
-    public static EntityContinuity Correction(float seconds) => new(
-        Kind: EntityContinuityKind.Correction,
-        Seconds: seconds
-    );
+    public static EntityContinuity Correction(float seconds) => seconds > 0f
+        ? new(Kind: EntityContinuityKind.Correction, Seconds: seconds)
+        : Teleport;
     /// <summary>Creates an in-place crossing hint — the client carries its previous pose through
     /// <paramref name="carried"/> and interpolates on.</summary>
     /// <param name="carried">The rigid motion the crossing moved the body by.</param>

@@ -1237,7 +1237,7 @@ screens [
     round: 0
     source: machine(instance: `humble-gaming-brick`, output: "video")
     luminance: 70nit
-    route: deviceRoute
+    route: heldDeviceRoute
     // While she holds the brick (`brick-pick-up`), the picture rides the brick in her hands: her look's hold pose
     // seats the brick there, and its picture box shows this screen's game.
     carry {

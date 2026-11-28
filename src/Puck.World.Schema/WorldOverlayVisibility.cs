@@ -16,7 +16,7 @@ public enum OverlayFact : byte {
     WheelOpen,
     /// <summary>The seat's console is open.</summary>
     ConsoleOpen,
-    /// <summary>The seat's camera control application is active (see <see cref="WorldSeatModeState.Target"/>).</summary>
+    /// <summary>A seat mode selects a view program (see <see cref="WorldSeatModeState.Camera"/>).</summary>
     SeatCameraApplication,
     /// <summary>The seat is captured on a screen it engaged, and its view shows that screen's picture alone (not the held
     /// view of a carried screen, nor the room after <c>player.frame</c>).</summary>

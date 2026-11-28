@@ -656,11 +656,9 @@ into a side's memory; candidate rules proven live-only (`search(ply) == 0`)
 do not join its speculative judge. Run both skirmish `search evidence` scenarios
 when changing this boundary.
 `shapes` names the candidate shapes the walk enumerates, ahead of token and
-target/direction; absent, the one default `relocate` (`displace: true`) this
-section always ran. `drop` (a token off the board enters an empty cell),
+target or direction. Omission and an empty list both yield no candidates. `drop` (a token off the board enters an empty cell),
 `jump` (`over`: a direction-name list, or `["any"]` for every direction the
-topology declares — two cells along one, over an occupied intermediate that
-leaves the board, onto an empty destination), and `tandem` (`with`: a cell key
+topology declares — two cells along one, over an occupied intermediate onto an empty destination. Set `displace: true` to remove each intermediate occupant), and `tandem` (`with`: a cell key
 of `tokens` — the companion relocates by the same lattice translation, `CompiledTopology.TryTranslation`
 carried by `TryOffset`: grid, ring, hex, or box; a graph or tiling refuses it; its own
 destination empty), and `promote` (`codes`: an int row keyed
@@ -709,7 +707,7 @@ deepest completed depth's answer. Iterative-deepening negamax with alpha-beta:
 each accepted root candidate recurses one more ply (negated — the value is
 from the perspective of the side that just moved) while plies remain, else
 `score` evaluates directly; a position with no accepted relocation scores
-`-SearchCapacity.MateScore`. Alpha-beta prunes every ply past the root
+`-SearchCapacity.TerminalScoreBound`. Alpha-beta prunes every ply past the root
 only. `method: MonteCarlo` searches the same `score` by UCB1 instead: `iterations` rounds over a
 `SearchCapacity.TreeNodes` pool, each growing at most one node (a node scans its own candidates from a drawn start
 until one is accepted, and holds at most one child more than the square root of its visits), playouts drawn from a SplitMix64 stream seeded by the plan's `DrawSeed` (zero for world jobs), the

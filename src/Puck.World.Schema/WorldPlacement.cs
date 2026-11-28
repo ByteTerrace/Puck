@@ -240,7 +240,7 @@ public sealed record WorldPlacementInhabit(
 
     /// <summary>Gets whether the facet stands at most one body, so <c>placement:&lt;id&gt;</c> names that body (or none):
     /// an authored literal of 1, or a cell reference whose <see cref="Distribution"/> disc declares one sample, which
-    /// <c>WorldPopulation.ReconcileInhabitCounts</c> clamps the live count to. A holodeck's pool body is the second kind:
+    /// <c>WorldPopulation.ReconcileInhabitCounts</c> clamps the live count to. A pool body can use the second kind:
     /// its count cell switches it between standing and released.</summary>
     [JsonIgnore]
     public bool StandsOneBody => (ResolvedCount is { Row: null, Literal: 1 }) ||
@@ -529,13 +529,12 @@ public enum WorldBoardEnforcement : byte {
     Return,
 }
 /// <summary>A placement's board facet — the tabletop primitive. Anchors a <c>state.lattices</c> Grid topology
-/// (which already carries its own world-space <c>origin</c>/<c>cellSize</c> frame) to this placement, so a chess
-/// set, a checkers board, or a card table is one placement/body carrying one topology — carriable as a unit once an
+/// (which already carries its own world-space <c>origin</c>/<c>cellSize</c> frame) to this placement, so a board and its topology share one placement — carriable as a unit once an
 /// attachment primitive picks it up. A topology is carried by at most one placement (validated). <paramref
 /// name="Occupancy"/> is the only row the engine reads; <paramref name="Turn"/>/<paramref name="Verdict"/>/
 /// <paramref name="Move"/>/<paramref name="Plan"/> are author-named convenience bindings <c>world.tabletop</c>
 /// echoes together — ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive
-/// rather than a chess-specific feature.</summary>
+/// and can be shared across board designs.</summary>
 /// <param name="Topology">The state.lattices Grid topology this placement anchors.</param>
 /// <param name="Occupancy">The board-typed row over <paramref name="Topology"/> holding current occupant codes.</param>
 /// <param name="Turn">An optional phase row read back beside the frame.</param>
@@ -562,31 +561,23 @@ public sealed record WorldPlacementBoard(
     long Accept = 1L,
     WorldTabletopEngage? Engage = null
 );
-/// <summary>A tabletop's engagement: a seat standing within <paramref name="Radius"/> of the board's centre presses
-/// <paramref name="Channel"/> (its context button) and sits down at the table, in the authored chair nearest it
-/// (<paramref name="Seats"/>). The seat is captured (its avatar stands still) on a <c>control placement:&lt;id&gt;</c>
-/// application, its camera eases to a view of the whole board from that chair's side, and the same button leaves.
-/// While engaged, the world's rules read the seat's channels as play (<c>channel(...)</c>), and the board reads where
-/// the seat points (<c>board(pointer, &lt;row&gt;, &lt;seat&gt;)</c>), whether the seat sits at it
-/// (<c>board(engaged, …)</c>) and which chair's side it plays from (<c>board(side, …)</c>), so the game itself stays
-/// document rules.</summary>
-/// <param name="Channel">The declared channel whose press engages and leaves the table.</param>
-/// <param name="Radius">How near the board's centre, on the ground plane in world units, a seat must stand to
-/// engage. Positive.</param>
+/// <summary>How a seat engages and views a surface backed by a topology.</summary>
+/// <param name="Radius">The positive reach in world units.</param>
 /// <param name="Pitch">The board view's elevation above the horizontal, in degrees: 90 looks straight down, smaller
-/// leans toward the seat's side. In (0, 90].</param>
+/// leans toward the seat's side. Omit it to keep the current view. In (0, 90].</param>
 /// <param name="Margin">World units of room the board view leaves around the board's footprint. Non-negative.</param>
 /// <param name="Surface">The height above the topology's origin, in world units, of the plane a pointer ray meets
 /// when it picks a cell: the playing surface, so a cell under the pointer is the cell the eye sees. Non-negative.</param>
 /// <param name="Seats">The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in
-/// the one nearest where it stands (<see cref="WorldTabletopFrame.SeatSide"/>). Absent, the table has a chair at each
-/// of its four edges. A board laid out for one player's view (a solitaire tableau, a lectern behind the board) names
-/// the chair it is laid out for, so its layout and controls read the right way round wherever the player walks up.</param>
+/// the one nearest where it stands. Omission supplies no chairs.</param>
+/// <param name="Interaction">Optional input edges for composing and releasing this route.</param>
+/// <param name="Distance">Metric for measuring the route's reach.</param>
 public sealed record WorldTabletopEngage(
-    [property: DocumentText("logical input channels")] string Channel,
-    double Radius = 2.5,
-    double Pitch = 60,
-    double Margin = 0.1,
+    double Radius,
+    WorldRouteInteraction? Interaction = null,
+    WorldRouteDistance? Distance = null,
+    double? Pitch = null,
+    double Margin = 0,
     double Surface = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldTabletopSeat>? Seats = null
 );

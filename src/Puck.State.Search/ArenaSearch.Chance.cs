@@ -26,7 +26,7 @@ public sealed partial class ArenaSearch {
         level.ChanceWeight += weight;
     }
     // The weighted mean of a chance ply's outcomes, rounded to nearest with ties to even. The sum is exact in Int128:
-    // the table's whole weight fits one word, so outcomes at MateScore magnitude never overflow the accumulator, and
+    // the table's whole weight fits one word, so outcomes at TerminalScoreBound magnitude never overflow the accumulator, and
     // the mean lies between the least and greatest outcome.
     private static long RoundedWeightedAverage(Int128 weightedSum, ulong totalWeight) => ((totalWeight == 0UL)
         ? 0L

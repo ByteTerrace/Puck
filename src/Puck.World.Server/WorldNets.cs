@@ -36,7 +36,7 @@ public sealed class WorldNets {
             Facet = facet;
             Net = net;
             Strand = (FixedQ4816.FromDouble(value: facet.Strand) * scale);
-            Gravity = new FixedVector3(X: FixedQ4816.Zero, Y: -(FixedQ4816.FromDouble(value: facet.Gravity) * scale), Z: FixedQ4816.Zero);
+            Gravity = facet.Gravity is { } gravity ? FixedVector3.FromVector3(value: gravity) * scale : FixedVector3.Zero;
             Near = net.RestBox.Grow(margin: ((net.Spec.Extent + Strand) + contactReach));
             Opening = FixedQ4816.Max(x: FixedQ4816.Zero, y: net.Opening(strand: Strand));
         }

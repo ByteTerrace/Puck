@@ -168,6 +168,7 @@ public sealed class WorldPlacementSamplingLawTests {
             Width: 16,
             Depth: 16,
             Frequency: 4,
+            Octaves: 3,
             Threshold: 0.4f
         ));
 

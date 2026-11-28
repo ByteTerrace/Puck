@@ -26,7 +26,7 @@ public sealed class WorldSeatModeLawTests {
     private static WorldDefinition DocumentWithFamily(WorldSeatModeFamily family) => Fixtures.BuildCameraBodyDocument() with {
         SeatModesRaw = [family],
         ViewsRaw = (Fixtures.BuildDocument().Views with {
-            CameraRig = new WorldCameraProgram(
+            ProgramsRaw = [new WorldCameraProgram(
         Name: "seatFreeCam",
         Version: WorldCameraProgram.CurrentVersion,
         Operations: [
@@ -36,7 +36,7 @@ public sealed class WorldSeatModeLawTests {
             ),
                     new WorldCameraProgramOp.FieldOfView(FieldOfViewRadians: new BindableScalar(literal: 0.9f)),
                 ]
-    ),
+    )],
         }),
         BindingOverlaysRaw = [
             new WorldBindingOverlay(
@@ -75,7 +75,7 @@ public sealed class WorldSeatModeLawTests {
         Name: FamilyName,
         States: [new WorldSeatModeState(Name: OffState), new WorldSeatModeState(
                 Name: OnState,
-                Target: "camera"
+                Possess: ["fixture-camera-placement"], Camera: "seatFreeCam"
             )],
         DefaultState: defaultState
     );
@@ -92,7 +92,7 @@ public sealed class WorldSeatModeLawTests {
         Assert.Contains(
             actualString: reason,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "views.cameraRig is not authored"
+            expectedSubstring: ".camera 'seatFreeCam' names no view program"
         );
         Assert.True(
             condition: WorldDefinitionValidator.TryValidateLocally(
@@ -117,7 +117,7 @@ public sealed class WorldSeatModeLawTests {
         Assert.Contains(
             actualString: reason,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: WorldSeatModeState.CameraPlacementIdPrefix
+            expectedSubstring: "fixture-camera-placement"
         );
         Assert.True(
             condition: WorldDefinitionValidator.TryValidateLocally(
@@ -383,11 +383,11 @@ public sealed class WorldSeatModeLawTests {
         );
         Assert.Contains(
             collection: resolved.States,
-            filter: state => ((state.Name == OffState) && (state.Target is null))
+            filter: state => ((state.Name == OffState) && (state.Possess is null))
         );
         Assert.Contains(
             collection: resolved.States,
-            filter: state => ((state.Name == OnState) && (state.Target == "camera"))
+            filter: state => ((state.Name == OnState) && (state.PlacementFor(0) == "fixture-camera-placement"))
         );
     }
     [Fact]
@@ -453,7 +453,7 @@ public sealed class WorldSeatModeLawTests {
                 Name: FamilyName,
                 States: [new WorldSeatModeState(
                         Name: OnState,
-                        Target: "not-a-real-target"
+                        Possess: ["not-a-real-placement"]
                     )],
                 DefaultState: OnState
             )],
@@ -467,7 +467,7 @@ public sealed class WorldSeatModeLawTests {
         Assert.Contains(
             actualString: reason,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "is not admitted"
+            expectedSubstring: "must name a placement with one inhabitant"
         );
         Assert.True(
             condition: WorldDefinitionValidator.TryValidateLocally(

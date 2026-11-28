@@ -1119,6 +1119,7 @@ public static class WorldBootComposition {
         ));
         services.AddSingleton<ICommandModule>(implementationFactory: static sp => new WorldPatrolCommandModule(
             script: sp.GetRequiredService<WorldTickScript>(),
+            authoredSamples: () => sp.GetRequiredService<Puck.World.Server.WorldServer>().Definition.Views.PatrolSamples,
             timeline: sp.GetService<Puck.Launcher.HostFrameTimeline>(),
             view: WorldPatrolCommandModule.ViewOf(graphs: sp.GetService<WorldViewGraphHost>(), viewports: sp.GetService<WorldSeatViewports>())
         ));

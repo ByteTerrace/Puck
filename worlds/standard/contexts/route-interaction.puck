@@ -1,0 +1,9 @@
+// Route policies shared by screens, tabletops and boardable bodies.
+function standardRouteInteraction(tiePriority, enter = "interact", leave = "interact", exclusive = true) = {
+  enter: enter
+  leave: leave
+  exclusive: exclusive
+  tiePriority: tiePriority
+}
+
+let groundRouteDistance = { axis: [0, 1, 0] }

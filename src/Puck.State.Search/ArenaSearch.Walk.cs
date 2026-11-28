@@ -54,6 +54,7 @@ public sealed partial class ArenaSearch {
         );
         var judgedAtEntry = job.Nodes;
         var unit = work.Unit;
+        Span<int> captures = stackalloc int[JumpDigitCapacity];
 
         while (
             job.Running &&
@@ -133,12 +134,13 @@ public sealed partial class ArenaSearch {
             }
             var resolved = TryResolveCandidate(
                 candidateIndex: candidateIndex,
+                captures: captures,
+                captureCount: out var captureCount,
                 code: out var code,
                 companionIndex: out var companionIndex,
                 companionTarget: out var companionTarget,
                 from: from,
                 job: job,
-                mid: out var mid,
                 shapeIndex: shapeIndex,
                 target: out var target,
                 token: token
@@ -157,7 +159,7 @@ public sealed partial class ArenaSearch {
                 companionIndex: companionIndex,
                 companionTarget: companionTarget,
                 job: job,
-                mid: mid,
+                captures: captures[..captureCount],
                 shapeIndex: shapeIndex,
                 target: target,
                 token: token
@@ -198,8 +200,8 @@ public sealed partial class ArenaSearch {
                 // The next ply is the job's chance ply: it enumerates outcomes rather than moves, and folds their
                 // weighted average back here as this candidate's value.
                 var next = OpenPly(
-                    alpha: -SearchCapacity.MateScore,
-                    beta: SearchCapacity.MateScore,
+                    alpha: -SearchCapacity.TerminalScoreBound,
+                    beta: SearchCapacity.TerminalScoreBound,
                     entryTarget: target,
                     job: job,
                     keyed: false,
@@ -242,10 +244,10 @@ public sealed partial class ArenaSearch {
                     // so it descends the full window instead of the negamax negate-and-swap.
                     _ = OpenPly(
                         alpha: (maxN
-                            ? -SearchCapacity.MateScore
+                            ? -SearchCapacity.TerminalScoreBound
                             : -level.Beta),
                         beta: (maxN
-                            ? SearchCapacity.MateScore
+                            ? SearchCapacity.TerminalScoreBound
                             : -level.Alpha),
                         entryTarget: target,
                         job: job,
@@ -299,7 +301,7 @@ public sealed partial class ArenaSearch {
         level.Alpha = alpha;
         level.AlphaEntry = alpha;
         level.BaseTurn = Slot(rowOrdinal: job.Plan.TurnOrdinal);
-        level.Best = -SearchCapacity.MateScore;
+        level.Best = -SearchCapacity.TerminalScoreBound;
         level.BestTarget = -1;
         level.BestToken = -1;
         level.Beta = beta;
@@ -383,8 +385,8 @@ public sealed partial class ArenaSearch {
             (((job.PassDepth - p) - 1) > 0)
         ) {
             _ = OpenPly(
-                alpha: -SearchCapacity.MateScore,
-                beta: SearchCapacity.MateScore,
+                alpha: -SearchCapacity.TerminalScoreBound,
+                beta: SearchCapacity.TerminalScoreBound,
                 entryTarget: -1,
                 job: job,
                 keyed: false,

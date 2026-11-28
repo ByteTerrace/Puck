@@ -168,8 +168,7 @@ public static class WorldRuleFacts {
     /// <c>WorldAddonMemoryWatch</c> already rides, called directly instead of accumulated as a change event. A
     /// screen with no booted machine (or no memory-peek capability) reads as 0, the same "reads as zero rather than
     /// throwing" precedent a vanished state row already follows — never a hard refusal, since the machine can boot on
-    /// a later tick. Deliberately fixed-width: the addon family's own shipped watch (the retired `arcade` world's
-    /// win flag) was 1 byte, and a multi-byte little-endian read is not a primitive anything here has needed yet.</summary>
+    /// a later tick. Each read addresses one byte.</summary>
     public const string MachinePrefix = "$machine:";
     /// <summary>The prefix; <c>$nav:&lt;bodyRef&gt;:&lt;facet&gt;</c> reads one body's live route state. Facets are
     /// <c>hasPath</c>, <c>active</c>, <c>arrived</c>, <c>unreachable</c>, <c>pending</c>, <c>capacity</c>, and <c>remaining</c> waypoints.</summary>

@@ -10,13 +10,6 @@ namespace Puck.World.Client;
 /// local rendering, away rendering, and read-back all observe it.
 /// </summary>
 public sealed class WorldSeatViewState {
-    /// <summary>The authored program used by this endpoint's active camera mode, including its lens settings.</summary>
-    /// <param name="views">The presented endpoint's views.</param>
-    /// <param name="cameraMode">Whether the seat is controlling its camera application.</param>
-    /// <returns>The camera rig when available in camera mode, otherwise the seat rig.</returns>
-    public static WorldCameraProgram ProgramOf(WorldViewDefaults views, bool cameraMode) =>
-        (cameraMode ? (views.CameraRig ?? views.SeatRig) : views.SeatRig);
-
     private readonly Lock m_gate = new();
     private readonly SdfCameraBoomFollower m_boom = new();
     private readonly WorldCameraClearance m_clearance = new();

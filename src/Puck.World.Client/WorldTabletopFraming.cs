@@ -51,10 +51,14 @@ public sealed class WorldTabletopFraming {
         if (
             !(fieldOfViewRadians > 0f) ||
             !(fieldOfViewRadians < MathF.PI) ||
-            !(aspectRatio > 0f)
+            !(aspectRatio > 0f) ||
+            engage.Pitch is not { } pitchDegrees
         ) {
             return false;
         }
+
+        var side = WorldTabletopFrame.SeatSide(engage, topology, FixedVector3.FromVector3(seatPosition));
+        if (side < 0) { return false; }
 
         // The footprint is the board's own, so its extents hold whatever way the board is turned.
         var footprint = WorldTabletopFrame.Bounds(topology: topology);
@@ -66,16 +70,9 @@ public sealed class WorldTabletopFraming {
 
         target = (WorldTabletopFrame.Centre(topology: topology).ToVector3() + new Vector3(x: 0f, y: ((float)engage.Surface), z: 0f));
 
-        var toward = WorldTabletopFrame.Outward(
-            side: WorldTabletopFrame.SeatSide(
-                engage: engage,
-                position: FixedVector3.FromVector3(value: seatPosition),
-                topology: topology
-            ),
-            topology: topology
-        ).ToVector3();
+        var toward = WorldTabletopFrame.Outward(topology, side).ToVector3();
         var pitch = MathF.Min(
-            x: float.DegreesToRadians(degrees: ((float)engage.Pitch)),
+            x: float.DegreesToRadians(degrees: ((float)pitchDegrees)),
             y: MaximumPitchRadians
         );
         var tanHalf = MathF.Tan(x: (fieldOfViewRadians * 0.5f));

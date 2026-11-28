@@ -12,9 +12,8 @@ namespace Puck.World.Protocol;
 /// <param name="Target">The subject the application delivers to — a <see cref="GrantSubjectKind.Screen"/> (a booted
 /// machine's pad) or a <see cref="GrantSubjectKind.Body"/> (its own body, or another body under possession).</param>
 /// <param name="Kit">The <see cref="WorldKit"/> name whose <c>pad</c> map gives the delivered channels their meaning
-/// at the target, or <see langword="null"/> for passthrough — every reached ordinal arrives unchanged, which is what
-/// a body target always wants (the destination body's own kit already assigns meaning) and what a screen naming no
-/// kit falls back to (the engine's two-movement-role default pad).</param>
+/// at a machine target. A missing or empty map forwards no pad input. A body target receives the reached channels
+/// unchanged and interprets them through its own kit.</param>
 /// <param name="Reach">The logical names this application delivers, or null for every live action. An excluded action still drives the
 /// source body through its own-body application (when that member is present) but never reaches this target.</param>
 /// <param name="Port">The machine input port a screen application drives, chosen when it is composed from the screen

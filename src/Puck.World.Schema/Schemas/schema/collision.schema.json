@@ -52,17 +52,17 @@
         "candidateBudget": {
           "description": "The most box-overlapping sweep candidates inspected for one body while discovering new overlaps; a body whose bounding box misses the searching body\u0027s is never charged. Must be at least MaxPairsPerBody.",
           "type": "integer",
-          "default": 32
+          "default": 0
         },
         "maxPairsPerBody": {
           "description": "The maximum retained overlap-event degree of one body; zero disables collision begin/end sensing.",
           "type": "integer",
-          "default": 8
+          "default": 0
         },
         "beginBudget": {
           "description": "The maximum collision-begin relationships admitted in one authority tick. Existing relationships and their ends are not delayed.",
           "type": "integer",
-          "default": 1024
+          "default": 0
         }
       },
       "additionalProperties": false,
@@ -94,12 +94,12 @@
         "rigidRestSpeed": {
           "description": "Below this speed (world units/second) of its fastest point, the centre\u0027s linear speed plus its angular speed times its bounding radius, a supported rigid body counts toward the resting hold window (RigidRestHoldSeconds). It scales with each body\u0027s live scale, so a long piece turning slowly about its centre stays awake while its ends still move. Non-negative.",
           "type": "number",
-          "default": 0.05
+          "default": 0
         },
         "rigidRestHoldSeconds": {
           "description": "How long a rigid body must stay under the rest speed while supported before the resting latch actually closes \u2014 long enough that crossing a contact skin\u0027s noise band for one tick never freezes a body mid-roll. Non-negative.",
           "type": "number",
-          "default": 0.25
+          "default": 0
         },
         "rigidSubstepTravelFraction": {
           "description": "The fraction of a rigid body\u0027s own bounding radius its solved motion may depart from the motion its contact probe certified before a guard sweep re-certifies it against the static field: a smaller fraction guards more often. Strictly positive.",
@@ -114,7 +114,7 @@
         "rigidPairRestitutionSpeed": {
           "description": "Below this closing speed (world units/second), a rigid contact restitutes at zero rather than its pair\u0027s coefficient, so two bodies at rest never micro-bounce. Non-negative; small enough that a real strike is unaffected.",
           "type": "number",
-          "default": 0.05
+          "default": 0
         },
         "contactHertz": {
           "description": "The contact spring frequency in hertz, clamped by the solver to one eighth of the substep rate. Non-negative; zero authors no soft push.",

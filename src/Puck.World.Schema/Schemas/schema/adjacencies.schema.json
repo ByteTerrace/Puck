@@ -106,7 +106,7 @@
         "title": "WorldAdjacencyPresentation",
         "x-enumDescriptions": {
           "Joined": "One place: a seat that crossed stays presented in the frame of the world it left, the neighbour\u0027s ground and bodies drawn in the seam\u0027s band (a doorway between two rooms of a quilt).",
-          "Apart": "Two places: a seat that crossed is presented in the neighbour\u0027s own scene, with its sky, its lights and its bodies as they look there, as a traveller through a portal is (a sky seam between a planet and a moon, where the crossing leaves the band far behind)."
+          "Apart": "Two places: a seat that crossed is presented in the neighbour\u0027s own scene, with its sky, its lights and its bodies as they look there."
         }
       }
     },

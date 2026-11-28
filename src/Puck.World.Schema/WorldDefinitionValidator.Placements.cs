@@ -1369,9 +1369,7 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.mount seat and exit must be finite.");
             }
             if (kit.Mount?.Board is { } board) {
-                if (!compositionChannelNames.Contains(item: board.Channel)) {
-                    errors.Add(item: $"{path}.mount.board.channel '{board.Channel}' names no declared composition channel.");
-                }
+                ValidateRouteInteraction(board.Interaction, board.Distance, $"{path}.mount.board", compositionChannelNames, errors);
                 if (!(float.IsFinite(f: board.Radius) && (board.Radius > 0f))) {
                     errors.Add(item: $"{path}.mount.board.radius must be finite and positive.");
                 }

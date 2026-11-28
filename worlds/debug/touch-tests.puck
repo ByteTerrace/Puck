@@ -23,6 +23,7 @@ inputPatterns [
   {
     name: "tap"
     maximumDurationSeconds: 0.2
+    maximumGapSeconds: 0.25
     steps [
       { channel: "finger" }
       { channel: "finger", kind: Release }

@@ -75,6 +75,7 @@ public readonly record struct SearchWork(long Allowance, long Judge, long Inspec
         var candidates = 0L;
         var hops = 1L;
         var prepare = 0L;
+        var captures = 1L;
 
         foreach (var shape in shapes) {
             prepare = Math.Max(prepare, shape.MovePreparation(tokens, cellCount));
@@ -90,6 +91,9 @@ public readonly record struct SearchWork(long Allowance, long Judge, long Inspec
                     val1: hops,
                     val2: shape.MaxHops
                 );
+                if (shape.Displace && shape.MaxHops > 1) {
+                    captures = Math.Max(captures, shape.MaxHops);
+                }
             }
         }
 
@@ -99,12 +103,12 @@ public readonly record struct SearchWork(long Allowance, long Judge, long Inspec
             left: 2L,
             right: BinaryIntegerFunctions.MultiplySaturating(
                 left: hops,
-                right: ((2L * tokens) + hops)
+                right: ((2L * tokens) + (captures > 1 ? 3 * hops : hops))
             )
         );
 
-        // Applying writes a handful of cells and scans the tokens once for a capture.
-        var apply = (8L + tokens);
+        // Applying writes the move and scans the tokens once for each possible captured cell.
+        var apply = BinaryIntegerFunctions.AddSaturating(8L, BinaryIntegerFunctions.MultiplySaturating(captures, tokens));
         var candidate = BinaryIntegerFunctions.AddSaturating(
             left: BinaryIntegerFunctions.AddSaturating(
                 left: inspect,

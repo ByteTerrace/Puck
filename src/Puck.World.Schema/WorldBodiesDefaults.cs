@@ -51,6 +51,7 @@ public enum SeatActivationPolicy : byte {
 /// per-observer snapshot disclosure policy (default null = <see cref="WorldObserverDisclosure.Default"/>,
 /// disclose-all) — read through <see cref="ObserverDisclosure"/>, applied at the output hub's sink boundary, never
 /// inside the tick, so it changes what an observer is told and never what the simulation computes.
+/// <see cref="SeatPose"/> is the shared initial pose when seats have no named spawn assignment.
 /// <see cref="SleepAfterSeconds"/>: the idle floor, in seconds that land on a whole engine tick, before a non-seat
 /// body's motion program and contact solve are skipped — see <c>Server.WorldBody</c>'s own sleep remarks.</remarks>
 public readonly record struct WorldBodiesDefaults(
@@ -67,7 +68,7 @@ public readonly record struct WorldBodiesDefaults(
     [property: JsonPropertyName("seatVariation"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPopulationVariation? SeatVariationRaw = null,
     [property: JsonPropertyName("peerColors"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSequence? PeerColorsRaw = null,
     [property: JsonPropertyName("capacity"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CapacityRaw = null,
-    float ReconnectGraceSeconds = 3.0f,
+    float ReconnectGraceSeconds = 0f,
     // OPTIONAL — reads the census from a scalar kind=Int state row's slot at boot, AFTER row first-fills, so a
     // Boot-drawn row IS the drawn census: the draw facet lives on the ROW, this site only reads it. Re-resolved on
     // every fresh load; the row itself is the persisted evidence of what was drawn.
@@ -87,7 +88,8 @@ public readonly record struct WorldBodiesDefaults(
     [property: JsonPropertyName("scale"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Scale = null,
     // Seconds, a whole number of engine ticks (FixedTickConversion.TryDurationEngineTicksExact): a body's own idle
     // floor before its motion program and contact solve stop running. 0 (the default) means never sleep.
-    decimal SleepAfterSeconds = 0m
+    decimal SleepAfterSeconds = 0m,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSeatSpawnPose? SeatPose = null
 ) {
     /// <summary>Gets the total authoritative body capacity, including reserved local seats — ABSENT resolves to
     /// <see cref="LocalSeats"/> plus <see cref="NetworkPlayers"/> (no simulated peers beyond the seats the document
@@ -130,15 +132,11 @@ public readonly record struct WorldBodiesDefaults(
     /// to seat 0 Eager (a session always needs a first player) and every remaining seat OnDemand.</summary>
     [JsonIgnore]
     public IReadOnlyList<SeatActivationPolicy> SeatActivation => (SeatActivationRaw ?? DeriveSeatActivation(localSeats: LocalSeats));
-    /// <summary>Gets the spawn-point name selected by each local seat ordinal, one entry per <see cref="LocalSeats"/>.
-    /// An authored list shorter than the seats gives every seat past it the list's last name, so a world seats four
-    /// players at one point by naming it once; absent, every seat resolves to
-    /// <see cref="WorldSpawnPointDefaults.ImplicitOriginId"/> (see <see cref="WorldDefinition.SpawnPoints"/>, which
-    /// guarantees that name resolves).</summary>
+    /// <summary>Gets the authored spawn assignments, repeating the last name for remaining local seats.</summary>
     [JsonIgnore]
     public IReadOnlyList<string> SeatSpawns => ((SeatSpawnsRaw is { Count: > 0 } authored)
         ? ((authored.Count >= LocalSeats) ? authored : [.. authored, .. Enumerable.Repeat(element: authored[^1], count: (LocalSeats - authored.Count))])
-        : (SeatSpawnsRaw ?? DeriveSeatSpawns(localSeats: LocalSeats)));
+        : (SeatSpawnsRaw ?? []));
     /// <summary>Gets the independently authored producer-state sequences for local-seat bodies — ABSENT resolves to
     /// the inert index sequence (no variation).</summary>
     [JsonIgnore]
@@ -158,20 +156,6 @@ public readonly record struct WorldBodiesDefaults(
         }
 
         return activation;
-    }
-    private static IReadOnlyList<string> DeriveSeatSpawns(int localSeats) {
-        if (localSeats <= 0) {
-            return [];
-        }
-
-        var spawns = new string[localSeats];
-
-        Array.Fill(
-            array: spawns,
-            value: WorldSpawnPointDefaults.ImplicitOriginId
-        );
-
-        return spawns;
     }
 }
 /// <summary>One participant-specific input-hold override. An omitted body uses the section defaults. The compiled

@@ -42,7 +42,7 @@ public sealed partial class WorldGrants {
         prepared!.Install();
         return true;
     }
-    // Camera admission prepares its grant before composing, then consumes the token only after route admission.
+    // Seat mode possession prepares its grant before composing, then consumes the token only after route admission.
     internal bool TryPrepareGrant(WorldGrant grant, Principal actor, out PreparedAuthorityTransition? prepared, out string reason) =>
         TryPrepareAuthority(actor: actor, adds: [grant], candidate: m_authorityDefinition, current: m_authorityDefinition,
             grantsWrite: false, prepared: out prepared, reason: out reason, removes: []);

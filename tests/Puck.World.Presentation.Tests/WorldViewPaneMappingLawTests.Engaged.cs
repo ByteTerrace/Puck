@@ -200,7 +200,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
 
         // Seat 1 is captured on it. The pointer resting on the framed picture shows the system arrow before the window
         // is opened; on the fill it is the game's.
-        anchor.PublishEngagedScreen(screenIndex: 0, slot: 0);
+        anchor.PublishEngagedScreen(screenIndex: 0, slot: 0, frames: [WorldScreenEngagementFrame.Picture, WorldScreenEngagementFrame.Room]);
         _ = passthrough.Intercept(inputEvent: WindowInputEvent.PointerAbsolute(position: new Vector2(x: 32.5f, y: 32.5f)));
         Assert.True(condition: passthrough.HoldsPointer);
         _ = passthrough.Intercept(inputEvent: WindowInputEvent.PointerAbsolute(position: new Vector2(x: 4.5f, y: 4.5f)));
@@ -298,7 +298,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
         m_views.Add(item: new SdfViewSnapshot(Camera: Camera(x: 0f), Region: WholeDisplay));
         FramedFrame(framed: true);
         FramedFrame(framed: true);
-        anchor.PublishEngagedScreen(screenIndex: 0, slot: 0);
+        anchor.PublishEngagedScreen(screenIndex: 0, slot: 0, frames: [WorldScreenEngagementFrame.Picture, WorldScreenEngagementFrame.Room]);
 
         Assert.True(condition: passthrough.PadPointer(slot: 0, value: Vector2.UnitX));
         Assert.True(condition: passthrough.PadScroll(slot: 0, value: Vector2.UnitY));

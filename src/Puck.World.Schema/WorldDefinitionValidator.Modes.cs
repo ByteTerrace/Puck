@@ -10,7 +10,7 @@ public static partial class WorldDefinitionValidator {
 
         var reserved = (ContextFamilyVocabularyHook.ReservedFamilyNames ?? []);
         var familyNames = new HashSet<string>(comparer: StringComparer.Ordinal);
-        var needsCameraRig = false;
+        var placements = WorldPlacementIndex.Of(definition.Placements).Rows;
 
         for (var index = 0; (index < families.Count); index++) {
             var family = families[index];
@@ -70,18 +70,25 @@ public static partial class WorldDefinitionValidator {
                     errors: errors
                 );
 
-                if (state.Target is null) {
-                    continue;
+                if (state.Camera is { } camera && WorldCameraPrograms.Named(definition.Views, camera) is null) {
+                    errors.Add(item: $"{statePath}.camera '{camera}' names no view program.");
                 }
 
-                if (!string.Equals(
-                    a: state.Target,
-                    b: WorldSeatModeState.CameraTarget,
-                    comparisonType: StringComparison.Ordinal
-                )) {
-                    errors.Add(item: $"{statePath}.target '{state.Target}' is not admitted — {WorldSeatModeState.CameraTarget}.");
-                } else {
-                    needsCameraRig = true;
+                if (state.Possess is not { } targets) { continue; }
+                if (state.Name == family.DefaultState && targets.Count > 0) {
+                    errors.Add(item: $"{statePath}.possess requires a transition from the default state.");
+                }
+                if (targets.Count > WorldBodiesLimits.LocalSeatCount) {
+                    errors.Add(item: $"{statePath}.possess exceeds the local seat ceiling.");
+                }
+
+                var assigned = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var id in targets) {
+                    if (string.IsNullOrWhiteSpace(id) || !placements.TryGetValue(id, out var placement) || placement.Inhabit is not { StandsOneBody: true }) {
+                        errors.Add(item: $"{statePath}.possess '{id}' must name a placement with one inhabitant.");
+                    } else if (!assigned.Add(id)) {
+                        errors.Add(item: $"{statePath}.possess assigns placement '{id}' to multiple seats.");
+                    }
                 }
             }
 
@@ -92,35 +99,6 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.defaultState '{family.DefaultState}' names no state in {path}.states.");
             } else if (string.IsNullOrWhiteSpace(value: family.DefaultState)) {
                 errors.Add(item: $"{path}.defaultState is required.");
-            }
-        }
-
-        if (needsCameraRig) {
-            if (definition.Views.CameraRig is null) {
-                errors.Add(item: "seatModes declares a state targeting 'camera' but views.cameraRig is not authored.");
-            }
-
-            // The camera control application possesses an inhabited "camera-seat-<n>" placement (see
-            // PlayerCommandModule.Mode.cs) — a camera-targeting state means nothing without at least one authored.
-            var hasCameraBody = false;
-
-            foreach (var placement in definition.Placements) {
-                if (
-                    (placement?.Inhabit is not null) &&
-                    (placement.Id is { } id) &&
-                    id.StartsWith(
-                    comparisonType: StringComparison.Ordinal,
-                    value: WorldSeatModeState.CameraPlacementIdPrefix
-                )
-                ) {
-                    hasCameraBody = true;
-
-                    break;
-                }
-            }
-
-            if (!hasCameraBody) {
-                errors.Add(item: $"seatModes declares a state targeting 'camera' but no inhabited placement id starts with '{WorldSeatModeState.CameraPlacementIdPrefix}' — author one (see PlayerCommandModule.Mode.cs's CameraPlacementId) for the possession to have a body.");
             }
         }
     }

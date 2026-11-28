@@ -34,19 +34,12 @@ public static class WorldSeatContextSync {
         );
     }
 
-    // Whether a declared screen shows a capture of a desktop window or a whole monitor; -1 is no screen.
-    private static bool ShowsCapture(int screen, IReadOnlyList<WorldScreen> screens) {
-        if (screen < 0) {
-            return false;
-        }
-
+    private static WorldScreen? FindScreen(int screen, IReadOnlyList<WorldScreen> screens) {
+        if (screen < 0) { return null; }
         foreach (var row in screens) {
-            if (row.Index == screen) {
-                return WorldImageProducerSettings.IsPassthroughCapture(source: row.Source);
-            }
+            if (row.Index == screen) { return row; }
         }
-
-        return false;
+        return null;
     }
 
     /// <summary>Publishes roster, engagement, and layout state, and the resolved perception anchor, for every
@@ -105,6 +98,7 @@ public static class WorldSeatContextSync {
             var framed = (holdsOwn
                 ? -1
                 : screen);
+            var screenRow = FindScreen(framed, screens);
             // Possession: the set names another body and omits the seat's own, so the seat drives and perceives from it.
             var driven = (!holdsOwn && (possessed >= 0));
 
@@ -121,10 +115,7 @@ public static class WorldSeatContextSync {
                 slot: slot,
                 state: ((seated is not null)
                 ? WorldContextFamilies.EngagementTabletop
-                : (ShowsCapture(
-                    screen: framed,
-                    screens: screens
-                )
+                : (WorldImageProducerSettings.IsPassthroughCapture(source: screenRow?.Source)
                 ? WorldContextFamilies.EngagementPassthrough
                 : (driven
                 ? WorldContextFamilies.EngagementBody
@@ -152,6 +143,7 @@ public static class WorldSeatContextSync {
             // still walks its avatar and engages nothing the camera or overlay would frame.
             anchor.PublishEngagedScreen(
                 screenIndex: framed,
+                frames: screenRow?.Route.Frames,
                 slot: slot
             );
             anchor.PublishEngagedTabletop(

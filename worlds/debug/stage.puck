@@ -9,6 +9,7 @@ import "../standard/quality"
 import "../standard/styles"
 import "../standard/tones"
 import "../standard/kits"
+import "../standard/collision-policy"
 import "../standard/camera"
 import "../standard/stars"
 import "../standard/panel"
@@ -85,6 +86,8 @@ cameras: concat(
 
 
 collision {
+  bodyContacts: rigidSettling
+  events: overlapSensing
   contactSkin: 0.02
   defaultHold: false
   gradientProbe: 0

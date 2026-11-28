@@ -2069,11 +2069,11 @@ currency, translated once into a neutral pad image through the named kit's
 `WorldMachineHost.Advance` inside `WorldServer.Step`; the authority to compose
 rides the grant table's `Control` capability. See [`Puck.World.Server`](../Puck.World.Server/README.md) for the full contract.
 
-A screen whose route names an `engageChannel` is also engaged from the
-controls: that channel's press within `engageRadius` composes the application,
-and the same press leaves it (the debug world's devices use the Moth's
-`interact` channel, E or a pad's RB; [`devices.md`](../../worlds/debug/devices.md)).
-While a seat is captured on a screen, its own camera eases in on the screen's
+A screen can author `route.interaction.enter` to compose the application and
+`route.interaction.leave` to release it. The same declaration chooses whether
+the seat keeps controlling its own body while engaged.
+
+When a captured seat selects the screen's authored picture view, its camera eases in on the screen's
 picture, square-on, derived from the row's own frame, with nothing between the
 camera and the glass drawn, until each source row is a whole number of window
 pixels; as it settles a CRT screen's treatment, atmosphere and tone map fade out, the
