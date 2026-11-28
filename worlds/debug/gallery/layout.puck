@@ -67,9 +67,10 @@ function galleryModulesRested(floors, puzzles, rentals) = {
   portals: galleryEnables(floors, "portals")
   flaw: galleryEnables(floors, "flaw")
 }
-// Every module on the floor that holds it: the gallery as the owner laid it out.
+// Every module on the floor that holds it: the gallery as the owner laid it out. The holiday firs stand in their own
+// Christmas theme lab, not the gallery (the owner's ruling).
 let galleryFloorsAll = [
-  galleryFloorOf(0, ["lifts", "displays", "tree", "climbingWall", "stewards", "holiday"])
+  galleryFloorOf(0, ["lifts", "displays", "tree", "climbingWall", "stewards"])
   galleryFloorOf(1, ["lifts", "toybox", "rentals", "wonder", "mouseHouse", "nets", "timePuzzles"])
   galleryFloorOf(2, ["lifts", "gameStations"])
   galleryFloorOf(3, ["lifts", "portals"])
