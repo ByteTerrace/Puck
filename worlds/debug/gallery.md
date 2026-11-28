@@ -69,7 +69,9 @@ The owner walked the gallery and ruled its shape:
    stained glass.
 
 10. **A new top level is the holodeck floor**, so the building grows a storey.
-    It holds twelve segregated rooms with control panels in the portals' design,
+    It holds twelve segregated rooms, six to a side as on the other floors. Each
+    is a small walk-in studio, not a painting or a doorway like a portal, with a
+    control panel in the portals' design,
     and choosing a lab works as the portal panels do. Everyone may use it, and it
     draws players up through the board game floor. While a room's door is open,
     the room shows one shared, neutral but intriguing void. When the door closes,
