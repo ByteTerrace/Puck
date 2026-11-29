@@ -5,6 +5,7 @@
 #define SDF_REPROJECTION_HLSLI
 #include "sdf-mesh.hlsli"
 #include "sdf-visibility.hlsli"
+#include "sdf-history-surface.hlsli"
 #include "../field/sdf-quaternion.hlsli"
 
 static const float SdfHistoryDepthTolerance = 0.05;
@@ -77,6 +78,19 @@ bool sdfHistoryReceiverStill(uint identity) {
     uint record = sdfMeshRecord(draw);
     if ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_WORD + 3u) & SDF_MESH_ABSENT_FLAG) != 0u) return false;
     return sdfMeshDrawUnmoved(record);
+}
+// The generation tag (1..SdfHistoryGenMask) of the draw a visibility identity names this frame, 1 for a surface that is
+// not a mesh draw, and 0 for none or a draw that is absent or past the staged count. History stores the tag beside the
+// identity it was written for, so a draw that vanished, or a slot a new draw took over in one frame (a suit swapped for
+// another), no longer matches and its samples are dropped instead of lingering as a ghost.
+uint sdfHistoryIdentityGeneration(uint identity) {
+    if (identity == 0u) return 0u;
+    if (sdfVisibilityKind(identity) != SDF_VISIBILITY_KIND_MESH) return 1u;
+    uint draw = sdfVisibilitySource(identity);
+    if (draw >= passGroup.meshDraws) return 0u;
+    uint record = sdfMeshRecord(draw);
+    if ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_WORD + 3u) & SDF_MESH_ABSENT_FLAG) != 0u) return 0u;
+    return ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_WORD + 11u) % SdfHistoryGenMask) + 1u);
 }
 // Where a draw's index `k` stood in the preceding consumed frame: displaced by a height field's previous heights, skinned
 // under its members' previous transforms (sdfMeshSkinPose), then under the draw's previous pose and its carry, as its
