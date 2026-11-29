@@ -398,6 +398,7 @@ public sealed partial class WorldScreenBinder {
     private sealed partial class SessionFeed(int depth, string destination, string? requestedCamera, string? effectiveCamera, string instanceName, ulong generationId, WorldObservedSession hosted, string registrationName, WorldScreenProjection projection, WorldScreenResolution? resolution, int screenIndex, Func<WorldObservedSession?, WorldObservedSession?> current) : IDisposable {
         // How many screens deep the destination is seen: 1 for a boot or routed world's own screen, one more a level.
         public int Depth { get; } = depth;
+        public int NestingHold { get; set; }
         public string Destination { get; } = destination;
 
         // The view whose world the screen stands in, or null for a screen of a world the display shows directly.
