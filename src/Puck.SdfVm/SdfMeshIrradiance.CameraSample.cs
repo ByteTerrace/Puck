@@ -154,16 +154,15 @@ public sealed partial class SdfMeshIrradiance {
         }
     }
     // Called under the volume gate. No hierarchy traversal, ray shading or waiting occurs on the frame thread once the
-    // device has answered (before that, TrySampleCamera traces the camera on the CPU): a view reads its own latest row, at
-    // most one camera sample round trip old. At a cut (fresh) only a row asked after the view's cut
-    // answers, so the reading after a teleport is where the camera stands, never where it stood.
-    private bool TryGpuCameraSample(Vector3 position, bool fresh, Span<Vector3> light, out float skyVisibility, out SdfCameraSampleSource source) {
+    // device has answered for this shot. TrySampleCamera can seed the camera on the CPU until then. Even after that
+    // seed, only a row scheduled under the view's current cut may replace it.
+    private bool TryGpuCameraSample(Vector3 position, Span<Vector3> light, out float skyVisibility, out SdfCameraSampleSource source) {
         skyVisibility = 1;
         source = SdfCameraSampleSource.None;
         if (m_gpuCameraSample is not { } reading || !ReferenceEquals(reading.Client, GpuTrace)) { return false; }
         var row = -1;
         var view = Array.IndexOf(m_gpuCameraSampleViewPositions, position);
-        if (view >= 0 && view < reading.Rows.Length && (!fresh || reading.Cuts[view] == m_gpuCameraSampleViewCuts[view])) { row = reading.Rows[view]; }
+        if (view >= 0 && view < reading.Rows.Length && reading.Cuts[view] == m_gpuCameraSampleViewCuts[view]) { row = reading.Rows[view]; }
         // A position read by no view of this frame answers only from its own row.
         if (row < 0 && view < 0) { row = Array.IndexOf(reading.Positions, position); }
         if (row < 0) { return false; }

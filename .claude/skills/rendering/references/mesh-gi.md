@@ -767,7 +767,7 @@ read again is refilled and republished whole.
   `behind` and prints `[sdf.mesh-gi] behind` (at most every ten seconds) with
   that level, its bound and the relit and needed rates. A re-traced probe keeps drawing its previous
   measurement until its trace lands. Clear the CPU cache and staging volume
-  only when the layout changes. On a window move, publish its new coordinates and copy each completed slot. A wrong cell contributes no weight. The gather tries coarser measured corners for the missing share. A camera cut holds the previous sample's light and zeroes its open sky until a destination sample arrives. The volume
+  only when the layout changes. On a window move, publish its new coordinates and copy each completed slot. A wrong cell contributes no weight. The gather tries coarser measured corners for the missing share. On a cut, `TrySampleCamera` seeds the destination's open sky and light from its own trace while the GPU sample is in flight. `SdfViewExposures` eases from that reading to the destination probes. The volume
   measures at every tier: Off measures the Medium layout and applies none of its
   light (`SdfFrameBlock`'s `indirectApply` intensity zero, which also brings in
   the authored fill), while its probes keep occluding the traced lights, the

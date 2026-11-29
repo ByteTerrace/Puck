@@ -1616,12 +1616,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         lock (m_gate) {
             if (GpuTrace is { } gpu) {
-                if (TryGpuCameraSample(fresh: fresh, light: light, position: position, skyVisibility: out skyVisibility, source: out source)) { return true; }
-                // The device samples the camera only once it holds the volume's scene, which it uploads after the scene is built and
-                // beside the residency's mesh landing, seconds into a boot. Until its first answer the camera traces its
-                // own hits on the built scene, so a view's open sky and surroundings are known from the build on; after
-                // it, a view holds its last sample for the frames a camera sample takes.
-                if ((m_gpuCameraSample is { } answered) && ReferenceEquals(objA: answered.Client, objB: gpu)) { return false; }
+                if (TryGpuCameraSample(light: light, position: position, skyVisibility: out skyVisibility, source: out source)) { return true; }
+                // Seed a new shot from its own position while the device measures it. Within a shot the last
+                // sample already describes this camera and can stand until another reading arrives.
+                if (!fresh && (m_gpuCameraSample is { } answered) && ReferenceEquals(objA: answered.Client, objB: gpu)) { return false; }
                 if ((m_lighting is not { } early) || !m_windowValid) { return false; }
                 return TryTraceCamera(fresh: fresh, light: light, lighting: early, position: position, skyVisibility: out skyVisibility, source: out source);
             }
