@@ -450,6 +450,12 @@ its detail planner no audience. The gallery demonstrated the difference when
 its atrium scheduled no secondary render yet staged camera demand for meshes
 on every frame.
 
+A portal keeps its entrance registered across camera cuts. Its destination
+needs screen mappings and source instances only while that image or an
+independently exported camera has a reader. `WorldNestedScreens` keeps probe
+cameras discoverable while the destination is dormant. A displayed image at
+the nesting limit still shows its authored fallback.
+
 We considered asking every scheduler to walk the portal graph, reading the
 depth buffer synchronously, and carrying the graph's answer in the frame.
 We chose the frame. `WorldViewGraphHost` already composes screen coverage and

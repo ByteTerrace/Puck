@@ -92,7 +92,8 @@ public sealed partial class WorldScreenBinder {
     private bool ReconcileLevel(WorldNestedScreens<SessionFeed> screens, NestedSessions sessions, bool expand = true) {
         var cameras = screens.Cameras;
         var moved = screens.Reconcile(
-            nestingDepth: (expand ? m_nestingDepth : screens.Depth),
+            displayed: expand,
+            nestingDepth: m_nestingDepth,
             sessions: sessions
         );
         m_cameraLevelsMoved |= !ReferenceEquals(objA: cameras, objB: screens.Cameras);

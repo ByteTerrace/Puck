@@ -72,6 +72,7 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
     private WorldDefinition? m_reconciled;
 
     private int m_reconciledDepth = -1;
+    private bool m_displayed;
     private IReadOnlyList<WorldScreen> m_rows = [];
 
     /// <summary>Initializes a new instance of the <see cref="WorldNestedScreens{TChild}"/> class.</summary>
@@ -270,31 +271,35 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
     /// shows.</summary>
     /// <param name="nestingDepth">The presentation's nesting depth.</param>
     /// <param name="sessions">Opens, keeps and closes the session views.</param>
+    /// <param name="displayed">Whether a reader shows this level. A dormant level exposes its probe cameras for
+    /// independent exports and has no screen mappings or nested reads.</param>
     /// <returns><see langword="true"/> when the rows, the views or the reads changed.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="sessions"/> is <see langword="null"/>.</exception>
-    public bool Reconcile(int nestingDepth, IWorldNestedSessions<TChild> sessions) {
+    public bool Reconcile(int nestingDepth, IWorldNestedSessions<TChild> sessions, bool displayed = true) {
         ArgumentNullException.ThrowIfNull(argument: sessions);
 
         var definition = m_definition();
-        var frameTable = definition?.PlacementFrames;
+        var frameTable = displayed ? definition?.PlacementFrames : null;
         var posed = !ReferenceEquals(m_frames, frameTable);
         m_frames = frameTable;
-        var within = (Depth < nestingDepth);
-        var rowsMoved = ((m_reconciledDepth < 0) || (within != (Depth < m_reconciledDepth)));
+        var within = displayed && Depth < nestingDepth;
+        var displayMoved = m_displayed != displayed;
+        var rowsMoved = m_reconciledDepth < 0 || displayMoved || within != (m_displayed && Depth < m_reconciledDepth);
+        m_displayed = displayed;
 
         // A presented world delivers a new definition whenever its state moves, which a world whose rules run on a
         // timer does every few ticks. Its screens move only when the rows they derive or its cameras do, so only then
         // do the mappings and the views the render graph runs.
-        if (!posed && !ReferenceEquals(objA: definition, objB: m_reconciled) && SharesRowInputs(definition: definition, previous: m_reconciled)) {
+        if (!displayMoved && !posed && !ReferenceEquals(objA: definition, objB: m_reconciled) && SharesRowInputs(definition: definition, previous: m_reconciled)) {
             m_reconciled = definition;
-        } else if (posed || !ReferenceEquals(objA: definition, objB: m_reconciled)) {
+        } else if (displayMoved || posed || !ReferenceEquals(objA: definition, objB: m_reconciled)) {
             var previousCameras = m_reconciled?.Cameras;
             var probeCameras = (m_filmsProbeCameras ? ProbeCameraNames(definition: definition) : []);
 
             rowsMoved |= !probeCameras.SequenceEqual(second: m_probeCameraNames);
             m_probeCameraNames = probeCameras;
             m_reconciled = definition;
-            IReadOnlyList<WorldScreen> rows = ((definition is null)
+            IReadOnlyList<WorldScreen> rows = ((!displayed || definition is null)
                 ? []
                 : [
                     .. definition.ScreenFrames.Select(selector: Shown),

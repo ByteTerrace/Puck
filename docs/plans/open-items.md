@@ -2945,6 +2945,12 @@ What the light gets wrong:
   rules out an off-camera interior cell when no bounce surface can read it.
   The [display demand decision](../decisions/rendering.md#presentation-demand-follows-the-paths-to-a-display)
   describes which readers must survive a camera turn.
+- [high] Carry lighting inside a [moving room](../decisions/rendering.md#placing-a-rigid-space)
+  when its sources, casters and receivers move together. A probe hit in
+  `SdfMeshProbeDepth` records distance, material and normal. Reusing it
+  across a scale change also requires identifying which geometry moved and
+  which light paths crossed the window. The gallery floor changes brightness
+  while the world-space grid and cascades catch up.
 - [low · one reading] Auto-exposure's first indoor stop after the lawn settled
   late on Direct3D 12 and not on Vulkan. Repeat it before treating it as a
   defect of `SdfExposure.Meter`.
