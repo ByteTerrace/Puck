@@ -1358,7 +1358,14 @@ friction. Antigravity's docs say this mode works headless and takes no
 (`/swarm`, subagents, Boost, Teamwork) start sub-agents, which a lane never
 does, and a brief says so. Whether an Orchestrator lane beats a single model
 on Puck's work is unmeasured: try it on a specified implementation lane and
-compare before routing by it.
+compare before routing by it. In its first trial, an Orchestrator (Carbon) renderer lane landed a fused pass
+that measured slower than the two passes it replaced, then spent about ninety minutes
+reading with no measured commit while its uncommitted diff grew to 32 files, and was
+stopped; a Carbon-high single-model lane on the sibling scope committed two measured
+rounds in the same window. So a lane whose measured checkpoint regresses is given a
+decision at that checkpoint (fix it within a stated budget, or split the losing part
+out and land the rest), and a lane with no measured commit for an hour is stopped and
+its work preserved, rather than left to investigate open-ended.
 
 Across the family it is strong at repository issue fixing, app and UI
 generation, security remediation and large-context analysis (every model
