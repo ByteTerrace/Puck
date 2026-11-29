@@ -92,6 +92,7 @@ internal sealed class SdfMeshOcclusion : IDisposable {
         internal required GpuFittedBuffer Buffer;
         internal long Epoch;
         internal bool Sight;
+        internal long NearestDepthBytes;
         internal bool Marks;
         internal ulong Bytes;
         internal uint Draws;
@@ -211,7 +212,10 @@ internal sealed class SdfMeshOcclusion : IDisposable {
         var read = m_readWords.AsSpan(length: words, start: 0);
 
         ((IGpuReadbackBuffer)slot.Buffer.Buffer!).Read(System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: read));
-        if (slot.Sight) { m_sight!.Complete(slot.Epoch, slot.Sightings, read.Slice(start: SdfKernelInterfaces.MeshSightCountBase, length: SdfPortalSight.Capacity)); }
+        if (slot.Sight) {
+            m_sight!.Complete(slot.Epoch, slot.Sightings, read.Slice(start: SdfKernelInterfaces.MeshSightCountBase, length: SdfPortalSight.Capacity),
+                nearestDepthBytes: slot.NearestDepthBytes, sightOnlyReadbackBytes: ((slot.Marks || slot.Measured) ? 0L : (long)slot.Bytes));
+        }
         if (slot.Marks) {
             // A view's compaction counts the triangles it drew by level (a cluster's at its own); a cascade's marks alone say.
             var levelTriangles = (m_cascade ? ReadOnlySpan<uint>.Empty : read.Slice(start: SdfKernelInterfaces.MeshLevelTriangleBase, length: SdfKernelInterfaces.MeshLevelTriangleWords));
@@ -522,9 +526,11 @@ internal sealed class SdfMeshOcclusion : IDisposable {
         m_storage.Counts.Fit(MarkedBytes(draws: grown));
 
         if (!depth) { return; }
-        var depthBytes = (DepthWords(height: m_height, levels: m_levels, width: m_width) * sizeof(uint) * (NearChain(occlude: depth) ? 2UL : 1UL));
+        var chainBytes = DepthWords(height: m_height, levels: m_levels, width: m_width) * sizeof(uint);
+        var nearBytes = NearChain(occlude: depth) ? chainBytes : 0UL;
+        m_readbackSlots[m_slot].NearestDepthBytes = (long)nearBytes;
 
-        m_storage.Depth.Fit(depthBytes);
+        m_storage.Depth.Fit(chainBytes + nearBytes);
     }
     private GpuObjectName Name(string detail, int index = 0) => new(detail: detail, index: index, owner: m_owner, part: m_part);
     // Whether the pyramid builds its nearest chain after its farthest, which the portal sight's test over a reach of eyes

@@ -85,11 +85,24 @@ internal sealed class SdfPortalSight {
     }
     // Takes each completed verdict (bit one: the slab may show; bit two: it is hidden within the sighting's reach). A later
     // sighting's verdict replaces an earlier one, since one queue completes recordings in order.
-    internal void Complete(long epoch, Sighting?[] sightings, ReadOnlySpan<uint> verdicts) {
-        if (epoch != m_epoch) { return; }
+    internal void Complete(long epoch, Sighting?[] sightings, ReadOnlySpan<uint> verdicts, long nearestDepthBytes, long sightOnlyReadbackBytes) {
+        var queries = 0;
+        var hidden = 0;
         for (var index = 0; index < Capacity; index++) {
             if (sightings[index] is not { } sighting) { continue; }
-            m_verdicts[index] = new Verdict(Sighting: sighting, Hidden: ((verdicts[index] & 1u) == 0u), HiddenWithin: ((verdicts[index] & 2u) != 0u));
+            queries++;
+            var verdict = new Verdict(Sighting: sighting, Hidden: ((verdicts[index] & 1u) == 0u), HiddenWithin: ((verdicts[index] & 2u) != 0u));
+            if (verdict.Hidden) { hidden++; }
+            if (epoch == m_epoch) { m_verdicts[index] = verdict; }
+        }
+        var work = SdfResidencyWork.ProcessWork;
+        work.Count(kind: SdfResidencyWork.SightPasses);
+        work.Add(kind: SdfResidencyWork.SightQueries, amount: queries);
+        work.Add(kind: SdfResidencyWork.SightHidden, amount: hidden);
+        if (queries == 0) {
+            work.Count(kind: SdfResidencyWork.SightEmpty);
+            work.Add(kind: SdfResidencyWork.SightEmptyDepthBytes, amount: nearestDepthBytes);
+            work.Add(kind: SdfResidencyWork.SightEmptyReadbackBytes, amount: sightOnlyReadbackBytes);
         }
     }
 }
