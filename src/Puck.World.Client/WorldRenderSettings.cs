@@ -55,6 +55,7 @@ public sealed partial class WorldRenderSettings {
     public WorldRenderSettings(WorldRenderDefaults defaults) {
         ArgumentNullException.ThrowIfNull(argument: defaults);
 
+        m_bootNested = defaults.Nested;
         Shadows = defaults.Shadows;
         ShadowSlots = Client.WorldShadowSettings.From(render: defaults);
         AmbientOcclusion = defaults.AmbientOcclusion;

@@ -282,13 +282,7 @@ The cadence also rates changing work by its size on screen (`world.rates`,
 perceptible (`SdfUpdateRateTiers`). Each tier is a floor: the item updates at
 least that many times a second of presentation time, whatever the frames' pace.
 The far cascade stands between refreshes at least 30 times a second
-([the shadow cascades](#the-shadow-cascades)); a footprint showing a nested
-portal or session view asks for it at least 30 times a second at or below 120
-display pixels high, 15 at or below 60, 10 at or below 40 and 5 at or below 20, and holds it entirely while its glass
-covers no more than two such steps on either axis of the image showing it
-(`SdfUpdateRateTiers.ViewHeldPixels`), which bounds the held image's error to
-the glass itself ([views](motion-and-views.md)); one showing a screen's source at
-least 30 times a second once the screen stands at or below its image's height
+([the shadow cascades](#the-shadow-cascades)); a nested portal or session uses the refresh rate its quality row assigns to its display share. A zero rate holds a seeded image ([views](motion-and-views.md)). A screen source refreshes at least 30 times a second once the screen stands at or below its image's height
 on the display and 15 at or below half of it (`RenderGraphRefresh.AtLeast` on
 `RenderGraphFootprint.Refresh`, which the scheduler honours as it does a root's
 refresh, the most frequent demand winning); and a body's pose evaluation runs

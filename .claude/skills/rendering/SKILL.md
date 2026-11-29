@@ -2336,7 +2336,7 @@ counts in `sdf.transforms`, never in `records.posed`.
   session footprint and every root a filming camera gives a session it films (`RootFilmedViews`):
   the frustum test (`WorldPortalVisibility.Sees`, no facing test, since a slab's back and sides
   sample its image) against the consumer's current composed camera, then the views lever's hold of a glass
-  whose width and height are both at or below `SdfUpdateRateTiers.ViewHeldPixels` of the consumer's image.
+  whose larger dimension falls within an authored zero-refresh row (`WorldRenderSettings.NestedRefresh`).
   `PublishPanes` finishes demand after camera placement; display shares are measured before small-glass pruning.
   A reappearing view releases its rate floor immediately. Visibility reads `IWorldViewScenes.TryVisibilityCamera`,
   never the last-rendered camera retained for picking; an unknown current camera keeps demand conservatively.

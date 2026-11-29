@@ -55,6 +55,8 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     public float? DisplayHeight { get; init; }
     /// <summary>Whether a display can read this view in its own residency. An unmeasured view keeps its region.</summary>
     public bool HasDisplayDemand => !Elsewhere && Region.Height > 0f && DisplayHeight is not <= 0f;
+    /// <summary>Whether this view can read the world's shadow cascades at its selected quality.</summary>
+    public bool ReadsShadows => HasDisplayDemand && !Quality.DisableSoftShadows;
 
     /// <summary>Returns the height at which an image can show detail, bounded by its render resolution and its readers.</summary>
     public float DetailHeight(uint height) {

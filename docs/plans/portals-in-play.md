@@ -412,7 +412,7 @@ is presentation and decides nothing.
 **What a door costs today.** Each glass a view can see is a nested view: an
 instance of the render graph at the size its footprint on screen needs,
 rendered once however many consumers read it. A glass too small to matter is
-held (`SdfUpdateRateTiers.ViewHeldPixels`), a small one updates at a lower
+held (`WorldRenderSettings.NestedRefresh`), a small one updates at a lower
 rate, and each gives up what the world's nested-view table says at its share
 of the display (`WorldRenderSettings.NestedViewQuality`, `render.nested`).
 Doors seen through doors stop at `views.nestingDepth`.

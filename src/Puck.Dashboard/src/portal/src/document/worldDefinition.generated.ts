@@ -11229,6 +11229,10 @@ export type WorldNestedViewQuality = {
    * The render-scale ceiling the view renders at, in [0.125, 1] of its presented extent, below the presentation's own (the world's or device's renderScale), which every nested view keeps as its ceiling in any case. A nested view never reconstructs over time, so a reduced one is upscaled spatially. Absent keeps the presentation's.
    */
   renderScale?: number | null;
+  /**
+   * Minimum refresh rate for changing content at this share. Zero holds a seeded image. An absent rate updates on every presentation.
+   */
+  refreshHertz?: number | null;
 };
 
 export type WorldNestedViewQualityList = (WorldNestedViewQuality | null)[];

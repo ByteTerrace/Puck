@@ -107,8 +107,7 @@ public sealed partial class WorldCreationInstances {
         }
     }
     /// <summary>Records the shadow entries a dressed frame's world draws its moving casters into, fitted with that frame's
-    /// own lights and coverage (<see cref="SdfMeshShadowCascades.Fit"/>, eye-centred on its first view as the world's
-    /// shared shadows are), each as the shadows' own caster cull, the entry's light box: the next
+    /// own lights and coverage (<see cref="SdfMeshShadowCascades.Fit"/>, for each displayed shadow reader), each as the shadows' own caster cull, the entry's light box: the next
     /// <see cref="PackTransforms"/> holds no body one of them may draw. The one fit every presentation that rates a pool
     /// shares: the boot presentation's and each routed scene's.</summary>
     /// <param name="frame">The frame just dressed, whose world's shadows the pool's next pack is rated by.</param>
@@ -119,12 +118,15 @@ public sealed partial class WorldCreationInstances {
         m_rateShadows.Clear();
         m_rateShadowsKnown = true;
 
-        var cascades = SdfMeshShadowCascades.Fit(frame: frame, view: 0);
-
-        // The distant map draws the static scene alone, which holds no body.
-        for (var cascade = 0; (cascade < SdfMeshShadowCascades.DistantEntry); cascade++) {
-            if (cascades.Holds(index: cascade)) {
-                m_rateShadows.Add(item: (0, SdfMeshCull.OfLightBox(cascade: cascades[cascade])));
+        for (var view = 0; view < frame.Views.Count; view++) {
+            var reader = frame.Views[view];
+            if (!reader.ReadsShadows) { continue; }
+            var cascades = SdfMeshShadowCascades.Fit(frame: frame, view: view);
+            // The distant map draws the static scene alone.
+            for (var cascade = 0; cascade < SdfMeshShadowCascades.DistantEntry; cascade++) {
+                if (cascades.Holds(index: cascade)) {
+                    m_rateShadows.Add(item: (view, SdfMeshCull.OfLightBox(cascade: cascades[cascade])));
+                }
             }
         }
     }
@@ -276,7 +278,7 @@ public sealed partial class WorldCreationInstances {
     // cascade of any view may draw it where that view shows its shadow (the renderer's own caster cull, every body while
     // the cascades are not known).
     private bool Shown(Registration live, Vector3 center, float radius) =>
-        ((live.PoseReadPack >= (m_packCount - 1L)) || !m_rateShadowsKnown || MayShow(center: center, half: new Vector3(value: radius)));
+        ((live.PoseReadPack >= (m_packCount - 1L)) || !m_rateShadowsKnown || CastsIntoShadow(center, new Vector3(value: radius)));
     // Whether a displayed camera may see any of an axis-aligned box, or a shadow cascade may draw any of
     // it: the one test a registration's own sphere (Shown) and a held cell's box (WakeShown) both take.
     private bool MayShow(Vector3 center, Vector3 half) {
@@ -288,7 +290,11 @@ public sealed partial class WorldCreationInstances {
             }
         }
 
-        var box = new SdfMeshBox(Center: center, HalfX: halfX, HalfY: halfY, HalfZ: halfZ);
+        return CastsIntoShadow(center, half);
+    }
+
+    private bool CastsIntoShadow(Vector3 center, Vector3 half) {
+        var box = new SdfMeshBox(Center: center, HalfX: Vector3.UnitX * half.X, HalfY: Vector3.UnitY * half.Y, HalfZ: Vector3.UnitZ * half.Z);
 
         foreach (var (_, cull) in m_rateShadows) {
             if (cull.Keeps(box: box)) {

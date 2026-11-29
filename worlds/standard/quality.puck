@@ -12,6 +12,15 @@
 // lower tier to meet its frame-rate bar; `low` and `medium` are what they are only until the tiers below the highest are
 // worked out on the machines that need them. `standard.puck` imports this table, so every world importing the standard
 // answers each tier, and a world without the standard imports it by name.
+// Fraction of the display occupied by a nested image and the refresh it needs at that size.
+let nestedCadence = [
+  { share: 0.0028, hertz: 0 }
+  { share: 0.014, hertz: 5 }
+  { share: 0.028, hertz: 10 }
+  { share: 0.042, hertz: 15 }
+  { share: 0.084, hertz: 30 }
+]
+
 render {
   ambientObscurance { radius: 0.75, strength: 2.5, distanceShare: 0.25 }
   // The irradiance volume's budget: each presented frame relights at most `relightPerFrame` probes from their cached hits
@@ -117,6 +126,7 @@ render {
         renderScale: 0.75
         rayQueries: true
         nested [
+          for row in nestedCadence { { share: row.share, refreshHertz: row.hertz, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.5 } }
           { share: 0.125, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.5 }
           { share: 0.33, shadows: Low, indirectLevels: 1 }
           { share: 0.5, shadows: Medium, indirectLevels: 2 }
@@ -136,6 +146,7 @@ render {
   // itself at a fraction of the probes the world the player stands in traces. A view filling half the display or more
   // gives up nothing, so a portal walked up to is lit as the room behind it.
   nested [
+    for row in nestedCadence { { share: row.share, refreshHertz: row.hertz, shadows: Off, ambientOcclusion: false, indirectLevels: 1 } }
     { share: 0.125, shadows: Off, ambientOcclusion: false, indirectLevels: 1 }
     { share: 0.33, shadows: Medium, indirectLevels: 2 }
     { share: 0.5, indirectLevels: 2 }

@@ -52,19 +52,9 @@ public static class SdfUpdateRateTiers {
     /// (<see cref="BodyHertz"/>).</summary>
     public const float BodyPartSpeed = 2f;
     /// <summary>Gets the rates rated work takes, in hertz, fastest first: every frame, then each reduced tier, which a body's
-    /// pose (<see cref="BodyHertz"/>) and a nested view (<see cref="ViewHertz"/>) choose from by one rule
+    /// pose (<see cref="BodyHertz"/>) chooses from by
     /// (<see cref="TierFor"/>). Each divides 30 and 60, so its floor lands on an even cadence on either grid.</summary>
     public static ReadOnlySpan<int> Tiers => [EveryFrameHertz, 30, 15, 10, 5];
-    /// <summary>The share of its own height a nested view's content moves in a second at most, which the view tiers are
-    /// sized for: a viewer walking past a window, not a snap turn.</summary>
-    public const float ViewParallaxPerSecond = 0.5f;
-    /// <summary>The maximum width or height in pixels at and below which the glass a nested view shows on renders nothing and holds its latest image
-    /// (<see cref="HeldHertz"/>): two <see cref="PerceptibleStepPixels"/> steps, so whatever the destination did while
-    /// held, the held image differs from a fresh one within a patch no larger than the step pair, and the first fresh
-    /// render as the glass grows past it changes no more than that. Measured in the pixels of the image that shows the
-    /// glass: the display's for a view the display reaches, a filming camera's own for one only that camera
-    /// films.</summary>
-    public const float ViewHeldPixels = (PerceptibleStepPixels * 2f);
     /// <summary>The share of its native height at and below which a screen's image uploads at 30 Hz: a game scrolling a
     /// texel a frame steps two texels at 30 Hz, which shown at its native size or smaller is
     /// <see cref="PerceptibleStepPixels"/> or less.</summary>
@@ -104,13 +94,6 @@ public static class SdfUpdateRateTiers {
         // The on-screen speed of the fastest part, in pixels a second.
         return TierFor(screenSpeed: (pixelsPerMetre * MathF.Max(x: partSpeed, y: 0f)));
     }
-    /// <summary>Returns the rate a nested view renders at for the pixels of display height it covers: the tier at which
-    /// its content, moving <see cref="ViewParallaxPerSecond"/> of its height a second, steps at most
-    /// <see cref="PerceptibleStepPixels"/> (<see cref="TierFor"/>): every frame above 120 pixels, 30 Hz at or below them,
-    /// down to 5 Hz at or below 20.</summary>
-    /// <param name="pixels">The view's height on the display, in pixels.</param>
-    /// <returns>One of <see cref="Tiers"/>, where 60 means every frame its consumer renders.</returns>
-    public static int ViewHertz(double pixels) => TierFor(screenSpeed: (pixels * ViewParallaxPerSecond));
     /// <summary>Returns the slowest of <see cref="Tiers"/> at which content moving across the screen at a speed steps at most
     /// <see cref="PerceptibleStepPixels"/> in one period: the speed at most the step times the tier.</summary>
     /// <param name="screenSpeed">The content's speed on the screen, in pixels a second.</param>
@@ -384,7 +367,7 @@ public static class SdfUpdateRateCounts {
         Held: new WorkKind(name: $"sdf.rates.shadow-{name}.held", unit: "uploads", workClass: WorkClass.Pacing)))];
     /// <summary>Counts each frame a nested view was shown at a reduced rate.</summary>
     public static readonly WorkKind ViewsRated = new(name: "sdf.rates.views.rated", unit: "footprints", workClass: WorkClass.Pacing);
-    /// <summary>Counts each frame a nested view's glass was shown too small to render (<see cref="SdfUpdateRateTiers.ViewHeldPixels"/>),
+    /// <summary>Counts each frame a nested view's glass was shown too small to render under its authored row,
     /// holding its latest image.</summary>
     public static readonly WorkKind ViewsHeld = new(name: "sdf.rates.views.held", unit: "footprints", workClass: WorkClass.Pacing);
     /// <summary>Counts portal instances a completed render schedule drew.</summary>

@@ -5793,12 +5793,7 @@ Looks and rules of play held in engine code:
 
 - [medium] A sky layer without an authored luminance reads
   `SdfSky.DefaultLuminance`. Move that luminance to the standard sky recipes.
-- [medium] Three looks the rendering research found in engine code, each with
-  the authored home [its looks table](rendering-research/step-designs.md#where-each-look-is-authored)
-  names: the share of its
-  own exposure a window's world applies (`SdfPhotometry.WindowAdaptation`);
-  and the shares of the display at which a nested view's update rate steps
-  down (`SdfUpdateRateTiers.ViewHertz`).
+- [medium] Author the share of its own exposure a window applies (`SdfPhotometry.WindowAdaptation`) through [the looks table](rendering-research/step-designs.md#where-each-look-is-authored).
 - [medium] The opening ripple's feel and look are engine constants: reach,
   margin and strengths in `WorldOpeningRipples`, the lifetime and clock period
   mirrored in C# and HLSL (`SdfScreenRipple`), and the amplitudes, speeds,

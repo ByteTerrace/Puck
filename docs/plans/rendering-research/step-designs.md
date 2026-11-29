@@ -197,7 +197,7 @@ is the mechanism and its neutral default, never the value.
 | What a fixed-refresh display shows when the loop cannot hold its rate | A presentation setting beside the quality presets, which a player's option overrides | To build with decision 15, over `PresentPacingPolicy` | Frames as they arrive |
 | The back of a portal's glass | A property of the portal | To build. Decision 14's fitted window culls by facing where the authored back shows no image | No image |
 | How much of its own exposure a window's world applies before the viewer applies the rest | A member beside the exposure settings | To build with decision 5, replacing the constant `SdfPhotometry.WindowAdaptation`. The standard package authors today's three quarters | None of its own: the viewer's exposure alone |
-| The share of the display at which a nested view's update rate steps down | Members of the quality presets | To build with decision 14, replacing the thresholds behind `SdfUpdateRateTiers.ViewHertz` | Every view at the display's rate |
+| The share of the display at which a nested view's update rate steps down | Members of the quality presets | Authored by `WorldNestedViewQuality.RefreshHertz` | Every view at the display's rate |
 
 No step of the build order waits for a look to be chosen. A mechanism lands
 with its neutral default and with the standard package's value beside it.

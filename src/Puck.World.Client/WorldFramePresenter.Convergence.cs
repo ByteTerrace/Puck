@@ -16,10 +16,12 @@ public sealed partial class WorldFramePresenter {
     private long ViewCut(int index, object source, long revision) {
         if (index == m_viewCuts.Count) {
             m_viewCuts.Add(item: (source, revision, 0));
+            m_graphs?.InvalidateDisplayShares();
         }
         var previous = m_viewCuts[index];
 
         if (!ReferenceEquals(objA: previous.Source, objB: source) || (previous.Revision != revision)) {
+            m_graphs?.InvalidateDisplayShares();
             previous = (source, revision, (previous.Cut + 1));
             m_viewCuts[index] = previous;
         }

@@ -14,11 +14,18 @@ namespace Puck.World.Presentation.Tests;
 // The world.rates views lever (SdfUpdateRates.Views): a session whose glass covers few pixels of the display renders at a
 // reduced rate through its footprint's refresh, and every frame its consumer renders while the lever is off.
 public sealed partial class WorldViewPaneMappingLawTests {
+    private static readonly WorldRenderDefaults RatedGlassDefaults = new(Nested: [
+        new(4f / 64f, RefreshHertz: 0),
+        new(20f / 64f, RefreshHertz: 5),
+        new(40f / 64f, RefreshHertz: 10),
+        new(60f / 64f, RefreshHertz: 15),
+        new(1f, RefreshHertz: 30),
+    ]);
     [Fact]
     public void APortalResumesOnTheFrameTheCameraTurnsBackEvenBeforeItsRatePeriod() {
         _ = ShowTwoWorlds();
         m_host.ViewScenes = new GlassScenes(Arriving: false, Glass: FacingScreen(index: 0, source: new WorldScreenSource.Session(Destination: "beyond")));
-        m_host.RenderSettings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) { UpdateRates = SdfUpdateRates.Views };
+        m_host.RenderSettings = new WorldRenderSettings(defaults: RatedGlassDefaults) { UpdateRates = SdfUpdateRates.Views };
         m_rate = Paced60;
         Frame(pane: null);
         Assert.Equal(expected: 1, actual: RendersOf(instance: BootSession));
@@ -40,7 +47,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
     public void AShortButWideGlassIsNotHeldAsAFourPixelPatch() {
         _ = ShowTwoWorlds();
         m_host.ViewScenes = new GlassScenes(Arriving: false, Glass: FacingScreen(index: 0, source: new WorldScreenSource.Session(Destination: "beyond")) with { HalfHeight = 0.01f });
-        m_host.RenderSettings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) { UpdateRates = SdfUpdateRates.Views };
+        m_host.RenderSettings = new WorldRenderSettings(defaults: RatedGlassDefaults) { UpdateRates = SdfUpdateRates.Views };
         m_rate = Paced60;
         var renders = 0;
         for (var frame = 0; frame < 12; frame++) {
@@ -55,7 +62,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
     public void AHeldPortalResumesWhenItsConsumerGrowsInTheSameFrame() {
         _ = ShowTwoWorlds();
         m_host.ViewScenes = new GlassScenes(Arriving: false, Glass: FacingScreen(index: 0, source: new WorldScreenSource.Session(Destination: "beyond")));
-        m_host.RenderSettings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) { UpdateRates = SdfUpdateRates.Views };
+        m_host.RenderSettings = new WorldRenderSettings(defaults: RatedGlassDefaults) { UpdateRates = SdfUpdateRates.Views };
         m_rate = Paced60;
         for (var index = 0; index < m_views.Count; index++) {
             m_views[index] = m_views[index] with { Region = new NormalizedRect(X: 0f, Y: 0f, Width: 0.01f, Height: 0.01f) };
@@ -76,7 +83,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
         _ = ShowTwoWorlds();
         m_host.ViewScenes = new GlassScenes(Arriving: false, Glass: FacingScreen(index: 0, source: new WorldScreenSource.Session(Destination: "beyond")));
 
-        var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) {
+        var settings = new WorldRenderSettings(defaults: RatedGlassDefaults) {
             UpdateRates = (rated ? SdfUpdateRates.All : SdfUpdateRates.None),
         };
 
@@ -135,7 +142,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
         _ = ShowTwoWorlds();
         m_host.ViewScenes = new EveryGlassScenes(Glass: FacingScreen(index: 0, source: new WorldScreenSource.Session(Destination: "beyond")));
 
-        var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) { UpdateRates = SdfUpdateRates.Views };
+        var settings = new WorldRenderSettings(defaults: RatedGlassDefaults) { UpdateRates = SdfUpdateRates.Views };
 
         m_host.RenderSettings = settings;
         m_rate = Paced60;
@@ -190,7 +197,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
             return WorldPortalGlass.Found;
         }
     }
-    // THE LAW: a session whose glass its consumer sees at no more than SdfUpdateRateTiers.ViewHeldPixels renders once,
+    // THE LAW: a session whose glass its consumer sees at no more than 4 renders once,
     // then holds that image until it grows, while the views lever is on; a settled capture renders it every frame it is
     // pending. The glass stands 200 m beyond the camera, half a pixel of the 64-pixel view: its first frame, before the
     // consumer's camera is known, renders it (an instance that never rendered is never held), and every later frame holds
@@ -204,7 +211,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
             Origin = new DocumentVector3(value: new Vector3(x: 0f, y: 1f, z: -200f)),
         }));
 
-        var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) {
+        var settings = new WorldRenderSettings(defaults: RatedGlassDefaults) {
             UpdateRates = (rated ? SdfUpdateRates.All : SdfUpdateRates.None),
         };
 
@@ -226,7 +233,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
 
             Assert.Equal(expected: BootSession, actual: reading.Name);
             Assert.Equal(expected: SdfUpdateRateTiers.HeldHertz, actual: reading.Hertz);
-            Assert.InRange(actual: reading.Size, high: SdfUpdateRateTiers.ViewHeldPixels, low: 0d);
+            Assert.InRange(actual: reading.Size, high: 4, low: 0d);
         }
 
         m_instances.SettledCapturePath = "still.png";
@@ -290,7 +297,7 @@ public sealed partial class WorldViewPaneMappingLawTests {
         ]));
         m_host.ViewScenes = new HeldChainScenes(Held: held);
 
-        var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) { UpdateRates = SdfUpdateRates.Views };
+        var settings = new WorldRenderSettings(defaults: RatedGlassDefaults) { UpdateRates = SdfUpdateRates.Views };
 
         m_host.RenderSettings = settings;
         m_rate = Paced60;

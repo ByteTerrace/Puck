@@ -5195,6 +5195,7 @@ public static partial class WorldModelShape {
                 M("ambientOcclusion", typeof(global::System.Nullable<global::System.Boolean>), typeof(global::Puck.World.WorldNestedViewQuality), "AmbientOcclusion", Read | Write, static value => ((global::Puck.World.WorldNestedViewQuality)value).AmbientOcclusion),
                 M("indirectLevels", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.WorldNestedViewQuality), "IndirectLevels", Read | Write, static value => ((global::Puck.World.WorldNestedViewQuality)value).IndirectLevels),
                 M("renderScale", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldNestedViewQuality), "RenderScale", Read | Write, static value => ((global::Puck.World.WorldNestedViewQuality)value).RenderScale),
+                M("refreshHertz", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.WorldNestedViewQuality), "RefreshHertz", Read | Write, static value => ((global::Puck.World.WorldNestedViewQuality)value).RefreshHertz),
             ],
             []),
         T(typeof(global::Puck.World.WorldNetOpening), true, JsonTypeInfoKind.Object, null,

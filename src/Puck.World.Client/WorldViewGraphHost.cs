@@ -2116,8 +2116,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
     }
     // The one decision whether a consumer's image shows a session's glass this frame (PortalCoverage), and whether that
-    // glass is large enough to render: a glass seen at no more than SdfUpdateRateTiers.ViewHeldPixels of the consumer's
-    // image is Small and holds its latest image (HoldsGlass). Every footprint and every filming camera's root of a session
+    // glass is large enough to render: a glass within its authored hold threshold is Small and holds its latest image (HoldsGlass). Every footprint and every filming camera's root of a session
     // takes its demand from here. The occlusion answer is read once an edge a frame.
     private PortalSight PortalSightOf(int edge, (double Width, double Height) pixels, out (double Width, double Height) coverage, out int glass, in FootprintFrame frame) {
         var sight = frame.PortalCoverage(

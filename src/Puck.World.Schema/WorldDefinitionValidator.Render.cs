@@ -64,6 +64,9 @@ public static partial class WorldDefinitionValidator {
             if (row.IndirectLevels is <= 0) {
                 errors.Add(item: $"{path}[{index}].indirectLevels is {row.IndirectLevels}; a view reads at least the coarsest level.");
             }
+            if (row.RefreshHertz < 0) {
+                errors.Add(item: $"{path}[{index}].refreshHertz must be nonnegative.");
+            }
             if (row.RenderScale is { } scale) {
                 RequireRange(scale, 0.125f, 1f, $"{path}[{index}].renderScale", errors);
             }

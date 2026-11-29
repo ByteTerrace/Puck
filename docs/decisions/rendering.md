@@ -460,7 +460,10 @@ The frame carries display height separately from render resolution. An
 undisplayed view requests no detail. A displayed view asks for detail up to
 the smaller of its output height and the height at which it is seen.
 `SdfMeshDemand` combines readers in world space and the residency selector
-owns their shared storage.
+owns their shared storage. The quality table sets the minimum refresh rate at
+each display share through `WorldNestedViewQuality.RefreshHertz`. A zero rate
+holds a seeded image. An absent rate requests every frame. A camera cut drops
+the previous display shares so a newly visible reader can request its image.
 
 For a light, caster, probe or pose the reader can be indirect. A caster can
 shade a receiver on screen, another rig can read a pose, and a visible

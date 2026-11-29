@@ -488,9 +488,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         foreach (var anchor in m_anchors) { anchor.View = -1; }
         for (var view = 0; (view < views); view++) {
             m_viewAnchors[view] = -1;
-            if (frame.Views[view].Quality.DisableSoftShadows) { continue; }
+            var reader = frame.Views[view];
+            if (!reader.ReadsShadows) { continue; }
 
-            var eye = frame.Views[view].Camera.Position;
+            var eye = reader.Camera.Position;
             var cell = SdfMeshShadowCascades.CellOf(eye: eye, reach: SdfMeshShadowCascades.ReachOf(frame: frame, index: SdfMeshShadowCascades.NearEntry));
             var chosen = -1;
 

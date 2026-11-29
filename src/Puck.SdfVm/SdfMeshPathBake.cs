@@ -3968,6 +3968,10 @@ public sealed partial class SdfMeshPathBake {
         public SdfMesh? Floor => (AtFloor ? Mesh : m_floor);
         // The kept floor where it is of the group's own shape.
         public SdfMesh? CurrentFloor => (((m_floor is { } floor) && (m_floorShape == Shape)) ? floor : null);
+        // A replacement at the exact baked geometry may use this floor immediately, in its own material order.
+        public SdfMesh? AcquireFloorFor(Group planned) => (!planned.Live && FloorGeometry == planned.Sealed && CurrentFloor is { } kept)
+            ? FloorIn(carried: m_floorMaterials, floor: kept, geometry: FloorGeometry, wanted: planned.MaterialOrder)
+            : null;
         // The group's own product, once it has landed: not the stand-in it took from the group it replaced.
         private SdfMesh? OwnProduct => ((Done && (m_mesh is { } mesh) && !ReferenceEquals(objA: mesh, objB: m_standIn)) ? mesh : null);
 

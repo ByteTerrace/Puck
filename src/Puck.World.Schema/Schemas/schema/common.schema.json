@@ -198,6 +198,14 @@
             "null"
           ],
           "default": null
+        },
+        "refreshHertz": {
+          "description": "Minimum refresh rate for changing content at this share. Zero holds a seeded image. An absent rate updates on every presentation.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [

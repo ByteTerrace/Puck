@@ -586,12 +586,15 @@ public sealed record WorldFarShadows(int Hertz, float TurnDegrees = 0f) {
 /// the presentation's own (the world's or device's <c>renderScale</c>), which every nested view keeps as its ceiling in any
 /// case. A nested view never reconstructs over time, so a reduced one is upscaled spatially. Absent keeps the
 /// presentation's.</param>
+/// <param name="RefreshHertz">Minimum refresh rate for changing content at this share. Zero holds a seeded image.
+/// An absent rate updates on every presentation.</param>
 public sealed record WorldNestedViewQuality(
     float Share,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShadowTier? Shadows = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AmbientOcclusion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? IndirectLevels = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? RenderScale = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? RenderScale = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RefreshHertz = null);
 /// <summary>Authored tier, sources, bounce depth and receiver application for the baked-mesh path's irradiance volume.</summary>
 /// <param name="Sources">Bindable source gains in [0, 1]; absent gains are one.</param>
 /// <param name="Bounces">Feedback sweeps after the direct sweep, capped by the selected tier. Absent uses that tier's limit.</param>

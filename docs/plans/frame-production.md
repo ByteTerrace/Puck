@@ -91,12 +91,10 @@ camera on a screen, a sky view of another world) is a render-graph instance
 with its own passes, storage and recording job, and a window nested in a
 window is another instance: the debug world's fifteen paintings, nested two
 deep, install about 150 instances. Their cadence is earned already, from the
-display height they cover (`SdfUpdateRateTiers.ViewHertz`). Three things are
+display height they cover (`WorldRenderSettings.NestedRefresh`). Three things are
 not earned:
 
-- **Cadence does not follow motion.** The tiers assume content moving half
-  the view's height a second (`SdfUpdateRateTiers.ViewParallaxPerSecond`)
-  whatever the viewer and the destination do. A view's rate comes instead
+- **Cadence does not follow motion.** The authored rows choose a rate from screen share alone. A view's rate comes instead
   from what moves in it: its camera's measured motion across its image (the
   viewer's parallax through the glass) and the fastest content its world
   reports, under the same perceptible step. A viewer standing before a still

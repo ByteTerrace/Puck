@@ -353,9 +353,6 @@ public sealed class WorldCreationInstancesRateLawTests {
         Assert.Equal(expected: 60, actual: SdfUpdateRateTiers.BodyHertz(partSpeed: float.PositiveInfinity, pixelsPerMetre: 0.5f, shownElsewhere: false));
         Assert.Equal(expected: 60, actual: SdfUpdateRateTiers.BodyHertz(partSpeed: float.PositiveInfinity, pixelsPerMetre: 0f, shownElsewhere: true));
         Assert.Equal(expected: SdfUpdateRateTiers.HeldHertz, actual: SdfUpdateRateTiers.BodyHertz(partSpeed: float.PositiveInfinity, pixelsPerMetre: 0f, shownElsewhere: false));
-        Assert.Equal(expected: 60, actual: SdfUpdateRateTiers.ViewHertz(pixels: 121d));
-        Assert.Equal(expected: 30, actual: SdfUpdateRateTiers.ViewHertz(pixels: 120d));
-        Assert.Equal(expected: 15, actual: SdfUpdateRateTiers.ViewHertz(pixels: 60d));
         Assert.Equal(expected: 60, actual: SdfUpdateRateTiers.ScreenHertz(share: 1.1d));
         Assert.Equal(expected: 30, actual: SdfUpdateRateTiers.ScreenHertz(share: 1d));
         Assert.Equal(expected: 15, actual: SdfUpdateRateTiers.ScreenHertz(share: 0.5d));

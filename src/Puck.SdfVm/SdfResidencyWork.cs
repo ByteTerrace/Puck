@@ -80,6 +80,8 @@ public static class SdfResidencyWork {
     /// <summary>Counts replacements started for groups whose last measure found no demand point. Includes a coarser
     /// replacement that releases detail as well as one that has to bake.</summary>
     public static readonly WorkKind TierStartsWithoutDemand = new(name: "sdf.residency.tiers.started-without-demand", unit: "groups", workClass: WorkClass.Pacing);
+    /// <summary>Counts replacement jobs requiring a load or bake after memory reuse for a group with no display demand.</summary>
+    public static readonly WorkKind TierJobsWithoutDemand = new(name: "sdf.residency.tiers.jobs-without-demand", unit: "groups", workClass: WorkClass.Pacing);
     /// <summary>Counts staged mesh demand points from cameras occupying zero pixels in the last composed display.</summary>
     public static readonly WorkKind UndisplayedDemandPoints = new(name: "sdf.residency.demand.undisplayed", unit: "views", workClass: WorkClass.Pacing);
     /// <summary>Counts the rows a staging judged because the slot they ride moved.</summary>
@@ -108,5 +110,5 @@ public static class SdfResidencyWork {
 
     /// <summary>Gets the process's residency counts.</summary>
     public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandRenewed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
-        TierStartsWithoutDemand, UndisplayedDemandPoints, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
+        TierJobsWithoutDemand, TierStartsWithoutDemand, UndisplayedDemandPoints, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
 }

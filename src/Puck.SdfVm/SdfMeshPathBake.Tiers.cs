@@ -444,6 +444,13 @@ public sealed partial class SdfMeshPathBake {
             var led = ((board is not null) && board.TryGet(demanded: demanded, shape: group.Shape, tier: out leadTier));
 
             if (led) { demanded = leadTier; }
+            else if (float.IsPositiveInfinity(pixel) && (demanded > resident)) {
+                // A reader can return on a cut. Release detail to the floor already held for this shape.
+                // Keep the current product until a reader or a real eviction requires another bake.
+                demanded = (group.CurrentFloor is not null && !group.Live && group.FloorVerdict?.Declined != true)
+                    ? Math.Clamp(value: group.KeptFloorTier, min: resident, max: demanded)
+                    : resident;
+            }
 
             // A lattice past the floor steps over a part thinner than its cells, and one that meshed nothing covers
             // nothing: the group owes the rung below it, down to its floor, whatever its demand asks.
@@ -895,14 +902,15 @@ public sealed partial class SdfMeshPathBake {
             CountRungMissed(asked: group, drawn: old.Tier, why: (group.FirstDetail ? "first-detail" : ((group.Tier < old.Tier) ? "finer" : "coarser")));
         }
         // A bake takes a stored rung that answers the tier asked before it bakes one the store lacks.
-        if (DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group) is { } rung) {
+        var floor = old.AcquireFloorFor(planned: group);
+        if (floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group) is { } rung) {
             rung.FirstDetail = group.FirstDetail;
             rung.RetierDeltaBytes = group.RetierDeltaBytes;
             rung.OwedFrames = group.OwedFrames;
             rung.InheritLive(from: old);
             group.Retired = true;
             group = rung;
-        } else if (group.FirstDetail && old.Stored && !group.Live && !Stores(group: group, identity: Identity.Value)) {
+        } else if (floor is null && group.FirstDetail && old.Stored && !group.Live && !Stores(group: group, identity: Identity.Value)) {
             // A first detail raising a floor the store brought, whose tier no stored rung answers, is no arrival's own
             // bake: the run that stored the floor held that tier back or never asked it. It is left to the tier
             // decisions as an owed finer tier, under the hold and the budget, rather than baked outside them.
@@ -921,7 +929,8 @@ public sealed partial class SdfMeshPathBake {
         ShowReplaced(group: group, old: old);
         // The mesh of the geometry, or for a dynamic group the latest of its form, baked at another pose, as an
         // arriving group takes one (Place).
-        if (Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out var baked) ||
+        var baked = floor;
+        if (baked is not null || Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked) ||
             (group.Dynamic && Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked))) {
             Draw(group: group, mesh: baked);
             group.Done = true;
@@ -929,6 +938,7 @@ public sealed partial class SdfMeshPathBake {
             return TierStart.Landed;
         }
 
+        if (float.IsPositiveInfinity(old.DemandPixel)) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierJobsWithoutDemand); }
         CountStarted(how: Start(group: group));
 
         return TierStart.Baking;

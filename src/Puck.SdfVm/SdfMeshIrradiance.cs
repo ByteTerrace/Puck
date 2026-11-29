@@ -931,12 +931,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private readonly ref struct GateScope(Lock gate) {
         public void Dispose() => gate.Exit();
     }
-    // The camera the window follows: the first view's. While another residency renders that view
-    // (SdfViewSnapshot.Elsewhere: its seat is presented in another world, its camera in that world's coordinates) the
-    // window holds where it stood, about where the seat left this world and will come back to it.
-    private Vector3 WindowCamera(SdfFrame frame) => ((frame.Views[0].Elsewhere && m_windowValid)
-        ? m_camera
-        : frame.Views[0].Camera.Position);
 
     /// <summary>Advances the volume for a frame as <see cref="Stage(SdfFrame, SdfWorldTables, SdfIndirectTier, bool)"/>
     /// does, writing the volume table through a delegate rather than a residency's tables.</summary>
@@ -960,6 +954,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (frame.Views.Count == 0) { return default; }
 
         using (EnterStaging()) {
+            CaptureViewCameras(frame: frame);
             if (m_gpuReattach) {
                 // A replaced device stops its jobs first. Let their coordinator unwind before resetting its allocations.
                 if ((m_worker is { IsCompleted: false }) || (m_gpuCameraSampleTask is { IsCompleted: false })) { return default; }
@@ -972,6 +967,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 // The new tables hold no table and the new service no feedback.
                 ForgetPublication();
             }
+            if (m_viewCameras.Length == 0) { return default; }
         }
 
         // A lighting-converged frame's own work (its scene, its windows' refill, the background trace's yield and the
@@ -1017,8 +1013,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             RefreshLighting(frame: frame, layout: layout, lights: (lights ?? frame.Lights));
             Grant(budget: frame.IndirectBudget);
             if (!m_owed && m_nextLightCheck != 0 && Time.GetTimestamp() >= m_nextLightCheck) { Owe(); }
-            m_camera = WindowCamera(frame: frame);
-            CaptureViewCameras(frame: frame);
+            m_camera = m_viewCameras[0].Position;
             if (m_cameraSamples.Length != frame.Views.Count) {
                 m_cameraSamples = new CameraSample?[frame.Views.Count];
                 m_nextCameraSample = 0;
@@ -1040,7 +1035,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_layout = layout;
 
             foreach (var level in m_levels) {
-                var low = WindowLow(current: level.Low, frame: frame, layout: layout, level: level.Index, resizing: resizing);
+                var low = WindowLow(current: level.Low, layout: layout, level: level.Index, resizing: resizing);
 
                 if (resizing || (low != level.Low)) {
                     level.Low = low;
@@ -1487,10 +1482,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // across rather than as much behind it, and the camera stays a quarter of the window inside its back face; a view
     // looking straight up or down keeps its camera. A coarser level centres on the camera: its window already reaches
     // past the finest one's on every side.
-    private Vector3 WindowAnchor(SdfFrame frame, Layout layout, int level) {
-        var camera = frame.Views[0].Camera;
+    private Vector3 WindowAnchor(Layout layout, int level) {
+        var camera = m_viewCameras[0];
 
-        if ((level != 0) || frame.Views[0].Elsewhere) { return m_camera; }
+        if (level != 0) { return m_camera; }
 
         var ahead = new Vector3(x: camera.Forward.X, y: 0f, z: camera.Forward.Z);
         var length = ahead.Length();
@@ -1538,10 +1533,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // long as its anchor stays in the middle (a turn in place never moves the camera), and a camera walking backward
     // recentres before it nears the back face. The anchor and the camera always fit together: the anchor stands a
     // quarter of the horizontal extent ahead, inside the middle's three quarters.
-    private (int X, int Y, int Z) WindowLow(SdfFrame frame, int level, Layout layout, (int X, int Y, int Z) current, bool resizing) {
+    private (int X, int Y, int Z) WindowLow(int level, Layout layout, (int X, int Y, int Z) current, bool resizing) {
         var spacing = layout.SpacingOf(level: level);
         var dims = layout.DimsOf(level: level);
-        var anchor = SdfMeshLattice.CellOf(cell: spacing, point: WindowAnchor(frame: frame, layout: layout, level: level));
+        var anchor = SdfMeshLattice.CellOf(cell: spacing, point: WindowAnchor(layout: layout, level: level));
         var camera = SdfMeshLattice.CellOf(cell: spacing, point: m_camera);
         // The box the window centres on, and the box it keeps in its middle: the same with the first camera.
         var low = anchor;
@@ -1549,11 +1544,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var keptLow = Min(a: anchor, b: camera);
         var keptHigh = Max(a: anchor, b: camera);
 
-        for (var index = 1; (index < frame.Views.Count); index++) {
-            var view = frame.Views[index];
-            var position = view.Camera.Position;
+        for (var index = 1; (index < m_viewCameras.Length); index++) {
+            var position = m_viewCameras[index].Position;
 
-            if (view.Elsewhere || !float.IsFinite(f: position.X) || !float.IsFinite(f: position.Y) || !float.IsFinite(f: position.Z)) { continue; }
+            if (!float.IsFinite(f: position.X) || !float.IsFinite(f: position.Y) || !float.IsFinite(f: position.Z)) { continue; }
 
             var cell = SdfMeshLattice.CellOf(cell: spacing, point: position);
 
@@ -1849,11 +1843,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var views = frame.Views;
         var count = 0;
 
-        for (var view = 0; (view < views.Count); view++) { if (!views[view].Elsewhere) { count++; } }
+        for (var view = 0; (view < views.Count); view++) { if (views[view].HasDisplayDemand) { count++; } }
         if (m_viewCameras.Length != count) { m_viewCameras = new CameraSnapshot[count]; }
         var index = 0;
 
-        for (var view = 0; (view < views.Count); view++) { if (!views[view].Elsewhere) { m_viewCameras[index++] = views[view].Camera; } }
+        for (var view = 0; (view < views.Count); view++) { if (views[view].HasDisplayDemand) { m_viewCameras[index++] = views[view].Camera; } }
     }
     // Whether a view camera may read a probe: its frustum, every plane moved out by `reach` metres, meets the probe's
     // trilinear support, the box a spacing about its centre each way, in which lies every receiver whose gather weighs it.
