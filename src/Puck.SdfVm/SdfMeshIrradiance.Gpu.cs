@@ -89,8 +89,8 @@ public sealed partial class SdfMeshIrradiance {
         get { lock (m_gate) { return (m_gpuReattach || m_republishOwed); } }
     }
 
-    // Allocation tokens never repeat. Selection validates both words on the device, so a cached CPU description
-    // cannot reuse hits after its slot was reclaimed. Only the coordinator allocates or frees, between jobs.
+    // Allocation tokens never repeat. A published probe names its token only after the committing device job
+    // completed. Reclaim, resize and device reattachment invalidate that ownership before the worker can reuse it.
     // The device hit cache holds GpuHitCapacity slots: every window cell's owner, plus two fresh slots for each probe a
     // batch places (its first trace and the trial it keeps, PlaceBatch), so it follows the published tier. A placement
     // round's other trials borrow free slots only until the round lands, and never more than are free.
@@ -169,8 +169,7 @@ public sealed partial class SdfMeshIrradiance {
         var now = Time.GetTimestamp();
         candidates.Clear();
         var deferred = false;
-        // Nothing reads cached hits for a skipped row. The selector validates the allocation token on the device
-        // for every row that can consume those hits, including a rebase across changed geometry.
+        // Only a probe published into the current slot can carry its hits into a relight.
         for (var level = layout.Finest; level < m_levels.Length; level++) {
             var low = snapshot.Lows[level];
             var dims = layout.DimsOf(level);
@@ -226,21 +225,22 @@ public sealed partial class SdfMeshIrradiance {
             var spacing = snapshot.Layout.SpacingOf(level);
             var center = new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * spacing;
             var geometry = probe.Geometry;
-            if (geometry != snapshot.Geometry) {
-                // A changed placement always traces. If no changed box can reach any recorded ray,
-                // only the allocation token needs checking. Both proofs use the CPU trace's change tree.
-                var placement = 1.5f * spacing + new Vector3(SdfMeshIrradianceProbe.Clearance);
-                if (MeetsChange(snapshot.Changes, geometry, center - placement, center + placement)) {
-                    candidates[index] = candidate with { Trace = true, ValidateHits = false };
-                    placements++;
-                    continue;
-                }
-                var origin = center + probe.Offset;
-                var reach = new Vector3(Extended(probe.Reach));
-                if (!MeetsChange(snapshot.Changes, geometry, origin - reach, origin + reach)) {
-                    geometry = snapshot.Geometry;
-                    untouched++;
-                }
+            if (geometry == snapshot.Geometry) {
+                candidates[index] = candidate with { Trace = false, ValidateHits = false };
+                continue;
+            }
+            var placement = 1.5f * spacing + new Vector3(SdfMeshIrradianceProbe.Clearance);
+            if (MeetsChange(snapshot.Changes, geometry, center - placement, center + placement)) {
+                candidates[index] = candidate with { Trace = true, ValidateHits = false };
+                placements++;
+                continue;
+            }
+            var origin = center + probe.Offset;
+            var reach = new Vector3(Extended(probe.Reach));
+            if (!MeetsChange(snapshot.Changes, geometry, origin - reach, origin + reach)) {
+                candidates[index] = candidate with { Trace = false, ValidateHits = false };
+                untouched++;
+                continue;
             }
             indices[selections] = index;
             origins[selections] = new(center, probe.Reach);
@@ -264,7 +264,8 @@ public sealed partial class SdfMeshIrradiance {
             m_packedGeometry = snapshot.Geometry;
         }
         var selected = GpuTrace!.Select(snapshot.Scene, origins.AsMemory(0, selections),
-            input.AsMemory(0, selections * SdfMeshProbeRelight.SelectionInputWords), m_gpuSelectionRows, GpuHitCapacity, answer: GpuAnswer);
+            input.AsMemory(0, selections * SdfMeshProbeRelight.SelectionInputWords), m_gpuSelectionRows, GpuHitCapacity,
+            geometry: snapshot.Geometry, window: snapshot.WindowVersion, answer: GpuAnswer);
         for (var i = 0; i < selections; i++) {
             var index = indices[i];
             candidates[index] = candidates[index] with { Trace = selected[i] != 0, ValidateHits = false };

@@ -298,7 +298,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind OutsideTraced = Registry.Declare(name: "sdf.mesh-gi.outside-traced", unit: "probes", workClass: WorkClass.Pacing);
     /// <summary>Counts changed probe placements that must retrace without testing old hits on the device.</summary>
     public static readonly WorkKind ChangedPlacements = Registry.Declare(name: "sdf.mesh-gi.changed-placements", unit: "probes", workClass: WorkClass.Pacing);
-    /// <summary>Counts retained hit sets whose whole reach missed the changed geometry and need only their allocation token checked.</summary>
+    /// <summary>Counts published hit sets reused because every change missed their recorded reach.</summary>
     public static readonly WorkKind UnchangedReach = Registry.Declare(name: "sdf.mesh-gi.unchanged-reach", unit: "probes", workClass: WorkClass.Pacing);
     /// <summary>Counts landed relights whose interpolation support lay outside every camera in the selection snapshot.
     /// Other probes can still read their bounce.</summary>

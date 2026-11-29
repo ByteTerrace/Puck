@@ -553,12 +553,12 @@ read again is refilled and republished whole.
   below `CutDepth` stand as leaves of their bounds, which name more probes but
   never fewer. A layout or reach change, a draw with no box, or a probe older
   than the last `MaxChanges` changes retraces.
-- A selection is cut like a trace (`SdfMeshProbeGpuWork.Select`): jobs of
-  the probes whose expected tests (`SelectTestsOf`: a ray walk per hierarchy
-  level of each newer change) fit the live frame allowance
-  (`SdfGpuWorkBudget.FrameAllowanceSeconds`) at the measured rate, each answered
-  before the next is submitted. `sdf-probe-select` reads the rows
-  `SdfMeshIrradiance.SelectionRows` packs: the header rows, a row a change, then two a node.
+- A probe whose published slot still belongs to it can reuse its hits immediately
+  when geometry stands or all changes miss its reach. A change at its placement
+  requires a trace. Only the remaining probes reach `SdfMeshProbeGpuWork.Select`.
+  Each workgroup tests one probe's rays in parallel against the changed boxes in
+  `SdfMeshIrradiance.SelectionRows`. The service drops queued selection and relight
+  jobs when their scene or destination window expires.
   `most-job` prints a selection's `changes`, `change-nodes` and `tests`.
 - Four reflected angular taps reconstruct local surface patches from first-hit
   positions and signed octahedral normal bytes. Join taps only when their normals
