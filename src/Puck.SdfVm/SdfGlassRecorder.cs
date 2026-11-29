@@ -60,9 +60,10 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         LeaveView();
     }
     // The pass's detail rows (passes/sdf-glass-stage.hlsli, CSMain), each counted as steps: the tiles the list dispatched a
-    // group for and those of them that show glass, spatially served near pixels, and the later interfaces' and a starting medium's gathers.
+    // group for and those of them that show glass, spatially served near pixels, far interfaces reusing the near layer's
+    // probe/light state, and curved/custom far interfaces that walk lights of their own.
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => ShadeDetails;
-    private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "spatial-pixels", "far-gathers", "medium-gathers"];
+    private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "spatial-pixels", "far-reused", "far-light-walks"];
     public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) =>
         m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassShade, temporal: m_temporal, context: in context, reads: reads);
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {

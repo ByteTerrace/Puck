@@ -25,6 +25,7 @@ public static partial class WorldDefinitionValidator {
         if (definition.Render.FarProduct?.Refusal(path: "render.farProduct") is { } farProduct) { errors.Add(item: farProduct); }
         if (definition.Render.ViewsRate?.Refusal(path: "render.viewsRate") is { } rate) { errors.Add(item: rate); }
         if (definition.Render.Reflections?.Refusal(path: "render.reflections") is { } reflections) { errors.Add(item: reflections); }
+        if (definition.Render.Surface?.Refusal(path: "render.surface") is { } surface) { errors.Add(item: surface); }
         if (definition.Render.FarShadows?.Refusal(path: "render.farShadows") is { } far) { errors.Add(item: far); }
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
 

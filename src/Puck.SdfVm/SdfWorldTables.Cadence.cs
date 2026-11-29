@@ -86,7 +86,7 @@ public sealed partial class SdfWorldTables {
     ]);
     private static readonly (int Offset, int Length)[] ShadowValues = Members(members: [
         SdfWorldPackage.ShadowSlots, SdfWorldPackage.ShadowRoles, SdfWorldPackage.ShadowSlotCount, SdfWorldPackage.ShadowFadeCount,
-        SdfWorldPackage.DisableSoftShadows, SdfWorldPackage.MeshShadowCascades, SdfWorldPackage.MeshShadowCount,
+        SdfWorldPackage.DisableSoftShadows, SdfWorldPackage.SurfaceQuality, SdfWorldPackage.MeshShadowCascades, SdfWorldPackage.MeshShadowCount,
         SdfWorldPackage.MeshShadowParameters, SdfWorldPackage.MeshShadowTexels, SdfWorldPackage.MeshShadowSlopes,
         SdfWorldPackage.MeshShadowRoles,
     ]);

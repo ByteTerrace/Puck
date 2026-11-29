@@ -215,6 +215,12 @@ public static partial class SdfWorldPackage {
     public const string DisableAmbientOcclusion = "disableAmbientOcclusion";
     /// <summary>The world radius, strength and distance share of screen-space obscurance.</summary>
     public const string AmbientObscurance = "ambientObscurance";
+    /// <summary>The surface and glass shading sample rates and tap budgets: packed AO rate/samples in x, packed shadow
+    /// search rate/taps in y, packed shadow filter/glass frost taps in z, and contact-hardening texels as float bits in w
+    /// (<c>uint4</c>).</summary>
+    public const string SurfaceQuality = "surfaceQuality";
+    /// <summary>The edge, in render pixels, of one surface-pass workgroup (<c>SDF_SURFACE_TILE_EDGE</c>).</summary>
+    public const uint SurfaceTileEdge = 16;
     /// <summary>The screen standby colour and key-light share.</summary>
     public const string ScreenStandby = "screenStandby";
     /// <summary>The pass-group value set to one to skip the screens' area lights (<c>uint</c>).</summary>
@@ -423,6 +429,7 @@ public static partial class SdfWorldPackage {
         Value(name: DisableSoftShadows, type: ShaderValueType.Uint),
         Value(name: DisableAmbientOcclusion, type: ShaderValueType.Uint),
         Value(name: AmbientObscurance, type: ShaderValueType.Float3),
+        Value(name: SurfaceQuality, type: ShaderValueType.Uint4),
         Value(name: ScreenStandby, type: ShaderValueType.Float4),
         Value(name: DisableScreenLights, type: ShaderValueType.Uint),
         Value(name: GeometryOnly, type: ShaderValueType.Uint),

@@ -2591,6 +2591,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: m_settings.DistantShadows),
                 ViewsRate = m_settings.ViewsRate,
                 Reflections = m_settings.Reflections,
+                SurfaceQuality = m_settings.SurfaceQuality,
                 FarShadows = WorldRenderFarDistance.ResolveFarShadows(authored: m_settings.FarShadows),
                 ShadowTexels = WorldRenderSettings.ResolveShadowTexels(row: m_settings.ShadowTexels),
                 Toon = m_settings.ResolveToon(render: m_client.Definition.Render),

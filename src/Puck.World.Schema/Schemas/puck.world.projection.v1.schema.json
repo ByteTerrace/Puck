@@ -1113,6 +1113,11 @@
           "additionalProperties": false,
           "default": null,
           "title": "WorldScreenStandby"
+        },
+        "surface": {
+          "$ref": "#/$defs/SdfSurfaceQuality",
+          "description": "The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -9951,6 +9956,52 @@
       "additionalProperties": false,
       "title": "SdfScreenReflections"
     },
+    "SdfSurfaceQuality": {
+      "description": "The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "aoRate": {
+          "description": "The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).",
+          "type": "integer",
+          "default": 2
+        },
+        "aoSamples": {
+          "description": "The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.",
+          "type": "integer",
+          "default": 8
+        },
+        "shadowSearchRate": {
+          "description": "The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).",
+          "type": "integer",
+          "default": 2
+        },
+        "shadowSearchTaps": {
+          "description": "The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.",
+          "type": "integer",
+          "default": 12
+        },
+        "shadowFilterTaps": {
+          "description": "The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.",
+          "type": "integer",
+          "default": 16
+        },
+        "shadowContactTexels": {
+          "description": "The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].",
+          "type": "number",
+          "default": 0.35
+        },
+        "glassFrostTaps": {
+          "description": "The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.",
+          "type": "integer",
+          "default": 6
+        }
+      },
+      "additionalProperties": false,
+      "title": "SdfSurfaceQuality"
+    },
     "WorldQualityPreset": {
       "type": [
         "object",
@@ -10079,6 +10130,11 @@
         "reflections": {
           "$ref": "#/$defs/SdfScreenReflections",
           "description": "The screen-space reflections the device traces in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march. Absent, every view reflects the irradiance volume alone, where reflections do not pay on the device.",
+          "default": null
+        },
+        "surface": {
+          "$ref": "#/$defs/SdfSurfaceQuality",
+          "description": "The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.",
           "default": null
         }
       },

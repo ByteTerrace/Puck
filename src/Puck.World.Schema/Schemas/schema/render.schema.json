@@ -1012,6 +1012,11 @@
       "additionalProperties": false,
       "default": null,
       "title": "WorldScreenStandby"
+    },
+    "surface": {
+      "$ref": "./common.schema.json#/$defs/SdfSurfaceQuality",
+      "description": "The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
+      "default": null
     }
   },
   "additionalProperties": false,

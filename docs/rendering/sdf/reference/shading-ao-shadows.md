@@ -25,12 +25,14 @@ describes projection, refresh thresholds and counted work.
 ## Ambient occlusion
 
 The surface pass estimates occlusion in screen space (`sdfMeshAmbient` in
-`passes/sdf-surface-stage.hlsli`): eight taps over the disk that 0.75 metres or
+`passes/sdf-surface-stage.hlsli`): `aoSamples` taps (`SdfSurfaceQuality`, eight
+by default) over the disk that 0.75 metres or
 a quarter of the hit's distance, whichever is smaller, projects to, each
 rebuilding the surface point its pixel's ray reached and occluding by its
-elevation above the hit's tangent plane. Each pixel's taps follow its cell of a
-4×4 ordered-dither tile, and views averages the 4×4 window around each pixel
-over neighbors on its tangent plane (`sdfViewsFilter`), so the result carries
+elevation above the hit's tangent plane. At reduced `aoRate` (2×2 or 4×4 cells)
+the 16×16 surface tile evaluates compacted cell representatives (including a
+one-cell border ring) and upsamples bilaterally by tangent-plane and normal
+agreement before `sdfViewsFilter` averages the 4×4 window around each pixel, so the result carries
 no screen-locked pattern with or without temporal reconstruction
 ([lighting and shading](../handbook/lighting-and-shading.md#ambient-occlusion-screen-space-obscurance)).
 The result modulates ambient contribution
@@ -51,9 +53,12 @@ The first two stable shadow slots' directional lights cast shadows from the
 mesh draws through their cascades
 ([the shadow cascades](../handbook/frame-rendering.md#the-shadow-cascades)).
 The surface pass answers each with a percentage-closer soft shadow from the
-first cascade holding the point: a twelve-tap blocker search sizes the penumbra
-from the light's penumbra slope and the gap to the blockers, and a sixteen-tap
-filter of that width, at most fourteen texels, answers. Both follow the
+first cascade holding the point (`SdfSurfaceQuality`): a reduced-rate,
+cascade-texel-anchored blocker search (`shadowSearchRate`, `shadowSearchTaps`)
+weights blockers by inverse squared gap to size the penumbra down to
+`shadowContactTexels` at contact, and compacted penumbra lanes run an adaptive
+`GatherRed` filter (`4` to `shadowFilterTaps` taps, at most fourteen texels
+wide). Filter taps follow the
 occlusion's 4×4 tap tile, and views averages the visibilities over the same
 plane-aware window as the occlusion. The visibilities occupy the K word's 8-bit
 lanes. A directional outside those slots shades unshadowed,

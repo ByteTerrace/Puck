@@ -4000,6 +4000,40 @@ export type SdfShadeValue = {
  */
 export type SdfSolidPrimitive = "Sphere" | "Box" | "Torus" | "Cylinder" | "Capsule" | "Ellipsoid" | "RoundCone" | "Plane" | "Cone" | "Prism" | "Superellipsoid" | "Sweep";
 
+/**
+ * The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.
+ */
+export type SdfSurfaceQuality = {
+  /**
+   * The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).
+   */
+  aoRate?: number;
+  /**
+   * The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.
+   */
+  aoSamples?: number;
+  /**
+   * The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).
+   */
+  shadowSearchRate?: number;
+  /**
+   * The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.
+   */
+  shadowSearchTaps?: number;
+  /**
+   * The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.
+   */
+  shadowFilterTaps?: number;
+  /**
+   * The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].
+   */
+  shadowContactTexels?: number;
+  /**
+   * The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.
+   */
+  glassFrostTaps?: number;
+};
+
 export type SdfSweepParameters = {
   /**
    * The curve's first control point, in creation units.
@@ -12673,6 +12707,10 @@ export type WorldQualityPreset = {
    * The screen-space reflections the device traces in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march. Absent, every view reflects the irradiance volume alone, where reflections do not pay on the device.
    */
   reflections?: SdfScreenReflections | null;
+  /**
+   * The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.
+   */
+  surface?: SdfSurfaceQuality | null;
 };
 
 export type WorldReaction = WorldReactionDiffuse | WorldReactionDecay | WorldReactionTransform | WorldReactionEmit | WorldReactionExpose | WorldReactionFlow | null;
@@ -13015,6 +13053,10 @@ export type WorldRenderDefaults = {
    * The appearance of screen surfaces while they have no picture. Absent is black.
    */
   screenStandby?: WorldScreenStandby | null;
+  /**
+   * The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset's row replaces it. Absent runs Default.
+   */
+  surface?: SdfSurfaceQuality | null;
 };
 
 export type WorldRenderEnvironment = {

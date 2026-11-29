@@ -96,6 +96,9 @@ public static class WorldApplicationDefaults {
 /// <param name="Reflections">The screen-space reflections the device traces in its temporal views
 /// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march. Absent,
 /// every view reflects the irradiance volume alone, where reflections do not pay on the device.</param>
+/// <param name="Surface">The surface and glass shading sample rates and tap budgets (<see cref="SdfSurfaceQuality"/>):
+/// reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass
+/// frost taps. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
 /// <param name="Nested">The nested-view table the preset runs (<see cref="WorldNestedViewQuality"/>), in place of the
 /// world's <c>render.nested</c>, so each device chooses what its windows, portals and filmed screens give up at each size.
 /// Absent runs the world's table.</param>
@@ -128,7 +131,8 @@ public readonly record struct WorldQualityPreset(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldNestedViewQuality>? Nested = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectBudget? IndirectBudget = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ShadowTexels = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null
 ) {
     /// <summary>The fewest texels a side <see cref="ShadowTexels"/> takes.</summary>
     public const int MinShadowTexels = 256;
@@ -229,6 +233,8 @@ public sealed record WorldRenderLane(
 /// <param name="Reflections">The screen-space reflections the world boots tracing in its temporal views
 /// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march; a quality
 /// preset's row replaces it. Absent, every view reflects the irradiance volume alone.</param>
+/// <param name="Surface">The surface and glass shading sample rates and tap budgets the world boots with
+/// (<see cref="SdfSurfaceQuality"/>); a quality preset's row replaces it. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
 /// <param name="ScreenStandby">The appearance of screen surfaces while they have no picture. Absent is black.</param>
 /// <param name="AmbientObscurance">The screen-space ambient occlusion profile. Omitted or zero in radius or strength
 /// gives unit visibility.</param>
@@ -273,7 +279,8 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFarProduct? FarProduct = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfAmbientOcclusion? AmbientObscurance = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null
 ) {
     /// <summary>The most world lanes <see cref="Lanes"/> holds (<c>SdfLanes.WorldCount</c>).</summary>
     public const int MaxLanes = SdfLanes.WorldCount;

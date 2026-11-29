@@ -893,6 +893,62 @@ it renders again exactly when a layer it reads changes. Where the guarantee
 stops: a caster no box bounds (a seeded motion history, an unboxed draw) owes
 the whole layer, and a far moving caster's rectangles wait for the far period.
 
+## Surface visibility terms and stacked glass scale with where they change
+
+Evaluating screen-space ambient occlusion and soft-shadow blocker searches at
+every render pixel spends most of `sdf.world$surface` on flat lit or umbra spans
+that `sdfViewsFilter` then smooths over a 4×4 tangent-plane window, while four
+scalar depth loads per percentage-closer filter tap and unconditional reads of
+the shadow optical-extinction buffer tax every penumbra pixel whenever stained
+glass is resident. The surface pass instead runs as a 16×16 shared-tile compute
+workgroup (`SdfWorldPackage.SurfaceTileEdge`, `passes/sdf-surface-stage.hlsli`).
+All 256 lanes decode their rasterized mesh hit and surface normal once into
+group memory. Ambient occlusion evaluates on a compacted queue of reduced-rate
+cell representatives (`aoRate` 1, 2 or 4, with a one-cell border ring so tile
+edges never seam) and upsamples bilaterally by tangent-plane distance and normal
+turn, falling back to a direct pixel sample only when no surrounding cell sits
+on the pixel's plane. Shadow classification runs per pixel against the reduced
+shadow-block bounds (`sdfMeshShadowClass`), narrowing optical extinction to none
+whenever `SdfShadowBlockGlass` is clear in the block's apron and skipping the
+entire shadow search and filter when no pixel in the 16×16 tile lands in
+`SdfShadowClassFilter`. In penumbra tiles, only cells touched by a penumbra
+pixel enter the compacted blocker search (`shadowSearchRate` 1, 2 or 4), whose
+disk rotation is anchored to light-space cascade texels and weighted by inverse
+squared blocker gap so penumbra width hardens down to `shadowContactTexels` at
+contact without swimming under camera motion; penumbra pixels whose cell
+representatives saw no blocker take one center `GatherRed` quad to confirm lit
+or catch sub-cell contact casters, and genuine penumbra pixels compact onto
+contiguous warps that fetch each 2×2 tap with one `GatherRed` instruction and
+scale tap count from four at tight contact up to `shadowFilterTaps`.
+
+Stacked glass (`SDF_GLASS_LAYERS`, `passes/sdf-glass-stage.hlsli`) previously
+repeated wave light culling, full light walks, sky reflection lookups, 8-tap
+frost discs and 16-corner `sdfMeshProbesAt` volume gathers on each interface
+behind the nearest and again in starting media. `glass-shade` now narrows the
+wave's light and occluder masks once per ray before the interface loop and
+reuses the nearest interface's spatially resolved probe slots (`glass-probes`,
+with the camera probe as the unanswered fallback) across every farther interface
+and starting medium, removing `sdfMeshProbesAt` from the glass shading kernel.
+Parallel interfaces of matching roughness behind the nearest reuse the nearest
+layer's diffuse irradiance, highlights and environment reflection directly while
+still integrating their own Beer–Lambert absorption, paints, refraction offset
+and Fresnel transmission; curved or tilted inner interfaces re-orient the
+resolved probe slots along their own normal and reflection direction and walk
+only specular lobes when visible through nearer panes. Frost blur skips extra
+taps below one pixel of spread, where hardware bilinear sampling on `lit`
+already covers the footprint, and scales with blur radius up to
+`glassFrostTaps`.
+
+Rates and tap budgets live in `SdfSurfaceQuality` (`render.surface` and each
+quality preset's `surface` row in `worlds/standard/quality.puck`, packed into
+`passGroup.surfaceQuality`), never as shader constants, with neutral engine
+defaults (`SdfSurfaceQuality.Default`). Where the guarantee stops: a sub-pixel
+caster missed by surrounding reduced-rate search cells and not overlapping the
+receiver's center 2×2 quad waits for a neighboring pixel's filter window, and a
+curved inner glass interface behind a pane re-projects indirect light from the
+nearest interface's resolved probe slot rather than gathering a separate cell of
+the irradiance volume.
+
 ## A pixel walks the lights that reach it and that its probes see
 
 **The problem.** The views pass visits lights a pixel at a time: each visit
