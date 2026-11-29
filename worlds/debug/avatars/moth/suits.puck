@@ -294,10 +294,11 @@ let shoulderLowerOutline = [
   [0.85, -1]
 ]
 // The shoulder plates' paints, on violetBand: an ivory band along the upper plate's lower edge, and the lower plate
-// ivory above its lavender skirt. The scout's single plate carries the upper band alone; the bell suit's dome carries none.
+// ivory above its lavender skirt. The scout's single plate carries the upper band alone; the bell suit's dome carries
+// none, and its lower plate is plain ivory (`skin`).
 function shoulderPaints(side, ivoryPlate, scout, bell = false) = concat(
   bell ? [] : [{ parent: $"shoulderSlab-{side}", type: "Box", position [0, -0.04, 0], scale [0.25, 0.026, 0.2], color: ivoryPlate }],
-  scout ? [] : [
+  (scout or bell) ? [] : [
     { parent: $"shoulderSlabLower-{side}", type: "Box", position [0, 0.035, 0], scale [0.25, 0.034, 0.2], color: ivoryPlate }
   ]
 )
@@ -464,12 +465,26 @@ template mothLimbs(side, isRight, scout, bell) {
     }
   }
 
-  if scout == false {
+  // The bell suit's lower plate is a rounded ivory rim under the dome, standing out round its foot.
+  if bell {
+    shape Superellipsoid $"shoulderSlabLower-{side}" {
+      id: 152 + isRight * 68
+      position: mirrorX(isRight, [-0.41, 1.465, 0])
+      rotation: mirrorRotation(isRight, [0, 0, -0.0698, 0.9976])
+      scale [0.165, 0.07, 0.175]
+      material: skin
+      group: upperArmGroup(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 3
+    }
+  }
+
+  if (scout == false) and (bell == false) {
     shape Prism $"shoulderSlabLower-{side}" {
       id: 152 + isRight * 68
-      position: mirrorX(isRight, bell ? [-0.415, 1.445, 0] : [-0.415, 1.43, 0])
+      position: mirrorX(isRight, [-0.415, 1.43, 0])
       rotation: compose(halfTurn, mirrorRotation(isRight, [0, 0, -0.0698, 0.9976]), rotate([0, 1, 0], 90))
-      scale: bell ? [0.17, 0.095, 0.135] : [0.185, 0.12, 0.14]
+      scale [0.185, 0.12, 0.14]
       material: bySide(isRight, violetBandLeft, violetBandRight)
       group: upperArmGroup(isRight)
       parent: $"upperArm-{side}"
@@ -482,7 +497,7 @@ template mothLimbs(side, isRight, scout, bell) {
   if bell {
     shape Box $"shoulderLight-{side}" {
       id: 2100 + isRight * 20
-      position: mirrorX(isRight, [-0.43, 1.33, -0.118])
+      position: mirrorX(isRight, [-0.395, 1.405, -0.14])
       rotation: mirrorRotation(isRight, [0, 0.2588, 0, 0.9659])
       scale [0.055, 0.009, 0.009]
       material: bootCyan
@@ -741,9 +756,9 @@ template mothLimbs(side, isRight, scout, bell) {
 
     shape Prism $"thighPlateLower-{side}" {
       id: 2102 + isRight * 20
-      position: mirrorX(isRight, [-0.19, 0.85, -0.125])
+      position: mirrorX(isRight, [-0.215, 0.85, -0.12])
       rotation: halfTurn
-      scale [0.085, 0.06, 0.025]
+      scale [0.07, 0.055, 0.022]
       material: skin
       group: thighGroup(isRight)
       parent: $"thigh-{side}"
@@ -753,7 +768,7 @@ template mothLimbs(side, isRight, scout, bell) {
 
     shape Box $"thighLight-{side}" {
       id: 2103 + isRight * 20
-      position: mirrorX(isRight, [-0.24, 0.855, -0.148])
+      position: mirrorX(isRight, [-0.258, 0.855, -0.14])
       scale [0.008, 0.036, 0.006]
       material: bootCyan
       group: thighGroup(isRight)
@@ -1418,26 +1433,35 @@ template mothLimbs(side, isRight, scout, bell) {
 // nozzle in its base and a stack of three steel fins in a cyan-lit vent low on each side. Every shape rides the shell's
 // slot, so the pack comes off and goes back on as one rigid piece, and every cut is in its own group. Its seams and the
 // collar's are paint (`bellShellPaints`, `bellCollarPaints`).
-let bellAt = [0, 1.08, 0.37]
+let bellAt = [0, 1.07, 0.37]
 let bellPivot = [0, 1.6, 0.2]
-let bellNozzleY = 0.83
+let bellNozzleY = 0.815
 
 function bellShellPaints(lavenderSeam) = [
   { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: lavenderSeam }
   { parent: "bellShell", type: "Box", position [0, 0.135, 0], scale [0.6, 0.0035, 0.6], color: lavenderSeam }
 ]
-// In the collar's frame, whose local y is her back's depth and local z points down.
-function bellCollarPaints(lavenderSeam) = [
-  { parent: "bellCollar", type: "Box", position [-0.135, 0.15, 0], scale [0.0035, 0.15, 0.2], color: lavenderSeam }
-  { parent: "bellCollar", type: "Box", position [0.135, 0.15, 0], scale [0.0035, 0.15, 0.2], color: lavenderSeam }
-  { parent: "bellCollar", type: "Box", position [0, 0.15, 0], scale [0.0035, 0.15, 0.2], color: lavenderSeam }
-]
+// The collar's plate seams on its back half and a dark rivet in each outer plate, in the collar's frame.
+function bellCollarPaints(lavenderSeam) = concat(
+  map([-0.24, -0.12, 0, 0.12, 0.24], x => { parent: "bellCollar", type: "Box", position [x, 0, 0.2], scale [0.0035, 0.2, 0.2], color: lavenderSeam }),
+  map(
+    [-0.18, 0.18],
+    x => {
+      parent: "bellCollar"
+      type: "Cylinder"
+      position [x, 0, 0.2]
+      rotation [0.7071068, 0, 0, 0.7071068]
+      scale [0.013, 0.2, 0.013]
+      color: lavenderSeam
+    }
+  )
+)
 
 template bellJetpack() {
   shape Superellipsoid "bellShell" {
     id: 2200
     position: bellAt
-    scale [0.29, 0.29, 0.215]
+    scale [0.27, 0.31, 0.23]
     material: bellShellSlot
     group: bellGroup
     parent: "torso"
@@ -1452,8 +1476,8 @@ template bellJetpack() {
   // The narrower dome above, smoothly joined, so the shell reads as an egg wider at its foot.
   shape Superellipsoid "bellDome" {
     id: 2201
-    position [0, 1.31, 0.36]
-    scale [0.225, 0.29, 0.185]
+    position [0, 1.3, 0.36]
+    scale [0.215, 0.3, 0.195]
     material: bellShellSlot
     blend: "SmoothUnion"
     smooth: 0.12
@@ -1462,23 +1486,22 @@ template bellJetpack() {
     exponent: 2.1
   }
 
-  shape Prism "bellCollar" {
+  // The collar bulges round the foot, the widest part of the pack, as the sheet's heavy ivory plate does.
+  shape Superellipsoid "bellCollar" {
     id: 2202
-    position [0, 0.925, 0.37]
-    rotation [0.7071068, 0, 0, 0.7071068]
-    scale [0.305, 0.232, 0.075]
+    position [0, 0.89, 0.37]
+    scale [0.305, 0.13, 0.22]
     material: bellCollarSlot
     group: bellGroup
     parent: "bellShell"
-    profile { kind: "Ellipse" }
-    rounding: 0.03
+    exponent: 2.3
   }
 
   // The flat foot under the collar.
   shape Box "bellFoot" {
     id: 2203
-    position [0, 0.7, 0.37]
-    scale [0.4, 0.15, 0.4]
+    position [0, 0.66, 0.37]
+    scale [0.4, 0.15, 0.37]
     material: charcoal
     blend: "Subtraction"
     group: bellGroup
@@ -1488,17 +1511,17 @@ template bellJetpack() {
   shape Cylinder "bellNozzle" {
     id: 2204
     position [0, bellNozzleY, 0.37]
-    scale [0.17, 0.028, 0.17]
+    scale [0.2, 0.03, 0.2]
     material: pistonSteel
     group: bellGroup
     parent: "bellShell"
-    rounding: 0.01
+    rounding: 0.012
   }
 
   shape Cylinder "bellBore" {
     id: 2205
-    position [0, 0.86, 0.37]
-    scale [0.14, 0.09, 0.14]
+    position [0, 0.83, 0.37]
+    scale [0.165, 0.1, 0.165]
     material: jet
     blend: "Subtraction"
     group: bellGroup
@@ -1507,8 +1530,8 @@ template bellJetpack() {
 
   shape Cylinder "bellGlow" {
     id: 2206
-    position [0, 0.944, 0.37]
-    scale [0.13, 0.006, 0.13]
+    position [0, 0.924, 0.37]
+    scale [0.155, 0.006, 0.155]
     material: thrusterCyan
     group: bellGroup
     parent: "bellShell"
@@ -1516,8 +1539,8 @@ template bellJetpack() {
 
   shape Cylinder "bellCore" {
     id: 2207
-    position [0, 0.938, 0.37]
-    scale [0.055, 0.006, 0.055]
+    position [0, 0.918, 0.37]
+    scale [0.07, 0.006, 0.07]
     material: thrusterGlow
     group: bellGroup
     parent: "bellShell"
@@ -1526,8 +1549,8 @@ template bellJetpack() {
   for (vent, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
     shape Box $"bellVent-{vent.side}" {
       id: 2210 + k * 10
-      position [vent.x * 0.27, 1.035, 0.39]
-      scale [0.07, 0.08, 0.1]
+      position [vent.x * 0.27, 1.03, 0.38]
+      scale [0.075, 0.1, 0.135]
       material: charcoal
       blend: "Subtraction"
       group: bellGroup
@@ -1536,22 +1559,22 @@ template bellJetpack() {
 
     shape Box $"bellVentGlow-{vent.side}" {
       id: 2211 + k * 10
-      position [vent.x * 0.225, 1.035, 0.39]
-      scale [0.006, 0.078, 0.095]
+      position [vent.x * 0.215, 1.03, 0.38]
+      scale [0.006, 0.098, 0.13]
       material: bootCyan
       group: bellGroup
       parent: "bellShell"
     }
 
-    for (fin, f) in [0.98, 1.035, 1.09] {
+    for (fin, f) in [0.965, 1.03, 1.095] {
       shape Box $"bellFin-{vent.side}-{f}" {
         id: 2212 + f + k * 10
-        position [vent.x * 0.262, fin, 0.39]
-        scale [0.045, 0.013, 0.1]
+        position [vent.x * 0.26, fin, 0.38]
+        scale [0.06, 0.019, 0.13]
         material: pistonSteel
         group: bellGroup
         parent: "bellShell"
-        rounding: 0.012
+        rounding: 0.018
       }
     }
   }
@@ -1668,11 +1691,11 @@ let mechExhaust = [podExhaust("left", 0, 31), podExhaust("right", 1, 39), heelEx
 let bellExhaust = {
   kind: "flow"
   parent: "bellShell"
-  position [0, -0.56, 0]
+  position [0, -0.585, 0]
   rotation [0, 0, 0, 1]
-  halfExtent [0.22, 0.3, 0.22]
+  halfExtent [0.26, 0.3, 0.26]
   axis: 0.5
-  width: 0.09
+  width: 0.12
   spread: 2
   fade: 1.5
   noiseScale: 0.08
@@ -2167,7 +2190,7 @@ prototypes {
           id: 3
           position [0, 1.405, -0.105]
           rotation: halfTurn
-          scale [0.185, 0.105, 0.05]
+          scale [0.205, 0.11, 0.05]
           material: chestArmor
           group: torsoGroup
           parent: "torso"
