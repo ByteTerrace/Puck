@@ -142,6 +142,7 @@ float3 sdfMeshReflectionSeen(SdfMeshProbes probes, float3 direction, float3 envi
 // GpuWork.FaceLightsVisited (puckCountLights). Declared here rather than beside sdfWorkLights, since frame/sdf-work.hlsli
 // is in the bake kernels' closure, whose bytecode keys the stored meshes.
 static uint sdfWorkFaceLights = 0u;
+static uint sdfWorkLightsWithoutResponse = 0u;
 
 struct SdfLightSource {
     uint kind;

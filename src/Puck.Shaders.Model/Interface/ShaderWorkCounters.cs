@@ -21,9 +21,9 @@ namespace Puck.Shaders;
 /// named row per active invocation, including divergent layer branches, and is gated by its own detail row alone, which
 /// consumers that decide from named counts rely on; <c>puckCountShapes</c> adds a group's primitive
 /// evaluations to the pass row, and <c>puckCountRejectedHit()</c> adds one hit the mesh hit door rejected
-/// (<see cref="GpuWork.MeshHitsRejected"/>) from the rejecting lane; <c>puckCountLights(visits, faces)</c> adds a wave's
-/// light visits (<see cref="GpuWork.LightsVisited"/>) and the face lights among them
-/// (<see cref="GpuWork.FaceLightsVisited"/>) from its first lane; <c>puckCountShading(operations, lookups)</c> adds a
+/// (<see cref="GpuWork.MeshHitsRejected"/>) from the rejecting lane. <c>puckCountLights</c> adds a wave's
+/// light visits (<see cref="GpuWork.LightsVisited"/>), face light visits (<see cref="GpuWork.FaceLightsVisited"/>)
+/// and visits rejected at the receiver (<see cref="GpuWork.LightsWithoutResponse"/>) from its first lane. <c>puckCountShading(operations, lookups)</c> adds a
 /// wave's authored shade program value executions (<see cref="GpuWork.ShadeOperations"/>) and cached environment reads
 /// (<see cref="GpuWork.EnvironmentLookups"/>) the same way.
 /// An interface that declares all
@@ -97,7 +97,7 @@ public static class ShaderWorkCounters {
                 }
                 void puckCountRejectedHit() {
                 }
-                void puckCountLights(uint visits, uint faces) {
+                void puckCountLights(uint visits, uint faces, uint withoutResponse) {
                 }
                 void puckCountShading(uint operations, uint lookups) {
                 }
@@ -128,6 +128,7 @@ public static class ShaderWorkCounters {
             static const uint PuckWorkRejectedHitsWord = {{number((GpuWork.KernelKinds.IndexOf(GpuWork.MeshHitsRejected) * GpuKernelCounters.CountWords))}}u;
             static const uint PuckWorkLightsWord = {{number((GpuWork.KernelKinds.IndexOf(GpuWork.LightsVisited) * GpuKernelCounters.CountWords))}}u;
             static const uint PuckWorkFaceLightsWord = {{number((GpuWork.KernelKinds.IndexOf(GpuWork.FaceLightsVisited) * GpuKernelCounters.CountWords))}}u;
+            static const uint PuckWorkLightsWithoutResponseWord = {{number((GpuWork.KernelKinds.IndexOf(GpuWork.LightsWithoutResponse) * GpuKernelCounters.CountWords))}}u;
             static const uint PuckWorkShadeOperationsWord = {{number((GpuWork.KernelKinds.IndexOf(GpuWork.ShadeOperations) * GpuKernelCounters.CountWords))}}u;
             static const uint PuckWorkEnvironmentLookupsWord = {{number((GpuWork.KernelKinds.IndexOf(GpuWork.EnvironmentLookups) * GpuKernelCounters.CountWords))}}u;
             // Adds to one count: the low word atomically, then the high word by one when that addition carries.
@@ -312,16 +313,18 @@ public static class ShaderWorkCounters {
             }
             // Adds the lights a lane's shading walks visited, and the face lights among them, to its pass's row: the wave
             // sums its lanes and the first adds the sums. Every lane of the wave must reach the call.
-            void puckCountLights(uint visits, uint faces) {
+            void puckCountLights(uint visits, uint faces, uint withoutResponse) {
                 if (passGroup.{{Row}} == PuckWorkDisabledRow) {
                     return;
                 }
                 uint waveVisits = WaveActiveSum(visits);
                 uint waveFaces = WaveActiveSum(faces);
+                uint waveWithoutResponse = WaveActiveSum(withoutResponse);
 
                 if (WaveIsFirstLane()) {
                     puckAddRowWork(PuckWorkLightsWord, waveVisits);
                     puckAddRowWork(PuckWorkFaceLightsWord, waveFaces);
+                    puckAddRowWork(PuckWorkLightsWithoutResponseWord, waveWithoutResponse);
                 }
             }
 

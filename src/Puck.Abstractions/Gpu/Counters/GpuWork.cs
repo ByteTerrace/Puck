@@ -54,7 +54,8 @@ public static partial class GpuWork {
     internal const int FaceLightsVisitedColumn = (LightsVisitedColumn + 1);
     internal const int ShadeOperationsColumn = (FaceLightsVisitedColumn + 1);
     internal const int EnvironmentLookupsColumn = (ShadeOperationsColumn + 1);
-    internal const int SubmissionColumnCount = (EnvironmentLookupsColumn + 1);
+    internal const int LightsWithoutResponseColumn = (EnvironmentLookupsColumn + 1);
+    internal const int SubmissionColumnCount = (LightsWithoutResponseColumn + 1);
     internal const int TexelsWrittenColumn = 16;
     internal const int TimestampPoolsCreatedIndex = 6;
     internal const int WorkDetailsRefusedIndex = 7;
@@ -152,6 +153,8 @@ public static partial class GpuWork {
     /// a screen's or an emitter face's area light. The kernels count it on the GPU, so it is
     /// per-backend-deterministic.</summary>
     public static WorkKind FaceLightsVisited { get; } = new(name: "gpu.lights.faces", unit: "count", workClass: WorkClass.PerBackendDeterministic);
+    /// <summary>Gets light visits rejected at their shaded receiver by reach, exposure cutoff or probe visibility.</summary>
+    public static WorkKind LightsWithoutResponse { get; } = new(name: "gpu.lights.without-response", unit: "count", workClass: WorkClass.PerBackendDeterministic);
     /// <summary>Gets the kind counting compute and graphics pipelines created. A node's ledger counts the pipelines that
     /// node created; a backend's <see cref="GpuPipelineCacheWork"/> counts every pipeline its devices created.</summary>
     public static WorkKind PipelinesCreated { get; } = new(name: "gpu.created.pipelines", unit: "count", workClass: WorkClass.PerBackendDeterministic);
@@ -202,7 +205,7 @@ public static partial class GpuWork {
     // A nested holder initializes after every kind above, whatever order the members are declared in. Each array is
     // filled through the column constants, so a kind's index is its column by construction.
     private static class Order {
-        internal static readonly WorkKind[] Kernel = [MarchSteps, TexelsWritten, SkyEvaluations, SkyHashes, SkyTextureLoads, ShapesEvaluated, ShapeGradients, MeshHitsRejected, LightsVisited, FaceLightsVisited, ShadeOperations, EnvironmentLookups];
+        internal static readonly WorkKind[] Kernel = [MarchSteps, TexelsWritten, SkyEvaluations, SkyHashes, SkyTextureLoads, ShapesEvaluated, ShapeGradients, MeshHitsRejected, LightsVisited, FaceLightsVisited, ShadeOperations, EnvironmentLookups, LightsWithoutResponse];
         internal static readonly WorkKind[] Lifetime = CreateLifetime();
         internal static readonly WorkKind[] Submission = CreateSubmission();
 
@@ -256,6 +259,7 @@ public static partial class GpuWork {
             kinds[FaceLightsVisitedColumn] = FaceLightsVisited;
             kinds[ShadeOperationsColumn] = ShadeOperations;
             kinds[EnvironmentLookupsColumn] = EnvironmentLookups;
+            kinds[LightsWithoutResponseColumn] = LightsWithoutResponse;
 
             return kinds;
         }

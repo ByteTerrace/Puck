@@ -705,6 +705,9 @@ public sealed partial class WorldCreationInstances {
             MeasurePartSpeed(continuous: (step.MayHold && !step.Unseen), elapsedSeconds: step.ElapsedSeconds, live: live, root: in transforms[rootSlot], shapeCount: step.ShapeCount);
             PosedMotion(live: live, rootPosition: step.RootPosition, rootRotation: step.RootRotation);
             m_rateCounts?.Count(kind: ((live.BodyIndex is not null) ? SdfUpdateRateCounts.BodiesPosed : SdfUpdateRateCounts.PlacementsPosed));
+            if ((live.RatePack == m_packCount) && (live.RatePixelsPerMetre == 0f)) {
+                m_rateCounts?.Count(kind: SdfUpdateRateCounts.OutsidePoses);
+            }
             live.RateSeconds = 0f;
             live.RateOwed = false;
             live.PosedPack = m_packCount;

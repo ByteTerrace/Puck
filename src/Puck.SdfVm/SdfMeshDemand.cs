@@ -225,6 +225,7 @@ public sealed class SdfMeshDemand {
         var others = frame.Content.DemandViews;
         var total = (views.Count + others.Count);
         var count = 0;
+        var undisplayed = 0;
 
         if (m_staged.Length < total) {
             var capacity = ArrayCapacity.Grown(m_staged.Length, total);
@@ -241,6 +242,7 @@ public sealed class SdfMeshDemand {
             if (view.Elsewhere || !(view.Region.Height > 0f) || !(tan > 0f) || !float.IsFinite(f: camera.Position.X)) { continue; }
 
             var focal = ((((view.DemandHeight > 0f) ? view.DemandHeight : MathF.Max(x: 1f, y: (view.Region.Height * height))) * 0.5f) / tan);
+            if (view.DisplayHeight == 0f) { undisplayed++; }
             var within = view.DemandWithinView;
             var held = (within ? (camera with { Near = (camera.Near * SdfMeshCull.NearKeeps) }) : camera);
 
@@ -251,6 +253,7 @@ public sealed class SdfMeshDemand {
         }
         for (var index = count; (index < m_stagedCount); index++) { m_stagedSources[index] = null; }
         m_stagedCount = count;
+        if (undisplayed > 0) { SdfResidencyWork.ProcessWork.Add(kind: SdfResidencyWork.UndisplayedDemandPoints, amount: undisplayed); }
         m_stagedOwed = true;
     }
     // Applies the staged observation to the points, when one is staged: each staged view is matched to the point it held

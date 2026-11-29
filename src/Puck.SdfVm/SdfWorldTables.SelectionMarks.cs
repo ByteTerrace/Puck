@@ -27,6 +27,8 @@ public sealed partial class SdfWorldTables {
     private long m_unselectedBytes;
     private int m_unselectedMeshes;
     private long m_selectedBytes;
+    // Material variants share the geometry source's placement. A use through any of its variants selects that storage.
+    private readonly Dictionary<SdfMesh, bool> m_selectedPlacements = new(comparer: ReferenceEqualityComparer.Instance);
     // The upload a report last asked for the sums at, which keeps them counted for a window after it, and whether one
     // ever asked.
     private ulong m_selectionAskedAt;
@@ -122,29 +124,27 @@ public sealed partial class SdfWorldTables {
         m_unselectedCountedAt = m_uploads;
 
         var since = ((m_uploads > SelectionWindowUploads) ? (m_uploads - SelectionWindowUploads) : 0UL);
-        var unselected = 0L;
-        var meshes = 0;
-        var selected = 0L;
-
         if (m_meshClaims is not { } claims) { return; }
         SdfResidencyWork.ProcessWork.Add(kind: SdfResidencyWork.MarkMeshes, amount: claims.Count);
         foreach (var mesh in claims.Meshes) {
-            var bytes = (((long)SdfMeshRegion.WordsOf(mesh: mesh)) * sizeof(uint));
             var used = false;
 
             for (var row = m_rowsByMesh.First(key: mesh); ((row >= 0) && !used); row = m_rowsByMesh.Next(row: row)) {
                 used = ((row < m_rowSelectedAt.Length) && (m_rowSelectedAt[row] > since));
             }
-            if (used) {
-                selected += bytes;
-            } else {
-                unselected += bytes;
-                meshes++;
+            Mark(mesh, used);
+            if (mesh.GeometrySource is { } source) {
+                Mark(source, used);
             }
         }
+        var (selected, unselected, meshes) = m_meshStore.SelectionBytes(m_selectedPlacements);
+        m_selectedPlacements.Clear();
         Volatile.Write(location: ref m_unselectedBytes, value: unselected);
         Volatile.Write(location: ref m_unselectedMeshes, value: meshes);
         Volatile.Write(location: ref m_selectedBytes, value: selected);
+
+        void Mark(SdfMesh mesh, bool used) =>
+            System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(m_selectedPlacements, mesh, out _) |= used;
     }
 
     /// <summary>Describes what the raster passes selected, from their latest marks: per pass part, the triangles drawn at

@@ -1972,7 +1972,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 ? (m_graphs?.DisplayShareOf(instance: name) ?? 1d)
                 : ((filmed >= 0) ? 1d : m_frameViews[index].Region.Height));
 
-            m_rateViewPixels.Add(item: ((float)(share * height)));
+            var pixels = (float)(share * height);
+            m_rateViewPixels.Add(item: pixels);
+            if ((filmed >= 0) && (filmed < m_filmedViewNames.Count) && (m_filmedViewNames[filmed] is not null)) {
+                m_frameViews[index] = m_frameViews[index] with { DisplayHeight = pixels };
+            }
         }
 
         return m_rateViewPixels;

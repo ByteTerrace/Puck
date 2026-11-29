@@ -363,6 +363,8 @@ public static class SdfUpdateRateCounts {
     public const string SourceName = "sdf.rates";
     /// <summary>Counts each body pose a frame evaluated in full.</summary>
     public static readonly WorkKind BodiesPosed = new(name: "sdf.rates.bodies.posed", unit: "bodies", workClass: WorkClass.Pacing);
+    /// <summary>Counts full poses of bodies and placed creations whose last rate decision this pack found outside every displayed view. A shadow or another rig can still read the pose.</summary>
+    public static readonly WorkKind OutsidePoses = new(name: "sdf.rates.poses.outside", unit: "poses", workClass: WorkClass.Pacing);
     /// <summary>Counts each body pose a frame held, carrying its last pose rigidly with its root.</summary>
     public static readonly WorkKind BodiesHeld = new(name: "sdf.rates.bodies.held", unit: "bodies", workClass: WorkClass.Pacing);
     /// <summary>Counts each animated placed creation's pose a frame evaluated in full.</summary>
@@ -385,12 +387,16 @@ public static class SdfUpdateRateCounts {
     /// <summary>Counts each frame a nested view's glass was shown too small to render (<see cref="SdfUpdateRateTiers.ViewHeldPixels"/>),
     /// holding its latest image.</summary>
     public static readonly WorkKind ViewsHeld = new(name: "sdf.rates.views.held", unit: "footprints", workClass: WorkClass.Pacing);
+    /// <summary>Counts portal instances a completed render schedule drew.</summary>
+    public static readonly WorkKind PortalRenders = new(name: "sdf.rates.views.rendered", unit: "views", workClass: WorkClass.Pacing);
+    /// <summary>Counts rendered portal instances requested only for mesh arrival or storage shrink.</summary>
+    public static readonly WorkKind PortalMaintenanceRenders = new(name: "sdf.rates.views.maintenance-rendered", unit: "views", workClass: WorkClass.Pacing);
     /// <summary>Counts each frame a screen's source was shown at a reduced rate.</summary>
     public static readonly WorkKind ScreensRated = new(name: "sdf.rates.screens.rated", unit: "footprints", workClass: WorkClass.Pacing);
 
-    private static readonly WorkKind[] DeclaredKinds = [BodiesPosed, BodiesHeld, PlacementsPosed, PlacementsHeld,
+    private static readonly WorkKind[] DeclaredKinds = [BodiesPosed, BodiesHeld, PlacementsPosed, PlacementsHeld, OutsidePoses,
         .. ShadowEntries.SelectMany(selector: static entry => (WorkKind[])[entry.Static, entry.Share, entry.Live, entry.Held]),
-        ViewsRated, ViewsHeld, ScreensRated];
+        ViewsRated, ViewsHeld, PortalRenders, PortalMaintenanceRenders, ScreensRated];
 
     /// <summary>Creates the counters a host's frames count into.</summary>
     /// <returns>A set over every kind this class declares, in report order, every count zero.</returns>

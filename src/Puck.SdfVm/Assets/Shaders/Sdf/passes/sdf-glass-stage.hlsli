@@ -669,6 +669,6 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     puckCountDetail(SdfGlassTilesShownDetail, place == 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
 #endif
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
-    puckCountLights(sdfWorkLights, sdfWorkFaceLights);
+    puckCountLights(sdfWorkLights, sdfWorkFaceLights, sdfWorkLightsWithoutResponse);
     puckCountShading(sdfWorkShadeOperations, sdfWorkEnvironmentLookups);
 }

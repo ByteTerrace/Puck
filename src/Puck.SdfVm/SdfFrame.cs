@@ -50,6 +50,9 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     /// its image is the viewer's own view carried through the glass. Zero, the default, for a view whose region places
     /// it in the residency's output.</summary>
     public float DemandHeight { get; init; }
+    /// <summary>Display pixels high as seen through the last composed graph. Zero means no path to the display.
+    /// Absent when the presenter has no graph reading for this view.</summary>
+    public float? DisplayHeight { get; init; }
     /// <summary>Whether the view demands meshes only inside its frustum (<see cref="SdfMeshDemand"/>): a window fitted
     /// to its glass, whose frustum is the aperture from the viewer's eye however the viewer turns, so nothing beside or
     /// before the glass can enter its image without the viewer walking. <see langword="false"/>, the default, for a view

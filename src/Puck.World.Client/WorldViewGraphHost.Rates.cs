@@ -294,15 +294,23 @@ public sealed partial class WorldViewGraphHost {
                 }
                 m_portalParked = new int[m_portalIndices.Length];
             }
+            var portalRenders = 0;
+            var maintenanceRenders = 0;
             for (var position = 0; (position < m_portalIndices.Length); position++) {
                 var (portal, rendered) = m_portalIndices[position];
                 var renders = ((rendered >= 0) && (rendered < latest.Instances.Count) && (latest.Instances[rendered].Status == RenderGraphInstanceStatus.Rendered));
 
                 if (renders) {
+                    portalRenders++;
+                    if ((m_requestTopology?.IdOf(portal) is >= 0 and var id) && m_maintenanceRequests.Contains(id) && !m_displayRequests.Contains(id)) {
+                        maintenanceRenders++;
+                    }
                     _ = m_portalsRendered.Add(item: portal);
                 }
                 m_portalParked[position] = (renders ? 0 : (m_portalParked[position] + 1));
             }
+            RenderSettings?.RateCounts.Add(kind: SdfUpdateRateCounts.PortalRenders, amount: portalRenders);
+            RenderSettings?.RateCounts.Add(kind: SdfUpdateRateCounts.PortalMaintenanceRenders, amount: maintenanceRenders);
 
             foreach (var (name, rated) in m_ratedProducers) {
                 if (!ReferenceEquals(objA: rated.IndexSet, objB: set)) {

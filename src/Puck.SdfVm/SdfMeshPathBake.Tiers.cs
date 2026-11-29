@@ -910,6 +910,9 @@ public sealed partial class SdfMeshPathBake {
             return TierStart.None;
         }
         SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStarts);
+        if (float.IsPositiveInfinity(old.DemandPixel)) {
+            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStartsWithoutDemand);
+        }
         group.TakeDemandBox();
         group.Replaces = old;
         Replace(group: group, index: index);

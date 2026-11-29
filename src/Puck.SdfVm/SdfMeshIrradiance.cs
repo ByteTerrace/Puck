@@ -294,6 +294,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind Traced = Registry.Declare(name: "sdf.mesh-gi.traced", unit: "probes", workClass: WorkClass.Pacing);
     /// <summary>Counts each probe relight: its radiance cubes and light visibility shaded from its cached hits.</summary>
     public static readonly WorkKind Relit = Registry.Declare(name: "sdf.mesh-gi.relit", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts landed traces whose interpolation support lay outside every camera in the selection snapshot.</summary>
+    public static readonly WorkKind OutsideTraced = Registry.Declare(name: "sdf.mesh-gi.outside-traced", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts landed relights whose interpolation support lay outside every camera in the selection snapshot.
+    /// Other probes can still read their bounce.</summary>
+    public static readonly WorkKind OutsideRelit = Registry.Declare(name: "sdf.mesh-gi.outside-relit", unit: "probes", workClass: WorkClass.Pacing);
     /// <summary>Counts each relight of a probe relit before under another geometry that kept the cube its point and
     /// spot lights send, since no change since reached the shadow segments of its hits.</summary>
     public static readonly WorkKind LocalKept = Registry.Declare(name: "sdf.mesh-gi.local-kept", unit: "probes", workClass: WorkClass.Pacing);
@@ -3016,6 +3021,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
             var traced = 0;
             var relit = 0;
+            var outsideTraced = 0;
+            var outsideRelit = 0;
             var moved = false;
 
             for (var index = 0; (index < count); index++) {
@@ -3027,6 +3034,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 var held = (candidate.Trace && Holds(level: candidate.Level, cell: candidate.Cell));
                 if ((result.Geometry == 0) || !m_levels[candidate.Level].Cache.TrySet(key: candidate.Cell, value: in result)) { continue; }
                 relit++;
+                if (!candidate.Visible) {
+                    outsideRelit++;
+                    if (candidate.Trace) { outsideTraced++; }
+                }
                 if (pass < 0) { m_drained = default; }
                 if (candidate.Trace) { traced++; }
                 m_geometryOwed |= held;
@@ -3041,6 +3052,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_rays += (((long)traced) * SdfMeshProbeDepth.HitCount);
             Counters.Add(amount: traced, kind: Traced);
             Counters.Add(amount: relit, kind: Relit);
+            Counters.Add(amount: outsideTraced, kind: OutsideTraced);
+            Counters.Add(amount: outsideRelit, kind: OutsideRelit);
             // A landing that grew a cache, or filled one past its reserve, leaves the upkeep work.
             OweUpkeep();
         }

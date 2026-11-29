@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/3ad990e0ed3e6c06ddc7368ab44859b1c58c9e25bb0e71f2761b80d64bf8e8d3). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/b8e28a78bfb0a4d170a40f33eb9bfa85b0368724b93e0ed5fd7e5725dd923da7). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -285,8 +285,8 @@ struct SdfSkyPass {
     [[vk::offset(4156)]] uint _pad4156;
     [[vk::offset(4160)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa61F551F5 : register(b0, space3);
-#define passGroup passGroupIsa61F551F5
+[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa32899D45 : register(b0, space3);
+#define passGroup passGroupIsa32899D45
 [[vk::binding(1, 3)]] Texture2D<float4> skyViewImages[8] : register(t1, space3);
 [[vk::binding(9, 3)]] Texture2D<float4> lit : register(t9, space3);
 [[vk::binding(10, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t10, space3);
@@ -313,7 +313,7 @@ struct SdfSkyPass {
 // sky texture loads, shape evaluations, shape gradients, rejected mesh hits, light visits, face light visits, shade
 // program operations and environment lookups, as a 64-bit count in two words, low word first. An interface
 // declaring no work counters declares the same functions empty.
-static const uint PuckWorkRowWords = 24u;
+static const uint PuckWorkRowWords = 26u;
 static const uint PuckWorkDisabledRow = 0xFFFFFFFFu;
 static const uint PuckWorkStepsWord = 0u;
 static const uint PuckWorkTexelsWord = 2u;
@@ -325,6 +325,7 @@ static const uint PuckWorkGradientsWord = 12u;
 static const uint PuckWorkRejectedHitsWord = 14u;
 static const uint PuckWorkLightsWord = 16u;
 static const uint PuckWorkFaceLightsWord = 18u;
+static const uint PuckWorkLightsWithoutResponseWord = 24u;
 static const uint PuckWorkShadeOperationsWord = 20u;
 static const uint PuckWorkEnvironmentLookupsWord = 22u;
 // Adds to one count: the low word atomically, then the high word by one when that addition carries.
@@ -509,16 +510,18 @@ void puckCountShading(uint operations, uint lookups) {
 }
 // Adds the lights a lane's shading walks visited, and the face lights among them, to its pass's row: the wave
 // sums its lanes and the first adds the sums. Every lane of the wave must reach the call.
-void puckCountLights(uint visits, uint faces) {
+void puckCountLights(uint visits, uint faces, uint withoutResponse) {
     if (passGroup.workCounterRow == PuckWorkDisabledRow) {
         return;
     }
     uint waveVisits = WaveActiveSum(visits);
     uint waveFaces = WaveActiveSum(faces);
+    uint waveWithoutResponse = WaveActiveSum(withoutResponse);
 
     if (WaveIsFirstLane()) {
         puckAddRowWork(PuckWorkLightsWord, waveVisits);
         puckAddRowWork(PuckWorkFaceLightsWord, waveFaces);
+        puckAddRowWork(PuckWorkLightsWithoutResponseWord, waveWithoutResponse);
     }
 }
 
