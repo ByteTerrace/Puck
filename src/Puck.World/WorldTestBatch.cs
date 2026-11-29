@@ -382,7 +382,6 @@ internal sealed class WorldTestBatch {
                 hash.Add(value: (byte)(entry.Active ? 1 : 0));
                 hash.Add(value: entry.Kit);
                 hash.Add(value: entry.Look);
-                hash.Add(value: entry.CatalogRig);
                 hash.Add(value: (uint)entry.Continuity.Kind);
                 hash.AddBits(value: entry.Continuity.Seconds);
                 if (entry.Continuity.Carried is { } carried) {

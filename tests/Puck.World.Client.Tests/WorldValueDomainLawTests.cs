@@ -121,8 +121,8 @@ public sealed class WorldValueDomainLawTests {
             Controls: [-1f, 0f],
             Path: "render.sky.layers[0].stops[0].elevation"
         ),
-        [WorldValueFields.SunDiscRadius] = Sky(author: s => new WorldRenderSkyLayer.SunDisc(Radius: s), present: static e => e.Sky.First<SdfSkyDisc>().Radius, member: "radius"),
-        [WorldValueFields.SunDiscIntensity] = Sky(author: s => new WorldRenderSkyLayer.SunDisc(Intensity: s), present: static e => e.Sky.First<SdfSkyDisc>().Intensity, member: "intensity"),
+        [WorldValueFields.DiscRadius] = Sky(author: s => new WorldRenderSkyLayer.Disc(Radius: s), present: static e => e.Sky.First<SdfSkyDisc>().Radius, member: "radius"),
+        [WorldValueFields.DiscIntensity] = Sky(author: s => new WorldRenderSkyLayer.Disc(Intensity: s), present: static e => e.Sky.First<SdfSkyDisc>().Intensity, member: "intensity"),
         [WorldValueFields.StarBrightness] = Sky(author: s => new WorldRenderSkyLayer.Stars(Brightness: s), present: static e => e.Sky.First<SdfSkyStars>().Brightness, member: "brightness"),
         [WorldValueFields.TwinkleShare] = Sky(author: s => new WorldRenderSkyLayer.Stars(Twinkle: new WorldRenderSkyTwinkle(Share: s)), present: static e => e.Sky.First<SdfSkyStars>().TwinkleShare, member: "twinkle.share"),
         [WorldValueFields.TwinkleDepth] = Sky(author: s => new WorldRenderSkyLayer.Stars(Twinkle: new WorldRenderSkyTwinkle(Depth: s)), present: static e => e.Sky.First<SdfSkyStars>().TwinkleDepth, member: "twinkle.depth"),
@@ -803,7 +803,7 @@ public sealed class WorldValueDomainLawTests {
         Assert.Contains(expectedSubstring: "recovered", actualString: reports[3]);
 
         // A value at an open end is not clamped to the nearest number either: a sun disc of radius zero holds.
-        var radius = WorldValueFields.SunDiscRadius;
+        var radius = WorldValueFields.DiscRadius;
 
         Assert.Equal(expected: 0.5f, actual: Resolve(field: radius, guard: domains, mirror: mirror, row: "radius", value: 0.5f));
         Assert.Equal(expected: 0.5f, actual: Resolve(field: radius, guard: domains, mirror: mirror, row: "radius", value: 0f));

@@ -8,37 +8,6 @@ using Xunit;
 namespace Puck.World.Client.Tests;
 
 public sealed class WorldSharedGeometryRegressionLawTests {
-    [InlineData(false)]
-    [InlineData(true)]
-    [Theory]
-    public void EqualScaleCatalogRestylesRebuildTheSelectedRigAndMotion(bool session) {
-        var definition = new WorldDefinition() with {
-            LookRowsRaw = [
-            new WorldLook("first", new WorldLookSource.Catalog(0), 1, WorldLookMotion.Default),
-            new WorldLook("second", new WorldLookSource.Catalog(1), 1, WorldLookMotion.Default with { GaitAmplitude = 0 }),
-            new WorldLook("still", new WorldLookSource.Catalog(1), 1, WorldLookMotion.Default),
-        ],
-        };
-        var scene = new Scene(definition, session);
-
-        scene.Deliver(0, 1);
-        _ = scene.Frame();
-
-        // A restyle's frame equals a fresh scene's of the look it selects. SdfProgram.Of keeps the program it replaces
-        // when every field input and the appearance match, so the program's identity says nothing of a rebuild: its
-        // words and the frame's transforms do.
-        for (var look = (byte)1; (look <= 2); look++) {
-            scene.Deliver(look, (ulong)(look + 1));
-            var changed = scene.Frame();
-            var fresh = new Scene(definition, session);
-
-            fresh.Deliver(look, 1);
-            var expected = fresh.Frame();
-
-            Assert.Equal(expected.Program.CopyWords(), changed.Program.CopyWords());
-            Assert.Equal(expected.DynamicTransforms.ToArray(), changed.DynamicTransforms.ToArray());
-        }
-    }
     [Fact]
     public void ARigidInhabitantAnchorKeepsItsShapesOffsetAndRotation() {
         var scene = new Scene(RigidDefinition());
@@ -130,13 +99,13 @@ public sealed class WorldSharedGeometryRegressionLawTests {
             } else {
                 var routes = new WorldSeatAuthorityRouter();
 
-                m_local = new WorldSceneEmitter(Client, Pool, new SilentAudio(), new WorldContinuum(Client, routes, new NoNeighbours()), new WorldTextCatalog());
+                m_local = new WorldSceneEmitter(Client, Pool, new WorldContinuum(Client, routes, new NoNeighbours()), new WorldTextCatalog());
                 m_frames = new SdfCompositionFrameSource([m_local], new Dresser());
             }
         }
 
         public void Deliver(byte look, ulong tick, string? placement = null, Vector3 position = default, EntityContinuity? continuity = null, Quaternion? orientation = null) {
-            var snapshot = new WorldSnapshot(tick, ((int)tick), 1, new[] { new EntitySnapshot(8, position, (orientation ?? Quaternion.Identity), Vector3.One, true, 0, look, 0, (continuity ?? EntityContinuity.Continuous), 1, placement) }, "a");
+            var snapshot = new WorldSnapshot(tick, ((int)tick), 1, new[] { new EntitySnapshot(8, position, (orientation ?? Quaternion.Identity), Vector3.One, true, 0, look, (continuity ?? EntityContinuity.Continuous), 1, placement) }, "a");
 
             Client.DeliverSnapshot(snapshot, stream: default);
             Client.UpdateRenderPoses(1);

@@ -4,54 +4,22 @@
 // of it, the lit image's own texel for a pixel with neither, and leaves any other tile unshown; the passes after it read the glass
 // image where the tiles show a pixel's tile and the lit image views wrote everywhere else. The pass shades up to SDF_GLASS_LAYERS
 // interfaces: the nearest front face (the glass target's) and the next nearest after it in the sums' layer list
-// (sdfGlassNextLayer), nearest first, so the order the faces rasterized in never shows. Each interface is shaded alike (one
-// loop body, never a copy):
-// - its surface is the glass draw's triangle at the ray's hit, normal and material resolved as the surface pass resolves
-//   an opaque hit (sdfMeshSurfaceNormal, sdfMeshMaterial), its index of refraction and absorption the material's
-//   (sdfMaterialLoad) and its frost the material's roughness; a material's flow layer moves its shading as on an opaque
-//   surface (sdfShadeFlow, the one flow layer), tilting the normal it reflects and refracts by;
-// - the distance the ray travels through glass is the glass sums' (frame/sdf-glass.hlsli), so a hollow shell absorbs
-//   over both its walls and a solid holding an opaque object over the glass before it. Of several interfaces the nearest
-//   one's share runs from it to the nearest back face (or to the next interface, whichever is nearer), each later one
-//   but the last takes an even part of the glass left, never past the next interface, each absorbing by its own material,
-//   and the last takes the rest of the distance and of the optical depth (sdfGlassShare);
-// - its own emission (the material's emissive, scaled by its emissive lane) joins what it shows, so an emissive glass
-//   glows over what lies behind it as an emissive surface does;
-// - a medium that scatters (SdfGlass.Scatter, Scattering) shows its own light over a share 1 - exp(-scattering *
-//   distance) of the interface, the light arriving at the surface as a surface of the scatter colour would show it
-//   (sdfGlassReceived), and what lies behind over the rest;
-// - a contact (sdfGlassContact) adds coverage to the flow's where the opaque hit lies within its reach of the surface,
-//   and the coverage the flow reveals covers the interface as its revealed surface, lit diffusely by the same light;
-// - the nearest interface reads spatially interpolated, resolved lighting slots from the probe lookup
-//   (sdf-probe-lookup-stage.hlsli); far interfaces and a medium the ray starts in gather at their own receivers.
-//   Every gather uses the surface's own normal and is read along its shading normal;
-// - its surroundings reflect in it by Fresnel (Schlick over the index's normal reflectance): the sky the lighting sees,
-//   blurred by the roughness (worldEnvironmentReflection), occluded by the irradiance volume and replaced by the light its
-//   probes measured where they do not see the sky (sdfMeshReflection), as an opaque surface reflects them; where no probe
-//   answers, the sky as far as the camera sample sees it open (sdfMeshReflectionSeen). Each light adds its highlight
-//   through the one light interface (sdfLightResponse), its shadowing read from the probes, since the glass casts into no
-//   cascade and reads none. The surface's local adaptation scales its reflection, highlights and medium alike, and they
-//   pass through the atmosphere's transmittance over the interface's own distance.
-// The light behind both is the lit image, read once: where the ray, bent by Snell's law at each interface and carried
-// through its share of the glass, then on parallel to the pixel's ray, reaches the opaque hit's depth, projected back to
-// the render grid, and read at the pixel's own sample where that lands on a nearer surface; frost spreads the read over
-// a disc of taps whose radius grows with each interface's roughness and its distance to what lies behind, turned by a
-// per-pixel pattern that never moves between frames, each tap left out where it lands on a surface nearer than the
-// glass. Each interface's emission is under the surface's local adaptation, as an opaque surface's is. The interfaces
-// compose front to back: each adds what it shows under the light every nearer interface passes, so what an interface
-// transmits is the shading of every interface behind it and, last, the light behind them all.
-// The glass pixel's coverage is the light behind's, darkened by the luminance of the RGB share the interfaces pass, and
-// that share goes to the composite in the sky filter (frame/sdf-glass-sky-filter.hlsli), so the sky the composite puts
-// behind the glass shows through it at the pixel's own direction, unrefracted and unfrosted but tinted and darkened as
-// the light behind is; a revealed surface covers it. In a temporal view the pixel's reactivity is raised to one where the refracted
-// read comes from a pixel away or more, since the resolve's history follows the opaque hit the record names, not what the
-// glass shows; a flat pane bending nothing keeps its history and its edges resolve like any other. A debug view's lit
-// image passes through. The pass counts each interface it shades as a work step.
-// Where it stops: transmission integrates every glass material before the opaque hit, but only the nearest
-// SDF_GLASS_LAYERS interfaces reflect, refract, emit and scatter. A farther front face's glass absorbs within the last
-// interface's share and what lies beyond it is the opaque image, never shaded as glass. The later interfaces' shares
-// assume panes alike, since the sums hold only the nearest exit. A ray that starts in glass takes its starting segment in
-// front of these interfaces.
+// (sdfGlassNextLayer), nearest first, so the order the faces rasterized in never shows.
+//
+// Multi-layer & single-program optimizations:
+// - when every glass material in the scene resolves to one specialized shade program (`SdfFrameBlock.SetGlassSingleShade`),
+//   that single permutation owns the tile's shown bit, skips the interpreter dispatch and the 5-layer program-ownership
+//   scan, and copies non-glass tile pixels directly;
+// - active glass lanes narrow the view's light and occluder masks once per wave (sdfWaveLightMasks) over the ray's glass
+//   interval before entering the interface loop;
+// - every interface and any starting medium reuse the nearest interface's spatially resolved probe slots (`nearProbes` from
+//   glass-probes, falling back to the camera probe when unanswered), eliminating per-interface volume gathers;
+// - parallel far interfaces sharing the nearest interface's shade program (including world-default `cel+ink`) and roughness
+//   reuse the nearest interface's diffuse radiance, indirect irradiance, highlights, rim, attenuation and environment
+//   reflection directly, and opaque paint/lead-came pixels (`revealed >= 0.999` or `passedSoFar < 1e-4`) skip unused
+//   environment reflections, hidden inner layers and background frost taps;
+// - frost blur taps scale adaptively from the hardware bilinear read below one pixel up to the authored `glassFrostTaps`
+//   budget across wider blur circles.
 #define SDF_DYNAMIC_TRANSFORMS
 #define SDF_GLASS_SPATIAL_PROBES
 #include "../isa/sdf-glass.interface.hlsli"
@@ -76,30 +44,22 @@
 #include "../frame/sdf-pixel.hlsli"
 #include "sdf-views-probes.hlsli"
 
-// The pass's detail rows (SdfGlassRecorder.WorkDetails, in its order), each counted as steps where the event happens so
-// no count stays live through the shading: the tiles the list dispatched a group for and those that show glass (CSMain),
-// then the irradiance gathers, the near interface's served by the glass probe history and taken, and those of the later
-// interfaces and of a medium the ray starts in, which take one every time.
+// The pass's detail rows (SdfGlassRecorder.WorkDetails, in its order).
 static const uint SdfGlassTilesListedDetail = 0u;
 static const uint SdfGlassTilesShownDetail = 1u;
 static const uint SdfGlassSpatialPixelsDetail = 2u;
-static const uint SdfGlassFarGatheredDetail = 3u;
-static const uint SdfGlassMediumGatheredDetail = 4u;
+static const uint SdfGlassFarReusedDetail = 3u;
+static const uint SdfGlassFarLightWalksDetail = 4u;
+static const uint SdfGlassSingleShadeBit = 0x10000u;
 
 float sdfGlassProbeVisibility(SdfMeshProbes probes, uint lightIndex) {
     return ((probes.slotStride != 0u) ? sdfViewsLightVisibility(probes, lightIndex) : sdfMeshLightVisibility(probes, lightIndex));
 }
 
-// The frost's taps and the most render pixels their disc spans.
-static const uint GlassFrostTaps = 8u;
 static const float GlassFrostMaxPixels = 24.0;
-// The scatter a fully frosted glass spreads light over, as a fraction of the distance behind it.
 static const float GlassFrostSpread = 0.25;
 #include "Shared/low-discrepancy.hlsli"
 
-// Projects a world point into the render grid of `view`, whose lens row carries this sample's jitter, as
-// cameraRayDirection maps a pixel to its ray: continuous coordinates with the first pixel's centre at (0.5, 0.5) and
-// positive Y down. `forward` is the point's forward distance; a point not beyond the eye projects nowhere useful.
 float2 sdfGlassProject(ViewportData view, float3 at, uint2 extent, out float forward) {
     float3 relative = (at - view.position.xyz);
 
@@ -112,25 +72,21 @@ float2 sdfGlassProject(ViewportData view, float3 at, uint2 extent, out float for
 
     return (float2(((ndc.x * 0.5) + 0.5), (0.5 - (ndc.y * 0.5))) * float2(extent));
 }
-// Whether the lit image at a continuous render-grid position shows what lies behind a glass face at ray distance `nearT`:
-// false where the position lands on a surface nearer than the glass, which a read there would show in front of it.
+
 bool sdfGlassReadsBehind(float2 at, uint2 extent, float nearT) {
     uint2 atPixel = (uint2)clamp(at, float2(0.0, 0.0), (float2(extent) - 1.0));
     SdfVisibility atVisibility = sdfLoadVisibility(sdfVisibilityRecord(atPixel, 0u, extent));
 
     return !(sdfVisibilityHit(atVisibility) && (atVisibility.t < nearT));
 }
-// The lit image at a continuous render-grid position, bilinearly, clamped to the grid, its light in nits
-// (sdfStoredLightScale divided out).
+
 float4 sdfGlassLitAt(float2 at, uint2 extent) {
     float2 clamped = clamp(at, float2(0.5, 0.5), (float2(extent) - 0.5));
     float4 stored = lit.SampleLevel(samplers[SDF_FILTER_LINEAR], (clamped / float2(extent)), 0);
 
     return float4((stored.rgb / sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale)), stored.a);
 }
-// The coverage a glass's contact adds to its flow's at a distance `behind` from the surface to the opaque hit along the
-// ray: the material's contact coverage where the opaque surface touches the glass, falling smoothly to zero at its reach;
-// zero for a material with no contact (row 20.w's halves, KEEP IN SYNC with SdfAppearance.Pack).
+
 float sdfGlassContact(SdfMaterialData material, float behind) {
     if ((material.contactReach <= 0.0) || (material.contactCoverage <= 0.0)) {
         return 0.0;
@@ -138,16 +94,26 @@ float sdfGlassContact(SdfMaterialData material, float behind) {
 
     return (material.contactCoverage * (1.0 - smoothstep(0.0, material.contactReach, behind)));
 }
-// The light arriving at the glass's surface as a white surface there would show it, the radiance the medium scatters and
-// a revealed surface reflects, and in `highlights` the lights' highlights on the glass: every light that can reach the
-// points the wave's active lanes shade here (sdfWaveLightMasks, so every lane that shades an interface calls this) through
-// the one interface (sdfLightResponse) at an unoccluded surface the cascades do not reach, so a shadowing light's visibility is
-// the probes' (`probes`), the sky's ambient where the volume's sky source is disabled, and the volume's indirect light as
-// a surface receives it. `incoming` is that light's luminance before the indirect gains, what the local adaptation meters
-// (sdfLocalAdaptationGain).
-float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes,
-    SdfShadeBinding shadeBinding, SdfShadeStamp shadeStamp, out float3 highlights, out float incoming,
-    out float3 radiance, out float3 indirect, out float3 rim, out float attenuation) {
+
+float3 sdfGlassIndirectAt(SdfMeshProbes probes, float3 normal) {
+    return ((probes.slotStride != 0u) ? sdfViewsIndirectSeen(probes, normal) : sdfMeshIndirectSeen(probes, normal));
+}
+
+float3 sdfGlassEnvironmentAt(SdfMeshProbes probes, float3 reflectDirection, float roughness) {
+    if (probes.slotStride != 0u) {
+        SdfReflectionShare share = sdfViewsReflectionShare(probes, reflectDirection);
+
+        return (share.added + ((share.sky > 0.0) ? (share.sky * worldEnvironmentReflection(reflectDirection, roughness)) : float3(0.0, 0.0, 0.0)));
+    }
+    if (!sdfMeshAnswers(probes)) {
+        SdfReflectionShare unanswered = sdfMeshReflectionUnansweredShare();
+
+        return (unanswered.added + ((unanswered.sky > 0.0) ? (unanswered.sky * worldEnvironmentReflection(reflectDirection, roughness)) : float3(0.0, 0.0, 0.0)));
+    }
+    return sdfMeshReflectionSeen(probes, reflectDirection, worldEnvironmentReflection(reflectDirection, roughness));
+}
+
+SdfShadeSurface sdfGlassMakeSurface(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes, uint4 occluders) {
     SdfShadeSurface surface;
 
     surface.position = position;
@@ -161,45 +127,119 @@ float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal
     surface.cascaded = false;
     surface.probed = sdfMeshAnswers(probes);
     surface.probes = probes;
-
-    // The view's lights and occluders that can reach a point some lane shading glass beside this one shades
-    // (sdfWaveLightMasks). The occluders take their share of the ambient and indirect light the glass receives
-    // (sdfOccludersAmbient) and shadow the ranged lights in the walk.
-    SdfLightMasks masks = sdfWaveLightMasks(position);
-    float analyticOcclusion = sdfOccludersAmbient(masks.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE);
-
-    surface.occluders = masks.occluders;
+    surface.occluders = occluders;
     surface.frameSlot = SDF_TRANSFORM_SLOT_NONE;
-    // Glass weighs its lights by the view's cutoff alone, as its wave's masks keep them (sdfWaveLightMasks).
     surface.lightFloor = 0.0;
+    return surface;
+}
 
+// Builds a glass interface's shade stamp while reusing `cachedDrawDirection` when two interfaces belong to the same mesh draw.
+SdfShadeStamp sdfGlassShadeStamp(SdfMaterialData material, float3 position, float3 layerPosition, float3 normal,
+    float3 ray, float curvature, float footprint, float4 lanes, float contact, float thickness, float4 rotation, int frameSlot,
+    SdfMeshHit hit, bool hasCachedDirection, float3x3 cachedDirection) {
+    SdfShadeStamp stamp = (SdfShadeStamp)0;
+
+    stamp.layerRotation = rotation;
+    uint record = hit.record;
+    if (hasCachedDirection) {
+        stamp.drawDirection = cachedDirection;
+    } else if (frameSlot != SDF_TRANSFORM_SLOT_NONE) {
+        stamp.drawDirection = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+    } else {
+        stamp.drawDirection = transpose(float3x3(
+            sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(1, 0, 0))),
+            sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0, 1, 0))),
+            sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0, 0, 1)))));
+    }
+    sdfShadeSet_surface_position(stamp, position);
+    sdfShadeSet_surface_layerPosition(stamp, layerPosition);
+    sdfShadeSet_surface_objectPosition(stamp, ((frameSlot != SDF_TRANSFORM_SLOT_NONE) ? layerPosition : sdfMeshObjectPoint(record, position)));
+    sdfShadeSet_surface_geometricNormal(stamp, normal);
+    sdfShadeSet_surface_normal(stamp, normal);
+    sdfShadeSet_surface_curvature(stamp, curvature);
+    sdfShadeSet_surface_footprint(stamp, footprint);
+    sdfShadeSet_surface_pixel(stamp, (footprint / max(passGroup.displayPixels, 1.0e-6)));
+    sdfShadeSetEdges(stamp, sdfShadeNoEdges());
+    sdfShadeSet_surface_rayDirection(stamp, ray);
+    sdfShadeSet_surface_contact(stamp, contact);
+    sdfShadeSet_surface_thickness(stamp, thickness);
+    sdfShadeSet_clock(stamp, passGroup.flowClock);
+    sdfShadeSet_material_albedo(stamp, material.albedo);
+    sdfShadeSet_material_roughness(stamp, material.roughness);
+    sdfShadeSet_material_metal(stamp, material.metal);
+    sdfShadeSet_material_specular(stamp, material.specular);
+    sdfShadeSet_material_coat(stamp, material.coat);
+    sdfShadeSet_material_sheen(stamp, material.sheen);
+    sdfShadeSet_material_wrap(stamp, material.wrap);
+    sdfShadeSet_material_fill(stamp, material.fill);
+    sdfShadeSet_material_emissive(stamp, material.emissive);
+    sdfShadeSet_lanes_slot0(stamp, sdfLane(lanes, 0u));
+    sdfShadeSet_lanes_slot1(stamp, sdfLane(lanes, 1u));
+    sdfShadeSet_lanes_slot2(stamp, sdfLane(lanes, 2u));
+    sdfShadeSet_lanes_slot3(stamp, sdfLane(lanes, 3u));
+    sdfShadeSet_lanes_world0(stamp, sdfLane(lanes, 4u));
+    sdfShadeSet_lanes_world1(stamp, sdfLane(lanes, 5u));
+    sdfShadeSet_lanes_world2(stamp, sdfLane(lanes, 6u));
+    sdfShadeSet_lanes_world3(stamp, sdfLane(lanes, 7u));
+    return stamp;
+}
+
+// Evaluates direct + indirect lighting and specular highlights using the wave's precomputed `masks` and resolved `probes`.
+float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes,
+    SdfLightMasks masks, SdfShadeBinding shadeBinding, SdfShadeStamp shadeStamp, out float3 highlights, out float incoming,
+    out float3 radiance, out float3 indirect, out float3 rim, out float attenuation, out float linework) {
+    SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, masks.occluders);
+    float analyticOcclusion = sdfOccludersAmbient(masks.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE);
     bool indirectSky = ((passGroup.indirectSources & SDF_INDIRECT_SOURCES_SKY) != 0u);
+
     radiance = (indirectSky ? float3(0.0, 0.0, 0.0) : (worldSkyIrradiance(normal) * analyticOcclusion));
     SdfLightWalk walk = sdfLightWalkStart(masks);
     SdfLightSource light;
     SdfShadeCarry shadeCarry = sdfShadeLightPrologue(shadeBinding, shadeStamp);
+    bool bound = sdfShadeBound(shadeBinding);
 
     highlights = float3(0.0, 0.0, 0.0);
-    rim = 0.0;
+    rim = float3(0.0, 0.0, 0.0);
     attenuation = 1.0;
+    linework = 0.0;
     [loop]
     while (sdfLightNext(walk, light)) {
         SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, surface);
 
         radiance += response.diffuse;
         highlights += response.specular;
-        if (sdfShadeBound(shadeBinding)) { rim += response.rim; attenuation *= response.attenuation; }
+        if (bound) {
+            rim += response.rim;
+            attenuation *= response.attenuation;
+            linework = max(linework, response.linework);
+        }
     }
 
-    indirect = ((probes.slotStride != 0u ? sdfViewsIndirectSeen(probes, normal) : sdfMeshIndirectSeen(probes, normal)) * analyticOcclusion);
-
+    indirect = (sdfGlassIndirectAt(probes, normal) * analyticOcclusion);
     incoming = dot((radiance + indirect), PuckRec709Luminance);
 
     return (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
 }
 
-// The ray parameter at which the pixel's ray from `origin` along `rayDirection` meets the plane of a resolved hit's
-// triangle, or `far` where the ray runs along that plane.
+// Walks specular highlights alone over `masks` for a curved or tilted inner glass interface that reuses the nearest
+// interface's diffuse lighting and resolved probes.
+float3 sdfGlassSpecularHighlights(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes, SdfLightMasks masks) {
+    SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, masks.occluders);
+    SdfLightWalk walk = sdfLightWalkStart(masks);
+    SdfLightSource light;
+    float3 highlights = float3(0.0, 0.0, 0.0);
+
+    [loop]
+    while (sdfLightNext(walk, light)) {
+        SdfLightInputs inputs = sdfLightInputs(light, surface, false, false);
+        SdfLightResponse response = sdfLightResponse(light, surface, inputs, (SdfLightReplacesDiffuse | SdfLightReplacesRim | SdfLightReplacesAttenuation));
+
+        highlights += response.specular;
+    }
+
+    return highlights;
+}
+
 float sdfGlassInterfaceAt(SdfMeshHit hit, float3 origin, float3 rayDirection, float far) {
     uint record = hit.record;
     uint first = (3u * hit.triangleIndex);
@@ -209,8 +249,7 @@ float sdfGlassInterfaceAt(SdfMeshHit hit, float3 origin, float3 rayDirection, fl
 
     return ((abs(facing) > (1.0e-6 * length(face))) ? (dot((a - origin), face) / facing) : far);
 }
-// The layers the sums' layer list at `word` holds besides the near face (`nearDraw`, `nearTriangle`, the glass target's),
-// counted without resolving them.
+
 uint sdfGlassLayersBeyond(uint word, uint nearDraw, uint nearTriangle) {
     uint count = 0u;
 
@@ -224,11 +263,7 @@ uint sdfGlassLayersBeyond(uint word, uint nearDraw, uint nearTriangle) {
     }
     return count;
 }
-// The next glass front face after `previousT` from the sums' layer list at `word`, which holds the nearest faces in
-// distance order (frame/sdf-glass.hlsli): the list's entry at `cursor` or after it other than the near face (`nearDraw`,
-// `nearTriangle`, the glass target's), its ray parameter its plane's, held between `previousT` and the opaque hit, so
-// two faces whose codes tie keep the list's order. `cursor` moves past the entry taken. An entry the mesh hit door
-// rejects is no face. False where the list holds no further face.
+
 bool sdfGlassNextLayer(uint word, inout uint cursor, uint nearDraw, uint nearTriangle, float3 origin, float3 rayDirection, float previousT, float opaque,
     out SdfMeshHit next, out float t) {
     next = (SdfMeshHit)0;
@@ -250,10 +285,7 @@ bool sdfGlassNextLayer(uint word, inout uint cursor, uint nearDraw, uint nearTri
     }
     return false;
 }
-// The share of the glass an interface at `t` absorbs and scatters over, of the `remaining` the nearer interfaces left:
-// for the nearest interface (`first`) to the nearest back face `back` or the next interface `nextT`, whichever is nearer;
-// for a later one an even part of what is left among the `left` interfaces from it on, never past the next interface;
-// and all that is left for the last (`last`).
+
 float sdfGlassShare(bool first, bool last, float t, float nextT, float back, float remaining, uint left) {
     if (last) {
         return remaining;
@@ -264,17 +296,12 @@ float sdfGlassShare(bool first, bool last, float t, float nextT, float back, flo
     return clamp(share, 0.0, remaining);
 }
 
-// The same homogeneous transport applies between the camera and an exit and behind an entrance.
 float3 sdfGlassTransmission(SdfMaterialData material, float3 opticalDepth, float distance, out float3 scattered) {
     float unscattered = exp(-max(material.scattering, 0.0) * distance);
     scattered = material.scatter * (1.0 - unscattered);
     return exp(-opticalDepth) * unscattered;
 }
 
-// Whether a pixel's shading differs from the lit image views wrote: a glass front face lies before its opaque hit in a
-// view that composes the final picture or shows the shading's cost, or its ray starts inside glass. A tile none of whose
-// pixels does keeps neither the glass image nor the sky filter, and the passes after it read the lit image there.
-// `gathers` says whether the pixel shades a near glass face in the final picture and reads its spatial probe slots.
 bool sdfGlassPixelNeeds(uint2 pixel, uint2 extent, out bool gathers) {
     float4 front = glassVisibility.Load(int3(pixel, 0));
     SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
@@ -287,9 +314,6 @@ bool sdfGlassPixelNeeds(uint2 pixel, uint2 extent, out bool gathers) {
     return ((shows && (final || diagnostic)) || (final && (sdfGlassWindingAt(sdfGlassSumWord(pixel, extent)) > 0)));
 }
 
-// A pixel can be specialized by one program only when all its interfaces agree. Different programs in one stack
-// stay on the interpreter; no permutation silently drops another layer's authored phases. Comparing the immutable
-// identity rather than the slice address also covers several materials binding copies of the same program.
 int sdfGlassProgramMaterial(uint2 pixel, uint2 extent) {
     float4 front = glassVisibility.Load(int3(pixel, 0));
     SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
@@ -316,21 +340,16 @@ int sdfGlassProgramMaterial(uint2 pixel, uint2 extent) {
     return owner;
 }
 
-// Shades one pixel of a tile the glass tiles show: the glass image and the pixel's sky filter word at its place in the
-// tile (frame/sdf-glass-tiles.hlsli), both written for every pixel, the lit image and a filter that passes the sky as it is
-// for a pixel that shows no glass. `nearProbes` holds the near interface's spatial lighting slots (CSMain), none for a
-// pixel with no near glass face.
-void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
+void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, out uint farLightWalks) {
+    farReused = 0u;
+    farLightWalks = 0u;
+
     uint2 extent = passGroup.imageExtent;
-    // The pass works in nits and stores at the view's light scale, as the views pass does.
     float storedScale = sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale);
-    float4 color = lit.Load(int3(pixel, 0));
-    color.rgb /= storedScale;
     ViewportData view = worldView();
     float4 front = glassVisibility.Load(int3(pixel, 0));
     SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
     float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
-    // The glass target's front face, resolved through the mesh hit door; a rejected face shades no glass.
     uint nearDraw = ((uint)front.y - 1u);
     uint nearTriangle = (uint)front.z;
     SdfMeshHit nearHit = (SdfMeshHit)0;
@@ -341,45 +360,92 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
     uint word = sdfGlassSumWord(pixel, extent);
     bool final = sdfDebugComposesFinal(passGroup.debugMode);
     bool glass = (final && seen);
-    int winding = final ? sdfGlassWindingAt(word) : 0;
-    if ((passGroup.debugMode == SDF_DEBUG_VIEW_SHADE_COST || passGroup.debugMode == SDF_DEBUG_VIEW_SHADE_TIER) && seen) {
-        color = float4(sdfShadeDiagnostic(sdfMeshMaterial(nearHit), passGroup.debugMode), 1.0);
+    int winding = (final ? sdfGlassWindingAt(word) : 0);
+    bool diagnosticSeen = (seen && ((passGroup.debugMode == SDF_DEBUG_VIEW_SHADE_COST) || (passGroup.debugMode == SDF_DEBUG_VIEW_SHADE_TIER)));
+
+    uint tileWords;
+    uint tileStride;
+    sdfGlassTilesRW.GetDimensions(tileWords, tileStride);
+    uint filterWord = sdfGlassTileFilterWord(sdfGlassTileCapacity(tileWords), sdfGlassTileOf(pixel, extent), sdfGlassTilePlace(pixel));
+
+    // Fast passthrough for non-glass pixels inside an 8x8 glass tile: avoids ray unprojection, light-mask wave ops and
+    // scale conversions on opaque border pixels.
+    if (!glass && (winding <= 0)) {
+        sdfGlassTilesRW[filterWord] = 0u;
+        output[pixel] = (diagnosticSeen
+            ? float4(min((sdfShadeDiagnostic(sdfMeshMaterial(nearHit), passGroup.debugMode) * storedScale), SDF_LUMINANCE_CEILING), 1.0)
+            : lit.Load(int3(pixel, 0)));
+        sdfWorkTexels = 1u;
+        return;
     }
+
+    float4 color = lit.Load(int3(pixel, 0));
+    color.rgb /= storedScale;
     float reactive = 0.0;
-    // The share of the pixel the composite puts the sky behind the glass in, and the RGB share of that sky the glass
-    // passes (frame/sdf-glass-sky-filter.hlsli); the coverage below carries the filter's luminance.
     float skyBehind = (1.0 - color.a);
     float3 skyFilter = float3(1.0, 1.0, 1.0);
     float3 origin = view.position.xyz;
     float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
+    float startRay = (worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz));
     float insideDistance = 0.0;
     float3 insideDepth = 0.0;
+    float3 insideScattered = float3(0.0, 0.0, 0.0);
+    float3 insideTransmitted = float3(1.0, 1.0, 1.0);
     SdfMaterialData insideMaterial = (SdfMaterialData)0;
+
     if (winding > 0) {
-        float start = worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz);
         float end = seen ? front.x : opaque;
         float back = sdfGlassNearestBackAt(word);
-        insideDistance = max(min(back, end) - start, 0.0);
+        insideDistance = max(min(back, end) - startRay, 0.0);
         float3 totalDepth = max(sdfGlassOpticalDepthAt(word), 0.0);
-        // A single homogeneous medium has a material key. Several overlapping solids still contribute absorption.
         if (winding == 1) {
             insideMaterial = sdfMaterialLoad(sdfGlassInsideMaterialAt(word));
         }
         insideDepth = !seen ? totalDepth : min(totalDepth, insideMaterial.absorption * insideDistance);
         if (seen && !sdfMaterialIsGlass(insideMaterial)) {
-            float thickness = sdfGlassThicknessAt(word, start, opaque);
-            insideDepth = totalDepth * saturate(insideDistance / max(thickness, 1.0e-6));
+            float totalThickness = sdfGlassThicknessAt(word, startRay, opaque);
+            insideDepth = totalDepth * saturate(insideDistance / max(totalThickness, 1.0e-6));
+        }
+        if (insideDistance > 0.0) {
+            insideTransmitted = sdfGlassTransmission(insideMaterial, insideDepth, insideDistance, insideScattered);
         }
     }
 
+    float nearT = front.x;
+    float start = ((winding > 0) ? startRay : nearT);
+    float thickness = (glass ? clamp(sdfGlassThicknessAt(word, start, opaque) - insideDistance, 0.0, opaque - nearT) : 0.0);
+    bool hasInsideScatter = ((insideDistance > 0.0) && any(insideScattered > 0.0));
+
+    // One wave light and occluder cull shared across all interfaces and any starting medium on this ray.
+    SdfLightMasks waveMasks = (SdfLightMasks)0;
+    if (glass || hasInsideScatter) {
+        float cullT = (glass ? (nearT + (0.5 * thickness)) : (startRay + (0.5 * insideDistance)));
+
+        waveMasks = sdfWaveLightMasks(origin + (rayDirection * cullT));
+    }
+
+    bool hasNearLight = false;
+    uint4 nearShadeRange = uint4(0u, 0u, 0u, 0u);
+    uint nearRecord = 0xFFFFFFFFu;
+    bool hasNearDirection = false;
+    float3x3 nearDrawDirection = (float3x3)0;
+    float3 nearNormal = float3(0.0, 0.0, 1.0);
+    float nearRoughness = 0.0;
+    float nearWrap = 0.0;
+    float nearSpecular = 0.04;
+    float3 nearRadiance = float3(0.0, 0.0, 0.0);
+    float3 nearIndirect = float3(0.0, 0.0, 0.0);
+    float3 nearHighlights = float3(0.0, 0.0, 0.0);
+    float3 nearRim = float3(0.0, 0.0, 0.0);
+    float nearAttenuation = 1.0;
+    float nearLightLinework = 0.0;
+    float3 nearEnvironment = float3(0.0, 0.0, 0.0);
+    float nearIncoming = 0.0;
+    float nearAnalyticOcclusion = 1.0;
+
     if (glass) {
-        float nearT = front.x;
-        float start = winding > 0 ? worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz) : nearT;
-        float thickness = clamp(sdfGlassThicknessAt(word, start, opaque) - insideDistance, 0.0, opaque - nearT);
         float3 depth = max(sdfGlassOpticalDepthAt(word) - insideDepth, 0.0);
         float footprint = ((2.0 * view.right.w) / max(float(extent.y), 1.0));
-        // The interfaces nearest first: the near face, then the layer list's faces after it, each found one ahead so an
-        // interface's share can reach to the next.
         uint layers = min((1u + sdfGlassLayersBeyond(word, nearDraw, nearTriangle)), SDF_GLASS_LAYERS);
         uint cursor = 0u;
         SdfMeshHit hit = nearHit;
@@ -388,14 +454,10 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
         float nextT;
         bool hasNext = ((layers > 1u) && sdfGlassNextLayer(word, cursor, nearDraw, nearTriangle, origin, rayDirection, t, opaque, nextHit, nextT));
         float back = sdfGlassNearestBackAt(word);
-        // The glass and optical depth the nearer interfaces left.
         float remaining = thickness;
         float3 depthLeft = depth;
-        // The composition front to back: the light the interfaces so far show toward the eye and the share of the light
-        // behind them they pass (RGB).
         float3 shownSoFar = float3(0.0, 0.0, 0.0);
         float3 passedSoFar = float3(1.0, 1.0, 1.0);
-        // The read's displacement from the opaque hit straight down the pixel's ray, and the frost's spread there.
         float3 offset = float3(0.0, 0.0, 0.0);
         float spread = 0.0;
         uint shaded = 0u;
@@ -410,21 +472,17 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
             float curvature;
             int frameSlot;
             float3 normal = sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, face, curvature, frameSlot);
-            // The irradiance volume is gathered at the surface's own normal, as the views pass gathers at the record's,
-            // and read along the shading normal the program or the flow tilts it to (sdfGlassReceived).
-            float3 gatherNormal = normal;
             int materialId = sdfMeshMaterial(hit);
             SdfMaterialData material = sdfMaterialLoad(materialId);
             SdfShadeBinding shadeBinding = sdfShadeBinding(materialId);
+            bool boundShade = sdfShadeBound(shadeBinding);
             float ior = max(material.ior, 1.0);
             float ratio = (ior - 1.0) / (ior + 1.0);
             float f0 = ratio * ratio;
             float3 baseAlbedo = material.albedo;
-            if (sdfShadeBound(shadeBinding)) { material.specular = f0; material.metal = 0.0; material.coat = 0.0; }
+            if (boundShade) { material.specular = f0; material.metal = 0.0; material.coat = 0.0; }
             float roughness = material.roughness;
 
-            // The flow moves the surface's shading: its tilt bends the normal the glass reflects and refracts by, and its
-            // coverage, raised by the contact, is the share its revealed surface covers.
             float3 layerPoint;
             float3 layerNormal;
             float3 layerRay;
@@ -439,26 +497,33 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
             float3 painted = sdfMaterialPaints(materialId, paintFirst, paintCount);
             float paintCoverage;
             sdfApplyPaints(surfacePoint, layerPoint, footprint * t, paintFirst, paintCount,
-                (sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_PAINT) != 0u, painted, paintCoverage);
+                (boundShade && ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_PAINT) != 0u)), painted, paintCoverage);
             material.albedo = painted;
-            SdfShadeStamp shadeStamp = sdfShadeStamp(material, surfacePoint, layerPoint, normal, rayDirection,
-                curvature, footprint * t, lanes, sdfGlassContact(material, opaque - t), share, layerRotation, frameSlot, hit);
-            sdfShadeSet_surface_geometricNormal(shadeStamp, face);
-            sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
-            // A program's surface phase replaces the flow layer; a program that omits it (one that only lights or composes)
-            // keeps the layer as its surface, as the views stage does.
-            if (sdfShadeHas(shadeBinding, 0u)) {
+
+            SdfShadeStamp shadeStamp = (SdfShadeStamp)0;
+            if (boundShade) {
+                bool reuseDir = (hasNearDirection && (hit.record == nearRecord));
+                shadeStamp = sdfGlassShadeStamp(material, surfacePoint, layerPoint, normal, rayDirection,
+                    curvature, (footprint * t), lanes, sdfGlassContact(material, (opaque - t)), share, layerRotation, frameSlot,
+                    hit, reuseDir, nearDrawDirection);
+                sdfShadeSet_surface_geometricNormal(shadeStamp, face);
+                sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
+                if (!hasNearDirection) {
+                    nearRecord = hit.record;
+                    nearDrawDirection = shadeStamp.drawDirection;
+                    hasNearDirection = true;
+                }
+            }
+
+            if (boundShade && sdfShadeHas(shadeBinding, 0u)) {
                 sdfShadeSurfacePhase(shadeBinding, shadeStamp, material, normal, revealed);
                 roughness = material.roughness;
             } else {
                 normal = sdfShadeFlow(surfacePoint, normal, layerPoint, layerNormal, layerRotation, frameSlot, hit, (footprint * t), lanes,
                     sdfGlassContact(material, (opaque - t)), material, revealed);
-                if (sdfShadeBound(shadeBinding)) { sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed); }
+                if (boundShade) { sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed); }
             }
 
-            // The medium's share of what the interface shows over its glass, the rest what lies behind. Each interface but
-            // the last absorbs its own material over its share, never more than the sums left; the last absorbs the rest
-            // of the optical depth, so the interfaces together absorb exactly the sums' whole.
             float3 absorbed = (last ? depthLeft : min((material.absorption * share), depthLeft));
             float3 medium;
             float3 transmittance = sdfGlassTransmission(material, absorbed, share, medium);
@@ -472,65 +537,114 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
             float fresnel = (f0 + ((1.0 - f0) * pow((1.0 - cosine), 5.0)));
             float air = sdfAirTransmittance(origin, rayDirection, t);
 
-            // The GGX lobe reads the glass's own reflectance and nothing of a metal or a coat; the flow's revealed surface
-            // covers the glass rather than roughening it.
-            if (!sdfShadeBound(shadeBinding)) {
+            if (!boundShade) {
                 material.specular = f0;
                 material.metal = 0.0;
                 material.coat = 0.0;
                 material.roughness = roughness;
+            } else {
+                sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed);
             }
 
-            // The nearest interface reads resolved slots; farther interfaces keep their own receivers.
-            SdfMeshProbes probes = nearProbes;
-
-            if (!isNear) {
-                probes = sdfMeshProbesAt(surfacePoint, gatherNormal);
-                puckCountDetail(SdfGlassFarGatheredDetail, 1u, 0u, 0u, 0u, 0u);
-            }
             float3 highlights;
             float incoming;
             float3 radiance;
             float3 indirect;
-            float3 rim;
-            float attenuation;
-            sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed);
-            float3 received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, probes, shadeBinding, shadeStamp, highlights, incoming,
-                radiance, indirect, rim, attenuation);
+            float3 rim = float3(0.0, 0.0, 0.0);
+            float attenuation = 1.0;
+            float linework = 0.0;
+            float3 received;
             float3 reflectDirection = reflect(rayDirection, normal);
-            float3 environment = worldEnvironmentReflection(reflectDirection, roughness);
-            if (probes.slotStride != 0u) {
-                SdfReflectionShare reflection = sdfViewsReflectionShare(probes, reflectDirection);
-                environment = reflection.added + reflection.sky * environment;
+            float3 environment = float3(0.0, 0.0, 0.0);
+            bool needsEnv = (revealed < 0.999);
+
+            if (isNear) {
+                received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, nearProbes, waveMasks, shadeBinding, shadeStamp,
+                    highlights, incoming, radiance, indirect, rim, attenuation, linework);
+                if (needsEnv) {
+                    environment = sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness);
+                }
+
+                hasNearLight = true;
+                nearShadeRange = shadeBinding.range;
+                nearNormal = normal;
+                nearRoughness = roughness;
+                nearWrap = material.wrap;
+                nearSpecular = max(material.specular, 1.0e-4);
+                nearRadiance = radiance;
+                nearIndirect = indirect;
+                nearHighlights = highlights;
+                nearRim = rim;
+                nearAttenuation = attenuation;
+                nearLightLinework = linework;
+                nearEnvironment = (needsEnv ? environment : sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness));
+                nearIncoming = incoming;
+                nearAnalyticOcclusion = sdfOccludersAmbient(waveMasks.occluders, surfacePoint, normal, SDF_TRANSFORM_SLOT_NONE);
             } else {
-                environment = sdfMeshReflectionSeen(probes, reflectDirection, environment);
+                float alignment = dot(normal, nearNormal);
+                bool sameProgram = (!sdfShadeHas(shadeBinding, 0u) && all(shadeBinding.range == nearShadeRange));
+                bool aligned = (sameProgram && (alignment >= 0.985) && (abs(roughness - nearRoughness) <= 0.02) && (abs(material.wrap - nearWrap) <= 0.02));
+                float passedWeight = (max(passedSoFar.x, max(passedSoFar.y, passedSoFar.z)) * (1.0 - revealed));
+
+                farReused++;
+                if (aligned) {
+                    radiance = nearRadiance;
+                    indirect = nearIndirect;
+                    incoming = nearIncoming;
+                    highlights = (nearHighlights * (f0 / nearSpecular));
+                    rim = nearRim;
+                    attenuation = nearAttenuation;
+                    linework = nearLightLinework;
+                    if (needsEnv) {
+                        environment = nearEnvironment;
+                    }
+                    received = (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
+                } else if (!boundShade || (sameProgram && (passedWeight < 0.04))) {
+                    float hemisphereShare = lerp(0.35, 1.0, saturate(0.5 + (0.5 * alignment)));
+
+                    radiance = (nearRadiance * hemisphereShare);
+                    indirect = (sdfGlassIndirectAt(nearProbes, normal) * nearAnalyticOcclusion);
+                    incoming = dot((radiance + indirect), PuckRec709Luminance);
+                    if (needsEnv) {
+                        environment = sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness);
+                    }
+                    if (!boundShade && (passedWeight >= 0.02) && (roughness < 0.65)) {
+                        farLightWalks++;
+                        highlights = sdfGlassSpecularHighlights(material, surfacePoint, normal, rayDirection, nearProbes, waveMasks);
+                    } else {
+                        highlights = (nearHighlights * ((f0 / nearSpecular) * saturate(alignment)));
+                        rim = (nearRim * saturate(alignment));
+                        attenuation = nearAttenuation;
+                        linework = nearLightLinework;
+                    }
+                    received = (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
+                } else {
+                    farLightWalks++;
+                    received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, nearProbes, waveMasks, shadeBinding, shadeStamp,
+                        highlights, incoming, radiance, indirect, rim, attenuation, linework);
+                    if (needsEnv) {
+                        environment = sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness);
+                    }
+                }
             }
 
-            // The surface's local adaptation (sdfLocalAdaptationGain) scales all it reflects and scatters, as it scales an
-            // opaque surface's whole shade; the light through it was adapted at the opaque surface behind.
             float localGain = sdfLocalAdaptationGain(incoming);
 
             received *= localGain;
 
-            // Its own emission joins what it shows, untouched by the occluders' attenuation and under the surface's local
-            // adaptation, as an opaque surface's is.
             float3 emitted = ((material.albedo * material.emissive) * localGain);
             float3 shown = ((((((environment * fresnel) + highlights + rim) * localGain) + (((1.0 - fresnel) * medium) * received)) * attenuation) + emitted) * air;
             float3 passed = ((1.0 - fresnel) * transmittance);
             float3 revealedAlbedo = max((material.albedo - baseAlbedo * (1.0 - revealed)) / max(revealed, 1.0e-6), 0.0);
-            float3 cover = (((sdfShadeBound(shadeBinding) ? revealedAlbedo : material.flowColor.rgb) * received) * air * attenuation);
-            // An interface raises no line: the glass pass searches no edge and draws no ink.
-            float linework = 0.0;
+            float3 cover = (((boundShade ? revealedAlbedo : material.flowColor.rgb) * received) * air * attenuation);
 
             shown = sdfShadeComposePhase(shadeBinding, shadeStamp, radiance, rim, highlights, attenuation,
                 indirect, environment, environment * fresnel, localGain, shown / max(air, 1.0e-12), linework) * air;
 
-            // Under the light the nearer interfaces pass: its revealed surface covers it over its revealed share, and the
-            // rest shows its surface and passes the light behind.
             shownSoFar += (passedSoFar * lerp(shown, cover, revealed));
             passedSoFar *= ((1.0 - revealed) * passed);
             shaded++;
-            if (!hasNext) {
+            if (!hasNext || all(passedSoFar < 1.0e-4)) {
                 break;
             }
             hit = nextHit;
@@ -539,46 +653,45 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
         }
         sdfWorkSteps += shaded;
 
-        // The bent ray reaches the opaque hit's depth displaced by each interface's refraction over its share of the
-        // glass: where that lands on the render grid is where the light through the glass is read.
-        float3 samplePoint = ((origin + (rayDirection * opaque)) + offset);
-        float forward;
-        float2 at = sdfGlassProject(view, samplePoint, extent, forward);
+        float4 through = float4(0.0, 0.0, 0.0, 1.0);
         float2 own = (float2(pixel) + 0.5);
+        float2 at = own;
 
-        // A read that lands on a surface nearer than the glass would show what stands in front of it.
-        if ((forward <= 0.0) || !sdfGlassReadsBehind(at, extent, nearT)) {
-            at = own;
-        }
+        if (any(passedSoFar >= 1.0e-4)) {
+            float3 samplePoint = ((origin + (rayDirection * opaque)) + offset);
+            float forward;
 
-        // The frost: a disc of taps whose radius is the interfaces' roughness's share of the spread over the distance
-        // behind each, in render pixels at the opaque hit's depth. A tap that lands on a surface nearer than the glass
-        // (its frame, the came between its panes, an arch before it) is left out as the centre read is, so the frost
-        // spreads only what lies behind the glass; where every tap lands on one, the centre read stands alone.
-        float radius = min(((GlassFrostSpread * spread) / max((footprint * opaque), 1.0e-4)), GlassFrostMaxPixels);
-        float4 through = float4(0.0, 0.0, 0.0, 0.0);
-        uint taken = 0u;
+            at = sdfGlassProject(view, samplePoint, extent, forward);
+            if ((forward <= 0.0) || !sdfGlassReadsBehind(at, extent, nearT)) {
+                at = own;
+            }
 
-        if (radius >= 0.5) {
-            // A rotation fixed per pixel (interleaved gradient noise), so a frosted pane never changes between frames.
-            float rotation = (frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715)))) * 6.2831853);
+            // Frost blur: below one pixel of spread, hardware bilinear sampling on `lit` already spans the sub-pixel footprint;
+            // wider blur circles scale tap count with radius up to the authored `glassFrostTaps` cap.
+            float radius = min(((GlassFrostSpread * spread) / max((footprint * opaque), 1.0e-4)), GlassFrostMaxPixels);
+            uint maxFrostTaps = clamp(((passGroup.surfaceQuality.z >> 8u) & 0xFFu), 1u, 16u);
+            uint taken = 0u;
 
-            [unroll]
-            for (uint tap = 0u; (tap < GlassFrostTaps); tap++) {
-                float reach = (sqrt((float(tap) + 0.5) / float(GlassFrostTaps)) * radius);
-                float angle = ((float(tap) * PuckGoldenAngle) + rotation);
-                float2 tapAt = (at + (float2(cos(angle), sin(angle)) * reach));
+            through = float4(0.0, 0.0, 0.0, 0.0);
+            if ((radius >= 1.0) && (maxFrostTaps > 1u)) {
+                uint frostTaps = clamp(uint(ceil(radius * 1.25)), 2u, maxFrostTaps);
+                float rotation = (frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715)))) * 6.2831853);
 
-                if (sdfGlassReadsBehind(tapAt, extent, nearT)) {
-                    through += sdfGlassLitAt(tapAt, extent);
-                    taken++;
+                [loop]
+                for (uint tap = 0u; (tap < frostTaps); tap++) {
+                    float reach = (sqrt((float(tap) + 0.5) / float(frostTaps)) * radius);
+                    float angle = ((float(tap) * PuckGoldenAngle) + rotation);
+                    float2 tapAt = (at + (float2(cos(angle), sin(angle)) * reach));
+
+                    if (sdfGlassReadsBehind(tapAt, extent, nearT)) {
+                        through += sdfGlassLitAt(tapAt, extent);
+                        taken++;
+                    }
                 }
             }
+            through = ((taken > 0u) ? (through / float(taken)) : sdfGlassLitAt(at, extent));
         }
-        through = ((taken > 0u) ? (through / float(taken)) : sdfGlassLitAt(at, extent));
 
-        // The interfaces over the light behind them all. The sky the composite puts behind the glass shows through the
-        // share of the pixel the light behind leaves uncovered, at the RGB share the interfaces pass (skyFilter).
         skyBehind = (1.0 - through.a);
         skyFilter = passedSoFar;
         color = float4((shownSoFar + (passedSoFar * through.rgb)), (1.0 - (skyBehind * dot(skyFilter, PuckRec709Luminance))));
@@ -586,35 +699,38 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
     }
 
     if (insideDistance > 0.0) {
-        float3 scattered;
-        float3 transmitted = sdfGlassTransmission(insideMaterial, insideDepth, insideDistance, scattered);
-        float3 added = 0.0;
-        if (any(scattered > 0.0)) {
+        float3 added = float3(0.0, 0.0, 0.0);
+
+        if (hasInsideScatter) {
             float3 normal = -rayDirection;
-            float start = worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz);
-            float3 scatterPoint = origin + rayDirection * (start + 0.5 * insideDistance);
-            SdfMeshProbes probes = sdfMeshProbesAt(scatterPoint, normal);
-            puckCountDetail(SdfGlassMediumGatheredDetail, 1u, 0u, 0u, 0u, 0u);
-            float3 highlights, radiance, indirect, rim;
-            float incoming, attenuation;
-            float3 received = sdfGlassReceived(insideMaterial, scatterPoint, normal, rayDirection, probes,
-                (SdfShadeBinding)0, (SdfShadeStamp)0, highlights, incoming, radiance, indirect, rim, attenuation);
-            added = scattered * received * sdfLocalAdaptationGain(incoming);
+            float3 scatterPoint = (origin + (rayDirection * (startRay + (0.5 * insideDistance))));
+            float incoming;
+            float3 received;
+
+            if (hasNearLight) {
+                float hemisphereShare = lerp(0.35, 1.0, saturate(0.5 + (0.5 * dot(normal, nearNormal))));
+                float3 radiance = (nearRadiance * hemisphereShare);
+                float3 indirect = (sdfGlassIndirectAt(nearProbes, normal) * nearAnalyticOcclusion);
+
+                incoming = dot((radiance + indirect), PuckRec709Luminance);
+                received = (radiance + (indirect * (passGroup.indirectApply.rgb * (insideMaterial.receive * passGroup.indirectApply.w))));
+            } else {
+                float3 highlights, radiance, indirect, rim;
+                float attenuation, linework;
+
+                received = sdfGlassReceived(insideMaterial, scatterPoint, normal, rayDirection, nearProbes, waveMasks,
+                    (SdfShadeBinding)0, (SdfShadeStamp)0, highlights, incoming, radiance, indirect, rim, attenuation, linework);
+            }
+            added = (insideScattered * received * sdfLocalAdaptationGain(incoming));
         }
-        color.rgb = added + transmitted * color.rgb;
-        skyFilter *= transmitted;
+        color.rgb = (added + (insideTransmitted * color.rgb));
+        skyFilter *= insideTransmitted;
         color.a = (1.0 - (skyBehind * dot(skyFilter, PuckRec709Luminance)));
         reactive = 1.0;
         sdfWorkSteps++;
     }
-    // The filter's word is found again from the pixel here, so nothing of the tile stays live through the shading above.
-    uint tileWords;
-    uint tileStride;
 
-    sdfGlassTilesRW.GetDimensions(tileWords, tileStride);
-    sdfGlassTilesRW[sdfGlassTileFilterWord(sdfGlassTileCapacity(tileWords), sdfGlassTileOf(pixel, extent), sdfGlassTilePlace(pixel))] =
-        ((glass || (insideDistance > 0.0)) ? sdfGlassSkyFilterPack(skyFilter) : 0u);
-
+    sdfGlassTilesRW[filterWord] = ((glass || (insideDistance > 0.0)) ? sdfGlassSkyFilterPack(skyFilter) : 0u);
     output[pixel] = float4(min((color.rgb * storedScale), SDF_LUMINANCE_CEILING), color.a);
     if ((passGroup.temporal != 0u) && (glass || insideDistance > 0.0)) {
         uint index = sdfReactivityIndex(pixel, 0u, extent);
@@ -626,9 +742,6 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes) {
 
 groupshared uint sdfGlassTileNeeded;
 
-// One group per listed tile. The lookup has already resolved the nearest interfaces into slots;
-// each pixel's owning permutation shades after the uniform tile-eligibility decision. The interpreter alone maintains
-// shown bits and tile counts over the whole tile. The separate glass-probes pass owns probe history and gather counts.
 [numthreads(8, 8, 1)]
 void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     uint2 extent = passGroup.imageExtent;
@@ -641,6 +754,9 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     uint2 pixel = sdfGlassTilePixel(tile, place, extent);
     bool covered = all(pixel < extent);
     bool gathers = false;
+    bool singleShade = ((SDF_SHADE_ARMS != 0u) && ((passGroup.surfaceQuality.z & SdfGlassSingleShadeBit) != 0u));
+    bool ownsTileState = ((SDF_SHADE_ARMS == 0u) || singleShade);
+
     if (place == 0u) { sdfGlassTileNeeded = 0u; }
     GroupMemoryBarrierWithGroupSync();
     if (covered && sdfGlassPixelNeeds(pixel, extent, gathers)) {
@@ -648,27 +764,36 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     bool needed = (sdfGlassTileNeeded != 0u);
-#if SDF_SHADE_ARMS == 0u
-    if (place == 0u) {
-        uint bit = (1u << (tile & 31u));
-        if (needed) { InterlockedOr(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], bit); }
-        else { InterlockedAnd(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], ~bit); }
+    if (ownsTileState) {
+        if (place == 0u) {
+            uint bit = (1u << (tile & 31u));
+            if (needed) { InterlockedOr(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], bit); }
+            else { InterlockedAnd(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], ~bit); }
+        }
+        puckCountDetail(SdfGlassTilesListedDetail, place == 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
     }
-    puckCountDetail(SdfGlassTilesListedDetail, place == 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
-#endif
     if (!needed) { return; }
-    if (covered && sdfShadeOwnsMaterial(sdfGlassProgramMaterial(pixel, extent))) {
+    uint farReused = 0u;
+    uint farLightWalks = 0u;
+    bool ownsPixel = (covered && (singleShade || sdfShadeOwnsMaterial(sdfGlassProgramMaterial(pixel, extent))));
+    if (ownsPixel) {
         SdfMeshProbes probes = sdfMeshProbesNone();
         if (gathers) {
             probes = sdfViewsProbesAt(sdfPixelAt(worldView(), pixel, 0u));
             puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
         }
-        sdfGlassPixel(pixel, probes);
+        sdfGlassPixel(pixel, probes, farReused, farLightWalks);
     }
-#if SDF_SHADE_ARMS == 0u
-    puckCountDetail(SdfGlassTilesShownDetail, place == 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
-#endif
+    if (WaveActiveAnyTrue(farReused != 0u)) {
+        puckCountDetail(SdfGlassFarReusedDetail, farReused, 0u, 0u, 0u, 0u);
+    }
+    if (WaveActiveAnyTrue(farLightWalks != 0u)) {
+        puckCountDetail(SdfGlassFarLightWalksDetail, farLightWalks, 0u, 0u, 0u, 0u);
+    }
+    if (ownsTileState) {
+        puckCountDetail(SdfGlassTilesShownDetail, place == 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
+    }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
-    puckCountLights(sdfWorkLights, sdfWorkFaceLights);
+    puckCountLights(sdfWorkLights, sdfWorkFaceLights, sdfWorkLightsWithoutResponse);
     puckCountShading(sdfWorkShadeOperations, sdfWorkEnvironmentLookups);
 }

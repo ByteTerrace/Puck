@@ -123,8 +123,8 @@ void sdfGlassEnterLayer(uint word, float t, uint draw, uint triangleIndex) {
 }
 // Marks a render pixel's tile in the glass tiles' marked mask, which the glass tiles pass compacts into the tile list.
 // Every tile the raster writes a sums word in passes through here first, which keeps the words outside the listed tiles
-// zero (frame/sdf-glass-tiles.hlsli). The caller excludes helper lanes, so the wave operations see only covered lanes: a
-// wave whose lanes all lie in one tile marks it from its first lane.
+// zero (frame/sdf-glass-tiles.hlsli). The caller excludes helper lanes. The first covered lane marks its tile once for
+// all lanes sharing it, including when the wave spans several tiles.
 void sdfGlassMarkTile(uint2 pixel, uint2 extent) {
     uint words;
     uint stride;
@@ -135,7 +135,8 @@ void sdfGlassMarkTile(uint2 pixel, uint2 extent) {
     uint maskWord = sdfGlassTileMarkedWord(tile);
     uint bit = (1u << (tile & 31u));
 
-    if (WaveActiveAllEqual(tile) && !WaveIsFirstLane()) {
+    uint firstTile = WaveReadLaneFirst(tile);
+    if ((tile == firstTile) && !WaveIsFirstLane()) {
         return;
     }
     // A tile past the capacity has no sums words either; the graph sizes both for the render extent's tiles. A bit already

@@ -334,7 +334,6 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
         public Quaternion CurrentOrientation(int index) => Quaternion.Identity;
         public Vector3 BodyColor(int index) => Vector3.Zero;
         public WorldLook Look(int index) => null!;
-        public byte CatalogRig(int index) => 0;
         public abstract FixedWorldCollider? Collider(int index);
         public WorldBodyContactMode BodyContact(int index) => WorldBodyContactMode.Solid;
         public abstract bool TryGetSolidField(out IContactField? field, out string reason);

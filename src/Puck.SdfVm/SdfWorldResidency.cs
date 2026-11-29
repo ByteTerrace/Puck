@@ -829,19 +829,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
             tables: tables
         );
 
-        foreach (var (screenIndex, provider) in m_screenSurfaceTransforms) {
-            if (provider() is { } transform) {
-                tables.SetScreenSurface(
-                    screenIndex: screenIndex,
-                    origin: transform.Origin,
-                    right: transform.Right,
-                    up: transform.Up,
-                    halfWidth: transform.HalfWidth,
-                    halfHeight: transform.HalfHeight
-                );
-            }
-        }
-
         // Screen DECALS (the material-level text tier): a resident screen showing dense reading text this frame binds its
         // glyph-cell grid, asked of its provider once in BindScreens; a null result clears the slot back to the image or
         // unbound-glass path.
@@ -886,6 +873,25 @@ public sealed partial class SdfWorldResidency : IDisposable {
             // it (PackAhead) leaves Frame standing.
             m_frame = frame;
             m_pendingFrame = null;
+        }
+
+        // UploadProgram installs the authored local faces. Place them after it, including on the first presented frame.
+        foreach (var local in frame.Program.Appearance.ScreenSurfaces) {
+            if (local.TransformSlot < 0) { continue; }
+            var face = PlaceSurface(frame, local);
+            tables.SetScreenSurface(face.ScreenIndex, face.Origin, face.Right, face.Up, face.HalfWidth, face.HalfHeight);
+        }
+        foreach (var (screenIndex, provider) in m_screenSurfaceTransforms) {
+            if (provider() is { } transform) {
+                tables.SetScreenSurface(
+                    screenIndex: screenIndex,
+                    origin: transform.Origin,
+                    right: transform.Right,
+                    up: transform.Up,
+                    halfWidth: transform.HalfWidth,
+                    halfHeight: transform.HalfHeight
+                );
+            }
         }
 
         return true;
@@ -1726,6 +1732,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_screenDecalFrames.Add(item: (screen, decal));
         if ((decal is not null) && m_wantedSeen.Add(item: screen)) { m_wantedScreens.Add(item: screen); }
     }
+    private static SdfScreenSurface PlaceSurface(SdfFrame frame, SdfScreenSurface face) {
+        if ((uint)face.TransformSlot >= (uint)frame.DynamicTransforms.Count) { return face; }
+        var pose = frame.DynamicTransforms[face.TransformSlot];
+        return face.CarriedBy(pose.ToMatrix(pose.Scale));
+    }
     // Orders the wanted screens nearest first from the frame's first camera, the identity breaking ties, so the slots go
     // to the screens a viewer is most likely to see. A screen whose frame neither a surface transform nor the program
     // declares orders last.
@@ -1741,7 +1752,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 ? m_litEmitterFaces[emitter].Origin
                 : ((m_screenSurfaceTransforms.TryGetValue(key: screen, value: out var provider) && (provider() is { } transform))
                 ? transform.Origin
-                : (frame.Program.Appearance.TryGetScreenSurface(screenIndex: screen, surface: out var surface) ? surface.Origin : new Vector3(value: float.PositiveInfinity))));
+                : (frame.Program.Appearance.TryGetScreenSurface(screenIndex: screen, surface: out var surface) ? PlaceSurface(frame, surface).Origin : new Vector3(value: float.PositiveInfinity))));
 
             m_wantedOrder[index] = (Vector3.DistanceSquared(value1: eye, value2: origin), screen);
         }

@@ -115,7 +115,7 @@ public sealed partial class WorldAuthorityCheckpointCodecLawTests {
             Peer: new WorldPeerEventEntry(
                 AuthorityTransferred: false,
                 BodyIndex: 4,
-                CatalogRig: 0,
+
                 Generation: 1,
                 Identity: Principal.Peer(
                     generation: 1,

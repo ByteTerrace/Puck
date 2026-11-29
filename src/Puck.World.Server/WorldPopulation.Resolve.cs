@@ -152,6 +152,7 @@ public sealed partial class WorldPopulation {
                 throw new InvalidOperationException(message: $"the target/contact field could not compile the world's solids at boot: {reason}");
             }
         }
+        BindPlacementSpaces(definition);
         BuildNets(definition: definition);
         m_baseContactField = ResolveContactField(
             definition: definition,
@@ -161,6 +162,7 @@ public sealed partial class WorldPopulation {
         if (MovingSolids is { } moving) { moving.Nets = m_nets; }
         MovingSolids?.CarrySamplesFrom(previous: previousMoving);
         if ((derivedSolids is not null) && (m_baseContactField is WorldColliderSet analytic)) {
+            analytic.PlaceSpaces(derivedSolids.MovingSolids.ContactSpaces, definition);
             derivedSolids = derivedSolids.WithRegions(movingSolids: analytic, regions: m_fieldRegions, tuning: tuning);
         }
         m_adjacencyDefinition = definition;
@@ -395,9 +397,18 @@ public sealed partial class WorldPopulation {
         message: null
     ),
     };
-    private static FixedSpawnPoint[] CompileSeatSpawns(IReadOnlyList<WorldSpawnPoint> spawnPoints, IReadOnlyList<string> seatSpawns) {
-        var compiled = new FixedSpawnPoint[seatSpawns.Count];
+    private static FixedSpawnPoint[] CompileSeatSpawns(WorldDefinition definition) {
+        var population = definition.Population;
+        var compiled = new FixedSpawnPoint[population.LocalSeats];
+        if (population.SeatPose is { } pose) {
+            Array.Fill(compiled, new FixedSpawnPoint(
+                Position: FixedVector3.FromVector3(value: pose.Position),
+                YawRadians: FixedQ4816.FromDegrees(degrees: pose.YawDegrees)));
+            return compiled;
+        }
 
+        var spawnPoints = definition.SpawnPoints;
+        var seatSpawns = population.SeatSpawns;
         for (var index = 0; (index < compiled.Length); index++) {
             var point = WorldDefinitionRows.FindSpawnPoint(
                 spawnPoints: spawnPoints,
@@ -743,10 +754,7 @@ public sealed partial class WorldPopulation {
     private void RebuildCore(WorldDefinition definition, WorldSolidField? solids) {
         var previousNavigation = m_navigation;
 
-        m_seatSpawns = CompileSeatSpawns(
-            spawnPoints: definition.SpawnPoints,
-            seatSpawns: definition.Population.SeatSpawns
-        );
+        m_seatSpawns = CompileSeatSpawns(definition: definition);
 
         var priorTargets = m_targets;
 
@@ -865,6 +873,10 @@ public sealed partial class WorldPopulation {
                 (!body.OrdinaryAdvanceAdmitted && (body.CarriedBy is null))
             ) {
                 continue;
+            }
+
+            if (body.IsRigid && body.CarriedBy is null && m_rigidTickStepTicks != 0) {
+                body.PrepareRigidStep(index, m_rigidTickStepTicks);
             }
 
             // A body reaches as far as it can move this step, plus half the rest band a pair keeps its contact within,

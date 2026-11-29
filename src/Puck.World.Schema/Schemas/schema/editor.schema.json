@@ -303,6 +303,30 @@
     "readOnlyLabel": {
       "description": "The page label a building seat\u0027s bar shows in place of its page\u0027s own when the seat\u0027s principal may not edit placements.",
       "type": "string"
+    },
+    "mode": {
+      "description": "The state that activates the editor, when authored.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "family": {
+          "description": "The declared seat mode family.",
+          "type": "string"
+        },
+        "activeState": {
+          "description": "The state that activates edit controls. A second toggle returns to the family\u0027s default.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "family",
+        "activeState"
+      ],
+      "additionalProperties": false,
+      "default": null,
+      "title": "WorldEditorMode"
     }
   },
   "required": [

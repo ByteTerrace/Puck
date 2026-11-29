@@ -123,6 +123,8 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
   let unworn = filter(avatar.forms, f => (f.value != avatar.worn))
   let last = maximum(map(avatar.forms, f => f.value))
 
+  motion { moveSpeed: 0.01, turnSpeed: 0.01, maxSmoothError: 0.01 }
+
   defaultSeatKit: $"{worn.kit}"
 
   state {

@@ -51,7 +51,6 @@ looks [
     source: creation(prototypeId: walker)
     // A rigid capsule: no gait swing and no timeline.
     motion {
-      gaitAmplitude: 0
       replayFrames: false
       secondsPerFrame: 0
     }

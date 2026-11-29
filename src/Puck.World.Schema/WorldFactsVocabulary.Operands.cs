@@ -188,7 +188,7 @@ public static partial class WorldFactsVocabulary {
         public static SourceMapping SimulationScreenMapping(WorldDefinition definition, int screenIndex, string name, string ruleName) {
             WorldScreen? screen = null;
 
-            foreach (var candidate in definition.Screens) {
+            foreach (var candidate in definition.ScreenFrames) {
                 if (candidate.Index == screenIndex) {
                     screen = candidate;
 
@@ -320,7 +320,7 @@ public static partial class WorldFactsVocabulary {
         public static (SourceMapping Mapping, GrantSubject Subject, IReadOnlyList<WorldPointerRegion>? Regions) PointerSurfaceOf(WorldDefinition definition, string name, string ruleName, string surface) {
             if (int.TryParse(s: surface, style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var screenIndex)) {
                 var screenMapping = SimulationScreenMapping(definition: definition, name: name, ruleName: ruleName, screenIndex: screenIndex);
-                var screen = definition.Screens.First(predicate: candidate => (candidate.Index == screenIndex));
+                var screen = definition.ScreenFrames.First(predicate: candidate => (candidate.Index == screenIndex));
 
                 return (screenMapping, GrantSubject.Screen(index: screenIndex), screen.Route.Regions);
             }
@@ -1899,7 +1899,7 @@ public static partial class WorldFactsVocabulary {
                 var operand = new BoardCellOfOperand(
                     bodyA: body,
                     row: row.Name.Value,
-                    topology: topology
+                    topology: board.Topology
                 );
 
                 fact = BodyFact(
@@ -1938,7 +1938,7 @@ public static partial class WorldFactsVocabulary {
         }
 
         private static bool DeclaresScreen(WorldDefinition definition, int index) {
-            foreach (var screen in definition.Screens) {
+            foreach (var screen in definition.ScreenFrames) {
                 if (screen.Index == index) {
                     return true;
                 }
@@ -1978,7 +1978,7 @@ public static partial class WorldFactsVocabulary {
 
             if (
                 (row?.EffectiveDomain is not StateDomain.CellsOf board) ||
-                (world.FindTopology(name: board.Topology) is not { } topology) ||
+                (world.FindTopology(name: board.Topology) is null) ||
                 !int.TryParse(
                 s: tokens[1],
                 style: NumberStyles.None,
@@ -2021,13 +2021,10 @@ public static partial class WorldFactsVocabulary {
             }
 
             var operand = new BoardSeatOperand(
-                engage: anchor.Board!.Engage!,
                 facet: facet,
                 placementId: anchor.Id,
                 row: row.Name.Value,
-                seat: (seat - 1),
-                surface: Puck.Maths.FixedQ4816.FromDouble(value: anchor.Board!.Engage!.Surface),
-                topology: topology
+                seat: (seat - 1)
             );
 
             return BodyFact(

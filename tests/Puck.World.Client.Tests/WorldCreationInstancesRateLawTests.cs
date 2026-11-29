@@ -84,7 +84,7 @@ public sealed class WorldCreationInstancesRateLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-                CatalogRig: 0,
+
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 Index: 0,
@@ -267,7 +267,7 @@ public sealed class WorldCreationInstancesRateLawTests {
         var counts = SdfUpdateRateCounts.Counters();
 
         pool.PresentAt(rate: Paced60, rates: SdfUpdateRates.All);
-        pool.RateBy(counts: counts, height: 900U, intervals: null, pixels: [pixels], views: ViewFrom(distance: 3f));
+        pool.RateBy(counts: counts, height: 900U, intervals: null, views: [ViewFrom(distance: 3f)[0] with { DisplayHeight = pixels }]);
 
         for (var tick = 1UL; (tick <= 6UL); tick++) {
             _ = Walk(client: client, pool: pool, tick: tick, transforms: transforms);
@@ -353,9 +353,6 @@ public sealed class WorldCreationInstancesRateLawTests {
         Assert.Equal(expected: 60, actual: SdfUpdateRateTiers.BodyHertz(partSpeed: float.PositiveInfinity, pixelsPerMetre: 0.5f, shownElsewhere: false));
         Assert.Equal(expected: 60, actual: SdfUpdateRateTiers.BodyHertz(partSpeed: float.PositiveInfinity, pixelsPerMetre: 0f, shownElsewhere: true));
         Assert.Equal(expected: SdfUpdateRateTiers.HeldHertz, actual: SdfUpdateRateTiers.BodyHertz(partSpeed: float.PositiveInfinity, pixelsPerMetre: 0f, shownElsewhere: false));
-        Assert.Equal(expected: 60, actual: SdfUpdateRateTiers.ViewHertz(pixels: 121d));
-        Assert.Equal(expected: 30, actual: SdfUpdateRateTiers.ViewHertz(pixels: 120d));
-        Assert.Equal(expected: 15, actual: SdfUpdateRateTiers.ViewHertz(pixels: 60d));
         Assert.Equal(expected: 60, actual: SdfUpdateRateTiers.ScreenHertz(share: 1.1d));
         Assert.Equal(expected: 30, actual: SdfUpdateRateTiers.ScreenHertz(share: 1d));
         Assert.Equal(expected: 15, actual: SdfUpdateRateTiers.ScreenHertz(share: 0.5d));

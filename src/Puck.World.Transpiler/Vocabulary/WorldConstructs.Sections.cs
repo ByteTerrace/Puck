@@ -23,6 +23,17 @@ public static partial class WorldConstructs {
     private static string OmittedShapeMember(string key) => Puck.World.Authoring.ShapeDocument.OmittedMembers.Single(predicate: member => (member.Key == key)).Json;
     private static IReadOnlyList<WorldConstruct> Sections() => [
         new(
+            DocumentMember: "placements.rows[].presentationFrame",
+            Grammar: "presenting \"placement\" { … }",
+            Keyword: "presenting",
+            Members: [QuotedName("presentationFrame", "The placement whose presentation includes these rows."),
+                Body("The document statements and template calls that emit the rows.")],
+            RootArm: WorldRootArm.CompileTime,
+            Shape: WorldConstructShape.Block,
+            Sugar: WorldConstructSugar.None,
+            Summary: "Gives the emitted placements, screens, looks and lights a common presentation frame."
+        ),
+        new(
             DocumentMember: "replays",
             Grammar: "replays [ { name: … rows [ … ] bodies [ … ] seats [ … ] control: … durationTicks: … inputs [ … ] } ]",
             Keyword: "replays",

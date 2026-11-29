@@ -43,19 +43,19 @@ public sealed class WorldBloomLawTests {
     [Theory]
     public void TheActiveEndpointProgramOwnsTheLensIncludingAnExplicitOff(float seatScatter, float cameraScatter) {
         var seat = WorldViewDefaults.Absent.SeatRig with { Bloom = new CameraBloom(seatScatter) };
-        var camera = seat with { Bloom = new CameraBloom(cameraScatter) };
+        var camera = seat with { Name = "mode-lens", Bloom = new CameraBloom(cameraScatter) };
         var endpoint = Fixtures.BuildDocument() with {
             RenderRaw = new WorldRenderDefaults(Bloom: new CameraBloom(.8f)),
-            ViewsRaw = WorldViewDefaults.Absent with { SeatRigRaw = seat, CameraRig = camera },
+            ViewsRaw = WorldViewDefaults.Absent with { SeatRigRaw = seat, ProgramsRaw = [camera] },
         };
         var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults(Bloom: new CameraBloom(.9f)));
 
         Assert.Equal(seatScatter, settings.ResolveBloom(endpoint.Render,
-            WorldSeatViewState.ProgramOf(endpoint.Views, false).Bloom).Scatter);
+            endpoint.Views.SeatRig.Bloom).Scatter);
         Assert.Equal(cameraScatter, settings.ResolveBloom(endpoint.Render,
-            WorldSeatViewState.ProgramOf(endpoint.Views, true).Bloom).Scatter);
-        var inherited = endpoint.Views with { SeatRigRaw = seat with { Bloom = null }, CameraRig = null };
+            WorldCameraPrograms.Named(endpoint.Views, camera.Name)!.Bloom).Scatter);
+        var inherited = endpoint.Views with { SeatRigRaw = seat with { Bloom = null } };
 
-        Assert.Equal(.8f, settings.ResolveBloom(endpoint.Render, WorldSeatViewState.ProgramOf(cameraMode: true, views: inherited).Bloom).Scatter);
+        Assert.Equal(.8f, settings.ResolveBloom(endpoint.Render, inherited.SeatRig.Bloom).Scatter);
     }
 }

@@ -25,12 +25,6 @@ namespace Puck.SignedDistance;
 /// volume table, and the bodies' light they scatter is the sky block's air lights this record's pack bakes.
 /// </summary>
 public record struct SdfAtmosphere {
-    /// <summary>The default rise, in world units, over which a height fog or a falling haze thins by a factor of e.</summary>
-    public const float DefaultFalloff = 10f;
-    /// <summary>The default haze anisotropy, the Henyey-Greenstein g of a light aerosol haze.</summary>
-    public const float DefaultHazeAnisotropy = 0.6f;
-    /// <summary>The default medium extinction per world unit: clear water seen over a few units.</summary>
-    public const float DefaultMediumExtinction = 0.35f;
     /// <summary>The thinnest falloff a height profile admits, in world units: a thinner layer is a level boundary, which
     /// the medium's surface spells.</summary>
     public const float MinFalloff = 0.01f;
@@ -73,13 +67,8 @@ public record struct SdfAtmosphere {
     /// <summary>The colour the medium in-scatters.</summary>
     public Vector3 MediumColor;
 
-    /// <summary>Gets the default medium colour, a deep blue-green water's in linear light.</summary>
-    public static Vector3 DefaultMediumColor { get; } = new(x: 0.01f, y: 0.09f, z: 0.12f);
-    /// <summary>Gets the default look's atmosphere, which a world authoring no <c>render.atmosphere</c> renders: the fog
-    /// <see cref="SdfSky.DefaultFogDensity"/> in-scattering the sky, and nothing else.</summary>
-    public static SdfAtmosphere Default => (None with { FogDensity = SdfSky.DefaultFogDensity });
-    /// <summary>Gets an atmosphere with every kind off, from which an authored one is written.</summary>
-    public static SdfAtmosphere None => new() { HazeAnisotropy = DefaultHazeAnisotropy };
+    /// <summary>Gets clear air with every atmosphere kind off.</summary>
+    public static SdfAtmosphere None => default;
 }
 /// <summary>What the atmosphere does to light along a ray from the camera's eye to one ray distance: the fraction of
 /// the light from that distance it lets through, and, for each kind, the weight its in-scatter colour adds, so a colour

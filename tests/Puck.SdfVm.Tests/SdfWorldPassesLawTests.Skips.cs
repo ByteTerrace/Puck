@@ -57,9 +57,9 @@ public sealed partial class SdfWorldPassesLawTests {
 
         Assert.True(condition: view.Runtime.Work(instance: 0).TryReadCompleted(sample: sample));
 
-        // The views, sky and composite share the fixed rows and the default look's gradient.
+        // The views, sky and composite share the fixed sky and atmosphere rows.
         string[] skyRows = [.. Enumerable.Range(count: SdfSkyDetails.Runs, start: 0).Select(selector: SdfSkyDetails.RunLabel),
-            SdfSkyDetails.Atmosphere, SdfSky.DefaultGradientLabel];
+            SdfSkyDetails.Atmosphere];
 
         foreach (var part in new[] { SdfWorldPackage.Parts.Views, SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite }) {
             var pass = sample.PassLabels.IndexOf(value: $"{RenderGraphPackageCatalog.SdfWorld}${part}");

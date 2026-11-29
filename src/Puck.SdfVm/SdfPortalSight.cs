@@ -66,15 +66,17 @@ internal sealed class SdfPortalSight {
         m_readers.Remove(reader);
         Array.Clear(m_verdicts);
     }
-    internal long Capture(Span<Vector4> rows, Sighting?[] sightings, in CameraSnapshot camera) {
+    internal long Capture(Span<Vector4> rows, Sighting?[] sightings, in CameraSnapshot camera, out uint queryLimit) {
         var reach = Math.Clamp(value: ((m_capturedEye is { } previous) ? (ReachSteps * Vector3.Distance(value1: previous, value2: camera.Position)) : MaximumReach),
             min: MinimumReach, max: MaximumReach);
 
         m_capturedEye = camera.Position;
+        queryLimit = 0;
         for (var index = 0; index < Capacity; index++) {
             var sighting = ((m_queries[index] is { } requested) && (requested.Camera == camera)) ? new Sighting(Query: requested, Reach: reach) : (Sighting?)null;
             sightings[index] = sighting;
             if (sighting is not { Query: var slab }) { continue; }
+            queryLimit = (uint)index + 1;
             var first = index * 4;
             rows[first] = new Vector4(slab.Center, 1f);
             rows[first + 1] = new Vector4(slab.HalfX, reach);
@@ -85,11 +87,24 @@ internal sealed class SdfPortalSight {
     }
     // Takes each completed verdict (bit one: the slab may show; bit two: it is hidden within the sighting's reach). A later
     // sighting's verdict replaces an earlier one, since one queue completes recordings in order.
-    internal void Complete(long epoch, Sighting?[] sightings, ReadOnlySpan<uint> verdicts) {
-        if (epoch != m_epoch) { return; }
+    internal void Complete(long epoch, Sighting?[] sightings, ReadOnlySpan<uint> verdicts, long nearestDepthBytes, long sightOnlyReadbackBytes) {
+        var queries = 0;
+        var hidden = 0;
         for (var index = 0; index < Capacity; index++) {
             if (sightings[index] is not { } sighting) { continue; }
-            m_verdicts[index] = new Verdict(Sighting: sighting, Hidden: ((verdicts[index] & 1u) == 0u), HiddenWithin: ((verdicts[index] & 2u) != 0u));
+            queries++;
+            var verdict = new Verdict(Sighting: sighting, Hidden: ((verdicts[index] & 1u) == 0u), HiddenWithin: ((verdicts[index] & 2u) != 0u));
+            if (verdict.Hidden) { hidden++; }
+            if (epoch == m_epoch) { m_verdicts[index] = verdict; }
+        }
+        var work = SdfResidencyWork.ProcessWork;
+        work.Count(kind: SdfResidencyWork.SightPasses);
+        work.Add(kind: SdfResidencyWork.SightQueries, amount: queries);
+        work.Add(kind: SdfResidencyWork.SightHidden, amount: hidden);
+        if (queries == 0) {
+            work.Count(kind: SdfResidencyWork.SightEmpty);
+            work.Add(kind: SdfResidencyWork.SightEmptyDepthBytes, amount: nearestDepthBytes);
+            work.Add(kind: SdfResidencyWork.SightEmptyReadbackBytes, amount: sightOnlyReadbackBytes);
         }
     }
 }

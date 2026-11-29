@@ -1,9 +1,11 @@
 // The standard's soft-contact response and idle floor. An importing world can replace these fields in its collision
 // and bodies sections.
 import "kits"
+import "collision-policy"
 
 collision {
-  bodyContacts {
+  events: overlapSensing
+  bodyContacts: rigidSettling with {
     contactHertz: 30
     contactDampingRatio: 10
     contactSpeed: 3

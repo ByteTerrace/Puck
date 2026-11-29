@@ -114,7 +114,7 @@ public sealed partial class WorldBody {
             var reach = FixedQ4816.Max(x: m_tuning.GroundSnap, y: m_tuning.StepHeight);
 
             foreach (ref readonly var hold in m_holds.Rows) { reach = FixedQ4816.Max(x: reach, y: hold.Reach); }
-            return FixedQ4816.Max(x: reach, y: (reach * m_scale));
+            return FixedQ4816.Max(x: reach, y: (reach * MotionFactor(m_tuning.Factors.Reach)));
         }
     }
     /// <summary>Records that this sleeper answered a contact-field change it could not be reached by: the population

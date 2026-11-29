@@ -33,22 +33,22 @@ public sealed record WorldPlayerDefaults(
     [property: DocumentText("a document path")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityTemplate = null
 ) {
-    /// <summary>The neutral gray used for every color field an absent document leaves unauthored.</summary>
-    private const string InertColor = "#8C8C8C";
+    /// <summary>The multiplicative identity (white) used for every color field an absent document leaves unauthored.</summary>
+    private const string InertColor = "#FFFFFF";
 
     /// <summary>Gets the identities used to seed an absent owned-world directory — ABSENT resolves to no seed
     /// identities.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldIdentitySeed> Identities => (IdentitiesRaw ?? []);
     /// <summary>Gets the placeholder color used when no profile identity is available — ABSENT resolves to a
-    /// neutral gray.</summary>
+    /// multiplicative identity (white).</summary>
     [JsonIgnore]
     public string NeutralColor => (NeutralColorRaw ?? InertColor);
     /// <summary>Gets the deterministic sequence used for generated profile colors — ABSENT resolves to the inert
     /// additive sequence.</summary>
     [JsonIgnore]
     public WorldSequence ColorSequence => (ColorSequenceRaw ?? WorldSequence.AdditiveDefault);
-    /// <summary>Gets the pending-avatar desaturation target — ABSENT resolves to a neutral gray.</summary>
+    /// <summary>Gets the pending-avatar desaturation target — ABSENT resolves to a multiplicative identity (white).</summary>
     [JsonIgnore]
     public string PickerNeutralColor => (PickerNeutralColorRaw ?? InertColor);
     /// <summary>Gets the control feel a seat of this document wakes with — ABSENT resolves to

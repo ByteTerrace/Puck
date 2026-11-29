@@ -28,6 +28,6 @@ prototypes {
 }
 looks [{
     name: "standIn", scale: 1, source: creation(prototypeId: standIn)
-    motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   }
 ]

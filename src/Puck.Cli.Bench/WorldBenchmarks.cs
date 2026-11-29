@@ -321,7 +321,6 @@ internal static class WorldBenchmarks {
         );
         var emitter = new Puck.World.Client.WorldSceneEmitter(
             animator: new Puck.World.Client.WorldCreationInstances(),
-            audio: inert,
             client: client,
             continuum: new Puck.World.Client.WorldContinuum(adjacencies: inert, client: client, routes: routes),
             text: new Puck.World.Client.WorldTextCatalog(source: new WorldDefinitionSource(Definition: server.Definition, SourcePath: path))

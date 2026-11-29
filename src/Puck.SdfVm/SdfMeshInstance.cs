@@ -27,7 +27,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     private float m_scale = Scale;
     // The root matrix at m_transform and m_scale, composed whenever either is written, so its readers (the dresser's
     // draws, the bake's demand reading of a shared geometry's copies) never compose two products and a rotation again.
-    private Matrix4x4 m_matrix = Compose(transform: Transform, scale: Scale);
+    private Matrix4x4 m_matrix = Transform.ToMatrix(Scale);
     private bool m_isDynamic = IsDynamic;
     private object? m_motionIdentity;
     private SdfMeshTemplateRange? m_templateRange;
@@ -51,7 +51,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
         get => m_transform;
         init {
             m_transform = value;
-            m_matrix = Compose(transform: value, scale: m_scale);
+            m_matrix = value.ToMatrix(m_scale);
         }
     }
     /// <summary>Gets the uniform size of the copy.</summary>
@@ -59,7 +59,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
         get => m_scale;
         init {
             m_scale = value;
-            m_matrix = Compose(transform: m_transform, scale: value);
+            m_matrix = m_transform.ToMatrix(value);
         }
     }
     /// <summary>Gets whether the surface can move or deform; fixed copies may enter static irradiance geometry.</summary>
@@ -90,8 +90,6 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     /// <summary>Gets the copy's root matrix at its current <see cref="Transform"/>.</summary>
     public Matrix4x4 Matrix => m_matrix;
 
-    // The root matrix of a pose at a uniform size: scaled, turned, then moved.
-    private static Matrix4x4 Compose(DynamicTransform transform, float scale) => ((Matrix4x4.CreateScale(scale: scale) * Matrix4x4.CreateFromQuaternion(quaternion: transform.Orientation)) * Matrix4x4.CreateTranslation(position: transform.Position));
 
     /// <summary>Rewrites the copy in place, moving <see cref="Revision"/> when any value differs from the one it holds;
     /// the frame-assigned <see cref="FrameSlot"/> is not the producer's and stays. The producer calls it on the frame
@@ -117,7 +115,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
         if (Holds(assetSlot, identity, motionIdentity, scale, isDynamic, clip, mesh, material, otherAssetSlots, usesRootMaterialFrame, templateRange, audience)) {
             if (!moved) { return false; }
             m_transform = transform;
-            m_matrix = Compose(transform: transform, scale: scale);
+            m_matrix = transform.ToMatrix(scale);
             if (!isDynamic) { Revision++; }
             return true;
         }
@@ -134,7 +132,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
         m_usesRootMaterialFrame = usesRootMaterialFrame;
         m_templateRange = templateRange;
         m_audience = audience;
-        m_matrix = Compose(transform: transform, scale: scale);
+        m_matrix = transform.ToMatrix(scale);
         Revision++;
         return true;
     }

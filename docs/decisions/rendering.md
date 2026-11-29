@@ -440,6 +440,84 @@ rests on the shader compiler and the driver, as every kernel's does.
 - The **screen effect hook** (a program over the composite's output) is
   deferred.
 
+## Presentation demand follows the paths to a display
+
+The composed graph owns the screen footprint of a view. A seat supplies its
+viewport. A filmed camera takes the largest footprint by which a reader can
+show it, including paths through other cameras. Keeping a camera registered
+preserves its identity and its place in the frame. Registration alone gives
+its detail planner no audience. The gallery demonstrated the difference when
+its atrium scheduled no secondary render yet staged camera demand for meshes
+on every frame.
+
+A portal keeps its entrance registered across camera cuts. Its destination
+needs screen mappings and source instances only while that image or an
+independently exported camera has a reader. `WorldNestedScreens` keeps probe
+cameras discoverable while the destination is dormant. A displayed image at
+the nesting limit still shows its authored fallback.
+
+We considered asking every scheduler to walk the portal graph, reading the
+depth buffer synchronously, and carrying the graph's answer in the frame.
+We chose the frame. `WorldViewGraphHost` already composes screen coverage and
+authored nested quality across readers. `SdfPortalSight` consumes completed
+`SdfMeshOcclusion` depth results and checks the slab, camera and movement
+margin before accepting a hidden verdict. Unknown coverage stays eligible.
+The frame carries display height separately from render resolution. An
+undisplayed view requests no detail. A displayed view asks for detail up to
+the smaller of its output height and the height at which it is seen.
+`SdfMeshDemand` combines readers in world space and the residency selector
+owns their shared storage. The quality table sets the minimum refresh rate at
+each display share through `WorldNestedViewQuality.RefreshHertz`. A zero rate
+holds a seeded image. An absent rate requests every frame. A camera cut drops
+the previous display shares so a newly visible reader can request its image.
+
+For a light, caster, probe or pose the reader can be indirect. A caster can
+shade a receiver on screen, another rig can read a pose, and a visible
+surface can receive light bounced outside the frustum. These dependencies
+must enter the demand decision before their producer can sleep. A sampled
+draw mark alone cannot prove that all readers have released a mesh.
+Authoritative rules and physics advance independently of presentation.
+
+A probe supplies light and shadow visibility to the same interpolation gather.
+The gather at a bounced ray's hit can read it even when the probe lies behind
+the camera. Live probe selection therefore keeps a cell when a displayed
+camera can reach its support, a static triangle's bounding box intersects
+that support, or the cell sits at the clamped edge of its window.
+`SdfMeshIrradianceScene.MayContainReceiver` queries the trace scene used by
+the bounce. The support includes the surface normal offset. This lets the
+renderer omit cells in empty space while preserving potential indirect light
+paths. An explicit full-volume convergence still fills every cell.
+
+An author can name a placement subtree for local inspection. We considered
+masking draw calls and projecting the delivered scene before it declares its
+readers. A draw mask leaves the screen binder, lighting and bake planner
+working for an absent exhibit. `WorldPresentationFrames` supplies the visible
+rows to those consumers together. Spatial children and attached placements
+follow their parent. The `presenting` block gives rows emitted by a template
+one owner even when they use world coordinates. Face indices and body-look
+indices keep their authority assignments as the presentation changes.
+
+## Placing a rigid space
+
+A uniform scale multiplies every distance to a surface by the same factor.
+Baking a mesh at each scale makes moving a room depend on every exhibit's
+triangle count. `WorldRigidAssets` keeps a unit-space template per rigid
+creation and draws each occurrence through its composed frame. A camera
+bookmark can use the same placement as its subject. The simulation resolves
+the frame in fixed point through `WorldPlacementFrameCompilation`. A spatial
+volume with `CarriesBodies` carries travellers standing inside it.
+
+`WorldSolidField` groups static solids under the nearest moving frame. Its
+distance grid and exact query program stay in local coordinates.
+`WorldColliderSet` publishes the posed analytic colliders to navigation.
+Light has further dependencies. A window gives an interior receiver a path
+to an outdoor light and caster. `SdfMeshIrradianceScene` groups emitting
+triangles into patches in mesh space. A placement carries each patch's
+centroid and changes its projected area. `SdfMeshIrradiance` places its sampling grid
+in world space and `SdfWorldShadows` fits each cascade in light space. Reuse
+of illumination requires the receiver, caster and source to keep their
+relative transforms.
+
 ## A raster pass draws only what it can show
 
 Every raster pass skips the mesh draws it cannot show any of, by a world box per
@@ -815,6 +893,72 @@ it renders again exactly when a layer it reads changes. Where the guarantee
 stops: a caster no box bounds (a seeded motion history, an unboxed draw) owes
 the whole layer, and a far moving caster's rectangles wait for the far period.
 
+## Surface visibility terms and stacked glass scale with where they change
+
+Evaluating screen-space ambient occlusion and soft-shadow blocker searches at
+every render pixel spends most of `sdf.world$surface` on flat lit or umbra spans
+that `sdfViewsFilter` then smooths over a 4×4 tangent-plane window, while four
+scalar depth loads per percentage-closer filter tap and unconditional reads of
+the shadow optical-extinction buffer tax every penumbra pixel whenever stained
+glass is resident. The surface pass instead runs as a 16×16 shared-tile compute
+workgroup (`SdfWorldPackage.SurfaceTileEdge`, `passes/sdf-surface-stage.hlsli`).
+All 256 lanes decode their rasterized mesh hit once and elect one representative
+per reduced-rate cell via `InterlockedMin` into a compact 64-cell shared grid
+holding exact world positions and unquantized geometric face normals. Ambient
+occlusion evaluates on a compacted queue of those cell representatives (`aoRate`
+1, 2 or 4, `aoSamples` 6 by default) with precomputed linear ray increments and
+upsamples bilaterally by world-space tangent-plane distance and normal turn,
+falling back to a direct pixel sample only when no surrounding cell sits on the
+pixel's plane. Shadow classification runs per pixel against the reduced
+shadow-block bounds (`sdfMeshShadowClass`), narrowing optical extinction to none
+whenever `SdfShadowBlockGlass` is clear in the block's apron and skipping the
+entire shadow search and filter when no pixel in the 16×16 tile lands in
+`SdfShadowClassFilter`. In penumbra tiles, only cells touched by a penumbra
+pixel enter the compacted blocker search (`shadowSearchRate` 1, 2 or 4,
+`shadowSearchTaps` 8 by default), which rotates temporally with `sdfMeshPattern`
+and takes the nearest blocker distance so penumbra width hardens down to
+`shadowContactTexels` at contact without blotches on grazing faces; penumbra
+pixels whose cell representatives searched lit take one center `GatherRed` quad
+to confirm lit or catch sub-cell contact casters, and genuine penumbra pixels
+fetch each 2×2 filter tap with one `GatherRed` instruction, scaling tap count
+from four at tight contact up to `shadowFilterTaps` (`12` by default).
+
+Stacked glass (`SDF_GLASS_LAYERS`, `passes/sdf-glass-stage.hlsli`) previously
+priced its indirect jobs against all scene shade programs, dispatched the
+interpreter alongside specialized pipelines, and repeated wave light culling,
+full light walks, sky reflection lookups, 8-tap frost discs and 16-corner
+`sdfMeshProbesAt` volume gathers on each interface behind the nearest and again
+in starting media. `SdfWorldTables.GlassShadePrograms` now prices the glass plan
+only against programs referenced by glass materials, and when all programmed
+glass materials resolve to one specialized pipeline (`GlassSingleShade`,
+`SdfGlassSingleShadeBit`), `SdfGlassRecorder` skips the interpreter dispatch and
+the 5-layer `sdfGlassProgramMaterial` prepass while non-glass border pixels exit
+before ray unprojection or light culling. `glass-shade` narrows the wave's light
+and occluder masks once per ray before the interface loop and reuses the nearest
+interface's spatially resolved probe slots (`glass-probes`, with the camera
+probe as the unanswered fallback) across every farther interface and starting
+medium, removing `sdfMeshProbesAt` from the glass shading kernel. Parallel
+interfaces of matching program, roughness and wrap behind the nearest (including
+`cel+ink` stained glass) reuse the nearest layer's diffuse irradiance,
+highlights, rim, linework and environment reflection directly while still
+integrating their own Beer–Lambert absorption, paints, refraction offset and
+Fresnel transmission; curved or tilted inner interfaces re-orient the resolved
+probe slots along their own normal and reflection direction and walk only
+specular lobes when unprogrammed and visible through nearer panes. Frost blur
+skips extra taps below one pixel of spread, where hardware bilinear sampling on
+`lit` already covers the footprint, and scales with blur radius up to
+`glassFrostTaps` (`6` by default).
+
+Rates and tap budgets live in `SdfSurfaceQuality` (`render.surface` and each
+quality preset's `surface` row in `worlds/standard/quality.puck`, packed into
+`passGroup.surfaceQuality`), never as shader constants, with neutral engine
+defaults (`SdfSurfaceQuality.Default`). Where the guarantee stops: a sub-pixel
+caster missed by surrounding reduced-rate search cells and not overlapping the
+receiver's center 2×2 quad waits for a neighboring pixel's filter window, and a
+curved inner glass interface behind a pane re-projects indirect light from the
+nearest interface's resolved probe slot rather than gathering a separate cell of
+the irradiance volume.
+
 ## A pixel walks the lights that reach it and that its probes see
 
 **The problem.** The views pass visits lights a pixel at a time: each visit
@@ -1117,8 +1261,12 @@ the reading stays within `render.exposure.band` stops of the one it settled
 on; a reading past the band starts it following the meter, easing over the
 adaptation time until it settles again, so a walk through an evenly lit room
 does not move it and walking into a dark room or out under the sky does. A
-camera cut holds the exposure until a reading rendered after the cut lands,
-then snaps to it. The meter reads what the view shows: dynamic meshes,
+camera cut holds the exposure until a destination reading lands, then adapts
+at the authored rate. When the destination's camera lighting arrives, its
+first image replaces the fallback target even inside the dead band.
+The same adaptation time brings in the camera's measured sky share and
+six directions of incoming light when a destination sample arrives late.
+The meter reads what the view shows: dynamic meshes,
 anchored lights, screens, emissive fittings and the sky. Each view meters
 its own image, a window's or a sky layer's view included, and a portal's
 picture enters its viewer's image at the brightness the window shares give

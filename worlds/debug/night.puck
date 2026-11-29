@@ -269,7 +269,7 @@ render {
         seed: 7,
         twinkle: { share: 0.3, depth: 0.5, rate: 1 }
       )
-      sunDisc(name: "moon", luminance: 150nit, light: 0, radius: 1.6deg, intensity: 4, color: "#DDE8FF")
+      skyDisc(name: "moon", luminance: 150nit, light: 0, radius: 1.6deg, intensity: 4, color: "#DDE8FF")
     ]
   }
   atmosphere {

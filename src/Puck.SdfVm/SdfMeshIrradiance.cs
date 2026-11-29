@@ -294,6 +294,21 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind Traced = Registry.Declare(name: "sdf.mesh-gi.traced", unit: "probes", workClass: WorkClass.Pacing);
     /// <summary>Counts each probe relight: its radiance cubes and light visibility shaded from its cached hits.</summary>
     public static readonly WorkKind Relit = Registry.Declare(name: "sdf.mesh-gi.relit", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts landed traces whose interpolation support lay outside every camera in the selection snapshot.</summary>
+    public static readonly WorkKind OutsideTraced = Registry.Declare(name: "sdf.mesh-gi.outside-traced", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts changed probe placements that must retrace without testing old hits on the device.</summary>
+    public static readonly WorkKind ChangedPlacements = Registry.Declare(name: "sdf.mesh-gi.changed-placements", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts published hit sets reused because every change missed their recorded reach.</summary>
+    public static readonly WorkKind UnchangedReach = Registry.Declare(name: "sdf.mesh-gi.unchanged-reach", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts landed relights whose interpolation support lay outside every camera in the selection snapshot.
+    /// Other probes can still read their bounce.</summary>
+    public static readonly WorkKind OutsideRelit = Registry.Declare(name: "sdf.mesh-gi.outside-relit", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts landed traces with neither a possible camera receiver nor a possible bounce receiver.</summary>
+    public static readonly WorkKind UnreadTraced = Registry.Declare(name: "sdf.mesh-gi.unread-traced", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts landed relights with neither a possible camera receiver nor a possible bounce receiver.</summary>
+    public static readonly WorkKind UnreadRelit = Registry.Declare(name: "sdf.mesh-gi.unread-relit", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts candidate visits dropped before live scheduling because neither a camera nor a bounced ray can read them.</summary>
+    public static readonly WorkKind UnreadDeferred = Registry.Declare(name: "sdf.mesh-gi.unread-deferred", unit: "candidate-visits", workClass: WorkClass.Pacing);
     /// <summary>Counts each relight of a probe relit before under another geometry that kept the cube its point and
     /// spot lights send, since no change since reached the shadow segments of its hits.</summary>
     public static readonly WorkKind LocalKept = Registry.Declare(name: "sdf.mesh-gi.local-kept", unit: "probes", workClass: WorkClass.Pacing);
@@ -687,6 +702,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // The snapshots' copies of m_changes and of the views' cameras, each made again only once its source changed.
     private (int Geometry, ChangeTree? Tree)[]? m_changesSnapshot;
     private CameraSnapshot[] m_viewCamerasSnapshot = [];
+    // Admission cameras cover a guard band. A worker may finish its submitted batch when the camera leaves it.
+    private CameraSnapshot[] m_readerCameras = [];
+    private CameraSnapshot[]? m_listReaders;
+    private bool m_readersFilled;
     // When each recent lighting version was captured, from the version m_versionBase on: a probe's lighting has been
     // stale since the version after its own was captured.
     // A window of append-only storage (AppendOnlyWindows), so a worker's snapshot holds it as published without a copy.
@@ -859,7 +878,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Whether the published geometry is still changing: a scene build, a trace or a window's refill owed. A relight in
     // progress leaves the probes' cells, origins and surface maps as they stand.
     private bool GeometrySettling =>
-        (m_volumeReplacementOwed || (m_worker is { IsFaulted: true }) || (m_build is { IsCompleted: false } or { IsFaulted: true }) || ((m_scene is not null) && m_traceOwed) || m_refillOwed || Unwritten ||
+        (m_volumeReplacementOwed || (m_worker is { IsFaulted: true }) || (m_build is { IsCompleted: false } or { IsFaulted: true }) || ((m_scene is not null) && m_traceOwed) || m_refillOwed || (!m_readersFilled && Unwritten) ||
         m_tracedLanded || m_geometryWrote);
     private bool Unwritten {
         get {
@@ -926,12 +945,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private readonly ref struct GateScope(Lock gate) {
         public void Dispose() => gate.Exit();
     }
-    // The camera the window follows: the first view's. While another residency renders that view
-    // (SdfViewSnapshot.Elsewhere: its seat is presented in another world, its camera in that world's coordinates) the
-    // window holds where it stood, about where the seat left this world and will come back to it.
-    private Vector3 WindowCamera(SdfFrame frame) => ((frame.Views[0].Elsewhere && m_windowValid)
-        ? m_camera
-        : frame.Views[0].Camera.Position);
 
     /// <summary>Advances the volume for a frame as <see cref="Stage(SdfFrame, SdfWorldTables, SdfIndirectTier, bool)"/>
     /// does, writing the volume table through a delegate rather than a residency's tables.</summary>
@@ -955,6 +968,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (frame.Views.Count == 0) { return default; }
 
         using (EnterStaging()) {
+            CaptureViewCameras(frame: frame);
             if (m_gpuReattach) {
                 // A replaced device stops its jobs first. Let their coordinator unwind before resetting its allocations.
                 if ((m_worker is { IsCompleted: false }) || (m_gpuCameraSampleTask is { IsCompleted: false })) { return default; }
@@ -967,6 +981,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 // The new tables hold no table and the new service no feedback.
                 ForgetPublication();
             }
+            if (m_viewCameras.Length == 0) { return default; }
         }
 
         // A lighting-converged frame's own work (its scene, its windows' refill, the background trace's yield and the
@@ -1012,8 +1027,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             RefreshLighting(frame: frame, layout: layout, lights: (lights ?? frame.Lights));
             Grant(budget: frame.IndirectBudget);
             if (!m_owed && m_nextLightCheck != 0 && Time.GetTimestamp() >= m_nextLightCheck) { Owe(); }
-            m_camera = WindowCamera(frame: frame);
-            CaptureViewCameras(frame: frame);
+            m_camera = m_viewCameras[0].Position;
             if (m_cameraSamples.Length != frame.Views.Count) {
                 m_cameraSamples = new CameraSample?[frame.Views.Count];
                 m_nextCameraSample = 0;
@@ -1033,9 +1047,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // cell's probe, or none.
             var moved = (resizing || (layout.Finest != m_layout.Finest));
             m_layout = layout;
+            if (!CoversReaders(layout)) {
+                m_readerCameras = [.. m_viewCameras];
+                m_readersFilled = false;
+                m_traceOwed = true;
+                if (!m_owed) { Owe(); }
+            }
 
             foreach (var level in m_levels) {
-                var low = WindowLow(current: level.Low, frame: frame, layout: layout, level: level.Index, resizing: resizing);
+                var low = WindowLow(current: level.Low, layout: layout, level: level.Index, resizing: resizing);
 
                 if (resizing || (low != level.Low)) {
                     level.Low = low;
@@ -1050,6 +1070,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
             if (moved) {
                 m_windowValid = true;
+                m_readersFilled = false;
                 Owe();
                 m_traceOwed = true;
                 OweRefill();
@@ -1348,6 +1369,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // null changes every probe (a layout or reach change, or a draw with no box).
     private void AdvanceGeometry(ChangeTree? changed = null) {
         m_geometry++;
+        m_readersFilled = false;
         m_changes.Add(item: (m_geometry, changed));
         if (m_changes.Count > MaxChanges) { m_changes.RemoveAt(index: 0); }
         m_changesSnapshot = null;
@@ -1482,10 +1504,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // across rather than as much behind it, and the camera stays a quarter of the window inside its back face; a view
     // looking straight up or down keeps its camera. A coarser level centres on the camera: its window already reaches
     // past the finest one's on every side.
-    private Vector3 WindowAnchor(SdfFrame frame, Layout layout, int level) {
-        var camera = frame.Views[0].Camera;
+    private Vector3 WindowAnchor(Layout layout, int level) {
+        var camera = m_viewCameras[0];
 
-        if ((level != 0) || frame.Views[0].Elsewhere) { return m_camera; }
+        if (level != 0) { return m_camera; }
 
         var ahead = new Vector3(x: camera.Forward.X, y: 0f, z: camera.Forward.Z);
         var length = ahead.Length();
@@ -1533,10 +1555,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // long as its anchor stays in the middle (a turn in place never moves the camera), and a camera walking backward
     // recentres before it nears the back face. The anchor and the camera always fit together: the anchor stands a
     // quarter of the horizontal extent ahead, inside the middle's three quarters.
-    private (int X, int Y, int Z) WindowLow(SdfFrame frame, int level, Layout layout, (int X, int Y, int Z) current, bool resizing) {
+    private (int X, int Y, int Z) WindowLow(int level, Layout layout, (int X, int Y, int Z) current, bool resizing) {
         var spacing = layout.SpacingOf(level: level);
         var dims = layout.DimsOf(level: level);
-        var anchor = SdfMeshLattice.CellOf(cell: spacing, point: WindowAnchor(frame: frame, layout: layout, level: level));
+        var anchor = SdfMeshLattice.CellOf(cell: spacing, point: WindowAnchor(layout: layout, level: level));
         var camera = SdfMeshLattice.CellOf(cell: spacing, point: m_camera);
         // The box the window centres on, and the box it keeps in its middle: the same with the first camera.
         var low = anchor;
@@ -1544,11 +1566,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var keptLow = Min(a: anchor, b: camera);
         var keptHigh = Max(a: anchor, b: camera);
 
-        for (var index = 1; (index < frame.Views.Count); index++) {
-            var view = frame.Views[index];
-            var position = view.Camera.Position;
+        for (var index = 1; (index < m_viewCameras.Length); index++) {
+            var position = m_viewCameras[index].Position;
 
-            if (view.Elsewhere || !float.IsFinite(f: position.X) || !float.IsFinite(f: position.Y) || !float.IsFinite(f: position.Z)) { continue; }
+            if (!float.IsFinite(f: position.X) || !float.IsFinite(f: position.Y) || !float.IsFinite(f: position.Z)) { continue; }
 
             var cell = SdfMeshLattice.CellOf(cell: spacing, point: position);
 
@@ -1613,12 +1634,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         lock (m_gate) {
             if (GpuTrace is { } gpu) {
-                if (TryGpuCameraSample(fresh: fresh, light: light, position: position, skyVisibility: out skyVisibility, source: out source)) { return true; }
-                // The device samples the camera only once it holds the volume's scene, which it uploads after the scene is built and
-                // beside the residency's mesh landing, seconds into a boot. Until its first answer the camera traces its
-                // own hits on the built scene, so a view's open sky and surroundings are known from the build on; after
-                // it, a view holds its last sample for the frames a camera sample takes.
-                if ((m_gpuCameraSample is { } answered) && ReferenceEquals(objA: answered.Client, objB: gpu)) { return false; }
+                if (TryGpuCameraSample(light: light, position: position, skyVisibility: out skyVisibility, source: out source)) { return true; }
+                // Seed a new shot from its own position while the device measures it. Within a shot the last
+                // sample already describes this camera and can stand until another reading arrives.
+                if (!fresh && (m_gpuCameraSample is { } answered) && ReferenceEquals(objA: answered.Client, objB: gpu)) { return false; }
                 if ((m_lighting is not { } early) || !m_windowValid) { return false; }
                 return TryTraceCamera(fresh: fresh, light: light, lighting: early, position: position, skyVisibility: out skyVisibility, source: out source);
             }
@@ -1844,11 +1863,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var views = frame.Views;
         var count = 0;
 
-        for (var view = 0; (view < views.Count); view++) { if (!views[view].Elsewhere) { count++; } }
+        for (var view = 0; (view < views.Count); view++) { if (views[view].HasDisplayDemand) { count++; } }
         if (m_viewCameras.Length != count) { m_viewCameras = new CameraSnapshot[count]; }
         var index = 0;
 
-        for (var view = 0; (view < views.Count); view++) { if (!views[view].Elsewhere) { m_viewCameras[index++] = views[view].Camera; } }
+        for (var view = 0; (view < views.Count); view++) { if (views[view].HasDisplayDemand) { m_viewCameras[index++] = views[view].Camera; } }
     }
     // Whether a view camera may read a probe: its frustum, every plane moved out by `reach` metres, meets the probe's
     // trilinear support, the box a spacing about its centre each way, in which lies every receiver whose gather weighs it.
@@ -1860,6 +1879,44 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (snapshot.ViewCameras.Length == 0) { return true; }
         foreach (var camera in snapshot.ViewCameras) {
             if (InView(camera: in camera, center: center, far: snapshot.Layout.Reach, reach: reach, spacing: spacing)) { return true; }
+        }
+        return false;
+    }
+    private static float ReaderMargin(Layout layout) => 2f / Math.Max(1, Math.Min(layout.DimsOf(layout.Finest).X, layout.DimsOf(layout.Finest).Z));
+
+    // A cell of guard at the finest window's edge and one finest spacing around the eye. The old expanded
+    // frustum is convex. It still covers the new frustum if it contains the eye and all four far corners.
+    private bool CoversReaders(Layout layout) {
+        if (m_readerCameras.Length != m_viewCameras.Length) { return false; }
+        for (var i = 0; i < m_viewCameras.Length; i++) {
+            var camera = m_viewCameras[i];
+            if (camera == m_readerCameras[i]) { continue; }
+            var held = m_readerCameras[i] with { Near = 0f };
+            var reach = layout.SpacingOf(layout.Finest).Length();
+            var margin = ReaderMargin(layout);
+            if (!held.MaySee(camera.Position, default, default, default, margin, layout.Reach, reach)) { return false; }
+            for (var corner = 0; corner < 4; corner++) {
+                var ray = camera.RayThrough(new Vector2((corner & 1) * 2 - 1, (corner >> 1) * 2 - 1));
+                if (!held.MaySee(camera.Position + ray * layout.Reach, default, default, default, margin, layout.Reach, reach)) { return false; }
+            }
+        }
+        return true;
+    }
+
+    // The pixel's gather looks up its normal-biased receiver. So do the shadow bits it reads from that gather,
+    // and the gather at every bounced ray's front hit. A boundary corner can also answer outside the window.
+    private static bool HasReceiver(bool visible, int level, (int X, int Y, int Z) cell, Vector3 center, Vector3 spacing, in Snapshot snapshot) {
+        if (visible) { return true; }
+        var low = snapshot.Lows[level];
+        var dims = snapshot.Layout.DimsOf(level);
+        if (cell.X == low.X || cell.Y == low.Y || cell.Z == low.Z ||
+            cell.X == low.X + dims.X - 1 || cell.Y == low.Y + dims.Y - 1 || cell.Z == low.Z + dims.Z - 1) { return true; }
+        var support = spacing + new Vector3(SdfMeshIrradianceProbe.NormalBias);
+        if (snapshot.Scene.MayContainReceiver(center - support, center + support)) { return true; }
+        foreach (var camera in snapshot.Readers) {
+            var held = camera with { Near = 0f };
+            if (held.MaySee(center, new Vector3(support.X, 0, 0), new Vector3(0, support.Y, 0), new Vector3(0, 0, support.Z),
+                ReaderMargin(snapshot.Layout), snapshot.Layout.Reach, snapshot.Layout.SpacingOf(snapshot.Layout.Finest).Length())) { return true; }
         }
         return false;
     }
@@ -2494,7 +2551,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     // The state a worker reads under the gate before it lists or processes probes.
     private readonly record struct Snapshot(SdfMeshIrradianceScene Scene, Lighting Lighting, Layout Layout, (int X, int Y, int Z)[] Lows, Vector3 Camera, int Geometry, int WindowVersion,
-        (int Geometry, ChangeTree? Tree)[] Changes, ReadOnlyMemory<long> VersionTimes, int VersionBase, int Sweep, float AgeTarget, CameraSnapshot[] ViewCameras);
+        (int Geometry, ChangeTree? Tree)[] Changes, ReadOnlyMemory<long> VersionTimes, int VersionBase, int Sweep, float AgeTarget, CameraSnapshot[] ViewCameras, CameraSnapshot[] Readers);
 
     private Snapshot? TakeSnapshot() {
         lock (m_gate) {
@@ -2503,7 +2560,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // inputs allocates nothing.
             if (!m_viewCameras.AsSpan().SequenceEqual(other: m_viewCamerasSnapshot)) { m_viewCamerasSnapshot = [.. m_viewCameras]; }
             return new Snapshot(Camera: m_camera, Changes: (m_changesSnapshot ??= [.. m_changes]), Geometry: m_geometry, Layout: m_layout, Lighting: m_lighting, Lows: Lows(), Scene: m_scene.Acquire(),
-                Sweep: m_sweep, VersionBase: m_versionBase, VersionTimes: m_versionTimes, WindowVersion: m_windowVersion, AgeTarget: m_budget.Age, ViewCameras: m_viewCamerasSnapshot);
+                Sweep: m_sweep, VersionBase: m_versionBase, VersionTimes: m_versionTimes, WindowVersion: m_windowVersion, AgeTarget: m_budget.Age, ViewCameras: m_viewCamerasSnapshot, Readers: m_readerCameras);
         }
     }
     // Whether the windows, the layout and the geometry a worker listed its probes for still stand.
@@ -2538,7 +2595,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // A list the budget interrupted resumes where it stopped while its geometry, windows, sweep and lighting
             // stand: listing and ordering a window's probes is itself work a frame's grant should not repeat, but a list
             // made under replaced lighting holds none of the probes it left stale.
-            if (!m_listed || (m_listGeometry != snapshot.Geometry) || (m_listWindow != snapshot.WindowVersion) || (m_listLayout != snapshot.Layout) ||
+            if (!m_listed || m_listReaders != snapshot.Readers || (m_listGeometry != snapshot.Geometry) || (m_listWindow != snapshot.WindowVersion) || (m_listLayout != snapshot.Layout) ||
                 (m_listSweep != snapshot.Sweep) || (m_listLighting != snapshot.Lighting.Version)) {
                 var now = Time.GetTimestamp();
                 bool stale;
@@ -2547,10 +2604,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 try { stale = List(ages: m_ages, all: false, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
 
                 lock (m_gate) {
-                    if (!Stands(snapshot: in snapshot) || (snapshot.Sweep != m_sweep)) { continue; }
+                    if (!Stands(snapshot: in snapshot) || snapshot.Readers != m_readerCameras || (snapshot.Sweep != m_sweep)) { continue; }
                     Measure(now: now);
                     m_nextLightCheck = m_listingLightCheck;
                     if (candidates.Count == 0) {
+                        m_readersFilled = true;
                         m_listed = false;
                         NoteSeenRelights(cursor: 0, end: 0);
                         if (stale || m_sweepMoved || (snapshot.Lighting.Version != m_lightingVersion)) {
@@ -2574,6 +2632,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     if (!candidates[0].Trace) { m_traceOwed = false; }
                 }
                 m_listed = true;
+                m_listReaders = snapshot.Readers;
                 m_listGeometry = snapshot.Geometry;
                 m_listWindow = snapshot.WindowVersion;
                 m_listLayout = snapshot.Layout;
@@ -2599,7 +2658,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 bool trace;
 
                 lock (m_gate) {
-                    if (m_disposed || !Stands(snapshot: in snapshot)) { break; }
+                    if (m_disposed || snapshot.Readers != m_readerCameras || !Stands(snapshot: in snapshot)) { break; }
                     if (m_yield) {
                         m_listed = false;
                         NoteSeenRelights(cursor: 0, end: 0);
@@ -2817,7 +2876,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, ProbePhase(x, y, z), now, ref stale)) { continue; }
                         var visible = InAnyView(center: center, reach: 0f, snapshot: in snapshot, spacing: spacing);
                         candidates.Add(item: new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: (present ? probe.LitAt : 0L), Trace: trace,
-                            Overdue: ((bound > 0) && (age >= bound)), Stale: (present && !current), Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible, Seen: owed));
+                            Overdue: ((bound > 0) && (age >= bound)), Stale: (present && !current), Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible, Seen: owed,
+                            Unread: !HasReceiver(visible, level, (x, y, z), center, spacing, in snapshot)));
                     }
                 }
             }
@@ -2825,13 +2885,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         OrderCandidates(all: all, candidates: candidates);
         return stale;
     }
-    private static void OrderCandidates(List<Candidate> candidates, bool all) {
+    private void OrderCandidates(List<Candidate> candidates, bool all) {
         if (all) {
             candidates.Sort(comparison: static (a, b) => ((a.Level != b.Level) ? a.Level.CompareTo(value: b.Level) : CompareSpatial(a: a, b: b)));
             return;
         }
+        Counters.Add(kind: UnreadDeferred, amount: candidates.RemoveAll(static candidate => candidate.Unread));
         candidates.Sort(comparison: static (a, b) => {
             if (a.Trace != b.Trace) { return a.Trace ? -1 : 1; }
+            if (a.Trace && a.Visible != b.Visible) { return a.Visible ? -1 : 1; }
             if (!a.Trace) {
                 if (a.Seen != b.Seen) { return a.Seen ? -1 : 1; }
                 if (a.Overdue != b.Overdue) { return a.Overdue ? -1 : 1; }
@@ -2944,6 +3006,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_results = results;
         }
 
+        if (GpuTrace is not null && pass <= 0) { SelectBatch(candidates, first, count, in snapshot, in hold); }
         var traces = false;
 
         for (var index = 0; (index < count); index++) { traces |= candidates[(first + index)].Trace; }
@@ -3016,6 +3079,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
             var traced = 0;
             var relit = 0;
+            var outsideTraced = 0;
+            var outsideRelit = 0;
+            var unreadTraced = 0;
+            var unreadRelit = 0;
             var moved = false;
 
             for (var index = 0; (index < count); index++) {
@@ -3027,6 +3094,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 var held = (candidate.Trace && Holds(level: candidate.Level, cell: candidate.Cell));
                 if ((result.Geometry == 0) || !m_levels[candidate.Level].Cache.TrySet(key: candidate.Cell, value: in result)) { continue; }
                 relit++;
+                if (!candidate.Visible) {
+                    outsideRelit++;
+                    if (candidate.Trace) { outsideTraced++; }
+                }
+                if (candidate.Unread) {
+                    unreadRelit++;
+                    if (candidate.Trace) { unreadTraced++; }
+                }
                 if (pass < 0) { m_drained = default; }
                 if (candidate.Trace) { traced++; }
                 m_geometryOwed |= held;
@@ -3041,6 +3116,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_rays += (((long)traced) * SdfMeshProbeDepth.HitCount);
             Counters.Add(amount: traced, kind: Traced);
             Counters.Add(amount: relit, kind: Relit);
+            Counters.Add(amount: outsideTraced, kind: OutsideTraced);
+            Counters.Add(amount: unreadTraced, kind: UnreadTraced);
+            Counters.Add(amount: unreadRelit, kind: UnreadRelit);
+            Counters.Add(amount: outsideRelit, kind: OutsideRelit);
             // A landing that grew a cache, or filled one past its reserve, leaves the upkeep work.
             OweUpkeep();
         }
@@ -3804,7 +3883,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // time of the lighting it was last relit under (zero for none), the relights it holds under the current lighting,
     // and its radial priority band and Morton cell order within that band. Seen: a view may read it, or the probes about
     // its hits, and a lighting jump left it owing the views a relight (OwedAfterJump, OwesSeenRelight).
-    private readonly record struct Candidate(int Level, (int X, int Y, int Z) Cell, bool Trace, long LitAt, int Band, uint Morton, bool Overdue, bool Stale, int Urgency, bool Visible, bool Seen = false);
+    private readonly record struct Candidate(int Level, (int X, int Y, int Z) Cell, bool Trace, long LitAt, int Band, uint Morton, bool Overdue, bool Stale, int Urgency, bool Visible, bool Seen = false, bool ValidateHits = false, bool Unread = false);
     // One probe: its geometry (where it stands relative to its cell's centre, the share of its rays that met back faces,
     // whether it lies inside geometry, the geometry it was traced against, its hit buffer, sky shares and surface map
     // in a trace batch's ProbeBlock, and the farthest its rays travelled, which every hit lies within), and its light (its radiance and sky-light cubes and traced-light visibility in a relight batch's

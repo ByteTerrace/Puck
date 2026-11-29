@@ -185,6 +185,7 @@
     { "name": "update.check", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "update.status", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "view.annotate", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
+    { "name": "view.frame", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "view.isolate", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "view.override", "bindable": true, "audience": "anyone", "valueKind": "axis1d", "wireArgs": true },
     { "name": "view.recenter", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },

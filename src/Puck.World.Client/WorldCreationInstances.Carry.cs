@@ -183,7 +183,7 @@ public sealed partial class WorldCreationInstances {
 
     // The frame a carried screen's surface takes this frame; null for a screen no body can carry.
     private SdfScreenSurfaceTransform? SurfaceTransform(IWorldStampSource client, int index) {
-        var screens = client.Definition.Screens;
+        var screens = client.Definition.ScreenFrames;
 
         for (var row = 0; (row < screens.Count); row++) {
             var screen = screens[row];

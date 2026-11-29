@@ -163,8 +163,14 @@ public static partial class WorldPlacementStamp {
                     var rotation = frame.FixedRotation;
                     var candidates = new List<FixedCreationStampInstance>();
                     if (row.Deal is null) {
+                        // The distribution and mirror are laid out in the containing frame's metres. The
+                        // placement's own scale sizes its creation without moving the copies apart.
+                        var spacing = WorldPlacementRegion.GroupScale(frame, row);
                         CreationStampLattice.ForEachFixedInstance(frame.FixedPosition, rotation, PatternFor(row),
-                            SampledFixedOffsetsFor(row, m_seed), MirrorFor(row), candidates.Add);
+                            SampledFixedOffsetsFor(row, m_seed), MirrorFor(row), candidate => candidates.Add(
+                                spacing == FixedQ4816.One ? candidate : candidate with {
+                                    Origin = frame.FixedPosition + (candidate.Origin - frame.FixedPosition) * spacing,
+                                }));
                     }
                     var instances = candidates.ToArray();
                     int[]? ordinals = null;

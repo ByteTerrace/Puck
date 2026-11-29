@@ -3,14 +3,36 @@ using System.Diagnostics.CodeAnalysis;
 namespace Puck.World.Client;
 
 /// <summary>
-/// The creation-stamp census: which active entities render their creation geometry through a
-/// <see cref="WorldCreationInstances"/> (an inhabitant, or a crowd body wearing a creation look) instead of a catalog avatar.
-/// The local scene and a session view each keep one over their own <see cref="IWorldStampSource"/>, refresh it at
-/// each rebuild and hand its <see cref="Stamps"/> to their pool. A stamp bakes its body's presented live scale at that
-/// rebuild, so a scene asks <see cref="TryTakeMove"/> each frame whether that scale moved since, whether by a state write
-/// or by its easing, and rebuilds when it did. A body parks its catalog avatar only once the pool registered it (<see cref="WorldCreationInstances.HasBodyRegistration"/>): a stamp a full pool refused draws as its avatar.
+/// Resolves the authored creations of active bodies for a local or mirrored scene. A body's
+/// placement, look and live size determine the stamp the scene registers.
 /// </summary>
 public sealed class WorldBodyStampCensus {
+    private readonly List<(int Body, string Hash, WorldLook Look)> m_articulated = [];
+    internal int ArticulatedRevision { get; private set; }
+
+    internal void ObserveArticulation(IReadOnlyList<WorldCreationInstances.BodyStamp> stamps) {
+        var count = 0;
+        var changed = false;
+        for (var index = 0; index < stamps.Count; index++) {
+            var stamp = stamps[index];
+            if (WorldRigidAssets.IsRigid(stamp.Creation, stamp.Look)) { continue; }
+            var entry = (stamp.BodyIndex, stamp.Creation.Hash, stamp.Look);
+            if (count == m_articulated.Count) {
+                m_articulated.Add(entry);
+                changed = true;
+            } else if (m_articulated[count] != entry) {
+                m_articulated[count] = entry;
+                changed = true;
+            }
+            count++;
+        }
+        if (count < m_articulated.Count) {
+            m_articulated.RemoveRange(count, m_articulated.Count - count);
+            changed = true;
+        }
+        if (changed) { ArticulatedRevision++; }
+    }
+
     // Each active body's reads of its source's state mirror (its live scale), created on first need (growing with the
     // highest body read) and released when the body leaves.
     private WorldStateLease?[] m_reads = [];
@@ -52,8 +74,7 @@ public sealed class WorldBodyStampCensus {
     /// <param name="source">The world whose body is read.</param>
     /// <param name="definition">The source's live document.</param>
     /// <param name="index">The body's index.</param>
-    /// <param name="creation">The creation the body renders as, or <see langword="null"/> when it renders as a catalog
-    /// avatar.</param>
+    /// <param name="creation">The creation the body renders as, or <see langword="null"/> when it has no authored creation.</param>
     /// <param name="scale">The creation's uniform stamp scale on the body, the placement scale times the look scale,
     /// before the body's own live scale; 1 when there is no creation.</param>
     /// <returns><see langword="true"/> when the body renders as a creation stamp.</returns>
@@ -63,16 +84,25 @@ public sealed class WorldBodyStampCensus {
         ArgumentNullException.ThrowIfNull(argument: source);
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        var look = source.Look(index: index);
+        return TryResolveLook(definition, source.Look(index), source.PlacementId(index), out creation, out scale);
+    }
+
+    internal static bool TryResolveLook(WorldDefinition definition, WorldLook look, string? placementId,
+        [NotNullWhen(true)] out WorldPrototype? creation, out float scale) {
+        if (look.PresentationFrame is { } frame && WorldDefinitionRows.FindPlacement(definition.Placements, frame) is null) {
+            creation = null;
+            scale = 1f;
+            return false;
+        }
         var placementScale = 1f;
         string? prototypeId = null;
 
-        if (source.PlacementId(index: index) is { } placementId) {
+        if (placementId is not null) {
             if (WorldDefinitionRows.FindPlacement(
                 placements: definition.Placements,
                 id: placementId
             ) is { } placement) {
-                placementScale = placement.Scale;
+                placementScale = WorldDefinitionRows.ResolvedFrame(definition, placement).Scale;
                 prototypeId = ((look.Source is WorldLookSource.Creation inhabitLook)
                     ? inhabitLook.PrototypeId.Value
                     : placement.PrototypeId
@@ -97,33 +127,18 @@ public sealed class WorldBodyStampCensus {
         return (creation is not null);
     }
 
-    // The creation a body renders as a stamp, or null (it renders as a catalog avatar). The uniform scale folds the
+    // The creation a body renders as a stamp, or null. The uniform scale folds the
     // placement scale, the look scale, and the body's own live scale (see LiveBodyScale) — the same bodies.scale register
     // WorldPopulation.SyncBodyScale reads server-side.
     private WorldCreationInstances.BodyStamp? ResolveStampCreation(IWorldStampSource source, WorldDefinition definition, int index) {
-        var liveScale = LiveBodyScale(
-            definition: definition,
-            index: index,
-            source: source
-        );
-
+        var look = source.Look(index);
+        if (!TryResolveLook(definition, look, source.PlacementId(index), out var creation, out var scale)) {
+            if (index < m_reads.Length) { m_reads[index]?.Release(); }
+            return null;
+        }
+        var liveScale = LiveBodyScale(source, definition, index);
         m_bakedScale[index] = liveScale;
-
-        return (TryResolveCreation(
-            creation: out var creation,
-            definition: definition,
-            index: index,
-            scale: out var scale,
-            source: source
-        )
-            ? new WorldCreationInstances.BodyStamp(
-                BodyIndex: index,
-                Creation: creation,
-                Scale: (scale * liveScale),
-                Look: source.Look(index: index)
-            )
-            : null
-        );
+        return new WorldCreationInstances.BodyStamp(BodyIndex: index, Creation: creation, Scale: scale * liveScale, Look: look);
     }
 
     /// <summary>Refreshes the census from a source's active entities. Called at each rebuild.</summary>

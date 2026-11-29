@@ -46,13 +46,14 @@ public static class WorldTabletopFrame {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
         if (
-            (WorldDefinitionRows.FindPlacement(id: placementId, placements: definition.Placements) is { Board: { Engage: { } found } board }) &&
+            (WorldDefinitionRows.FindPlacement(id: placementId, placements: definition.Placements) is { Board: { Engage: { } found } board } placement) &&
             (WorldTopologyCompilation.Find(
             definition: definition,
             name: board.Topology
         ) is { } compiled)
         ) {
-            engage = found;
+            var scale = WorldDefinitionRows.ResolvedFrame(definition, placement).Scale;
+            engage = scale == 1f ? found : found with { Radius = found.Radius * scale, Margin = found.Margin * scale, Surface = found.Surface * scale };
             topology = compiled;
 
             return true;
@@ -102,17 +103,13 @@ public static class WorldTabletopFrame {
             _ => -FixedVector3.UnitZ,
         });
     }
-    /// <summary>Returns the side of the board a seat standing at a position plays from: the edge of the authored chair
-    /// (<see cref="WorldTabletopEngage.Seats"/>) that faces the position most squarely from the board's centre, the
-    /// first authored on a tie, or, for a table with no chairs authored, the edge of the four facing the position (a
-    /// position exactly on a diagonal takes the Z side), all read in the board's own frame. The board view frames the
-    /// board from this side and the rules read it as <c>board(side, …)</c>, so the two agree on which way is up the
-    /// board.</summary>
+    /// <summary>Finds the authored chair whose outward edge most directly faces the seat's position. The first
+    /// authored chair wins a tie.</summary>
     /// <param name="engage">The board's engagement, whose chairs the seat chooses among.</param>
     /// <param name="topology">The anchored topology.</param>
     /// <param name="position">The seat's body position, in world units.</param>
     /// <returns>The side, 0 through 3 (<see cref="SideNegativeZ"/>, <see cref="SidePositiveX"/>,
-    /// <see cref="SidePositiveZ"/>, <see cref="SideNegativeX"/>).</returns>
+    /// <see cref="SidePositiveZ"/>, <see cref="SideNegativeX"/>), or -1 when no chair is authored.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="engage"/> or <paramref name="topology"/> is
     /// <see langword="null"/>.</exception>
     public static int SeatSide(WorldTabletopEngage engage, CompiledTopology topology, in FixedVector3 position) {
@@ -149,12 +146,7 @@ public static class WorldTabletopFrame {
             }
         }
 
-        return ((chosen >= 0)
-            ? chosen
-            : NearestEdge(
-                dx: dx,
-                dz: dz
-            ));
+        return chosen;
     }
     /// <summary>Resolves the edge a chair facing <paramref name="yawDegrees"/> sits at, in the board's own frame: the
     /// facing convention of a spawn point and a body, where 0 faces the board's -Z, so a chair at yaw 0 sits at its +Z
@@ -222,18 +214,6 @@ public static class WorldTabletopFrame {
         );
     }
 
-    // The edge, of the four, facing an offset from the board's centre; an exact diagonal takes the Z side.
-    private static int NearestEdge(FixedQ4816 dx, FixedQ4816 dz) {
-        if (FixedQ4816.Abs(value: dx) > FixedQ4816.Abs(value: dz)) {
-            return ((dx > FixedQ4816.Zero)
-                ? SidePositiveX
-                : SideNegativeX);
-        }
-
-        return ((dz > FixedQ4816.Zero)
-            ? SidePositiveZ
-            : SideNegativeZ);
-    }
     // A compiled topology holds at least one cell (TopologyCompilation.TryValidate refuses an empty one).
     private static Footprint Measure(CompiledTopology topology) {
         var centres = FixedAabb.Empty;

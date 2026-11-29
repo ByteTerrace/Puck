@@ -94,30 +94,15 @@ public static partial class WorldDefinitionValidator {
     // The engage channel is consumed by the context-button probe exactly like a screen route's, so it is held to the
     // same "names a declared channel" bar; the view and pointer numbers are refused where no camera or ray can use them.
     private static void ValidateTabletopEngage(WorldTabletopEngage engage, WorldDefinition definition, string path, List<string> errors) {
-        var declared = false;
-
-        foreach (var channel in definition.Channels) {
-            if (string.Equals(
-                a: channel.Name,
-                b: engage.Channel,
-                comparisonType: StringComparison.Ordinal
-            )) {
-                declared = true;
-
-                break;
-            }
-        }
-
-        if (!declared) {
-            errors.Add(item: $"{path}.channel '{engage.Channel}' names no declared channel.");
-        }
+        ValidateRouteInteraction(engage.Interaction, engage.Distance, path,
+            DeclaredNames(rows: definition.Channels, name: static channel => channel.Name), errors);
 
         if (!(double.IsFinite(d: engage.Radius) && (engage.Radius > 0d))) {
             errors.Add(item: $"{path}.radius must be a finite positive distance, not {engage.Radius.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}.");
         }
 
-        if (!(double.IsFinite(d: engage.Pitch) && (engage.Pitch > 0d) && (engage.Pitch <= 90d))) {
-            errors.Add(item: $"{path}.pitch must be in (0, 90] degrees, not {engage.Pitch.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}.");
+        if (engage.Pitch is { } pitch && !(double.IsFinite(pitch) && pitch > 0d && pitch <= 90d)) {
+            errors.Add(item: $"{path}.pitch must be in (0, 90] degrees, not {pitch.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}.");
         }
 
         if (!(double.IsFinite(d: engage.Margin) && (engage.Margin >= 0d))) {
@@ -130,10 +115,6 @@ public static partial class WorldDefinitionValidator {
 
         if (engage.Seats is not { } seats) {
             return;
-        }
-
-        if (seats.Count == 0) {
-            errors.Add(item: $"{path}.seats must name at least one chair, or be absent for a chair at each edge.");
         }
 
         Span<bool> taken = stackalloc bool[4];

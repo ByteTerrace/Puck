@@ -1807,10 +1807,8 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         if (ViewScenes is not { } scenes) { return; }
 
         m_portalReach.Sweep();
-        m_sightRendering.Clear();
         m_sightFrontier.Clear();
         m_sightNext.Clear();
-        AddRenderingSeeds(topology: topology, views: m_sightRendering);
         foreach (var kept in m_arrivalKept.Members) { _ = m_sightRendering.Add(index: kept); }
         foreach (var rendering in m_sightRendering.Members) { _ = m_sightFrontier.Add(index: rendering); }
         while (m_sightFrontier.Count > 0) {
@@ -1843,7 +1841,8 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             scenes.Want(consumer: consumer, metres: float.NaN, view: producer, why: "rendered");
             return true;
         }
-        switch (PortalSightOf(coverage: out _, edge: edge, frame: in frame, glass: out _, pixels: (double.PositiveInfinity, double.PositiveInfinity))) {
+        var coverage = frame.PortalCoverage(edge, out _, out _);
+        switch (m_edgeSights[edge].PresentedSight ?? coverage) {
             case PortalSight.Seen:
                 scenes.Want(consumer: consumer, metres: float.NaN, view: producer, why: "seen");
                 return true;
@@ -1863,6 +1862,11 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // The edge each screen footprint m_footprints holds from the first screen on came from (CompleteFootprints), in the
     // same order.
     private readonly List<int> m_screenEdges = [];
+    // Producers requested solely to land meshes or shrink storage. A second consumer, including an explicit
+    // root, can request the same producer for display. Subtract those before counting the completed schedule.
+    private readonly MarkedIndexSet m_maintenanceRequests = new();
+    private readonly MarkedIndexSet m_displayRequests = new();
+    private FootprintTopology? m_requestTopology;
 
     // Finish only after this frame's cameras and placements have been composed. First form the visible graph without
     // rate holds, then measure its display shares before deciding which glass is small. Measuring last frame's pruned
@@ -1871,8 +1875,14 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         var topology = Topology;
         var frame = new FootprintFrame(this);
         ReserveArrivals(frame: in frame, topology: topology);
-        WantSightedWorlds(frame: in frame, topology: topology);
+        // Preserve the seats, panes and explicit roots before provisional screen edges are added.
+        m_sightRendering.Clear();
+        AddRenderingSeeds(topology, m_sightRendering);
         ReserveShrinks(topology: topology);
+        m_requestTopology = topology;
+        m_maintenanceRequests.Clear();
+        m_displayRequests.Clear();
+        AddRenderingSeeds(topology, m_displayRequests);
         RootFilmedViews(frame: in frame, topology: topology);
         var firstScreen = m_footprints.Count;
 
@@ -1932,6 +1942,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
 
         MeasureDisplayShares(rates: frame.Rates);
         DecideScreenFootprints(firstScreen: firstScreen, frame: in frame, topology: topology);
+        WantSightedWorlds(frame: in frame, topology: topology);
         RateEnvironmentReads();
         PublishRateReadings();
         MeasureDisplayShares(rates: frame.Rates);
@@ -2008,6 +2019,9 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
 
         for (var index = 0; (index < m_pending.Count); index++) {
             if (m_pendingState[index] != FootprintState.Dropped) {
+                if (m_pendingState[index] == FootprintState.Waiting) {
+                    _ = m_displayRequests.Add(index: topology.Producer[m_screenEdges[index]]);
+                }
                 m_footprints.Add(item: m_pending[index]);
                 m_screenEdges[keptCount++] = m_screenEdges[index];
             }
@@ -2031,6 +2045,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
 
         switch (PortalSightOf(edge: edge, pixels: pixels, coverage: out var coverage, glass: out var glass, frame: in frame)) {
             case PortalSight.Small or PortalSight.Hidden when RendersAtLeastShare(view: producer):
+                _ = m_maintenanceRequests.Add(index: producer);
                 footprint = footprint with { Width = WorldPortalVisibility.ArrivalShare, Height = WorldPortalVisibility.ArrivalShare };
 
                 return true;
@@ -2039,13 +2054,18 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                 return false;
             case PortalSight.Seen:
                 // A view seen again renders at what its glass spans, which ends a shrink and one the host gave up.
+                _ = m_displayRequests.Add(index: producer);
                 if (m_shrinking.Count != 0) {
                     _ = m_shrinking.Remove(key: footprint.Producer);
                 }
                 footprint = footprint with { Refresh = ViewRefresh(consumer: footprint.Consumer, coverage: coverage.Height, producer: footprint.Producer, glass: glass, rates: frame.Rates) };
 
                 return true;
+            case PortalSight.Unseen:
+                _ = m_maintenanceRequests.Add(index: producer);
+                return true;
             default:
+                _ = m_displayRequests.Add(index: producer);
                 return true;
         }
     }
@@ -2072,10 +2092,12 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                     pixels: (camera.Width * m_displayWidth, camera.Height * m_displayHeight)
                 )) {
                     case PortalSight.Seen:
+                        _ = m_displayRequests.Add(index: topology.Producer[edge]);
                         (width, height) = coverage;
 
                         break;
                     case PortalSight.Unseen or PortalSight.Small or PortalSight.Hidden when RendersForArrival(view: topology.Producer[edge]):
+                        _ = m_maintenanceRequests.Add(index: topology.Producer[edge]);
                         (width, height) = (WorldPortalVisibility.ArrivalShare, WorldPortalVisibility.ArrivalShare);
 
                         break;
@@ -2083,6 +2105,9 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                     case PortalSight.Small:
                     case PortalSight.Hidden:
                         continue;
+                    default:
+                        _ = m_displayRequests.Add(index: topology.Producer[edge]);
+                        break;
                 }
             }
 
@@ -2093,8 +2118,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
     }
     // The one decision whether a consumer's image shows a session's glass this frame (PortalCoverage), and whether that
-    // glass is large enough to render: a glass seen at no more than SdfUpdateRateTiers.ViewHeldPixels of the consumer's
-    // image is Small and holds its latest image (HoldsGlass). Every footprint and every filming camera's root of a session
+    // glass is large enough to render: a glass within its authored hold threshold is Small and holds its latest image (HoldsGlass). Every footprint and every filming camera's root of a session
     // takes its demand from here. The occlusion answer is read once an edge a frame.
     private PortalSight PortalSightOf(int edge, (double Width, double Height) pixels, out (double Width, double Height) coverage, out int glass, in FootprintFrame frame) {
         var sight = frame.PortalCoverage(
@@ -2121,13 +2145,16 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                 }
             }
             if (reading.Occlusion == 2) {
+                reading.PresentedSight = PortalSight.Hidden;
                 return PortalSight.Hidden;
             }
         }
 
-        return (((sight == PortalSight.Seen) && HoldsGlass(rates: frame.Rates, pixels: Math.Max(pixels.Width * coverage.Width, pixels.Height * coverage.Height), producer: producer))
+        var result = (((sight == PortalSight.Seen) && HoldsGlass(rates: frame.Rates, pixels: Math.Max(pixels.Width * coverage.Width, pixels.Height * coverage.Height), producer: producer))
             ? PortalSight.Small
             : sight);
+        m_edgeSights[edge].PresentedSight = result;
+        return result;
     }
     // Whether a consumer sees the glass a session it reads shows on, from its current composed camera, and how much
     // of its image the glass spans: a consumer in another world than the glass's sees none of it, and one whose camera or

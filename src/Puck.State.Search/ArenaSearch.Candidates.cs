@@ -5,6 +5,8 @@ namespace Puck.State;
 public sealed partial class ArenaSearch {
     // The shape cursor a chance-draw scope records in place of a shape's index.
     private const int ChanceScope = -1;
+    // A positive candidate index has at most this many digits in any hop radix.
+    private const int JumpDigitCapacity = (sizeof(int) * 8) - 1;
 
     private int m_openScopes;
 
@@ -40,7 +42,7 @@ public sealed partial class ArenaSearch {
     private static int MovePly(Job job) => (job.ScopeCount - job.ChanceScopes);
     // Opens one scope, writes the resolved candidate into it, and runs the judge, leaving the scope open: the
     // caller either pops it (a folded candidate) or leaves it as the deeper ply's position.
-    private void PushScope(Job job, int shapeIndex, int token, int candidateIndex, int target, int mid, int companionIndex, int companionTarget, long code) {
+    private void PushScope(Job job, int shapeIndex, int token, int candidateIndex, int target, ReadOnlySpan<int> captures, int companionIndex, int companionTarget, long code) {
         RecordScope(job, shapeIndex, token, candidateIndex);
 
         ApplyCandidate(
@@ -48,7 +50,7 @@ public sealed partial class ArenaSearch {
             companionIndex: companionIndex,
             companionTarget: companionTarget,
             job: job,
-            mid: mid,
+            captures: captures,
             shapeIndex: shapeIndex,
             target: target,
             token: token
@@ -108,6 +110,7 @@ public sealed partial class ArenaSearch {
     // longer describe a reachable line, which the caller answers by restarting the job.
     private bool Replay(Job job) {
         var moves = 0;
+        Span<int> captures = stackalloc int[JumpDigitCapacity];
 
         m_openScopes = 0;
         if (job.Reach?[0] is { } root) {
@@ -131,6 +134,8 @@ public sealed partial class ArenaSearch {
             }
             if (!TryResolveCandidate(
                 candidateIndex: job.ScopeTarget[index],
+                captures: captures,
+                captureCount: out var captureCount,
                 code: out var code,
                 companionIndex: out var companionIndex,
                 companionTarget: out var companionTarget,
@@ -139,7 +144,6 @@ public sealed partial class ArenaSearch {
                     token: token
                 ),
                 job: job,
-                mid: out var mid,
                 shapeIndex: shapeIndex,
                 target: out var target,
                 token: token
@@ -154,7 +158,7 @@ public sealed partial class ArenaSearch {
                 companionIndex: companionIndex,
                 companionTarget: companionTarget,
                 job: job,
-                mid: mid,
+                captures: captures[..captureCount],
                 shapeIndex: shapeIndex,
                 target: target,
                 token: token
@@ -249,7 +253,7 @@ public sealed partial class ArenaSearch {
     // refuses a no-op target; drop and jump refuse an occupied landing (and jump additionally requires an occupied
     // intermediate cell); paired resolves the companion's destination by the same grid offset the walked token
     // takes and refuses an occupied one. Every refusal here means "not a candidate".
-    private bool TryResolveCandidate(Job job, int shapeIndex, int token, long from, int candidateIndex, out int target, out int mid, out int companionIndex, out int companionTarget, out long code) {
+    private bool TryResolveCandidate(Job job, int shapeIndex, int token, long from, int candidateIndex, Span<int> captures, out int captureCount, out int target, out int companionIndex, out int companionTarget, out long code) {
         var plan = job.Plan;
         var shape = plan.Shapes[shapeIndex];
 
@@ -257,7 +261,7 @@ public sealed partial class ArenaSearch {
         code = 0L;
         companionIndex = -1;
         companionTarget = -1;
-        mid = -1;
+        captureCount = 0;
         target = -1;
 
         switch (shape.Kind) {
@@ -338,50 +342,11 @@ public sealed partial class ArenaSearch {
 
                     return true;
                 }
-            case SearchShapeKind.Jump when (shape.MaxHops <= 1): {
-                    var direction = shape.Directions[candidateIndex];
-                    var midCell = plan.Topology!.Neighbour(
-                        cell: ((int)from),
-                        direction: direction
-                    );
-
-                    if (midCell < 0) {
-                        return false;
-                    }
-
-                    var targetCell = plan.Topology.Neighbour(
-                        cell: midCell,
-                        direction: direction
-                    );
-
-                    if (targetCell < 0) {
-                        return false;
-                    }
-                    if (!AnyTokenAt(
-                        cell: midCell,
-                        excludeA: token,
-                        excludeB: -1,
-                        job: job
-                    )) {
-                        return false;
-                    }
-                    if (AnyTokenAt(
-                        cell: targetCell,
-                        excludeA: token,
-                        excludeB: -1,
-                        job: job
-                    )) {
-                        return false;
-                    }
-
-                    mid = midCell;
-                    target = targetCell;
-
-                    return true;
-                }
             case SearchShapeKind.Jump:
                 return TryResolveJumpChain(
-                    candidateIndex: candidateIndex,
+                    candidateIndex: (shape.MaxHops <= 1 ? candidateIndex + 1 : candidateIndex),
+                    captures: captures,
+                    captureCount: out captureCount,
                     from: from,
                     job: job,
                     shape: shape,
@@ -526,37 +491,23 @@ public sealed partial class ArenaSearch {
 
         return reach.Targets;
     }
-    // A jump chain (SearchShapePlan.MaxHops > 1): a candidate is a whole sequence of 1..MaxHops hops, each over an
-    // occupied cell onto an empty one, never revisiting a cell of the chain (the token's own starting cell
-    // included), with no eviction along the way. The index is read as a base-(directions + 1) digit string, one
-    // digit per hop slot: 0 stops the chain there, and a digit past the first 0 must also be 0, the only canonical
-    // spelling of a chain shorter than MaxHops.
-    private bool TryResolveJumpChain(Job job, SearchShapePlan shape, int token, long from, int candidateIndex, out int target) {
+    // Each nonzero digit names a hop. The chain must land on empty cells it has never visited, and a capturing hop
+    // treats cells captured by earlier hops as empty. The arena stays untouched until the candidate is applied.
+    private bool TryResolveJumpChain(Job job, SearchShapePlan shape, int token, long from, int candidateIndex, Span<int> captures, out int captureCount, out int target) {
         var radix = (shape.Directions.Length + 1);
         var topology = job.Plan.Topology!;
-        using var visitedLease = m_arena.Scratch.Rent<int>(length: (shape.MaxHops + 1));
-
-        var visited = visitedLease.Span;
+        Span<int> visited = stackalloc int[JumpDigitCapacity + 1];
         var visitedCount = 1;
         var current = ((int)from);
-        var index = candidateIndex;
-        var stopped = false;
-        var hops = 0;
 
         target = -1;
+        captureCount = 0;
         visited[0] = current;
 
-        for (var slot = 0; (slot < shape.MaxHops); slot++) {
-            var digit = (index % radix);
-
-            index /= radix;
-
-            if (digit == 0) {
-                stopped = true;
-
-                continue;
-            }
-            if (stopped) {
+        if (candidateIndex <= 0 || radix <= 1) { return false; }
+        for (var index = candidateIndex; index != 0; index /= radix) {
+            var digit = index % radix;
+            if (digit == 0 || visitedCount > shape.MaxHops) {
                 return false;
             }
 
@@ -578,7 +529,7 @@ public sealed partial class ArenaSearch {
             if (targetCell < 0) {
                 return false;
             }
-            if (!AnyTokenAt(
+            if (captures[..captureCount].Contains(midCell) || !AnyTokenAt(
                 cell: midCell,
                 excludeA: token,
                 excludeB: -1,
@@ -586,7 +537,7 @@ public sealed partial class ArenaSearch {
             )) {
                 return false;
             }
-            if (AnyTokenAt(
+            if (!captures[..captureCount].Contains(targetCell) && AnyTokenAt(
                 cell: targetCell,
                 excludeA: token,
                 excludeB: -1,
@@ -595,21 +546,13 @@ public sealed partial class ArenaSearch {
                 return false;
             }
 
-            var revisited = false;
-
-            for (var visit = 0; (visit < visitedCount); visit++) {
-                revisited |= (visited[visit] == targetCell);
-            }
-            if (revisited) {
+            if (shape.MaxHops > 1 && visited[..visitedCount].Contains(targetCell)) {
                 return false;
             }
 
             visited[visitedCount++] = targetCell;
+            if (shape.Displace) { captures[captureCount++] = midCell; }
             current = targetCell;
-            hops++;
-        }
-        if (hops == 0) {
-            return false;
         }
 
         target = current;
@@ -619,7 +562,7 @@ public sealed partial class ArenaSearch {
     // Writes one resolved candidate into the open scope: the walked token's move and every consequence the shape
     // carries (an eviction, the companion's move, the new code, the zone transfer). The walk and the tree search
     // apply candidates through this one door, so they cannot disagree about what a shape does.
-    private void ApplyCandidate(Job job, int shapeIndex, int token, int target, int mid, int companionIndex, int companionTarget, long code) {
+    private void ApplyCandidate(Job job, int shapeIndex, int token, int target, ReadOnlySpan<int> captures, int companionIndex, int companionTarget, long code) {
         var plan = job.Plan;
         var shape = plan.Shapes[shapeIndex];
 
@@ -647,22 +590,12 @@ public sealed partial class ArenaSearch {
             write: StateWriteKind.Set
         );
 
+        if (shape.Displace && shape.Kind is SearchShapeKind.Relocate or SearchShapeKind.Promote) {
+            EvictAt(job, target, token);
+        }
         switch (shape.Kind) {
-            case SearchShapeKind.Relocate when shape.Displace:
-                EvictAt(
-                    cell: target,
-                    exclude: token,
-                    job: job
-                );
-
-                break;
-            case SearchShapeKind.Jump when (mid >= 0):
-                // A chain candidate resolves with mid at its -1 default: nothing it hops over leaves the board.
-                EvictAt(
-                    cell: mid,
-                    exclude: token,
-                    job: job
-                );
+            case SearchShapeKind.Jump:
+                foreach (var cell in captures) { EvictAt(job, cell, token); }
 
                 break;
             case SearchShapeKind.Tandem:
@@ -677,12 +610,6 @@ public sealed partial class ArenaSearch {
 
                 break;
             case SearchShapeKind.Promote:
-                EvictAt(
-                    cell: target,
-                    exclude: token,
-                    job: job
-                );
-
                 if (plan.CodeOrdinals[shapeIndex] is >= 0 and var codes) {
                     _ = m_arena.TryWriteLive(
                         key: job.TokenKeys[token],

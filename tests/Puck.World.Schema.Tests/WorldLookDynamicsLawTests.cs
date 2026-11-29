@@ -72,10 +72,6 @@ public sealed class WorldLookDynamicsLawTests {
     public void DefaultMotionCarriesNoDynamics() {
         var motion = WorldLookMotion.Default;
 
-        Assert.Equal(
-            expected: 1f,
-            actual: motion.GaitAmplitude
-        );
         Assert.False(condition: motion.ReplayFrames);
         Assert.Equal(
             expected: 0f,

@@ -156,7 +156,6 @@ public interface IWorldAdjacencyNeighbour {
     Quaternion CurrentOrientation(int index);
     Vector3 BodyColor(int index);
     WorldLook Look(int index);
-    byte CatalogRig(int index);
     /// <summary>The authored collider currently worn by the delivered entity, or null for a volumeless kit.</summary>
     FixedWorldCollider? Collider(int index);
     /// <summary>The authored dynamic-body contact mode worn by the delivered entity.</summary>

@@ -3,7 +3,6 @@ using Puck.Abstractions.Gpu;
 using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance;
-using Puck.World.Protocol;
 using Puck.World.Server;
 
 namespace Puck.World.Client;
@@ -31,17 +30,10 @@ namespace Puck.World.Client;
 /// standing on terrain this border does not render, and at a derived corner the same neighbour is projected twice —
 /// the band test is what keeps one body from being drawn at two places at once. Crossing the budget is stated once
 /// per border on stderr, the way the contact half already states its own truncation.</para>
-/// <para><b>Cost.</b> Bounded per adjacency by <see cref="MaxInstancesPerBand"/> solid instances plus
-/// <see cref="MaxEntitiesPerBand"/> worst-case rigs, reserved by the construction-time probe exactly like the boot
-/// world's own placement headroom, so it folds into the same frozen ceiling
-/// <c>WorldFramePresenter.ProgramWordCapacity</c>/<c>WorldFramePresenter.InstanceCapacity</c> already report — no new
-/// reservation class. A band is reserved for every direct edge PLUS every derivable corner pair
-/// (<c>WorldAdjacencyBands.ProjectionCapacity</c>), so the reservation grows quadratically in authored edges.</para>
+/// <para>A projection draws at most <see cref="MaxInstancesPerBand"/> placements and
+/// <see cref="MaxEntitiesPerBand"/> authored bodies.</para>
 /// </remarks>
 public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisposable {
-    // The moving half of the same per-band reservation. KEEP IN SYNC: the probe branch reserves exactly this many
-    // worst-case rigs per band and EmitEntities selects at most this many delivered bodies, so a live band can never
-    // outgrow the envelope SdfWorldTables.UploadProgram freezes.
     internal const int MaxEntitiesPerBand = WorldAdjacencyGeometry.MaximumEntitiesPerBand;
     // The per-face worst-case reservation: generous for the shipped quilt's own solid census (ground + two walls +
     // a corner post) with headroom for a live-edited neighbour, without letting one border's content spend the whole
@@ -63,20 +55,8 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     // The band's own selected-body latch: which delivered entity slots THIS program's geometry was compiled for.
     // Emission and the per-frame transform pack must read the SAME set — packing a body the program never compiled
     // writes a pose into a slot no instance reads, and skipping one it did compile parks live geometry.
-    private readonly bool[] m_emittedEntities;
-    private readonly float[] m_emittedGaitAmplitudes;
-    // Geometry and transforms must use one appearance epoch. A socket delivery can replace a slot between the
-    // program rebuild and this frame's transform pack; latching the emitted rig/scale/gait here prevents the new
-    // occupant's skeleton from being packed into the old occupant's compiled geometry for even one frame.
-    private readonly int[] m_emittedRigs;
     private readonly float[] m_emittedScales;
-    // Per rendered band/entity presentation state. The durable address guards slot reuse and band reordering; gait
-    // advances from the neighbour's interpolated pose, exactly like the boot/session avatar paths, rather than being
-    // frozen merely because authority moved across a seam.
-    private readonly WorldAvatarGait[] m_gaits;
-    private readonly WorldTransformOwners m_motionOwners;
     private readonly IWorldAdjacencySource m_source;
-    private readonly Func<WorldEntityAddress, bool>? m_suppressEntity;
 
     private int m_neighbourRevision;
     private int m_selectionRevision;
@@ -100,7 +80,6 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     // Per band, the bodies the latest emission compiled, ascending (published whole by the build that emits, read by the
     // frame thread), and the list the frame thread last packed, whose bodies that left are unseeded.
     private readonly int[]?[] m_emittedLists;
-    private readonly int[]?[] m_packedLists;
     // The motion indices this frame gave a live slot range, reset to none at the next frame's start.
     private readonly List<int> m_liveSet = [];
     // EmitEntities' selection scratch; a build emits one band at a time.
@@ -150,24 +129,16 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     /// server directly, matching every other client-side emitter in this composition).</param>
     /// <param name="source">The injected neighbour resolver — the same wire-shaped seam
     /// <c>WorldAdjacencyContactField</c> reads for collision.</param>
-    /// <param name="suppressEntity">Optional exact-address predicate for entities whose primary presentation is
-    /// owned elsewhere (locally followed travelers).</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public WorldAdjacencySceneEmitter(WorldClient client, IWorldAdjacencySource source, Func<WorldEntityAddress, bool>? suppressEntity = null) {
+    public WorldAdjacencySceneEmitter(WorldClient client, IWorldAdjacencySource source) {
         ArgumentNullException.ThrowIfNull(argument: client);
         ArgumentNullException.ThrowIfNull(argument: source);
 
         m_definition = () => client.Definition;
         m_source = source;
-        m_suppressEntity = suppressEntity;
         m_bandCount = WorldAdjacencyBands.ProjectionCapacity(definition: client.Definition);
-        m_gaits = new WorldAvatarGait[(m_bandCount * BodyStride)];
-        m_motionOwners = new WorldTransformOwners(capacity: m_gaits.Length);
-        m_emittedRigs = new int[m_gaits.Length];
-        m_emittedScales = new float[m_gaits.Length];
-        m_emittedGaitAmplitudes = new float[m_gaits.Length];
-        m_emittedEntities = new bool[m_gaits.Length];
-        m_liveSlots = new int[m_gaits.Length];
+        m_emittedScales = new float[m_bandCount * BodyStride];
+        m_liveSlots = new int[m_emittedScales.Length];
         Array.Fill(array: m_liveSlots, value: -1);
         m_near = new List<int>[m_bandCount];
         m_nearCursors = new GpuRowCursor[m_bandCount];
@@ -179,7 +150,6 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
         m_selected = new int[(m_bandCount * MaxEntitiesPerBand)];
         m_selectedCount = new int[m_bandCount];
         m_emittedLists = new int[]?[m_bandCount];
-        m_packedLists = new int[]?[m_bandCount];
     }
 
     // Each body's first slot in this frame's layout, by band and body (-1 for a body the frame renders none of).
@@ -204,7 +174,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
 
                 m_liveSlots[motion] = m_liveSlotCount;
                 m_liveSet.Add(item: motion);
-                m_liveSlotCount += WorldRigCatalog.TransformSlotsPerBody;
+                m_liveSlotCount++;
             }
         }
         for (var band = Math.Min(visuals.Count, m_bandCount); (band < m_bandCount); band++) { m_selectedCount[band] = 0; }
@@ -212,7 +182,7 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     }
     // Brings a band's near set up to its neighbour's latest image, reading only the bodies the neighbour's journal names
     // changed (every active body when it cannot name them, or when the band's frame or depth moved), then selects this
-    // frame's bodies from it: the unsuppressed ones in slot order, up to MaxEntitiesPerBand. The one selection rule
+    // frame's bodies from it: those in slot order, up to MaxEntitiesPerBand. The one selection rule
     // SelectBand applies to a whole projection, here kept from the bodies that changed.
     private void Select(int band, WorldAdjacencyProjection projection) {
         var neighbour = projection.Neighbour;
@@ -245,24 +215,22 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
         var count = 0;
 
         foreach (var index in near) {
-            if (IsSuppressed(index: index, neighbour: neighbour)) { continue; }
             if (count == MaxEntitiesPerBand) { break; }
             m_selected[((band * MaxEntitiesPerBand) + count)] = index;
             count++;
         }
         m_selectedCount[band] = count;
     }
-    // Whether a body stands inside a band: the band test SelectBand applies, before activity, suppression and the budget.
+    // Whether a body stands inside a band: the band test SelectBand applies, before activity and the budget.
     private static bool Near(IWorldAdjacencyNeighbour neighbour, WorldFaceFrame frame, FixedQ4816 depth, int index) =>
-        WorldAdjacencyGeometry.IsWithinBand(
-            frame: frame,
-            overlapDepth: ((float)depth),
-            position: neighbour.CurrentPosition(index: index),
-            reach: (WorldRigCatalog.Reach * MathF.Max(
-                x: neighbour.Look(index: index).Scale,
-                y: 1f
-            ))
-        );
+        WorldBodyStampCensus.TryResolveLook(neighbour.Definition, neighbour.Look(index), neighbour.PlacementId(index), out var creation, out var scale) &&
+        WorldAdjacencyGeometry.IsWithinBand(frame: frame, overlapDepth: (float)depth, position: neighbour.CurrentPosition(index),
+            reach: scale * Bounds.GetValue(creation, static value => new(value)).Radius);
+
+    private sealed class CreationBound(WorldPrototype prototype) {
+        public readonly float Radius = Authoring.CreationStampEmitter.RenderReach(prototype.EngineDocument, 1f, null, composeBlends: true);
+    }
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, CreationBound> Bounds = new();
 
     public int DynamicSlotCount => m_liveSlotCount;
     public IReadOnlyList<SdfMeshInstance> MeshInstances {
@@ -355,9 +323,6 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     //     at two places at once.
     private void EmitEntities(SdfProgramBuilder builder, WorldAdjacencyProjection projection, int bandIndex, int slotBase) {
         var neighbour = projection.Neighbour;
-        var bodyMaterials = new int[BodyStride];
-        var accentMaterials = new int[BodyStride];
-        var noseFactor = neighbour.Definition.PlayerDefaults.NoseFactor;
         var appearanceBase = (bandIndex * BodyStride);
         var emitting = m_emitting;
 
@@ -367,9 +332,6 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
             projection: projection
         );
 
-        Array.Clear(array: m_emittedEntities, index: appearanceBase, length: BodyStride);
-        foreach (var index in emitting) { m_emittedEntities[(appearanceBase + index)] = true; }
-
         if (
             truncated &&
             m_truncationNarrated.Add(item: projection.Name)
@@ -378,38 +340,22 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
         }
 
         foreach (var index in emitting) {
-            var appearanceIndex = (appearanceBase + index);
-
-            WorldMirroredAvatarBand.EmitPalette(
-                accentMaterials: accentMaterials,
-                bodyColor: new DisplayColor(rgb: neighbour.BodyColor(index: index)),
-                bodyMaterials: bodyMaterials,
-                builder: builder,
-                catalogRig: neighbour.CatalogRig(index: index),
-                emittedGaitAmplitudes: m_emittedGaitAmplitudes,
-                emittedRigs: m_emittedRigs,
-                emittedScales: m_emittedScales,
-                identityIndex: appearanceIndex,
-                look: neighbour.Look(index: index),
-                materialIndex: index,
-                noseFactor: noseFactor
-            );
+            if (!WorldBodyStampCensus.TryResolveLook(neighbour.Definition, neighbour.Look(index), neighbour.PlacementId(index),
+                out var creation, out var scale)) { continue; }
+            var motion = appearanceBase + index;
+            var slot = m_liveSlots[motion];
+            if (slot < 0) { continue; }
+            m_emittedScales[motion] = scale;
+            var document = creation.EngineDocument;
+            var colors = ColorsOf(projection, neighbour.Definition);
+            var palette = WorldPlacementStamper.RegisterPalette(builder, colors, document, null);
+            WorldPlacementStamper.EmitRootSurfaces(builder, document, slotBase + slot, null, false, null,
+                shape => WorldPlacementStamper.MaterialForShape(builder, palette[Math.Clamp(shape.Material ?? 0, 0, palette.Length - 1)], shape, scale, rigid: true),
+                run => palette[Math.Clamp(run.Material ?? 0, 0, palette.Length - 1)]);
         }
 
-        WorldRigCatalog.Emit(
-            builder: builder,
-            isActive: index => m_emittedEntities[(appearanceBase + index)],
-            bodyMaterials: bodyMaterials,
-            accentMaterials: accentMaterials,
-            slotBase: slotBase,
-            rigFor: index => m_emittedRigs[(appearanceBase + index)],
-            slotFor: index => m_liveSlots[(appearanceBase + index)]
-        );
-        // Published last, so the frame thread that reads the list sees the rigs, scales and gaits written for it.
         Volatile.Write(location: ref m_emittedLists[bandIndex], value: [.. emitting]);
     }
-    private bool IsSuppressed(IWorldAdjacencyNeighbour neighbour, int index) =>
-        ((m_suppressEntity is { } suppress) && suppress(neighbour.EntityAddress(index: index)));
     // Maps a neighbour placement's authored transform into the SOURCE side's own coordinates through the EXACT SAME
     // isometry WorldFrameIsometry.MapArrival uses for a crossing traveler's arrival, anchored at the two faces' own
     // frames (never a crossing's swept seam — this maps arbitrary geometry, not one traveler's own crossing point).
@@ -485,10 +431,6 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
 
         foreach (var index in neighbour.ActiveEntities) {
             if (
-                IsSuppressed(
-                index: index,
-                neighbour: neighbour
-            ) ||
                 !Near(depth: projection.OverlapDepth, frame: frame, index: index, neighbour: neighbour)
             ) {
                 continue;
@@ -647,13 +589,6 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
             // set seeds afresh if it returns.
             var emitted = (Volatile.Read(location: ref m_emittedLists[bandIndex]) ?? []);
 
-            if (!ReferenceEquals(objA: emitted, objB: m_packedLists[bandIndex])) {
-                foreach (var left in (m_packedLists[bandIndex] ?? [])) {
-                    if (Array.BinarySearch(array: emitted, value: left) < 0) { m_gaits[((bandIndex * BodyStride) + left)].Seeded = false; }
-                }
-                m_packedLists[bandIndex] = emitted;
-            }
-
             foreach (var entity in emitted) {
                 var motionIndex = ((bandIndex * BodyStride) + entity);
 
@@ -671,40 +606,17 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
                     current: neighbour.CurrentOrientation(index: entity),
                     alpha: alpha
                 );
-                if (!WorldMirroredAvatarBand.Wake(
-                    address: neighbour.EntityAddress(index: entity),
-                    epoch: neighbour.PoseEpoch(index: entity),
-                    gait: ref m_gaits[motionIndex],
-                    moved: moved,
-                    orientation: orientation,
-                    owner: motionIndex,
-                    owners: m_motionOwners,
-                    position: position
-                )) {
-                    continue;
-                }
-
                 var mapped = MapPoseIntoSource(
                     position: position,
                     orientation: orientation,
                     path: projection.Path
                 );
 
-                WorldMirroredAvatarBand.Pack(
-                    avatar: entity,
-                    catalogBase: bandBase,
-                    firstSlot: m_liveSlots[motionIndex],
-                    gait: in m_gaits[motionIndex],
-                    gaitAmplitude: m_emittedGaitAmplitudes[motionIndex],
-                    moved: moved,
-                    owner: motionIndex,
-                    owners: m_motionOwners,
-                    rig: m_emittedRigs[motionIndex],
-                    rootOrientation: mapped.Orientation,
-                    rootPosition: mapped.Position,
-                    scale: m_emittedScales[motionIndex],
-                    table: slots
-                );
+                var offset = m_liveSlots[motionIndex];
+                if (offset < 0) { continue; }
+                var slot = bandBase + offset;
+                var value = new DynamicTransform(Position: mapped.Position, Orientation: mapped.Orientation, Lanes: default) { Scale = m_emittedScales[motionIndex] };
+                if (SdfMovedTransforms.Write(slots, slot, in value)) { moved.Owe(slot, 1); }
             }
         }
         PublishStaticCopies();

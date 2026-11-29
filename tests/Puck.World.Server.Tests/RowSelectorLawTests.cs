@@ -75,13 +75,13 @@ public sealed class RowSelectorLawTests {
                 Rows: [
                     new WorldLook(
                         Name: SuitedLook,
-                        Source: new WorldLookSource.Catalog(Index: 1),
+                        Source: new WorldLookSource.None(),
                         Scale: 1f,
                         Motion: WorldLookMotion.Default
                     ),
                     new WorldLook(
                         Name: PilotLook,
-                        Source: new WorldLookSource.Catalog(Index: 2),
+                        Source: new WorldLookSource.None(),
                         Scale: 1f,
                         Motion: WorldLookMotion.Default
                     ),
@@ -344,7 +344,7 @@ public sealed class RowSelectorLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-                CatalogRig: 0,
+
                 Mobility: new WorldMobilityIdentity(
                     DepartedFrom: address,
                     Epoch: 0,

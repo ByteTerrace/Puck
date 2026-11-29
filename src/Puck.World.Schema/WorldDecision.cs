@@ -68,4 +68,4 @@ public sealed record WorldDecisionOption(
 /// Range/cone/sight refresh only on reconsideration. Loss of the selected incarnation or its gate interrupts commitment immediately.</remarks>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldDecisionNeighbors(decimal Range, int CandidateBudget, int MaxCandidates,
-    decimal HalfAngleDegrees = 180, bool RequiresLineOfSight = false, bool RetainCurrent = true);
+    decimal HalfAngleDegrees = 180, bool RequiresLineOfSight = false, bool RetainCurrent = false);

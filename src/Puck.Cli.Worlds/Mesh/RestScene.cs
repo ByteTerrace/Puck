@@ -126,7 +126,6 @@ public sealed class RestScene {
         text.Reconcile(definition: definition);
         var emitter = new WorldSceneEmitter(
             animator: pool,
-            audio: inert,
             client: client,
             continuum: new WorldContinuum(client, routes, inert),
             text: text
@@ -148,7 +147,6 @@ public sealed class RestScene {
             entries.Add(item: new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-                CatalogRig: 0,
                 Continuity: EntityContinuity.Teleport,
                 Generation: 1,
                 Index: entries.Count,

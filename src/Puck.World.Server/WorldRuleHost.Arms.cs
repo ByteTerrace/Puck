@@ -683,7 +683,8 @@ public sealed partial class WorldRuleHost {
     // drive-gate or grant check, since a gated body is one a rule still needs to move.
     private bool FirePoseCell(WorldPoseCellEffect effect, bool preflight, in EffectValues values, out EffectRefusal refusal) {
         var index = ResolveWorldBodyRef(bodyRef: effect.Body);
-        var topology = ((effect.TopologyFor(member: RuleReads.BoundOwnIndex(reader: this)) is { } named) ? WorldTopologyCompilation.Find(definition: Host.Definition, name: named) : null);
+        var name = effect.TopologyFor(member: RuleReads.BoundOwnIndex(reader: this));
+        var topology = name is null ? null : WorldTopologyCompilation.Find(Host.Definition, name);
 
         if (Host.Body(index: index) is not { } body) {
             return Refuse(code: WorldRuleEffectRefusal.BodyInactive, reason: $"body:{index} is inactive", refusal: out refusal);
@@ -702,7 +703,12 @@ public sealed partial class WorldRuleHost {
         refusal = EffectRefusal.None;
         if (!preflight) {
             var centre = topology.CellCentre(cell: ((int)cell));
-            var position = new FixedVector3(X: (centre.X + effect.Offset.X), Y: (centre.Y + effect.Offset.Y), Z: (centre.Z + effect.Offset.Z));
+            var offset = effect.Offset;
+            if (effect.Frame is null && offset != FixedVector3.Zero && WorldTopologyCompilation.FindAnchor(Host.Definition, name!) is { } anchor) {
+                var board = WorldDefinitionRows.ResolvedFrame(Host.Definition, anchor);
+                offset = board.FixedRotation.Rotate(offset * board.FixedScale);
+            }
+            var position = centre + offset;
 
             var frameId = (effect.FrameEach
                 ? (Host.Arena.Keys.TryGetName(key: BoundEachKey, name: out var eachName) ? eachName.Value : null)

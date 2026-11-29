@@ -696,6 +696,15 @@ public sealed partial record WorldDefinition(
     /// <summary>Gets the diegetic screens standing in the plaza — ABSENT resolves to none.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldScreen> Screens => (ScreensRaw ?? []);
+
+    private static readonly WorldDocumentDerivedTable<IReadOnlyList<WorldScreen>> PlacedScreens = new();
+    /// <summary>Gets the declared screens at their current placement poses for spatial queries and presentation.</summary>
+    [JsonIgnore] public IReadOnlyList<WorldScreen> ScreenFrames => PlacedScreens.GetValue(this, static document => {
+        var screens = document.Screens;
+        if (!screens.Any(static screen => screen.Parent is not null)) { return screens; }
+        var frames = document.PlacementFrames;
+        return screens.Select(screen => screen.Placed(frames)).ToArray();
+    }, PlacementFrames);
     /// <summary>Gets the screen materials screens and creation faces name; absent declares none, so every screen draws
     /// its picture untreated.</summary>
     [JsonIgnore]
@@ -737,18 +746,12 @@ public sealed partial record WorldDefinition(
     /// explicitly instead of silently dropping their possible blockers.</summary>
     [JsonIgnore]
     public WorldSpatialQueryIndex SpatialQueryIndex => WorldSpatialQueryCompilation.Resolve(section: PlacementRowsSection, worldSeed: (Generation?.WorldSeed ?? 0UL));
-    /// <summary>Gets the named spawn poses seats and population policies reference — ABSENT resolves to empty,
-    /// EXCEPT that a spawn-point id of <see cref="WorldSpawnPointDefaults.ImplicitOriginId"/> is always resolvable:
-    /// when this document authors no <c>spawnPoints</c> section at all, one implicit point at world-space zero is
-    /// added under that id — the point <see cref="WorldBodiesDefaults.SeatSpawns"/>' own absence derivation
-    /// addresses. A document that authors its own <c>spawnPoints</c> (even an explicit empty list) gets no implicit
-    /// point; a seat spawn naming one it does not declare then refuses by name like any other dangling reference.
-    /// Every point is in world space: one authored in a placement's frame (<see cref="WorldSpawnPoint.Parent"/>) is
-    /// composed over that placement's resolved frame, and its parent cleared.</summary>
+    /// <summary>Gets the authored spawn points in world space. Parented poses are composed over their placement's
+    /// current frame. A missing section has no named spawn points.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldSpawnPoint> SpawnPoints => ((SpawnPointsRaw is { } authored)
         ? WorldSpawnPointFrames.Resolve(definition: this, points: authored, section: m_placements)
-        : [WorldSpawnPointDefaults.ImplicitOrigin]);
+        : []);
     /// <summary>Gets the placeable speaker rows — ABSENT resolves to none.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldSpeaker> Speakers => (SpeakersRaw ?? []);

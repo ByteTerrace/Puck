@@ -15,7 +15,7 @@ public enum ZoneSelector : byte {
     /// <summary>Select by one draw from an explicitly named stream-draw state row.</summary>
     Random,
     /// <summary>Select the keyed token and every token after it in the zone — a cascade's tail, moved in order as one
-    /// run (a solitaire column's run from a card to its top).</summary>
+    /// run ending at the last token of its ordered zone.</summary>
     Slice,
 }
 /// <summary>What <see cref="StateTransform.BoardCombine"/> writes into its board, cell by cell. A cell is a member of a

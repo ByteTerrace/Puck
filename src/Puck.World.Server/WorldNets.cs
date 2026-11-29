@@ -6,7 +6,9 @@ namespace Puck.World.Server;
 /// <summary>The checkpointed state of one net (<see cref="WorldNets"/>), by the placement that carries it.</summary>
 /// <param name="Placement">The placement's id.</param>
 /// <param name="State">The kernel's state.</param>
-public sealed record WorldNetCheckpoint(string Placement, FixedNetState State);
+/// <param name="TimeFraction">The unspent fraction of a local tick.</param>
+/// <param name="LastStepTicks">Local ticks in the most recent net displacement.</param>
+public sealed record WorldNetCheckpoint(string Placement, FixedNetState State, ushort TimeFraction = 0, ulong LastStepTicks = 0);
 
 /// <summary>
 /// The authority's nets: one <see cref="FixedNet"/> for each placement carrying a net facet
@@ -29,14 +31,17 @@ public sealed class WorldNets {
         private FixedStaticCollider[] m_holdColliders = [];
         private int m_holdCollidersRevision = -1;
 
-        // Scale is the row's composed frame scale (WorldPlacementNet.TrySpecIn): its strand and its gravity take it, as a
-        // body's size scales its gravity, so a scaled net falls and settles in the time the unscaled one does.
+        internal CompiledPlacementFrame Frame;
+        internal ushort TimeFraction;
+        internal ulong LastStepTicks;
+
+        // The placement frame scales the authored strand and gravity. Its local clock supplies the integration interval.
         internal Panel(WorldPlacement placement, WorldPlacementNet facet, FixedNet net, FixedQ4816 contactReach, FixedQ4816 scale) {
             Id = placement.Id;
             Facet = facet;
             Net = net;
             Strand = (FixedQ4816.FromDouble(value: facet.Strand) * scale);
-            Gravity = new FixedVector3(X: FixedQ4816.Zero, Y: -(FixedQ4816.FromDouble(value: facet.Gravity) * scale), Z: FixedQ4816.Zero);
+            Gravity = facet.Gravity is { } gravity ? FixedVector3.FromVector3(value: gravity) * scale : FixedVector3.Zero;
             Near = net.RestBox.Grow(margin: ((net.Spec.Extent + Strand) + contactReach));
             Opening = FixedQ4816.Max(x: FixedQ4816.Zero, y: net.Opening(strand: Strand));
         }
@@ -176,15 +181,30 @@ public sealed class WorldNets {
         foreach (var placement in definition.Placements) {
             if ((placement.Net is not { } facet) || !facet.TrySpecIn(definition: definition, placement: placement, spec: out var spec, scale: out var scale)) { continue; }
 
+            var frame = WorldDefinitionRows.ResolvedFrame(definition, placement);
             var net = new FixedNet(spec: in spec);
 
-            if ((previous is not null) && previous.TryPanel(id: placement.Id, panel: out var before) && (before.Net.Spec == spec) && (before.Facet == facet)) {
-                net.Restore(state: before.Net.Capture());
+            var panel = new Panel(contactReach: contactReach, facet: facet, net: net, placement: placement, scale: scale) { Frame = frame };
+            if ((previous is not null) && previous.TryPanel(id: placement.Id, panel: out var before) && (before.Facet == facet) && (before.Net.Spec == spec || before.Frame != frame)) {
+                var state = before.Net.Capture();
+                if (before.Frame != frame) {
+                    var rotation = frame.FixedRotation * before.Frame.FixedRotation.Conjugate();
+                    var ratio = frame.FixedScale / before.Frame.FixedScale;
+                    for (var node = 0; node < state.Offsets.Length; node++) {
+                        state.Offsets[node] = rotation.Rotate(state.Offsets[node] * ratio);
+                        state.Velocities[node] = rotation.Rotate(state.Velocities[node] * ratio);
+                        state.SliceVelocities[node] = rotation.Rotate(state.SliceVelocities[node] * ratio);
+                    }
+                    state = state with { Awake = true, StillTicks = 0 };
+                }
+                net.Restore(state);
+                panel.TimeFraction = before.TimeFraction;
+                panel.LastStepTicks = before.LastStepTicks;
             } else {
                 // A new net starts awake, so it settles into its rest sag under gravity before it first sleeps.
                 net.Wake();
             }
-            (panels ??= []).Add(item: new Panel(contactReach: contactReach, facet: facet, net: net, placement: placement, scale: scale));
+            (panels ??= []).Add(item: panel);
         }
         return ((panels is null) ? Empty : new WorldNets(panels: [.. panels]));
     }
@@ -202,7 +222,7 @@ public sealed class WorldNets {
     }
     /// <summary>Captures every net's state.</summary>
     /// <returns>One record per net, in document order.</returns>
-    public WorldNetCheckpoint[] Capture() => [.. m_panels.Select(selector: static panel => new WorldNetCheckpoint(Placement: panel.Id, State: panel.Net.Capture()))];
+    public WorldNetCheckpoint[] Capture() => [.. m_panels.Select(selector: static panel => new WorldNetCheckpoint(Placement: panel.Id, State: panel.Net.Capture(), TimeFraction: panel.TimeFraction, LastStepTicks: panel.LastStepTicks))];
     /// <summary>Checks a capture against these nets before anything is restored.</summary>
     /// <param name="checkpoints">The capture.</param>
     /// <exception cref="InvalidOperationException">The capture names other nets, or a net of another node count.</exception>
@@ -220,7 +240,12 @@ public sealed class WorldNets {
     /// <param name="checkpoints">The capture.</param>
     public void Restore(IReadOnlyList<WorldNetCheckpoint> checkpoints) {
         Validate(checkpoints: checkpoints);
-        for (var index = 0; (index < checkpoints.Count); index++) { m_panels[index].Net.Restore(state: checkpoints[index].State); }
+        for (var index = 0; (index < checkpoints.Count); index++) {
+            var panel = m_panels[index];
+            panel.Net.Restore(state: checkpoints[index].State);
+            panel.TimeFraction = checkpoints[index].TimeFraction;
+            panel.LastStepTicks = checkpoints[index].LastStepTicks;
+        }
     }
     /// <summary>Folds every net's deterministic state into a hash, each after its placement's id.</summary>
     /// <param name="hash">The hash.</param>
@@ -229,6 +254,8 @@ public sealed class WorldNets {
         foreach (var panel in m_panels) {
             hash.Add(value: panel.Id.Length);
             hash.Add(value: panel.Id);
+            hash.Add((ulong)panel.TimeFraction);
+            hash.Add(panel.LastStepTicks);
             panel.Net.AppendStateHash(hash: ref hash);
         }
     }

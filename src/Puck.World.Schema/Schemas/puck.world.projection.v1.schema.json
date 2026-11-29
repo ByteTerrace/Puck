@@ -152,7 +152,7 @@
           "default": null
         },
         "lighting": {
-          "description": "The scene\u0027s direct lights and curvature shading. Optional, and every field within it is optional individually \u2014 an absent section, or an absent field within it, resolves to SdfFrame\u0027s pinned default for that field, so a world renders unchanged until it authors one.",
+          "description": "The scene\u0027s direct lights and curvature shading. Absent contributes neither.",
           "type": [
             "object",
             "null"
@@ -235,7 +235,7 @@
           "title": "WorldRenderLighting"
         },
         "sky": {
-          "description": "The repeatable sky-layer stack. Optional; an absent section renders the default look, the two-stop gradient SdfSky starts from, as data the kernels read like any authored sky.",
+          "description": "The repeatable sky-layer stack. Absent contributes zero sky radiance.",
           "type": [
             "object",
             "null"
@@ -347,7 +347,7 @@
           "title": "WorldRenderEnvironment"
         },
         "atmosphere": {
-          "description": "Fog, height fog, haze and a medium between the camera and what it sees. An absent section renders the default fog; an authored section contains exactly the kinds it states.",
+          "description": "Fog, height fog, haze and a medium between the camera and what it sees. An absent section gives clear air.",
           "type": [
             "object",
             "null"
@@ -362,7 +362,7 @@
               "properties": {
                 "density": {
                   "$ref": "#/$defs/BindableScalar",
-                  "description": "The density per world unit, at the base when Height is authored. Absent is the default look\u0027s density.",
+                  "description": "The density per world unit, at the base when Height is authored. Absent is zero.",
                   "default": null
                 },
                 "color": {
@@ -377,7 +377,7 @@
                 },
                 "luminance": {
                   "$ref": "#/$defs/BindableScalar",
-                  "description": "The luminance, in nits, an authored Color of one in-scatters at. Absent is SdfSky.DefaultLuminance; a fog that reads the sky takes the sky\u0027s own.",
+                  "description": "The luminance, in nits, an authored Color of one in-scatters at. Absent is zero for a supplied colour. Fog that reads the sky takes the sky\u0027s own radiance.",
                   "default": null
                 },
                 "anisotropy": {
@@ -404,7 +404,7 @@
                 },
                 "anisotropy": {
                   "$ref": "#/$defs/BindableScalar",
-                  "description": "The Henyey-Greenstein anisotropy of its scattering toward the bodies, in [0, 0.9]: zero scatters alike in every direction. Absent is SdfAtmosphere.DefaultHazeAnisotropy.",
+                  "description": "The Henyey-Greenstein anisotropy of its scattering toward the bodies, in [0, 0.9]: zero, the default, scatters alike in every direction.",
                   "default": null
                 },
                 "height": {
@@ -431,17 +431,22 @@
                 },
                 "extinction": {
                   "$ref": "#/$defs/BindableScalar",
-                  "description": "The extinction per world unit below the surface. Absent is SdfAtmosphere.DefaultMediumExtinction.",
+                  "description": "The extinction per world unit below the surface. Absent is zero.",
                   "default": null
                 },
                 "color": {
                   "$ref": "#/$defs/BindableColor",
-                  "description": "BindableColor\u0027s grammar: the colour the medium in-scatters, which a deep view through it reaches. Absent is SdfAtmosphere.DefaultMediumColor.",
+                  "description": "BindableColor\u0027s grammar: the colour the medium in-scatters, which a deep view through it reaches. Absent is white at the supplied luminance.",
                   "default": null
                 },
                 "luminance": {
                   "$ref": "#/$defs/BindableScalar",
-                  "description": "The luminance, in nits, a Color of one in-scatters at. Absent is SdfSky.DefaultLuminance.",
+                  "description": "The luminance, in nits, a Color of one in-scatters at. Absent is zero.",
+                  "default": null
+                },
+                "radiance": {
+                  "$ref": "#/$defs/DocumentVector3",
+                  "description": "The linear RGB in-scatter in nits. Supply this or the colour and luminance.",
                   "default": null
                 }
               },
@@ -502,7 +507,7 @@
           "default": null
         },
         "shadowLights": {
-          "description": "The boot number of held shadow slots, from 0 through 4; one keeps the pinned sun selected.",
+          "description": "The boot number of held directional shadow slots, from 0 through 4.",
           "type": "integer",
           "default": 1
         },
@@ -673,7 +678,7 @@
           "default": 1
         },
         "exposure": {
-          "description": "The camera exposure each view maps the luminance it shades to the display by, before the tone curve. Absent is a manual exposure at SdfExposure.DefaultEv100, a sunlit day\u0027s.",
+          "description": "The camera exposure each view maps the luminance it shades to the display by, before the tone curve. Absent applies a gain of one.",
           "type": [
             "object",
             "null"
@@ -694,7 +699,7 @@
             },
             "ev100": {
               "$ref": "#/$defs/BindableScalar",
-              "description": "The manual exposure value at ISO 100, in [\u22126, 20]: about 15 for a sunlit day, 7 for a lit room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent is SdfExposure.DefaultEv100, or with automatic exposure the middle of its bounds.",
+              "description": "The manual exposure value at ISO 100, in [\u22126, 20]: about 15 for a sunlit day, 7 for a lit room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent applies a gain of one in Manual mode. Auto starts in the middle of its bounds.",
               "default": null
             },
             "minimum": {
@@ -713,7 +718,7 @@
               "default": null
             },
             "adaptation": {
-              "description": "The time constant an automatic exposure eases toward its meter with, in seconds, in [0, 60]; zero follows the meter at once. Absent is SdfExposure.DefaultAdaptation.",
+              "description": "The time constant an automatic exposure eases toward its meter with, in seconds, in [0, 60]; zero follows the meter at once. Absent is zero.",
               "type": [
                 "number",
                 "null"
@@ -1060,6 +1065,59 @@
           "$ref": "#/$defs/SdfScreenReflections",
           "description": "The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset\u0027s row replaces it. Absent, every view reflects the irradiance volume alone.",
           "default": null
+        },
+        "ambientObscurance": {
+          "description": "The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "radius": {
+              "description": "The maximum search radius in world units.",
+              "type": "number"
+            },
+            "strength": {
+              "description": "The exponential visibility falloff per unit of measured obscurance.",
+              "type": "number"
+            },
+            "distanceShare": {
+              "description": "The largest search radius as a fraction of the distance to the surface. Zero leaves the world-space radius unchanged.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "default": null,
+          "title": "SdfAmbientOcclusion"
+        },
+        "screenStandby": {
+          "description": "The appearance of screen surfaces while they have no picture. Absent is black.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/DocumentVector3",
+              "description": "The display-linear RGB colour under full light, each component from zero to one."
+            },
+            "keyShare": {
+              "description": "The share of that colour modulated by the primary light\u0027s directional visibility.",
+              "type": "number",
+              "default": 0
+            }
+          },
+          "required": [
+            "color"
+          ],
+          "additionalProperties": false,
+          "default": null,
+          "title": "WorldScreenStandby"
+        },
+        "surface": {
+          "$ref": "#/$defs/SdfSurfaceQuality",
+          "description": "The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -1127,15 +1185,8 @@
                 "description": "When set, engaging the screen first boots the selected magazine entry (the \u0022walk over, press the button, the screen lights\u0022 gesture), so the interaction is one act rather than an insert then an engage.",
                 "type": "boolean"
               },
-              "engageChannel": {
-                "description": "The world-event channel whose arrival on a body engages this screen, or null (the default) for a route that does not answer gestures. The author chooses this name freely; the engine never special-cases a spelling. Omitted from the wire when null.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
               "cycleChannel": {
-                "description": "Same, for advancing the magazine selector. Omitted from the wire when null.",
+                "description": "Channel for advancing the magazine selector.",
                 "type": [
                   "string",
                   "null"
@@ -1155,7 +1206,7 @@
                 }
               },
               "kit": {
-                "description": "The Name whose Pad map an application onto this screen wears, or null for the engine\u0027s default pad map. The named kit must carry a pad map \u2014 refused by name otherwise. Omitted from the wire when null.",
+                "description": "The Name whose Pad map an application onto this screen uses. A missing or empty map forwards no pad input. Omitted from the wire when null.",
                 "type": [
                   "string",
                   "null"
@@ -1250,6 +1301,39 @@
                 "items": {
                   "$ref": "#/$defs/WorldPointerRegion"
                 }
+              },
+              "interaction": {
+                "$ref": "#/$defs/WorldRouteInteraction",
+                "description": "Optional input edges for composing and releasing this route."
+              },
+              "distance": {
+                "$ref": "#/$defs/WorldRouteDistance",
+                "description": "Metric for measuring the route\u0027s reach."
+              },
+              "holderOnly": {
+                "description": "Whether a carried screen is usable only by its current holder.",
+                "type": "boolean"
+              },
+              "frames": {
+                "description": "The initial view followed by the views selected by successive frame commands. Omission keeps the room view.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "description": "A view of an engaged screen and its surroundings.",
+                  "enum": [
+                    "Room",
+                    "Picture",
+                    "Held"
+                  ],
+                  "title": "WorldScreenEngagementFrame",
+                  "x-enumDescriptions": {
+                    "Room": "The seat\u0027s ordinary view.",
+                    "Picture": "The picture fitted to the seat\u0027s viewport.",
+                    "Held": "The screen\u0027s authored carried-device camera, when available."
+                  }
+                }
               }
             },
             "additionalProperties": false,
@@ -1311,7 +1395,7 @@
                 "default": 0
               },
               "wrap": {
-                "description": "Whether advancing past the last entry returns to the first (the arcade cabinet\u0027s wrapping cycle); when false the selector clamps at both ends.",
+                "description": "Whether advancing past the last entry returns to the first; when false the selector clamps at both ends.",
                 "type": "boolean",
                 "default": true
               }
@@ -1399,6 +1483,22 @@
           },
           "material": {
             "description": "The id of the screen material (WorldScreenMaterial, the document\u0027s screenMaterials) the face draws its picture through, or null for none: the picture as its source made it, filling the face. Refused on a window, which is an opening rather than a display. Omitted from the wire when null.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "presentationFrame": {
+            "description": "The placement whose presentation includes this row, independent of its coordinates.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "parent": {
+            "description": "The placement whose coordinates the screen occupies.",
             "type": [
               "string",
               "null"
@@ -1697,6 +1797,30 @@
         },
         "sleepAfterSeconds": {
           "type": "number"
+        },
+        "seatPose": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "position": {
+              "$ref": "#/$defs/DocumentVector3",
+              "description": "The world-space position."
+            },
+            "yawDegrees": {
+              "description": "Yaw in degrees.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "title": "WorldSeatSpawnPose"
+        },
+        "localTimeRate": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -2144,8 +2268,11 @@
                   },
                   "maxPitch": {
                     "description": "The drive pitch clamp (radians): how far the flying variant\u0027s facing may climb or dive before the integrator holds it, so it can never flip past vertical and invert the yaw frame mid-flight. Unread while PitchRate is zero.",
-                    "type": "number",
-                    "default": 1.2
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "default": null
                   }
                 },
                 "required": [
@@ -2266,9 +2393,9 @@
                 "title": "MotionMoveFrame"
               },
               "facingSnap": {
-                "description": "Under a frame that submits world axes only (SubmitsWorldAxes): whether the body\u0027s drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) \u2014 the body angles toward its travel, a strafe included \u2014 while its HEADING (the Turn role\u0027s integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. true is the default.",
+                "description": "Under a frame that submits world axes only (SubmitsWorldAxes): whether the body\u0027s drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) \u2014 the body angles toward its travel, a strafe included \u2014 while its HEADING (the Turn role\u0027s integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. Omission leaves the attitude unsnapped.",
                 "type": "boolean",
-                "default": true
+                "default": false
               },
               "holds": {
                 "description": "The ordered list of what may hold this body \u2014 see WorldHold \u2014 read by the ResolveHold/ApplyHold operations. A Motion-kind kit authoring none refuses validation by name: the hold list is the only spelling of a vertical channel, so a kit with no vertical law of its own still authors one row of kind None.",
@@ -2517,71 +2644,20 @@
                       "description": "The gate that must hold for the row to be taken or kept: facts, body registers, timers and held channels. null is a row with no condition of its own.",
                       "default": null
                     },
-                    "mantle": {
-                      "description": "How a body climbing off the end of this row\u0027s face gets onto what lies past it. Admitted on a Pull row only.",
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "properties": {
-                        "height": {
-                          "description": "The greatest height above the body\u0027s feet, world units at unit scale, at which the edge is felt and over which the body is raised. Positive.",
-                          "type": "number"
-                        },
-                        "depth": {
-                          "description": "How far past the face the body steps in, world units at unit scale. Positive.",
-                          "type": "number"
-                        },
-                        "seconds": {
-                          "description": "How long the mantle takes. Positive.",
-                          "type": "number"
-                        },
-                        "state": {
-                          "description": "A declared state.body Timer slot the mantle starts for its own length, so rules and a rig can tell a mantle from a climb, or null.",
-                          "type": [
-                            "string",
-                            "null"
-                          ],
-                          "default": null
-                        }
-                      },
-                      "required": [
-                        "height",
-                        "depth",
-                        "seconds"
-                      ],
-                      "additionalProperties": false,
-                      "default": null,
-                      "title": "WorldHoldMantle"
-                    },
                     "driveSeconds": {
                       "description": "How long a body standing on ground must keep driving into a face before OnDrive takes it, so brushing a wall is not a grab. A body in the air takes it at once. Zero, the default, takes it at once on the ground too.",
                       "type": "number",
                       "default": 0
                     },
-                    "corner": {
-                      "description": "How a body traversing off the side of this row\u0027s face gets round an outside corner onto the face past it. Admitted on a Pull row only.",
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "properties": {
-                        "depth": {
-                          "description": "How far past the corner, along the new face, the body\u0027s middle arrives, world units at unit scale. Positive.",
-                          "type": "number"
-                        },
-                        "seconds": {
-                          "description": "How long the wrap takes. Positive.",
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "depth",
-                        "seconds"
-                      ],
-                      "additionalProperties": false,
-                      "default": null,
-                      "title": "WorldHoldCorner"
+                    "edgeReach": {
+                      "description": "Height above the feet at which to guard the upper edge. Zero disables the edge guard.",
+                      "type": "number",
+                      "default": 0
+                    },
+                    "trackDegrees": {
+                      "description": "Allowed change of face normal when tracking a surface.",
+                      "type": "number",
+                      "default": 0
                     }
                   },
                   "required": [
@@ -2604,12 +2680,12 @@
                   "field": {
                     "description": "The ceiling on how fast a solved gravity field may turn the up axis. Crossing this rate lets an attractor\u0027s pull replace the world\u0027s own as one continuous roll rather than a single-tick inversion; every ordinary reorientation turns far slower and is untouched.",
                     "type": "number",
-                    "default": 1.5707964
+                    "default": 0
                   },
                   "contact": {
                     "description": "The ceiling on how fast a measured ground-contact normal may turn the up axis \u2014 a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit\u0027s own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Both rates must remain positive after Q48.16 compilation.",
                     "type": "number",
-                    "default": 6.2831855
+                    "default": 0
                   }
                 },
                 "additionalProperties": false,
@@ -2626,17 +2702,17 @@
                   "displacement": {
                     "description": "World units a body must move from where the witness last (re)latched before it is considered to have genuinely moved on. Its squared comparison threshold must remain positive after Q48.16 compilation.",
                     "type": "number",
-                    "default": 2
+                    "default": 0
                   },
                   "idleThreshold": {
                     "description": "The raw MoveAdvance/MoveStrafe role-channel magnitude (each reads in [-1, 1]) below which the body counts as not actively driving.",
                     "type": "number",
-                    "default": 0.05
+                    "default": 0
                   },
                   "graceSeconds": {
                     "description": "How long, in real time, an un-refreshed latch survives a solver pass reporting no push at all \u2014 absorbs ordinary query noise near a surface (a gradient/quantization boundary, or a body settled into a wall/ground corner under blended contact geometry). Must convert to a positive exact whole engine-tick count.",
                     "type": "number",
-                    "default": 0.5
+                    "default": 0
                   }
                 },
                 "additionalProperties": false,
@@ -2646,12 +2722,66 @@
               "groundSnap": {
                 "description": "The greatest downward distance a grounded walker follows a surface across a crest, down a slope or off a small edge. Scaled with the body. Jumping and deliberate upward launches release support. Zero disables snapping; must be finite and non-negative.",
                 "type": "number",
-                "default": 0.3
+                "default": 0
               },
               "stepHeight": {
                 "description": "The tallest riser, in world units scaled with the body, a grounded body walks up onto rather than stopping against (see FixedStepUp). A step the ordinary contact solve finds blocked is retried raised by this height, moved, and lowered back, and is kept only when it lands grounded on a walkable surface no higher than this above where it started. Read only by a program that owns the vertical contact channel, and never while the body is airborne or held by a pull. Zero, the default, never steps. Must be finite and non-negative, and a positive value must remain positive after Q48.16 compilation.",
                 "type": "number",
                 "default": 0
+              },
+              "factors": {
+                "description": "The live multipliers read by the motion program.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "speed": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "launch": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "gravity": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "caps": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "medium": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "reach": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null
+                  }
+                },
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldMotionFactors"
               }
             },
             "required": [
@@ -3747,8 +3877,8 @@
             "type": "number"
           },
           "scale": {
-            "description": "The uniform stamp scale in Parent\u0027s frame (clamped to the placement policy envelope by validation). A parent\u0027s scale multiplies it as it multiplies the row\u0027s offset, as an SVG group\u0027s does (LocalFrame), so the row\u0027s size in the world is its composed frame\u0027s FixedScale (its stamp\u0027s Frame): every consumer that sizes the row\u0027s drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one.",
-            "type": "number"
+            "$ref": "#/$defs/DocumentScalar",
+            "description": "The uniform stamp scale in Parent\u0027s frame (clamped to the placement policy envelope by validation). A parent\u0027s scale multiplies it as it multiplies the row\u0027s offset, as an SVG group\u0027s does (LocalFrame), so the row\u0027s size in the world is its composed frame\u0027s FixedScale (its stamp\u0027s Frame): every consumer that sizes the row\u0027s drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one."
           },
           "distribution": {
             "$ref": "#/$defs/WorldDistribution",
@@ -3869,6 +3999,19 @@
           "shift": {
             "$ref": "#/$defs/WorldPlacementShift",
             "description": "The placement\u0027s shift facet (see WorldPlacementShift): the row\u0027s root moves by an offset read from state, or null for a row that stays where it is placed. Omitted from the wire when null.",
+            "default": null
+          },
+          "presentationFrame": {
+            "description": "The placement whose presentation includes this row, independent of its coordinates.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "detailEffect": {
+            "$ref": "#/$defs/WorldFormEffect",
+            "description": "The surface effect its descendants play through a change in their scale.",
             "default": null
           }
         },
@@ -4209,17 +4352,17 @@
             "candidateBudget": {
               "description": "The most box-overlapping sweep candidates inspected for one body while discovering new overlaps; a body whose bounding box misses the searching body\u0027s is never charged. Must be at least MaxPairsPerBody.",
               "type": "integer",
-              "default": 32
+              "default": 0
             },
             "maxPairsPerBody": {
               "description": "The maximum retained overlap-event degree of one body; zero disables collision begin/end sensing.",
               "type": "integer",
-              "default": 8
+              "default": 0
             },
             "beginBudget": {
               "description": "The maximum collision-begin relationships admitted in one authority tick. Existing relationships and their ends are not delayed.",
               "type": "integer",
-              "default": 1024
+              "default": 0
             }
           },
           "additionalProperties": false,
@@ -4251,12 +4394,12 @@
             "rigidRestSpeed": {
               "description": "Below this speed (world units/second) of its fastest point, the centre\u0027s linear speed plus its angular speed times its bounding radius, a supported rigid body counts toward the resting hold window (RigidRestHoldSeconds). It scales with each body\u0027s live scale, so a long piece turning slowly about its centre stays awake while its ends still move. Non-negative.",
               "type": "number",
-              "default": 0.05
+              "default": 0
             },
             "rigidRestHoldSeconds": {
               "description": "How long a rigid body must stay under the rest speed while supported before the resting latch actually closes \u2014 long enough that crossing a contact skin\u0027s noise band for one tick never freezes a body mid-roll. Non-negative.",
               "type": "number",
-              "default": 0.25
+              "default": 0
             },
             "rigidSubstepTravelFraction": {
               "description": "The fraction of a rigid body\u0027s own bounding radius its solved motion may depart from the motion its contact probe certified before a guard sweep re-certifies it against the static field: a smaller fraction guards more often. Strictly positive.",
@@ -4271,7 +4414,7 @@
             "rigidPairRestitutionSpeed": {
               "description": "Below this closing speed (world units/second), a rigid contact restitutes at zero rather than its pair\u0027s coefficient, so two bodies at rest never micro-bounce. Non-negative; small enough that a real strike is unaffected.",
               "type": "number",
-              "default": 0.05
+              "default": 0
             },
             "contactHertz": {
               "description": "The contact spring frequency in hertz, clamped by the solver to one eighth of the substep rate. Non-negative; zero authors no soft push.",
@@ -4463,11 +4606,6 @@
           "additionalProperties": false,
           "default": null,
           "title": "WorldSeatViewControl"
-        },
-        "cameraRig": {
-          "$ref": "#/$defs/WorldCameraProgram",
-          "description": "The program a seat\u0027s view resolves through while its published mode state targets CameraTarget \u2014 null for a world that authors no camera-targeting mode state. Resolved through the ordinary Puck.World.Client.WorldCameraRigCompiler pipeline against whichever body the seat currently perceives from (the possessed camera body \u2014 see Puck.World.Server.WorldEngagement), exactly like SeatRig resolves against the seat\u0027s own avatar; no bespoke per-frame integrator reads this field.",
-          "default": null
         },
         "shaderToolchain": {
           "description": "The directory holding the graph compiler\u0027s dxc, or null to resolve it by bare name through the ordinary executable search path \u2014 never an environment variable.",
@@ -4904,6 +5042,30 @@
           ],
           "default": null
         },
+        "patrolSamples": {
+          "description": "Additional normalized viewport coordinates for the patrol tool.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "A viewport point to sample after the centre during a patrol.",
+            "type": "object",
+            "properties": {
+              "x": {
+                "description": "Normalized horizontal coordinate, from the left.",
+                "type": "number"
+              },
+              "y": {
+                "description": "Normalized vertical coordinate, from the top.",
+                "type": "number"
+              }
+            },
+            "additionalProperties": false,
+            "title": "WorldPatrolSample"
+          },
+          "default": null
+        },
         "nestingDepth": {
           "description": "Gets the authored limit on nested screens, or null for the default limit.",
           "type": [
@@ -5017,31 +5179,21 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the appearance resolves from (a catalog rig or a creation).",
+            "description": "Where the appearance resolves from (an authored creation or an empty appearance).",
             "type": "object",
             "required": [
               "$type"
             ],
             "anyOf": [
               {
-                "description": "The procedural humanoid catalog (WorldRigCatalog) \u2014 one look source among others.",
+                "description": "No body geometry or gait.",
                 "properties": {
                   "$type": {
-                    "const": "catalog"
-                  },
-                  "index": {
-                    "description": "The procedural renderer catalog rig to pin, or null for the occupant-owned pick. A fresh occupant seeds that pick from its first local slot and carries it across authority transfers, so ordinary admission does not restyle it.",
-                    "type": [
-                      "integer",
-                      "null"
-                    ]
+                    "const": "none"
                   }
                 },
-                "required": [
-                  "index"
-                ],
                 "additionalProperties": false,
-                "title": "WorldLookSourceCatalog"
+                "title": "WorldLookSourceNone"
               },
               {
                 "description": "A sculpted creation worn by the body \u2014 resolved against the world\u0027s WorldPrototype rows.",
@@ -5072,10 +5224,6 @@
             "description": "How the look animates with the body (see WorldLookMotion).",
             "type": "object",
             "properties": {
-              "gaitAmplitude": {
-                "description": "The catalog rig\u0027s limb-swing scale (1 = the pre-look default; 0 stills the gait).",
-                "type": "number"
-              },
               "replayFrames": {
                 "description": "Whether a creation look replays its authored timeline on the render clock.",
                 "type": "boolean"
@@ -5138,7 +5286,7 @@
                 ]
               },
               "partDynamics": {
-                "description": "A creation part id to dynamics row map \u2014 each named part follows the root\u0027s own resolved transform with its own personality, layered ON TOP of Dynamics. Legitimate only on a creation source (a catalog rig exports no parts); each key must name a part the creation\u0027s own part table declares.",
+                "description": "A creation part id to dynamics row map \u2014 each named part follows the root\u0027s own resolved transform with its own personality, layered ON TOP of Dynamics. Legitimate only on a creation source; each key must name a part the creation\u0027s own part table declares.",
                 "type": [
                   "object",
                   "null"
@@ -5177,6 +5325,14 @@
             },
             "additionalProperties": false,
             "title": "WorldLookMotion"
+          },
+          "presentationFrame": {
+            "description": "The placement whose presentation includes this row, independent of its coordinates.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           },
           "transition": {
             "description": "Gets how a body\u0027s form changes on screen as it starts or stops wearing the look (see WorldFormTransition), or null, the default, for an instant switch.",
@@ -6833,13 +6989,11 @@
                     },
                     "threshold": {
                       "description": "The patch admission level in [0, 1); higher = sparser patches.",
-                      "type": "number",
-                      "default": 0.5
+                      "type": "number"
                     },
                     "octaves": {
                       "description": "Octave count, 1..4.",
-                      "type": "integer",
-                      "default": 3
+                      "type": "integer"
                     },
                     "seed": {
                       "description": "The hash seed, folded with the world seed.",
@@ -6853,7 +7007,9 @@
                   },
                   "required": [
                     "value",
-                    "frequency"
+                    "frequency",
+                    "threshold",
+                    "octaves"
                   ],
                   "additionalProperties": false,
                   "title": "WorldLatticeFillNoise"
@@ -7593,7 +7749,7 @@
             "title": "WorldAdjacencyPresentation",
             "x-enumDescriptions": {
               "Joined": "One place: a seat that crossed stays presented in the frame of the world it left, the neighbour\u0027s ground and bodies drawn in the seam\u0027s band (a doorway between two rooms of a quilt).",
-              "Apart": "Two places: a seat that crossed is presented in the neighbour\u0027s own scene, with its sky, its lights and its bodies as they look there, as a traveller through a portal is (a sky seam between a planet and a moon, where the crossing leaves the band far behind)."
+              "Apart": "Two places: a seat that crossed is presented in the neighbour\u0027s own scene, with its sky, its lights and its bodies as they look there."
             }
           }
         },
@@ -9411,8 +9567,22 @@
                   "description": "The state\u0027s stable name \u2014 the token player.mode \u003Cfamily\u003E \u003Cstate\u003E takes and the value WorldContextFamilies context rows key on.",
                   "type": "string"
                 },
-                "target": {
-                  "description": "The control application this state drives, or null for an ordinary state (the seat drives its own body normally). \u0022camera\u0022 is the only admitted value: entering the state possesses the seat\u0027s declared camera body (see CameraPlacementIdPrefix) through the authority\u0027s input runtime and ordinary Engage door, diverting the seat\u0027s own body intent to Idle and resolving its view through views.cameraRig instead.",
+                "possess": {
+                  "description": "Inhabited placements this state possesses, indexed by local seat slot. A missing entry leaves that seat\u0027s route unchanged.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "default": null
+                },
+                "camera": {
+                  "description": "Optional named view program selected by the state.",
                   "type": [
                     "string",
                     "null"
@@ -9705,6 +9875,14 @@
             "null"
           ],
           "default": null
+        },
+        "refreshHertz": {
+          "description": "Minimum refresh rate for changing content at this share. Zero holds a seeded image. An absent rate updates on every presentation.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [
@@ -9777,6 +9955,52 @@
       },
       "additionalProperties": false,
       "title": "SdfScreenReflections"
+    },
+    "SdfSurfaceQuality": {
+      "description": "The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "aoRate": {
+          "description": "The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).",
+          "type": "integer",
+          "default": 2
+        },
+        "aoSamples": {
+          "description": "The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.",
+          "type": "integer",
+          "default": 6
+        },
+        "shadowSearchRate": {
+          "description": "The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).",
+          "type": "integer",
+          "default": 2
+        },
+        "shadowSearchTaps": {
+          "description": "The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.",
+          "type": "integer",
+          "default": 8
+        },
+        "shadowFilterTaps": {
+          "description": "The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.",
+          "type": "integer",
+          "default": 12
+        },
+        "shadowContactTexels": {
+          "description": "The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].",
+          "type": "number",
+          "default": 1
+        },
+        "glassFrostTaps": {
+          "description": "The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.",
+          "type": "integer",
+          "default": 6
+        }
+      },
+      "additionalProperties": false,
+      "title": "SdfSurfaceQuality"
     },
     "WorldQualityPreset": {
       "type": [
@@ -9906,6 +10130,11 @@
         "reflections": {
           "$ref": "#/$defs/SdfScreenReflections",
           "description": "The screen-space reflections the device traces in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march. Absent, every view reflects the irradiance volume alone, where reflections do not pay on the device.",
+          "default": null
+        },
+        "surface": {
+          "$ref": "#/$defs/SdfSurfaceQuality",
+          "description": "The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.",
           "default": null
         }
       },
@@ -10261,6 +10490,13 @@
             "null"
           ]
         },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bounce": {
           "$ref": "#/$defs/BindableScalar",
           "description": "Gets the finite nonnegative gain of this light\u0027s diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain."
@@ -10299,6 +10535,13 @@
           "default": null
         },
         "lightName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
           "type": [
             "string",
             "null"
@@ -10553,6 +10796,13 @@
             "null"
           ]
         },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bounce": {
           "$ref": "#/$defs/BindableScalar",
           "description": "Gets the finite nonnegative gain of this light\u0027s diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain."
@@ -10626,6 +10876,13 @@
             "null"
           ]
         },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bounce": {
           "$ref": "#/$defs/BindableScalar",
           "description": "Gets the finite nonnegative gain of this light\u0027s diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain."
@@ -10669,6 +10926,13 @@
           "default": null
         },
         "lightName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
           "type": [
             "string",
             "null"
@@ -10737,6 +11001,13 @@
           "default": null
         },
         "lightName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
           "type": [
             "string",
             "null"
@@ -11055,11 +11326,11 @@
       "additionalProperties": false,
       "title": "WorldRenderSkyTexture"
     },
-    "WorldRenderSkyLayerSunDisc": {
-      "description": "The visible sun disc about one directional light\u0027s direction: an additive glow, or with Texture the image a screen shows across the disc.",
+    "WorldRenderSkyLayerDisc": {
+      "description": "The visible disc about one directional light\u0027s direction: an additive glow, or with Texture the image a screen shows across the disc.",
       "properties": {
         "$type": {
-          "const": "sunDisc"
+          "const": "skyDisc"
         },
         "light": {
           "description": "The Lights slot of a directional light. Absent is the shadow light, or the first directional when none shadows.",
@@ -11148,7 +11419,7 @@
         }
       },
       "additionalProperties": false,
-      "title": "WorldRenderSkyLayerSunDisc"
+      "title": "WorldRenderSkyLayerDisc"
     },
     "WorldRenderSkyTwinkle": {
       "description": "Scintillation: a hash-chosen share of the stars dip and recover on the simulation clock, each at its own harmonic and phase of one authored rate, so no two twinkle in step. Presentation-only, keyed on the tick.",
@@ -12324,7 +12595,7 @@
           "$ref": "#/$defs/WorldRenderSkyLayerGradient"
         },
         {
-          "$ref": "#/$defs/WorldRenderSkyLayerSunDisc"
+          "$ref": "#/$defs/WorldRenderSkyLayerDisc"
         },
         {
           "$ref": "#/$defs/WorldRenderSkyLayerStars"
@@ -12370,7 +12641,7 @@
         },
         "falloff": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "The rise over which the density thins by a factor of e, at least SdfAtmosphere.MinFalloff world units. Absent is SdfAtmosphere.DefaultFalloff.",
+          "description": "The rise over which the density thins by a factor of e, at least SdfAtmosphere.MinFalloff world units. Absent keeps density uniform.",
           "default": null
         }
       },
@@ -13406,6 +13677,72 @@
       "additionalProperties": false,
       "title": "WorldPointerRegion"
     },
+    "WorldRouteInteraction": {
+      "description": "Input edges and selection order for a route target. An omitted interaction leaves route composition to commands. Engaging targets are ranked by priority, then distance, then tie priority.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "enter": {
+          "description": "Channel whose rising edge composes the route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "leave": {
+          "description": "Channel whose rising edge releases the route.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "exclusive": {
+          "description": "Whether to drop the operator\u0027s own-body route while composing.",
+          "type": "boolean",
+          "default": false
+        },
+        "priority": {
+          "description": "Larger values win before comparing distances.",
+          "type": "integer",
+          "default": 0
+        },
+        "tiePriority": {
+          "description": "Larger values win when priorities and distances match.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldRouteInteraction"
+    },
+    "WorldRouteDistance": {
+      "description": "Measures distance for route admission in three dimensions or in a bounded slab.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The slab normal. A missing normal measures spherical distance. In slab mode, radius bounds both the perpendicular distance from the plane and the distance projected onto it.",
+          "default": null
+        },
+        "halfDepth": {
+          "description": "Optional slab half-depth in world units. Omission uses the reach.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldRouteDistance"
+    },
     "StringListNullable": {
       "type": [
         "array",
@@ -13644,9 +13981,9 @@
           "default": false
         },
         "focusDistance": {
-          "description": "The finite target distance along the current subject\u0027s forward axis, used only when Subject is null.",
+          "description": "The finite target distance along the current subject\u0027s forward axis, used only when Subject is null. Zero supplies the direction alone.",
           "type": "number",
-          "default": 6
+          "default": 0
         },
         "opcode": {
           "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
@@ -13816,7 +14153,7 @@
       "title": "WorldCameraProgramOpFieldOfView"
     },
     "WorldCameraProgramOpBlend": {
-      "description": "Evaluates two other authored programs by name and linearly interpolates their resolved eye, target, and field of view \u2014 the whole document\u0027s camera-program table (every cameras[].rig plus views.seatRig/views.cameraRig/views.programs) is the namespace A/B resolve against. At most one per program; refused when it would create a reference cycle.",
+      "description": "Evaluates two other authored programs by name and linearly interpolates their resolved eye, target, and field of view \u2014 the whole document\u0027s camera-program table (every cameras[].rig plus views.seatRig/views.programs) is the namespace A/B resolve against. At most one per program; refused when it would create a reference cycle.",
       "properties": {
         "$type": {
           "const": "blend"
@@ -13861,7 +14198,7 @@
           "type": "integer"
         },
         "program": {
-          "description": "The candidate program\u0027s name \u2014 the same blend namespace Blend resolves against (every cameras[].rig, plus views.seatRig/views.cameraRig/views.programs).",
+          "description": "The candidate program\u0027s name \u2014 the same blend namespace Blend resolves against (every cameras[].rig, plus views.seatRig/views.programs).",
           "type": "string"
         }
       },
@@ -13926,12 +14263,12 @@
         "transitionSeconds": {
           "description": "The duration of a complete eased move.",
           "type": "number",
-          "default": 0.5
+          "default": 0
         },
         "hideRadius": {
           "description": "The head shell radius within which the own stamp is hidden.",
           "type": "number",
-          "default": 0.45
+          "default": 0
         },
         "opcode": {
           "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
@@ -14131,7 +14468,7 @@
         "PointerMotion": "The seat\u0027s pointer moved this tick.",
         "WheelOpen": "The seat\u0027s binding wheel is open.",
         "ConsoleOpen": "The seat\u0027s console is open.",
-        "SeatCameraApplication": "The seat\u0027s camera control application is active (see Target).",
+        "SeatCameraApplication": "A seat mode selects a view program (see Camera).",
         "ScreenFramed": "The seat is captured on a screen it engaged, and its view shows that screen\u0027s picture alone (not the held view of a carried screen, nor the room after player.frame)."
       }
     },
@@ -14696,13 +15033,11 @@
         },
         "threshold": {
           "description": "The patch admission level in [0, 1); higher = sparser patches.",
-          "type": "number",
-          "default": 0.5
+          "type": "number"
         },
         "octaves": {
           "description": "Octave count, 1..4.",
-          "type": "integer",
-          "default": 3
+          "type": "integer"
         },
         "seed": {
           "description": "The hash seed, folded with the world seed.",
@@ -14714,7 +15049,9 @@
         "cellSize",
         "width",
         "depth",
-        "frequency"
+        "frequency",
+        "threshold",
+        "octaves"
       ],
       "additionalProperties": false,
       "title": "WorldDistributionRegionNoise"
@@ -16688,6 +17025,19 @@
         }
       ]
     },
+    "DocumentScalar": {
+      "title": "DocumentScalar",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "description": "A state.\u003Crow\u003E[.\u003Ckey\u003E] reference the containing document resolves from a cell."
+        }
+      ]
+    },
     "WorldPlacementMirror": {
       "description": "A reflection plane in a placement\u0027s local frame.",
       "type": [
@@ -17410,30 +17760,38 @@
       "title": "WorldTabletopSeat"
     },
     "WorldTabletopEngage": {
-      "description": "A tabletop\u0027s engagement: a seat standing within Radius of the board\u0027s centre presses Channel (its context button) and sits down at the table, in the authored chair nearest it (Seats). The seat is captured (its avatar stands still) on a control placement:\u003Cid\u003E application, its camera eases to a view of the whole board from that chair\u0027s side, and the same button leaves. While engaged, the world\u0027s rules read the seat\u0027s channels as play (channel(...)), and the board reads where the seat points (board(pointer, \u003Crow\u003E, \u003Cseat\u003E)), whether the seat sits at it (board(engaged, \u2026)) and which chair\u0027s side it plays from (board(side, \u2026)), so the game itself stays document rules.",
+      "description": "How a seat engages and views a surface backed by a topology.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "channel": {
-          "description": "The declared channel whose press engages and leaves the table.",
-          "type": "string"
-        },
         "radius": {
-          "description": "How near the board\u0027s centre, on the ground plane in world units, a seat must stand to engage. Positive.",
-          "type": "number",
-          "default": 2.5
+          "description": "The positive reach in world units.",
+          "type": "number"
+        },
+        "interaction": {
+          "$ref": "#/$defs/WorldRouteInteraction",
+          "description": "Optional input edges for composing and releasing this route.",
+          "default": null
+        },
+        "distance": {
+          "$ref": "#/$defs/WorldRouteDistance",
+          "description": "Metric for measuring the route\u0027s reach.",
+          "default": null
         },
         "pitch": {
-          "description": "The board view\u0027s elevation above the horizontal, in degrees: 90 looks straight down, smaller leans toward the seat\u0027s side. In (0, 90].",
-          "type": "number",
-          "default": 60
+          "description": "The board view\u0027s elevation above the horizontal, in degrees: 90 looks straight down, smaller leans toward the seat\u0027s side. Omit it to keep the current view. In (0, 90].",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         },
         "margin": {
           "description": "World units of room the board view leaves around the board\u0027s footprint. Non-negative.",
           "type": "number",
-          "default": 0.1
+          "default": 0
         },
         "surface": {
           "description": "The height above the topology\u0027s origin, in world units, of the plane a pointer ray meets when it picks a cell: the playing surface, so a cell under the pointer is the cell the eye sees. Non-negative.",
@@ -17441,7 +17799,7 @@
           "default": 0
         },
         "seats": {
-          "description": "The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands (SeatSide). Absent, the table has a chair at each of its four edges. A board laid out for one player\u0027s view (a solitaire tableau, a lectern behind the board) names the chair it is laid out for, so its layout and controls read the right way round wherever the player walks up.",
+          "description": "The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands. Omission supplies no chairs.",
           "type": [
             "array",
             "null"
@@ -17453,13 +17811,13 @@
         }
       },
       "required": [
-        "channel"
+        "radius"
       ],
       "additionalProperties": false,
       "title": "WorldTabletopEngage"
     },
     "WorldPlacementBoard": {
-      "description": "A placement\u0027s board facet \u2014 the tabletop primitive. Anchors a state.lattices Grid topology (which already carries its own world-space origin/cellSize frame) to this placement, so a chess set, a checkers board, or a card table is one placement/body carrying one topology \u2014 carriable as a unit once an attachment primitive picks it up. A topology is carried by at most one placement (validated). Occupancy is the only row the engine reads; Turn/Verdict/ Move/Plan are author-named convenience bindings world.tabletop echoes together \u2014 ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive rather than a chess-specific feature.",
+      "description": "A placement\u0027s board facet \u2014 the tabletop primitive. Anchors a state.lattices Grid topology (which already carries its own world-space origin/cellSize frame) to this placement, so a board and its topology share one placement \u2014 carriable as a unit once an attachment primitive picks it up. A topology is carried by at most one placement (validated). Occupancy is the only row the engine reads; Turn/Verdict/ Move/Plan are author-named convenience bindings world.tabletop echoes together \u2014 ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive and can be shared across board designs.",
       "type": [
         "object",
         "null"
@@ -17745,6 +18103,11 @@
           "description": "Whether layout policy must preserve this volume\u0027s placement transform.",
           "type": "boolean",
           "default": false
+        },
+        "carriesBodies": {
+          "description": "Whether bodies inside this volume travel with its placement frame.",
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -17876,7 +18239,7 @@
       "properties": {
         "clock": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "The clock the rate multiplies, in the clock\u0027s own unit (gallery seconds, say); usually a state binding to a slot that advances."
+          "description": "The clock the rate multiplies, in the clock\u0027s own unit; usually a state binding to a slot that advances."
         },
         "rate": {
           "$ref": "#/$defs/BindableScalar",
@@ -18069,14 +18432,14 @@
           "type": "number"
         },
         "openSeconds": {
-          "description": "The seconds a closed net takes to open fully; positive.",
+          "description": "The seconds a closed net takes to open fully. Zero applies the change on the next tick.",
           "type": "number",
-          "default": 0.6
+          "default": 0
         },
         "closeSeconds": {
-          "description": "The seconds an open net takes to close fully; positive.",
+          "description": "The seconds an open net takes to close fully. Zero applies the change on the next tick.",
           "type": "number",
-          "default": 0.8
+          "default": 0
         },
         "effect": {
           "$ref": "#/$defs/WorldFormEffect",
@@ -18124,37 +18487,37 @@
         "pinLeft": {
           "description": "Whether the first column, along Up at the origin, is held to the frame.",
           "type": "boolean",
-          "default": true
+          "default": false
         },
         "pinRight": {
           "description": "Whether the last column is held to the frame.",
           "type": "boolean",
-          "default": true
+          "default": false
         },
         "pinBottom": {
           "description": "Whether the first row, along Across at the origin, is held to the frame.",
           "type": "boolean",
-          "default": true
+          "default": false
         },
         "pinTop": {
           "description": "Whether the last row is held to the frame. At least one edge is held.",
           "type": "boolean",
-          "default": true
+          "default": false
         },
         "nodeMass": {
           "description": "The mass one free node carries, in kilograms; positive.",
           "type": "number",
-          "default": 0.2
+          "default": 0
         },
         "stiffness": {
           "description": "One strand\u0027s stiffness against stretch past its length, in newtons per metre; positive.",
           "type": "number",
-          "default": 20000
+          "default": 0
         },
         "damping": {
           "description": "The share of a node\u0027s speed lost each second; non-negative.",
           "type": "number",
-          "default": 3
+          "default": 0
         },
         "sag": {
           "description": "The slack each strand carries past its rest spacing, as a share of it, in [\u22120.5, 1]: positive hangs the net loose, so it gives freely until its strands draw taut; negative strings it taut, each strand that share shorter than the spacing, so a load bellies it in proportion to its weight.",
@@ -18164,7 +18527,7 @@
         "reach": {
           "description": "The farthest a node moves from rest, in metres before the row\u0027s scale; positive.",
           "type": "number",
-          "default": 0.3
+          "default": 0
         },
         "substeps": {
           "description": "The slices a step is cut into, each solving every strand once, 1 to MaxSubsteps: more converge a stiffer net, at a strand solve each per strand.",
@@ -18174,31 +18537,36 @@
         "strand": {
           "description": "The thickness the net collides at, in metres before the row\u0027s scale: each node cell is a box this thick about the nodes\u0027 surface, and a body leaning on the net pushes its nodes until they stand this far beyond the box\u0027s face; positive.",
           "type": "number",
-          "default": 0.035
+          "default": 0
         },
         "bodyMass": {
           "description": "The mass, in kilograms, a body of authored size loads the net with while it holds it, scaled by the cube of the body\u0027s size; non-negative.",
           "type": "number",
-          "default": 60
+          "default": 0
         },
         "restSpeed": {
           "description": "The speed, in metres a second, under which every node counts as still; non-negative.",
           "type": "number",
-          "default": 0.01
+          "default": 0
         },
         "sleepSeconds": {
           "description": "The seconds every node must stay still, untouched, before the net sleeps; non-negative.",
           "type": "number",
-          "default": 1
+          "default": 0
         },
         "gravity": {
-          "description": "The acceleration every free node falls at along world down, in metres a second squared; non-negative.",
-          "type": "number",
-          "default": 9.81
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "World-space acceleration of free nodes in metres per second squared. Omission gives zero.",
+          "default": null
         },
         "opening": {
           "$ref": "#/$defs/WorldNetOpening",
           "description": "Where and how the net parts while a state cell says open (WorldNetOpening), or null for a net that never parts.",
+          "default": null
+        },
+        "localTimeRate": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "The net\u0027s local ticks per world tick, a scalar or state cell. Omission gives unit rate.",
           "default": null
         }
       },
@@ -19216,7 +19584,7 @@
         "First": "Select the first cell of an ordered zone.",
         "Last": "Select the last cell of an ordered zone.",
         "Random": "Select by one draw from an explicitly named stream-draw state row.",
-        "Slice": "Select the keyed token and every token after it in the zone \u2014 a cascade\u0027s tail, moved in order as one run (a solitaire column\u0027s run from a card to its top)."
+        "Slice": "Select the keyed token and every token after it in the zone \u2014 a cascade\u0027s tail, moved in order as one run ending at the last token of its ordered zone."
       }
     },
     "StateTransformTransfer": {
@@ -20331,6 +20699,67 @@
       "additionalProperties": false,
       "title": "WorldEffectPlanarImpulse"
     },
+    "BodyContactDirection": {
+      "enum": [
+        "Command",
+        "HeldUp",
+        "HeldSide"
+      ],
+      "title": "BodyContactDirection"
+    },
+    "WorldContactTarget": {
+      "description": "Samples a destination and a clearance point using the moving body\u0027s contact field. Via weights the clearance point\u0027s offset from the chord midpoint. Carry sets the fraction of commanded velocity on exit. Bind takes the sampled grip and Face turns to its normal.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "sample": {
+          "enum": [
+            "Support",
+            "Grip"
+          ],
+          "title": "BodyContactSample"
+        },
+        "direction": {
+          "$ref": "#/$defs/BodyContactDirection"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "reach": {
+          "type": "number",
+          "default": 0
+        },
+        "height": {
+          "type": "number",
+          "default": 0
+        },
+        "via": {
+          "type": "number",
+          "default": 0
+        },
+        "carry": {
+          "type": "number",
+          "default": 0
+        },
+        "bind": {
+          "type": "boolean",
+          "default": false
+        },
+        "face": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "sample",
+        "direction",
+        "depth"
+      ],
+      "additionalProperties": false,
+      "title": "WorldContactTarget"
+    },
     "WorldEffectTimedMove": {
       "description": "Moves a body over time, turning it through a signed relative yaw: across its launch plane and along its up in its own frame, or to a point of the world.",
       "properties": {
@@ -20394,6 +20823,11 @@
           "$ref": "#/$defs/DocumentVector3",
           "description": "The offset from Toward\u0027s position, in world axes.",
           "default": null
+        },
+        "contact": {
+          "$ref": "#/$defs/WorldContactTarget",
+          "description": "A swept destination sampled at firing time from the command or the held face.",
+          "default": null
         }
       },
       "required": [
@@ -20428,43 +20862,6 @@
       ],
       "additionalProperties": false,
       "title": "WorldEffectStartTimer"
-    },
-    "WorldEffectMantle": {
-      "description": "Pulls a kit\u0027s own body up over a ledge in front of it, on any surface, with no hold row and no holdable grip: the direction the body is commanded to move must meet a steep face within Reach, and the body\u0027s own sweep must prove a place to stand past its top, higher than the kit\u0027s step and no higher than Height above the feet. The body travels there over Seconds as an exclusive move (rising beside the face, then in over the edge) and leaves it at Carry of the speed it was commanding, so it runs on the moment it is up. A firing that finds no such ledge is refused whole, so a timer or a spend beside it is not paid. A kit\u0027s own action only.",
-      "properties": {
-        "$type": {
-          "const": "mantle"
-        },
-        "height": {
-          "description": "The highest ledge above the body\u0027s feet it pulls up over, in body-sized world units. Positive.",
-          "type": "number"
-        },
-        "depth": {
-          "description": "How far past the face the body steps in, in body-sized world units. Positive.",
-          "type": "number"
-        },
-        "seconds": {
-          "description": "How long the pull takes, an exact whole number of engine ticks. Positive.",
-          "type": "number"
-        },
-        "reach": {
-          "description": "How far ahead of the body, in body-sized world units, the face may stand. Not negative.",
-          "type": "number",
-          "default": 0.5
-        },
-        "carry": {
-          "description": "The fraction of the commanded move speed the body keeps when the pull ends, in [0, 1].",
-          "type": "number",
-          "default": 1
-        }
-      },
-      "required": [
-        "height",
-        "depth",
-        "seconds"
-      ],
-      "additionalProperties": false,
-      "title": "WorldEffectMantle"
     },
     "WorldBodyDesignationKind": {
       "description": "How a rule-triggered body designation chooses its target.",
@@ -20740,8 +21137,8 @@
           "type": "number"
         },
         "scale": {
-          "description": "The uniform stamp scale in Parent\u0027s frame (clamped to the placement policy envelope by validation). A parent\u0027s scale multiplies it as it multiplies the row\u0027s offset, as an SVG group\u0027s does (LocalFrame), so the row\u0027s size in the world is its composed frame\u0027s FixedScale (its stamp\u0027s Frame): every consumer that sizes the row\u0027s drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one.",
-          "type": "number"
+          "$ref": "#/$defs/DocumentScalar",
+          "description": "The uniform stamp scale in Parent\u0027s frame (clamped to the placement policy envelope by validation). A parent\u0027s scale multiplies it as it multiplies the row\u0027s offset, as an SVG group\u0027s does (LocalFrame), so the row\u0027s size in the world is its composed frame\u0027s FixedScale (its stamp\u0027s Frame): every consumer that sizes the row\u0027s drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one."
         },
         "distribution": {
           "$ref": "#/$defs/WorldDistribution",
@@ -20862,6 +21259,19 @@
         "shift": {
           "$ref": "#/$defs/WorldPlacementShift",
           "description": "The placement\u0027s shift facet (see WorldPlacementShift): the row\u0027s root moves by an offset read from state, or null for a row that stays where it is placed. Omitted from the wire when null.",
+          "default": null
+        },
+        "presentationFrame": {
+          "description": "The placement whose presentation includes this row, independent of its coordinates.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "detailEffect": {
+          "$ref": "#/$defs/WorldFormEffect",
+          "description": "The surface effect its descendants play through a change in their scale.",
           "default": null
         }
       },
@@ -21377,9 +21787,6 @@
         },
         {
           "$ref": "#/$defs/WorldEffectStartTimer"
-        },
-        {
-          "$ref": "#/$defs/WorldEffectMantle"
         },
         {
           "$ref": "#/$defs/WorldEffectDesignate"

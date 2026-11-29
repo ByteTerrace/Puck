@@ -941,7 +941,7 @@ public sealed partial class WorldPopulation {
     /// <param name="stepStartEngineTick">The inclusive engine-time boundary at which this authority step begins.</param>
     /// <param name="engageProbeOrdinals">Per-slot channel ordinal to probe for the context-sensitive-button rising
     /// edge, sentinel <c>-1</c> for "no probe", or empty for none
-    /// at all — the zero-cost path every world without an <c>engageChannel</c>-bearing screen takes.</param>
+    /// at all — the path a world without route input takes.</param>
     /// <param name="engageEdges">Receives, per slot, whether that slot's probe ordinal fired a rising edge this tick
     /// (the caller — <see cref="Puck.World.Server.WorldServer.Step"/> — routes each into
     /// <see cref="Puck.World.Server.WorldEngagement.Compose"/>). Every entry is written for an active slot; an inactive
@@ -954,8 +954,13 @@ public sealed partial class WorldPopulation {
                     engageEdges[slot] = false;
                     continue;
                 }
+                var localTicks = body.MotionStepTicks(stepTicks);
+                if (localTicks == 0) {
+                    engageEdges[slot] = false;
+                    continue;
+                }
                 using (Puck.Hosting.HostFrameWork.Measure(Puck.Hosting.HostFrameWorkPart.TickProducers)) {
-                    _ = StageProducer(body: body, entry: entry, index: slot, stepTicks: stepTicks, work: m_serialWork);
+                    _ = StageProducer(body: body, entry: entry, index: slot, stepTicks: localTicks, work: m_serialWork);
                 }
                 using (Puck.Hosting.HostFrameWork.Measure(Puck.Hosting.HostFrameWorkPart.TickAdmission)) {
                     body.AdmitProducerObservation(entityIndex: slot, tick: tick);
@@ -967,7 +972,7 @@ public sealed partial class WorldPopulation {
                 );
 
                 // A seat never sleeps: it passes no idle floor.
-                engageEdges[slot] = MoveBody(body: body, contactFieldVersion: 0UL, engageProbeOrdinal: probe, index: slot, partition: SerialKit, sleepAfterTicks: 0UL, stepTicks: stepTicks, tick: tick);
+                engageEdges[slot] = MoveBody(body: body, contactFieldVersion: 0UL, engageProbeOrdinal: probe, index: slot, partition: SerialKit, sleepAfterTicks: 0UL, stepTicks: localTicks, tick: tick);
             }
         }
     }
@@ -1128,6 +1133,7 @@ public sealed partial class WorldPopulation {
         SimulatedBodyVisits = 0;
         m_rigidTickStepTicks = stepTicks;
 
+        MovePlacementSpaces(definition);
         // Orbits place their riders first, so a solid, an area or a tide source attached to a rider reads it where this
         // step puts it.
         if (m_orbitField is { Count: > 0 } orbits) { orbits.Advance(definition: definition, engineTick: stepStartEngineTick, population: this, stepTicks: stepTicks, tick: tick); }
@@ -1182,6 +1188,14 @@ public sealed partial class WorldPopulation {
         if (player.TryDeferSleepingAdvance(contactFieldVersion: contactFieldVersion)) {
             return false;
         }
+        if (!player.TryBeginOrdinaryAdvance(stepStartEngineTick)) {
+            // Deferred local time from the previous authority interval cannot enter the next motion batch.
+            entry.AutonomyState.MotionElapsedTicks = 0;
+            entry.AutonomyState.SteeringElapsedTicks = 0;
+            return false;
+        }
+        stepTicks = player.MotionStepTicks(stepTicks);
+        if (stepTicks == 0) { return false; }
         EnsureFieldInputs(body: player, index: index);
 
         var kit = m_kits[KitIndex(index: index)];
@@ -1274,15 +1288,8 @@ public sealed partial class WorldPopulation {
             if (motionPeriod != 0UL) {
                 work.Autonomy = work.Autonomy with { MotionDeferred = (work.Autonomy.MotionDeferred + 1) };
             }
-        } else {
-            if (motionPeriod != 0UL) {
-                work.Autonomy = work.Autonomy with { MotionUpdates = (work.Autonomy.MotionUpdates + 1) };
-            }
-            if (!player.TryBeginOrdinaryAdvance(stepStartEngineTick: checked(((stepStartEngineTick + stepTicks) - motionTicks)))) {
-                autonomy.MotionElapsedTicks = 0UL;
-                autonomy.MotionRemainingTicks = motionPeriod;
-                moves = false;
-            }
+        } else if (motionPeriod != 0UL) {
+            work.Autonomy = work.Autonomy with { MotionUpdates = (work.Autonomy.MotionUpdates + 1) };
         }
         step = new AutonomyStep(SteeringDue: steeringDue, SteeringTicks: steeringTicks, SteeringPeriod: steeringPeriod, MotionPeriod: motionPeriod, Moves: moves, MotionTicks: motionTicks);
         return true;
@@ -1549,7 +1556,7 @@ public sealed partial class WorldPopulation {
         }
 
         return new WorldTransferActionContinuity(
-            Registers: registers
+            Registers: registers, LocalTimeFraction: state.LocalTimeFraction
         );
     }
 }

@@ -321,8 +321,7 @@ public sealed partial class WorldBody {
     }
     /// <summary>Moves the body to <paramref name="position"/> as continuous motion: its attitude, velocity
     /// and previous-pose anchor stay. A changed rigid pose invalidates its rest and contact latches. A client interpolates from where it was, where <see cref="Pose(FixedVector3,
-    /// FixedQ4816, FixedQ4816, FixedQ4816)"/> snaps. For a body a rule moves a short step every tick (the debug world's
-    /// lift car); a long move glided this way streaks across the gap for one tick.</summary>
+    /// FixedQ4816, FixedQ4816, FixedQ4816)"/> snaps. Use it for incremental movement. A long move interpolates across the gap for one tick.</summary>
     /// <param name="position">The new world position.</param>
     public void Glide(FixedVector3 position) {
         if (m_position == position) { return; }
@@ -330,6 +329,29 @@ public sealed partial class WorldBody {
         InvalidateRigidRest();
         m_position = position;
     }
+    // Change coordinates at a frame discontinuity. Velocities measure distance in the moving space.
+    internal void TravelWithFrame(CompiledPlacementFrame before, CompiledPlacementFrame after) {
+        var rotation = after.FixedRotation * before.FixedRotation.Conjugate();
+        var ratio = after.FixedScale / before.FixedScale;
+        m_position = after.ToWorld(before.ToLocal(m_position));
+        m_orientation = rotation * m_orientation;
+        m_yaw = FixedQ4816.WrapAngle(m_yaw + after.FixedYawRadians - before.FixedYawRadians);
+        m_rigidVelocity = rotation.Rotate(m_rigidVelocity * ratio);
+        m_angularVelocity = rotation.Rotate(m_angularVelocity);
+        m_planarVelocity = rotation.Rotate(m_planarVelocity * ratio);
+        m_verticalVelocity *= ratio;
+        m_directVerticalVelocity *= ratio;
+        m_ballisticTangent = rotation.Rotate(m_ballisticTangent * ratio);
+        m_up = rotation.Rotate(m_up);
+        m_upNeedsReseat = true;
+        m_grounded = false;
+        m_resting = false;
+        m_restingHoldTicks = 0;
+        m_lastContactCount = 0;
+        CommitTeleport(resetVertical: false);
+        m_continuity = EntityContinuity.Teleport;
+    }
+
     /// <summary>Teleports to a full pose already expressed in deterministic numerics.</summary>
     public void Pose(FixedVector3 position, FixedQ4816 yawRadians, FixedQ4816 pitchRadians, FixedQ4816 rollRadians) {
         m_position = position;
@@ -1000,7 +1022,7 @@ public sealed partial class WorldBody {
     public FixedPlanarTarget? BodyMotionPlanarTarget => m_bodyMotionProgram.PlanarTarget;
     /// <summary>Gets the tallest riser, in world units, this body walks up onto: its kit's
     /// <see cref="WorldMotion.StepHeight"/> scaled by <see cref="Scale"/>. Zero never steps.</summary>
-    public FixedQ4816 StepHeight => (m_tuning.StepHeight * m_scale);
+    public FixedQ4816 StepHeight => (m_tuning.StepHeight * MotionFactor(m_tuning.Factors.Reach));
     /// <summary>Gets the last intent after the admitted held overlay composed with the movement tier, with the pointer
     /// ray the movement tier carried, retained for <c>body.channels</c> and the <c>$channel:</c> and <c>$pointer:</c>
     /// rule reads.</summary>

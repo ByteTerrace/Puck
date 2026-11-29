@@ -72,6 +72,7 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
     private WorldDefinition? m_reconciled;
 
     private int m_reconciledDepth = -1;
+    private bool m_displayed;
     private IReadOnlyList<WorldScreen> m_rows = [];
 
     /// <summary>Initializes a new instance of the <see cref="WorldNestedScreens{TChild}"/> class.</summary>
@@ -160,6 +161,7 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
 
     // Whether a definition carries the very lists the rows derive from (screens, placements, creations, authoring,
     // cameras and machines, which WorldPrototypeFacets and Shown read): a delivery that moved only state shares them.
+    private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_frames;
     private static bool SharesRowInputs(WorldDefinition? definition, WorldDefinition? previous) => (
         (definition is not null) && (previous is not null) &&
         ReferenceEquals(objA: definition.Screens, objB: previous.Screens) &&
@@ -269,31 +271,38 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
     /// shows.</summary>
     /// <param name="nestingDepth">The presentation's nesting depth.</param>
     /// <param name="sessions">Opens, keeps and closes the session views.</param>
+    /// <param name="displayed">Whether a reader shows this level. A dormant level exposes its probe cameras for
+    /// independent exports and has no screen mappings or nested reads.</param>
     /// <returns><see langword="true"/> when the rows, the views or the reads changed.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="sessions"/> is <see langword="null"/>.</exception>
-    public bool Reconcile(int nestingDepth, IWorldNestedSessions<TChild> sessions) {
+    public bool Reconcile(int nestingDepth, IWorldNestedSessions<TChild> sessions, bool displayed = true) {
         ArgumentNullException.ThrowIfNull(argument: sessions);
 
         var definition = m_definition();
-        var within = (Depth < nestingDepth);
-        var rowsMoved = ((m_reconciledDepth < 0) || (within != (Depth < m_reconciledDepth)));
+        var frameTable = displayed ? definition?.PlacementFrames : null;
+        var posed = !ReferenceEquals(m_frames, frameTable);
+        m_frames = frameTable;
+        var within = displayed && Depth < nestingDepth;
+        var displayMoved = m_displayed != displayed;
+        var rowsMoved = m_reconciledDepth < 0 || displayMoved || within != (m_displayed && Depth < m_reconciledDepth);
+        m_displayed = displayed;
 
         // A presented world delivers a new definition whenever its state moves, which a world whose rules run on a
         // timer does every few ticks. Its screens move only when the rows they derive or its cameras do, so only then
         // do the mappings and the views the render graph runs.
-        if (!ReferenceEquals(objA: definition, objB: m_reconciled) && SharesRowInputs(definition: definition, previous: m_reconciled)) {
+        if (!displayMoved && !posed && !ReferenceEquals(objA: definition, objB: m_reconciled) && SharesRowInputs(definition: definition, previous: m_reconciled)) {
             m_reconciled = definition;
-        } else if (!ReferenceEquals(objA: definition, objB: m_reconciled)) {
+        } else if (displayMoved || posed || !ReferenceEquals(objA: definition, objB: m_reconciled)) {
             var previousCameras = m_reconciled?.Cameras;
             var probeCameras = (m_filmsProbeCameras ? ProbeCameraNames(definition: definition) : []);
 
             rowsMoved |= !probeCameras.SequenceEqual(second: m_probeCameraNames);
             m_probeCameraNames = probeCameras;
             m_reconciled = definition;
-            IReadOnlyList<WorldScreen> rows = ((definition is null)
+            IReadOnlyList<WorldScreen> rows = ((!displayed || definition is null)
                 ? []
                 : [
-                    .. definition.Screens.Select(selector: Shown),
+                    .. definition.ScreenFrames.Select(selector: Shown),
                     .. WorldPrototypeFacets.Seated(definition: definition).Select(selector: Shown),
                 ]);
 
@@ -395,6 +404,8 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
 
         var shown = m_rows;
         var cameras = (definition?.Cameras ?? []);
+        var previousSources = Mappings.Sources;
+        var previousCameraReads = CameraReads;
 
         Mappings.Reconcile(
             cameraView: CameraView,
@@ -470,15 +481,20 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
         }
 
         Cameras = filmed;
-        FilmReads = [
-            .. m_viewScreens.Select(selector: screen => m_names[screen]),
-            .. Mappings.Sources.Instances.Select(selector: static source => source.Name),
-        ];
-        Reads = [
-            .. m_viewScreens.Select(selector: screen => m_names[screen]),
-            .. CameraReads,
-            .. Mappings.Sources.Instances.Select(selector: static source => source.Name),
-        ];
+        var readsMoved = childrenMoved || !ReferenceEquals(previousSources, Mappings.Sources);
+        if (readsMoved) {
+            FilmReads = [
+                .. m_viewScreens.Select(selector: screen => m_names[screen]),
+                .. Mappings.Sources.Instances.Select(selector: static source => source.Name),
+            ];
+        }
+        if (readsMoved || !ReferenceEquals(previousCameraReads, CameraReads)) {
+            Reads = [
+                .. m_viewScreens.Select(selector: screen => m_names[screen]),
+                .. CameraReads,
+                .. Mappings.Sources.Instances.Select(selector: static source => source.Name),
+            ];
+        }
 
         return true;
     }

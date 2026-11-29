@@ -25,6 +25,11 @@ public sealed partial class WorldRenderSettings {
     /// or <see langword="null"/> for none. Boots at <c>render.reflections</c>; a quality preset's row (the device table) and
     /// the <c>world.reflections</c> verb move it live.</summary>
     public SdfScreenReflections? Reflections { get => m_reflections; set { m_reflections = value; m_revision++; } }
+    private SdfSurfaceQuality? m_surfaceQuality;
+    /// <summary>The surface and glass shading sample rates and tap budgets (<see cref="Puck.SdfVm.SdfFrameSettings.SurfaceQuality"/>),
+    /// or <see langword="null"/> for <see cref="SdfSurfaceQuality.Default"/>. Boots at <c>render.surface</c>; a quality
+    /// preset's row (the device table) moves it live.</summary>
+    public SdfSurfaceQuality? SurfaceQuality { get => m_surfaceQuality; set { m_surfaceQuality = value; m_revision++; } }
     private WorldFarShadows? m_farShadows;
     private WorldRenderIndirectBudget? m_indirectBudget;
     private bool m_cadenceGate;
@@ -55,6 +60,7 @@ public sealed partial class WorldRenderSettings {
     public WorldRenderSettings(WorldRenderDefaults defaults) {
         ArgumentNullException.ThrowIfNull(argument: defaults);
 
+        m_bootNested = defaults.Nested;
         Shadows = defaults.Shadows;
         ShadowSlots = Client.WorldShadowSettings.From(render: defaults);
         AmbientOcclusion = defaults.AmbientOcclusion;
@@ -68,6 +74,7 @@ public sealed partial class WorldRenderSettings {
         DistantShadows = defaults.DistantShadows;
         ViewsRate = defaults.ViewsRate;
         Reflections = defaults.Reflections;
+        SurfaceQuality = defaults.Surface;
         FarShadows = defaults.FarShadows;
         DynamicResolution = defaults.DynamicResolution;
         CadenceGate = true;

@@ -13,6 +13,7 @@ public sealed partial class WorldRenderSettings {
     // row until its share leaves the bound by the hysteresis.
     private readonly Dictionary<string, int> m_nestedRows = new(comparer: StringComparer.Ordinal);
     private IReadOnlyList<WorldNestedViewQuality>? m_heldTable;
+    private readonly IReadOnlyList<WorldNestedViewQuality>? m_bootNested;
     private string? m_nestedTable;
 
     /// <summary>Gets or sets the share of the display's height a named view reached on the latest measured frame, zero for
@@ -40,7 +41,7 @@ public sealed partial class WorldRenderSettings {
     /// <c>render.nested</c> (from the definition <see cref="ReadQuality"/> last read).</summary>
     public IReadOnlyList<WorldNestedViewQuality>? NestedRows {
         get {
-            if (m_resolutionDefinition?.Render is not { } render) { return null; }
+            if (m_resolutionDefinition?.Render is not { } render) { return m_bootNested; }
             if (m_nestedTable is { } name) {
                 if (WorldDeviceProfiles.Find(render: render, name: name) is { Table: { } table }) { return (table.Nested ?? render.Nested); }
                 if ((QualityTiers.Parse(name: name) is { } tier) && (render.Preset(tier: tier) is { } preset)) { return (preset.Nested ?? render.Nested); }
@@ -76,6 +77,11 @@ public sealed partial class WorldRenderSettings {
     /// unmeasured counts as filling the display.</param>
     /// <returns>The share, in [0, 1].</returns>
     public float NestedDisplayShare(string? view) => (float)Math.Clamp(max: 1d, min: 0d, value: ShareOf(measure: DisplayArea, view: view));
+    /// <summary>Refresh requested by a reader at its current display share. An unknown share asks for every frame.</summary>
+    public int NestedRefresh(double share) {
+        var rows = NestedRows;
+        return RowAt(table: rows, index: FirstRowOf(table: rows, share: share, bound: 1d))?.RefreshHertz ?? SdfUpdateRateTiers.EveryFrameHertz;
+    }
     /// <summary>Returns what a nested view presented at a share of the display's height gives up under a nested-view table:
     /// its row's terms (<see cref="NestedRowIndex"/>, holding no earlier row), and past every row (or with no table)
     /// nothing but temporal reconstruction. A nested view never reconstructs over time: its reader samples it, and a

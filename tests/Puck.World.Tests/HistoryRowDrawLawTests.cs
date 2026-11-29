@@ -43,7 +43,11 @@ public sealed class HistoryRowDrawLawTests {
     [Fact]
     public void ABuildingSeatsViewDrawsTheRowAndAPlayingSeatsDrawsNone() {
         using var harness = new WorldHistoryHarness(seats: 1);
-        var bindings = new WorldSeatBindings(definition: harness.Fixture.Server.Definition);
+        var definition = harness.Fixture.Server.Definition with {
+            EditorRaw = EditorPlacementFixtures.Editor with { Mode = new("editor", "build") },
+            SeatModesRaw = [new("editor", [new("play"), new("build")], "play")],
+        };
+        var bindings = new WorldSeatBindings(definition: definition);
         var viewports = new WorldSeatViewports();
         var row = new WorldHistoryRow(bindings: bindings, history: harness.History, viewports: viewports);
         var writer = new HistoryRowWriter(source: row, theme: new OverlayThemeStore());
@@ -58,7 +62,7 @@ public sealed class HistoryRowDrawLawTests {
         // The red leg: a seat that plays draws nothing.
         Assert.Equal(expected: 0, actual: Draw(builder: builder, writer: writer));
 
-        bindings.SetContextState(family: WorldContextFamilies.Editor, slot: 0, state: WorldContextFamilies.EditorBuild);
+        bindings.SetContextState(family: "editor", slot: 0, state: "build");
         Span<ulong> keyframes = stackalloc ulong[WorldHistory.RowKeyframes];
         Span<WorldHistoryRowFork> forks = stackalloc WorldHistoryRowFork[WorldHistory.RowForks];
 

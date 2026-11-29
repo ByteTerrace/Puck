@@ -40,10 +40,9 @@ public readonly record struct EntityContinuity(EntityContinuityKind Kind, float 
     /// <summary>Creates a server-correction hint — the client snaps authority but eases the pre-snap render error to zero over
     /// <paramref name="seconds"/>.</summary>
     /// <param name="seconds">The smoothing window.</param>
-    public static EntityContinuity Correction(float seconds) => new(
-        Kind: EntityContinuityKind.Correction,
-        Seconds: seconds
-    );
+    public static EntityContinuity Correction(float seconds) => seconds > 0f
+        ? new(Kind: EntityContinuityKind.Correction, Seconds: seconds)
+        : Teleport;
     /// <summary>Creates an in-place crossing hint — the client carries its previous pose through
     /// <paramref name="carried"/> and interpolates on.</summary>
     /// <param name="carried">The rigid motion the crossing moved the body by.</param>
@@ -75,8 +74,6 @@ public readonly record struct EntityContinuity(EntityContinuityKind Kind, float 
 /// who is driving it).</param>
 /// <param name="Look">The entity's LOOK row index into the server-delivered definition's look table (drives the
 /// client's appearance resolution — catalog rig vs. creation stamp — PRESENTATION-ONLY, never who is driving it).</param>
-/// <param name="CatalogRig">The entity-owned procedural catalog rig. An explicit authored catalog look overrides it;
-/// an implicit catalog look reads it, so changing authority slots cannot silently change the entity's shape.</param>
 /// <param name="Continuity">How the pose changed across this tick — the client's interpolate/snap/ease hint.</param>
 /// <param name="Generation">The slot activation generation, paired with the snapshot authority and
 /// <paramref name="Index"/> to form a durable <see cref="WorldEntityAddress"/>.</param>
@@ -106,7 +103,6 @@ public readonly record struct EntitySnapshot(
     bool Active,
     byte Kit,
     byte Look,
-    byte CatalogRig,
     EntityContinuity Continuity,
     int Generation = 0,
     string? PlacementId = null,

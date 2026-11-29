@@ -3247,7 +3247,7 @@ public sealed partial class SdfMeshPathBake {
     // (SdfSampledLattice.SurfaceSlope), that gives AnswerCreases a direction and distance to the surface. Gradient taps
     // straddling a sharp crease the vertex lies on read the two faces' gradients cancelling, a few hundredths of the
     // slope, and the value over that length puts the surface many cells off. A field that is no true distance reads well
-    // under its slope in places (a fifth of the distance on the Moth's shins), whose vertices still move.
+    // under its slope where curved geometry differs from the projection, and those vertices still move.
     private const float KinkGradient = 0.1f;
 
     // The contour's initial triangle facings and vertex-to-triangle rows, retained only during field projection.
@@ -3424,6 +3424,10 @@ public sealed partial class SdfMeshPathBake {
     }
     // One bake group as the plan formed it (SdfMeshBakeGroup), and where its bake stands.
     private sealed class Group(int selector, bool dynamic) : SdfMeshBakeGroup(dynamic: dynamic, selector: selector) {
+        // Where the group's moving operands last snapped (SdfMeshGeometry.OperandSignature) and for how many successive
+        // frames they have stood there, which Revisit waits on before planning the group again (OperandSettleFrames).
+        public ulong SettlingSignature { get; set; }
+        public int SettlingFrames { get; set; }
         public bool Contouring { get => m_contouring; set { m_contouring = value; Settle(); } }
         // Whether the group stands at an index of its bake's group list (GroupList, its one writer).
         public bool Listed {
@@ -3968,6 +3972,10 @@ public sealed partial class SdfMeshPathBake {
         public SdfMesh? Floor => (AtFloor ? Mesh : m_floor);
         // The kept floor where it is of the group's own shape.
         public SdfMesh? CurrentFloor => (((m_floor is { } floor) && (m_floorShape == Shape)) ? floor : null);
+        // A replacement at the exact baked geometry may use this floor immediately, in its own material order.
+        public SdfMesh? AcquireFloorFor(Group planned) => (!planned.Live && FloorGeometry == planned.Sealed && CurrentFloor is { } kept)
+            ? FloorIn(carried: m_floorMaterials, floor: kept, geometry: FloorGeometry, wanted: planned.MaterialOrder)
+            : null;
         // The group's own product, once it has landed: not the stand-in it took from the group it replaced.
         private SdfMesh? OwnProduct => ((Done && (m_mesh is { } mesh) && !ReferenceEquals(objA: mesh, objB: m_standIn)) ? mesh : null);
 

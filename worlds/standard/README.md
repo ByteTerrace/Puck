@@ -270,8 +270,7 @@ icons live in [`../debug/controls.puck`](../debug/controls.puck), which refines
 those.
 
 `free-camera.puck` is a library whose `freeCamera(...)` template authors Free Cam (a seat leaves its body and flies a camera):
-the `camera` seat-mode family, the first-person `views.cameraRig`, a `camera-seat-<slot>` body per local seat with the kit
-that flies it, and the key that toggles it. The importing world owns the population, so it adds `freeCameraBodies` to its
+a seat mode with explicit inhabited placement ids and a named first-person camera program, plus the flying kit and the toggle. The importing world owns the population, so it adds `freeCameraBodies` to its
 `bodies.capacity` and expands the template in a fragment imported ahead of its other inhabitants
 ([`../debug/free-camera.puck`](../debug/free-camera.puck)); a world that does not expand it has no Free Cam.
 

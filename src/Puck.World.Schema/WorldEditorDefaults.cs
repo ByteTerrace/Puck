@@ -43,8 +43,7 @@ public sealed record WorldEditorSnap(bool Enabled, float AngleStepDegrees, bool 
 public sealed record WorldEditorCamera(float OrbitRate, float PanRate, float ZoomRate, float FlyRate, float MinPitch, float MaxPitch,
     float MinDistance, float MaxDistance);
 /// <summary>The <c>editor</c> section: the design a seat in build mode works with. A world that authors none has no
-/// build controls, grid or snapping: <c>player.build</c> still switches the seat's mode, and the editor verbs refuse
-/// by name. A live <c>world.grid</c> or <c>world.snap</c> overrides a value for its seat, and <c>world.save</c> folds
+/// build controls, grid or snapping. A live <c>world.grid</c> or <c>world.snap</c> overrides a value for its seat, and <c>world.save</c> folds
 /// the primary seat's overrides back into the section.</summary>
 /// <param name="Grid">The grid a building seat starts from.</param>
 /// <param name="Snap">The snapping a building seat starts from.</param>
@@ -57,11 +56,21 @@ public sealed record WorldEditorCamera(float OrbitRate, float PanRate, float Zoo
 /// shows.</param>
 /// <param name="ReadOnlyLabel">The page label a building seat's bar shows in place of its page's own when the seat's
 /// principal may not edit placements.</param>
+/// <param name="Mode">The state that activates the editor, when authored.</param>
 public sealed record WorldEditorDefaults(
     WorldEditorGrid Grid,
     WorldEditorSnap Snap,
     WorldEditorCamera Camera,
     BindingPageEntryDefinition Toggle,
     WorldBindingBarAuthoring Bar,
-    [property: DocumentText("literal text")] string ReadOnlyLabel
+    [property: DocumentText("literal text")] string ReadOnlyLabel,
+    WorldEditorMode? Mode = null
+);
+
+/// <summary>Connects the editor to one state in a seat mode family.</summary>
+/// <param name="Family">The declared seat mode family.</param>
+/// <param name="ActiveState">The state that activates edit controls. A second toggle returns to the family's default.</param>
+public sealed record WorldEditorMode(
+    [property: DocumentText("a seat mode family name")] string Family,
+    [property: DocumentText("a seat mode state token")] string ActiveState
 );

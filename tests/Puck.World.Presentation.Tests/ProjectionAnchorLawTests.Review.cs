@@ -343,7 +343,7 @@ public sealed partial class ProjectionAnchorLawTests {
         var definition = Document(row: Row(dynamics: new StateDynamics(Row: "chase"), max: one, min: 0L, raw: 0L)) with {
             RenderRaw = new WorldRenderDefaults(
                 Atmosphere: new WorldRenderAtmosphere(Fog: new WorldRenderFog(Density: eased)),
-                Sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(Intensity: target, Name: "sun")])
+                Sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: target, Name: "sun")])
             ),
             TimelineRaw = null,
         };

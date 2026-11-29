@@ -91,7 +91,7 @@ public sealed partial class SearchLawTests {
                 ]),
             ],
             SearchRaw = new WorldSearchSection(Jobs: [
-                new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn", Verdict: "verdict", Depth: depth, Score: ExpressionProgram.Parse(text: "pieceCell[a] + pieceCell[b]"), Best: "best", Nodes: nodes),
+                new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn", Verdict: "verdict", Shapes: [new WorldSearchShape.Relocate(Displace: true)], Depth: depth, Score: ExpressionProgram.Parse(text: "pieceCell[a] + pieceCell[b]"), Best: "best", Nodes: nodes),
             ]),
         };
 
@@ -151,7 +151,7 @@ public sealed partial class SearchLawTests {
                 ),
             ],
             SearchRaw = new WorldSearchSection(Jobs: [
-                new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn", Verdict: "verdict", Depth: 1, Score: ExpressionProgram.Parse(text: "roll"), Best: "best"),
+                new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn", Verdict: "verdict", Shapes: [new WorldSearchShape.Relocate(Displace: true)], Depth: 1, Score: ExpressionProgram.Parse(text: "roll"), Best: "best"),
             ]),
         };
 
@@ -291,7 +291,7 @@ public sealed partial class SearchLawTests {
     // recursion over a two-element array, token-major/target-ascending enumeration (matching ArenaSearch's
     // own walk order) so a tie resolves to the same candidate.
     private static (long Value, int Token, int Target) ReferenceNegamax(long[] cells, int boardCells, int plies) {
-        var best = -SearchCapacity.MateScore;
+        var best = -SearchCapacity.TerminalScoreBound;
         var bestToken = -1;
         var bestTarget = -1;
 
@@ -463,7 +463,7 @@ public sealed partial class SearchLawTests {
             ],
             SearchRaw = new WorldSearchSection(Jobs: [
                 new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn", Verdict: "verdict",
-                    Shapes: [new WorldSearchShape.Promote(Codes: "pieceCode", To: [2L, 3L])], Legal: "legal", Counts: "counts"),
+                    Shapes: [new WorldSearchShape.Promote(Codes: "pieceCode", To: [2L, 3L], Displace: true)], Legal: "legal", Counts: "counts"),
             ]),
         };
 
@@ -528,7 +528,7 @@ public sealed partial class SearchLawTests {
 
     [Fact]
     public void RelocateMovesTryOnlyTheCellsATokensPatternsReachOnItsTurn() {
-        var definition = MovesWorld(shape: new WorldSearchShape.Relocate(Codes: "pieceCode", Moves: FixtureMoves));
+        var definition = MovesWorld(shape: new WorldSearchShape.Relocate(Displace: true, Codes: "pieceCode", Moves: FixtureMoves));
 
         Assert.True(condition: WorldDefinitionValidator.TryValidateLocally(definition: definition, reason: out var invalid), userMessage: invalid);
 
@@ -641,6 +641,7 @@ public sealed partial class SearchLawTests {
             ],
             SearchRaw = new WorldSearchSection(Jobs: [
                 new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn", Verdict: "verdict", Depth: 1,
+                    Shapes: [new WorldSearchShape.Relocate(Displace: true)],
                     Score: ExpressionProgram.Parse(text: "pieceCell[a] == 3 ? 1000 : (pieceCell[a] == 1 ? -1000 : 0)"), Method: SearchMethod.MonteCarlo, Best: "best", Iterations: iterations, Nodes: nodes),
             ]),
         };
@@ -795,7 +796,7 @@ public sealed partial class SearchLawTests {
             ],
             SearchRaw = new WorldSearchSection(Jobs: [
                 new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn", Verdict: "verdict",
-                    Shapes: [new WorldSearchShape.Jump(Over: ["E"])], Legal: "legal", Counts: "counts"),
+                    Shapes: [new WorldSearchShape.Jump(Over: ["E"], Displace: true)], Legal: "legal", Counts: "counts"),
             ]),
         };
 
@@ -956,7 +957,7 @@ public sealed partial class SearchLawTests {
             ],
             SearchRaw = new WorldSearchSection(Jobs: [
                 new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn", Verdict: "verdict",
-                    Reach: "reach", Held: "held", Counts: "counts", Legal: (withLegal ? "legal" : null)),
+                    Shapes: [new WorldSearchShape.Relocate(Displace: true)], Reach: "reach", Held: "held", Counts: "counts", Legal: (withLegal ? "legal" : null)),
             ]),
         };
     }

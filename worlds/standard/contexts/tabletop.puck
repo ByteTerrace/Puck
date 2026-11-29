@@ -1,3 +1,5 @@
+import "route-interaction"
+
 // At a tabletop: a seat sitting at a board (a placement whose board facet carries `engage`). A module library: it hands
 // its importers lets, functions and a rule template, and emits no document.
 //
@@ -160,3 +162,13 @@ function seatStepCell(boardName, fromCell, gridColumns, gridRows, aheadStep, rig
   aheadStep,
   rightStep
 )
+
+function tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, surface = 0, seats = [{ yawDegrees: 180 }, { yawDegrees: 0 }, { yawDegrees: 90 }, { yawDegrees: 270 }]) = {
+  interaction: standardRouteInteraction(tiePriority: 1)
+  distance: groundRouteDistance
+  radius: radius
+  pitch: pitch
+  margin: margin
+  surface: surface
+  seats: seats
+}

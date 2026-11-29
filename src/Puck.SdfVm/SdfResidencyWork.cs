@@ -77,6 +77,17 @@ public static class SdfResidencyWork {
     public static readonly WorkKind TierDecisions = new(name: "sdf.residency.tiers.decisions", unit: "decisions", workClass: WorkClass.Pacing);
     /// <summary>Counts the replacements the tier decisions started (a finer or coarser tier, or a floor's first detail).</summary>
     public static readonly WorkKind TierStarts = new(name: "sdf.residency.tiers.started", unit: "groups", workClass: WorkClass.Pacing);
+    /// <summary>Counts replacements started for groups whose last measure found no demand point. Includes a coarser
+    /// replacement that releases detail as well as one that has to bake.</summary>
+    public static readonly WorkKind TierStartsWithoutDemand = new(name: "sdf.residency.tiers.started-without-demand", unit: "groups", workClass: WorkClass.Pacing);
+    /// <summary>Counts replacement jobs requiring a load or bake after memory reuse for a group with no display demand.</summary>
+    public static readonly WorkKind TierJobsWithoutDemand = new(name: "sdf.residency.tiers.jobs-without-demand", unit: "groups", workClass: WorkClass.Pacing);
+    /// <summary>Replacement jobs outside display demand that were needed to evict resident detail.</summary>
+    public static readonly WorkKind UnseenEvictionJobs = new(name: "sdf.residency.tiers.unseen-eviction-jobs", unit: "groups", workClass: WorkClass.Pacing);
+    /// <summary>Replacement jobs outside display demand that an explicit cache fill asked for.</summary>
+    public static readonly WorkKind UnseenFillJobs = new(name: "sdf.residency.tiers.unseen-fill-jobs", unit: "groups", workClass: WorkClass.Pacing);
+    /// <summary>Counts staged mesh demand points from cameras occupying zero pixels in the last composed display.</summary>
+    public static readonly WorkKind UndisplayedDemandPoints = new(name: "sdf.residency.demand.undisplayed", unit: "views", workClass: WorkClass.Pacing);
     /// <summary>Counts the rows a staging judged because the slot they ride moved.</summary>
     public static readonly WorkKind MotionRows = new(name: "sdf.residency.motion.rows", unit: "rows", workClass: WorkClass.Pacing);
     /// <summary>Counts the moved rigid slots a staging left unplaced: every motion scope was met, and the pose change
@@ -88,6 +99,20 @@ public static class SdfResidencyWork {
     /// <summary>Counts the placed meshes the unselected-bytes report walked.</summary>
     public static readonly WorkKind MarkMeshes = new(name: "sdf.residency.marks.meshes", unit: "meshes", workClass: WorkClass.Pacing);
 
+    /// <summary>Counts completed portal sight passes.</summary>
+    public static readonly WorkKind SightPasses = new(name: "sdf.residency.sight.passes", unit: "passes", workClass: WorkClass.Pacing);
+    /// <summary>Counts glass slabs tested by completed passes.</summary>
+    public static readonly WorkKind SightQueries = new(name: "sdf.residency.sight.queries", unit: "slabs", workClass: WorkClass.Pacing);
+    /// <summary>Counts tested slabs proved hidden from the recorded camera.</summary>
+    public static readonly WorkKind SightHidden = new(name: "sdf.residency.sight.hidden", unit: "slabs", workClass: WorkClass.Pacing);
+    /// <summary>Counts completed sight passes without a slab for their camera.</summary>
+    public static readonly WorkKind SightEmpty = new(name: "sdf.residency.sight.empty", unit: "passes", workClass: WorkClass.Pacing);
+    /// <summary>Counts bytes written to the nearest-depth pyramid when no slab needed it.</summary>
+    public static readonly WorkKind SightEmptyDepthBytes = new(name: "sdf.residency.sight.empty-depth", unit: "bytes", workClass: WorkClass.Pacing);
+    /// <summary>Counts bytes copied to the host solely for a sight pass that tested no slab.</summary>
+    public static readonly WorkKind SightEmptyReadbackBytes = new(name: "sdf.residency.sight.empty-readback", unit: "bytes", workClass: WorkClass.Pacing);
+
     /// <summary>Gets the process's residency counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandRenewed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandRenewed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
+        TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, UndisplayedDemandPoints, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
 }

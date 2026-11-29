@@ -517,19 +517,24 @@ public sealed partial class WorldInputRuntime {
             return true;
         }
         var previousState = declaration.States.First(predicate: row => (row.Name == previous));
+        var previousPlacement = previousState.PlacementFor(principal.Index);
+        var placement = selected.PlacementFor(principal.Index);
+
+        if (placement is not null && owner.Definition.SeatModes.Any(other => other.Name != family &&
+            owner.SeatStates.TryGetValue(other.Name, out var active) &&
+            other.States.Any(row => row.Name == active && row.PlacementFor(principal.Index) is not null))) {
+            reason = "input.mode: another seat mode already holds a possession";
+            return false;
+        }
 
         owner.SeatStates[family] = state;
         if (owner.Program is { } standing) { standing.Valid = false; }
-        var cameraEdge = ((previousState.Target == WorldSeatModeState.CameraTarget) != (selected.Target == WorldSeatModeState.CameraTarget));
-        if (cameraEdge) {
-            if (!TrySetCameraRoute(owner, (actor ?? principal), (selected.Target == WorldSeatModeState.CameraTarget), activation, out reason)) {
-                owner.SeatStates[family] = previous;
-                return false;
-            }
+        var possessionEdge = previousPlacement != placement;
+        if (possessionEdge && !TrySetPossession(owner, actor ?? principal, previousPlacement, placement, activation, out reason)) {
+            owner.SeatStates[family] = previous;
+            return false;
         }
-        // Camera edges already preflight every routed owner and install their barrier in ResetRoute. There is no
-        // fallible synchronization after the composition or its prepared grant has committed.
-        if (!cameraEdge) {
+        if (!possessionEdge) {
             if (!TrySynchronize(activation: activation, owner: owner, reason: out reason)) { owner.SeatStates[family] = previous; return false; }
             foreach (var controller in m_ordered) {
                 if ((controller.Controller is not null) && (controller.Body == owner.Body) && !TrySynchronize(activation: 0, owner: controller, reason: out reason)) {
@@ -581,9 +586,13 @@ public sealed partial class WorldInputRuntime {
     /// <summary>Installs one barrier for an atomic application-set replacement, including its new selection.</summary>
     internal void ResetRoute(Principal principal) {
         if (!m_owners.TryGetValue(key: principal, value: out var owner)) { return; }
-        var cameraPlacement = $"{WorldSeatModeState.CameraPlacementIdPrefix}{principal.Index}";
-        if (!m_host.GrantTable.Applications(principal).Any(application => application.Target.Kind == GrantSubjectKind.Body &&
-            m_host.Population.InhabitantPlacementId(application.Target.Value) == cameraPlacement) && EndCameraModes(owner)) { return; }
+        var applications = m_host.GrantTable.Applications(principal);
+        foreach (var family in owner.Definition.SeatModes) {
+            if (!owner.SeatStates.TryGetValue(family.Name, out var active)) { continue; }
+            var placement = family.States.FirstOrDefault(row => row.Name == active)?.PlacementFor(principal.Index);
+            if (placement is not null && !applications.Any(application => application.Target.Kind == GrantSubjectKind.Body &&
+                m_host.Population.InhabitantPlacementId(application.Target.Value) == placement) && EndPossessionModes(owner)) { return; }
+        }
         var next = (TrySelect(owner, out var selected, out _) ? selected! : owner.Input.Mapping);
 
         Reset(activation: 0, next: next, owner: owner);

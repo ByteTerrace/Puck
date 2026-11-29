@@ -52,6 +52,29 @@ public readonly record struct FixedContactPush(FixedVector3 Normal, FixedQ4816 P
 /// <param name="Elongation">A superellipsoid's half-length, in metres, along its local Y: the solid is the segment from
 /// <c>-Elongation</c> to <c>+Elongation</c> swept by the superellipsoid, zero for none. Zero on every other kind.</param>
 public readonly record struct FixedStaticCollider(FixedStaticColliderKind Kind, FixedVector3 Center, FixedVector3 Extent, FixedQuaternion Rotation = default, FixedQ4816 Radius = default, FixedQ4816 Chamfer = default, FixedQ4816 Exponent = default, FixedColliderField? Field = null, FixedQ4816 Elongation = default) {
+    /// <summary>Places local geometry in a uniformly scaled frame. Field shapes keep the same evaluator and
+    /// distance grid, and carry their analytic witnesses and conservative partition into the new pose.</summary>
+    public FixedStaticCollider Placed(FixedVector3 origin, FixedQuaternion rotation, FixedQ4816 scale) {
+        if (origin == FixedVector3.Zero && rotation == FixedQuaternion.Identity && scale == FixedQ4816.One) { return this; }
+        var field = Field;
+        if (field is not null) {
+            var scaled = scale == FixedQ4816.One ? null : new UniformScaledField(field.Field, field.Bounds, scale);
+            field = new FixedColliderField((IFieldEvaluator?)scaled ?? field.Field,
+                FixedQ4816.Max(FixedQ4816.Epsilon, field.GradientStep * scale), field.Bounded) {
+                Bounds = (IFieldBounds?)scaled ?? field.Bounds,
+                Bases = field.Bases.Select(item => item.Placed(origin, rotation, scale)).ToArray(),
+                Partition = field.Partition?.Placed(origin, rotation, scale),
+            };
+        }
+        var localRotation = Kind == FixedStaticColliderKind.AxisAlignedBox ? FixedQuaternion.Identity : Rotation;
+        return this with {
+            Kind = Kind == FixedStaticColliderKind.AxisAlignedBox && rotation != FixedQuaternion.Identity ? FixedStaticColliderKind.OrientedBox : Kind,
+            Center = origin + rotation.Rotate(Center * scale),
+            Extent = Kind == FixedStaticColliderKind.HalfSpace ? rotation.Rotate(Extent) : Extent * scale,
+            Rotation = localRotation == default ? default : rotation * localRotation,
+            Radius = Radius * scale, Chamfer = Chamfer * scale, Elongation = Elongation * scale, Field = field,
+        };
+    }
     private bool TryBoxPush(
         FixedVector3 position,
         in FixedQuaternion orientation,

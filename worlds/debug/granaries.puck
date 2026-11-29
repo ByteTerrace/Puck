@@ -47,7 +47,7 @@ let granaryCursorColor = "#3FA9F5"
 
 looks [
   {
-    motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     name: "granaryCursor"
     scale: 1
     source: creation(prototypeId: granaryCursor)
@@ -63,8 +63,7 @@ placements {
       // The context button within 2.5 m of the board's centre sits the seat down at the table; seated, the camera looks
       // down on the board from the seat's side and the pointer picks cells 2 cm over the board's face.
       // One chair, at the -Z edge facing the lectern screen across the board.
-      engage {
-        channel: "interact"
+      engage: tabletopEngagement() with {
         radius: 2.5
         pitch: 62
         margin: 0.12

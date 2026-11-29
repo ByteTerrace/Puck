@@ -132,7 +132,7 @@ public sealed partial class WorldEnvironmentResolve {
     private void SizeDiscs(SdfSky sky, int light, float angularRadius) {
         if (m_sky?.Layers is not { } layers) { return; }
         for (var index = 0; ((index < layers.Count) && (index < m_skyLayerIndex.Length)); index++) {
-            if ((layers[index] is WorldRenderSkyLayer.SunDisc { Radius: null }) && (m_skyLayerIndex[index] >= 0)) {
+            if ((layers[index] is WorldRenderSkyLayer.Disc { Radius: null }) && (m_skyLayerIndex[index] >= 0)) {
                 ref var disc = ref sky.Parameters<SdfSkyDisc>(index: m_skyLayerIndex[index]);
 
                 if (disc.Light == light) { disc.Radius = angularRadius; }

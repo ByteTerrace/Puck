@@ -582,16 +582,22 @@ void sdfResolveTemporal(uint3 id, uint2 extent, uint2 render, float2 jitter, flo
 
                 historyWeightGathered = f16tof32(distanceAndWeight >> 16u);
                 featureYCoCg = float3(f16tof32(featureWordA & 0xFFFFu), f16tof32(featureWordA >> 16u), f16tof32(featureWordB & 0xFFFFu));
-                featureLife = ((featureWordB & SdfHistoryFeatureMask) >> 16u);
-                [unroll] for (uint tap = 0u; tap < 9u; tap++) {
-                    bool matches = ((identities[tap] == 0u)
-                        ? (historyIdentity == 0u)
-                        : sdfHistoryReceiverMatches(identities[tap], historyIdentity, (distances[tap] + shift), historyT));
-                    if (matches && (!accepted || (abs((distances[tap] + shift) - historyT) < abs((receiverT + shift) - historyT)))) {
-                        receiverIdentity = identities[tap];
-                        receiverT = distances[tap];
+                featureLife = ((featureWordB >> SdfHistoryLifeShift) & SdfHistoryLifeMask);
+                // History written for a draw that has since vanished or whose slot a new draw took is never accepted.
+                uint historyGeneration = ((featureWordB >> SdfHistoryGenShift) & SdfHistoryGenMask);
+                bool historyAlive = ((historyIdentity == 0u) ||
+                    ((historyGeneration != 0u) && (sdfHistoryIdentityGeneration(historyIdentity) == historyGeneration)));
+                [branch] if (historyAlive) {
+                    [unroll] for (uint tap = 0u; tap < 9u; tap++) {
+                        bool matches = ((identities[tap] == 0u)
+                            ? (historyIdentity == 0u)
+                            : sdfHistoryReceiverMatches(identities[tap], historyIdentity, (distances[tap] + shift), historyT));
+                        if (matches && (!accepted || (abs((distances[tap] + shift) - historyT) < abs((receiverT + shift) - historyT)))) {
+                            receiverIdentity = identities[tap];
+                            receiverT = distances[tap];
+                        }
+                        accepted = (accepted || matches);
                     }
-                    accepted = (accepted || matches);
                 }
             }
         }
@@ -823,7 +829,9 @@ void sdfResolveTemporal(uint3 id, uint2 extent, uint2 render, float2 jitter, flo
             rate = (axisContrast.x <= 0.5 * tolerance ? 1u : 0u) | (axisContrast.y <= 0.5 * tolerance ? 2u : 0u);
         }
     }
-    historySurfaceRW[sdfHistoryWord(pixelIndex, 5u, extent)] = (f32tof16(writtenFeature.z) | (writtenLife << 16u) | (rate << SdfHistoryRateShift));
+    uint writtenGeneration = sdfHistoryIdentityGeneration(centerIdentity);
+    historySurfaceRW[sdfHistoryWord(pixelIndex, 5u, extent)] = (f32tof16(writtenFeature.z) |
+        ((writtenLife & SdfHistoryLifeMask) << SdfHistoryLifeShift) | (writtenGeneration << SdfHistoryGenShift) | (rate << SdfHistoryRateShift));
 }
 
 [numthreads(8, 8, 1)]

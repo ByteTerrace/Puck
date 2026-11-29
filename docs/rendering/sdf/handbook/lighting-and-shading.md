@@ -602,7 +602,9 @@ exposure aims for `log2(L · 100 / 12.5)` less the compensation within the
 bounds, holds while the reading stays within `band` stops of the one it settled
 on, and otherwise eases there over the adaptation time of presentation time
 (`SdfViewExposures`). After a camera cut it holds until a reading rendered after
-the cut lands, then snaps to it. A frame with no metered pixel (a debug view)
+the cut lands, then follows it at the authored rate. The first reading with
+fresh camera lighting replaces the target from fallback lighting.
+A frame with no metered pixel (a debug view)
 supplies no reading, and the exposure holds, using the authored EV only before
 the first reading.
 The view's camera sample of the volume (`SdfMeshIrradiance.TrySampleCamera`)

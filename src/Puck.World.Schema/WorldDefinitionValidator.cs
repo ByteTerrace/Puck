@@ -502,13 +502,6 @@ public static partial class WorldDefinitionValidator {
 
         return false;
     }
-    // The lights a sun disc's slot indexes: the authored list, or the pinned sun when the section
-    // authors no list (a curvature-only section keeps the pinned lights).
-    private static WorldRenderLighting ResolvedLightingShape(WorldRenderLighting? lighting) => (lighting switch {
-        { Lights: not null } authored => authored,
-        { } curvatureOnly => (curvatureOnly with { Lights = WorldRenderLighting.Pinned.Lights }),
-        null => WorldRenderLighting.Pinned,
-    });
     // definition null = identity scope: a document authored independent of any world cannot resolve a placement id
     // or a state row, so those checks are skipped there and the reference is refused at the seam instead.
     private static void ValidateOverlaySubject(OverlaySubject? subject, string path, List<string> errors, WorldDefinition? definition) {
@@ -1010,7 +1003,7 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
         ValidateEditor(
-            editor: definition.EditorRaw,
+            definition: definition,
             errors: errors
         );
         ValidateScreenMaterials(
@@ -1046,6 +1039,9 @@ public static partial class WorldDefinitionValidator {
 
         ValidatePopulationCapacityRow(definition.Population, definition.State, errors);
 
+        if (definition.Population.LocalTimeRate is { } rate && WorldBodyStateReads.PlanFor(definition).LocalTimeRate < 0) {
+            errors.Add($"bodies.localTimeRate '{rate}' must name a counter register.");
+        }
         if (definition.Population.Scale is { } scaleName) {
             ValidateBodyScale(
                 definition: definition,
@@ -1115,6 +1111,7 @@ public static partial class WorldDefinitionValidator {
 
         ValidateSeatSpawns(
             seatSpawns: definition.Population.SeatSpawns,
+            pose: definition.Population.SeatPose,
             spawnPointIds: spawnPointIds,
             localSeats: localSeats,
             errors: errors
@@ -1616,7 +1613,7 @@ public static partial class WorldDefinitionValidator {
             }
 
             if ((definition.ViewsRaw is not { } riderViews) || (WorldCameraPrograms.Named(views: riderViews, name: riderCamera) is null)) {
-                errors.Add(item: $"kits[{index}].mount.camera '{riderCamera}' names no camera program of the views section (views.programs, views.seatRig or views.cameraRig).");
+                errors.Add(item: $"kits[{index}].mount.camera '{riderCamera}' names no camera program of the views section (views.programs or views.seatRig).");
             } else if (WorldCameraPrograms.SeatOrbit(views: WorldCameraPrograms.RiderViews(views: riderViews, camera: riderCamera)) is null) {
                 errors.Add(item: $"kits[{index}].mount.camera '{riderCamera}' must reach an 'orbit' op, its own or through its select's default or its blend's 'a', because the rider's look steers it as it steers the seat rig.");
             }

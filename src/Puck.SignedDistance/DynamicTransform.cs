@@ -10,6 +10,9 @@ namespace Puck.SignedDistance;
 /// must be finite. Shape operations and material layers select their component explicitly; the engine assigns
 /// no meaning to a component. A chain without a dynamic transform reads four zeros.</para></summary>
 public readonly record struct DynamicTransform(Vector3 Position, Quaternion Orientation, Vector4 Lanes = default) {
+    /// <summary>Transforms uniformly sized local geometry into world coordinates.</summary>
+    public Matrix4x4 ToMatrix(float scale) => Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(Orientation) * Matrix4x4.CreateTranslation(Position);
+
     /// <summary>Gets the uniform scale of a shared local asset's material coordinates. Field transforms remain rigid.</summary>
     public float MaterialScale { get; init; } = 1f;
     /// <summary>Gets the uniform scale of the geometry riding the slot: what a program emits under it is in the slot's

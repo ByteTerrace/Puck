@@ -121,9 +121,24 @@ internal static class FixedRoundedBoxContact {
         Span<FixedVector3> coreCorners = stackalloc FixedVector3[8];
 
         Corners(box: in body, corners: bodyCorners);
+        var low = bodyCorners[0];
+        var high = low;
+        foreach (var point in bodyCorners[1..]) {
+            low = FixedVector3.Min(low, point);
+            high = FixedVector3.Max(high, point);
+        }
+        // The enclosing boxes give a lower bound on each component of the separating vector.
+        // A corner whose projection attains all three components realizes the exact closest pair.
+        var bound = FixedVector3.Max(low - half, FixedVector3.Zero) + FixedVector3.Min(high + half, FixedVector3.Zero);
+        if (bound != FixedVector3.Zero && bound.Length >= radius) { push = default; return false; }
+        foreach (var point in bodyCorners) {
+            var delta = point - core.ClosestLocal(point);
+            if (delta == bound && delta != FixedVector3.Zero) {
+                return OutsidePush(delta, delta.Length, radius, out push);
+            }
+        }
         Corners(box: in core, corners: coreCorners);
-
-        for (var i = 0; (i < 8); i++) {
+        for (var i = 0; i < 8; i++) {
             Consider(delta: (bodyCorners[i] - core.ClosestLocal(local: bodyCorners[i])), best: ref best, distance: ref distance);
             Consider(delta: (body.ToWorld(local: body.ClosestLocal(local: body.ToLocal(point: coreCorners[i]))) - coreCorners[i]),
                 best: ref best, distance: ref distance);

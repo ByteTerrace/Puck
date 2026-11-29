@@ -312,7 +312,10 @@ internal static partial class Fixtures {
             PatchesRaw: [],
             AudioRaw: null,
             CollisionRaw: collision with {
-                BodyContactsRaw = (collision.BodyContactsRaw ?? new WorldBodyContactPolicy(ContactHertz: 30f, ContactDampingRatio: 10f, ContactSpeed: 3f)),
+                BodyContactsRaw = (collision.BodyContactsRaw ?? new WorldBodyContactPolicy(
+                    RigidRestSpeed: 0.05f, RigidRestHoldSeconds: 0.25f, RigidPairRestitutionSpeed: 0.05f,
+                    ContactHertz: 30f, ContactDampingRatio: 10f, ContactSpeed: 3f)),
+                EventsRaw = (collision.EventsRaw ?? new WorldCollisionEvents(CandidateBudget: 32, MaxPairsPerBody: 8, BeginBudget: 1024)),
             },
             HostRaw: StandardHost,
             // The engine ships no rig (Assets/worlds/standard.puck authors the standard one), and a nonzero
@@ -505,7 +508,7 @@ internal static partial class Fixtures {
             creations: [creation],
             placements: [
                 new WorldPlacement(
-                    Id: $"{WorldSeatModeState.CameraPlacementIdPrefix}0",
+                    Id: "fixture-camera-placement",
                     PrototypeId: creation.Id,
                     Position: new DocumentVector3(value: Vector3.Zero),
                     YawDegrees: 0f,

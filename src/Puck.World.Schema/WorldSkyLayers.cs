@@ -16,7 +16,7 @@ public static class WorldSkyLayers {
         return layer switch {
             WorldRenderSkyLayer.Panel => SdfSkyPanel.Kind,
             WorldRenderSkyLayer.Gradient => SdfSkyGradient.Kind,
-            WorldRenderSkyLayer.SunDisc => SdfSkyDisc.Kind,
+            WorldRenderSkyLayer.Disc => SdfSkyDisc.Kind,
             WorldRenderSkyLayer.Stars => SdfSkyStars.Kind,
             WorldRenderSkyLayer.Clouds => SdfSkyClouds.Kind,
             WorldRenderSkyLayer.Aurora => SdfSkyAurora.Kind,
@@ -51,7 +51,7 @@ public static class WorldSkyLayers {
             WorldSkyBlend.Add => SdfSkyBlend.Add,
             WorldSkyBlend.Multiply => SdfSkyBlend.Multiply,
             WorldSkyBlend.Screen => SdfSkyBlend.Screen,
-            _ => ((layer is WorldRenderSkyLayer.Panel or WorldRenderSkyLayer.Stars or WorldRenderSkyLayer.SunDisc or WorldRenderSkyLayer.Aurora) ? SdfSkyBlend.Add : SdfSkyBlend.Over),
+            _ => ((layer is WorldRenderSkyLayer.Panel or WorldRenderSkyLayer.Stars or WorldRenderSkyLayer.Disc or WorldRenderSkyLayer.Aurora) ? SdfSkyBlend.Add : SdfSkyBlend.Over),
         };
     }
     /// <summary>Returns who sees a layer: its authored visibility, or its kind's, the camera and the lighting for a

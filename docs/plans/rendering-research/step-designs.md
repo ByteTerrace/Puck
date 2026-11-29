@@ -193,11 +193,11 @@ is the mechanism and its neutral default, never the value.
 | What a nested view gives up at each presented size | `render.nested` (`WorldNestedViewQuality`), which the standard authors in `worlds/standard/quality.puck` | Exists by presented share of the display; per device when a device table chooses rows | No restriction |
 | The detail budgets: a tier's share of a pixel, a level's error in pixels, and its hysteresis | Members of the quality presets | To build with decision 8, replacing `SdfMeshTier.PixelShare` and `SdfMeshDetail.CoarserPixels` | The values of the recorded rulings. This is the one row whose default is a ruled engine behaviour and not a neutral value |
 | How ground cover thins with distance | A curve on a scatter | To build with decision 8 | Everything is kept |
-| Bloom, sharpening, the cel style and the atmosphere | `render.bloom`, `render.upscaleSharpness`, `render.toon` with the materials' styles, and `render.atmosphere` | Exist. One default is not neutral: a world that authors no atmosphere still gets fog (`SdfAtmosphere.Default`). That fog is a look held in the engine, and it moves to the standard package with decision 5's retune | Off or absent, once the default fog has moved |
+| Bloom, sharpening, the cel style and the atmosphere | `render.bloom`, `render.upscaleSharpness`, `render.toon` with the materials' styles, and `render.atmosphere` | Exist. Omitted atmosphere gives clear air | Off or absent |
 | What a fixed-refresh display shows when the loop cannot hold its rate | A presentation setting beside the quality presets, which a player's option overrides | To build with decision 15, over `PresentPacingPolicy` | Frames as they arrive |
 | The back of a portal's glass | A property of the portal | To build. Decision 14's fitted window culls by facing where the authored back shows no image | No image |
 | How much of its own exposure a window's world applies before the viewer applies the rest | A member beside the exposure settings | To build with decision 5, replacing the constant `SdfPhotometry.WindowAdaptation`. The standard package authors today's three quarters | None of its own: the viewer's exposure alone |
-| The share of the display at which a nested view's update rate steps down | Members of the quality presets | To build with decision 14, replacing the thresholds behind `SdfUpdateRateTiers.ViewHertz` | Every view at the display's rate |
+| The share of the display at which a nested view's update rate steps down | Members of the quality presets | Authored by `WorldNestedViewQuality.RefreshHertz` | Every view at the display's rate |
 
 No step of the build order waits for a look to be chosen. A mechanism lands
 with its neutral default and with the standard package's value beside it.

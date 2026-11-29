@@ -239,7 +239,7 @@ public sealed partial class SdfWorldTables {
     /// next produced frame: the screen's ScreenSlab face then samples this grid of glyph cells + colours at the hit
     /// instead of a bound image (dense reading text, resolution-independent at walk-up distance — see
     /// <c>sdfSampleGlyphDecal</c>). The carrier geometry is the same screen-surface frame the image path uses (declared
-    /// by <see cref="SdfProgramBuilder.ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float)"/>);
+    /// by <see cref="SdfProgramBuilder.ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float, int)"/>);
     /// a glyph atlas must be uploaded (<see cref="SetGlyphAtlas"/>) for the letters to resolve. Re-set every frame the
     /// text changes; <see cref="ClearScreenDecal"/> reverts the slot to the image or unbound-glass path.</summary>
     /// <param name="screenIndex">The screen's identity, a program's declared <see cref="SdfScreenSurface.ScreenIndex"/>; a
@@ -488,7 +488,7 @@ public sealed partial class SdfWorldTables {
     /// once, at program upload. A slab riding a moving rig must call
     /// this every frame its geometry moves, or its sampling frame goes stale relative to the geometry the dynamic
     /// transform already moved (a mismatched frame sizes/rotates/positions the sampled image wrong without affecting
-    /// the geometry at all — see <see cref="SdfProgramBuilder.ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float)"/>'s
+    /// the geometry at all — see <see cref="SdfProgramBuilder.ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float, int)"/>'s
     /// frame contract). Pure host-side buffer state: the shader's <c>screenSurfaces[screenIndex]</c> read
     /// (<c>shade/sdf-environment.hlsli</c>) already resolves at shading time with no HLSL change required for this seam — only the
     /// host-side table this call patches needed to become writable per frame. A call that reproduces the entry's
@@ -498,7 +498,7 @@ public sealed partial class SdfWorldTables {
     /// screen holding no slot this frame (<see cref="SettleScreenSlots"/>) takes no write.</param>
     /// <param name="origin">The front face's world-space center this frame.</param>
     /// <param name="right">The unit world-space axis the UV's U increases along this frame (need not be pre-normalized —
-    /// normalized here, matching <see cref="SdfProgramBuilder.ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float)"/>'s contract).</param>
+    /// normalized here, matching <see cref="SdfProgramBuilder.ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float, int)"/>'s contract).</param>
     /// <param name="up">The unit world-space axis the UV's V increases against this frame (V = 0 at the top; normalized here).</param>
     /// <param name="halfWidth">The half-extent along <paramref name="right"/> this frame.</param>
     /// <param name="halfHeight">The half-extent along <paramref name="up"/> this frame.</param>

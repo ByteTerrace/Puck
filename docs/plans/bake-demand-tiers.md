@@ -27,12 +27,11 @@ from the coarsest rung that still finds it. With no demand point a group
 demands its coarsest tier; a plan made before any view was observed asks the
 floor.
 
-Each view demands at its own image: a filmed screen of few lines demands
-coarser tiers than the window beside it. A window fitted to its glass demands
-in the display pixels the glass spans from the viewer's eye
-(`WorldWindowFrustumFit.ShownHeight`) and only inside its frustum
-(`SdfViewSnapshot.DemandWithinView`); a root camera demands in every
-direction, since it can turn to anything about its eye within a frame.
+Each displayed camera demands detail inside its widened frustum. The
+viewer can turn beyond that margin and see the retained coarse mesh while
+finer detail arrives. A filmed image is bounded by its render height and
+the pixels its readers show (`SdfViewSnapshot.DetailHeight`). A fitted
+window also accounts for the aperture (`WorldWindowFrustumFit.ShownHeight`).
 
 The tier is a fact of the group's geometry (`SdfMeshGeometryBuilder.AppendTier`),
 so every cache entry is one tier of one geometry, identified from inputs,

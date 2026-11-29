@@ -464,6 +464,7 @@ search {
       nodes: 64
       best: searchBest
       score: searchPieces.first + searchPieces.second
+      shapes [relocate(displace: true)]
     }
   ]
 }

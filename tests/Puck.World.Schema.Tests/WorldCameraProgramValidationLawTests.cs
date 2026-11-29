@@ -177,66 +177,6 @@ public sealed class WorldCameraProgramValidationLawTests {
         ),
         expected: "names undeclared camera program 'no-such-program'"
     );
-    // views.cameraRig is the first-person framing a possessed camera body resolves through: it sits AT that body's
-    // own pose, so an orbit or offset op would move it off the thing the seat is perceiving from.
-    [Fact]
-    public void ACameraRigWithAnOffsetOpIsRefusedByName() {
-        var baseline = Fixtures.BuildCameraBodyDocument();
-        var family = new WorldSeatModeFamily(
-            Name: "camera",
-            States: [new WorldSeatModeState(Name: "seat"), new WorldSeatModeState(
-                    Name: "free",
-                    Target: WorldSeatModeState.CameraTarget
-                )],
-            DefaultState: "seat"
-        );
-        var freeCam = Program(
-            "seatFreeCam",
-            new WorldCameraProgramOp.LookAt(
-                Subject: null,
-                FocusDistance: 1f
-            ),
-            Fov()
-        );
-        var control = (baseline with {
-            SeatModesRaw = [family],
-            ViewsRaw = (baseline.Views with { CameraRig = freeCam }),
-        });
-        var denied = (control with {
-            ViewsRaw = (baseline.Views with {
-                CameraRig = Program(
-            "seatFreeCam",
-            new WorldCameraProgramOp.Offset(Value: new DocumentVector3(
-                x: 0f,
-                y: 0f,
-                z: 3f
-            )),
-            new WorldCameraProgramOp.LookAt(
-                Subject: null,
-                FocusDistance: 1f
-            ),
-            Fov()
-        ),
-            }),
-        });
-
-        Assert.False(condition: WorldDefinitionValidator.TryValidateLocally(
-            definition: denied,
-            reason: out var reason
-        ));
-        Assert.Contains(
-            actualString: reason,
-            comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "views.cameraRig must author no 'orbit', 'offset', or 'path' op"
-        );
-        Assert.True(
-            condition: WorldDefinitionValidator.TryValidateLocally(
-                definition: control,
-                reason: out var controlReason
-            ),
-            userMessage: controlReason
-        );
-    }
     [Fact]
     public void AClampPitchAfterTheOrbitItGovernsIsRefusedByName() => Refuses(
         control: Program(

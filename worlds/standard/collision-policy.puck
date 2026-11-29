@@ -1,0 +1,7 @@
+// Contact response and overlap sensing for worlds that choose the standard policies.
+let rigidSettling = {
+  rigidRestSpeed: 0.05
+  rigidRestHoldSeconds: 0.25
+  rigidPairRestitutionSpeed: 0.05
+}
+let overlapSensing = { candidateBudget: 32, maxPairsPerBody: 8, beginBudget: 1024 }

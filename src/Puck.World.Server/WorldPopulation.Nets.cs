@@ -55,8 +55,12 @@ public sealed partial class WorldPopulation {
                 if (!panel.Near.Grow(margin: body.BroadphaseRadius).Contains(point: body.FixedPosition)) { continue; }
                 if (!CollectHold(body: body, panel: panel)) { CollectPushers(body: body, panel: panel); }
             }
-            _ = panel.Net.Step(gravity: panel.Gravity, loads: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: panel.Loads),
-                pushers: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: panel.Pushing), stepTicks: stepTicks);
+            var rate = panel.Facet.LocalTimeRate?.ExactAt(definition: definition, engineTick: engineTick, fallback: FixedQ4816.One, tick: tick) ?? FixedQ4816.One;
+            panel.LastStepTicks = FixedTickConversion.LocalTicks(stepTicks, rate, ref panel.TimeFraction);
+            if (panel.LastStepTicks != 0) {
+                _ = panel.Net.Step(gravity: panel.Gravity, loads: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: panel.Loads),
+                    pushers: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: panel.Pushing), stepTicks: panel.LastStepTicks);
+            }
             panel.Holders = panel.Holding;
             panel.Pushers = panel.Net.Pressers;
         }

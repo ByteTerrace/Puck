@@ -97,12 +97,11 @@ int worldShadowRoleOfSlot(int slot) {
     }
     return -1;
 }
-// The key light's direction (the primary shadow role's light), or the pinned sun's when no slotted light emits, for the
-// glass tint and material fill.
-float3 worldSunDirection() {
+// The primary shadow role's light direction. Zero while no slotted light emits.
+float3 worldKeyDirection() {
     int index = worldShadowRoleLight(0u);
 
-    return ((index >= 0 && (uint)index < worldLightCount()) ? sdfLights[(uint)index].Direction : SdfSunDirection);
+    return ((index >= 0 && (uint)index < worldLightCount()) ? sdfLights[(uint)index].Direction : float3(0.0, 0.0, 0.0));
 }
 // The key light as the luminance it gives a white surface facing it, in nits: the scale an authored material fill stands
 // in for indirect light by. Zero while no slotted light emits.

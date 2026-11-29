@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
+using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;
 
@@ -27,6 +28,10 @@ public sealed partial class SdfWorldTables {
     private long m_unselectedBytes;
     private int m_unselectedMeshes;
     private long m_selectedBytes;
+    private long m_unselectedHostBytes;
+    private readonly Dictionary<MemoryAccount.Owner, bool> m_selectionOwners = new(ReferenceEqualityComparer.Instance);
+    // Material variants share the geometry source's placement. A use through any of its variants selects that storage.
+    private readonly Dictionary<SdfMesh, bool> m_selectedPlacements = new(comparer: ReferenceEqualityComparer.Instance);
     // The upload a report last asked for the sums at, which keeps them counted for a window after it, and whether one
     // ever asked.
     private ulong m_selectionAskedAt;
@@ -122,29 +127,32 @@ public sealed partial class SdfWorldTables {
         m_unselectedCountedAt = m_uploads;
 
         var since = ((m_uploads > SelectionWindowUploads) ? (m_uploads - SelectionWindowUploads) : 0UL);
-        var unselected = 0L;
-        var meshes = 0;
-        var selected = 0L;
-
         if (m_meshClaims is not { } claims) { return; }
         SdfResidencyWork.ProcessWork.Add(kind: SdfResidencyWork.MarkMeshes, amount: claims.Count);
         foreach (var mesh in claims.Meshes) {
-            var bytes = (((long)SdfMeshRegion.WordsOf(mesh: mesh)) * sizeof(uint));
             var used = false;
 
             for (var row = m_rowsByMesh.First(key: mesh); ((row >= 0) && !used); row = m_rowsByMesh.Next(row: row)) {
                 used = ((row < m_rowSelectedAt.Length) && (m_rowSelectedAt[row] > since));
             }
-            if (used) {
-                selected += bytes;
-            } else {
-                unselected += bytes;
-                meshes++;
+            Mark(mesh, used);
+            if (mesh.GeometrySource is { } source) {
+                Mark(source, used);
             }
         }
+        var (selected, unselected, meshes) = m_meshStore.SelectionBytes(m_selectedPlacements);
+        foreach (var (mesh, used) in m_selectedPlacements) { mesh.MarkHostStorage(m_selectionOwners, used); }
+        var hostBytes = 0L;
+        foreach (var (owner, used) in m_selectionOwners) { if (!used) { hostBytes += owner.Bytes; } }
+        m_selectionOwners.Clear();
+        Volatile.Write(ref m_unselectedHostBytes, hostBytes);
+        m_selectedPlacements.Clear();
         Volatile.Write(location: ref m_unselectedBytes, value: unselected);
         Volatile.Write(location: ref m_unselectedMeshes, value: meshes);
         Volatile.Write(location: ref m_selectedBytes, value: selected);
+
+        void Mark(SdfMesh mesh, bool used) =>
+            System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(m_selectedPlacements, mesh, out _) |= used;
     }
 
     /// <summary>Describes what the raster passes selected, from their latest marks: per pass part, the triangles drawn at
@@ -169,6 +177,7 @@ public sealed partial class SdfWorldTables {
             parts[summary.Part] = (sum.Levels, sum.Tiers, (sum.Draws + summary.Draws));
         }
         _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"selection-marks={Volatile.Read(location: ref m_marksRead)} marks-stale={Volatile.Read(location: ref m_marksStale)} selected-bytes={Volatile.Read(location: ref m_selectedBytes)}B unselected-bytes={Volatile.Read(location: ref m_unselectedBytes)}B unselected-meshes={Volatile.Read(location: ref m_unselectedMeshes)}");
+        _ = line.Append(CultureInfo.InvariantCulture, $" unselected-native-host-bytes={Volatile.Read(ref m_unselectedHostBytes)}B");
         foreach (var (part, (levels, tiers, draws)) in parts) {
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" drawn.{part}.draws={draws} drawn.{part}.triangles={levels.Sum()}tri drawn.{part}.level0={levels[0]}tri");
             for (var level = 1; (level < levels.Length); level++) {

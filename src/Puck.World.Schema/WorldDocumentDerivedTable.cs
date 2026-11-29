@@ -14,8 +14,9 @@ namespace Puck.World;
 /// </summary>
 /// <typeparam name="TValue">The type of the derived values.</typeparam>
 public sealed class WorldDocumentDerivedTable<TValue> where TValue : class? {
-    private sealed class Entry(TValue value, WorldDocumentInputs inputs) {
+    private sealed class Entry(TValue value, WorldDocumentInputs inputs, object? dependency) {
         public TValue Value { get; } = value;
+        public object? Dependency { get; } = dependency;
         public WorldDocumentInputs Inputs { get; } = inputs;
     }
 
@@ -26,14 +27,15 @@ public sealed class WorldDocumentDerivedTable<TValue> where TValue : class? {
     /// <param name="definition">The document the value is derived from.</param>
     /// <param name="derive">The derivation, which reads the document on the calling thread; called once per document
     /// and code revision unless two callers race, when the first value held wins.</param>
+    /// <param name="dependency">A derived input whose identity changes when a live value moves.</param>
     /// <returns>The value.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> or <paramref name="derive"/> is
     /// <see langword="null"/>.</exception>
-    public TValue GetValue(WorldDefinition definition, Func<WorldDefinition, TValue> derive) {
+    public TValue GetValue(WorldDefinition definition, Func<WorldDefinition, TValue> derive, object? dependency = null) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: derive);
 
-        if (m_entries.TryGetValue(key: definition, value: out var held)) {
+        if (m_entries.TryGetValue(key: definition, value: out var held) && ReferenceEquals(held.Dependency, dependency)) {
             WorldDocumentReads.Note(inputs: held.Inputs);
             return held.Value;
         }
@@ -48,9 +50,9 @@ public sealed class WorldDocumentDerivedTable<TValue> where TValue : class? {
         } finally {
             inputs = recording.End();
         }
-        var derived = new Entry(inputs: inputs, value: value);
+        var derived = new Entry(inputs: inputs, value: value, dependency: dependency);
         // Static delegates: a capturing lambda here would allocate its closure on every call, the held path's included.
-        var entry = m_entries.GetValue(definition, derived, static (_, candidate) => candidate, static (_, _, _) => true);
+        var entry = m_entries.GetValue(definition, derived, static (_, candidate) => candidate, static (held, _, candidate) => ReferenceEquals(held.Dependency, candidate.Dependency));
 
         // A racing caller's value won: its derivation read the same document, and its parts are the ones it holds.
         if (!ReferenceEquals(objA: entry, objB: derived)) { WorldDocumentReads.Note(inputs: entry.Inputs); }

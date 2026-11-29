@@ -184,7 +184,6 @@ template vehicleLooks(colors, trim = "#2F2A26", canopy = "#EBDDBF") {
     scale: 1
     source: creation(prototypeId: $"vehicle-{i}")
     motion {
-      gaitAmplitude: 0
       replayFrames: false
       secondsPerFrame: 0
     }

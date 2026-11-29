@@ -12,7 +12,21 @@
 // lower tier to meet its frame-rate bar; `low` and `medium` are what they are only until the tiers below the highest are
 // worked out on the machines that need them. `standard.puck` imports this table, so every world importing the standard
 // answers each tier, and a world without the standard imports it by name.
+// Fraction of the display occupied by a nested image and the refresh it needs at that size.
+let nestedCadence = [
+  { share: 0.0028, hertz: 0 }
+  { share: 0.014, hertz: 5 }
+  { share: 0.028, hertz: 10 }
+  { share: 0.042, hertz: 15 }
+  { share: 0.084, hertz: 30 }
+]
+
 render {
+  ambientObscurance {
+    radius: 0.75
+    strength: 2.5
+    distanceShare: 0.25
+  }
   // The irradiance volume's budget: each presented frame relights at most `relightPerFrame` probes from their cached hits
   // (a light or sky change) and traces at most `tracePerFrame` probes' hits (a scene change or a window move), and a
   // relight cycle whose oldest lighting is older than `age` seconds prints `[sdf.mesh-gi] behind`. The grant is a count a
@@ -82,7 +96,17 @@ render {
       hostMemoryMiB: 8192
       frameBar { width: 2560, height: 1440, hertz: 60 }
       // Measured by `puck bench rules`.
-      rules { setup: 24559, binding: 41845, check: 9314, firing: 196238, door: 347979, effect: 14054, host: 9314, growth: 1495, build: "rtx4070; 0.1.0-alpha+c84ef054ee8610ec1d8c7c93b8893fea7104d7e0; 2026-11-28; 15x60 ticks; host=check" }
+      rules {
+        setup: 24559
+        binding: 41845
+        check: 9314
+        firing: 196238
+        door: 347979
+        effect: 14054
+        host: 9314
+        growth: 1495
+        build: "rtx4070; 0.1.0-alpha+c84ef054ee8610ec1d8c7c93b8893fea7104d7e0; 2026-11-28; 15x60 ticks; host=check"
+      }
     }
     {
       name: "rtx2060"
@@ -92,9 +116,28 @@ render {
       hostMemoryMiB: 6144
       frameBar { width: 1920, height: 1080, hertz: 60 }
       // Measured by `puck bench rules`.
-      rules { setup: 25309, binding: 92236, check: 14983, firing: 245219, door: 596352, effect: 30477, host: 14983, growth: 2381, build: "rtx2060; 0.1.0-alpha+a36da503509b8c0c87e6697884a052facf961f46; 2026-11-28; 15x60 ticks; host=check" }
+      rules {
+        setup: 25309
+        binding: 92236
+        check: 14983
+        firing: 245219
+        door: 596352
+        effect: 30477
+        host: 14983
+        growth: 2381
+        build: "rtx2060; 0.1.0-alpha+a36da503509b8c0c87e6697884a052facf961f46; 2026-11-28; 15x60 ticks; host=check"
+      }
       table {
         viewsRate { maxRate: 1, tileSize: 4 }
+        surface {
+          aoRate: 4
+          aoSamples: 6
+          shadowSearchRate: 4
+          shadowSearchTaps: 8
+          shadowFilterTaps: 8
+          shadowContactTexels: 1
+          glassFrostTaps: 4
+        }
         reflections { cell: 2, steps: 24 }
         distantShadows { reach: 1200, texels: 1024, frames: 4 }
         farShadows { hertz: 15 }
@@ -116,13 +159,29 @@ render {
         renderScale: 0.75
         rayQueries: true
         nested [
+          for row in nestedCadence {
+            {
+              share: row.share
+              refreshHertz: row.hertz
+              shadows: Off
+              ambientOcclusion: false
+              indirectLevels: 1
+              renderScale: 0.5
+            }
+          }
           { share: 0.125, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.5 }
           { share: 0.33, shadows: Low, indirectLevels: 1 }
           { share: 0.5, shadows: Medium, indirectLevels: 2 }
         ]
       }
     }
-    { name: "steamdeck", match: "VANGOGH", quality: high, hostMemoryMiB: 10240, frameBar { width: 1280, height: 800, hertz: 45 } }
+    {
+      name: "steamdeck"
+      match: "VANGOGH"
+      quality: high
+      hostMemoryMiB: 10240
+      frameBar { width: 1280, height: 800, hertz: 45 }
+    }
   ]
   // What a nested view (a window, a portal, a filmed camera's screen, a session's screen) gives up at each share of the
   // display's height it is presented at, at every tier and on every device whose table (`nested`) chooses none. A view
@@ -135,12 +194,28 @@ render {
   // itself at a fraction of the probes the world the player stands in traces. A view filling half the display or more
   // gives up nothing, so a portal walked up to is lit as the room behind it.
   nested [
+    for row in nestedCadence {
+      { share: row.share, refreshHertz: row.hertz, shadows: Off, ambientOcclusion: false, indirectLevels: 1 }
+    }
     { share: 0.125, shadows: Off, ambientOcclusion: false, indirectLevels: 1 }
     { share: 0.33, shadows: Medium, indirectLevels: 2 }
     { share: 0.5, indirectLevels: 2 }
   ]
   low {
-    indirectBudget { relightPerFrame: 1024, tracePerFrame: 1024, age: 8 }
+    surface {
+      aoRate: 4
+      aoSamples: 4
+      shadowSearchRate: 4
+      shadowSearchTaps: 6
+      shadowFilterTaps: 6
+      shadowContactTexels: 1
+      glassFrostTaps: 2
+    }
+    indirectBudget {
+      relightPerFrame: 1024
+      tracePerFrame: 1024
+      age: 8
+    }
     bloom: Off
     indirect: Medium
     sky: low
@@ -173,6 +248,15 @@ render {
   // picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High marches
   // 40 steps and medium 24; low resolves no history to reflect and traces none.
   medium {
+    surface {
+      aoRate: 4
+      aoSamples: 6
+      shadowSearchRate: 4
+      shadowSearchTaps: 8
+      shadowFilterTaps: 8
+      shadowContactTexels: 1
+      glassFrostTaps: 4
+    }
     reflections {
       cell: 2
       steps: 24
@@ -184,7 +268,11 @@ render {
     farShadows {
       hertz: 15
     }
-    indirectBudget { relightPerFrame: 1536, tracePerFrame: 1536, age: 8 }
+    indirectBudget {
+      relightPerFrame: 1536
+      tracePerFrame: 1536
+      age: 8
+    }
     bloom: Low
     indirect: Medium
     sky: medium
@@ -206,6 +294,15 @@ render {
       maxRate: 1
       tileSize: 4
     }
+    surface {
+      aoRate: 2
+      aoSamples: 6
+      shadowSearchRate: 2
+      shadowSearchTaps: 8
+      shadowFilterTaps: 12
+      shadowContactTexels: 1
+      glassFrostTaps: 6
+    }
     reflections {
       cell: 2
       steps: 40
@@ -218,7 +315,11 @@ render {
     farShadows {
       hertz: 30
     }
-    indirectBudget { relightPerFrame: 2048, tracePerFrame: 2048, age: 8 }
+    indirectBudget {
+      relightPerFrame: 2048
+      tracePerFrame: 2048
+      age: 8
+    }
     bloom: High
     indirect: High
     sky: high

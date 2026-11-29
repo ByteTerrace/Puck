@@ -211,7 +211,7 @@ public abstract record WorldFrameSource : WorldScreenSource {
 /// <param name="Selected">The 0-based entry the selector starts on (what <c>screen.select</c> advances from), not what the
 /// screen boots showing — a screen always wakes on its declared <c>Source</c> (the one-live-console ceiling depends on
 /// this). Live selection drifts from this and is folded back by <c>world.save</c> (see <c>Puck.World.Server.WorldSessionCapture</c>).</param>
-/// <param name="Wrap">Whether advancing past the last entry returns to the first (the arcade cabinet's wrapping cycle);
+/// <param name="Wrap">Whether advancing past the last entry returns to the first;
 /// when false the selector clamps at both ends.</param>
 public sealed record WorldScreenMagazine(IReadOnlyList<WorldScreenSource> Entries, int Selected = 0, bool Wrap = true);
 /// <summary>One machine's cable-port declaration — the machine-tier home of cable linking. A cable is the SET of
@@ -350,26 +350,19 @@ public enum WorldPadElement : byte {
 /// <summary>The route policy a <see cref="WorldScreen"/> carries: whether a player may engage the screen, the activation
 /// radius, whether engaging auto-boots the selected magazine entry, the world-event channels a gesture drives it
 /// through, which channel ordinals a control application onto it reaches, and which kit's pad map gives those
-/// channels their meaning at the machine. The optional members each default to the inert/baked choice: no auto-boot,
-/// no gesture channel, every channel reached, and the engine's default pad map (the two movement roles to the left
-/// stick — <c>MoveStrafe</c>/<c>MoveAdvance</c>, structural ordinals, never a channel name). The default names no
-/// gameplay channel: a screen whose machine needs a face button (or any other element) must name a kit whose
-/// <see cref="WorldKit.Pad"/> binds it.</summary>
+/// channels their meaning at the machine. By default the route has no auto-boot or gesture channel, reaches every
+/// channel, and forwards no pad input.</summary>
 /// <param name="Engageable">Whether a player may engage this screen.</param>
 /// <param name="EngageRadius">The world-unit radius a player must be inside to engage (meaningful only when
 /// <paramref name="Engageable"/>). Validated finite and non-negative.</param>
 /// <param name="AutoInsert">When set, engaging the screen first boots the selected magazine entry (the "walk over, press
 /// the button, the screen lights" gesture), so the interaction is one act rather than an insert then an engage.</param>
-/// <param name="EngageChannel">The world-event channel whose arrival on a body engages this screen, or
-/// <see langword="null"/> (the default) for a route that does not answer gestures. The author chooses this name freely;
-/// the engine never special-cases a spelling. Omitted from the wire when null.</param>
-/// <param name="CycleChannel">Same, for advancing the magazine selector. Omitted from the wire when null.</param>
+/// <param name="CycleChannel">Channel for advancing the magazine selector.</param>
 /// <param name="Channels">The declared channel names an application onto this screen reaches — a masked-out channel
 /// keeps flowing to the source body's own pose (when the own-body application is retained) but never reaches this
 /// screen. <see langword="null"/> (the default) reaches every declared channel. Omitted from the wire when null.</param>
 /// <param name="Kit">The <see cref="WorldKit.Name"/> whose <see cref="WorldKit.Pad"/> map an application onto this
-/// screen wears, or <see langword="null"/> for the engine's default pad map. The named kit must carry a pad map —
-/// refused by name otherwise. Omitted from the wire when null.</param>
+/// screen uses. A missing or empty map forwards no pad input. Omitted from the wire when null.</param>
 /// <param name="Input">Where a pointer hit on the screen's source goes: <c>Presentation</c> for hover and highlight, or
 /// <c>Simulation</c> for a pointer ray mapped in fixed point from this row, which a <c>$pointer:</c> rule read sees and
 /// which aims the screen machine's light gun for a seat applied to the screen
@@ -394,12 +387,14 @@ public enum WorldPadElement : byte {
 /// <param name="Regions">The named rectangles of the face a <c>Simulation</c> screen's pointer read hit-tests
 /// (<see cref="WorldPointerRegion"/>), or <see langword="null"/> for none. Only a <c>Simulation</c> route may author
 /// them. Omitted from the wire when null.</param>
+/// <param name="Interaction">Optional input edges for composing and releasing this route.</param>
+/// <param name="Distance">Metric for measuring the route's reach.</param>
+/// <param name="HolderOnly">Whether a carried screen is usable only by its current holder.</param>
+/// <param name="Frames">The initial view followed by the views selected by successive frame commands. Omission keeps the room view.</param>
 public readonly record struct WorldScreenRoute(
     bool Engageable,
     float EngageRadius,
     bool AutoInsert = false,
-    [property: DocumentText("logical input channels")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EngageChannel = null,
     [property: DocumentText("logical input channels")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CycleChannel = null,
     [property: DocumentText("logical input channels")]
@@ -411,13 +406,27 @@ public readonly record struct WorldScreenRoute(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Ports = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenDisplay? Display = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenPadPointer? PadPointer = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldPointerRegion>? Regions = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldPointerRegion>? Regions = null,
+    WorldRouteInteraction? Interaction = null,
+    WorldRouteDistance? Distance = null,
+    bool HolderOnly = false,
+    IReadOnlyList<WorldScreenEngagementFrame>? Frames = null
 ) {
     /// <summary>Gets a screen no player engages (the default for a passive display).</summary>
     public static WorldScreenRoute Passive { get; } = new WorldScreenRoute(
         Engageable: false,
         EngageRadius: 0f
     );
+}
+/// <summary>A view of an engaged screen and its surroundings.</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldScreenEngagementFrame>))]
+public enum WorldScreenEngagementFrame : byte {
+    /// <summary>The seat's ordinary view.</summary>
+    Room,
+    /// <summary>The picture fitted to the seat's viewport.</summary>
+    Picture,
+    /// <summary>The screen's authored carried-device camera, when available.</summary>
+    Held,
 }
 /// <summary>How the window shows a screen a seat engages once its camera has framed the picture: the seat's own camera
 /// on the in-world screen, panned and zoomed until the picture fills the matte a desktop emulator would show it in, with
@@ -579,6 +588,8 @@ public sealed record WorldScreenCarry(
 /// <see cref="WorldScreenCarry"/>), or <see langword="null"/> for a screen that stays where it is authored. A
 /// placement-carried screen's frame here is where its surface rests while nobody holds it; it draws no slab there.
 /// Omitted from the wire when null.</param>
+/// <param name="Parent">The placement whose coordinates the screen occupies.</param>
+/// <param name="PresentationFrame">The placement whose presentation includes this row, independent of its coordinates.</param>
 /// <param name="Material">The id of the screen material (<see cref="WorldScreenMaterial"/>, the document's
 /// <c>screenMaterials</c>) the face draws its picture through, or <see langword="null"/> for none: the picture as its
 /// source made it, filling the face. Refused on a window, which is an opening rather than a display. Omitted from the wire
@@ -600,8 +611,27 @@ public sealed record WorldScreen(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Luminance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenCarry? Carry = null,
     [property: DocumentName(WorldNameKind.ScreenMaterial, WorldNameRole.Names, WorldExportFacet.Binding)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Material = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Material = null,
+    [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null,
+    [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Parent = null
 ) {
+    /// <summary>Gets the authored slab from a resolved screen in a placement frame.</summary>
+    [JsonIgnore] public WorldScreen? Local { get; private init; }
+
+    /// <summary>Resolves the screen into its parent placement while retaining its local slab for drawing.</summary>
+    public WorldScreen Placed(IReadOnlyDictionary<string, CompiledPlacementFrame> frames) {
+        var screen = Local ?? this;
+        if (screen.Parent is not { } parent || !frames.TryGetValue(parent, out var frame)) { return screen; }
+        return screen with {
+            Local = screen, Origin = frame.ToWorld(Puck.Maths.FixedVector3.FromVector3(screen.Origin)).ToVector3(),
+            Right = frame.FixedRotation.Rotate(Puck.Maths.FixedVector3.FromVector3(screen.Right)).ToVector3(), Up = frame.FixedRotation.Rotate(Puck.Maths.FixedVector3.FromVector3(screen.Up)).ToVector3(),
+            HalfWidth = screen.HalfWidth * frame.Scale, HalfHeight = screen.HalfHeight * frame.Scale,
+            HalfDepth = screen.HalfDepth * frame.Scale, Round = screen.Round * frame.Scale,
+        };
+    }
+
     /// <summary>Returns the unit normal of the screen's face in fixed point, pointing to the side the picture faces:
     /// <see cref="Right"/> crossed with <see cref="Up"/>, the side the drawn slab's front stands toward. A simulation
     /// decision that asks which side of the screen a body stands on reads this, so every machine answers alike.</summary>

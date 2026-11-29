@@ -20,7 +20,7 @@ public sealed class AbsentDerivationLawTests {
             {
               "schema": "puck.world.definition.v1",
               "documentId": "capacity-derive",
-              "bodies": { "localSeats": 2, "networkPlayers": 3 },
+              "bodies": { "localSeats": 2, "networkPlayers": 3, "seatPose": { "position": [0, 0, 0] } },
               {{MinimalChannelSection}},
               {{MinimalCollisionSection}},
               {{MinimalKitSection}},
@@ -48,7 +48,7 @@ public sealed class AbsentDerivationLawTests {
             {
               "schema": "puck.world.definition.v1",
               "documentId": "channels-required",
-              "bodies": { "localSeats": 1 },
+              "bodies": { "localSeats": 1, "seatPose": { "position": [0, 0, 0] } },
               {{MinimalKitSection}},
               {{MinimalDynamicsSection}},
               {{MinimalViewsSection}}
@@ -236,7 +236,7 @@ public sealed class AbsentDerivationLawTests {
             {
               "schema": "puck.world.definition.v1",
               "documentId": "null-seat",
-              "bodies": { "localSeats": 1 },
+              "bodies": { "localSeats": 1, "seatPose": { "position": [0, 0, 0] } },
               {{MinimalChannelSection}},
               {{MinimalCollisionSection}},
               {{MinimalDynamicsSection}},
@@ -297,10 +297,8 @@ public sealed class AbsentDerivationLawTests {
             expected: SeatActivationPolicy.Eager,
             actual: Assert.Single(collection: definition.Population.SeatActivation)
         );
-        Assert.Equal(
-            expected: WorldSpawnPointDefaults.ImplicitOriginId,
-            actual: Assert.Single(collection: definition.Population.SeatSpawns)
-        );
+        Assert.Empty(collection: definition.Population.SeatSpawns);
+        Assert.Empty(collection: definition.SpawnPoints);
     }
     [Fact]
     public void NullWorld_DeserializesAndValidates() {
@@ -345,7 +343,7 @@ public sealed class AbsentDerivationLawTests {
             {
               "schema": "puck.world.definition.v1",
               "documentId": "views-required",
-              "bodies": { "localSeats": 1 },
+              "bodies": { "localSeats": 1, "seatPose": { "position": [0, 0, 0] } },
               {{MinimalChannelSection}},
               {{MinimalKitSection}}
             }

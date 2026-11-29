@@ -57,33 +57,35 @@ public sealed class WorldPatrolCommandModuleLawTests {
 
         return (new CommandRegistry(modules: [module]), script);
     }
+    private const string Offsets = "0.5,0.3/0.46,0.68/0.54,0.68/0.42,0.38/0.58,0.38";
+    private const int SampleCount = 6;
     private static string Run(CommandRegistry registry, string line) => registry.Submit(line: line).Output;
     // Asks and reads the five samples of one point as the armed script does.
     private static string Visit(CommandRegistry registry, int point) {
-        for (var sample = 0; (sample < WorldPatrolCommandModule.Samples); sample++) {
+        for (var sample = 0; (sample < SampleCount); sample++) {
             if (sample > 0) { _ = Run(registry: registry, line: $"world.patrol read {point} {sample - 1}"); }
             _ = Run(registry: registry, line: $"world.patrol ask {point} {sample}");
         }
 
-        return Run(registry: registry, line: $"world.patrol read {point} {WorldPatrolCommandModule.Samples - 1}");
+        return Run(registry: registry, line: $"world.patrol read {point} {SampleCount - 1}");
     }
 
     [Fact]
     public void AGridIsWalkedInRowsThatAlternateAndArmedAsOneScript() {
         var (registry, script) = Compose(view: new FakeView(answer: static (_, _) => Body()));
-        var armed = Run(registry: registry, line: "world.patrol 0 0 1 1 1 90 4");
+        var armed = Run(registry: registry, line: $"world.patrol 0 0 1 1 1 90 4 - {Offsets}");
 
         Assert.Contains(expectedSubstring: "armed 4 points (2x2), settle 4 ticks and 6 picks each", actualString: armed);
-        Assert.Equal(expected: (4 * ((1 + (2 * WorldPatrolCommandModule.Samples)) + 0)), actual: script.PendingCount);
+        Assert.Equal(expected: (4 * ((1 + (2 * SampleCount)) + 0)), actual: script.PendingCount);
 
         var armedLines = script.Describe();
 
         Assert.Contains(expectedSubstring: "body.pose 0 - 0 90 - -", actualString: armedLines);
         Assert.Contains(expectedSubstring: "body.pose 1 - 1 90 - -", actualString: armedLines);
         Assert.True(condition: (armedLines.IndexOf(value: "body.pose 1 - 1", comparisonType: StringComparison.Ordinal) < armedLines.IndexOf(value: "body.pose 0 - 1", comparisonType: StringComparison.Ordinal)), userMessage: armedLines);
-        Assert.Contains(expectedSubstring: "a patrol runs", actualString: Run(registry: registry, line: "world.patrol 0 0 1 1 1"));
+        Assert.Contains(expectedSubstring: "a patrol runs", actualString: Run(registry: registry, line: $"world.patrol 0 0 1 1 1 - 15 - {Offsets}"));
         Assert.Contains(expectedSubstring: $"dropped {script.PendingCount} armed", actualString: Run(registry: registry, line: "world.patrol stop"));
-        Assert.Contains(expectedSubstring: "armed 6 points (3x2)", actualString: Run(registry: registry, line: "world.patrol 4 3 2 2 1"));
+        Assert.Contains(expectedSubstring: "armed 6 points (3x2)", actualString: Run(registry: registry, line: $"world.patrol 4 3 2 2 1 - 15 - {Offsets}"));
         Assert.Contains(expectedSubstring: "dropped", actualString: Run(registry: registry, line: "world.patrol stop"));
         Assert.Contains(expectedSubstring: "armed 2 points", actualString: Run(registry: registry, line: "world.patrol 0 0 1 0 1 - 4 4.65"));
         Assert.Contains(expectedSubstring: "body.pose 1 4.65 0 - - -", actualString: script.Describe());
@@ -94,7 +96,7 @@ public sealed class WorldPatrolCommandModuleLawTests {
         var view = new FakeView(answer: static (_, _) => Body());
         var (registry, _) = Compose(view: view);
 
-        _ = Run(registry: registry, line: "world.patrol 0 0 3 0 1");
+        _ = Run(registry: registry, line: $"world.patrol 0 0 3 0 1 - 15 - {Offsets}");
 
         Assert.Contains(expectedSubstring: "point 0 on screen (centre on body)", actualString: Visit(registry: registry, point: 0));
         Assert.Equal(expected: 1L, actual: view.Requests);
@@ -113,7 +115,7 @@ public sealed class WorldPatrolCommandModuleLawTests {
         }));
         var (registry, _) = Compose(view: view);
 
-        _ = Run(registry: registry, line: "world.patrol 0 0 3 0 1");
+        _ = Run(registry: registry, line: $"world.patrol 0 0 3 0 1 - 15 - {Offsets}");
 
         Assert.Contains(expectedSubstring: "OCCLUDED (body at 1/6 picks; centre drew kind=2 source=2 placement=exhibit body=none)", actualString: Visit(registry: registry, point: 0));
         visits = 1;
@@ -136,7 +138,7 @@ public sealed class WorldPatrolCommandModuleLawTests {
         var timeline = new HostFrameTimeline(time: clock);
         var (registry, _) = Compose(timeline: timeline, view: new FakeView(answer: static (_, _) => Body()));
 
-        _ = Run(registry: registry, line: "world.patrol 0 0 1 0 1");
+        _ = Run(registry: registry, line: $"world.patrol 0 0 1 0 1 - 15 - {Offsets}");
 
         // Two iterations closed since the patrol armed: one of 40 ms work, one of 5 ms work and a long wait.
         timeline.BeginIteration();
@@ -163,21 +165,21 @@ public sealed class WorldPatrolCommandModuleLawTests {
         var (without, _) = Compose(view: null);
         var (registry, script) = Compose(view: new FakeView(answer: static (_, _) => Body()));
 
-        Assert.Contains(expectedSubstring: "needs a rendered seat view", actualString: Run(registry: without, line: "world.patrol 0 0 1 1 1"));
+        Assert.Contains(expectedSubstring: "needs a rendered seat view", actualString: Run(registry: without, line: $"world.patrol 0 0 1 1 1 - 15 - {Offsets}"));
         Assert.Contains(expectedSubstring: "ask names no armed sample", actualString: Run(registry: without, line: "world.patrol ask 0 0"));
         Assert.Contains(expectedSubstring: "none armed", actualString: Run(registry: registry, line: "world.patrol"));
         Assert.Contains(expectedSubstring: "ask names no armed sample", actualString: Run(registry: registry, line: "world.patrol ask 0 0"));
         Assert.Contains(expectedSubstring: "read names no armed sample", actualString: Run(registry: registry, line: "world.patrol read 0 0"));
         Assert.Contains(expectedSubstring: "world.patrol", actualString: Run(registry: registry, line: "world.patrol 0 0 1 1"));
-        Assert.True(condition: registry.Submit(line: "world.patrol 0 0 1 1 0").IsError);
+        Assert.True(condition: registry.Submit(line: $"world.patrol 0 0 1 1 0 - 15 - {Offsets}").IsError);
         Assert.True(condition: registry.Submit(line: "world.patrol 0 0 1 1 1 left").IsError);
         Assert.True(condition: registry.Submit(line: "world.patrol 0 0 1 1 1 90 0").IsError);
-        Assert.Contains(expectedSubstring: "exceed the 200", actualString: Run(registry: registry, line: "world.patrol 0 0 20 20 1"));
+        Assert.Contains(expectedSubstring: "exceed the 200", actualString: Run(registry: registry, line: $"world.patrol 0 0 20 20 1 - 15 - {Offsets}"));
 
         var crowd = Enumerable.Range(start: 0, count: 4000).Select(selector: static index => (((ulong)(100 + index)), "world.status")).ToArray();
 
         Assert.Null(@object: script.Arm(lines: crowd));
-        Assert.Contains(expectedSubstring: "refused, nothing armed", actualString: Run(registry: registry, line: "world.patrol 0 0 9 9 1"));
+        Assert.Contains(expectedSubstring: "refused, nothing armed", actualString: Run(registry: registry, line: $"world.patrol 0 0 9 9 1 - 15 - {Offsets}"));
         Assert.Contains(expectedSubstring: "none armed", actualString: Run(registry: registry, line: "world.patrol"));
     }
 }

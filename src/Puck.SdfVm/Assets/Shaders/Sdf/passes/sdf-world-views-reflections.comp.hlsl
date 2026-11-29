@@ -224,8 +224,7 @@ float sdfReflectMarch(ViewportData view, uint viewIndex, float2 start, float2 de
 uint4 sdfReflectTrace(SdfPixel p) {
     uint4 none = uint4(0u, 0u, SDF_VISIBILITY_ZERO_NORMAL, 0u);
 
-    // A history of another epoch holds light at another scale and from another camera; a debug image is no picture.
-    if ((passGroup.historyFrames == 0u) || (passGroup.previousView[0].w == 0.0) || !sdfDebugComposesFinal(passGroup.debugMode)) {
+    if (!sdfDebugComposesFinal(passGroup.debugMode)) {
         return none;
     }
 
@@ -335,8 +334,9 @@ uint4 sdfReflectTrace(SdfPixel p) {
     float3 previousPoint;
     float2 previousPixel;
 
-    // A face turned from the ray is one the ray passed behind.
-    if (!sdfVisibilityHit(hitVisibility) || (dot(hitNormal, direction) > 0.0) ||
+    // An open ray above was answered by the current frame. Only a surface hit needs the preceding camera's colour.
+    if (passGroup.historyFrames == 0u || passGroup.previousView[0].w == 0.0 ||
+        !sdfVisibilityHit(hitVisibility) || (dot(hitNormal, direction) > 0.0) ||
         !sdfPreviousPoint(hitRecord, hitVisibility, hitPoint, previousPoint) ||
         !sdfProjectView(passGroup.previousView, (previousPoint - passGroup.previousView[0].xyz), previousPixel)) {
         return traced;
@@ -376,7 +376,10 @@ uint4 sdfReflectTrace(SdfPixel p) {
     // The farther a ray walked behind an occluder before what it met, the likelier the occluder is thicker than taken and
     // hides that surface: its share falls to none where the march gives such a ray up.
     float hidden = smoothstep(0.0, SdfReflectBehindPixels, walked);
-    float confidence = (glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - late) * (1.0 - hidden));
+    // After a cut the destination colour has only the sample phases its resolve has actually accumulated.
+    // Give it those phases' share of the reflection, leaving the rest to the volume until a full period lands.
+    float phases = saturate(float(passGroup.historyFrames) / float(SDF_TEMPORAL_PERIOD));
+    float confidence = (phases * glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - late) * (1.0 - hidden));
     float coverage = saturate(sum.a);
 
     if (!all(isfinite(sum)) || (confidence <= 0.0)) {

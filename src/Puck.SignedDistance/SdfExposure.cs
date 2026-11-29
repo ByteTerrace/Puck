@@ -46,10 +46,6 @@ public enum SdfExposureMode {
 /// <c>1 − Center · r²</c>, with <c>r</c> its distance from the centre over the half diagonal. Zero weights every pixel
 /// alike.</param>
 public readonly record struct SdfExposure(SdfExposureMode Mode, float Ev100, float Minimum, float Maximum, float Compensation, float Adaptation, float Local, float Band, float Low, float High, float Center) {
-    /// <summary>The <c>EV100</c> an unauthored world renders at: a clear sunlit day.</summary>
-    public const float DefaultEv100 = 15f;
-    /// <summary>An automatic exposure's default time constant, in seconds.</summary>
-    public const float DefaultAdaptation = 0.75f;
     /// <summary>The most stops the local adaptation moves a surface's exposure from the view's, either way.</summary>
     public const float LocalRange = 6f;
     /// <summary>The reflectance the local adaptation takes the meter's reading, a scene luminance, to stand for: the
@@ -85,24 +81,20 @@ public readonly record struct SdfExposure(SdfExposureMode Mode, float Ev100, flo
     /// edge adds its <see cref="Center"/> weight of it, rounded.</summary>
     public const int MeterPixelWeight = 64;
 
-    /// <summary>Gets the exposure an unauthored world renders with: manual, at <see cref="DefaultEv100"/>, with no
-    /// local adaptation, and a meter that would average the whole image alike with no dead band.</summary>
-    public static SdfExposure Default { get; } = new(
-        Adaptation: DefaultAdaptation,
-        Band: 0f,
-        Center: 0f,
-        Compensation: 0f,
-        Ev100: DefaultEv100,
-        High: 1f,
-        Local: 0f,
-        Low: 0f,
-        Maximum: DefaultEv100,
-        Minimum: DefaultEv100,
-        Mode: SdfExposureMode.Manual
-    );
+    /// <summary>Gets the identity exposure used when the author supplies no exposure.</summary>
+    public static SdfExposure Default { get; } = new() { High = 1f, UnitGain = true };
+
+    /// <summary>Whether the view applies a gain of one without converting EV100 to a multiplier.</summary>
+    public bool UnitGain { get; init; }
+
+    /// <summary>Returns the multiplier at the view's exposure value.</summary>
+    /// <param name="ev100">The view's current exposure value.</param>
+    /// <returns>The linear exposure multiplier.</returns>
+    public float GainAt(float ev100) => (UnitGain ? 1f : SdfPhotometry.ExposureOf(ev100: ev100));
+
     /// <summary>Gets the largest exposure multiplier any view of the world takes: its darkest <c>EV100</c> less any
     /// compensation, which sizes each point light's range (<see cref="SdfPhotometry.RangeOf"/>).</summary>
-    public float BrightestGain => SdfPhotometry.ExposureOf(ev100: ((Mode == SdfExposureMode.Auto)
+    public float BrightestGain => GainAt(ev100: ((Mode == SdfExposureMode.Auto)
         ? MathF.Min(x: Minimum, y: Ev100)
         : Ev100));
 
@@ -116,6 +108,7 @@ public readonly record struct SdfExposure(SdfExposureMode Mode, float Ev100, flo
         Ev100 = ev100,
         Local = 0f,
         Mode = SdfExposureMode.Manual,
+        UnitGain = false,
     });
     /// <summary>Returns the <c>EV100</c> an automatic exposure aims for at a metered average luminance: the meter's reading
     /// less the compensation, within the bounds.</summary>

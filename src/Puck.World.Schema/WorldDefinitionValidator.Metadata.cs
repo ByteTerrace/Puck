@@ -590,7 +590,7 @@ public static partial class WorldDefinitionValidator {
 
         RequireIntRange(
             value: events.CandidateBudget,
-            min: 1,
+            min: 0,
             max: WorldCollisionEvents.MaximumCandidateBudget,
             name: "collision.events.candidateBudget",
             errors: errors
@@ -604,7 +604,7 @@ public static partial class WorldDefinitionValidator {
         );
         RequireIntRange(
             value: events.BeginBudget,
-            min: 1,
+            min: (events.MaxPairsPerBody > 0 ? 1 : 0),
             max: WorldCollisionEvents.MaximumBeginBudget,
             name: "collision.events.beginBudget",
             errors: errors
@@ -1447,12 +1447,18 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: "bodies.seatActivation[0] must be 'eager' — the session's first seat cannot start on-demand.");
         }
     }
-    private static void ValidateSeatSpawns(IReadOnlyList<string> seatSpawns, HashSet<string> spawnPointIds, int localSeats, List<string> errors) {
+    private static void ValidateSeatSpawns(IReadOnlyList<string> seatSpawns, HashSet<string> spawnPointIds, int localSeats, List<string> errors, WorldSeatSpawnPose? pose) {
+        if (pose is { } authored) {
+            if (seatSpawns.Count != 0 || !VectorFunctions.IsFinite(vector: authored.Position) || !float.IsFinite(authored.YawDegrees)) {
+                errors.Add(item: "bodies.seatPose requires a finite pose and no named seatSpawns.");
+            }
+            return;
+        }
         if (
             (seatSpawns is not { Count: var count }) ||
             (count != localSeats)
         ) {
-            errors.Add(item: $"bodies.seatSpawns must contain between 1 and {localSeats} spawn-point names: one for each local seat, the last name serving every seat past the list.");
+            errors.Add(item: $"bodies.seatSpawns must contain between 1 and {localSeats} spawn-point names or author a shared seatPose.");
 
             return;
         }

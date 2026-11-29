@@ -1,4 +1,4 @@
-// The display transform's curve: Uchimura's toe, linear section and shoulder (the Gran Turismo fit), over exposed scene
+// The display transform's curve: Uchimura's toe, linear section and shoulder, over exposed scene
 // light, every constant an authored parameter (SdfToneCurve, render.tone). The toe is a power curve below linearStart,
 // the linear section has slope contrast from linearStart for linearLength of the input, and the shoulder rolls into peak
 // above it. A peak of zero is no curve: the light passes through as it is.

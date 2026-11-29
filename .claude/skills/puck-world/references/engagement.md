@@ -27,7 +27,7 @@ when a world is restaged into an existing directory; no other world's files or
 - Possession swaps the perceived world, not just the driven body
 - Application storage — one table, one derivation
 - `Compose` = check Control → rebuild the set → sync the latch
-- `WorldScreenRoute.EngageChannel` — the context-sensitive button
+- Authored route input
 - Tabletops — the context button sits a seat at a board
 - The framed screen — the camera frames the engaged screen's picture as an emulator shows it
 - `WorldScreenRoute.Input` — where a pointer hit on the screen goes
@@ -207,79 +207,38 @@ new member with its resolved kit/reach) → `SetApplications` → `SyncLatch`. A
 denial or a dead entity index mutates nothing. Re-composing onto a target already
 applied REPLACES that member rather than stacking a duplicate.
 
-## `WorldScreenRoute.EngageChannel` — the context-sensitive button (the RPG A-button)
+## Authored route input
 
-`EngageChannel` is consumed; `CycleChannel` is not. A NAMED channel (kebab-case
-only at parse time; `WorldDefinitionValidator.ValidateRoute` holds it to the same
-"must resolve against a declared channel" bar `channels` rows carry, since a dead
-name would otherwise be a silent, permanent no-op) whose RISING EDGE, on a body
-within `EngageRadius` of THIS screen, is intercepted server-side into a
-`ComposeControl` instead of reaching the body's own action track. The edge
-compares against the channel's own declared threshold whether or not the seat's
-kit binds an action to it (`FixedWorldKit.ActionThresholds` carries every
-declared ordinal's threshold).
+Screens, tabletops and mount boarding can author an interaction with separate
+enter and leave channels. The authority admits eligible routes before motion
+in `WorldTick.ResolveEngageProbes`, using authored priority, distance and
+tie priority. The winning edge is consumed in the body step and composes or
+releases its target through `WorldEngagement`. Grant checks and tuple
+preflight still apply. When the interaction omits input edges, composition
+remains available through commands.
 
-`WorldTick.ResolveEngageProbes` runs every `Step`, BEFORE the population
-advances (so it reads PRE-MOVE positions), over every active local seat that has
-COMPOSED NOTHING beyond its own body (`HasComposedApplication`): the first
-(document order) screen that is `Engageable`, carrying a live machine
-(`IWorldMachineHost.HasMachine`, the actually booted signal rather than the
-document-declared `WorldScreenSource.Machine`), with a seat free
-(`WorldEngagement.TryFreeSeat`: a port of the route's `ports` no live
-occupant is seated on, or no live occupant at all for a route naming no
-ports), naming an `EngageChannel` this world's channel
-table resolves, within radius, and that would pass `CheckEngage`. The resolved
-`(screenIndex, channelOrdinal)` feeds `WorldBody.Advance`'s `engageProbeOrdinal`
-parameter: it tests the SAME rising-edge condition `ProcessLaneActions` tests,
-ahead of any integration this tick, and returns whether it fired. A fired probe
-skips this tick's movement/action-track integration entirely (the identical idle
-no-op the latched branch already takes) — so the press can never ALSO fire a
-bound jump the instant it engages — and `WorldServer.Step` then calls the
-ordinary `Compose` with `actingPrincipal = targetPrincipal =
-Principal.Seat(slot)`, printing `[world.engage: <principal> auto-engaged
-<target> — context button]` on stderr.
+Screens can select who may use a carried screen and measure reach in a sphere
+or a slab. Routes with ports pick a free one before auto-composing. The
+validator rejects a leave channel that is also mapped to a pad control.
 
-**The same button leaves.** A local seat CAPTURED on a screen (its body's
-`Engaged` latch set) whose route names an `EngageChannel` the channel table
-resolves is probed on that channel too (`ResolveLeaveProbe`); its rising edge
-runs the ordinary `Dissolve` and narrates `[world.engage: <principal> left
-<target> — context button]`. A held button presses once: after the leave the
-seat's previous channel bit is high, so the next tick's engage probe sees no
-edge. A mirrored seat (own body still applied) is not probed for leaving.
-`WorldDefinitionValidator.ValidateRoute` refuses an `engageChannel` the route's
-kit `pad` maps (`… is a pad button of kit …`), so the leave press is never also
-a machine button. `ContextButtonLeaveLawTests` holds both.
-
-**Replay.** Nothing about this is taped. It is pure re-derivation from tick-local
-sim state (position, channel bits, document/grant state) — a shadow replay
-re-executes `ResolveEngageProbes` from the SAME taped inputs and reaches the
-identical decision at the identical tick.
-
-**Scope today**: local seats only (`AdvanceSeats`, indices 0..3) —
-`AdvanceSimulated`'s peers/inhabitants are not probed.
+Local seats currently run the probe. Replays derive route changes from the
+document, the grant table, the pre-move pose and recorded inputs.
 
 ## Tabletops — the context button sits a seat at a board
 
-A placement's board facet may carry an `engage` block (`WorldTabletopEngage`:
-`channel`, `radius`, `pitch`, `margin`, `surface`, `seats`). The same probe
-(`ResolveEngageProbes`) considers it beside the screens and takes the nearest
-target on the ground plane (screens first on a tie): the board's centre
-(`WorldTabletopFrame.Centre`, the anchored topology's footprint) within
-`radius`, the channel declared, and `CheckEngage` passing for
-`GrantSubject.Placement(<id>)`. The probe composes a CAPTURING application onto
-`placement:<id>` (Control over a placement is a legitimate subject,
-`WorldGrants.IsLegitimateSubject`; seats hold it through their seeded
-`control all`), so the avatar idles exactly as on a screen, and
-`ResolveLeaveProbe` leaves on the same channel. A table takes no occupancy
-check: several seats may sit at one. `body.engage placement:<id>` composes the
-same application by hand, under the same policy (`CheckTabletopEngagePolicy`).
+A placement's board facet may carry an `engage` block. Its interaction
+controls composition and release through the same route probe as screens and
+mounts. Several seats can engage one table. `body.engage placement:<id>` uses
+the same reach check.
+
+
 `FoldTick` routes a placement member nowhere: the game is the world's rules,
 which read the seat's channels (`channel(<seat>, <name>)`) and three fixed-point
 seat operands — `board(engaged, <row>, <seat>)` (the set names the placement),
 `board(pointer, <row>, <seat>)` (the cell `PlayerIntent.SourceRay` meets on the
 plane `surface` above the topology origin, `WorldTabletopFrame.TryPointerCell`)
 and `board(side, <row>, <seat>)` (the edge of the authored chair, `seats`, that
-faces the body most squarely, every edge when none is authored,
+faces the body most squarely, or -1 without chairs,
 `WorldTabletopFrame.SeatSide`, 0 -Z, 1 +X, 2 +Z, 3 -X) — through `BoardSeatOperand`
 (`WorldRuleHost.ReadBoardSeat`). A board laid out for one player's view authors
 the chair it is laid out for (the card table's one chair at -Z), so its layout,
@@ -937,7 +896,7 @@ compose and dissolve authority pairs) and `ControlApplicationLawTests.cs`
 (default set, capture-as-membership, mirror, dissolve-restores-default,
 revoke-driven dissolution, two-seat pad merge).
 
-**The context-button (`EngageChannel`) shape**: a world with a ZERO-SCREEN boot
+**Automatic screen engagement**: a world with a ZERO-SCREEN boot
 cannot gain a screen live for this — the render-provider capacity is probed and
 frozen at boot, so a screen added by `world.row.set screens` carries no live
 machine. Boot with the machine screen already declared (a scratch world copy,

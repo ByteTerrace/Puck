@@ -124,6 +124,31 @@ sampled orientation. The samples cover the authored move's translation. The volu
 swept by a rotating collider between samples belongs to
 [predicted sweep and frontier](../plans/readable-interaction.md#build-order).
 
+A surface hold tracks its current collider by default. A positive `trackDegrees`
+allows a new normal within that angle. A positive `edgeReach` clips upward
+motion when the body loses its surface that far above its hold probe.
+
+A kit action can aim a timed move at contact. A support query sweeps the body's
+volumes up, across and down, then checks support under its axis with
+`FixedStepUp.Stands`. A grip query casts along the selected surface tangent,
+sweeps to the candidate and checks that the grip is still within reach there.
+`WorldBody.ApplyEffects` prepares these destinations before applying any
+effect in the firing. A missing target leaves stamina and timers alone. Each
+subsequent sample still passes through the ordinary body sweep, which can
+shorten travel if the path encounters geometry.
+
+The query supplies displacement, a clearance point and a surface normal.
+The action chooses how far the path bends toward the clearance point (`via`),
+whether to bind the grip or turn toward it, and how much commanded speed to
+carry on arrival. The standard combines these controls with its hold and
+input gates in [player actions](../../worlds/standard/player/actions.puck).
+
+Body size transforms collision and render geometry. Each kit can multiply
+speed, launch velocity, gravity, vertical caps, medium response and reach
+independently through `motion.factors`. An omitted input reads one, `$size`
+reads the body's admitted size after growth clearance, and a body counter
+reads its current nonnegative value. The standard walker uses size for all six.
+
 `ShapeVelocity` reads the one unified velocity-shaping table,
 `FixedMotionTuning.Shaping` (`FixedBodyShaping[]`): the first row whose gate
 opens governs—a row with no `Across` facet shapes the whole vector through
@@ -159,6 +184,16 @@ The compiled predicates share the `ExpressionOp` comparisons and `ActionTriggerM
 with [State and rules](state.md). Authored enums use the strict by-name converter
 from Puck.Abstractions. The [project declaration](../../src/Puck.Physics/Puck.Physics.csproj)
 and [project map](../project-map.md) own the dependency list.
+
+### A body's local clock
+
+Set `bodies.localTimeRate` to the name of a `Counter` in `state.body`. Give the counter an initial value of 1 for normal time. A rule can write 0.5 to make that body travel for half a second during a world second, 0 to pause it, or a value above 1 to speed it up. An unbound clock runs at 1. Negative rates clamp to zero.
+
+The population samples the rate before stepping each body. Fractional engine ticks carry into the next step, including across checkpoints and authority transfers. Steering, motion programs, holds, timed moves, action timers and rigid integration consume the resulting duration. A projectile implemented as a swept body reads its own clock just like its launcher. Rigid contacts still meet in the same solve, with velocities expressed per world second for the solve and per local second in the body.
+
+A deformable net can bind its own `localTimeRate` to a scalar or world state cell. Its nodes, rest timer and opening consume that interval together. A rider follows the net's actual displacement on the previous step.
+
+World rules keep world time, so they can resume a paused body. The [standard field](../../worlds/standard/time-field.puck) chooses a rate from the spheres covering each body, excludes its own caster and restores normal time on exit.
 
 ## Contact and rigid-body kernels
 
@@ -289,8 +324,7 @@ without moving it, and a body standing on or walking level ground stays
 grounded through its ordinary sweep. A non-walkable surface in the band is not
 a contact, so a body beside a wall is not pressed into it.
 
-A walking body's `motion.groundSnap` is a downward reach, scaled with the
-body (0.3 m by default; zero disables it). The controller projects its walking
+A walking body's `motion.groundSnap` is a downward reach, scaled by the kit’s reach factor (0.3 m by default; zero disables it). The controller projects its walking
 velocity onto the support it stands on (`FixedStepUp.TryFollowSupport`: one
 sweep that does not move the body, and a snap only when nothing holds it there),
 then uses `FixedStepUp.TrySnap` where the completed step did not ground: one
@@ -439,7 +473,7 @@ contact alone cannot tell them apart: a round body resting on an edge meets a no
 does. What differs is the ground under the body's axis. On a face, level or sloped, the support's plane lies under
 the axis no deeper than its slope drops across the body's footprint; past an edge, the axis stands over the drop.
 `Stands` lowers a probe of radius `AxisProbeRadius` from the foot point through the field's own support distance and
-accepts ground within that depth. A mantle requires it of its landing (`WorldBody.TryBeginMantle`), so a top
+accepts ground within that depth. A mantle requires it of its landing (`WorldBody.TrySupportedStep`), so a top
 narrower than the landing's depth leaves the climber hanging rather than balanced on the far edge. A walking
 step-up does not: a walker keeps moving and rolls on over the kerb's near edge.
 

@@ -6,6 +6,25 @@ using Puck.World.Authoring;
 namespace Puck.World.Client;
 
 public static partial class WorldPlacementStamper {
+    // Opaque and glass surfaces share the moving root, while each layer gets its own field and materials.
+    internal static void EmitRootSurfaces(SdfProgramBuilder builder, CreationDocument document, int slot, bool[]? hidden,
+        bool textRuns, PackedFontAtlasCatalog? text, Func<ShapeDocument, int> materialFor, Func<TextRunDocument, int> textMaterial,
+        IReadOnlyList<TextLayoutResult>? textLayouts = null) {
+        if (!document.HasGlass) {
+            EmitRootSurface(builder, document, slot, hidden, textRuns, text, materialFor, textMaterial, textLayouts: textLayouts);
+            return;
+        }
+        var shapes = document.Shapes ?? [];
+        var opaqueHidden = shapes.Select((shape, index) => document.IsGlassShape(shape) || (hidden?[index] ?? false)).ToArray();
+        if (opaqueHidden.Contains(false) || textRuns) {
+            EmitRootSurface(builder, document, slot, opaqueHidden, textRuns, text, materialFor, textMaterial, textLayouts: textLayouts);
+        }
+        var glassHidden = shapes.Select((shape, index) => !document.IsGlassShape(shape) || (hidden?[index] ?? false)).ToArray();
+        if (glassHidden.Contains(false)) {
+            EmitRootSurface(builder, document, slot, glassHidden, false, text, materialFor, textMaterial, glass: true);
+        }
+    }
+
     // One immutable field in a moving root's units. Both rigid templates and whole-creation animation use this
     // emitter, so composition, text order, relief spacing and glass separation do not depend on the root's source.
     internal static void EmitRootSurface(SdfProgramBuilder builder, CreationDocument document, int slot, bool[]? hidden,

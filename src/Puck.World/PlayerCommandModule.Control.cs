@@ -618,7 +618,7 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: MoveStrafeCommand,
             forms: PlayerMoveStrafeForms,
-            description: $"{PlayerMoveStrafeForms.Spelling} — An action movement pair (Axis2D, +Y forward / +X strafe right) that preserves body heading and follows live camera yaw every tick, so lateral input is a true strafe and holding forward while looking turns the trajectory. A world's binding profile binds the left gamepad stick here (the Moth basis does); player.move remains available for latched movement-facing control.",
+            description: $"{PlayerMoveStrafeForms.Spelling} — An action movement pair (Axis2D, +Y forward / +X strafe right) that preserves body heading and follows live camera yaw every tick, so lateral input is a true strafe and holding forward while looking turns the trajectory. A world's binding profile binds the left gamepad stick here; player.move remains available for latched movement-facing control.",
             valueKind: CommandValueKind.Axis2D,
             handler: (context, args) => MoveRouter(
                 args: args,
@@ -646,7 +646,7 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: LookSteerCommand,
             forms: PlayerLookSteerForms,
-            description: $"{PlayerLookSteerForms.Spelling} — An action look channel (Axis2D, +X turns/looks right / +Y looks up): orbits the camera and, while deflected, writes its planar yaw into FaceX/FaceZ so horizontal look turns the upright body. A world's binding profile binds the right gamepad stick here (the Moth basis does); player.look remains available for authored free orbit.",
+            description: $"{PlayerLookSteerForms.Spelling} — An action look channel (Axis2D, +X turns/looks right / +Y looks up): orbits the camera and, while deflected, writes its planar yaw into FaceX/FaceZ so horizontal look turns the upright body. A world's binding profile binds the right gamepad stick here; player.look remains available for authored free orbit.",
             valueKind: CommandValueKind.Axis2D,
             handler: (context, args) => LookRouter(
                 args: args,

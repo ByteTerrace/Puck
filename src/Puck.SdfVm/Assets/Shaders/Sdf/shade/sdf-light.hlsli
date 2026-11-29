@@ -142,6 +142,7 @@ float3 sdfMeshReflectionSeen(SdfMeshProbes probes, float3 direction, float3 envi
 // GpuWork.FaceLightsVisited (puckCountLights). Declared here rather than beside sdfWorkLights, since frame/sdf-work.hlsli
 // is in the bake kernels' closure, whose bytecode keys the stored meshes.
 static uint sdfWorkFaceLights = 0u;
+static uint sdfWorkLightsWithoutResponse = 0u;
 
 struct SdfLightSource {
     uint kind;
@@ -608,6 +609,7 @@ SdfLightInputs sdfLightInputs(SdfLightSource light, SdfShadeSurface surface, boo
     inputs.reach = 1.0;
     inputs.probeShare = 1.0;
     inputs.visibility = 1.0;
+    inputs.specularDirection = inputs.direction;
     inputs.specularScale = 0.0;
     inputs.transmitted = float3(1.0, 1.0, 1.0);
     bool positional = sdfLightRanged(light.kind);
@@ -643,7 +645,8 @@ SdfLightInputs sdfLightInputs(SdfLightSource light, SdfShadeSurface surface, boo
         inputs.probeShare = sdfLightProbeVisibility(surface.probes, (uint)light.index);
         known = inputs.probeShare;
     }
-    inputs.none = ((positional && !lit) || (sdfLightRanged(light.kind) && (known == 0.0)));
+    inputs.none = positional && (!lit || known == 0.0);
+    if (inputs.none) return inputs;
     if (sdfLightRanged(light.kind)) {
         inputs.visibility = inputs.probeShare * surface.ambientOcclusion;
     } else if (light.kind == SDF_LIGHT_DIRECTIONAL) {
@@ -682,6 +685,7 @@ SdfLightResponse sdfLightResponse(SdfLightSource light, SdfShadeSurface surface,
     response.rim = float3(0.0, 0.0, 0.0);
     response.attenuation = 1.0;
     response.linework = 0.0;
+    if (inputs.none) return response;
 
     float3 normal = surface.normal;
 

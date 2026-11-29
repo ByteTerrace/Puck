@@ -302,7 +302,7 @@ public sealed class RecipientOracleLawTests {
                         new ActionEffect.SetState("turn", Expression: ExpressionProgram.Parse(text: "1 - turn"))], Mode: ActionTriggerMode.Edge),
                 ],
                 SearchRaw = new WorldSearchSection(Jobs: [new WorldSearchRow(Name: "search", Tokens: "pieceCell", Board: "board", Turn: "turn",
-                    Verdict: "verdict", Depth: 2, Score: ExpressionProgram.Parse(text: "count(vault, c -> c > 0)"), Best: "best")]),
+                    Verdict: "verdict", Shapes: [new WorldSearchShape.Relocate(Displace: true)], Depth: 2, Score: ExpressionProgram.Parse(text: "count(vault, c -> c > 0)"), Best: "best")]),
             };
             Assert.True(WorldDefinitionValidator.TryValidateLocally(document, out var reason), reason);
             var compilation = WorldRuleCompilation.Compile(document);

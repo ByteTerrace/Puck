@@ -1,11 +1,7 @@
 // The standard free camera, a library. `freeCamera(...)` authors what a seat needs to leave its body and fly a camera of its
-// own: the `camera` seat-mode family whose `free` state targets the camera control application, the first-person camera
-// program that application resolves through (`views.cameraRig`), a camera body per local seat (`camera-seat-<slot>`, an
-// inhabited placement the engine's camera application possesses), the kit that body flies by, and the key that toggles it
-// (`player.camera`). The engine's part is the possession (`player.mode camera free`, `player.camera`): the seat's own body
-// idles, the camera body's pose is what the seat sees and hears through, and its movement channels fly it. Everything a
-// world might want different (the speed, the lens, where the camera rests, the key) is a parameter or a row it refines by id.
-//
+// own. Its mode assigns each seat an inhabited placement and selects the named view program. The route uses the
+// same possession and input barrier as other seat modes.
+
 // It lives in a document of the importing world, which also owns the population: the camera bodies are inhabitants, so the
 // world's `bodies.capacity` grows by `freeCameraBodies`, and the document that expands this template is imported ahead of
 // the world's other inhabited placements so the camera takes the population's highest slot and every other body keeps its
@@ -21,24 +17,24 @@ import "kits"
 
 let freeCameraBodies = 1
 
-template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "free-camera", rig = "free-camera", flySpeed = 8, runMultiplier = 4, fieldOfView = 1.1) {
+template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "free-camera", rig = "free-camera", flySpeed = 8, runMultiplier = 4, fieldOfView = 1.1, placementPrefix = "camera-seat") {
   seatModes [
     {
       name: "camera"
       defaultState: "seat"
-      states [{ name: "seat" }, { name: "free", target: "camera" }]
+      states [{ name: "seat" }, { name: "free", possess: map(range(0, seats), slot => $"{placementPrefix}-{slot}"), camera: rig }]
     }
   ]
 
   views {
-    cameraRig {
+    programs [{
       name: rig
       version: "puck.camera.program.v1"
       operations [
         lookAt(focusDistance: 1)
         fieldOfView(fieldOfViewRadians: fieldOfView)
       ]
-    }
+    }]
   }
 
   // A camera has no volume to collide with and nothing to stand on: free flight, one hold cancelling gravity whole, so it
@@ -94,7 +90,7 @@ template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "f
       name: bead
       scale: 1
       source: creation(prototypeId: bead)
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     }
   ]
 
@@ -102,7 +98,7 @@ template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "f
   // would hold still under its pilot.
   placements {
     for slot in range(0, seats) {
-      placement $"camera-seat-{slot}" {
+      placement $"{placementPrefix}-{slot}" {
         prototype: bead
         position: rest
         inhabit {

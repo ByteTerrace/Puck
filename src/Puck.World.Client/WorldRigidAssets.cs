@@ -30,7 +30,6 @@ public sealed partial class WorldRigidAssets {
         public bool[]? Hidden;
         public int Slot;
         public int Surfaces;
-        public float BakeScale;
 
         public readonly WorldPickTarget Target;
 

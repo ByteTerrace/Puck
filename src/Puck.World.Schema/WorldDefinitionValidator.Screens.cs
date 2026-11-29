@@ -12,15 +12,14 @@ public static partial class WorldDefinitionValidator {
         var deferredSink = run.Deferred;
         var scope = DeclaredScreenScope(definition, run.Machines);
         var allChannelNames = DeclaredNames(rows: definition.Channels, name: static channel => channel.Name);
-        // The kits a screen route may name: only a kit carrying a pad map assigns channels a meaning at a machine,
-        // so a route naming any other kit would compile to an empty pad and silently press nothing.
+        // A named kit assigns meaning through its authored map, which may be empty.
         var padKits = new Dictionary<string, IReadOnlyDictionary<string, WorldPadElement>>(comparer: StringComparer.Ordinal);
 
         foreach (var padKit in definition.Kits) {
-            if (padKit is { Name: { Length: > 0 } padKitName, PadRaw: { Count: > 0 } pad }) {
+            if (padKit is { Name: { Length: > 0 } padKitName }) {
                 _ = padKits.TryAdd(
                     key: padKitName,
-                    value: pad
+                    value: padKit.Pad
                 );
             }
         }
@@ -33,6 +32,10 @@ public static partial class WorldDefinitionValidator {
             if (screen is null) {
                 errors.Add(item: $"{path} is required.");
                 continue;
+            }
+
+            if (screen.Parent is { } parent && WorldDefinitionRows.FindPlacement(definition.Placements, parent) is null) {
+                errors.Add($"{path}.parent names unknown placement '{parent}'.");
             }
 
             if (
@@ -106,6 +109,14 @@ public static partial class WorldDefinitionValidator {
                 padKits: padKits,
                 errors: errors
             );
+            if (screen.Route.Frames is { } frames) {
+                var seen = new HashSet<WorldScreenEngagementFrame>();
+                foreach (var frame in frames) {
+                    if (!Enum.IsDefined(frame) || !seen.Add(frame) || (frame == WorldScreenEngagementFrame.Held && screen.Carry?.Camera is null)) {
+                        errors.Add(item: $"{path}.route.frames contains an invalid, duplicate, or unavailable view '{frame}'.");
+                    }
+                }
+            }
             ValidateMagazine(
                 definition: definition,
                 magazine: screen.Magazine,
@@ -415,8 +426,8 @@ public static partial class WorldDefinitionValidator {
                     if (!VectorFunctions.IsFinite(vector: firstPerson.EyePoint)) {
                         errors.Add(item: $"{opPath}.eyePoint must contain finite coordinates.");
                     }
-                    RequirePositive(value: firstPerson.TransitionSeconds, name: new Subject(Member: ".transitionSeconds", Path: opPath), errors: errors);
-                    RequirePositive(value: firstPerson.HideRadius, name: new Subject(Member: ".hideRadius", Path: opPath), errors: errors);
+                    RequireNonNegative(value: firstPerson.TransitionSeconds, name: new Subject(Member: ".transitionSeconds", Path: opPath), errors: errors);
+                    RequireNonNegative(value: firstPerson.HideRadius, name: new Subject(Member: ".hideRadius", Path: opPath), errors: errors);
                     JudgeScalar(definition: definition, errors: errors, field: WorldValueFields.FirstPersonActive,
                         path: $"{opPath}.active", scalar: firstPerson.Active);
                     break;
@@ -801,13 +812,27 @@ public static partial class WorldDefinitionValidator {
             );
         }
     }
-    // The engage-route policy: a finite non-negative radius, plus authored channel names (kebab-case, non-empty),
-    // plus the channel MASK (channelNames must resolve) and the pad KIT reference (padKits must carry it).
-    // engageChannel is CONSUMED (WorldServer.ResolveEngageProbes resolves it against the same declared-channel
-    // ordinal table), so it is held to the same "must resolve" bar — a misspelled name is otherwise a silent,
-    // permanent no-op. The engage channel's press also leaves the screen it engaged, so the route's kit may not play
-    // it as a pad button. cycleChannel stays unconsumed (no reader exists yet) and keeps its lighter kebab-case-only
-    // bar.
+    private static void ValidateRouteInteraction(WorldRouteInteraction? interaction, WorldRouteDistance? distance, string path, ISet<string> channels, List<string> errors) {
+        if (interaction is { } policy) {
+            CheckChannel(policy.Enter, "enter");
+            CheckChannel(policy.Leave, "leave");
+        }
+        if (distance?.Axis is { } axis &&
+            (!VectorFunctions.IsFinite(vector: axis) || Puck.Maths.FixedVector3.FromVector3(value: axis) == Puck.Maths.FixedVector3.Zero)) {
+            errors.Add(item: $"{path}.distance.axis must be finite and nonzero in fixed point.");
+        }
+
+        if (distance?.HalfDepth is { } depth && (distance.Axis is null || !float.IsFinite(depth) || depth < 0f)) {
+            errors.Add(item: $"{path}.distance.halfDepth requires an axis and a finite non-negative distance.");
+        }
+
+        void CheckChannel(string? channel, string member) {
+            if (channel is not null && !channels.Contains(channel)) {
+                errors.Add(item: $"{path}.interaction.{member} '{channel}' names no declared channel.");
+            }
+        }
+    }
+
     private static void ValidateRoute(WorldScreenRoute route, WorldScreenSource? source, string path, ISet<string> channelNames, IReadOnlyDictionary<string, IReadOnlyDictionary<string, WorldPadElement>> padKits, List<string> errors) {
         RequireNonNegative(
             value: route.EngageRadius,
@@ -823,29 +848,15 @@ public static partial class WorldDefinitionValidator {
             WorldPointerRegion.Validate(errors: errors, path: $"{path}.regions", regions: regions);
         }
 
-        ValidateChannel(
-            channel: route.EngageChannel,
-            name: $"{path}.engageChannel",
-            errors: errors
-        );
+        ValidateRouteInteraction(route.Interaction, route.Distance, path, channelNames, errors);
         ValidateChannel(
             channel: route.CycleChannel,
             name: $"{path}.cycleChannel",
             errors: errors
         );
 
-        if (
-            (route.EngageChannel is { Length: > 0 } engageChannel) &&
-            !channelNames.Contains(item: engageChannel)
-        ) {
-            errors.Add(item: $"{path}.engageChannel '{engageChannel}' names no declared channel.");
-        }
-
-        if (
-            !route.Engageable &&
-            ((route.EngageChannel is not null) || (route.CycleChannel is not null))
-        ) {
-            errors.Add(item: $"{path} names an engageChannel/cycleChannel but engageable is false — a screen cannot answer a gesture it can never be engaged from.");
+        if (!route.Engageable && (route.Interaction is not null || route.CycleChannel is not null)) {
+            errors.Add(item: $"{path} must be engageable to name an interaction or cycleChannel.");
         }
 
         if (route.Channels is { } mask) {
@@ -865,12 +876,12 @@ public static partial class WorldDefinitionValidator {
                 key: kit,
                 value: out var pad
             )) {
-                errors.Add(item: $"{path}.kit '{kit}' names no kit carrying a pad map.");
+                errors.Add(item: $"{path}.kit '{kit}' names no declared kit.");
             } else if (
-                (route.EngageChannel is { Length: > 0 } padEngageChannel) &&
-                pad.ContainsKey(key: padEngageChannel)
+                (route.Interaction?.Leave is { Length: > 0 } leave) &&
+                pad.ContainsKey(key: leave)
             ) {
-                errors.Add(item: $"{path}.engageChannel '{padEngageChannel}' is a pad button of kit '{kit}': the engage channel's press also leaves the screen, so it cannot also play it.");
+                errors.Add(item: $"{path}.interaction.leave '{leave}' is a pad button of kit '{kit}'.");
             }
         }
         if (route.Input == SourceDestination.Passthrough) {
@@ -1593,24 +1604,9 @@ public static partial class WorldDefinitionValidator {
             );
         }
 
-        if (views.CameraRig is { } cameraRig) {
-            ValidateProgram(
-                curveNames: curveNames,
-                definition: definition,
-                dynamicsNames: dynamicsNames,
-                errors: errors,
-                path: "views.cameraRig",
-                placementIds: placementIds,
-                program: cameraRig
-            );
-
-            if (
-                (cameraRig.OrbitOp is not null) ||
-                (cameraRig.OffsetOp is not null) ||
-                (cameraRig.PathOp is not null)
-            ) {
-                errors.Add(item: "views.cameraRig must author no 'orbit', 'offset', or 'path' op — it is the first-person rig a camera-targeting mode state resolves through, sitting exactly at the possessed body's own pose.");
-            }
+        if (views.PatrolSamples is { } samples && (samples.Count > WorldPatrolSample.MaxAdditional ||
+            samples.Any(sample => !(sample.X >= 0f && sample.X <= 1f && sample.Y >= 0f && sample.Y <= 1f)))) {
+            errors.Add(item: $"views.patrolSamples accepts up to {WorldPatrolSample.MaxAdditional} viewport points with coordinates in [0, 1].");
         }
 
         var graphNames = ValidateGraphs(

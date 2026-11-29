@@ -52,9 +52,9 @@ public sealed partial class SdfSkyEnvironmentLawTests {
     public void ALinearGradientProjectsToItsAnalyticHarmonics() {
         // The default look, ground at -1 and zenith at +1: f(y) = mean + half · y, whose projection is the mean times
         // Y00 · 4π and half times Y1-1's normalization times the integral of y², 4π/3, with nothing in any other harmonic.
-        var sky = new SdfSky();
-        var ground = (SdfSky.DefaultGroundColor * SdfSky.DefaultLuminance);
-        var zenith = (SdfSky.DefaultZenithColor * SdfSky.DefaultLuminance);
+        var sky = SdfEnvironmentFixture.GradientSky();
+        var (ground, _) = sky.First<SdfSkyGradient>().Stop(index: 0);
+        var (zenith, _) = sky.First<SdfSkyGradient>().Stop(index: 1);
         var coefficients = Project(sky: sky);
         var mean = (0.5f * (ground + zenith));
         var half = (0.5f * (zenith - ground));
@@ -67,12 +67,12 @@ public sealed partial class SdfSkyEnvironmentLawTests {
     }
     [Fact]
     public void ALookupReadsASmoothSkyWithinHalfADisplayCodeInEveryDirection() {
-        var sky = new SdfSky();
+        var sky = SdfEnvironmentFixture.GradientSky();
         var map = Render(block: out _, sky: sky);
         var worst = 0f;
 
         foreach (var direction in Directions()) {
-            worst = MathF.Max(x: worst, y: Error(actual: (SdfSkyEnvironment.Sample(direction: direction, map: map) / SdfSky.DefaultLuminance), expected: SdfSkyEnvironment.Gradient(direction: direction, gradient: SdfSky.DefaultGradient)));
+            worst = MathF.Max(x: worst, y: Error(actual: (SdfSkyEnvironment.Sample(direction: direction, map: map) / SdfSky.DefaultLuminance), expected: SdfSkyEnvironment.Gradient(direction: direction, gradient: SdfEnvironmentFixture.Gradient(scale: 1f))));
         }
 
         Assert.InRange(actual: worst, high: HalfDisplayCode, low: 0f);
@@ -121,7 +121,7 @@ public sealed partial class SdfSkyEnvironmentLawTests {
     public void FogTowardABrightBodyReadsTheGradientAlone() {
         // A disc fifty times the sky's brightest channel on the default sun: the fog about it, out to ten degrees, is the
         // gradient's within the lookup's bound, so no texel holds the disc.
-        var sky = new SdfSky();
+        var sky = SdfEnvironmentFixture.GradientSky();
 
         _ = sky.Add(blend: SdfSkyBlend.Add, label: "disc", parameters: new SdfSkyDisc { Intensity = (50f * SdfSky.DefaultLuminance), Light = 0 }, visibility: SdfSkyVisibility.Both);
 
@@ -136,7 +136,7 @@ public sealed partial class SdfSkyEnvironmentLawTests {
                 continue;
             }
 
-            worst = MathF.Max(x: worst, y: Error(actual: (SdfSkyEnvironment.Sample(direction: direction, map: map) / SdfSky.DefaultLuminance), expected: SdfSkyEnvironment.Gradient(direction: direction, gradient: SdfSky.DefaultGradient)));
+            worst = MathF.Max(x: worst, y: Error(actual: (SdfSkyEnvironment.Sample(direction: direction, map: map) / SdfSky.DefaultLuminance), expected: SdfSkyEnvironment.Gradient(direction: direction, gradient: SdfEnvironmentFixture.Gradient(scale: 1f))));
         }
 
         Assert.InRange(actual: worst, high: HalfDisplayCode, low: 0f);
@@ -159,7 +159,7 @@ public sealed partial class SdfSkyEnvironmentLawTests {
         var map = new Vector3[SdfSkyEnvironment.Texels];
 
         layers ??= new SdfSkyLayer[SdfSky.MaxLayers];
-        sky.Pack(block: out block, details: new SdfSkyDetails(), farDistance: 40f, layers: layers, lights: SdfLights.Default());
+        sky.Pack(block: out block, details: new SdfSkyDetails(), farDistance: 40f, layers: layers, lights: SdfEnvironmentFixture.ShadowedDirectional());
         SdfSkyEnvironment.Render(block: in block, layers: layers, map: map);
 
         return map;

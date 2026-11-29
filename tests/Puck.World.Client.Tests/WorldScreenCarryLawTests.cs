@@ -112,7 +112,7 @@ public sealed class WorldScreenCarryLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-                CatalogRig: 0,
+
                 Continuity: EntityContinuity.Continuous,
                 Facts: Physics.Motion.BodyFacts.Grounded,
                 Generation: 1,
@@ -294,7 +294,6 @@ public sealed class WorldScreenCarryLawTests {
             Client.DeliverDefinition(definition: definition, version: new WorldDocumentVersion(Activation: m_activation, Sequence: m_sequence), stream: default);
             m_emitter = new WorldSceneEmitter(
                 animator: Pool,
-                audio: new SilentAudio(),
                 client: Client,
                 continuum: new WorldContinuum(
                     Client,
@@ -331,7 +330,7 @@ public sealed class WorldScreenCarryLawTests {
                     Entries: ((EntitySnapshot[])[new EntitySnapshot(
                         Active: true,
                         BodyColor: Vector3.One,
-                        CatalogRig: 0,
+
                         Continuity: EntityContinuity.Continuous,
                         Generation: 1,
                         Index: 0,

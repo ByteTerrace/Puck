@@ -77,7 +77,7 @@ public sealed class WorldSkyLayerLawTests {
     [Fact]
     public void MutedAutomaticDiscStaysMutedAfterShadowSelection() {
         var definition = Fixtures.BuildDocument() with {
-            RenderRaw = new WorldRenderDefaults(Sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(Intensity: 1f)])),
+            RenderRaw = new WorldRenderDefaults(Sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: 1f)])),
         };
         var mirror = ClientFixtures.StateMirror(definition);
         var layers = new WorldSkyAudition();

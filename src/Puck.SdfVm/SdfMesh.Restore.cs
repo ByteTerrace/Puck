@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 
@@ -21,6 +22,31 @@ namespace Puck.SdfVm;
 // buffer being the view's memory manager. The members, vertex members and influences are kept for the mesh's
 // lifetime and need no hold.
 public sealed partial record SdfMesh {
+    // A remapped mesh can share geometry with another paint. Its palette belongs to that mesh and level
+    // and survives streaming of the triangle planes. The weak key follows the lifetime of the mesh header.
+    // Keep this read-side cache out of the mesh type initializer, which runs in the contouring bake.
+    private static class Palettes {
+        internal static readonly CodeDerivedTable<SdfMesh, uint[][]> Levels = new();
+    }
+
+    internal ReadOnlySpan<uint> MaterialOffsets(int level) {
+        if (!HasTriangleMaterials || Lost) { return [0u]; }
+        var levels = Palettes.Levels.GetValue(this, static mesh => new uint[mesh.Levels.Count + 1][]);
+        if (Volatile.Read(ref levels[level]) is { } cached) { return cached; }
+
+        using var held = Hold();
+        var triangles = held.LevelMaterials(level).Span;
+        if (triangles.IsEmpty) { return [0u]; }
+        var offsets = new HashSet<uint>();
+        var last = triangles[0];
+        offsets.Add(last);
+        foreach (var material in triangles[1..]) {
+            if (material != last) { offsets.Add(material); last = material; }
+        }
+        var palette = offsets.ToArray();
+        return Interlocked.CompareExchange(ref levels[level], palette, null) ?? palette;
+    }
+
     private Restorable? m_restorable;
 
     // A mesh prints its counts: its joined indices may be absent and its planes let go.
@@ -101,9 +127,13 @@ public sealed partial record SdfMesh {
     /// (<see cref="ReleaseIdle"/>): long enough for the reads that follow a landing to find them resident.</summary>
     public const double IdleSeconds = 5.0;
 
-    // The planes waiting to go, oldest first, each with the stamp of the idling it was queued for.
+    // First deadlines arrive in clock order and take constant time to enqueue. Only a deadline extended by a
+    // later reader needs ordered reinsertion. Across both queues a storage has at most one pending timer.
     private static readonly Queue<(Restorable Storage, long Stamp)> Idle = new();
     private static readonly Lock IdleGate = new();
+    private static class Renewed {
+        internal static readonly PriorityQueue<Restorable, long> Due = new();
+    }
 
     /// <summary>Lets go of the planes of every published mesh that has stood unneeded for <see cref="IdleSeconds"/>, or of
     /// every unneeded one when <paramref name="all"/> is set (the host account's trim): a residency calls it once a frame.
@@ -113,13 +143,16 @@ public sealed partial record SdfMesh {
         var cutoff = (all ? long.MaxValue : (System.Diagnostics.Stopwatch.GetTimestamp() - ((long)(IdleSeconds * System.Diagnostics.Stopwatch.Frequency))));
 
         while (true) {
-            (Restorable Storage, long Stamp) next;
+            Restorable next;
 
             lock (IdleGate) {
-                if (!Idle.TryPeek(result: out next) || (next.Stamp > cutoff)) { return; }
-                _ = Idle.Dequeue();
+                if (Idle.TryPeek(out var first) && first.Stamp <= cutoff) {
+                    next = Idle.Dequeue().Storage;
+                } else if (Renewed.Due.TryPeek(out _, out var stamp) && stamp <= cutoff) {
+                    next = Renewed.Due.Dequeue();
+                } else { return; }
             }
-            next.Storage.FreeIfIdle(cutoff: cutoff, stamp: next.Stamp);
+            next.FreeIfIdle(cutoff);
         }
     }
 
@@ -149,6 +182,7 @@ public sealed partial record SdfMesh {
         private int m_needs;
         // When the planes last stood resident with no need, which names their entry in the idle queue.
         private long m_idleSince;
+        private bool m_idleQueued;
         // Written under the gate; read without it, so the frame thread never waits on a restore's copy. The write that
         // makes it Resident follows the copy, so a reader that sees Resident sees the restored parts.
         private volatile State m_state;
@@ -207,18 +241,30 @@ public sealed partial record SdfMesh {
                 if ((--m_needs == 0) && (m_state == State.Resident) && (m_bytes > 0)) { IdleUnderGate(); }
             }
         }
-        // Lets the planes go if they have stood unneeded since the stamp their idling was queued with, no later than the
-        // cutoff; a need taken since, or a later idling, keeps them.
-        public void FreeIfIdle(long stamp, long cutoff) {
+        // The first deadline has passed. Release, cancel an active reader's timer, or arm its latest idle time.
+        public void FreeIfIdle(long cutoff) {
             lock (m_gate) {
-                if ((m_needs == 0) && (m_state == State.Resident) && (m_bytes > 0) && (m_idleSince == stamp) && (stamp <= cutoff)) { FreeUnderGate(); }
+                m_idleQueued = false;
+                if (m_needs != 0 || m_state != State.Resident || m_bytes == 0) { return; }
+                if (m_idleSince <= cutoff) { FreeUnderGate(); }
+                else {
+                    lock (IdleGate) { Renewed.Due.Enqueue(element: this, priority: m_idleSince); }
+                    m_idleQueued = true;
+                }
             }
         }
         // Under the gate, with no need held: queues the planes to go once they have stood unneeded for IdleSeconds, so the
         // reads that follow a landing (the irradiance scene's build, the trace judge) find them resident.
         private void IdleUnderGate() {
-            m_idleSince = System.Diagnostics.Stopwatch.GetTimestamp();
-            lock (IdleGate) { Idle.Enqueue(item: (this, m_idleSince)); }
+            if (m_idleQueued) {
+                m_idleSince = System.Diagnostics.Stopwatch.GetTimestamp();
+                return;
+            }
+            lock (IdleGate) {
+                m_idleSince = System.Diagnostics.Stopwatch.GetTimestamp();
+                Idle.Enqueue((this, m_idleSince));
+            }
+            m_idleQueued = true;
         }
         // Takes a need and returns once the parts are resident or lost: a restore no worker has started runs on the
         // caller, one a worker is running is waited for.

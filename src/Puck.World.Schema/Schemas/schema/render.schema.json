@@ -51,7 +51,7 @@
       "default": null
     },
     "lighting": {
-      "description": "The scene\u0027s direct lights and curvature shading. Optional, and every field within it is optional individually \u2014 an absent section, or an absent field within it, resolves to SdfFrame\u0027s pinned default for that field, so a world renders unchanged until it authors one.",
+      "description": "The scene\u0027s direct lights and curvature shading. Absent contributes neither.",
       "type": [
         "object",
         "null"
@@ -134,7 +134,7 @@
       "title": "WorldRenderLighting"
     },
     "sky": {
-      "description": "The repeatable sky-layer stack. Optional; an absent section renders the default look, the two-stop gradient SdfSky starts from, as data the kernels read like any authored sky.",
+      "description": "The repeatable sky-layer stack. Absent contributes zero sky radiance.",
       "type": [
         "object",
         "null"
@@ -246,7 +246,7 @@
       "title": "WorldRenderEnvironment"
     },
     "atmosphere": {
-      "description": "Fog, height fog, haze and a medium between the camera and what it sees. An absent section renders the default fog; an authored section contains exactly the kinds it states.",
+      "description": "Fog, height fog, haze and a medium between the camera and what it sees. An absent section gives clear air.",
       "type": [
         "object",
         "null"
@@ -261,7 +261,7 @@
           "properties": {
             "density": {
               "$ref": "./common.schema.json#/$defs/BindableScalar",
-              "description": "The density per world unit, at the base when Height is authored. Absent is the default look\u0027s density.",
+              "description": "The density per world unit, at the base when Height is authored. Absent is zero.",
               "default": null
             },
             "color": {
@@ -276,7 +276,7 @@
             },
             "luminance": {
               "$ref": "./common.schema.json#/$defs/BindableScalar",
-              "description": "The luminance, in nits, an authored Color of one in-scatters at. Absent is SdfSky.DefaultLuminance; a fog that reads the sky takes the sky\u0027s own.",
+              "description": "The luminance, in nits, an authored Color of one in-scatters at. Absent is zero for a supplied colour. Fog that reads the sky takes the sky\u0027s own radiance.",
               "default": null
             },
             "anisotropy": {
@@ -303,7 +303,7 @@
             },
             "anisotropy": {
               "$ref": "./common.schema.json#/$defs/BindableScalar",
-              "description": "The Henyey-Greenstein anisotropy of its scattering toward the bodies, in [0, 0.9]: zero scatters alike in every direction. Absent is SdfAtmosphere.DefaultHazeAnisotropy.",
+              "description": "The Henyey-Greenstein anisotropy of its scattering toward the bodies, in [0, 0.9]: zero, the default, scatters alike in every direction.",
               "default": null
             },
             "height": {
@@ -330,17 +330,22 @@
             },
             "extinction": {
               "$ref": "./common.schema.json#/$defs/BindableScalar",
-              "description": "The extinction per world unit below the surface. Absent is SdfAtmosphere.DefaultMediumExtinction.",
+              "description": "The extinction per world unit below the surface. Absent is zero.",
               "default": null
             },
             "color": {
               "$ref": "./common.schema.json#/$defs/BindableColor",
-              "description": "BindableColor\u0027s grammar: the colour the medium in-scatters, which a deep view through it reaches. Absent is SdfAtmosphere.DefaultMediumColor.",
+              "description": "BindableColor\u0027s grammar: the colour the medium in-scatters, which a deep view through it reaches. Absent is white at the supplied luminance.",
               "default": null
             },
             "luminance": {
               "$ref": "./common.schema.json#/$defs/BindableScalar",
-              "description": "The luminance, in nits, a Color of one in-scatters at. Absent is SdfSky.DefaultLuminance.",
+              "description": "The luminance, in nits, a Color of one in-scatters at. Absent is zero.",
+              "default": null
+            },
+            "radiance": {
+              "$ref": "./common.schema.json#/$defs/DocumentVector3",
+              "description": "The linear RGB in-scatter in nits. Supply this or the colour and luminance.",
               "default": null
             }
           },
@@ -401,7 +406,7 @@
       "default": null
     },
     "shadowLights": {
-      "description": "The boot number of held shadow slots, from 0 through 4; one keeps the pinned sun selected.",
+      "description": "The boot number of held directional shadow slots, from 0 through 4.",
       "type": "integer",
       "default": 1
     },
@@ -572,7 +577,7 @@
       "default": 1
     },
     "exposure": {
-      "description": "The camera exposure each view maps the luminance it shades to the display by, before the tone curve. Absent is a manual exposure at SdfExposure.DefaultEv100, a sunlit day\u0027s.",
+      "description": "The camera exposure each view maps the luminance it shades to the display by, before the tone curve. Absent applies a gain of one.",
       "type": [
         "object",
         "null"
@@ -593,7 +598,7 @@
         },
         "ev100": {
           "$ref": "./common.schema.json#/$defs/BindableScalar",
-          "description": "The manual exposure value at ISO 100, in [\u22126, 20]: about 15 for a sunlit day, 7 for a lit room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent is SdfExposure.DefaultEv100, or with automatic exposure the middle of its bounds.",
+          "description": "The manual exposure value at ISO 100, in [\u22126, 20]: about 15 for a sunlit day, 7 for a lit room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent applies a gain of one in Manual mode. Auto starts in the middle of its bounds.",
           "default": null
         },
         "minimum": {
@@ -612,7 +617,7 @@
           "default": null
         },
         "adaptation": {
-          "description": "The time constant an automatic exposure eases toward its meter with, in seconds, in [0, 60]; zero follows the meter at once. Absent is SdfExposure.DefaultAdaptation.",
+          "description": "The time constant an automatic exposure eases toward its meter with, in seconds, in [0, 60]; zero follows the meter at once. Absent is zero.",
           "type": [
             "number",
             "null"
@@ -958,6 +963,59 @@
     "reflections": {
       "$ref": "./common.schema.json#/$defs/SdfScreenReflections",
       "description": "The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset\u0027s row replaces it. Absent, every view reflects the irradiance volume alone.",
+      "default": null
+    },
+    "ambientObscurance": {
+      "description": "The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "radius": {
+          "description": "The maximum search radius in world units.",
+          "type": "number"
+        },
+        "strength": {
+          "description": "The exponential visibility falloff per unit of measured obscurance.",
+          "type": "number"
+        },
+        "distanceShare": {
+          "description": "The largest search radius as a fraction of the distance to the surface. Zero leaves the world-space radius unchanged.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "default": null,
+      "title": "SdfAmbientOcclusion"
+    },
+    "screenStandby": {
+      "description": "The appearance of screen surfaces while they have no picture. Absent is black.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "color": {
+          "$ref": "./common.schema.json#/$defs/DocumentVector3",
+          "description": "The display-linear RGB colour under full light, each component from zero to one."
+        },
+        "keyShare": {
+          "description": "The share of that colour modulated by the primary light\u0027s directional visibility.",
+          "type": "number",
+          "default": 0
+        }
+      },
+      "required": [
+        "color"
+      ],
+      "additionalProperties": false,
+      "default": null,
+      "title": "WorldScreenStandby"
+    },
+    "surface": {
+      "$ref": "./common.schema.json#/$defs/SdfSurfaceQuality",
+      "description": "The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
       "default": null
     }
   },

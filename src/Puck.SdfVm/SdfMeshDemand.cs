@@ -30,7 +30,7 @@ public sealed class SdfMeshDemand {
     public const float NearDistance = 0.25f;
 
     /// <summary>The fraction a view's frustum sides are widened by where the view demands only inside it
-    /// (<see cref="SdfViewSnapshot.DemandWithinView"/>): half as wide again, so the viewer's next steps find the meshes
+    /// for detail: half as wide again, so the viewer's next steps find the meshes
     /// beside the aperture's edge at the tier their view asks.</summary>
     public const float WithinViewMargin = 0.5f;
 
@@ -198,7 +198,7 @@ public sealed class SdfMeshDemand {
     /// renders (<see cref="SdfFrameContent.DemandViews"/>): each view's eye, and its pixels a metre one metre in front of
     /// it, from the height its sizes are measured in (<see cref="SdfViewSnapshot.DemandHeight"/>) or else its share of
     /// the output's height, and its field of view. A view that demands only inside its frustum
-    /// (<see cref="SdfViewSnapshot.DemandWithinView"/>) demands nothing of a box wholly outside it, widened by
+    /// demands nothing of a box wholly outside it, widened by
     /// <see cref="WithinViewMargin"/> and begun at its near plane. The points keep the views' order, so the first is the
     /// primary seat's while that seat is presented here. Each view is matched to the point it held before by its source
     /// and cut, or by its place among the views with none: a matched point's moves add to the odometers
@@ -225,6 +225,7 @@ public sealed class SdfMeshDemand {
         var others = frame.Content.DemandViews;
         var total = (views.Count + others.Count);
         var count = 0;
+        var undisplayed = 0;
 
         if (m_staged.Length < total) {
             var capacity = ArrayCapacity.Grown(m_staged.Length, total);
@@ -238,19 +239,20 @@ public sealed class SdfMeshDemand {
             var camera = view.Camera;
             var tan = camera.TanHalfFieldOfView;
 
-            if (view.Elsewhere || !(view.Region.Height > 0f) || !(tan > 0f) || !float.IsFinite(f: camera.Position.X)) { continue; }
+            if (!view.HasDisplayDemand || !(tan > 0f) || !float.IsFinite(f: camera.Position.X)) { continue; }
 
-            var focal = ((((view.DemandHeight > 0f) ? view.DemandHeight : MathF.Max(x: 1f, y: (view.Region.Height * height))) * 0.5f) / tan);
-            var within = view.DemandWithinView;
-            var held = (within ? (camera with { Near = (camera.Near * SdfMeshCull.NearKeeps) }) : camera);
+            var focal = ((MathF.Max(1f, view.DetailHeight(height)) * 0.5f) / tan);
+            if (view.DisplayHeight == 0f) { undisplayed++; }
+            var held = camera with { Near = camera.Near * SdfMeshCull.NearKeeps };
 
-            m_staged[count] = new Viewpoint(Camera: held, Eye: camera.Position, Focal: focal, Framed: true, Within: within);
+            m_staged[count] = new Viewpoint(Camera: held, Eye: camera.Position, Focal: focal, Framed: true, Within: true);
             m_stagedSources[count] = view.Source;
             m_stagedCuts[count] = view.CutRevision;
             count++;
         }
         for (var index = count; (index < m_stagedCount); index++) { m_stagedSources[index] = null; }
         m_stagedCount = count;
+        if (undisplayed > 0) { SdfResidencyWork.ProcessWork.Add(kind: SdfResidencyWork.UndisplayedDemandPoints, amount: undisplayed); }
         m_stagedOwed = true;
     }
     // Applies the staged observation to the points, when one is staged: each staged view is matched to the point it held
@@ -648,7 +650,7 @@ public sealed class SdfMeshDemand {
     /// <param name="index">The point, below <see cref="Count"/>.</param>
     /// <returns>The pixels a metre.</returns>
     public float PixelsPerMetre(int index) => m_focal[index];
-    /// <summary>Returns whether a demand point demands only inside its view (<see cref="SdfViewSnapshot.DemandWithinView"/>).</summary>
+    /// <summary>Returns whether a demand point is bounded by a camera. A point placed without a view is omnidirectional.</summary>
     /// <param name="index">The point, below <see cref="Count"/>.</param>
     /// <returns><see langword="true"/> for a point bounded to its view's frustum.</returns>
     public bool WithinView(int index) => m_within[index];

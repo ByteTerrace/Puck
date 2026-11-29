@@ -56,6 +56,7 @@
 // an engaged terminal's own screen into a typed command line every onlooker sees, and a world that does so also lists
 // `terminalConsoleFamily()` in its `inputModes` and gives the terminal's screen a terminal mode to respond with.
 import "terminal-console"
+import "route-interaction"
 import "../reach"
 
 // The most terminals one world declares: the register's range, and the engaged state's.
@@ -118,7 +119,9 @@ function terminalDistance(halfHeight, fill, fieldOfView) = ((halfHeight * cosine
 function terminalRoute(radius = 3, fill = "#000000") = {
   engageable: true
   engageRadius: radius
-  engageChannel: "interact"
+  interaction: standardRouteInteraction(tiePriority: 2)
+  distance: groundRouteDistance
+  frames [Picture, Room]
   display {
     fill: fill
   }

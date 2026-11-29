@@ -246,9 +246,7 @@ test; a slab wholly outside the frustum renders nothing beneath it. A root
 camera that films the world (a probe's camera, a HUD frame's) roots each session
 it films by the same decision against its own camera and image, so a probe
 camera facing away from a portal keeps nothing beneath it rendering. While the
-views lever is on (`world.rates views`), a glass whose width and height are both no more than
-`SdfUpdateRateTiers.ViewHeldPixels` of the image that shows it renders nothing
-and holds its latest image, once it has rendered at all
+views lever is on (`world.rates views`), a glass whose largest displayed dimension falls within a zero-refresh row holds its latest image after its first render
 (`WorldViewGraphHost.PortalSightOf` makes the one decision for every footprint
 and filmed root). Demand is completed after this frame's camera composition and placement;
 unknown current cameras retain demand conservatively. A reappearing view releases its

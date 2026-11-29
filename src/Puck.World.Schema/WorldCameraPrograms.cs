@@ -8,7 +8,7 @@ public static class WorldCameraPrograms {
     private const int MaxDepth = 8;
 
     /// <summary>Enumerates every declared camera program with the document path that locates it:
-    /// <c>views.seatRig</c>, <c>views.cameraRig</c>, each <c>views.programs[i]</c>, then each
+    /// <c>views.seatRig</c>, each <c>views.programs[i]</c>, then each
     /// <c>cameras[i].rig</c>.</summary>
     /// <param name="definition">The document.</param>
     /// <returns>The programs, in that order; an absent or unnamed slot yields nothing.</returns>
@@ -30,7 +30,7 @@ public static class WorldCameraPrograms {
             }
         }
     }
-    /// <summary>Enumerates the camera programs a <c>views</c> section declares: its seat rig, its camera rig and its
+    /// <summary>Enumerates the camera programs a <c>views</c> section declares: its seat rig and its
     /// program library.</summary>
     /// <param name="views">The section.</param>
     /// <returns>The programs, with their document paths.</returns>
@@ -40,10 +40,6 @@ public static class WorldCameraPrograms {
 
         if (views.SeatRigRaw is { } seatRig) {
             yield return ("views.seatRig", seatRig);
-        }
-
-        if (views.CameraRig is { } cameraRig) {
-            yield return ("views.cameraRig", cameraRig);
         }
 
         var programs = views.Programs;
@@ -118,7 +114,7 @@ public static class WorldCameraPrograms {
             ? (views with { SeatRigRaw = program })
             : views);
     }
-    /// <summary>Returns the program of the section a name declares: its seat rig, its camera rig or one of its
+    /// <summary>Returns the program of the section a name declares: its seat rig or one of its
     /// program library.</summary>
     /// <param name="views">The section.</param>
     /// <param name="name">The program's name, or <see langword="null"/> or empty for none.</param>
@@ -131,10 +127,6 @@ public static class WorldCameraPrograms {
 
         if (Is(program: views.SeatRigRaw, name: name)) {
             return views.SeatRigRaw;
-        }
-
-        if (Is(program: views.CameraRig, name: name)) {
-            return views.CameraRig;
         }
 
         var programs = views.Programs;

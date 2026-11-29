@@ -67,6 +67,10 @@ public static partial class WorldSessionLevers {
     /// <summary>The screen-space reflections (<c>world.reflections</c>): the cell edge one mirror ray serves in lane A, zero
     /// for none, and its step budget in lane B.</summary>
     public const string Reflections = "reflections";
+    /// <summary>The surface and glass shading sample rates and tap budgets: packed AO rate/samples in lane A (zero restores
+    /// unauthored default), packed shadow search rate/taps in lane B, packed shadow filter/glass frost taps in lane C, and
+    /// contact-hardening texels in lane D.</summary>
+    public const string SurfaceQuality = "surface-quality";
     /// <summary>The quality table whose nested-view table the presentation runs, named in
     /// <see cref="WorldSessionLever.View"/> (<see cref="WorldRenderSettings.NestedTable"/>); no name runs the world's.</summary>
     public const string NestedTable = "nested-table";
@@ -133,6 +137,19 @@ public static partial class WorldSessionLevers {
     /// <returns>The cell edge and step budget in one accepted settings write.</returns>
     public static WorldSessionLever ReflectionsPolicy(SdfScreenReflections? reflections) => new(
         Section: WorldSection.Render, Name: Reflections, A: (reflections?.Cell ?? 0), B: (reflections?.Steps ?? 0));
+    /// <summary>Creates the one lever that installs surface and glass shading rates and tap budgets, or clears the override
+    /// when a preset authors none.</summary>
+    /// <param name="surface">The surface quality row, or <see langword="null"/> for none.</param>
+    /// <returns>The rates and tap budgets in one accepted settings write.</returns>
+    public static WorldSessionLever SurfaceQualityPolicy(SdfSurfaceQuality? surface) => (surface is { } row)
+        ? new(
+            Section: WorldSection.Render,
+            Name: SurfaceQuality,
+            A: (row.AoRate | (row.AoSamples << 8)),
+            B: (row.ShadowSearchRate | (row.ShadowSearchTaps << 8)),
+            C: (row.ShadowFilterTaps | (row.GlassFrostTaps << 8)),
+            D: row.ShadowContactTexels)
+        : new(Section: WorldSection.Render, Name: SurfaceQuality, A: 0d);
     /// <summary>Creates the one lever that installs a preset's irradiance budget, or hands the volume back to each world's own
     /// for a preset that authors none.</summary>
     /// <param name="preset">The authored quality row.</param>
@@ -350,6 +367,29 @@ public static partial class WorldSessionLevers {
                 return;
             }
             settings.Reflections = reflections;
+        });
+        sink.Register(name: SurfaceQuality, setter: lever => {
+            if (lever.A <= 0d) {
+                settings.SurfaceQuality = null;
+                return;
+            }
+            var packedAo = (int)lever.A;
+            var packedSearch = (int)lever.B;
+            var packedFilter = (int)lever.C;
+            var surface = new SdfSurfaceQuality(
+                AoRate: (packedAo & 0xFF),
+                AoSamples: (packedAo >> 8),
+                ShadowSearchRate: (packedSearch & 0xFF),
+                ShadowSearchTaps: (packedSearch >> 8),
+                ShadowFilterTaps: (packedFilter & 0xFF),
+                ShadowContactTexels: (float)lever.D,
+                GlassFrostTaps: (packedFilter >> 8));
+
+            if (surface.Refusal(path: SurfaceQuality) is { } refusal) {
+                WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
+                return;
+            }
+            settings.SurfaceQuality = surface;
         });
         return sink;
     }

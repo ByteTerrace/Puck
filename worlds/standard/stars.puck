@@ -37,6 +37,9 @@ function sunlight(direction = [3, 5, -4], color = "#FFF0DC", illuminance = 10000
   angularRadius: softness
 )
 
+// A neutral-colour key with a point-hard shadow.
+function whiteDaylight(name = "key") = sunlight(name: name, direction: [0.51343602, 0.79349202, 0.32673201], color: "#FFFFFF", softness: 0)
+
 // A star: a ball `radius` metres in radius that gives `illuminance` lux at `distance` metres, in `color`. `light` names
 // the directional light every world of the system gives it, `surface` and `spots` colour its body, and `pull` is the
 // acceleration a body feels at its surface, which with the radius is its mass. `glow` is the luminance of the body's
@@ -116,7 +119,7 @@ function starLight(of, turns = [], focus = [0, 0, 0], illuminance = null, color 
 // The star in a world's sky: a disc about its light, as wide as the star stands from the viewer, so it grows as she
 // nears it and is the body's own outline where the body is too far to draw. `intensity` is its brightness against
 // the layer's luminance.
-function starDisc(of, name = "sun", intensity = 12, color = "#FFF1D6") = sunDisc(
+function starDisc(of, name = "sun", intensity = 12, color = "#FFF1D6") = skyDisc(
   name: name,
   follows: $"{of.light}",
   intensity: intensity,

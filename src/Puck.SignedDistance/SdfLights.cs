@@ -130,31 +130,6 @@ public sealed class SdfLights {
     // What a point or line light's dynamic slot may be.
     private static string LightSlotRule => $"a point or line light's dynamic slot must be {SdfProgram.NoDynamicTransformSlot} or in [0, {SdfProgram.MaxDynamicTransformSlot}].";
 
-    /// <summary>Creates the lights an unauthored world renders: the pinned sun with shadows, a point source (a directional
-    /// light's <see cref="SdfLight.Param"/> is its penumbra half-slope, the tangent of its angular radius, and zero
-    /// casts the hardest edge the cascades' filter draws).</summary>
-    /// <returns>The lights.</returns>
-    public static SdfLights Default() {
-        var lights = new SdfLights();
-        var weight = SdfPhotometry.DirectionalWeight(lux: DefaultSunIlluminance);
-
-        lights.Set(
-            index: 0,
-            light: new SdfLight(
-                Kind: SdfLightKind.Directional,
-                Direction: DefaultSunDirection,
-                Color: Vector3.One,
-                Weight: weight,
-                Param: 0f,
-                Shadows: true
-            )
-        );
-        lights.Count = 1;
-        lights.ShadowSlots.Configure(fadeCapacity: 0, slots: 1);
-        lights.ShadowSlots.SetSlot(light: 0, slot: 0);
-
-        return lights;
-    }
     /// <summary>Copies every record, the count, the shadow slots and the curvature from another table.</summary>
     /// <param name="source">The table to copy.</param>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>

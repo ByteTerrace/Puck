@@ -103,7 +103,7 @@ public sealed partial class SdfAtmosphereLawTests {
         var toward = Vector3.Normalize(value: new Vector3(x: 0f, y: 0.08f, z: -1f));
 
         lights.Set(index: 0, light: new SdfLight(Color: new Vector3(x: 1f, y: 0.85f, z: 0.6f), Direction: toward, Kind: SdfLightKind.Directional, Param: 0f, Shadows: true, Weight: 2f));
-        var block = Pack(atmosphere: SdfAtmosphere.None with { HazeAmount = 0.3f }, lights: lights);
+        var block = Pack(atmosphere: SdfAtmosphere.None with { HazeAmount = 0.3f, HazeAnisotropy = 0.6f }, lights: lights);
         var level = SdfAir.Along(block: in block, direction: -Vector3.UnitZ, distance: FarDistance, fog: true, origin: Vector3.Zero);
 
         Assert.Equal(expected: 0.7f, actual: level.Transmittance, tolerance: 1e-6f);

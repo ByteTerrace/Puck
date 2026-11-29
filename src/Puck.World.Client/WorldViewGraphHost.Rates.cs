@@ -38,6 +38,7 @@ public sealed partial class WorldViewGraphHost {
                 reading.Sight = m_host.ReadPortalCoverage(consumer: Topology.Names[Topology.Consumer[edge]], producer: Topology.Names[Topology.Producer[edge]], coverage: out var read, glassIndex: out reading.Glass);
                 (reading.Width, reading.Height) = read;
                 reading.Occlusion = 0;
+                reading.PresentedSight = null;
                 reading.Frame = m_frame;
             }
             coverage = (reading.Width, reading.Height);
@@ -50,6 +51,8 @@ public sealed partial class WorldViewGraphHost {
     // CompleteFootprints measures current placements for view and screen demand.
     private readonly Dictionary<string, (double Width, double Height)> m_displayShares = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, (double Width, double Height)> m_presentedShares = new(comparer: StringComparer.Ordinal);
+    // A cut can expose any previously hidden reader. Dress this frame at unknown coverage until its graph is placed.
+    internal void InvalidateDisplayShares() => m_presentedShares.Clear();
     // The frame's presentation rate; an unpaced rate rates nothing.
     private PresentationRate m_presentationRate;
     // The most frequent refresh this frame's views asked for each source they show on screens.
@@ -199,7 +202,7 @@ public sealed partial class WorldViewGraphHost {
         return (width * height);
     }
     // The refresh a footprint showing a nested view asks for: every frame unless the views lever is on and the view covers
-    // few enough pixels of the display (SdfUpdateRateTiers.ViewHertz).
+    // a share of the display with an authored refresh rate.
     private RenderGraphRefresh ViewRefresh(string consumer, string producer, double coverage, int glass, SdfUpdateRates rates) {
         if (
             ((rates & SdfUpdateRates.Views) == 0) ||
@@ -210,7 +213,9 @@ public sealed partial class WorldViewGraphHost {
         }
 
         var pixels = ((share.Height * coverage) * m_displayHeight);
-        var refresh = Rated(counts: settings.RateCounts, hertz: SdfUpdateRateTiers.ViewHertz(pixels: pixels), kind: SdfUpdateRateCounts.ViewsRated, lever: SdfUpdateRates.Views, producer: producer, size: pixels);
+        var hertz = settings.NestedRefresh(share.Height * coverage);
+        // Even a held row must seed its first image.
+        var refresh = Rated(counts: settings.RateCounts, hertz: hertz > 0 ? hertz : SdfUpdateRateTiers.EveryFrameHertz, kind: SdfUpdateRateCounts.ViewsRated, lever: SdfUpdateRates.Views, producer: producer, size: pixels);
 
         if ((glass >= 0) && m_ratedProducers.TryGetValue(key: producer, value: out var rated)) {
             rated.Glass = glass;
@@ -220,13 +225,13 @@ public sealed partial class WorldViewGraphHost {
     }
     // Whether a session's glass, seen at the given pixels of the image that shows it, is too small to render this frame
     // and holds its latest image: the views lever is on for the frame (FrameRates), the host is paced to a display, the
-    // view has rendered before, and the glass covers no more than SdfUpdateRateTiers.ViewHeldPixels. A held glass is
+    // view has rendered before, and its authored row holds the glass. A held glass is
     // counted (SdfUpdateRateCounts.ViewsHeld) and listed by world.rates.
     private bool HoldsGlass(string producer, double pixels, SdfUpdateRates rates) {
         if (
             ((rates & SdfUpdateRates.Views) == 0) ||
             !m_presentationRate.IsPaced ||
-            !(pixels <= SdfUpdateRateTiers.ViewHeldPixels) ||
+            m_displayHeight == 0 || RenderSettings?.NestedRefresh(pixels / m_displayHeight) != SdfUpdateRateTiers.HeldHertz ||
             !m_portalsRendered.Contains(item: producer)
         ) {
             return false;
@@ -294,15 +299,23 @@ public sealed partial class WorldViewGraphHost {
                 }
                 m_portalParked = new int[m_portalIndices.Length];
             }
+            var portalRenders = 0;
+            var maintenanceRenders = 0;
             for (var position = 0; (position < m_portalIndices.Length); position++) {
                 var (portal, rendered) = m_portalIndices[position];
                 var renders = ((rendered >= 0) && (rendered < latest.Instances.Count) && (latest.Instances[rendered].Status == RenderGraphInstanceStatus.Rendered));
 
                 if (renders) {
+                    portalRenders++;
+                    if ((m_requestTopology?.IdOf(portal) is >= 0 and var id) && m_maintenanceRequests.Contains(id) && !m_displayRequests.Contains(id)) {
+                        maintenanceRenders++;
+                    }
                     _ = m_portalsRendered.Add(item: portal);
                 }
                 m_portalParked[position] = (renders ? 0 : (m_portalParked[position] + 1));
             }
+            RenderSettings?.RateCounts.Add(kind: SdfUpdateRateCounts.PortalRenders, amount: portalRenders);
+            RenderSettings?.RateCounts.Add(kind: SdfUpdateRateCounts.PortalMaintenanceRenders, amount: maintenanceRenders);
 
             foreach (var (name, rated) in m_ratedProducers) {
                 if (!ReferenceEquals(objA: rated.IndexSet, objB: set)) {

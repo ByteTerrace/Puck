@@ -34,7 +34,7 @@ struct SdfFilmGrainPass {
 // sky texture loads, shape evaluations, shape gradients, rejected mesh hits, light visits, face light visits, shade
 // program operations and environment lookups, as a 64-bit count in two words, low word first. An interface
 // declaring no work counters declares the same functions empty.
-static const uint PuckWorkRowWords = 24u;
+static const uint PuckWorkRowWords = 26u;
 static const uint PuckWorkDisabledRow = 0xFFFFFFFFu;
 static const uint PuckWorkStepsWord = 0u;
 static const uint PuckWorkTexelsWord = 2u;
@@ -46,6 +46,7 @@ static const uint PuckWorkGradientsWord = 12u;
 static const uint PuckWorkRejectedHitsWord = 14u;
 static const uint PuckWorkLightsWord = 16u;
 static const uint PuckWorkFaceLightsWord = 18u;
+static const uint PuckWorkLightsWithoutResponseWord = 24u;
 static const uint PuckWorkShadeOperationsWord = 20u;
 static const uint PuckWorkEnvironmentLookupsWord = 22u;
 // Adds to one count: the low word atomically, then the high word by one when that addition carries.
@@ -230,16 +231,18 @@ void puckCountShading(uint operations, uint lookups) {
 }
 // Adds the lights a lane's shading walks visited, and the face lights among them, to its pass's row: the wave
 // sums its lanes and the first adds the sums. Every lane of the wave must reach the call.
-void puckCountLights(uint visits, uint faces) {
+void puckCountLights(uint visits, uint faces, uint withoutResponse) {
     if (passGroup.workCounterRow == PuckWorkDisabledRow) {
         return;
     }
     uint waveVisits = WaveActiveSum(visits);
     uint waveFaces = WaveActiveSum(faces);
+    uint waveWithoutResponse = WaveActiveSum(withoutResponse);
 
     if (WaveIsFirstLane()) {
         puckAddRowWork(PuckWorkLightsWord, waveVisits);
         puckAddRowWork(PuckWorkFaceLightsWord, waveFaces);
+        puckAddRowWork(PuckWorkLightsWithoutResponseWord, waveWithoutResponse);
     }
 }
 

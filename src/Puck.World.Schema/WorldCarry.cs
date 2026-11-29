@@ -19,7 +19,7 @@ namespace Puck.World;
 /// carrier's own mass-equivalent.</param>
 /// <param name="MaxReach">The greatest distance, in world units, between the carrier's and the target's positions
 /// <c>body.carry</c> admits. Must be strictly positive.</param>
-public sealed record WorldCarry(DocumentVector3 Offset, float MassEquivalent, float MaxCarryFraction = 1f, float MaxReach = 1.5f);
+public sealed record WorldCarry(DocumentVector3 Offset, float MassEquivalent, float MaxCarryFraction = 1f, float MaxReach = 0f);
 /// <summary>The one-time fixed-point compilation of a kit's <see cref="WorldCarry"/> facet.</summary>
 /// <param name="Offset">The compiled full-scale carry point, in the carrier's own body-local axes.</param>
 /// <param name="MaxCarryMass">The compiled ceiling <see cref="WorldCarry.MassEquivalent"/> ×

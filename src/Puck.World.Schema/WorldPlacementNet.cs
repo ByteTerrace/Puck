@@ -45,32 +45,33 @@ namespace Puck.World;
 /// the cube of the body's size; non-negative.</param>
 /// <param name="RestSpeed">The speed, in metres a second, under which every node counts as still; non-negative.</param>
 /// <param name="SleepSeconds">The seconds every node must stay still, untouched, before the net sleeps; non-negative.</param>
-/// <param name="Gravity">The acceleration every free node falls at along world down, in metres a second squared;
-/// non-negative.</param>
+/// <param name="Gravity">World-space acceleration of free nodes in metres per second squared. Omission gives zero.</param>
 /// <param name="Opening">Where and how the net parts while a state cell says open (<see cref="WorldNetOpening"/>), or
 /// <see langword="null"/> for a net that never parts.</param>
+/// <param name="LocalTimeRate">The net's local ticks per world tick, a scalar or state cell. Omission gives unit rate.</param>
 public sealed record WorldPlacementNet(
     int Columns,
     int Rows,
     DocumentVector3 Origin,
     DocumentVector3 Across,
     DocumentVector3 Up,
-    bool PinLeft = true,
-    bool PinRight = true,
-    bool PinBottom = true,
-    bool PinTop = true,
-    float NodeMass = 0.2f,
-    float Stiffness = 20000f,
-    float Damping = 3f,
+    bool PinLeft = false,
+    bool PinRight = false,
+    bool PinBottom = false,
+    bool PinTop = false,
+    float NodeMass = 0f,
+    float Stiffness = 0f,
+    float Damping = 0f,
     float Sag = 0f,
-    float Reach = 0.3f,
+    float Reach = 0f,
     int Substeps = 8,
-    float Strand = 0.035f,
-    float BodyMass = 60f,
-    float RestSpeed = 0.01f,
-    float SleepSeconds = 1f,
-    float Gravity = 9.81f,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldNetOpening? Opening = null
+    float Strand = 0f,
+    float BodyMass = 0f,
+    float RestSpeed = 0f,
+    float SleepSeconds = 0f,
+    DocumentVector3? Gravity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldNetOpening? Opening = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? LocalTimeRate = null
 ) {
     /// <summary>The most nodes a net takes along either edge.</summary>
     public const int MaxNodesPerEdge = 16;
@@ -164,14 +165,14 @@ public sealed record WorldPlacementNet(
         NonNegative(value: RestSpeed, name: "restSpeed");
         NonNegative(value: SleepSeconds, name: "sleepSeconds");
         NonNegative(value: BodyMass, name: "bodyMass");
-        NonNegative(value: Gravity, name: "gravity");
+        if (Gravity is { } gravity && !VectorFunctions.IsFinite(vector: gravity)) { errors.Add(item: $"{path}.gravity must be finite."); }
         if (!float.IsFinite(f: Sag) || (Sag < -0.5f) || (Sag > 1f)) { errors.Add(item: $"{path}.sag: a net's sag lies in [-0.5, 1], not {Sag}"); }
         if ((Substeps < 1) || (Substeps > MaxSubsteps)) { errors.Add(item: $"{path}.substeps: a net takes 1 to {MaxSubsteps} substeps, not {Substeps}"); }
         if (Opening is { } opening) {
             Positive(value: opening.HalfWidth, name: "opening.halfWidth");
             Positive(value: opening.HalfHeight, name: "opening.halfHeight");
-            Positive(value: opening.OpenSeconds, name: "opening.openSeconds");
-            Positive(value: opening.CloseSeconds, name: "opening.closeSeconds");
+            NonNegative(value: opening.OpenSeconds, name: "opening.openSeconds");
+            NonNegative(value: opening.CloseSeconds, name: "opening.closeSeconds");
             if (!float.IsFinite(f: opening.CenterAcross) || !float.IsFinite(f: opening.CenterUp) || (opening.CenterAcross < 0f) || (opening.CenterUp < 0f) ||
                 (opening.CenterAcross > across.Length()) || (opening.CenterUp > up.Length())) {
                 errors.Add(item: $"{path}.opening: an opening's centre lies on the net, 0 to {across.Length()} along across and 0 to {up.Length()} along up, not ({opening.CenterAcross}, {opening.CenterUp})");
@@ -203,8 +204,8 @@ public sealed record WorldPlacementNet(
 /// scale; on the net.</param>
 /// <param name="HalfWidth">The ellipse's half axis along the across edge, in metres before the row's scale; positive.</param>
 /// <param name="HalfHeight">The ellipse's half axis along the up edge, in metres before the row's scale; positive.</param>
-/// <param name="OpenSeconds">The seconds a closed net takes to open fully; positive.</param>
-/// <param name="CloseSeconds">The seconds an open net takes to close fully; positive.</param>
+/// <param name="OpenSeconds">The seconds a closed net takes to open fully. Zero applies the change on the next tick.</param>
+/// <param name="CloseSeconds">The seconds an open net takes to close fully. Zero applies the change on the next tick.</param>
 /// <param name="Effect">The form effect presentation sweeps over the net's strands, out from the opening's centre, as it
 /// parts and as it closes (a <see cref="WorldFormEffect"/> whose edge glows on both sides of its front and whose motes
 /// leave the strands it crosses), or <see langword="null"/> for none.</param>
@@ -215,8 +216,8 @@ public sealed record WorldNetOpening(
     float CenterUp,
     float HalfWidth,
     float HalfHeight,
-    float OpenSeconds = 0.6f,
-    float CloseSeconds = 0.8f,
+    float OpenSeconds = 0f,
+    float CloseSeconds = 0f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? Effect = null
 ) {
     /// <summary>Returns the kernel's opening at a row's scale.</summary>

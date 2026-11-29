@@ -574,25 +574,25 @@ template pond() {
       name: "hound"
       scale: 1
       source: creation(prototypeId: hound)
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     }
     {
       name: "spider"
       scale: 1
       source: creation(prototypeId: spider)
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     }
     {
       name: "dragonfly"
       scale: 1
       source: creation(prototypeId: dragonfly)
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     }
     {
       name: "fish"
       scale: 1
       source: creation(prototypeId: fish)
-      motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     }
   ]
 

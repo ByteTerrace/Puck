@@ -159,9 +159,10 @@ public static class WorldPrototypeFacets {
     /// <param name="definition">The delivered definition.</param>
     /// <param name="derivedFaceBase">The first reserved derived-face screen index.</param>
     /// <param name="derivedFaceScreens">The count of reserved derived-face screen slots.</param>
+    /// <param name="seating">The complete delivery whose face indices remain assigned while a subtree is hidden.</param>
     /// <returns>The derived camera and face rows.</returns>
-    public static DerivedFacets Derive(WorldDefinition definition, int derivedFaceBase, int derivedFaceScreens) {
-        var catalog = WorldFaceCatalog.For(definition: definition);
+    public static DerivedFacets Derive(WorldDefinition definition, int derivedFaceBase, int derivedFaceScreens, WorldDefinition? seating = null) {
+        var catalog = WorldFaceCatalog.For(definition: seating ?? definition);
         var cameras = new List<WorldCamera>();
         var faces = new List<WorldScreen>();
         var seated = new HashSet<int>();
@@ -210,7 +211,7 @@ public static class WorldPrototypeFacets {
         }
 
         foreach (var row in catalog.Rows) {
-            if (row.ScreenIndex < 0) {
+            if (row.ScreenIndex < 0 || (seating is not null && !ReferenceEquals(definition, seating) && WorldDefinitionRows.FindPlacement(definition.Placements, row.PlacementId) is null)) {
                 continue;
             }
 
@@ -224,13 +225,14 @@ public static class WorldPrototypeFacets {
             }
 
             _ = seated.Add(item: row.ScreenIndex);
-            faces.Add(item: FaceScreen(
+            var face = FaceScreen(
                 filter: row.Filter,
                 material: row.Material,
-                frame: row.Frame,
+                frame: row.LocalFrame ?? row.Frame,
                 index: row.ScreenIndex,
                 source: row.Source
-            ));
+            );
+            faces.Add(row.LocalFrame is null ? face : (face with { Parent = row.PlacementId }).Placed(definition.PlacementFrames));
         }
 
         // Pad the reserved range so the reconcile always covers every reserved slot — a slot dropped from the

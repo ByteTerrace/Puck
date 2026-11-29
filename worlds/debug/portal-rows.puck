@@ -31,7 +31,7 @@ prototypes {
 }
 looks [{
     name: "portal-row-witness", scale: 1, source: creation(prototypeId: `portal-row-witness`)
-    motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   }
 ]
 placements {

@@ -95,7 +95,7 @@ public sealed class SdfPhotometryLawTests {
         Assert.Equal(expected: 14f, actual: (exposure with { Adaptation = 0f }).Adapt(current: 10f, seconds: 0f, target: 14f));
         Assert.Equal(expected: 14f, actual: exposure.Adapt(current: float.NaN, seconds: 1f, target: 14f));
         Assert.Equal(expected: SdfPhotometry.ExposureOf(ev100: 5f), actual: exposure.BrightestGain);
-        Assert.Equal(expected: SdfPhotometry.ExposureOf(ev100: SdfExposure.DefaultEv100), actual: SdfExposure.Default.BrightestGain);
+        Assert.Equal(expected: 1f, actual: SdfExposure.Default.BrightestGain);
     }
     [Fact]
     public void AViewShadesOnlyTheLightsThatCanReachWhatItShows() {

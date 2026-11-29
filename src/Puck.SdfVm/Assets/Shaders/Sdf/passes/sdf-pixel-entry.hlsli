@@ -12,6 +12,10 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     uint bin = (pushedIndex.index & 0xFu);
     uint entry = ((sdfShadeTiles[(sdfShadeBinsBase(worldViewOf(id.z)) + SdfShadeOffsetWord) + bin] + (pushedIndex.index >> 4u)) + (id.x / 8u));
     uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), entry)];
+#ifdef SDF_SHADE_TILE_MASK
+    // Uniform for the group. Skip its visibility, rate and lighting reads if none of these programs can own a pixel.
+    if ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & SDF_SHADE_TILE_MASK) == 0u) { return; }
+#endif
     uint across = sdfShadeTilesAcross();
     id.xy = uint2(tile % across, tile / across) * 8u + uint2(id.x % 8u, id.y);
 #elif !defined(SDF_SURFACE_PASS)
@@ -103,7 +107,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
     puckCountShapes(sdfWorkShapes, sdfWorkGradients);
 #if !defined(SDF_SURFACE_PASS) && !defined(SDF_VIEWS_FILTER_PASS)
-    puckCountLights(sdfWorkLights, sdfWorkFaceLights);
+    puckCountLights(sdfWorkLights, sdfWorkFaceLights, sdfWorkLightsWithoutResponse);
     puckCountShading(sdfWorkShadeOperations, sdfWorkEnvironmentLookups);
 #endif
 }

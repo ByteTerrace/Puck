@@ -120,6 +120,30 @@
     },
     "sleepAfterSeconds": {
       "type": "number"
+    },
+    "seatPose": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "./common.schema.json#/$defs/DocumentVector3",
+          "description": "The world-space position."
+        },
+        "yawDegrees": {
+          "description": "Yaw in degrees.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldSeatSpawnPose"
+    },
+    "localTimeRate": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "additionalProperties": false,

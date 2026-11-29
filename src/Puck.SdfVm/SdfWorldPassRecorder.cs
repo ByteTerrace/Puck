@@ -737,8 +737,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var selection = m_decided.Selection;
 
                     // The fixed interpreter owns only pending programs; each ready permutation writes only pixels
-                    // of its own identity. Bin zero runs once. All permutations reuse the shaded tile list and reject
-                    // other identities before their light walk; no authored program enters another's compile closure.
+                    // of its own identity. Bin zero runs once. Every permutation reuses the shaded tile list and
+                    // skips tiles whose program mask excludes it before reading their visibility.
                     for (var unit = -1; unit < selection.Programs.Count; unit++) {
                         if (!m_shadePlan!.Binned) {
                             var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Views) : selection.Programs[unit].Pipeline(SdfKernel.Views);
@@ -831,7 +831,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         SdfWorldPackage.Parts.ViewsProbes or SdfWorldPackage.Parts.GlassProbes => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.ViewsProbeRate).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), recording.Height.CeilingDivide(divisor: SdfWorldPackage.ViewsProbeRate).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels)),
                         // One invocation a render pixel, a group a tile of the field pass.
                         SdfWorldPackage.Parts.Field => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge), recording.Height.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge)),
-                        _ => (recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels)),
+                        _ => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.SurfaceTileEdge), recording.Height.CeilingDivide(divisor: SdfWorldPackage.SurfaceTileEdge)),
                     };
 
                     if (m_writesReflectionDepth) {

@@ -642,7 +642,7 @@ public static class SdfCameraProgramEvaluator {
         return (sample.Position.ToVector3(), VectorFunctions.YawOf(facing: sample.Tangent.ToVector3()));
     }
     private static Vector3 Place(in SdfAnchor subject, Vector3 value, bool worldAxes, float scale) {
-        var scaled = (value * scale);
+        var scaled = value * (worldAxes ? scale : scale * subject.FrameScale);
 
         return (subject.Position + (worldAxes
             ? scaled

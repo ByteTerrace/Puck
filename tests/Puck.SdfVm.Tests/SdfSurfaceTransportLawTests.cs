@@ -20,8 +20,8 @@ public sealed partial class SdfSurfaceTransportLawTests {
     private const float Tolerance = 1e-5f;
     private const float FarDistance = 1000f;
 
-    // The default look's level fog along a level ray from the origin, which every fog-only law here reads.
-    private static readonly SdfAirRay Air = AirOf(atmosphere: SdfAtmosphere.Default, direction: -Vector3.UnitZ, origin: Vector3.Zero);
+    // The fixture's uniform fog along a level ray from the origin, which every fog-only law here reads.
+    private static readonly SdfAirRay Air = AirOf(atmosphere: new SdfAtmosphere { FogDensity = SdfEnvironmentFixture.FogDensity }, direction: -Vector3.UnitZ, origin: Vector3.Zero);
     private static readonly Vector3 Gradient = new(x: 0.6f, y: 0.7f, z: 0.9f);
     private static readonly Vector3 Sky = new(x: 0.2f, y: 0.4f, z: 0.8f);
     // Two render samples, white geometry at a ray distance of 100 and a miss, upscaled to a row of four pixels.
@@ -41,7 +41,7 @@ public sealed partial class SdfSurfaceTransportLawTests {
 
         Assert.Equal(actual: weights, expected: [0.25f, 0.75f]);
         var pixel = Resolve(pixel: 2);
-        var transmittance = MathF.Exp(x: (-SdfSky.DefaultFogDensity * 100f));
+        var transmittance = MathF.Exp(x: (-SdfEnvironmentFixture.FogDensity * 100f));
         // A quarter of the pixel is the geometry seen through 100 units of fog; the rest is the sky.
         var expected = ((0.25f * ((transmittance * Vector3.One) + ((1f - transmittance) * Gradient))) + (0.75f * Sky));
 

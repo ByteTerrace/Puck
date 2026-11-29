@@ -86,7 +86,7 @@ public sealed partial class SdfMeshPathBake {
             var index = group.Index;
 
             if (!GroupList.Holds(group: group) || group.Retired || (group.Replaces is not null) || group.Ahead ||
-                (group.KeptFloor is not { } kept) || (group.Mesh is not { } detail)) { continue; }
+                (group.KeptFloor is null) || (group.Mesh is not { } detail)) { continue; }
 
             var plans = new List<Group> { group };
 
@@ -113,11 +113,11 @@ public sealed partial class SdfMeshPathBake {
             floor.DemandPixel = group.DemandPixel;
             m_evicted++;
             m_evictedBytes += bytes;
-            if (group.FloorGeometry is { } baked && (baked == floor.Sealed)) {
+            if (group.AcquireFloorFor(planned: floor) is { } kept) {
                 floor.TakeDemandBox();
                 Replace(group: floor, index: index);
                 floor.Identity = Identity.Value;
-                floor.Mesh = kept.Acquire();
+                floor.Mesh = kept;
                 floor.Done = true;
                 floor.Stored = true;
                 m_retiredGroups.Add(item: group);

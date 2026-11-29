@@ -208,7 +208,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // job a frame waits on. The rate is read again for every job, so a job measured costlier than its estimate shortens
     // the ones submitted after it, and the tests left are shared evenly among the jobs left, since a short last job would
     // measure its fixed cost as a high rate.
-    internal ReadOnlySpan<uint> Select(SdfMeshIrradianceScene scene, Memory<Vector4> centers, ReadOnlyMemory<uint> metadata, Vector4[] changes, uint hitCapacity, Answers answer) {
+    internal ReadOnlySpan<uint> Select(SdfMeshIrradianceScene scene, Memory<Vector4> centers, ReadOnlyMemory<uint> metadata, Vector4[] changes, uint hitCapacity, int geometry, int window, Answers answer) {
         // Each remembered change, oldest first, as SdfMeshIrradiance.SelectionRows packs it: its geometry and the rays'
         // walks of it a probe older than it pays, one a hierarchy level, summed with every later change's.
         var count = (int)changes[1].X;
@@ -240,7 +240,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             left -= tests;
             return new Job(scene.Acquire(), centers.Slice(start: start, length: count)) {
                 Input = metadata.Slice(start: (start * SdfMeshProbeRelight.SelectionInputWords), length: (count * SdfMeshProbeRelight.SelectionInputWords)),
-                Lighting = changes, Selection = true, HitCapacity = hitCapacity, Tests = tests,
+                Lighting = changes, Selection = true, HitCapacity = hitCapacity, Tests = tests, Geometry = geometry, Window = window,
             };
         });
     }
@@ -430,7 +430,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (m_sceneStore?.Carrying ?? false) { return Refused(reason: "scene-carry"); }
             if (TryTakeStructures(allowance: (allowance with { Seconds = Math.Min(val1: allowance.Seconds, val2: FrameAllowanceSeconds) }), job: out job, estimatedSeconds: out estimatedSeconds, tables: tables)) { return true; }
             if (!m_pending.TryPeek(out var pending)) { return Refused(reason: "none"); }
-            if (!((pending.Commits || pending.CameraSample || pending.RecordSlots is not null) ? m_volume.KeepsGpuPublication(pending.Scene, pending.Geometry, pending.Window) : m_volume.KeepsGpuScene(pending.Scene)) ||
+            if (!((pending.Batch is not null || pending.Selection || pending.CameraSample || pending.RecordSlots is not null) ? m_volume.KeepsGpuPublication(pending.Scene, pending.Geometry, pending.Window) : m_volume.KeepsGpuScene(pending.Scene)) ||
                 ((pending.CameraSample || pending.RecordSlots is not null) && (m_feedback is null || m_feedbackWords != pending.VolumeWords)) ||
                 (pending.Commits && pending.Batch!.Failed)) {
                 m_pending.Dequeue();
@@ -703,7 +703,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1);
         }
         else { recorder.Dispatch(commandBufferHandle: command,
-            groupCountX: (uint)(query.CameraSample ? query.Origins.Length : query.Selection ? query.Origins.Length.CeilingDivide(divisor: SdfMeshProbeRelight.SelectGroupSize) : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1); }
+            groupCountX: (uint)((query.CameraSample || query.Selection) ? query.Origins.Length : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1); }
         recording.CopyToReadback(hits, bytes + 4);
         if (!query.CacheSlots.IsEmpty) {
             // The readback left the hits a transfer source; each origin's hits land behind its cache slot's two token

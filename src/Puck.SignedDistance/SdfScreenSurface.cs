@@ -12,7 +12,7 @@ namespace Puck.SignedDistance;
 /// <param name="Right">The unit world-space axis the UV's U increases along. Must be orthogonal to
 /// <paramref name="Up"/>: the shader projects the hit point onto each axis independently, while the slab's geometry
 /// rides the rotation derived from the pair, so only an orthonormal pair makes the UV agree with the geometry it
-/// labels. Refused by <see cref="SdfProgramBuilder.ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float)"/>
+/// labels. Refused by <see cref="SdfProgramBuilder.ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float, int)"/>
 /// and by the <see cref="SdfProgram"/> constructor.</param>
 /// <param name="Up">The unit world-space axis the UV's V increases against (V = 0 at the top).</param>
 /// <param name="HalfWidth">The finite, positive half-extent along <paramref name="Right"/> (matches the slab's local X
@@ -42,6 +42,9 @@ public readonly record struct SdfScreenSurface(
     int EmitterMaterial = -1,
     int Instance = -1
 ) {
+    /// <summary>Gets the slot carrying this local sampling frame, or -1 for world coordinates.</summary>
+    public int TransformSlot { get; init; } = -1;
+
     /// <summary>Gets whether this is an emitter face: light alone, reduced from its material rather than sampled from a
     /// source.</summary>
     public bool IsEmitter => (EmitterMaterial >= 0);

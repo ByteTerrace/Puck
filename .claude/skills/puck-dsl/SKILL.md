@@ -32,6 +32,12 @@ A document's `schema:` field selects its vocabulary, never the filename.
 
 ## Grammar that bites
 
+- `presenting "frame" { … }` at the document root assigns the placements,
+  looks, declared screens and lights emitted by its statements to that
+  placement's presentation. A template call inside the block contributes
+  its rows too. `view.frame <placement> off|on` switches the subtree in the
+  local session. Spatial parents and attached children follow automatically.
+
 - **Authored material programs.** A palette's `shade` calls a `shade template`
   or holds `surface`, `light` and `compose` blocks. Parameters are runtime slots
   unless marked `structural`; loop ranges, shape descriptors and indexed lane

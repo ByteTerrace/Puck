@@ -395,6 +395,7 @@ template gameStationPrototype(station, index, catalog, boardPanels = [], look = 
     ((length(boardPanels) == 0) ? [{ z0: gameStationBoard.z0, z1: gameStationBoard.z1, paints [] }] : boardPanels)
   )
   prototype $"{station.id}-table" {
+    localMaterials: true
     document {
       name: $"{station.id}-table"
       schema: "puck.creation.v2"
@@ -421,14 +422,10 @@ template gameStationPlacement(station, index) {
     board {
       occupancy: $"gameStationCells{index}"
       topology: $"gameStationCells{index}"
-      engage {
-        channel: "interact"
-        radius: 2.5
-        pitch: 62
-        margin: 0.12
-        surface: 0.02
-        seats [{ yawDegrees: 180 }, { yawDegrees: 0 }]
-      }
+      engage: tabletopEngagement(pitch: 62, margin: 0.12, surface: 0.02, seats: [{ yawDegrees: 180 }, { yawDegrees: 0 }])
+    }
+    if station.parent != null {
+      parent: station.parent
     }
     position: station.at
     yawDegrees: gameStationYaw(station)

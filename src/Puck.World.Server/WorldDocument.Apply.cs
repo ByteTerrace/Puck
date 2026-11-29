@@ -990,7 +990,6 @@ public sealed partial class WorldDocument {
                 Active: true,
                 Kit: population.KitIndex(index: index),
                 Look: population.LookIndex(index: index),
-                CatalogRig: population.CatalogRig(index: index),
                 Continuity: (consumeContinuity
                 ? body.TakeContinuity()
                 : body.PeekContinuity()),
@@ -1124,7 +1123,7 @@ public sealed partial class WorldDocument {
             return;
         }
 
-        Host.Input.PrepareCameraReconfigure(definition);
+        Host.Input.PreparePossessionReconfigure(definition);
         authority.Install();
         var previousActionState = (rebuildKind.HasValue ? Host.Population.ActionStateLane.Definitions : null);
 

@@ -111,6 +111,7 @@ public sealed partial class WorldViewGraphHost {
     private struct EdgeSight {
         public long Frame;
         public PortalSight Sight;
+        public PortalSight? PresentedSight;
         public double Width;
         public double Height;
         public int Glass;

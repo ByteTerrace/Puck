@@ -13,8 +13,6 @@ namespace Puck.World.Server;
 /// discloses, and nothing of the owned document behind it.</param>
 /// <param name="Source">The traveler's authored intent source, preserved across the authority boundary.</param>
 /// <param name="BodyColor">The source body's exact rendered material color, preserved across ownership.</param>
-/// <param name="CatalogRig">The source body's entity-owned procedural rig, preserved across ownership. Destination
-/// look authoring may deliberately override it; ordinary admission may not.</param>
 /// <param name="Mobility">The traveler's immutable incarnation and current committed ownership epoch.</param>
 /// <param name="RemoteHuman">The sender's statement that a human holds the traveler whatever its control source (a
 /// human set Idle before it left). It can only add a human: the destination lands as a human every traveler that
@@ -25,7 +23,7 @@ namespace Puck.World.Server;
 /// <param name="Companion">What the traveler carries as a companion, or <see langword="null"/> for one that is not:
 /// the destination decides such a member on its own (its role, a duplicate, its capacity, home's confirmation of the
 /// hop) and lands it autonomous, never counted against the <c>networkPlayers</c> cap.</param>
-public readonly record struct WorldTransferReservationMember(Principal Principal, int PreferredSlot, WorldIdentityProjection? Identity, IntentSource Source, Vector3 BodyColor, byte CatalogRig, WorldMobilityIdentity? Mobility = null, bool RemoteHuman = false, int MemberId = -1, WorldTransferCompanion? Companion = null) {
+public readonly record struct WorldTransferReservationMember(Principal Principal, int PreferredSlot, WorldIdentityProjection? Identity, IntentSource Source, Vector3 BodyColor, WorldMobilityIdentity? Mobility = null, bool RemoteHuman = false, int MemberId = -1, WorldTransferCompanion? Companion = null) {
     /// <summary>Returns the member's request-local id, given its ordinal in the request the source sent.</summary>
     /// <param name="ordinal">The member's ordinal in the source's request.</param>
     /// <returns>The member id.</returns>
@@ -162,7 +160,8 @@ public readonly record struct WorldTransferActionRegister(string Name, ActionSta
 /// <summary>Committed action registers carried across authorities. Input holds, edges and partial patterns reset
 /// at the crossing and never travel with these simulation effects.</summary>
 public sealed record WorldTransferActionContinuity(
-    IReadOnlyList<WorldTransferActionRegister> Registers
+    IReadOnlyList<WorldTransferActionRegister> Registers,
+    ushort LocalTimeFraction = 0
 ) {
     /// <summary>Gets the continuity that carries no register.</summary>
     public static WorldTransferActionContinuity Empty { get; } = new(
@@ -613,13 +612,13 @@ public sealed partial class WorldTransferEscrow {
         (ReferenceEquals(
             objA: left,
             objB: right
-        ) || ((left.Registers is not null) && (right.Registers is not null) &&
+        ) || ((left.LocalTimeFraction == right.LocalTimeFraction) && (left.Registers is not null) && (right.Registers is not null) &&
         left.Registers.SequenceEqual(second: right.Registers)));
     // IReadOnlyList does not imply immutable storage. Retain a value image of continuity, including at checkpoint
     // capture/restore, so caller edits cannot rewrite which commit this idempotency receipt accepted.
     private static WorldTransferCommitMember CopyCommitMember(WorldTransferCommitMember member) => member with {
         ActionContinuity = new WorldTransferActionContinuity(
-            Registers: [.. member.ActionContinuity.Registers]
+            Registers: [.. member.ActionContinuity.Registers], LocalTimeFraction: member.ActionContinuity.LocalTimeFraction
         ),
     };
     // The lowest free body in [first, limit) whose kit runs the source, or -1.
@@ -781,7 +780,6 @@ public sealed partial class WorldTransferEscrow {
                 (a.PreferredSlot != b.PreferredSlot) ||
                 (a.Source != b.Source) ||
                 (a.BodyColor != b.BodyColor) ||
-                (a.CatalogRig != b.CatalogRig) ||
                 (a.Mobility != b.Mobility) ||
                 !WorldIdentityProjectionWire.Matches(
                 left: a.Identity,
@@ -1449,7 +1447,6 @@ public sealed partial class WorldTransferEscrow {
 
         if (arrival.Request.PeerAdmission || (reservationMember.Companion is not null)) {
             var occupant = new WorldTransferredOccupant(
-                CatalogRig: reservationMember.CatalogRig,
                 TravelTurn: member.TravelTurn
             );
 
@@ -1486,7 +1483,6 @@ public sealed partial class WorldTransferEscrow {
             Land(
                 bodyColor: reservationMember.BodyColor,
                 border: arrival.Request.Border,
-                catalogRig: reservationMember.CatalogRig,
                 member: member,
                 mobility: reservationMember.Mobility!.Value.Advance(),
                 profile: profile,
@@ -1750,7 +1746,7 @@ public sealed partial class WorldTransferEscrow {
 
     // Writes an admitted occupant's carried state onto its slot: the profile, appearance and arrival turn, its committed
     // mobility identity, and the commit's pose: with its carried motion for a mapped arrival, standing still for a posed one.
-    private void Land(int slot, WorldIdentity? profile, Vector3 bodyColor, byte catalogRig, in WorldMobilityIdentity mobility, string border, WorldTransferCommitMember member) {
+    private void Land(int slot, WorldIdentity? profile, Vector3 bodyColor, in WorldMobilityIdentity mobility, string border, WorldTransferCommitMember member) {
         if (profile is not null) {
             m_server.Population.SetSeatProfile(
                 profile: profile,
@@ -1759,10 +1755,6 @@ public sealed partial class WorldTransferEscrow {
         }
         m_server.Population.SetBodyColor(
             color: bodyColor,
-            slot: slot
-        );
-        m_server.Population.SetCatalogRig(
-            catalogRig: catalogRig,
             slot: slot
         );
         m_server.Population.SetTravelTurn(
@@ -2430,9 +2422,6 @@ public sealed partial class WorldTransferEscrow {
             // A member is decided, leased, landed and settled by its id, so no two members may share one.
             if (!memberIds.Add(item: request.Members[index].IdAt(ordinal: index))) {
                 return $"traveler {(index + 1)} repeats member id {request.Members[index].IdAt(ordinal: index)}";
-            }
-            if (request.Members[index].CatalogRig >= WorldLookSource.Catalog.RigCount) {
-                return $"traveler {(index + 1)} catalog rig {request.Members[index].CatalogRig} is outside 0..{(WorldLookSource.Catalog.RigCount - 1)}";
             }
             // A member's principal is written into the cohort's arrival record and into every checkpoint that holds its
             // lease or its commit. The federation codec cannot deliver one those writers refuse, but a colocated

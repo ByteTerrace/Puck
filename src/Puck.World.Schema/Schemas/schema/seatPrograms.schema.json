@@ -40,23 +40,20 @@
                 },
                 "brake": {
                   "description": "The deceleration, in m/s\u00B2, the slowing plans for.",
-                  "type": "number",
-                  "default": 30
+                  "type": "number"
                 },
                 "cornerSpeed": {
                   "description": "The speed, in m/s, a sharp corner is taken at.",
-                  "type": "number",
-                  "default": 4
+                  "type": "number"
                 },
                 "cornerDegrees": {
                   "description": "The turn, in degrees, from which a corner is sharp.",
-                  "type": "number",
-                  "default": 30
+                  "type": "number"
                 },
                 "least": {
                   "description": "The least deflection the stick keeps while the body is still short of its point.",
                   "type": "number",
-                  "default": 0.2
+                  "default": 0
                 },
                 "driven": {
                   "type": [
@@ -66,7 +63,10 @@
                 }
               },
               "required": [
-                "source"
+                "source",
+                "brake",
+                "cornerSpeed",
+                "cornerDegrees"
               ],
               "additionalProperties": false,
               "title": "WorldSeatProgramOpMove"
@@ -83,13 +83,12 @@
                 },
                 "gain": {
                   "description": "The fraction of the remaining turn taken each tick, in (0, 1].",
-                  "type": "number",
-                  "default": 0.5
+                  "type": "number"
                 },
                 "deadbandDegrees": {
                   "description": "The turn, in degrees, inside which the stick stays centred.",
                   "type": "number",
-                  "default": 1
+                  "default": 0
                 },
                 "driven": {
                   "type": [
@@ -99,7 +98,8 @@
                 }
               },
               "required": [
-                "source"
+                "source",
+                "gain"
               ],
               "additionalProperties": false,
               "title": "WorldSeatProgramOpTurn"
@@ -229,13 +229,11 @@
                 },
                 "band": {
                   "description": "The height, in metres, inside which the button is let go.",
-                  "type": "number",
-                  "default": 2
+                  "type": "number"
                 },
                 "brake": {
                   "description": "The deceleration, in metres per second squared, the body is taken to coast at once the button is let go: the button is let go early enough to stop at the band\u0027s edge from the speed the body was delivered at.",
-                  "type": "number",
-                  "default": 10
+                  "type": "number"
                 },
                 "driven": {
                   "type": [
@@ -246,7 +244,9 @@
               },
               "required": [
                 "source",
-                "toward"
+                "toward",
+                "band",
+                "brake"
               ],
               "additionalProperties": false,
               "title": "WorldSeatProgramOpRise"

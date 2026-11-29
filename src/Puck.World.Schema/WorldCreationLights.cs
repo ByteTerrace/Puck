@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace Puck.World;
 
 /// <summary>
@@ -43,7 +41,7 @@ public static class WorldCreationLights {
         }
 
         return ((lighting ?? new WorldRenderLighting()) with {
-            Lights = [.. (lighting?.Lights ?? WorldRenderLighting.Pinned.Lights ?? []), .. carried],
+            Lights = [.. (lighting?.Lights ?? []), .. carried],
         });
     }
     /// <summary>Returns the lights the definition's placed creations carry, in placement order, then in the order of
@@ -61,7 +59,6 @@ public static class WorldCreationLights {
                 continue;
             }
 
-            var scale = (placement.HasStaticFrame ? WorldDefinitionRows.ResolvedFrame(definition: definition, placement: placement).Scale : placement.Scale);
 
             foreach (var prototypeId in WorldPlacementResponse.Showable(placement: placement).Distinct(comparer: StringComparer.Ordinal)) {
                 if (WorldDefinitionRows.FindCreation(creations: definition.Creations, id: prototypeId)?.Lights is not { Count: > 0 } lights) {
@@ -75,7 +72,7 @@ public static class WorldCreationLights {
 
                     var name = string.Concat(id, GeneratedName.Joiner.ToString(), prototypeId, GeneratedName.Joiner.ToString(), (light.LightName ?? index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)));
 
-                    (carried ??= []).Add(item: Place(anchor: new WorldAnchor.Placement(PlacementId: id, ShapeId: null, Showing: prototypeId), light: light, name: name, scale: scale));
+                    (carried ??= []).Add(item: Place(anchor: new WorldAnchor.Placement(PlacementId: id, ShapeId: null, Showing: prototypeId), light: light, name: name));
                 }
             }
         }
@@ -103,30 +100,11 @@ public static class WorldCreationLights {
     /// <returns><see langword="true"/> for a point, spot or tube light.</returns>
     public static bool IsCarriable(WorldRenderLight? light) => (light is WorldRenderLight.Point or WorldRenderLight.Spot or WorldRenderLight.Tube);
 
-    // A creation's light as the world's: anchored to the row, its place in the creation's frame at the row's scale.
-    private static WorldRenderLight Place(WorldRenderLight light, WorldAnchor anchor, string name, float scale) => (light switch {
-        WorldRenderLight.Point point => (point with { Anchor = anchor, Name = name, Position = Scaled(position: point.Position, scale: scale) }),
-        WorldRenderLight.Spot spot => (spot with { Anchor = anchor, Name = name, Position = Scaled(position: spot.Position, scale: scale) }),
-        WorldRenderLight.Tube tube => (tube with {
-            Anchor = anchor,
-            From = Scaled(position: tube.From, scale: scale),
-            Name = name,
-            Radius = Math.Min(val1: (tube.Radius * scale), val2: WorldRenderLight.Tube.MaxRadius),
-            To = Scaled(position: tube.To, scale: scale),
-        }),
+    // The anchor supplies translation, orientation and uniform scale when the light is sampled.
+    private static WorldRenderLight Place(WorldRenderLight light, WorldAnchor anchor, string name) => light switch {
+        WorldRenderLight.Point point => point with { Anchor = anchor, Name = name },
+        WorldRenderLight.Spot spot => spot with { Anchor = anchor, Name = name },
+        WorldRenderLight.Tube tube => tube with { Anchor = anchor, Name = name },
         _ => light,
-    });
-    private static BindableVector3? Scaled(BindableVector3? position, float scale) {
-        if ((position is not { } value) || (scale == 1f)) {
-            return position;
-        }
-        if (value.Literal is { } literal) {
-            return new BindableVector3(literal: (literal * scale));
-        }
-        if (value.Keys is { } keys) {
-            return new BindableVector3(keys: new WorldKeyTrack<Vector3>(clock: keys.Clock, keys: [.. keys.Keys.Select(selector: key => (key with { Value = (key.Value * scale) }))]));
-        }
-
-        return position;
-    }
+    };
 }

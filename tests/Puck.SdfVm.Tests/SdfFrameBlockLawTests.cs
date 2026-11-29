@@ -163,6 +163,7 @@ public sealed class SdfFrameBlockLawTests {
             ],
             Time: 7f
         ) {
+            Settings = new SdfFrameSettings { AmbientObscurance = new SdfAmbientOcclusion(Radius: 0.75f, Strength: 2.5f) },
             DisableScreenLights = true,
             FarDistance = 30f,
             IndirectTier = SdfIndirectTier.High,
@@ -185,7 +186,7 @@ public sealed class SdfFrameBlockLawTests {
     // Lights whose count, shadow light and curvature gains are none of them zero, and a full table of directionals, which
     // every view shades, so every word of the view's light mask is set.
     private static SdfLights Lights() {
-        var lights = SdfLights.Default();
+        var lights = SdfEnvironmentFixture.ShadowedDirectional();
 
         for (var index = 2; (index < SdfLights.MaxLights); index++) {
             lights.Set(index: index, light: lights[0]);

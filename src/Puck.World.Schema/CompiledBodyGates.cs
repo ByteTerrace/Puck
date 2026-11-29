@@ -37,6 +37,8 @@ public readonly record struct FixedBodyShaping(
     FixedMotionDynamics? Dynamics,
     FixedQ4816 TurnScale
 );
+/// <summary>Each input reads unity (0), admitted size (-1), or the body counter at index minus one.</summary>
+public readonly record struct MotionFactorInputs(int Speed, int Launch, int Gravity, int Caps, int Medium, int Reach);
 /// <summary>The one-time fixed-point compilation of an authored grounded motion row. Runtime simulation reads only
 /// this form.</summary>
 /// <remarks><see cref="Shaping"/> is simulation-affecting: it selects the slice of the tuning the velocity-shaping
@@ -58,7 +60,8 @@ public readonly record struct FixedMotionTuning(
     FixedUpTurnRates UpTurn,
     FixedObstructionLatch Obstruction,
     FixedQ4816 GroundSnap,
-    FixedQ4816 StepHeight
+    FixedQ4816 StepHeight,
+    MotionFactorInputs Factors = default
 ) {
     /// <summary>Gets a value indicating whether any shaping row names a second-order follower — whether the body's
     /// planar/vertical follower state is live and needs carrying across an up-axis transport.</summary>

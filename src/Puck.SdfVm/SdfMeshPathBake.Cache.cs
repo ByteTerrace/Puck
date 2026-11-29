@@ -1,3 +1,4 @@
+using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 // What the bake does about a rung of a group's tier ladder its library's store lacks (SdfMeshCachePolicy).
@@ -201,6 +202,50 @@ public sealed partial class SdfMeshPathBake {
     // own geometry's (Begin).
     private bool HoldsForm(Group group) => (group.Dynamic && (Library.Disk?.Holds(geometry: SdfMeshLibrary.FormGeometry(form: group.Form), identity: group.Identity) ?? false));
 
+    // What a static plan's rung at one tier is keyed by in the store, or that no rung stands there (nothing rides its slot).
+    private readonly record struct RungKey(bool Known, bool Exists, SdfMeshGeometry Sealed);
+
+    // A static selector's rung keys at every tier, and the inputs they were planned under: the program, the far distance
+    // and, for a selector whose geometry reads sampled fields, the sampled set. A selector names the same geometry whichever
+    // plan object asks for it, and every retier asks through a freshly planned group, so the memo is the bake's, by selector.
+    private sealed class RungKeys(SdfProgram? program, float far, SdfSampledSet? sampled) {
+        public RungKey[] Keys { get; } = new RungKey[SdfMeshTier.Last + 1];
+        public SdfProgram? Program { get; } = program;
+        public float Far { get; } = far;
+        public SdfSampledSet? Sampled { get; } = sampled;
+    }
+    private readonly Dictionary<int, RungKeys> m_rungKeys = [];
+
+    // Whether the store holds a planned group's rung at a tier. A tier decision asks this of every rung it passes over on
+    // the way to the one it takes, so a static group answers from its memo of rung keys and plans a rung in full (RungOf)
+    // only the first time a tier is asked: planning a rung builds its whole geometry to read one hash, and replanning each
+    // candidate on every retier allocated hundreds of megabytes a minute on the frame thread while a body moved. A
+    // dynamic group's key depends on the transforms it rides, so it plans the rung each time. Null when nothing rides the
+    // slot at that tier.
+    private bool? StoresRung(Group planned, int tier, UInt128 identity) {
+        if (planned.Dynamic || ((uint)tier > (uint)SdfMeshTier.Last)) {
+            if (RungOf(group: planned, tier: tier) is not { } dynamicRung) { return null; }
+            dynamicRung.Retired = true;
+            return Stores(group: dynamicRung, identity: identity);
+        }
+        var readsSampled = (planned.SampledSnapshots.Length > 0);
+
+        if (!m_rungKeys.TryGetValue(key: planned.Selector, value: out var keys) || !ReferenceEquals(objA: keys.Program, objB: m_program) ||
+            (keys.Far != m_farDistance) || (readsSampled && !ReferenceEquals(objA: keys.Sampled, objB: m_sampled))) {
+            m_rungKeys[planned.Selector] = keys = new RungKeys(program: m_program, far: m_farDistance, sampled: (readsSampled ? m_sampled : null));
+        }
+        ref var key = ref keys.Keys[tier];
+        if (!key.Known) {
+            if (RungOf(group: planned, tier: tier) is { } rung) {
+                rung.Retired = true;
+                key = new RungKey(Known: true, Exists: true, Sealed: rung.Sealed);
+            } else {
+                key = new RungKey(Known: true, Exists: false, Sealed: default);
+            }
+        }
+        return (key.Exists ? Library.Holds(geometry: key.Sealed, identity: identity) : null);
+    }
+
     // A planned group planned again at another tier, as Plan would plan it at the latest prepared frame; null when
     // nothing rides its slot any more.
     private Group? RungOf(Group group, int tier) {
@@ -233,11 +278,8 @@ public sealed partial class SdfMeshPathBake {
 
             if ((coarser > planned.CoarsestTier) && (finer < planned.FinestTier)) { break; }
             foreach (var tier in (ReadOnlySpan<int>)[coarser, finer]) {
-                if ((tier > planned.CoarsestTier) || (tier < planned.FinestTier) || (RungOf(group: planned, tier: tier) is not { } rung)) { continue; }
-                if (!Stores(group: rung, identity: identity)) {
-                    rung.Retired = true;
-                    continue;
-                }
+                if ((tier > planned.CoarsestTier) || (tier < planned.FinestTier) || (StoresRung(planned: planned, tier: tier, identity: identity) != true) ||
+                    (RungOf(group: planned, tier: tier) is not { } rung)) { continue; }
                 CountRungMissed(asked: planned, drawn: rung.Tier, why: "plan");
                 rung.FirstDetailOwed = planned.FirstDetailOwed;
                 rung.DemandPixel = planned.DemandPixel;
@@ -281,11 +323,7 @@ public sealed partial class SdfMeshPathBake {
     // A planned group planned again at another tier when the library or the store holds that rung, carrying the plan's
     // demand; null otherwise.
     private Group? StoredRungAt(Group planned, int tier, UInt128 identity) {
-        if (RungOf(group: planned, tier: tier) is not { } rung) { return null; }
-        if (!Stores(group: rung, identity: identity)) {
-            rung.Retired = true;
-            return null;
-        }
+        if ((StoresRung(planned: planned, tier: tier, identity: identity) != true) || (RungOf(group: planned, tier: tier) is not { } rung)) { return null; }
         Library.Cache.Count(kind: SdfMeshCache.RungsTaken);
         rung.FirstDetailOwed = planned.FirstDetailOwed;
         rung.DemandPixel = planned.DemandPixel;
@@ -376,14 +414,19 @@ public sealed partial class SdfMeshPathBake {
                     ladder.Next--;
                     continue;
                 }
-                if (RungOf(group: group, tier: tier) is not { } rung) {
+                var stored = StoresRung(planned: group, tier: tier, identity: identity);
+
+                if (stored is null) {
                     ladder.Next = (group.FinestTier - 1);
                     break;
                 }
-                if (Stores(group: rung, identity: identity)) {
-                    rung.Retired = true;
+                if (stored.Value) {
                     ladder.Next--;
                     continue;
+                }
+                if (RungOf(group: group, tier: tier) is not { } rung) {
+                    ladder.Next = (group.FinestTier - 1);
+                    break;
                 }
                 rung.Fill = true;
                 ladder.Filling = rung;

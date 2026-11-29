@@ -19,7 +19,6 @@ void sdfApplyPaints(float3 worldPoint, float3 layerPoint, float footprint, uint 
     coverage = 0.0;
     uint count = min(paintCount, SDF_MAX_PAINTS_PER_MATERIAL);
     if ((count == 0u) || !sdfProgramRange(paintFirst, count, SDF_PAINT_VECTORS_PER_ENTRY)) return;
-    float edge = max((0.5 * footprint), 1.0e-6);
 
     [loop] for (uint i = 0u; i < count; i++) {
         uint base = (paintFirst + (i * SDF_PAINT_VECTORS_PER_ENTRY));
@@ -28,11 +27,15 @@ void sdfApplyPaints(float3 worldPoint, float3 layerPoint, float footprint, uint 
         float4 slotCenter = asfloat(sdfWords[base + 6u]);
         uint slot = asuint(slotCenter.x);
         float3 p = layerPoint;
+        float pixel = footprint;
 
         if (slot != SDF_PAINT_WINNING_FRAME) {
             float4 slotRotation = sdfDynamicTransformRow((3u * slot) + 1u);
             if (dot(slotRotation, slotRotation) <= 0.0) continue;
-            p = rotatePointByInverseQuaternion((worldPoint - sdfDynamicTransformRow(3u * slot).xyz), slotRotation);
+            float4 origin = sdfDynamicTransformRow(3u * slot);
+            float inverseScale = rcp((origin.w > 0.0) ? origin.w : 1.0);
+            p = rotatePointByInverseQuaternion(worldPoint - origin.xyz, slotRotation) * inverseScale;
+            pixel *= inverseScale;
         }
 
         float3 local = rotatePointByInverseQuaternion((p - frame.xyz), asfloat(sdfWords[base + 1u]));
@@ -50,12 +53,12 @@ void sdfApplyPaints(float3 worldPoint, float3 layerPoint, float footprint, uint 
             int3 index = int3(cell);
             uint3 hash = sdfPcg3d(uint3(asuint(index.x), asuint(index.y), (asuint(index.z) ^ asuint(cellSeed.w))));
             float smallest = min(min(((cellSeed.x > 0.0) ? cellSeed.x : 3.4e38), ((cellSeed.y > 0.0) ? cellSeed.y : 3.4e38)), ((cellSeed.z > 0.0) ? cellSeed.z : 3.4e38));
-            float variation = (((float)hash.x * SDF_INV_2POW32) - 0.5) * (1.0 - smoothstep(0.125, 0.5, (footprint / smallest)));
+            float variation = (((float)hash.x * SDF_INV_2POW32) - 0.5) * (1.0 - smoothstep(0.125, 0.5, (pixel / smallest)));
             color = lerp(colorStroke.rgb, toneSoftness.rgb, (0.5 + variation));
         }
-        float feather = max(edge, (0.5 * toneSoftness.w));
+        float feather = max(1.0e-6, 0.5 * max(pixel, toneSoftness.w));
         float4 bound = asfloat(sdfWords[base + 7u]);
-        if (any(abs(local - slotCenter.yzw) > (bound.xyz + (colorStroke.w + footprint + feather)))) continue;
+        if (any(abs(local - slotCenter.yzw) > (bound.xyz + (colorStroke.w + pixel + feather)))) continue;
         float4 scale = asfloat(sdfWords[base + 2u]);
         float3 primitivePoint = rotatePointByInverseQuaternion(local / scale.xyz, asfloat(sdfWords[base + 8u]));
         float d = (evaluateShape(asuint(frame.w), primitivePoint, asfloat(sdfWords[base + 3u]), asfloat(sdfWords[base + 4u])) * scale.w);
@@ -64,7 +67,7 @@ void sdfApplyPaints(float3 worldPoint, float3 layerPoint, float footprint, uint 
         uint text = asuint(bound.w);
         if (text != 0u) {
 #if defined(SDF_GLYPH_ATLAS)
-            float4 ink = sdfSurfaceTextInk(text - 1u, ((local.xy - slotCenter.yz) / max(bound.xy, 1.0e-9)), bound.xy, footprint, color);
+            float4 ink = sdfSurfaceTextInk(text - 1u, ((local.xy - slotCenter.yz) / max(bound.xy, 1.0e-9)), bound.xy, pixel, color);
             reveal *= ink.a;
             color = ink.rgb;
 #else

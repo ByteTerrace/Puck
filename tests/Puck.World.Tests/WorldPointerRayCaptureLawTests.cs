@@ -279,7 +279,7 @@ public sealed class WorldPointerRayCaptureLawTests {
                     Board: new WorldPlacementBoard(
                         Topology: "board",
                         Occupancy: "cells",
-                        Engage: new WorldTabletopEngage(Channel: "interact")
+                        Engage: new WorldTabletopEngage(Radius: 2.5d)
                     )
                 )]
             ),

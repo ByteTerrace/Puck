@@ -133,6 +133,95 @@ lanes, [the release](#the-release), the
     architecture work are both on the integration branch; their branches are
     deleted.
 
+### The gallery frame: where the next push starts
+
+The owner's direction for this push: no more incremental fixes; the next lead
+takes the per-pixel pipeline, the swap and lighting hitches and the memory bar
+as structural work, from the measured state below. The readings are attribution
+on the lead machine's RTX 4070 (D3D12, 2560 by 1421 window, sky pinned at day
+0.5, bakes and residency settled, every program specialized); their commits
+carry the full figures.
+
+**Read every GPU timing with the clock and the render scale beside it.**
+
+- *Clocks.* Under vsync a light scene lets the driver lower the graphics clock
+  until the frame only just makes the interval: the Moth lab ran at about
+  1.3 GHz of a 3.1 GHz maximum, the gallery at about 2.9 GHz. Lab
+  `world.gpu-timing` figures are therefore inflated roughly twice and sit at
+  the frame interval by construction, and a burst of work at a lowered clock
+  drops frames while the clock ramps. `world.gpu-timing` records no clock; a
+  timing instrument that reads the adapter's clock with each window is a gap to
+  fill before more per-pass work is judged, and timing claims go through
+  `puck benchmark`, whose report records clocks and refuses a disturbed run.
+- *Render scale.* The Moth lab renders with automatic scaling (ceiling about
+  0.87, so native size is not measurable there); the gallery renders native.
+  Pin the scale (`world.render-scale pin <s>`) and record it with every
+  reading. `resolve` and `composite` run at output resolution and do not fall
+  with the render scale.
+
+**The gallery's per-pixel cost (native, about 2.9 GHz, ms per frame):**
+
+| Shot | surface | views-filter | views | views-probes | glass (raster, probes, shade) |
+|---|---:|---:|---:|---:|---:|
+| hall | 2.4 | 2.6 | 6.1 | 1.0 | 0.4, 0.6, 0.8 |
+| atrium | 2.4 | 2.6 | 6.5 | 1.0 | 0.3, 0.3, 0.4 |
+| toybox | 3.1 | 2.6 | 7.1 | 1.4 | 1.0, 0.8, 1.7 |
+| east end | 2.3 | 2.8 | 4.8 | 1.2 | 0.6, 0.5, 0.7 |
+| bay (stained glass) | 3.1 | 2.4 | 5.2 | 1.2 | 4.0, 1.2, 4.2 |
+
+`resolve` adds about 3 ms and `composite` about 1 ms at every shot. The world
+node is 20 to 27 ms against the 16.7 ms bar. Switching whole gallery modules
+off live (`gallery.module <name> off`) moves it by at most about 2 ms, so the
+cost is the pipeline's fixed per-pixel work, not content. The code sites, from
+reading the kernels: four passes re-read the full-resolution visibility buffer
+(surface writes it; views-filter loads a 16 by 16 tile per 8 by 8 group; views
+re-reads it per pixel; resolve loads a 13 by 13 tile); views walks the lights
+per pixel after a flat per-tile cull; resolve's 8-phase window and tile load
+dominate it, not its history taps (a 5-tap history measured no gain); glass
+behind the nearest layer was the largest glass cost and is now shared with the
+nearest layer. The [frame budget](frame-budget.md) holds the design and steps
+this measures against. A fused views and filter pass measured slower (one heavy
+kernel lost occupancy across the program-specialized jobs); its work is
+preserved on `agy/pixel-views` and is not a design to resume as it stands.
+
+**The suit swap and moving cutters.** The frame thread no longer allocates
+through a swap (the bake memoizes each selector's rung keys, and an operand-cut
+group is planned again only once its cutter settles), so a swap costs one small
+eye bake. Each swap still drops about three frames to 33 ms with the CPU idle:
+GPU bursts (that bake, mesh landing, shadow redraw) at a lowered clock in a
+light scene. A swap is also a whole program change (body, mech and scout are
+separate creations), so owned forms resident ahead of the switch, bake work
+paced into the GPU time a frame leaves, and the clock behaviour above are the
+structural answers. The Moth's eyes are the white intersected with an eye
+opening on its own slot, which makes every eye a moving-cutter group; a cut
+that moves often belongs at render time, not in a re-meshed bake.
+
+**Engine flaws seen this round, all open:** a lighting rebuild is shown while
+in progress (the whole ground brightens and turns bluer for two frames on a
+suit swap with the sky unchanged; the live-scale floor shift and the camera-cut
+flash are the same class); the whole scene brightens and fades back over about
+four frames after a camera reframe; the gallery entrance's haze, the blocky
+reflection inside its doorway and a floating black blob seen through it; a
+shimmer around both glass lifts seen from the tree; live scale still drops a
+frame of 70 to 100 ms on each change because indirect light and shadow
+cascades are world-space.
+
+**Memory against the 8 GiB host bar.** A D3D12 device allocation is charged to
+the process's commit, so device bytes come off private bytes one for one
+(gallery: about 8.5 GiB private, of which about 5.6 GiB driver-mapped device
+memory and about 3.2 GiB host memory). The largest savings a code audit found,
+none landed: shadow glass-extinction sums at 64 bits a channel where 32 hold
+(about 450 MB); shadow anchors no view reads kept for 240 uploads
+(`SdfWorldShadows.AnchorKeptUploads`, 0.3 to 0.6 GB); glass sums sized for
+every tile where only glass tiles are written (about 250 MB); mesh vertices at
+24 bytes where the drawn mesh is already on a 16-bit grid with octahedral
+normals, 32-bit indices and a 32-bit material word a triangle (about 0.4 GB
+resident, half of every cold bake's bytes); the 8-phase history window at 100
+bytes a pixel; the array pool keeping arrays to 1 MiB on the large-object heap
+(`RentedArrays.MaxPooledBytes`); the native allocator collecting only its own
+thread (`MimallocAllocator`); and draw records held in several copies
+(`SdfMeshRows`, the irradiance snapshots, the dynamic transforms).
+
 ### The first lanes
 
 From here on at most two subagents run at once (the owner's standing order, AGENTS.md); the five lanes below started before it and finish as briefed, and any continuation runs two at a time. Four campaigns, started together in the first hour, one principal each, with
@@ -2940,10 +3029,17 @@ What the light gets wrong:
   the far-wall stops (`finding-teal-roof`, `gallery-entrance`, `devices`,
   `desktop`, `rate-range`, `camera-course`, `stage`, `jump`, `flight`,
   `noclip`, the garden return portal).
-- [low] At a camera cut the exposure snaps to the first image rendered after
-  it, shaded with the previous place's held `airLight`, so walking indoors
-  gives a short dim transient. Snap only after a fresh camera sample
-  (`SdfViewExposures.Meter`), bounded so a missing sample cannot hold it.
+- [high] Attribute actual visible shadow samples to their casters and refine
+  probe demand inside occupied static geometry. The current probe selection
+  rules out an off-camera interior cell when no bounce surface can read it.
+  The [display demand decision](../decisions/rendering.md#presentation-demand-follows-the-paths-to-a-display)
+  describes which readers must survive a camera turn.
+- [high] Carry lighting inside a [moving room](../decisions/rendering.md#placing-a-rigid-space)
+  when its sources, casters and receivers move together. A probe hit in
+  `SdfMeshProbeDepth` records distance, material and normal. Reusing it
+  across a scale change also requires identifying which geometry moved and
+  which light paths crossed the window. The gallery floor changes brightness
+  while the world-space grid and cascades catch up.
 - [low · one reading] Auto-exposure's first indoor stop after the lawn settled
   late on Direct3D 12 and not on Vulkan. Repeat it before treating it as a
   defect of `SdfExposure.Meter`.
@@ -5783,28 +5879,15 @@ Looks and rules of play held in engine code:
   shadow roles and an unmeasured probe's fade to its measured value are looks
   of the same kind, by the lane's report.
 
-- [medium] An unauthored world renders a baked atmosphere: `WriteAtmosphere`
-  falls back to `SdfAtmosphere.Default`, a fog of `SdfSky.DefaultFogDensity`,
-  and every authored sky layer, fog and medium without a luminance reads
-  `SdfSky.DefaultLuminance` (`WorldEnvironmentResolve.cs`). Make the
-  unauthored default neutral, author the atmosphere in each debug-world place
-  that leans on it, and look at the places on both backends before and after.
-- [medium] Three looks the rendering research found in engine code, each with
-  the authored home [its looks table](rendering-research/step-designs.md#where-each-look-is-authored)
-  names: the share of its
-  own exposure a window's world applies (`SdfPhotometry.WindowAdaptation`);
-  and the shares of the display at which a nested view's update rate steps
-  down (`SdfUpdateRateTiers.ViewHertz`).
+- [medium] A sky layer without an authored luminance reads
+  `SdfSky.DefaultLuminance`. Move that luminance to the standard sky recipes.
+- [medium] Author the share of its own exposure a window applies (`SdfPhotometry.WindowAdaptation`) through [the looks table](rendering-research/step-designs.md#where-each-look-is-authored).
 - [medium] The opening ripple's feel and look are engine constants: reach,
   margin and strengths in `WorldOpeningRipples`, the lifetime and clock period
   mirrored in C# and HLSL (`SdfScreenRipple`), and the amplitudes, speeds,
   glow and idle waves as literals in `sdf-environment.hlsli`. Design one
   `ripple` material carrying feel and look, with the standard's values as the
   default; it changes the GPU data layout.
-- [medium] The procedural avatar catalog owns a fixed look (`WorldRigCatalog`:
-  the humanoid's part table, leaf counts, bound radius and anchors). Design
-  how a catalog rig is authored, with this humanoid as the standard's default
-  data, before moving any of it.
 - [medium] `WorldOverviewCamera.Resolve`, the view of a world with no local
   seat or camera, bakes in its eye offset, target lift and field of view. Move
   them into the standard's camera program over a neutral framing.
@@ -6239,12 +6322,12 @@ the model.
   nobody has counted, and a rule cannot read every press of a channel in a
   step in one expression: the rhythm judge wanted an
   `inputChannel(owner, each)` read. Count the idle cost first.
-- [medium] Free Cam admits only local seat owners: `WorldInputRuntime.TrySetCameraRoute`
-  requires a Seat principal whose index equals its body below LocalSeatCount.
-  Federated, routed peer and session input owners cannot enter the camera state.
-  Resolve the owner's camera placement and application through its admitted body
-  and route, rather than assuming a local seat index; keep the actor's Drive and
-  Control checks at the authority.
+- [medium] Authored seat-mode possession applies only to local seats.
+  `WorldInputRuntime.TrySetPossession` checks the local seat identity before
+  resolving its assigned placement. Federated peer and session input owners
+  need assignments resolved through their admitted identity and route, with
+  the same authority checks.
+
 
 - [medium] A seat's intent depends on presentation frames when its view is
   `auto`: automatic first person (`WorldCameraViewTransition.Advance`, from the
@@ -6400,19 +6483,12 @@ built and wired into the debug world (`worlds/debug/targeting.puck`).
 
 ### Time dilation fields
 
-Owner: play lane · ordinary · Next: the second slice. The field
-(`worlds/standard/time-field.puck`), the parting net (`WorldNetOpening`) and the
-play floor's two puzzles (`worlds/debug/gallery/time-puzzles.puck`) are built
-([the rulings](../decisions/play.md#time-dilation-fields)); a field slows
-timers, never motion.
+Owner: play lane. The standard field slows puzzle timers and body motion in
+the gallery. See [body-local time](../reference/physics.md#a-bodys-local-clock)
+and [the field rulings](../decisions/play.md#time-dilation-fields).
 
-- [high] The second slice: bodies, their physics and the emulated machines inside
-  a field run slow. A body's step and a rigid body's integration would read a
-  per-body rate (its owner exempt as the timers' `timeOwner` is), and a machine's
-  host its engine-tick budget times its rate, except the machine its caster
-  operates. The kernels take a step length already (`FixedNet.Step`'s
-  `stepTicks`, the machines' tick budgets), so the rate is a step length per body
-  or machine; it changes the tick's partition plan, so it is its own design.
+- [high] Give an emulated machine an authored rate on its host tick budget.
+  The field can then slow a cabinet while exempting the machine its caster operates.
 - [medium] The field's shell is a glass sphere under the time film with no form
   band: its placement is a riding copy (`WorldRigidAssets.PackRiding`), which has
   a dynamic slot a band could take, but no play begins on a placement's arrival.

@@ -18,7 +18,8 @@ public sealed class WorldTabletopFramingLawTests {
     // A 4 by 4 board of 0.5 m cells whose least corner stands at (-1, 1, -1), so it is centred over the origin, and
     // whose playing surface is 0.1 m above its frame.
     private static readonly WorldTabletopEngage Engage = new(
-        Channel: "interact",
+        Radius: 2.5d,
+        Seats: [new(180d), new(0d), new(90d), new(270d)],
         Margin: 0.1d,
         Pitch: 60d,
         Surface: 0.1d

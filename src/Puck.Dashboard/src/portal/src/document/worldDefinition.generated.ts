@@ -347,7 +347,7 @@ export type WorldDefinition = {
 /**
  * An authored effect row a rule fires when its gate holds. The arms declared here are the ones this library owns — every one addresses a state row and nothing else; a document project appends its own derived arms (a participant's kinematics, a presentation cue, a whole-row document upsert) through its own rule vocabulary (RuleVocabulary.ExtendJson) rather than by editing this list.
  */
-export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStartTimer | WorldEffectMantle | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
+export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
 
 /**
  * Adds to a named state cell — the same shape as SetState, here the source is the addend rather than the replacement.
@@ -1047,6 +1047,10 @@ export type BloomQuality = "Off" | "Low" | "High";
  */
 export type BoardCombineOp = "Copy" | "Fill" | "Clear" | "And" | "Or" | "Xor" | "AndNot" | "Not" | "Shift" | "Image" | "Reach";
 
+export type BodyContactDirection = "Command" | "HeldUp" | "HeldSide";
+
+export type BodyContactSample = "Support" | "Grip";
+
 export type BodyFaceSlots = {
   active: string;
   x: string;
@@ -1061,7 +1065,7 @@ export type BodyHoldKind = "None" | "Gravity" | "Pull" | "Lift";
 
 export type BodyMotionCurve = "Linear" | "Smoothstep";
 
-export type BodyMotionOp = "SenseNearestInCone" | "ProduceSteeringIntent" | "FaceSensorTarget" | "ProduceFlockIntent" | "ResolveYawAttitudeAndPlanarFrame" | "IntegrateLocalAttitude" | "ComputePlanarTargetVelocity" | "ComputeLocalTargetVelocity" | "ShapeVelocity" | "SnapYawToPlanarIntent" | "ResolveDriveFrame" | "ResolveHold" | "RunActionTriggers" | "ApplyHold" | "IntegratePlanarAndVerticalVelocity" | "IntegrateScratchVelocity" | "CommitPose" | "SetVerticalVelocity" | "ScaleVerticalVelocity" | "PlanarImpulse" | "SetState" | "AddState" | "StartTimer" | "Designate" | "Generate" | "TimedMove" | "Mantle";
+export type BodyMotionOp = "SenseNearestInCone" | "ProduceSteeringIntent" | "FaceSensorTarget" | "ProduceFlockIntent" | "ResolveYawAttitudeAndPlanarFrame" | "IntegrateLocalAttitude" | "ComputePlanarTargetVelocity" | "ComputeLocalTargetVelocity" | "ShapeVelocity" | "SnapYawToPlanarIntent" | "ResolveDriveFrame" | "ResolveHold" | "RunActionTriggers" | "ApplyHold" | "IntegratePlanarAndVerticalVelocity" | "IntegrateScratchVelocity" | "CommitPose" | "SetVerticalVelocity" | "ScaleVerticalVelocity" | "PlanarImpulse" | "SetState" | "AddState" | "StartTimer" | "Designate" | "Generate" | "TimedMove";
 
 export type BodyMotionProgram = {
   /**
@@ -3605,6 +3609,21 @@ export type RulePoolIteration = {
 
 export type SafeName = string;
 
+export type SdfAmbientOcclusion = {
+  /**
+   * The maximum search radius in world units.
+   */
+  radius?: number;
+  /**
+   * The exponential visibility falloff per unit of measured obscurance.
+   */
+  strength?: number;
+  /**
+   * The largest search radius as a fraction of the distance to the surface. Zero leaves the world-space radius unchanged.
+   */
+  distanceShare?: number;
+};
+
 export type SdfAxis = "X" | "Y" | "Z";
 
 export type SdfBlendOp = "Union" | "SmoothUnion" | "Subtraction" | "Intersection" | "Xor" | "SmoothIntersection" | "SmoothSubtraction" | "ChamferUnion" | "ChamferIntersection" | "ChamferSubtraction" | "GrooveUnion" | "PipeUnion" | "Morph" | "GrooveSubtraction" | "PipeSubtraction" | "StairsUnion" | "StairsSubtraction" | "CubicSmoothUnion" | "CubicSmoothIntersection" | "CubicSmoothSubtraction";
@@ -3980,6 +3999,40 @@ export type SdfShadeValue = {
  * The solid primitive vocabulary — the shapes carrying a unit-size law (SdfSolidGeometry), a finite local bound, and one rigid-copy spelling every consumer reads the same way: the renderer emitting a program, the contact field evaluating one, and an analytic collider compiler reading world-axis extents off it.
  */
 export type SdfSolidPrimitive = "Sphere" | "Box" | "Torus" | "Cylinder" | "Capsule" | "Ellipsoid" | "RoundCone" | "Plane" | "Cone" | "Prism" | "Superellipsoid" | "Sweep";
+
+/**
+ * The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.
+ */
+export type SdfSurfaceQuality = {
+  /**
+   * The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).
+   */
+  aoRate?: number;
+  /**
+   * The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.
+   */
+  aoSamples?: number;
+  /**
+   * The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).
+   */
+  shadowSearchRate?: number;
+  /**
+   * The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.
+   */
+  shadowSearchTaps?: number;
+  /**
+   * The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.
+   */
+  shadowFilterTaps?: number;
+  /**
+   * The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].
+   */
+  shadowContactTexels?: number;
+  /**
+   * The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.
+   */
+  glassFrostTaps?: number;
+};
 
 export type SdfSweepParameters = {
   /**
@@ -6602,6 +6655,8 @@ export type WorldBodiesDefaults = {
   disclosure?: WorldObserverDisclosure | null;
   scale?: string | null;
   sleepAfterSeconds?: number;
+  seatPose?: WorldSeatSpawnPose | null;
+  localTimeRate?: string | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";
@@ -6777,7 +6832,7 @@ export type WorldCameraProgramOpAnchor = {
 };
 
 /**
- * Evaluates two other authored programs by name and linearly interpolates their resolved eye, target, and field of view — the whole document's camera-program table (every cameras[].rig plus views.seatRig/views.cameraRig/views.programs) is the namespace A/B resolve against. At most one per program; refused when it would create a reference cycle.
+ * Evaluates two other authored programs by name and linearly interpolates their resolved eye, target, and field of view — the whole document's camera-program table (every cameras[].rig plus views.seatRig/views.programs) is the namespace A/B resolve against. At most one per program; refused when it would create a reference cycle.
  */
 export type WorldCameraProgramOpBlend = {
   $type?: "blend";
@@ -6958,7 +7013,7 @@ export type WorldCameraProgramOpLookAt = {
    */
   worldAxes?: boolean;
   /**
-   * The finite target distance along the current subject's forward axis, used only when Subject is null.
+   * The finite target distance along the current subject's forward axis, used only when Subject is null. Zero supplies the direction alone.
    */
   focusDistance?: number;
   /**
@@ -7072,7 +7127,7 @@ export type WorldCameraSelectCase = {
    */
   value: number;
   /**
-   * The candidate program's name — the same blend namespace Blend resolves against (every cameras[].rig, plus views.seatRig/views.cameraRig/views.programs).
+   * The candidate program's name — the same blend namespace Blend resolves against (every cameras[].rig, plus views.seatRig/views.programs).
    */
   program: string;
 };
@@ -7473,6 +7528,21 @@ export type WorldConsoleCommandParameterKind = "Text" | "Number" | "Integer" | "
 export type WorldContactRequirement = "SmoothUnionContact" | "GradientDerivedUp";
 
 /**
+ * Samples a destination and a clearance point using the moving body's contact field. Via weights the clearance point's offset from the chord midpoint. Carry sets the fraction of commanded velocity on exit. Bind takes the sampled grip and Face turns to its normal.
+ */
+export type WorldContactTarget = {
+  sample: BodyContactSample;
+  direction: BodyContactDirection;
+  depth: number;
+  reach?: number;
+  height?: number;
+  via?: number;
+  carry?: number;
+  bind?: boolean;
+  face?: boolean;
+};
+
+/**
  * How long a filled WorldPlacementContribution slot keeps the piece a federation partner put in it.
  */
 export type WorldContributionTenure = "Presence" | "Endowed";
@@ -7780,11 +7850,11 @@ export type WorldDistributionRegionNoise = {
   /**
    * The patch admission level in [0, 1); higher = sparser patches.
    */
-  threshold?: number;
+  threshold: number;
   /**
    * Octave count, 1..4.
    */
-  octaves?: number;
+  octaves: number;
   /**
    * The hash seed, folded with the world seed.
    */
@@ -7899,6 +7969,10 @@ export type WorldEditorDefaults = {
    * The page label a building seat's bar shows in place of its page's own when the seat's principal may not edit placements.
    */
   readOnlyLabel: string;
+  /**
+   * The state that activates the editor, when authored.
+   */
+  mode?: WorldEditorMode | null;
 };
 
 export type WorldEditorGrid = {
@@ -7925,6 +7999,17 @@ export type WorldEditorGrid = {
 };
 
 export type WorldEditorGridMode = "Surface" | "Follow" | "Plane";
+
+export type WorldEditorMode = {
+  /**
+   * The declared seat mode family.
+   */
+  family: string;
+  /**
+   * The state that activates edit controls. A second toggle returns to the family's default.
+   */
+  activeState: string;
+};
 
 export type WorldEditorSnap = {
   /**
@@ -8098,33 +8183,6 @@ export type WorldEffectHoldProducer = {
    * The body — an index, a $cell: indirection, or a bound key.
    */
   key: StateChannelRefNonNullable;
-};
-
-/**
- * Pulls a kit's own body up over a ledge in front of it, on any surface, with no hold row and no holdable grip: the direction the body is commanded to move must meet a steep face within Reach, and the body's own sweep must prove a place to stand past its top, higher than the kit's step and no higher than Height above the feet. The body travels there over Seconds as an exclusive move (rising beside the face, then in over the edge) and leaves it at Carry of the speed it was commanding, so it runs on the moment it is up. A firing that finds no such ledge is refused whole, so a timer or a spend beside it is not paid. A kit's own action only.
- */
-export type WorldEffectMantle = {
-  $type?: "mantle";
-  /**
-   * The highest ledge above the body's feet it pulls up over, in body-sized world units. Positive.
-   */
-  height: number;
-  /**
-   * How far past the face the body steps in, in body-sized world units. Positive.
-   */
-  depth: number;
-  /**
-   * How long the pull takes, an exact whole number of engine ticks. Positive.
-   */
-  seconds: number;
-  /**
-   * How far ahead of the body, in body-sized world units, the face may stand. Not negative.
-   */
-  reach?: number;
-  /**
-   * The fraction of the commanded move speed the body keeps when the pull ends, in [0, 1].
-   */
-  carry?: number;
 };
 
 /**
@@ -8454,6 +8512,10 @@ export type WorldEffectTimedMove = {
    * The offset from Toward's position, in world axes.
    */
   towardOffset?: DocumentVector3;
+  /**
+   * A swept destination sampled at firing time from the command or the held face.
+   */
+  contact?: WorldContactTarget | null;
 };
 
 /**
@@ -9493,28 +9555,17 @@ export type WorldHold = {
    */
   when?: ActionPredicateNullable2 | null;
   /**
-   * How a body climbing off the end of this row's face gets onto what lies past it. Admitted on a Pull row only.
-   */
-  mantle?: WorldHoldMantle | null;
-  /**
    * How long a body standing on ground must keep driving into a face before OnDrive takes it, so brushing a wall is not a grab. A body in the air takes it at once. Zero, the default, takes it at once on the ground too.
    */
   driveSeconds?: number;
   /**
-   * How a body traversing off the side of this row's face gets round an outside corner onto the face past it. Admitted on a Pull row only.
+   * Height above the feet at which to guard the upper edge. Zero disables the edge guard.
    */
-  corner?: WorldHoldCorner | null;
-};
-
-export type WorldHoldCorner = {
+  edgeReach?: number;
   /**
-   * How far past the corner, along the new face, the body's middle arrives, world units at unit scale. Positive.
+   * Allowed change of face normal when tracking a surface.
    */
-  depth: number;
-  /**
-   * How long the wrap takes. Positive.
-   */
-  seconds: number;
+  trackDegrees?: number;
 };
 
 export type WorldHoldEnvelope = {
@@ -9537,25 +9588,6 @@ export type WorldHoldGravity = {
    * The downward acceleration while falling (u/s²) — the snappy descent (heavier than the rise). The world's own solved gravity field, where one is authored, overrides the MAGNITUDE but keeps this row's rise-to-fall ratio as the arc's asymmetry.
    */
   fall: number;
-};
-
-export type WorldHoldMantle = {
-  /**
-   * The greatest height above the body's feet, world units at unit scale, at which the edge is felt and over which the body is raised. Positive.
-   */
-  height: number;
-  /**
-   * How far past the face the body steps in, world units at unit scale. Positive.
-   */
-  depth: number;
-  /**
-   * How long the mantle takes. Positive.
-   */
-  seconds: number;
-  /**
-   * A declared state.body Timer slot the mantle starts for its own length, so rules and a rig can tell a mantle from a climb, or null.
-   */
-  state?: string | null;
 };
 
 export type WorldHoldMedium = {
@@ -10304,8 +10336,8 @@ export type WorldInputModes = {
 export type WorldInputPattern = {
   name: string;
   steps: (WorldInputPatternStep | null)[];
-  maximumDurationSeconds?: number;
-  maximumGapSeconds?: number;
+  maximumDurationSeconds?: number | null;
+  maximumGapSeconds?: number | null;
   bufferTicks?: number | null;
   held?: (string | null)[] | null;
   consumptionGroup?: string | null;
@@ -10498,11 +10530,11 @@ export type WorldLatticeFillNoise = {
   /**
    * The patch admission level in [0, 1); higher = sparser patches.
    */
-  threshold?: number;
+  threshold: number;
   /**
    * Octave count, 1..4.
    */
-  octaves?: number;
+  octaves: number;
   /**
    * The hash seed, folded with the world seed.
    */
@@ -10575,7 +10607,7 @@ export type WorldLook = {
    */
   name: DocumentIdentifier;
   /**
-   * Where the appearance resolves from (a catalog rig or a creation).
+   * Where the appearance resolves from (an authored creation or an empty appearance).
    */
   source: WorldLookSource;
   /**
@@ -10586,6 +10618,10 @@ export type WorldLook = {
    * How the look animates with the body (see WorldLookMotion).
    */
   motion: WorldLookMotion;
+  /**
+   * The placement whose presentation includes this row, independent of its coordinates.
+   */
+  presentationFrame?: string | null;
   /**
    * Gets how a body's form changes on screen as it starts or stops wearing the look (see WorldFormTransition), or null, the default, for an instant switch.
    */
@@ -10613,10 +10649,6 @@ export type WorldLookCue = {
 
 export type WorldLookMotion = {
   /**
-   * The catalog rig's limb-swing scale (1 = the pre-look default; 0 stills the gait).
-   */
-  gaitAmplitude?: number;
-  /**
    * Whether a creation look replays its authored timeline on the render clock.
    */
   replayFrames?: boolean;
@@ -10633,7 +10665,7 @@ export type WorldLookMotion = {
    */
   dynamics?: string | null;
   /**
-   * A creation part id to dynamics row map — each named part follows the root's own resolved transform with its own personality, layered ON TOP of Dynamics. Legitimate only on a creation source (a catalog rig exports no parts); each key must name a part the creation's own part table declares.
+   * A creation part id to dynamics row map — each named part follows the root's own resolved transform with its own personality, layered ON TOP of Dynamics. Legitimate only on a creation source; each key must name a part the creation's own part table declares.
    */
   partDynamics?: {
     [k: string]: string | null;
@@ -10650,15 +10682,7 @@ export type WorldLookMotion = {
   lanes?: ExpressionProgramNonNullable2[] | null;
 };
 
-export type WorldLookSource = WorldLookSourceCatalog | WorldLookSourceCreation | null;
-
-export type WorldLookSourceCatalog = {
-  $type?: "catalog";
-  /**
-   * The procedural renderer catalog rig to pin, or null for the occupant-owned pick. A fresh occupant seeds that pick from its first local slot and carries it across authority transfers, so ordinary admission does not restyle it.
-   */
-  index: number | null;
-};
+export type WorldLookSource = WorldLookSourceNone | WorldLookSourceCreation | null;
 
 export type WorldLookSourceCreation = {
   $type?: "creation";
@@ -10666,6 +10690,10 @@ export type WorldLookSourceCreation = {
    * The referenced Id, authored literally or through a Text state cell; it must resolve at validation.
    */
   prototypeId: DocumentIdentifier;
+};
+
+export type WorldLookSourceNone = {
+  $type?: "none";
 };
 
 export type WorldLooksSection = {
@@ -10959,7 +10987,7 @@ export type WorldMotion = {
    */
   moveFrame?: MotionMoveFrame;
   /**
-   * Under a frame that submits world axes only (SubmitsWorldAxes): whether the body's drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) — the body angles toward its travel, a strafe included — while its HEADING (the Turn role's integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. true is the default.
+   * Under a frame that submits world axes only (SubmitsWorldAxes): whether the body's drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) — the body angles toward its travel, a strafe included — while its HEADING (the Turn role's integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. Omission leaves the attitude unsnapped.
    */
   facingSnap?: boolean;
   /**
@@ -10982,6 +11010,10 @@ export type WorldMotion = {
    * The tallest riser, in world units scaled with the body, a grounded body walks up onto rather than stopping against (see FixedStepUp). A step the ordinary contact solve finds blocked is retried raised by this height, moved, and lowered back, and is kept only when it lands grounded on a walkable surface no higher than this above where it started. Read only by a program that owns the vertical contact channel, and never while the body is airborne or held by a pull. Zero, the default, never steps. Must be finite and non-negative, and a positive value must remain positive after Q48.16 compilation.
    */
   stepHeight?: number;
+  /**
+   * The live multipliers read by the motion program.
+   */
+  factors?: WorldMotionFactors | null;
 };
 
 export type WorldMotionDefaults = {
@@ -10999,6 +11031,15 @@ export type WorldMotionDefaults = {
   maxSmoothError?: number;
 };
 
+export type WorldMotionFactors = {
+  speed?: string | null;
+  launch?: string | null;
+  gravity?: string | null;
+  caps?: string | null;
+  medium?: string | null;
+  reach?: string | null;
+};
+
 export type WorldMount = {
   /**
    * Where the rider's origin is held, in the driven body's own axes at full scale.
@@ -11009,7 +11050,7 @@ export type WorldMount = {
    */
   exit: DocumentVector3;
   /**
-   * The press that boards the body and leaves it, or null for a body boarded only by a composed control set.
+   * Optional interaction and reach for boarding the body.
    */
   board?: WorldMountBoard | null;
   /**
@@ -11020,13 +11061,17 @@ export type WorldMount = {
 
 export type WorldMountBoard = {
   /**
-   * The declared channel whose press boards and leaves.
-   */
-  channel: string;
-  /**
-   * The distance, in world units at full scale, from the body's origin within which the press boards. Positive.
+   * Positive reach in world units at full scale.
    */
   radius: number;
+  /**
+   * Optional input edges for composing and releasing this route.
+   */
+  interaction?: WorldRouteInteraction | null;
+  /**
+   * Metric for measuring the route's reach.
+   */
+  distance?: WorldRouteDistance | null;
 };
 
 export type WorldMusicRow = {
@@ -11222,6 +11267,10 @@ export type WorldNestedViewQuality = {
    * The render-scale ceiling the view renders at, in [0.125, 1] of its presented extent, below the presentation's own (the world's or device's renderScale), which every nested view keeps as its ceiling in any case. A nested view never reconstructs over time, so a reduced one is upscaled spatially. Absent keeps the presentation's.
    */
   renderScale?: number | null;
+  /**
+   * Minimum refresh rate for changing content at this share. Zero holds a seeded image. An absent rate updates on every presentation.
+   */
+  refreshHertz?: number | null;
 };
 
 export type WorldNestedViewQualityList = (WorldNestedViewQuality | null)[];
@@ -11251,11 +11300,11 @@ export type WorldNetOpening = {
    */
   halfHeight: number;
   /**
-   * The seconds a closed net takes to open fully; positive.
+   * The seconds a closed net takes to open fully. Zero applies the change on the next tick.
    */
   openSeconds?: number;
   /**
-   * The seconds an open net takes to close fully; positive.
+   * The seconds an open net takes to close fully. Zero applies the change on the next tick.
    */
   closeSeconds?: number;
   /**
@@ -11324,6 +11373,17 @@ export type WorldPatch = {
   hash: string;
 };
 
+export type WorldPatrolSample = {
+  /**
+   * Normalized horizontal coordinate, from the left.
+   */
+  x?: number;
+  /**
+   * Normalized vertical coordinate, from the top.
+   */
+  y?: number;
+};
+
 /**
  * One placement instance row — a creation asset stamped into the world by reference: transform + facets as data, addressed by its stable Id. A placement whose creation carries timeline frames is animated: it replays client-side on the render clock through the reserved dynamic-transform pool (distribution/mirror facets are static-stamp-only and reject on an animated row). A placement carrying an Inhabit facet is a live population body rather than furniture (see WorldPlacementInhabit); its declared creation eyes derive WorldCamera feeds and its declared faces derive screens (both at the delivery boundary, never written to the document).
  */
@@ -11347,7 +11407,7 @@ export type WorldPlacement = {
   /**
    * The uniform stamp scale in Parent's frame (clamped to the placement policy envelope by validation). A parent's scale multiplies it as it multiplies the row's offset, as an SVG group's does (LocalFrame), so the row's size in the world is its composed frame's FixedScale (its stamp's Frame): every consumer that sizes the row's drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one.
    */
-  scale: number;
+  scale: DocumentScalar;
   /**
    * The placement distribution, or null for a single copy. Static placements accept a Lattice, Noise, or Scatter region, each with a none fill — Lattice materializes a regular two-axis grid (PatternFor); Noise and Scatter materialize a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice's own Noise/Scatter fills. Refused together with Attach.
    */
@@ -11436,6 +11496,14 @@ export type WorldPlacement = {
    * The placement's shift facet (see WorldPlacementShift): the row's root moves by an offset read from state, or null for a row that stays where it is placed. Omitted from the wire when null.
    */
   shift?: WorldPlacementShift | null;
+  /**
+   * The placement whose presentation includes this row, independent of its coordinates.
+   */
+  presentationFrame?: string | null;
+  /**
+   * The surface effect its descendants play through a change in their scale.
+   */
+  detailEffect?: WorldFormEffect | null;
 };
 
 /**
@@ -11461,7 +11529,7 @@ export type WorldPlacementAttach = {
 };
 
 /**
- * A placement's board facet — the tabletop primitive. Anchors a state.lattices Grid topology (which already carries its own world-space origin/cellSize frame) to this placement, so a chess set, a checkers board, or a card table is one placement/body carrying one topology — carriable as a unit once an attachment primitive picks it up. A topology is carried by at most one placement (validated). Occupancy is the only row the engine reads; Turn/Verdict/ Move/Plan are author-named convenience bindings world.tabletop echoes together — ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive rather than a chess-specific feature.
+ * A placement's board facet — the tabletop primitive. Anchors a state.lattices Grid topology (which already carries its own world-space origin/cellSize frame) to this placement, so a board and its topology share one placement — carriable as a unit once an attachment primitive picks it up. A topology is carried by at most one placement (validated). Occupancy is the only row the engine reads; Turn/Verdict/ Move/Plan are author-named convenience bindings world.tabletop echoes together — ordinary declared rows, never engine-interpreted, so this facet stays a reusable primitive and can be shared across board designs.
  */
 export type WorldPlacementBoard = {
   /**
@@ -11767,13 +11835,17 @@ export type WorldPlacementNet = {
    */
   sleepSeconds?: number;
   /**
-   * The acceleration every free node falls at along world down, in metres a second squared; non-negative.
+   * World-space acceleration of free nodes in metres per second squared. Omission gives zero.
    */
-  gravity?: number;
+  gravity?: DocumentVector3;
   /**
    * Where and how the net parts while a state cell says open (WorldNetOpening), or null for a net that never parts.
    */
   opening?: WorldNetOpening | null;
+  /**
+   * The net's local ticks per world tick, a scalar or state cell. Omission gives unit rate.
+   */
+  localTimeRate?: BindableScalar;
 };
 
 export type WorldPlacementPolicyDefaults = {
@@ -12042,6 +12114,10 @@ export type WorldPlacementSpatialVolume = {
    * Whether layout policy must preserve this volume's placement transform.
    */
   pinned?: boolean;
+  /**
+   * Whether bodies inside this volume travel with its placement frame.
+   */
+  carriesBodies?: boolean;
 };
 
 export type WorldPlacementSpatialVolumeList = (WorldPlacementSpatialVolume | null)[];
@@ -12090,7 +12166,7 @@ export type WorldPlacementTranslation = [number, number, number] | string;
  */
 export type WorldPlacementTurn = {
   /**
-   * The clock the rate multiplies, in the clock's own unit (gallery seconds, say); usually a state binding to a slot that advances.
+   * The clock the rate multiplies, in the clock's own unit; usually a state binding to a slot that advances.
    */
   clock: BindableScalar;
   /**
@@ -12495,6 +12571,10 @@ export type WorldPrototype = {
    */
   occlusion?: WorldPrototypeOcclusion | null;
   /**
+   * Whether a placed copy reads its material layers in its own coordinates.
+   */
+  localMaterials?: boolean;
+  /**
    * Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author's own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.
    */
   document: CreationDocument | null;
@@ -12627,6 +12707,10 @@ export type WorldQualityPreset = {
    * The screen-space reflections the device traces in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march. Absent, every view reflects the irradiance volume alone, where reflections do not pay on the device.
    */
   reflections?: SdfScreenReflections | null;
+  /**
+   * The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.
+   */
+  surface?: SdfSurfaceQuality | null;
 };
 
 export type WorldReaction = WorldReactionDiffuse | WorldReactionDecay | WorldReactionTransform | WorldReactionEmit | WorldReactionExpose | WorldReactionFlow | null;
@@ -12766,7 +12850,7 @@ export type WorldRenderAirHeight = {
    */
   base?: BindableScalar;
   /**
-   * The rise over which the density thins by a factor of e, at least SdfAtmosphere.MinFalloff world units. Absent is SdfAtmosphere.DefaultFalloff.
+   * The rise over which the density thins by a factor of e, at least SdfAtmosphere.MinFalloff world units. Absent keeps density uniform.
    */
   falloff?: BindableScalar;
 };
@@ -12854,11 +12938,11 @@ export type WorldRenderDefaults = {
    */
   high?: WorldQualityPreset | null;
   /**
-   * The scene's direct lights and curvature shading. Optional, and every field within it is optional individually — an absent section, or an absent field within it, resolves to SdfFrame's pinned default for that field, so a world renders unchanged until it authors one.
+   * The scene's direct lights and curvature shading. Absent contributes neither.
    */
   lighting?: WorldRenderLighting | null;
   /**
-   * The repeatable sky-layer stack. Optional; an absent section renders the default look, the two-stop gradient SdfSky starts from, as data the kernels read like any authored sky.
+   * The repeatable sky-layer stack. Absent contributes zero sky radiance.
    */
   sky?: WorldRenderSky | null;
   /**
@@ -12866,7 +12950,7 @@ export type WorldRenderDefaults = {
    */
   environment?: WorldRenderEnvironment | null;
   /**
-   * Fog, height fog, haze and a medium between the camera and what it sees. An absent section renders the default fog; an authored section contains exactly the kinds it states.
+   * Fog, height fog, haze and a medium between the camera and what it sees. An absent section gives clear air.
    */
   atmosphere?: WorldRenderAtmosphere | null;
   /**
@@ -12878,7 +12962,7 @@ export type WorldRenderDefaults = {
    */
   farDistance?: number | null;
   /**
-   * The boot number of held shadow slots, from 0 through 4; one keeps the pinned sun selected.
+   * The boot number of held directional shadow slots, from 0 through 4.
    */
   shadowLights?: number;
   /**
@@ -12906,7 +12990,7 @@ export type WorldRenderDefaults = {
    */
   skyFieldScale?: number;
   /**
-   * The camera exposure each view maps the luminance it shades to the display by, before the tone curve. Absent is a manual exposure at SdfExposure.DefaultEv100, a sunlit day's.
+   * The camera exposure each view maps the luminance it shades to the display by, before the tone curve. Absent applies a gain of one.
    */
   exposure?: WorldRenderExposure | null;
   /**
@@ -12961,6 +13045,18 @@ export type WorldRenderDefaults = {
    * The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset's row replaces it. Absent, every view reflects the irradiance volume alone.
    */
   reflections?: SdfScreenReflections | null;
+  /**
+   * The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.
+   */
+  ambientObscurance?: SdfAmbientOcclusion | null;
+  /**
+   * The appearance of screen surfaces while they have no picture. Absent is black.
+   */
+  screenStandby?: WorldScreenStandby | null;
+  /**
+   * The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset's row replaces it. Absent runs Default.
+   */
+  surface?: SdfSurfaceQuality | null;
 };
 
 export type WorldRenderEnvironment = {
@@ -12980,7 +13076,7 @@ export type WorldRenderExposure = {
    */
   mode?: SdfExposureMode;
   /**
-   * The manual exposure value at ISO 100, in [−6, 20]: about 15 for a sunlit day, 7 for a lit room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent is SdfExposure.DefaultEv100, or with automatic exposure the middle of its bounds.
+   * The manual exposure value at ISO 100, in [−6, 20]: about 15 for a sunlit day, 7 for a lit room, 3 for a dim one. An automatic exposure starts there and holds it while its meter has no reading. Absent applies a gain of one in Manual mode. Auto starts in the middle of its bounds.
    */
   ev100?: BindableScalar;
   /**
@@ -12996,7 +13092,7 @@ export type WorldRenderExposure = {
    */
   compensation?: BindableScalar;
   /**
-   * The time constant an automatic exposure eases toward its meter with, in seconds, in [0, 60]; zero follows the meter at once. Absent is SdfExposure.DefaultAdaptation.
+   * The time constant an automatic exposure eases toward its meter with, in seconds, in [0, 60]; zero follows the meter at once. Absent is zero.
    */
   adaptation?: number | null;
   /**
@@ -13027,7 +13123,7 @@ export type WorldRenderExposure = {
 
 export type WorldRenderFog = {
   /**
-   * The density per world unit, at the base when Height is authored. Absent is the default look's density.
+   * The density per world unit, at the base when Height is authored. Absent is zero.
    */
   density?: BindableScalar;
   /**
@@ -13039,7 +13135,7 @@ export type WorldRenderFog = {
    */
   height?: WorldRenderAirHeight | null;
   /**
-   * The luminance, in nits, an authored Color of one in-scatters at. Absent is SdfSky.DefaultLuminance; a fog that reads the sky takes the sky's own.
+   * The luminance, in nits, an authored Color of one in-scatters at. Absent is zero for a supplied colour. Fog that reads the sky takes the sky's own radiance.
    */
   luminance?: BindableScalar;
   /**
@@ -13054,7 +13150,7 @@ export type WorldRenderHaze = {
    */
   amount?: BindableScalar;
   /**
-   * The Henyey-Greenstein anisotropy of its scattering toward the bodies, in [0, 0.9]: zero scatters alike in every direction. Absent is SdfAtmosphere.DefaultHazeAnisotropy.
+   * The Henyey-Greenstein anisotropy of its scattering toward the bodies, in [0, 0.9]: zero, the default, scatters alike in every direction.
    */
   anisotropy?: BindableScalar;
   /**
@@ -13212,6 +13308,10 @@ export type WorldRenderLightDirectional = {
   source?: WorldRenderLightSource | null;
   lightName?: string | null;
   /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
+  /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
   bounce?: BindableScalar;
@@ -13243,6 +13343,10 @@ export type WorldRenderLightOccluder = {
    */
   name?: string | null;
   lightName?: string | null;
+  /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
   /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
@@ -13318,6 +13422,10 @@ export type WorldRenderLightPoint = {
   temperature?: BindableScalar;
   lightName?: string | null;
   /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
+  /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
   bounce?: BindableScalar;
@@ -13345,6 +13453,10 @@ export type WorldRenderLightRim = {
    */
   name?: string | null;
   lightName?: string | null;
+  /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
   /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
@@ -13420,6 +13532,10 @@ export type WorldRenderLightSpot = {
   name?: string | null;
   lightName?: string | null;
   /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
+  /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
   bounce?: BindableScalar;
@@ -13467,6 +13583,10 @@ export type WorldRenderLightTube = {
    */
   name?: string | null;
   lightName?: string | null;
+  /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
   /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
@@ -13519,17 +13639,21 @@ export type WorldRenderMedium = {
    */
   surface?: BindableScalar;
   /**
-   * The extinction per world unit below the surface. Absent is SdfAtmosphere.DefaultMediumExtinction.
+   * The extinction per world unit below the surface. Absent is zero.
    */
   extinction?: BindableScalar;
   /**
-   * BindableColor's grammar: the colour the medium in-scatters, which a deep view through it reaches. Absent is SdfAtmosphere.DefaultMediumColor.
+   * BindableColor's grammar: the colour the medium in-scatters, which a deep view through it reaches. Absent is white at the supplied luminance.
    */
   color?: BindableColor;
   /**
-   * The luminance, in nits, a Color of one in-scatters at. Absent is SdfSky.DefaultLuminance.
+   * The luminance, in nits, a Color of one in-scatters at. Absent is zero.
    */
   luminance?: BindableScalar;
+  /**
+   * The linear RGB in-scatter in nits. Supply this or the colour and luminance.
+   */
+  radiance?: DocumentVector3;
 };
 
 /**
@@ -13612,7 +13736,7 @@ export type WorldRenderSkyKey = {
 /**
  * One sky layer. The $type string is the JSON discriminator. Every layer also carries what any layer carries: its blend, opacity, mask, transform, clock, visibility and the lowest quality tier it draws at.
  */
-export type WorldRenderSkyLayer = WorldRenderSkyLayerGradient | WorldRenderSkyLayerSunDisc | WorldRenderSkyLayerStars | WorldRenderSkyLayerClouds | WorldRenderSkyLayerAurora | WorldRenderSkyLayerNoise | WorldRenderSkyLayerPattern | WorldRenderSkyLayerPanorama | WorldRenderSkyLayerPanel | WorldRenderSkyLayerView | WorldRenderSkyLayerFar | null;
+export type WorldRenderSkyLayer = WorldRenderSkyLayerGradient | WorldRenderSkyLayerDisc | WorldRenderSkyLayerStars | WorldRenderSkyLayerClouds | WorldRenderSkyLayerAurora | WorldRenderSkyLayerNoise | WorldRenderSkyLayerPattern | WorldRenderSkyLayerPanorama | WorldRenderSkyLayerPanel | WorldRenderSkyLayerView | WorldRenderSkyLayerFar | null;
 
 /**
  * Aurora curtains: rays rising from a wavering base, fading upward from Color to Top, moving with the layer's clock.
@@ -13755,6 +13879,74 @@ export type WorldRenderSkyLayerClouds = {
    * Beer's-law extinction per unit thickness: how quickly a cloud turns opaque. Absent is 3.5.
    */
   extinction?: number | null;
+  layerName?: string | null;
+  /**
+   * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
+   */
+  blend?: WorldSkyBlend | null;
+  /**
+   * Gets the layer's opacity, in [0, 1], which scales its alpha. Zero draws nothing and counts no work. Absent is one.
+   */
+  opacity?: BindableScalar;
+  /**
+   * Gets where the layer draws. Absent is everywhere.
+   */
+  mask?: WorldRenderSkyMask | null;
+  /**
+   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
+   */
+  luminance?: BindableScalar;
+  /**
+   * Gets the layer's own transform about the sky frame. Absent is none.
+   */
+  transform?: WorldRenderSkyTransform | null;
+  /**
+   * Gets the clock, by name in the timeline section, whose phase moves the layer's own motion: an aurora's curtains, a noise field's slide, a pattern's scroll. Absent holds them still.
+   */
+  clock?: string | null;
+  /**
+   * Gets who sees the layer. Absent is its kind's: the camera and the lighting for a gradient, the camera alone for every other kind.
+   */
+  visibility?: WorldSkyVisibility | null;
+  /**
+   * Gets the lowest quality tier the layer draws at; below it the layer writes no entry and counts no work. Absent is Low, every tier.
+   */
+  tier?: WorldSkyTier | null;
+};
+
+/**
+ * The visible disc about one directional light's direction: an additive glow, or with Texture the image a screen shows across the disc.
+ */
+export type WorldRenderSkyLayerDisc = {
+  $type?: "skyDisc";
+  /**
+   * The Lights slot of a directional light. Absent is the shadow light, or the first directional when none shadows.
+   */
+  light?: number | null;
+  /**
+   * The disc's angular half-radius, in (0, π/2] radians. Absent is the angular radius of the body its light comes from (WorldRenderLightSource), or the engine default for a light that names no body with a size.
+   */
+  radius?: BindableAngle;
+  /**
+   * The peak additive brightness. Absent is zero, which draws nothing.
+   */
+  intensity?: BindableScalar;
+  /**
+   * The name a section key addresses the layer by, unique among the layers.
+   */
+  name?: string | null;
+  /**
+   * BindableColor's grammar: the disc's tint. Absent is white.
+   */
+  color?: BindableColor;
+  /**
+   * The texture body shape: the screen whose image the disc shows. Absent is the glow.
+   */
+  texture?: WorldRenderSkyTexture | null;
+  /**
+   * The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document's lights merge in ahead of it. A name no directional light carries draws nothing.
+   */
+  follows?: string | null;
   layerName?: string | null;
   /**
    * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
@@ -14247,74 +14439,6 @@ export type WorldRenderSkyLayerStars = {
 };
 
 /**
- * The visible sun disc about one directional light's direction: an additive glow, or with Texture the image a screen shows across the disc.
- */
-export type WorldRenderSkyLayerSunDisc = {
-  $type?: "sunDisc";
-  /**
-   * The Lights slot of a directional light. Absent is the shadow light, or the first directional when none shadows.
-   */
-  light?: number | null;
-  /**
-   * The disc's angular half-radius, in (0, π/2] radians. Absent is the angular radius of the body its light comes from (WorldRenderLightSource), or the engine default for a light that names no body with a size.
-   */
-  radius?: BindableAngle;
-  /**
-   * The peak additive brightness. Absent is zero, which draws nothing.
-   */
-  intensity?: BindableScalar;
-  /**
-   * The name a section key addresses the layer by, unique among the layers.
-   */
-  name?: string | null;
-  /**
-   * BindableColor's grammar: the disc's tint. Absent is white.
-   */
-  color?: BindableColor;
-  /**
-   * The texture body shape: the screen whose image the disc shows. Absent is the glow.
-   */
-  texture?: WorldRenderSkyTexture | null;
-  /**
-   * The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document's lights merge in ahead of it. A name no directional light carries draws nothing.
-   */
-  follows?: string | null;
-  layerName?: string | null;
-  /**
-   * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.
-   */
-  blend?: WorldSkyBlend | null;
-  /**
-   * Gets the layer's opacity, in [0, 1], which scales its alpha. Zero draws nothing and counts no work. Absent is one.
-   */
-  opacity?: BindableScalar;
-  /**
-   * Gets where the layer draws. Absent is everywhere.
-   */
-  mask?: WorldRenderSkyMask | null;
-  /**
-   * Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's, a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a clear sky's horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day's sky beside the pinned sun.
-   */
-  luminance?: BindableScalar;
-  /**
-   * Gets the layer's own transform about the sky frame. Absent is none.
-   */
-  transform?: WorldRenderSkyTransform | null;
-  /**
-   * Gets the clock, by name in the timeline section, whose phase moves the layer's own motion: an aurora's curtains, a noise field's slide, a pattern's scroll. Absent holds them still.
-   */
-  clock?: string | null;
-  /**
-   * Gets who sees the layer. Absent is its kind's: the camera and the lighting for a gradient, the camera alone for every other kind.
-   */
-  visibility?: WorldSkyVisibility | null;
-  /**
-   * Gets the lowest quality tier the layer draws at; below it the layer writes no entry and counts no work. Absent is Low, every tier.
-   */
-  tier?: WorldSkyTier | null;
-};
-
-/**
  * Another world in the sky: a second sdf.world instance (sky$<name>) rendering the destination's session from an anchor in it, turned with the viewer's camera. Without Follow the camera stays at the anchor, so the destination is a backdrop at infinity; with it the camera moves as the viewer does, so the destination is a place at a distance that grows as the viewer nears it, and the two worlds share one frame. It renders only while the viewer's previous frame showed it, and only the rectangle its mask covers (a cone, the cone its Bound subtends, or the whole frustum with neither). The camera alone sees it, since the environment map binds no screen. At most SdfSky.MaxInfinityViews view and far layers a world, nested worlds included; a view that cannot render draws its Fallback colour.
  */
 export type WorldRenderSkyLayerView = {
@@ -14590,6 +14714,46 @@ export type WorldRouteChapter = {
    * The simulated time after which an unfinished chapter fails.
    */
   timeoutSeconds?: number;
+};
+
+/**
+ * Measures distance for route admission in three dimensions or in a bounded slab.
+ */
+export type WorldRouteDistance = {
+  /**
+   * The slab normal. A missing normal measures spherical distance. In slab mode, radius bounds both the perpendicular distance from the plane and the distance projected onto it.
+   */
+  axis?: DocumentVector3;
+  /**
+   * Optional slab half-depth in world units. Omission uses the reach.
+   */
+  halfDepth?: number | null;
+};
+
+/**
+ * Input edges and selection order for a route target. An omitted interaction leaves route composition to commands. Engaging targets are ranked by priority, then distance, then tie priority.
+ */
+export type WorldRouteInteraction = {
+  /**
+   * Channel whose rising edge composes the route.
+   */
+  enter?: string | null;
+  /**
+   * Channel whose rising edge releases the route.
+   */
+  leave?: string | null;
+  /**
+   * Whether to drop the operator's own-body route while composing.
+   */
+  exclusive?: boolean;
+  /**
+   * Larger values win before comparing distances.
+   */
+  priority?: number;
+  /**
+   * Larger values win when priorities and distances match.
+   */
+  tiePriority?: number;
 };
 
 export type WorldRouteStep = WorldRouteStepPoseBody | WorldRouteStepLine | WorldRouteStepGo | WorldRouteStepCross | WorldRouteStepFly | WorldRouteStepRest | WorldRouteStepPressAction | null;
@@ -15000,6 +15164,14 @@ export type WorldScreen = {
    * The id of the screen material (WorldScreenMaterial, the document's screenMaterials) the face draws its picture through, or null for none: the picture as its source made it, filling the face. Refused on a window, which is an opening rather than a display. Omitted from the wire when null.
    */
   material?: string | null;
+  /**
+   * The placement whose presentation includes this row, independent of its coordinates.
+   */
+  presentationFrame?: string | null;
+  /**
+   * The placement whose coordinates the screen occupies.
+   */
+  parent?: string | null;
 };
 
 export type WorldScreenCarry = {
@@ -15032,6 +15204,8 @@ export type WorldScreenDisplay = {
   fill?: string | null;
 };
 
+export type WorldScreenEngagementFrame = "Room" | "Picture" | "Held";
+
 export type WorldScreenMagazine = {
   /**
    * The ordered source list (at least one entry).
@@ -15042,7 +15216,7 @@ export type WorldScreenMagazine = {
    */
   selected?: number;
   /**
-   * Whether advancing past the last entry returns to the first (the arcade cabinet's wrapping cycle); when false the selector clamps at both ends.
+   * Whether advancing past the last entry returns to the first; when false the selector clamps at both ends.
    */
   wrap?: boolean;
 };
@@ -15126,11 +15300,7 @@ export type WorldScreenRoute = {
    */
   autoInsert?: boolean;
   /**
-   * The world-event channel whose arrival on a body engages this screen, or null (the default) for a route that does not answer gestures. The author chooses this name freely; the engine never special-cases a spelling. Omitted from the wire when null.
-   */
-  engageChannel?: string | null;
-  /**
-   * Same, for advancing the magazine selector. Omitted from the wire when null.
+   * Channel for advancing the magazine selector.
    */
   cycleChannel?: string | null;
   /**
@@ -15138,7 +15308,7 @@ export type WorldScreenRoute = {
    */
   channels?: (string | null)[] | null;
   /**
-   * The Name whose Pad map an application onto this screen wears, or null for the engine's default pad map. The named kit must carry a pad map — refused by name otherwise. Omitted from the wire when null.
+   * The Name whose Pad map an application onto this screen uses. A missing or empty map forwards no pad input. Omitted from the wire when null.
    */
   kit?: string | null;
   /**
@@ -15161,6 +15331,22 @@ export type WorldScreenRoute = {
    * The named rectangles of the face a Simulation screen's pointer read hit-tests (WorldPointerRegion), or null for none. Only a Simulation route may author them. Omitted from the wire when null.
    */
   regions?: (WorldPointerRegion | null)[] | null;
+  /**
+   * Optional input edges for composing and releasing this route.
+   */
+  interaction?: WorldRouteInteraction | null;
+  /**
+   * Metric for measuring the route's reach.
+   */
+  distance?: WorldRouteDistance | null;
+  /**
+   * Whether a carried screen is usable only by its current holder.
+   */
+  holderOnly?: boolean;
+  /**
+   * The initial view followed by the views selected by successive frame commands. Omission keeps the room view.
+   */
+  frames?: WorldScreenEngagementFrame[] | null;
 };
 
 /**
@@ -15293,6 +15479,17 @@ export type WorldScreenSourceView = {
   cameraName: string;
 };
 
+export type WorldScreenStandby = {
+  /**
+   * The display-linear RGB colour under full light, each component from zero to one.
+   */
+  color: DocumentVector3;
+  /**
+   * The share of that colour modulated by the primary light's directional visibility.
+   */
+  keyShare?: number;
+};
+
 export type WorldSearchChance = {
   /**
    * The keyed integer row a chosen outcome writes.
@@ -15349,7 +15546,7 @@ export type WorldSearchRow = {
    */
   verdict?: string | null;
   /**
-   * The candidate shapes the walk enumerates, in declared order, ahead of token and target/direction; absent or empty, the one default shape (Relocate, displace: true).
+   * The candidate shapes the walk enumerates, in declared order, ahead of token and target or direction. Omission or an empty list yields no candidates.
    */
   shapes?: (WorldSearchShape | null)[] | null;
   /**
@@ -15437,6 +15634,10 @@ export type WorldSearchShapeJump = {
    * How many hops one candidate may chain.
    */
   maxHops?: number;
+  /**
+   * Whether each hop evicts the tokens it passes over.
+   */
+  displace?: boolean;
 };
 
 export type WorldSearchShapePromote = {
@@ -15449,6 +15650,10 @@ export type WorldSearchShapePromote = {
    * The codes a token may take, at most MaxPromotions.
    */
   to: number[];
+  /**
+   * Whether the tokens standing on the target leave the board.
+   */
+  displace?: boolean;
 };
 
 export type WorldSearchShapeRelocate = {
@@ -15602,9 +15807,13 @@ export type WorldSeatModeState = {
    */
   name: string;
   /**
-   * The control application this state drives, or null for an ordinary state (the seat drives its own body normally). "camera" is the only admitted value: entering the state possesses the seat's declared camera body (see CameraPlacementIdPrefix) through the authority's input runtime and ordinary Engage door, diverting the seat's own body intent to Idle and resolving its view through views.cameraRig instead.
+   * Inhabited placements this state possesses, indexed by local seat slot. A missing entry leaves that seat's route unchanged.
    */
-  target?: string | null;
+  possess?: (string | null)[] | null;
+  /**
+   * Optional named view program selected by the state.
+   */
+  camera?: string | null;
 };
 
 export type WorldSeatProgram = {
@@ -15642,15 +15851,15 @@ export type WorldSeatProgramOpMove = {
   /**
    * The deceleration, in m/s², the slowing plans for.
    */
-  brake?: number;
+  brake: number;
   /**
    * The speed, in m/s, a sharp corner is taken at.
    */
-  cornerSpeed?: number;
+  cornerSpeed: number;
   /**
    * The turn, in degrees, from which a corner is sharp.
    */
-  cornerDegrees?: number;
+  cornerDegrees: number;
   /**
    * The least deflection the stick keeps while the body is still short of its point.
    */
@@ -15688,11 +15897,11 @@ export type WorldSeatProgramOpRise = {
   /**
    * The height, in metres, inside which the button is let go.
    */
-  band?: number;
+  band: number;
   /**
    * The deceleration, in metres per second squared, the body is taken to coast at once the button is let go: the button is let go early enough to stop at the band's edge from the speed the body was delivered at.
    */
-  brake?: number;
+  brake: number;
   driven?: string | null;
 };
 
@@ -15718,7 +15927,7 @@ export type WorldSeatProgramOpTurn = {
   /**
    * The fraction of the remaining turn taken each tick, in (0, 1].
    */
-  gain?: number;
+  gain: number;
   /**
    * The turn, in degrees, inside which the stick stays centred.
    */
@@ -15727,6 +15936,17 @@ export type WorldSeatProgramOpTurn = {
 };
 
 export type WorldSeatRiseDirection = "Up" | "Down";
+
+export type WorldSeatSpawnPose = {
+  /**
+   * The world-space position.
+   */
+  position?: DocumentVector3;
+  /**
+   * Yaw in degrees.
+   */
+  yawDegrees?: number;
+};
 
 export type WorldSeatViewControl = {
   /**
@@ -16377,7 +16597,7 @@ export type WorldStateRow = {
    */
   witness?: string;
   /**
-   * A state row's federated import: the row holds another world's published value, the value of a row that world discloses to this one, and only that world writes it. The world it follows is a global destination this document declares; its authority observes that world as a session and adopts the delivered value at a tick boundary, as an ordinary state write its tape records, whenever this row no longer reads what the followed row reads. One value therefore has one writer, the authority that owns it, wherever it is read: the moon's day is the debug world's day, a lever's pull in one world is a fact the other world's rules read, and neither world reaches into the other's state.
+   * A state row's federated import: the row holds another world's published value, the value of a row that world discloses to this one, and only that world writes it. The world it follows is a global destination this document declares; its authority observes that world as a session and adopts the delivered value at a tick boundary, as an ordinary state write its tape records, whenever this row no longer reads what the followed row reads. One value has one writer, the authority that owns it. Rules can read the adopted value on either authority.
    */
   follows?: {
     /**
@@ -16446,21 +16666,25 @@ export type WorldStorageDefaults = {
 };
 
 /**
- * A tabletop's engagement: a seat standing within Radius of the board's centre presses Channel (its context button) and sits down at the table, in the authored chair nearest it (Seats). The seat is captured (its avatar stands still) on a control placement:<id> application, its camera eases to a view of the whole board from that chair's side, and the same button leaves. While engaged, the world's rules read the seat's channels as play (channel(...)), and the board reads where the seat points (board(pointer, <row>, <seat>)), whether the seat sits at it (board(engaged, …)) and which chair's side it plays from (board(side, …)), so the game itself stays document rules.
+ * How a seat engages and views a surface backed by a topology.
  */
 export type WorldTabletopEngage = {
   /**
-   * The declared channel whose press engages and leaves the table.
+   * The positive reach in world units.
    */
-  channel: string;
+  radius: number;
   /**
-   * How near the board's centre, on the ground plane in world units, a seat must stand to engage. Positive.
+   * Optional input edges for composing and releasing this route.
    */
-  radius?: number;
+  interaction?: WorldRouteInteraction | null;
   /**
-   * The board view's elevation above the horizontal, in degrees: 90 looks straight down, smaller leans toward the seat's side. In (0, 90].
+   * Metric for measuring the route's reach.
    */
-  pitch?: number;
+  distance?: WorldRouteDistance | null;
+  /**
+   * The board view's elevation above the horizontal, in degrees: 90 looks straight down, smaller leans toward the seat's side. Omit it to keep the current view. In (0, 90].
+   */
+  pitch?: number | null;
   /**
    * World units of room the board view leaves around the board's footprint. Non-negative.
    */
@@ -16470,7 +16694,7 @@ export type WorldTabletopEngage = {
    */
   surface?: number;
   /**
-   * The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands (SeatSide). Absent, the table has a chair at each of its four edges. A board laid out for one player's view (a solitaire tableau, a lectern behind the board) names the chair it is laid out for, so its layout and controls read the right way round wherever the player walks up.
+   * The chairs a seat sits in, each at one edge of the board facing across it; a seat sits in the one nearest where it stands. Omission supplies no chairs.
    */
   seats?: (WorldTabletopSeat | null)[] | null;
 };
@@ -16903,7 +17127,7 @@ export type WorldTurn = {
   /**
    * The drive pitch clamp (radians): how far the flying variant's facing may climb or dive before the integrator holds it, so it can never flip past vertical and invert the yaw frame mid-flight. Unread while PitchRate is zero.
    */
-  maxPitch?: number;
+  maxPitch?: number | null;
 };
 
 export type WorldUpTurnRates = {
@@ -16946,10 +17170,6 @@ export type WorldViewDefaults = {
    */
   seatControl?: WorldSeatViewControl | null;
   /**
-   * The program a seat's view resolves through while its published mode state targets CameraTarget — null for a world that authors no camera-targeting mode state. Resolved through the ordinary Puck.World.Client.WorldCameraRigCompiler pipeline against whichever body the seat currently perceives from (the possessed camera body — see Puck.World.Server.WorldEngagement), exactly like SeatRig resolves against the seat's own avatar; no bespoke per-frame integrator reads this field.
-   */
-  cameraRig?: WorldCameraProgram | null;
-  /**
    * The directory holding the graph compiler's dxc, or null to resolve it by bare name through the ordinary executable search path — never an environment variable.
    */
   shaderToolchain?: string | null;
@@ -16989,6 +17209,10 @@ export type WorldViewDefaults = {
    * How early the world's portals warm the worlds behind them, in metres of walk, or null for DefaultPortalLead; PortalLead is what a reader resolves through. Finite and non-negative.
    */
   portalLead?: number | null;
+  /**
+   * Additional normalized viewport coordinates for the patrol tool.
+   */
+  patrolSamples?: WorldPatrolSample[] | null;
   /**
    * Gets the authored limit on nested screens, or null for the default limit.
    */

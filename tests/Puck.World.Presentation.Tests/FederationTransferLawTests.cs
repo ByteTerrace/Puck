@@ -68,7 +68,7 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: default,
                     BodyColor: default,
-                    CatalogRig: 0,
+
                     Mobility: Mobility(index: 0)
                 )]
         );
@@ -88,7 +88,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Producer(name: "not-declared"),
                 BodyColor: default,
-                CatalogRig: 4,
+
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -121,7 +121,7 @@ public sealed partial class FederationTransferLawTests {
                     y: 0.4f,
                     z: 0.6f
                 ),
-                CatalogRig: 73,
+
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -165,10 +165,6 @@ public sealed partial class FederationTransferLawTests {
             ),
             actual: fixture.Server.Population.BodyColor(index: bodyIndex)
         );
-        Assert.Equal(
-            expected: ((byte)73),
-            actual: fixture.Server.Population.CatalogRig(index: bodyIndex)
-        );
         Assert.True(condition: fixture.Server.Population.TryCaptureTransferredEntity(
             index: bodyIndex,
             peer: out var captured
@@ -209,7 +205,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-                CatalogRig: 0,
+
                 Mobility: Mobility(index: 1)
             )],
         };
@@ -728,7 +724,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-                CatalogRig: 4,
+
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -824,7 +820,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-                CatalogRig: 4,
+
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -982,7 +978,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-                CatalogRig: 4,
+
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -1513,7 +1509,7 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: IntentSource.Live,
                     BodyColor: default,
-                    CatalogRig: 0,
+
                     Mobility: mobility
                 )],
                 // The previous crossing's acknowledgement was lost, so the source has not settled it.
@@ -1584,7 +1580,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-                CatalogRig: 4,
+
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -1633,7 +1629,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-                CatalogRig: 4,
+
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -1691,7 +1687,7 @@ public sealed partial class FederationTransferLawTests {
                     Identity: null,
                     Source: IntentSource.Live,
                     BodyColor: default,
-                    CatalogRig: 0,
+
                     Mobility: mobility
                 )],
                 // Every earlier crossing was acknowledged, so the source has settled it.
@@ -1990,7 +1986,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-                CatalogRig: 0,
+
                 Mobility: Mobility(index: 1)
             )],
         };
@@ -2042,7 +2038,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: default,
                 BodyColor: default,
-                CatalogRig: 128,
+
                 Mobility: Mobility(index: 0)
             )],
         };
@@ -2082,7 +2078,7 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: source,
                 BodyColor: color,
-                CatalogRig: 73,
+
                 Mobility: Mobility(index: 4)
             )],
         };
@@ -2107,10 +2103,6 @@ public sealed partial class FederationTransferLawTests {
         Assert.Equal(
             expected: color,
             actual: member.BodyColor
-        );
-        Assert.Equal(
-            expected: ((byte)73),
-            actual: member.CatalogRig
         );
         Assert.True(condition: decoded.PeerAdmission);
     }
@@ -2169,7 +2161,7 @@ public sealed partial class FederationTransferLawTests {
             Active: true,
             Kit: 0,
             Look: 0,
-            CatalogRig: 7,
+
             Continuity: EntityContinuity.Continuous,
             Generation: 11,
             PlacementId: null,
@@ -2199,20 +2191,12 @@ public sealed partial class FederationTransferLawTests {
             actual: actual.Index
         );
         Assert.Equal(
-            expected: ((byte)7),
-            actual: actual.CatalogRig
-        );
-        Assert.Equal(
             expected: 1.25f,
             actual: actual.Heading
         );
         Assert.Equal(
             expected: [5L, -7L],
             actual: actual.State.ToArray()
-        );
-        Assert.NotEqual(
-            expected: ((byte)actual.Index),
-            actual: actual.CatalogRig
         );
     }
     // A carried crossing through a pair of two sizes keeps its scale on the wire, and a scale no crossing makes (zero,
@@ -2234,7 +2218,7 @@ public sealed partial class FederationTransferLawTests {
                 Active: true,
                 Kit: 0,
                 Look: 0,
-                CatalogRig: 2,
+
                 Continuity: EntityContinuity.Carry(carried: new WorldPoseCarry(
                     Rotation: Quaternion.Identity,
                     Translation: new Vector3(x: 1f, y: 0f, z: 0f),
@@ -2273,7 +2257,7 @@ public sealed partial class FederationTransferLawTests {
                 Active: true,
                 Kit: 0,
                 Look: 0,
-                CatalogRig: 2,
+
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 PlacementId: null

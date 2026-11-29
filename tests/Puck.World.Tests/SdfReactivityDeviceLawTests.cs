@@ -37,22 +37,8 @@ public sealed class SdfReactivityDeviceLawTests {
         Assert.InRange(actual: Reactivity(device: device, emissive: false, target: target), low: 0f, high: 0.001f);
         Assert.InRange(actual: Reactivity(device: device, emissive: true, target: target), low: 0f, high: 0.001f);
     }
-    // The default lights at zero strength: the room is unlit, so the emission alone decides the pixel's color.
-    private static SdfLights Dark() {
-        var lights = SdfLights.Default();
-
-        for (var index = 0; (index < lights.Count); index++) {
-            lights.Set(
-                index: index,
-                light: (lights[index] with {
-                    Param = 0f,
-                    Weight = 0f,
-                })
-            );
-        }
-
-        return lights;
-    }
+    // The room is unlit so emission alone decides the pixel's color.
+    private static SdfLights Dark() => new();
     private static float Reactivity(IGpuDeviceContext device, ShaderTarget target, bool emissive) {
         SdfInstruction Sphere(float radius, uint material, bool detail) => new(
             Op: SdfOp.ShapeBlend, Shape: ((uint)SdfShapeType.Sphere), Blend: ((uint)SdfBlendOp.Union), Material: material,

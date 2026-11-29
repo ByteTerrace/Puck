@@ -44,7 +44,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
         Entries: new[] { new EntitySnapshot(
             Active: true,
             BodyColor: Vector3.One,
-            CatalogRig: 0,
+
             Continuity: EntityContinuity.Continuous,
             Generation: 1,
             Index: 0,
@@ -120,26 +120,6 @@ public sealed partial class WorldRoutedPresentationLawTests {
         Assert.NotEqual(actual: continuum.PresentationRevision, expected: presentation);
         continuum.EndFrame();
     }
-    [Fact]
-    public void ARoutedPaletteFollowsHostColorsWithoutAnAuthorityDelivery() {
-        using var north = Endpoint(definition: AwayDocument(), identity: Away, position: AwayPose);
-        var color = Vector3.UnitX;
-        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), bodyColor: _ => color, endpoint: north, hostFrame: static () => null);
-        // A source writes one frame object again for each capture, so each capture's program is taken as it is captured.
-        var first = Capture(source: scene.FrameSource).Program;
-        // The composition lets a replaced program's storage go, so its words are read while it is held.
-        var firstWords = first.CopyWords();
-
-        color = Vector3.UnitY;
-        var second = Capture(source: scene.FrameSource).Program;
-
-        Assert.NotSame(actual: second, expected: first);
-        Assert.False(condition: firstWords.AsSpan().SequenceEqual(other: second.CopyWords()));
-        var steady = Capture(source: scene.FrameSource).Program;
-
-        Assert.Same(actual: steady, expected: second);
-    }
-
     private sealed class Neighbour(WorldDefinition definition) : IWorldAdjacencyNeighbour {
         public string Authority => Away;
         public WorldFaceFrame CounterpartFrame => default;
@@ -160,7 +140,6 @@ public sealed partial class WorldRoutedPresentationLawTests {
         public Quaternion CurrentOrientation(int index) => Quaternion.Identity;
         public Vector3 BodyColor(int index) => Vector3.One;
         public WorldLook Look(int index) => WorldLook.Implicit;
-        public byte CatalogRig(int index) => 0;
         public FixedWorldCollider? Collider(int index) => null;
         public WorldBodyContactMode BodyContact(int index) => WorldBodyContactMode.Solid;
     }
@@ -194,7 +173,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
     [Fact]
     public void ChangingTheViewWithinOneResidencyPreservesItsPasses() {
         using var north = Endpoint(definition: AwayDocument(), identity: Away, position: AwayPose);
-        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), bodyColor: north.Mirror.BodyColor, endpoint: north, hostFrame: static () => null);
+        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), endpoint: north, hostFrame: static () => null);
         using var residency = new SdfWorldResidency(
             film: static _ => false,
             frameSource: scene.FrameSource,
@@ -225,7 +204,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
     public void AnInstanceCannotStandOnAViewRenderedByAnotherInstance() {
         // A world with no screen, since a program declaring one renders every frame and never stands.
         using var north = Endpoint(definition: (AwayDocument() with { PlacementRowsRaw = [], ScreensRaw = [] }), identity: Away, position: AwayPose);
-        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), bodyColor: north.Mirror.BodyColor, endpoint: north, hostFrame: static () => null);
+        var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), endpoint: north, hostFrame: static () => null);
         // No geometry or indirect lighting needs to settle before testing which instance owns the rendered view.
         var frame = (Capture(source: scene.FrameSource) with { EnableCadenceGate = true, IndirectTier = SdfIndirectTier.Off, Program = new SdfProgramBuilder().Build() });
         var gpu = new FakeGpuDevice();
@@ -274,7 +253,6 @@ public sealed partial class WorldRoutedPresentationLawTests {
         _ = routes.Publish(endpoint: north, entity: north.Mirror.Address(index: 0), slot: 0);
         var emitter = new WorldSceneEmitter(
             animator: new WorldCreationInstances(),
-            audio: new SilentAudio(),
             client: client,
             continuum: new WorldContinuum(adjacencies: new NoNeighbours(), client: client, routes: routes),
             text: new WorldTextCatalog(source: new(Definition: home, SourcePath: "unused.world.json"))
@@ -393,7 +371,6 @@ public sealed partial class WorldRoutedPresentationLawTests {
         );
 
         var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(),
-            bodyColor: north.Mirror.BodyColor,
             endpoint: north,
             hostFrame: static () => null
         );

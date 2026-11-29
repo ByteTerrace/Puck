@@ -166,21 +166,21 @@ public sealed class WorldAdjacencyBorderColorLawTests {
 
         // The first frame reads every active body, and selects the one inside the band.
         emitter.PrepareFrame();
-        Assert.Equal(expected: WorldRigCatalog.TransformSlotsPerBody, actual: emitter.DynamicSlotCount);
+        Assert.Equal(expected: 1, actual: emitter.DynamicSlotCount);
         Assert.NotEqual(expected: 0, actual: neighbour.Reads.Sum());
 
         // A frame in which no body moved reads none, and keeps the selection.
         Array.Clear(array: neighbour.Reads);
         emitter.PrepareFrame();
         Assert.Equal(expected: 0, actual: neighbour.Reads.Sum());
-        Assert.Equal(expected: WorldRigCatalog.TransformSlotsPerBody, actual: emitter.DynamicSlotCount);
+        Assert.Equal(expected: 1, actual: emitter.DynamicSlotCount);
 
         // A body that moved into the band is read alone, and selected.
         neighbour.Move(index: 1, position: new Vector3(x: 1f, y: 0f, z: (SeamZ - 2f)));
         emitter.PrepareFrame();
         Assert.Equal(expected: 0, actual: neighbour.Reads[0]);
         Assert.NotEqual(expected: 0, actual: neighbour.Reads[1]);
-        Assert.Equal(expected: (2 * WorldRigCatalog.TransformSlotsPerBody), actual: emitter.DynamicSlotCount);
+        Assert.Equal(expected: 2, actual: emitter.DynamicSlotCount);
     }
 
     // A neighbour of always-active bodies whose journal names the bodies the law moves, counting each body's reads.
@@ -217,7 +217,6 @@ public sealed class WorldAdjacencyBorderColorLawTests {
 
         public Vector3 BodyColor(int index) => Vector3.Zero;
         public WorldBodyContactMode BodyContact(int index) => WorldBodyContactMode.Overlap;
-        public byte CatalogRig(int index) => 0;
         public FixedWorldCollider? Collider(int index) => null;
         public Quaternion CurrentOrientation(int index) => Quaternion.Identity;
         public Vector3 CurrentPosition(int index) { Reads[index]++; return positions[index]; }
@@ -225,7 +224,7 @@ public sealed class WorldAdjacencyBorderColorLawTests {
         public int PoseEpoch(int index) => 0;
         public string? PlacementId(int index) => null;
         public bool IsEntityActive(int index) { Reads[index]++; return true; }
-        public WorldLook Look(int index) { Reads[index]++; return WorldLook.Implicit; }
+        public WorldLook Look(int index) { Reads[index]++; return WorldLook.Implicit with { Source = new WorldLookSource.Creation("post") }; }
         public Quaternion PreviousOrientation(int index) => Quaternion.Identity;
         public Vector3 PreviousPosition(int index) => positions[index];
     }
@@ -261,7 +260,6 @@ public sealed class WorldAdjacencyBorderColorLawTests {
 
         public Vector3 BodyColor(int index) => Vector3.Zero;
         public WorldBodyContactMode BodyContact(int index) => WorldBodyContactMode.Overlap;
-        public byte CatalogRig(int index) => 0;
         public FixedWorldCollider? Collider(int index) => null;
         public Quaternion CurrentOrientation(int index) => Quaternion.Identity;
         public Vector3 CurrentPosition(int index) => Vector3.Zero;

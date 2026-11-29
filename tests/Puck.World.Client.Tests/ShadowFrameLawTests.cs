@@ -379,14 +379,14 @@ public sealed class ShadowFrameLawTests {
         Assert.Equal(expected: "field", actual: Assert.Single(collection: Slots(resolver: resolver, tick: 2UL)).Candidate.Name);
     }
     [Fact]
-    public void SunDiscFollowsPresentedSlotZeroPreservesExplicitLightAndFallsBackWithoutSlots() {
+    public void DiscFollowsPresentedSlotZeroPreservesExplicitLightAndFallsBackWithoutSlots() {
         var definition = Definition(1,
             Light("first", 0f) with { Illuminance = Weights(half: 0f, quarter: 0f, start: 2f) },
             Light("second", 0f) with { Illuminance = Weights(half: 3f, quarter: 3f, start: 0f) });
 
         definition = definition with {
             RenderRaw = definition.Render with {
-                Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(Intensity: new BindableScalar(literal: 1f))]),
+                Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: new BindableScalar(literal: 1f))]),
             },
         };
         var mirror = ClientFixtures.StateMirror(definition: definition);
@@ -405,7 +405,7 @@ public sealed class ShadowFrameLawTests {
 
         var explicitDisc = definition with {
             RenderRaw = definition.Render with {
-                Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.SunDisc(Light: 0, Intensity: new BindableScalar(literal: 1f))]),
+                Sky = new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Light: 0, Intensity: new BindableScalar(literal: 1f))]),
             },
         };
         var explicitFrame = resolver.Resolve(definition: explicitDisc, revision: 1, mirror: mirror);

@@ -455,11 +455,10 @@ laws exercise that boundary.
   the demand points rank alike.
 - **Work goes near-first** ([residency](../../../../docs/decisions/residency.md)).
   `SdfMeshDemand` holds the eye of every view of the residency's latest frame
-  (an `Elsewhere` or hidden view demands nothing; a filmed camera measures in
-  its own image's pixels, `SdfViewSnapshot.DemandHeight`; a window fitted to
-  its glass measures in the display pixels the glass spans from the viewer's
-  eye, `WorldWindowFrustumFit.ShownHeight`, and demands nothing of a box
-  outside its frustum, `SdfViewSnapshot.DemandWithinView`). A group whose
+  that can reach the display (`SdfViewSnapshot.HasDisplayDemand`). All
+  cameras measure inside the widened frustum at the detail their readers
+  can see (`SdfViewSnapshot.DetailHeight`). A fitted window also accounts
+  for its aperture (`WorldWindowFrustumFit.ShownHeight`). A group whose
   planned box (`Group.TakeDemandBox`, kept before `Begin` cubes it) projects
   past a pixel ranks by the pixels a metre covers at the box, nearest first
   whatever its size; one under a pixel ranks after. Ranking by projected size
@@ -1340,11 +1339,9 @@ laws exercise that boundary.
   form leaves the frame (nothing is left to hold), and at a piece the
   region refused, as above. The pool side is
   `WorldCreationInstances.Forms.cs`: a body keeps the form its look wears,
-  every form the bake still draws (`SdfMeshForm.Drawn`), and, while it
-  would pose every frame at a stride's speed in some view, every other look
-  its look assignment's selectors switch between, so a switch near a view
-  draws the new form on the next frame; a form neither named nor drawn
-  rests on the root and costs no pose. A form whose look plays a leave
+  every form the bake still draws (`SdfMeshForm.Drawn`), and any form
+  playing its authored leave effect. A view moving nearer a body leaves
+  its geometry program and its set of forms intact. A form whose look plays a leave
   effect lingers past the hand-over (`SdfMeshFormRange.Lingers`, set by
   the pool when the form loses the name while drawn): it is neither
   dormant nor held, so its rows draw beside the new form until the pool

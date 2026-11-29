@@ -29,13 +29,10 @@ namespace Puck.World.Client;
 /// Reuses <see cref="WorldPlacementStamper"/> directly — the same static-stamp compiler
 /// <c>WorldSceneEmitter</c> calls for the boot world's own decoration placements — a <see cref="WorldCreationInstances"/>
 /// of its own, rooted on the destination through <see cref="WorldSessionStampSource"/> with its census kept by a
-/// <see cref="WorldBodyStampCensus"/>, and <see cref="WorldRigCatalog"/> directly for avatars, rather than a second
-/// implementation of any of them. The destination's own screens are drawn too, its declared rows and its creations'
+/// <see cref="WorldBodyStampCensus"/>. The destination's own screens are drawn too, its declared rows and its creations'
 /// derived faces, as <c>WorldSceneEmitter</c> draws the boot world's (<c>WorldStaticSceneEmit</c>): what each one
 /// shows is bound per view by whoever renders the frame (<c>WorldScreenBinder</c>'s nested screens), so a portal inside
-/// the destination shows its own destination to the presentation's nesting depth. No editor overlay. A body that
-/// renders its creation through the pool (an inhabitant, or a crowd body wearing a creation look) parks its catalog
-/// avatar, as the local scene's does.
+/// the destination shows its own destination to the presentation's nesting depth. No editor overlay.
 /// </para>
 /// <para>
 /// <b>The interpolation timebase.</b> A session's view calls <c>ISdfFrameSource.CaptureFrame</c> with its own
@@ -74,8 +71,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private readonly string? m_effectiveCameraName;
     private readonly float m_fieldOfViewRadians;
     private readonly WorldSessionMirror m_mirror;
-    // The color each avatar is painted with: the mirror's, unless the host paints some bodies its own way.
-    private readonly Func<int, Vector3> m_bodyColor;
 
     // The frame's views: the session's own, then the destination's cameras Film adds.
     private readonly List<SdfViewSnapshot> m_views = [];
@@ -90,11 +85,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
     private IReadOnlyList<WorldScreen> m_textRows = [];
 
-
-    private Vector3[]? m_bodyColors;
-
-    private int m_bodyColorRevision;
-
     // The prototypes a far scene holds (see the constructor), or null for a scene of the whole world.
     private readonly IReadOnlySet<string>? m_onlyPrototypes;
 
@@ -106,9 +96,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private WorldBakedColors? m_bakedColors;
     private WorldStateMirror? m_bakedColorsMirror;
     private int m_bakedColorRevision;
-    // A counter moved when a stamped body's live scale moves, so the stamps bake it (WorldBodyStampCensus.TryTakeMove).
-    private readonly WorldCatalogBand m_catalog;
-
     private readonly WorldBodyStampCensus m_census = new();
 
     private readonly WorldSceneMeshDraws m_meshDraws;
@@ -119,6 +106,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     public ISdfPickMap? PickMap => m_picks.Snapshot(pool: m_pool.PickMeshTargets);
 
     private readonly WorldCreationInstances m_pool;
+    private readonly WorldScreenSlots m_screenSlots = new();
+    private IReadOnlyList<WorldScreen> m_faces = [];
 
     /// <summary>The scene's body presentation registrations, shared by routed rig reads and animation reseeding.</summary>
     public WorldCreationInstances BodyStamps => m_pool;
@@ -154,19 +143,12 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
     private readonly WorldSessionMirror.DeliveredStateObservation m_shadowObservation;
 
-    // The catalog avatars: the band, the look identity the live program was compiled for, and each body's gait and root
-    // follower (WorldCatalogAvatars, the pack every scene shares), and the seconds the next pack advances the followers by.
-    private readonly WorldCatalogAvatars m_avatars;
-    private float m_avatarSeconds;
-
     /// <summary>Initializes the emitter over a resolved session mirror and a bind-time-resolved camera choice.</summary>
     /// <param name="mirror">The destination's client-side mirror this emitter reads static geometry from.</param>
     /// <param name="effectiveCameraName">A validated, currently-declared camera name, or <see langword="null"/> for
     /// the destination's default projection.</param>
     /// <param name="fieldOfViewRadians">The vertical field of view used only by the spawn-centroid overview fallback
     /// (a named camera row carries its own lens).</param>
-    /// <param name="bodyColor">The color each avatar is painted with by body index, or <see langword="null"/> for the
-    /// mirror's own (<see cref="WorldSessionMirror.BodyColor"/>).</param>
     /// <param name="shadowSettings">The routed view's live policy, or its own boot policy when absent.</param>
     /// <param name="domains">The guard that holds the last valid value of a bound value and reports its transitions.</param>
     /// <param name="onlyPrototypes">The prototypes the scene holds, or <see langword="null"/> for the whole world: far
@@ -174,7 +156,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// screen, no avatar and no body stamp, so its cost scales with what it shows.</param>
     /// <param name="jobs">The pool the scene's stamp pool forks its poses across, or <see langword="null"/> to pose them on
     /// the calling thread.</param>
-    public WorldSessionSceneEmitter(WorldSessionMirror mirror, string? effectiveCameraName, WorldValueDomainGuard domains, float fieldOfViewRadians = (MathF.PI / 3f), Func<int, Vector3>? bodyColor = null, Func<WorldShadowSettings>? shadowSettings = null, IReadOnlySet<string>? onlyPrototypes = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
+    public WorldSessionSceneEmitter(WorldSessionMirror mirror, string? effectiveCameraName, WorldValueDomainGuard domains, float fieldOfViewRadians = (MathF.PI / 3f), Func<WorldShadowSettings>? shadowSettings = null, IReadOnlySet<string>? onlyPrototypes = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         m_pool = new WorldCreationInstances(jobs: jobs);
         ArgumentNullException.ThrowIfNull(argument: mirror);
         ArgumentNullException.ThrowIfNull(argument: domains);
@@ -183,16 +165,15 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         m_environment = new WorldEnvironmentResolve(domains: domains);
 
         m_mirror = mirror;
-        m_bodyColor = (bodyColor ?? mirror.BodyColor);
-        m_bodyColors = ((bodyColor is null) ? null : []);
         m_onlyPrototypes = onlyPrototypes;
         m_shadowSettings = shadowSettings;
         m_effectiveCameraName = effectiveCameraName;
         m_fieldOfViewRadians = fieldOfViewRadians;
         m_meshDraws = new WorldSceneMeshDraws(pool: m_pool);
         m_source = new WorldSessionStampSource(mirror: mirror);
-        m_catalog = new WorldCatalogBand(m_source.CopyActiveBodies, HoldsAvatar, index => (mirror.CatalogRig(index), m_source.Look(index), m_bodyColor(index)));
-        m_avatars = new WorldCatalogAvatars(band: m_catalog);
+        var initial = Scoped(mirror.Definition);
+        m_faces = WorldPrototypeFacets.Seated(initial);
+        m_screenSlots.Reconcile(initial.ScreenFrames, m_faces);
         m_deliveredShadows.SetSettings(settings: (shadowSettings?.Invoke() ?? WorldShadowSettings.From(render: mirror.Definition.Render)));
         m_shadowObservation = mirror.ObserveDeliveredState(observer: (definition, revision, state) => {
             if (m_shadowSettings is null) { m_deliveredShadows.SetSettings(settings: WorldShadowSettings.From(render: definition.Render)); }
@@ -287,15 +268,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             TextFault = exception.Message.ReplaceLineEndings(replacementText: " ");
         }
     }
-    // Registers the avatar palette and emits the mirrored avatars the band holds, as the boot scene emits its own
-    // (WorldCatalogAvatars): the program draws exactly the avatars the pack poses.
-    private void EmitAvatars(SdfProgramBuilder builder, int slotBase) {
-        var definition = m_mirror.Definition;
-
-        m_avatars.EmitPalette(builder: builder, dynamics: definition.Dynamics, noseFactor: definition.PlayerDefaults.NoseFactor);
-        m_avatars.EmitBodies(builder: builder, picks: m_picks, slotBase: slotBase);
-    }
-
     // The rig each authored camera program compiles to against one state mirror, recompiled only when the cache's
     // inputs move. A rig ResolveCamera resolves holds no history (its look and spread stay at rest), so the cached
     // rig answers what a fresh compile would.
@@ -422,7 +394,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         }
         // The pool's replay cursors advance on this view's own produced-frame interval, latched for the next pack.
         m_pool.Tick(deltaSeconds: deltaSeconds);
-        m_avatarSeconds += deltaSeconds;
 
         var fitted = m_windowFit?.Invoke();
         var camera = (fitted?.Camera ?? ResolveCamera(
@@ -443,7 +414,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             DemandHeight = ((fitted is null)
                 ? 0f
                 : WorldWindowFrustumFit.ShownHeight(fitted: in camera, viewerPixelsPerMetre: (ViewerPixelsPerMetre?.Invoke() ?? 0f))),
-            DemandWithinView = (fitted is not null),
             ImageWindow = (fitted?.Window ?? default),
             Quality = (Session?.NestedViewQuality(view: ViewName) ?? default),
             RenderScale = (((Session is { } settings) && (ViewName is { } name)) ? settings.Ceiling(view: name) : 1f),
@@ -495,6 +465,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 // authority renders.
                 FarDistance = m_dressedFarDistance,
                 ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: m_mirror.Definition.Render),
+                AmbientObscurance = (m_mirror.Definition.Render.AmbientObscurance ?? default),
+                ScreenStandby = (m_mirror.Definition.Render.ScreenStandby?.Pack() ?? default),
                 // The destination's own authored tier: its views read its own irradiance volume, which also meters its
                 // exposure and occludes its fixtures, as a seat presented there would.
                 IndirectTier = (m_mirror.Definition.Render.Indirect?.Tier ?? SdfIndirectTier.Medium),
@@ -511,6 +483,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 // screen-space reflections its temporal views trace.
                 ShadowTexels = WorldRenderSettings.ResolveShadowTexels(row: Session?.ShadowTexels),
                 Reflections = ((Session is { } reflecting) ? reflecting.Reflections : m_mirror.Definition.Render.Reflections),
+                SurfaceQuality = ((Session is { } surfacing) ? surfacing.SurfaceQuality : m_mirror.Definition.Render.Surface),
                 IndirectSources = environment.Indirect.Gains.Sources,
                 IndirectGains = environment.Indirect.Gains,
                 IndirectBounces = environment.Indirect.Bounces,
@@ -604,32 +577,30 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         // with no screen keeps a program that may stand unchanged between frames.
         WorldStaticSceneEmit.Emit(
             builder: builder,
-            derivedFaces: WorldPrototypeFacets.Seated(definition: definition),
-            screens: definition.Screens
+            derivedFaces: m_faces,
+            slots: m_screenSlots,
+            slotBase: context.SlotBase + m_pool.DynamicSlotCount,
+            screens: definition.ScreenFrames
         );
         m_pool.Emit(
             builder: builder,
             colors: colors,
-            slotBase: (context.SlotBase + m_catalog.SlotCount),
+            slotBase: context.SlotBase,
             picks: m_picks
         );
 
-        EmitAvatars(
-            builder: builder,
-            slotBase: context.SlotBase
-        );
     }
 
     // Whether the scene draws a body's avatar: the mirror's active bodies, none in far geometry.
-    private bool HoldsAvatar(int index) => ((m_onlyPrototypes is null) && !m_pool.HasBodyRegistration(index) && m_mirror.IsActive(index: index));
     // The definition the scene emits: the whole of it, or, for far geometry, its placements of the named prototypes alone and
     // none of its screens.
-    private WorldDefinition Scoped(WorldDefinition definition) => ((m_onlyPrototypes is null)
+    private readonly WorldDocumentDerivedTable<WorldDefinition> m_scoped = new();
+    private WorldDefinition Scoped(WorldDefinition definition) => (m_onlyPrototypes is null)
         ? definition
-        : (definition with {
-            PlacementRowsRaw = [.. definition.Placements.Where(predicate: placement => m_onlyPrototypes.Contains(item: placement.PrototypeId))],
+        : m_scoped.GetValue(definition, source => source with {
+            PlacementRowsRaw = [.. source.Placements.Where(predicate: placement => m_onlyPrototypes.Contains(item: placement.PrototypeId))],
             ScreensRaw = null,
-        }));
+        });
 
     /// <summary>Counts what a proposed destination definition costs this view's composed program: its scene as this
     /// view draws it, without the adjacency bands a session never reserves.</summary>
@@ -640,24 +611,15 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         candidate: Scoped(definition: candidate)
     ).Cost;
     /// <inheritdoc/>
-    /// <remarks>Packs every mirrored-active avatar's interpolated pose into its frozen catalog leaf slots (see
-    /// <see cref="WorldSessionMirror.InterpolationAlpha"/> for the timebase) plus a distance-driven gait phase, through
-    /// the pack the boot scene shares (<see cref="WorldCatalogAvatars.Pack"/>): an avatar repacks only while that pose
-    /// moves, and one that stops being mirrored parks its range once.</remarks>
     public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
-        var deltaSeconds = m_avatarSeconds;
 
-        m_avatarSeconds = 0f;
-        m_avatars.Pack(context: in context, deltaSeconds: deltaSeconds, moved: moved, pool: m_pool, slots: slots, source: m_source);
-
-        // The pool packs after the avatar catalog, whose reserved slots it sits past: animated placements ride their
-        // static pose, attached and body-rooted stamps the destination's interpolated body pose.
+        if (m_preparedFrames is { } frames) { m_screenSlots.Pack(frames, slots, moved, context.SlotBase + m_pool.DynamicSlotCount); }
         if (m_onlyPrototypes is null) { m_pool.PresentCues(m_mirror.CueFrames, m_source); }
         m_pool.PackTransforms(
             client: m_source,
             moved: moved,
             parkPosition: context.ParkPosition,
-            slotBase: (context.SlotBase + m_catalog.SlotCount),
+            slotBase: context.SlotBase,
             transforms: slots
         );
     }
@@ -762,6 +724,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         return true;
     }
 
+    private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_preparedFrames;
     private int m_preparedDefinition = int.MinValue;
     private int m_preparedComposing = int.MinValue;
     private int m_preparedSnapshot = int.MinValue;
@@ -783,24 +746,29 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         var formsMoved = m_pool.TryTakeFormsMove();
 
         if (formsMoved) { m_formsRevision++; }
-        var standing = (!formsMoved && (m_preparedSnapshot == m_mirror.SnapshotRevision) && (m_preparedComposing == m_mirror.ComposingRevision) && !m_census.TryTakeMove());
+        var definition = Scoped(m_mirror.Definition);
+        var frames = definition.PlacementFrames;
+        var standing = (ReferenceEquals(frames, m_preparedFrames) && !formsMoved && (m_preparedSnapshot == m_mirror.SnapshotRevision) && (m_preparedComposing == m_mirror.ComposingRevision) && !m_census.TryTakeMove());
 
         if (standing && (m_preparedDefinition == m_mirror.DefinitionRevision)) { return; }
+        if (!ReferenceEquals(frames, m_preparedFrames) || m_preparedComposing != m_mirror.ComposingRevision || m_preparedDefinition != m_mirror.DefinitionRevision) {
+            m_faces = WorldPrototypeFacets.Seated(definition);
+            m_screenSlots.Reconcile(definition.ScreenFrames, m_faces);
+        }
         m_preparedDefinition = m_mirror.DefinitionRevision;
         m_preparedSnapshot = m_mirror.SnapshotRevision;
         m_preparedComposing = m_mirror.ComposingRevision;
-        var definition = Scoped(m_mirror.Definition);
+        m_preparedFrames = frames;
 
         // A delivery that moved holdings alone, on rows the rigid catalog copies, moves those copies and nothing else.
         if (standing && m_pool.Rigid.TryPresentHoldingsAlone(definition: definition)) { return; }
 
         m_census.Refresh(m_source);
         var stamps = (m_onlyPrototypes is null) ? m_census.Stamps : [];
-        m_catalog.ObserveArticulation(stamps);
+        m_census.ObserveArticulation(stamps);
         m_pool.Rigid.ReconcileStatic(definition, definition.Placements, riding: true);
-        m_pool.Reconcile(definition.PlacementFrames, definition.Placements, definition.Creations, definition.Dynamics, stamps, definition.Looks, definition.LookAssignment);
+        m_pool.Reconcile(definition.PlacementFrames, definition.Placements, definition.Creations, definition.Dynamics, stamps, definition.Looks);
         m_pool.Rigid.PresentHoldings(placements: definition.Placements);
-        m_avatars.Prepare();
     }
 
     public IReadOnlyList<int> MeshAssetSlots => m_pool.Rigid.Slots;
@@ -819,7 +787,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <summary>Writes each rebuild revision independently so opposing moves cannot mask a change.</summary>
     public void WriteRevision(Span<int> destination) {
         destination[0] = m_mirror.ComposingRevision;
-        destination[1] = m_catalog.ArticulatedRevision;
+        destination[1] = m_census.ArticulatedRevision;
 
         if (BakedColors().TryTakeMove()) {
             m_bakedColorRevision++;
@@ -827,24 +795,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
         destination[2] = m_bakedColorRevision;
 
-        destination[3] = m_catalog.Revision;
-        if (m_bodyColors is not null) {
-            // The avatars the program draws are the only bodies whose colour it bakes; the record grows with the band.
-            Puck.Abstractions.Memory.ArrayCapacity.EnsureLength(array: ref m_bodyColors, required: m_catalog.BodySpan);
-            var colors = m_bodyColors;
-            foreach (var index in m_catalog.Bodies) {
-                var color = m_bodyColor(arg: index);
-
-                if (colors[index] != color) {
-                    colors[index] = color;
-                    m_bodyColorRevision++;
-                }
-            }
-        }
-        destination[4] = m_bodyColorRevision;
-        destination[5] = m_pool.Rigid.HoldingComposeRevision;
-        destination[6] = m_pool.Rigid.StaticTemplateRevision;
-        destination[7] = m_formsRevision;
+        destination[3] = m_pool.Rigid.HoldingComposeRevision;
+        destination[4] = m_pool.Rigid.StaticTemplateRevision;
+        destination[5] = m_formsRevision;
     }
     // One more each time the stamp pool asked for its bodies' forms to be reconciled (WorldCreationInstances.TryTakeFormsMove).
     private int m_formsRevision;
@@ -869,10 +822,10 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         return m_bakedColors;
     }
 
-    /// <summary>Gets the actual catalog, articulation and local-template transform count.</summary>
-    public int DynamicSlotCount => (m_catalog.SlotCount + m_pool.DynamicSlotCount);
+    /// <summary>Gets the articulation and local-template transform count.</summary>
+    public int DynamicSlotCount => m_pool.DynamicSlotCount + m_screenSlots.Count;
     /// <inheritdoc/>
-    public int RevisionComponentCount => 8;
+    public int RevisionComponentCount => 6;
     /// <inheritdoc/>
     /// <remarks>The mirrored world's static placements' meshes, fixed by each live <see cref="Emit"/>, then its stamp
     /// pool's (<see cref="WorldCreationInstances.MeshDraws"/>).</remarks>

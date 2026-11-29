@@ -889,7 +889,7 @@ is not proof a command succeeded. Record runtime probes in the landing commit.
 | Native `codex exec` | Configured on | Own-branch commits; checkout and common Git directory granted by profile | Refused for a lane | Lead grant and lease | Project `puck` registration | Current definitions trusted through `/hooks` | `.agents/skills` link |
 | Codex companion `task --write` | Sandbox has no network | `workspace-write` excludes Git; lead commits | Refused | No sandbox GPU; lead verifies | Project `puck` registration | Same per-user trust, on supported tool paths | Same link |
 | Claude worktree agent | Harness permissions | Own-branch commits; own-tree isolation | Refused | Lead grant and lease | Shared `puck` server | Project registration | `.claude/skills` |
-| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Refused by git-safety | No sandbox GPU; lead verifies | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
+| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Refused by git-safety | None from its terminal; a granted lane drives a windowed World through `puck_operator`, which runs outside the sandbox and takes the GPU lease | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
 
 A native Codex lane commits directly; git-safety and git.rules guard shared
 state. Linked worktrees need a grant to their separate common Git directory
@@ -1001,7 +1001,10 @@ configuration because a bare `.agents/mcp_config.json` is not a discovery root.
 
 Antigravity lists the `puck_operator` tool names in its context and loads their
 input schemas lazily, from `<appDataDir>/mcp/puck_operator/<toolName>.json`; it calls
-them through `call_mcp_tool`. A brief for an Antigravity lane that drives a World
+them through `call_mcp_tool`. A lane whose work needs a look or a timing (renderer and GPU work) gets that
+grant in its brief, so the author measures and sees its own change instead of handing
+back unmeasured code (the owner agreed, after two per-pixel lanes were briefed
+without it). A brief for an Antigravity lane that drives a World
 says to read the schema file of each `puck_operator` tool before its first call,
 to pass the `world` argument on every call, and to wait for a start with
 `puck_world_start_wait` `timeoutMs` 60000 or more, so a cold build costs few polls.
@@ -1355,7 +1358,14 @@ friction. Antigravity's docs say this mode works headless and takes no
 (`/swarm`, subagents, Boost, Teamwork) start sub-agents, which a lane never
 does, and a brief says so. Whether an Orchestrator lane beats a single model
 on Puck's work is unmeasured: try it on a specified implementation lane and
-compare before routing by it.
+compare before routing by it. In its first trial, an Orchestrator (Carbon) renderer lane landed a fused pass
+that measured slower than the two passes it replaced, then spent about ninety minutes
+reading with no measured commit while its uncommitted diff grew to 32 files, and was
+stopped; a Carbon-high single-model lane on the sibling scope committed two measured
+rounds in the same window. So a lane whose measured checkpoint regresses is given a
+decision at that checkpoint (fix it within a stated budget, or split the losing part
+out and land the rest), and a lane with no measured commit for an hour is stopped and
+its work preserved, rather than left to investigate open-ended.
 
 Across the family it is strong at repository issue fixing, app and UI
 generation, security remediation and large-context analysis (every model

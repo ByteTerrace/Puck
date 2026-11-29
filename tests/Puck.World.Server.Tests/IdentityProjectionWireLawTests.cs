@@ -115,7 +115,7 @@ public sealed class IdentityProjectionWireLawTests {
                         y: 0.2f,
                         z: 0.3f
                     ),
-                    CatalogRig: 3,
+
                     Mobility: new WorldMobilityIdentity(
                         DepartedFrom: new WorldEntityAddress(
                             Authority: "machine-a/boot",
@@ -181,7 +181,7 @@ public sealed class IdentityProjectionWireLawTests {
                         y: 0.2f,
                         z: 0.3f
                     ),
-                    CatalogRig: 3,
+
                     Mobility: new WorldMobilityIdentity(
                         DepartedFrom: new WorldEntityAddress(
                             Authority: "machine-a/boot",

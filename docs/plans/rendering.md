@@ -1123,7 +1123,7 @@ by other bodies. A body becomes a shadow candidate through its bound light.
 Appearance and illumination remain distinct from the existing shadow-slot
 selection and rasterized cascade path. Per-light penumbra stays on the light.
 Remove the sun-disc-specific binding and fallback directions when their callers
-use bodies: `WorldRenderSkyLayer.SunDisc`, `SdfSkyDisc.Light`,
+use bodies: `WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`,
 `worldSunDirection`, `SdfSunDirection` and `DefaultSunDirection`. Show two
 moving bodies lighting one another and their named lights casting the expected
 cascade shadows in the debug world, with stable identities through a reorder.

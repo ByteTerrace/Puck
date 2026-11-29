@@ -28,6 +28,17 @@ public sealed class CompiledPlacementStamp {
     public int Count => m_instances.Length;
     /// <summary>The read-only fixed-world instances.</summary>
     public ReadOnlySpan<FixedCreationStampInstance> Instances => m_instances;
+    /// <summary>Expresses the resolved occurrences in a containing placement's coordinates, retaining their identities.</summary>
+    public CompiledPlacementStamp RelativeTo(CompiledPlacementFrame parent) {
+        var inverse = parent.FixedRotation.Conjugate();
+        var instances = new FixedCreationStampInstance[Count];
+        for (var index = 0; index < Count; index++) {
+            var instance = m_instances[index];
+            instances[index] = new(parent.ToLocal(instance.Origin), instance.ReflectionNormal is { } normal ? inverse.Rotate(normal) : null);
+        }
+        return new(new CompiledPlacementFrame(parent.ToLocal(Frame.FixedPosition), Frame.FixedYawRadians - parent.FixedYawRadians,
+            Frame.FixedScale / parent.FixedScale), inverse * FixedRotation, instances, m_ordinals);
+    }
     /// <summary>The original candidate identity of an accepted occurrence.</summary>
     public int OccurrenceAt(int index) => m_ordinals is null ? index : m_ordinals[index];
     /// <summary>Visits the same canonical origins contact consumes, widened once at the presentation boundary.</summary>

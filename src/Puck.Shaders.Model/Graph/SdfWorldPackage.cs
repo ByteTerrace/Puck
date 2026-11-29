@@ -213,13 +213,23 @@ public static partial class SdfWorldPackage {
     public const string DisableSoftShadows = "disableSoftShadows";
     /// <summary>The pass-group value set to one to skip ambient occlusion (<c>uint</c>).</summary>
     public const string DisableAmbientOcclusion = "disableAmbientOcclusion";
+    /// <summary>The world radius, strength and distance share of screen-space obscurance.</summary>
+    public const string AmbientObscurance = "ambientObscurance";
+    /// <summary>The surface and glass shading sample rates and tap budgets: packed AO rate/samples in x, packed shadow
+    /// search rate/taps in y, packed shadow filter/glass frost taps in z, and contact-hardening texels as float bits in w
+    /// (<c>uint4</c>).</summary>
+    public const string SurfaceQuality = "surfaceQuality";
+    /// <summary>The edge, in render pixels, of one surface-pass workgroup (<c>SDF_SURFACE_TILE_EDGE</c>).</summary>
+    public const uint SurfaceTileEdge = 16;
+    /// <summary>The screen standby colour and key-light share.</summary>
+    public const string ScreenStandby = "screenStandby";
     /// <summary>The pass-group value set to one to skip the screens' area lights (<c>uint</c>).</summary>
     public const string DisableScreenLights = "disableScreenLights";
     /// <summary>The pass-group value set to one to publish premultiplied geometry color and coverage without background sky
     /// (<c>uint</c>), for a far sky layer.</summary>
     public const string GeometryOnly = "geometryOnly";
     /// <summary>The pass-group value holding the view's screen fidelity, from 0 to 1 (<c>float</c>): the share of a
-    /// screen's own pixels that reaches the view untouched, past a CRT material's treatment and the world's atmosphere. A
+    /// screen's own pixels that reaches the view untouched, past the display's authored treatment and the world's atmosphere. A
     /// seat framing the screen it engaged carries its ease's weight here, so at 1 a framed picture is its source scaled;
     /// every other view carries 0.</summary>
     public const string ScreenFidelity = "screenFidelity";
@@ -418,6 +428,9 @@ public static partial class SdfWorldPackage {
         Value(name: FieldScope, type: ShaderValueType.Float4),
         Value(name: DisableSoftShadows, type: ShaderValueType.Uint),
         Value(name: DisableAmbientOcclusion, type: ShaderValueType.Uint),
+        Value(name: AmbientObscurance, type: ShaderValueType.Float3),
+        Value(name: SurfaceQuality, type: ShaderValueType.Uint4),
+        Value(name: ScreenStandby, type: ShaderValueType.Float4),
         Value(name: DisableScreenLights, type: ShaderValueType.Uint),
         Value(name: GeometryOnly, type: ShaderValueType.Uint),
         Value(name: ScreenReflections, type: ShaderValueType.Uint),

@@ -272,9 +272,10 @@ values remain outside program identity and require no compilation.
 
 With `world.shaders.bins` enabled, the filter and bins passes keep the existing
 plain and programmed tile lists. The plain list dispatches once. The interpreter
-and ready permutations reuse the programmed list, rejecting other identities
-before shading. This avoids additional tile-list storage, but adds classification
-dispatches per active program; inspect that cost in the lead's GPU pass.
+and ready permutations reuse the programmed list. The filter stores a mask of
+program identities in the tile's existing bin word. A permutation skips the
+whole group when its bit is absent. Programs sharing a bit still use the exact
+per-pixel identity check, as do pixels along a material boundary.
 A frame with no program uses plain kernels. Disabling bins runs the same
 ownership rule over unsplit jobs.
 
@@ -288,6 +289,9 @@ counts for every program. Shading permutations read those slots only for their
 owned pixels and write disjoint colors and sky-filter words; spatial-pixel and
 shading work counts follow the same ownership guard in `sdf-glass-stage.hlsli`.
 Glass plans always price interpreter work, including after all units publish.
+`SdfWorldTables.GlassShadeSelection` records only the permutations a baked
+glass material can call, including an inherited world default. A host-supplied
+glass draw can reference any palette row and retains the full selection.
 The shared irradiance gather and directional reads keep their outer corner
 loops rolled, so their nested helper bodies enter DXC once rather than being
 copied for every corner.

@@ -29,7 +29,7 @@ public sealed class CreationLocomotionLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-                CatalogRig: 0,
+
                 Continuity: EntityContinuity.Continuous,
                 Generation: 1,
                 Index: 0,

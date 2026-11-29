@@ -10,7 +10,7 @@ namespace Puck.SdfVm;
 //
 // A change is a box hierarchy over the world boxes of the static draws it added or removed (ChangeTree), or none for a
 // change that reaches every probe (a layout or reach change, or a draw with no box). A wave of thousands of changed
-// draws stays a hierarchy of their own boxes, so a swap beside the hall names the hall's probes and not the valley's;
+// draws stays a hierarchy of their own boxes, so a local swap only reaches probes near the changed geometry.
 // past MaxChangeLeaves its deepest subtrees stand as their bounds, which name more probes but never fewer, and keep a
 // selection's walk bounded.
 public sealed partial class SdfMeshIrradiance {

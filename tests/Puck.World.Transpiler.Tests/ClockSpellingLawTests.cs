@@ -38,7 +38,7 @@ public class ClockSpellingLawTests {
             sky {
                 layers [
                     stars(name: "haze", brightness: { clock: {{clock}}, keys [ { at: 0h, value: 0 } { at: 12h, value: 0.01 } ] })
-                    sunDisc(name: "disc", radius: { clock: {{clock}}, keys [ { at: 6h, value: 1deg } ] })
+                    skyDisc(name: "disc", radius: { clock: {{clock}}, keys [ { at: 6h, value: 1deg } ] })
                 ]
                 clock: {{clock}}
                 keys [

@@ -50,11 +50,19 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     /// its image is the viewer's own view carried through the glass. Zero, the default, for a view whose region places
     /// it in the residency's output.</summary>
     public float DemandHeight { get; init; }
-    /// <summary>Whether the view demands meshes only inside its frustum (<see cref="SdfMeshDemand"/>): a window fitted
-    /// to its glass, whose frustum is the aperture from the viewer's eye however the viewer turns, so nothing beside or
-    /// before the glass can enter its image without the viewer walking. <see langword="false"/>, the default, for a view
-    /// that can turn to anything about its eye within a frame, which demands by distance alone.</summary>
-    public bool DemandWithinView { get; init; }
+    /// <summary>Display pixels high as seen through the last composed graph. Zero means no path to the display.
+    /// Absent when the presenter has no graph reading for this view.</summary>
+    public float? DisplayHeight { get; init; }
+    /// <summary>Whether a display can read this view in its own residency. An unmeasured view keeps its region.</summary>
+    public bool HasDisplayDemand => !Elsewhere && Region.Height > 0f && DisplayHeight is not <= 0f;
+    /// <summary>Whether this view can read the world's shadow cascades at its selected quality.</summary>
+    public bool ReadsShadows => HasDisplayDemand && !Quality.DisableSoftShadows;
+
+    /// <summary>Returns the height at which an image can show detail, bounded by its render resolution and its readers.</summary>
+    public float DetailHeight(uint height) {
+        var native = DemandHeight > 0f ? DemandHeight : Region.Height * height;
+        return DisplayHeight is { } shown ? MathF.Min(native, shown) : native;
+    }
     /// <summary>The part of the glass a window's image spans when its frustum is fitted to the part of the glass its
     /// viewer sees: the rectangle's left, top, right and bottom in the glass's image coordinates, each in [0, 1]. The
     /// views that sample the image map it onto that rectangle (<see cref="SdfWorldPasses"/>), whatever frame it was
@@ -419,12 +427,11 @@ public sealed record SdfFrame(
     }
     // A default is written into the content on its first read, so a copy (a writer's, a `with`) carries the object a
     // producer that edits the default edits; a default held only beside the content is left behind by a writer's copy.
-    /// <summary>The lit path's lights table, its shadow slots and its curvature shading. The default is the pinned sun
-    /// an unauthored world renders.</summary>
+    /// <summary>The lit path's lights table, its shadow slots and curvature shading. An omitted table is empty.</summary>
     public SdfLights Lights {
         get {
             if (m_content.Lights is not { } lights) {
-                lights = (m_defaultLights ??= SdfLights.Default());
+                lights = (m_defaultLights ??= new SdfLights());
                 m_content = (m_content with { Lights = lights });
             }
             return lights;
@@ -438,8 +445,7 @@ public sealed record SdfFrame(
         init => m_content = (m_content with { Occluders = value });
     }
     /// <summary>The sky: its open layer stack, fog and environment gains.
-    /// The default is the default look an unauthored world renders: the two-stop gradient and the default fog, as
-    /// data.</summary>
+    /// An omitted sky has no layers and clear air.</summary>
     public SdfSky Sky {
         get {
             if (m_content.Sky is not { } sky) {

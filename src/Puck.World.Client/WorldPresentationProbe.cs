@@ -149,7 +149,7 @@ public sealed class WorldPresentationProbe(TimeProvider? time = null) {
             hash.AddBits(value: camera.TanHalfFieldOfView); hash.AddBits(value: camera.AspectRatio); hash.AddBits(value: camera.Near); hash.AddBits(value: camera.FrustumOffset.X); hash.AddBits(value: camera.FrustumOffset.Y);
             hash.AddBits(value: view.Region.X); hash.AddBits(value: view.Region.Y); hash.AddBits(value: view.Region.Width); hash.AddBits(value: view.Region.Height);
             hash.AddBits(value: view.RenderScale); hash.AddBits(value: view.ResolvedRenderScale); hash.AddBits(value: view.UpscaleSharpness); hash.AddBits(value: view.ScreenFidelity);
-            hash.AddBits(value: view.DemandHeight); hash.Add(value: view.CutRevision); hash.Add(value: ((byte)(view.Elsewhere ? 1 : 0))); hash.Add(value: ((byte)(view.Unexposed ? 1 : 0))); hash.Add(value: ((byte)(view.DemandWithinView ? 1 : 0)));
+            hash.AddBits(value: view.DemandHeight); hash.AddBits(value: view.DisplayHeight ?? -1f); hash.Add(value: view.CutRevision); hash.Add(value: ((byte)(view.Elsewhere ? 1 : 0))); hash.Add(value: ((byte)(view.Unexposed ? 1 : 0)));
             hash.AddBits(value: view.Quality.SkyFieldScale); hash.Add(value: ((uint)view.Quality.ShadowResolution));
             hash.Add(value: ((byte)(view.Quality.GeometryOnly ? 1 : 0))); hash.Add(value: ((byte)(view.Quality.DisableAmbientOcclusion ? 1 : 0))); hash.Add(value: ((byte)(view.Quality.DisableSoftShadows ? 1 : 0))); hash.Add(value: ((byte)(view.Quality.Temporal ? 1 : 0)));
             hash.Add(value: ((uint)view.StampFade.FirstSlot)); hash.Add(value: ((uint)view.StampFade.SlotCount)); hash.AddBits(value: view.StampFade.Opacity);

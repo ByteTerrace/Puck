@@ -96,9 +96,6 @@ public sealed class SdfSky {
     /// apart at every threshold; <c>1e-6</c> is about eight ULPs of 1.0, past what any rounding of the threshold or the
     /// edges can close, and it is a normal float no device flushes to zero.</summary>
     public const float MinCloudSoftness = 1e-6f;
-    /// <summary>The default look's fog density, which a world authoring no atmosphere renders
-    /// (<see cref="SdfAtmosphere.Default"/>).</summary>
-    public const float DefaultFogDensity = 0.015f;
     /// <summary>The default scintillation rate in hertz.</summary>
     public const float DefaultTwinkleRate = 1f;
     /// <summary>The most gradient stops a gradient layer carries.</summary>
@@ -116,66 +113,16 @@ public sealed class SdfSky {
     /// horizon stop shows about 7,000 nits and the sky lights the ground about a fifth as brightly as the sun does, as a
     /// clear sky does.</summary>
     public const float DefaultLuminance = 10000f;
-    /// <summary>The default look's one layer's detail label.</summary>
-    public const string DefaultGradientLabel = "gradient";
-
     private readonly SdfSkyLayer[] m_layers = new SdfSkyLayer[MaxLayers];
     private readonly SdfSkyLayerClass[] m_classes = new SdfSkyLayerClass[MaxLayers];
     private readonly SdfSkyTier[] m_tiers = new SdfSkyTier[MaxLayers];
     private readonly string[] m_labels = new string[MaxLayers];
 
-    private SdfSkyBlock m_block;
+    private SdfSkyBlock m_block = new() { Ambient = 1f, Reflection = 1f };
 
-    private SdfAtmosphere m_atmosphere = SdfAtmosphere.Default;
+    private SdfAtmosphere m_atmosphere;
 
     private int m_layerCount;
-
-    /// <summary>Gets the zenith color of the default look's two-stop gradient, which an unauthored world renders.</summary>
-    public static Vector3 DefaultZenithColor { get; } = new(
-        x: 0.10f,
-        y: 0.13f,
-        z: 0.20f
-    );
-    /// <summary>Gets the ground color of the default look's two-stop gradient, which an unauthored world renders.</summary>
-    public static Vector3 DefaultGroundColor { get; } = new(
-        x: 0.04f,
-        y: 0.05f,
-        z: 0.07f
-    );
-
-    /// <summary>Gets the default look's gradient: <see cref="DefaultGroundColor"/> below to <see cref="DefaultZenithColor"/>
-    /// above.</summary>
-    public static SdfSkyGradient DefaultGradient {
-        get {
-            var gradient = new SdfSkyGradient { Count = 2u };
-
-            gradient.SetStop(color: DefaultGroundColor, elevation: -1f, index: 0);
-            gradient.SetStop(color: DefaultZenithColor, elevation: 1f, index: 1);
-
-            return gradient;
-        }
-    }
-
-    /// <summary>Initializes a new instance of the <see cref="SdfSky"/> class with the default look an unauthored world
-    /// renders, as data the kernels read like any authored sky: one gradient layer, seen by the camera and the lighting,
-    /// from <see cref="DefaultGroundColor"/> below to <see cref="DefaultZenithColor"/> above at
-    /// <see cref="DefaultLuminance"/>, and the default atmosphere's
-    /// fog (<see cref="SdfAtmosphere.Default"/>).</summary>
-    public SdfSky() {
-        var gradient = DefaultGradient;
-
-        for (var index = 0; (index < gradient.Count); index++) {
-            var (color, elevation) = gradient.Stop(index: index);
-
-            gradient.SetStop(color: (color * DefaultLuminance), elevation: elevation, index: index);
-        }
-        m_block = new SdfSkyBlock { Ambient = 1f, Reflection = 1f };
-        _ = Add(
-            label: DefaultGradientLabel,
-            parameters: gradient,
-            visibility: SdfSkyVisibility.Both
-        );
-    }
 
     /// <summary>Gets the atmosphere's authored values, which packing bakes into the sky block.</summary>
     public ref SdfAtmosphere Atmosphere => ref m_atmosphere;

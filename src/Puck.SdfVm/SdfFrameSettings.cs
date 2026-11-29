@@ -38,12 +38,19 @@ public readonly record struct SdfFrameSettings {
     /// table's row) while <see cref="SdfUpdateRates.ShadowFar"/> is on: its refreshes a second and the light turn its held
     /// static layer tolerates; the default refreshes it every frame (<see cref="SdfFarShadows.EveryFrame"/>).</summary>
     public SdfFarShadows FarShadows { get; init; } = SdfFarShadows.EveryFrame;
+    /// <summary>The screen-space ambient occlusion profile. Default gives unit visibility.</summary>
+    public SdfAmbientOcclusion AmbientObscurance { get; init; }
+    /// <summary>The display-linear RGB colour and key-light share of an unbound screen face. Default is black.</summary>
+    public System.Numerics.Vector4 ScreenStandby { get; init; }
     /// <summary>The device table’s maximum shading footprint and classification tile. Absent shades every pixel.</summary>
     public SdfViewsRate? ViewsRate { get; init; }
     /// <summary>The device table's screen-space reflections (<c>render.reflections</c> or the device table's row), which a
     /// temporal view's fragment traces (<c>SdfWorldPackage.WithReflections</c>) at the setting's cell and within its step
     /// budget. Absent, every view reflects the irradiance volume alone.</summary>
     public SdfScreenReflections? Reflections { get; init; }
+    /// <summary>The surface and glass shading sample rates and tap budgets (<c>render.surface</c> or the device table's row).
+    /// Absent runs <see cref="SdfSurfaceQuality.Default"/>.</summary>
+    public SdfSurfaceQuality? SurfaceQuality { get; init; }
     /// <summary>The display transform every view of the frame that converts for the display puts its exposed light
     /// through before the encode (<c>render.tone</c>, the display pass); the default applies no curve.</summary>
     public SdfToneCurve Tone { get; init; }

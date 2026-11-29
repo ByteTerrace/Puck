@@ -91,12 +91,18 @@
         }
       },
       "maximumDurationSeconds": {
-        "type": "number",
-        "default": 0.5
+        "type": [
+          "number",
+          "null"
+        ],
+        "default": null
       },
       "maximumGapSeconds": {
-        "type": "number",
-        "default": 0.25
+        "type": [
+          "number",
+          "null"
+        ],
+        "default": null
       },
       "bufferTicks": {
         "type": [

@@ -16,7 +16,7 @@ namespace Puck.World;
 /// <c>worlds/debug/flags/</c>); a caller never names a path, and the exhibit token is restricted to a file-safe
 /// alphabet so no argument reaches outside the folder.
 /// </summary>
-/// <remarks>Bindable, so a binding row or a document-authored command (the debug world's <c>gallery.flag</c>) may
+/// <remarks>Bindable, so a binding row or a document-authored command may
 /// call it. Only the host console and a local seat may flag: a peer or an addon has no seat camera here, and the folder
 /// is this machine's. A flag of the same exhibit overwrites the earlier one, as the latest look is the one to act on.
 /// The capture arms the way <c>world.screenshot</c> does and the same stderr <c>[capture]</c> line says when the

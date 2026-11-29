@@ -311,6 +311,13 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <summary>The monotonic definition-delivery counter — bumped each time the server delivers a new definition. The
     /// frame source watches it to know a scene/screen change landed (distinct from a population/roster change).</summary>
     public int DefinitionRevision => m_definitionRevision;
+    /// <summary>Gets the local selection used by all consumers of the displayed scene.</summary>
+    public WorldPresentationFrames PresentationFrames { get; } = new();
+    /// <summary>Gets the delivered rows with locally hidden frames removed.</summary>
+    public WorldDefinition PresentationDefinition => PresentationFrames.Of(Definition);
+    /// <summary>Gets the revision of a structural delivery or a local change in frame selection.</summary>
+    public int PresentationRevision => unchecked(m_definitionRevision + PresentationFrames.Revision);
+    WorldDefinition IWorldStampSource.Definition => PresentationDefinition;
     /// <summary>Monotonic counter bumped whenever any entity's active status changes across a snapshot delivery.</summary>
     public long ActiveRevision => m_activeRevision;
     /// <summary>Monotonic counter bumped whenever any active entity's render pose or active status changes.</summary>
@@ -398,7 +405,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private BodyFacts[] m_facts = [];
     // The occupant-owned procedural rig. This is deliberately distinct from the authority-local entity index: a
     // seamless transfer may move the occupant to another slot without changing its implicit shape.
-    private byte[] m_catalogRig = [];
     private int[] m_generation = [];
     private RenderErrorEaser[] m_easers = [];
     // The per-frame resolved render poses (alpha-interpolated + eased) — what the frame source and anchors read.
@@ -444,7 +450,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         Array.Resize(array: ref m_kit, newSize: length);
         Array.Resize(array: ref m_look, newSize: length);
         Array.Resize(array: ref m_facts, newSize: length);
-        Array.Resize(array: ref m_catalogRig, newSize: length);
         Array.Resize(array: ref m_generation, newSize: length);
         Array.Resize(array: ref m_easers, newSize: length);
         Array.Resize(array: ref m_renderPosition, newSize: length);
@@ -1282,7 +1287,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         );
     }
     /// <summary>The entity-owned procedural catalog rig from the latest snapshot.</summary>
-    public byte CatalogRig(int index) => ArrayCapacity.ElementOr(array: m_catalogRig, index: index);
     /// <inheritdoc/>
     public void DeliverAnswer(in QueryAnswer answer) {
         // Queries are synchronous over the loopback (the link returns the answer); nothing arrives on this lane yet.
@@ -1457,7 +1461,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 body: index,
                 values: entry.State.Span
             );
-            m_catalogRig[index] = entry.CatalogRig;
             m_generation[index] = entry.Generation;
 
             switch (admission.Step) {
@@ -2059,7 +2062,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     public void WriteRevision(Span<int> destination) {
         destination[0] = m_roster.Revision;
         destination[1] = m_serverRevision;
-        destination[2] = m_definitionRevision;
+        destination[2] = PresentationRevision;
         destination[3] = m_responseRevision;
     }
 

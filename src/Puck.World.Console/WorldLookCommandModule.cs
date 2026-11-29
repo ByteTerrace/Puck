@@ -42,8 +42,7 @@ public sealed class WorldLookCommandModule(IWorldConsoleAuthority authority) : I
         return builder.Append(value: ']').ToString();
     }
     private static string DescribeSource(WorldLookSource source) => source switch {
-        WorldLookSource.Catalog { Index: { } catalogIndex } => $"catalog(index {catalogIndex})",
-        WorldLookSource.Catalog => "catalog(index-derived)",
+        WorldLookSource.None => "none",
         WorldLookSource.Creation creation => $"creation({creation.PrototypeId})",
         _ => "unknown",
     };

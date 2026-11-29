@@ -120,6 +120,9 @@ internal sealed partial class PlayerCommandModule {
             return CommandResult.Error(output: $"[{verb}: seat {PlayerRoster.DisplayNumber(slot: slot)} has no authority route]");
         }
 
+        if (toggle && m_seatBindings.ModeState(slot, family) == targetState.Name) {
+            targetState = modeFamily.States.First(state => state.Name == modeFamily.DefaultState);
+        }
         m_seatBindings.SetContextState(
             family: family,
             slot: slot,
@@ -152,7 +155,7 @@ internal sealed partial class PlayerCommandModule {
         }
 
         if (m_seatBindings.TryResolveCameraMode(slot: slot) is not { } camera) {
-            return CommandResult.Error(output: $"[{CameraCommand}: seat {PlayerRoster.DisplayNumber(slot: slot)}'s document declares no seatModes state targeting '{WorldSeatModeState.CameraTarget}']");
+            return CommandResult.Error(output: $"[{CameraCommand}: seat {PlayerRoster.DisplayNumber(slot: slot)}'s document declares no possession with a camera program]");
         }
 
         return ApplyMode(
@@ -164,8 +167,6 @@ internal sealed partial class PlayerCommandModule {
             toggle: true
         );
     }
-    // The frame toggle a key or button fires: the seat's view of the screen it engages switches between the framed
-    // picture and the other view (the held view of a carried screen, else the room). Presentation only.
     private CommandResult FrameHandler(CommandContext context, WireArgs args) {
         if (args.Count > 1) {
             return PlayerFrameForms.Refuse();
@@ -182,15 +183,11 @@ internal sealed partial class PlayerCommandModule {
             return resolveError;
         }
         if (!m_anchor.ToggleFrame(slot: slot)) {
-            return CommandResult.Error(output: $"[{FrameCommand}: seat {PlayerRoster.DisplayNumber(slot: slot)} engages no screen]");
+            return CommandResult.Error(output: $"[{FrameCommand}: seat {PlayerRoster.DisplayNumber(slot: slot)} has no alternate screen view]");
         }
 
         return SeatCommandArgs.Echo(
-            detail: $"view = {(m_anchor.ScreenFramed(slot: slot)
-                ? "picture"
-                : (m_anchor.HoldView(slot: slot)
-                ? "held"
-                : "room"))}",
+            detail: $"view = {m_anchor.Frame(slot).ToString().ToLowerInvariant()}",
             slot: slot,
             verb: FrameCommand
         );
@@ -210,16 +207,13 @@ internal sealed partial class PlayerCommandModule {
             return resolveError;
         }
 
-        var target = (m_seatBindings.IsBuilding(slot: slot)
-            ? WorldContextFamilies.EditorPlay
-            : WorldContextFamilies.EditorBuild);
-        var result = ApplyMode(
-            context: context,
-            modeFamily: WorldSeatBindings.EditorFamily,
-            slot: slot,
-            targetState: WorldSeatBindings.EditorFamily.States.First(predicate: state => (state.Name == target)),
-            verb: WorldEditorBindings.ToggleCommand
-        );
+        if (m_seatBindings.EditorMode(slot) is not { } mode ||
+            m_seatBindings.TryResolveMode(slot, mode.Family) is not { } family ||
+            family.States.FirstOrDefault(state => state.Name == mode.ActiveState) is not { } target) {
+            return CommandResult.Error(output: $"[{WorldEditorBindings.ToggleCommand}: the routed world has no editor mode]");
+        }
+
+        var result = ApplyMode(context, family, target, slot, WorldEditorBindings.ToggleCommand, toggle: true);
 
         return ((m_seatBindings.IsBuilding(slot: slot) && !m_server.Grants.Allows(
             capability: WorldCapability.Mutate,
@@ -234,7 +228,7 @@ internal sealed partial class PlayerCommandModule {
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: WorldEditorBindings.ToggleCommand,
-            description: $"Flips a seat between playing and building: {PlayerBuildForms.Spelling} (seat 1..{PlayerRoster.MaxSlots}, default 1), the same flip player.mode editor build|play makes. While a seat builds, the world's authored context row for the editor family selects its build page (the standard's: the toggle, the grid and snapping, placing, and nudging and turning the seat's current placement) and its view draws its grid. A seat whose principal may not mutate placements still builds, and the echo marks it read-only.",
+            description: $"Toggles the routed world’s authored editor mode. {PlayerBuildForms.Spelling} (seat 1..{PlayerRoster.MaxSlots}, default 1).",
             forms: PlayerBuildForms,
             handler: BuildHandler,
             routing: CommandRouting.Simulation
@@ -243,7 +237,7 @@ internal sealed partial class PlayerCommandModule {
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: FrameCommand,
-            description: $"Switches a seat's view of the screen it is engaged on: {PlayerFrameForms.Spelling} (seat 1..{PlayerRoster.MaxSlots}, default 1). The framed picture (the screen's picture alone, as an emulator shows it) and the other view trade places: on a screen a body carries whose carry authors a camera (the Humble Gaming Brick in the Moth's hands) the engagement starts on the view that shows the body holding it and the toggle goes to the picture and back, and on any other screen it starts on the picture and the toggle goes back to the room. The choice lasts until the seat leaves the screen, and the device's own controls play in both views. Echoes [player.frame: p<n> view = picture|held|room]; refused by name when the seat engages no screen. Presentation only: nothing reaches the simulation.",
+            description: $"Cycles through the engaged screen’s authored views. {PlayerFrameForms.Spelling} (seat 1..{PlayerRoster.MaxSlots}, default 1).",
             forms: PlayerFrameForms,
             handler: FrameHandler,
             routing: CommandRouting.Immediate
@@ -253,7 +247,7 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: CameraCommand,
             forms: PlayerCameraForms,
-            description: $"Toggles a seat's Free Cam: {PlayerCameraForms.Spelling} (seat 1..{PlayerRoster.MaxSlots}, default 1). It resolves the seat's own seatModes state whose target is \"camera\" and flips between that state and the family's default, so a wheel sector or a pad chord composes exactly what player.mode <family> <state> composes — the seat possesses its declared camera body through the authority input-state transition, its own body intent diverting to Idle while the camera body's pose becomes what the seat perceives, sees, and hears through (see views.cameraRig). Refused by name when the world declares no camera-targeting state.",
+            description: $"Toggles the seat’s authored possession with a camera program. {PlayerCameraForms.Spelling} (seat 1..{PlayerRoster.MaxSlots}, default 1).",
             handler: CameraHandler,
             routing: CommandRouting.Simulation
         );
@@ -262,7 +256,7 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Unbindable,
             name: ModeCommand,
             forms: PlayerModeForms,
-            description: $"Flips a seat's published state within an AUTHORED per-seat mode family (see the document's seatModes section): {PlayerModeForms.Spelling} (seat 1..4, default 1). The family-only form reads back the seat's current state (a two-token line whose second token is an integer 1..4 reads that SEAT; a state named like a seat index needs the explicit three-token form). A state whose family declares target: \"camera\" composes the camera control application: the seat possesses its declared camera body through the authority input-state transition (the same possession primitive body.engage uses) — its own body intent diverts to Idle while the camera body's pose becomes what the seat perceives, sees, and hears through (see views.cameraRig); leaving such a state disengages, restoring the seat's own body. An unknown family or state is refused by name, naming every admissible sibling.",
+            description: $"Reads or selects a state in an authored seat mode family. {PlayerModeForms.Spelling}. A state can assign a possessed placement by seat and select a named camera program.",
             handler: ModeHandler,
             routing: CommandRouting.Simulation
         );

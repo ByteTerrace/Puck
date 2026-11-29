@@ -13,7 +13,7 @@ public sealed partial class SdfWorldPassesLawTests {
     [InlineData(true)]
     [Theory]
     public void CadenceOwnerNameAloneRunsTheSurfaceAndItsConsumers(bool temporal) {
-        var lights = SdfLights.Default();
+        var lights = SdfEnvironmentFixture.ShadowedDirectional();
 
         lights.ShadowSlots.SetOwner(owner: "original", slot: 0);
         using var rig = new TemporalRig(views: 1, cadence: true, temporal: temporal, lights: lights);

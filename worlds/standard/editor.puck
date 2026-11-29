@@ -1,5 +1,5 @@
 // The standard editor: what a seat in build mode works with. `player.build` (or `player.mode editor build`) flips a
-// seat into the engine's `editor` context family; this document authors everything that seat then has: the grid and
+// seat into the authored `editor` context family; this document authors everything that seat then has: the grid and
 // snapping it starts from, the editor camera's feel, the toggle every resting page carries, the build page the
 // `editor` overlay's context row selects while the seat builds, and the bar that shows the page. `standard.puck`
 // imports it; a world refines any row by id (`editor { snap { angleStepDegrees: 45 } }`) or replaces the page.
@@ -13,7 +13,10 @@ let buildPads = [
 ]
 let toggleSources = ["gamepad.back"]
 
+seatModes [{ name: "editor", defaultState: "play", states [{ name: "play" }, { name: "build" }] }]
+
 editor {
+  mode { family: "editor", activeState: "build" }
   grid {
     visible: false
     mode: Surface

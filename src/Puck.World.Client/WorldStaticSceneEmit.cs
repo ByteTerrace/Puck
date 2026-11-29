@@ -20,7 +20,14 @@ internal static class WorldStaticSceneEmit {
     /// slab: its surface is declared at the carried frame, and the carrying box shows it. A placement-carried screen
     /// nobody carries draws no slab either, its surface declared at its authored frame: its device is the placement's
     /// creation, which shows no picture then.</param>
-    public static void Emit(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, Func<WorldScreen, WorldScreen?>? carried = null) {
+    /// <param name="slots">The placement frames carrying local slabs in a drawn scene.</param>
+    /// <param name="slotBase">First screen pose in the composition.</param>
+    public static void Emit(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, Func<WorldScreen, WorldScreen?>? carried = null, WorldScreenSlots? slots = null, int slotBase = 0) {
+        void EmitSlab(WorldScreen screen) {
+            if (screen.Local is { Parent: { } parent } local && slots is not null) {
+                WorldScreenStamper.Emit(builder, local, slotBase + slots.Index(parent));
+            } else { WorldScreenStamper.Emit(builder, screen); }
+        }
         foreach (var screen in screens) {
             if ((carried?.Invoke(arg: screen) ?? ((screen.Carry?.RidesPlacement ?? false) ? screen : null)) is { } held) {
                 _ = builder.ScreenSurface(
@@ -35,17 +42,11 @@ internal static class WorldStaticSceneEmit {
                 continue;
             }
 
-            WorldScreenStamper.Emit(
-                builder: builder,
-                screen: screen
-            );
+            EmitSlab(screen);
         }
 
         foreach (var screen in derivedFaces) {
-            WorldScreenStamper.Emit(
-                builder: builder,
-                screen: screen
-            );
+            EmitSlab(screen);
         }
     }
 }

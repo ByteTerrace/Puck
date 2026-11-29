@@ -89,9 +89,10 @@ public sealed partial class WorldScreenBinder {
         ReconcileViews();
     }
     // Follows one level's screens and every feed they show.
-    private bool ReconcileLevel(WorldNestedScreens<SessionFeed> screens, NestedSessions sessions) {
+    private bool ReconcileLevel(WorldNestedScreens<SessionFeed> screens, NestedSessions sessions, bool expand = true) {
         var cameras = screens.Cameras;
         var moved = screens.Reconcile(
+            displayed: expand,
             nestingDepth: m_nestingDepth,
             sessions: sessions
         );
@@ -116,9 +117,26 @@ public sealed partial class WorldScreenBinder {
             moved = true;
         }
 
+        // The feed itself stays registered so a camera cut can discover it. Its session children are only needed
+        // once this level has a reader. A camera exported independently of the parent can also show this level.
+        var share = Settings?.DisplayShare;
+        var expand = share is null || share(feed.RegistrationName) > 0d;
+        if (!expand && share is not null) {
+            foreach (var camera in screens.Cameras) {
+                if (m_nestedViewExports.ContainsKey(camera.Name) || share(camera.Name) > 0d) {
+                    expand = true;
+                    break;
+                }
+            }
+        }
+        // Keep an observed level across held refreshes, just as the host keeps a parked portal's storage.
+        // Rebuilding its children on every low-rate refresh would recompose the graph every few frames.
+        if (expand) { feed.NestingHold = WorldViewGraphHost.ParkedShrinkFrames; }
+        else if (feed.NestingHold > 0) { feed.NestingHold--; expand = true; }
         return moved | ReconcileLevel(
             screens: screens,
-            sessions: sessions
+            sessions: sessions,
+            expand: expand
         );
     }
     // Opens a feed's level of screens. Apart from ReconcileFeed, whose every call would otherwise allocate the closure

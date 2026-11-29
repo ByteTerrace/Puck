@@ -1,0 +1,57 @@
+// Two bodies start abreast in open air and receive the same linear move on the same world tick.
+schema: "puck.world.definition.v1"
+basis: "labs/climbing"
+documentId: "lab-climbing"
+
+bodies {
+  seatActivation [Eager, Eager, Eager, Eager]
+  localTimeRate: "pace"
+}
+
+state {
+  body [{ name: "pace", kind: Counter, initial: 1 }]
+  world {
+    row { name: "panelRate", kind: Fixed, value: 0.5 }
+  }
+}
+
+placements {
+  for (speed, i) in [1, "state.panelRate"] {
+    placement $"clock-net-{i}" {
+      prototype: "climb-net-frame"
+      position [(30 + i * 5), 12, 0]
+      solid
+      net {
+        columns: 3, rows: 3, origin [0, 0, 0], across [2, 0, 0], up [0, 2, 0]
+        localTimeRate: speed
+        opening { by: 1, centerAcross: 1, centerUp: 1, halfWidth: 0.5, halfHeight: 0.5, openSeconds: 4 }
+      }
+    }
+  }
+}
+
+rule "half-rate-travel" {
+  when $tick == 4
+  mode: Edge
+  setBodyState(key: 1, state: "pace", expression: 0.5)
+  for seat in [0, 1] {
+    timedMove(key: seat, right: 8, forward: 0, yawDegrees: 0, durationSeconds: 2, curve: Linear, exclusive: true)
+  }
+}
+
+test "half local time travels half as far over the same world ticks" {
+  when {
+    ticks 2
+    seat1: body.pose 0 20 0 0 0 0 0
+    seat2: body.pose 0 20 5 0 0 0 1
+    ticks 32
+  }
+  expect {
+    net("clock-net-0", openness) > 0.1
+    abs(net("clock-net-0", openness) - 2 * net("clock-net-1", openness)) < 0.001
+    bodyState(body, 0, pace) == 1
+    bodyState(body, 1, pace) == 0.5
+    bodyPosition(body, 0, x) > 1
+    abs(bodyPosition(body, 0, x) - 2 * bodyPosition(body, 1, x)) < 0.001
+  }
+}

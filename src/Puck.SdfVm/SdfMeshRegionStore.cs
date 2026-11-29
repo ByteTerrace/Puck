@@ -560,6 +560,23 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         lock (m_gate) { return StandsUnderGate(mesh: mesh); }
     }
 
+    // The selected and unselected payload in this client's landed placements. Each placement is counted once,
+    // including the geometry backing material variants. Other clients may share a placement.
+    internal (long Selected, long Unselected, int UnselectedMeshes) SelectionBytes(Dictionary<SdfMesh, bool> placements) {
+        lock (m_gate) {
+            var selected = 0L;
+            var unselected = 0L;
+            var meshes = 0;
+            foreach (var (mesh, used) in placements) {
+                if (!StandsOne(mesh)) { continue; }
+                var bytes = (long)SdfMeshRegion.PlacedWordsOf(mesh) * sizeof(uint);
+                if (used) { selected += bytes; }
+                else { unselected += bytes; meshes++; }
+            }
+            return (selected, unselected, meshes);
+        }
+    }
+
     private bool StandsUnderGate(SdfMesh mesh) => (StandsOne(mesh: mesh) && ((mesh.GeometrySource is not { } source) || StandsOne(mesh: source)));
     /// <summary>Returns whether the region still owes a named mesh's words: it is placed and has not landed, or a draw
     /// names it and the arena refuses it under its limit.</summary>

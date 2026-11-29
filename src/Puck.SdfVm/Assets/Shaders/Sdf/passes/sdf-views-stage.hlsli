@@ -77,7 +77,7 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     SdfLightMasks lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
 
     // All lanes have passed the unsplit tile's barriers. Only the permutation owning this pixel may shade or store it.
-    shadesPixel = shadesPixel && sdfShadeOwnsMaterial(material);
+    shadesPixel = shadesPixel && sdfShadeOwnsMaterial(s.hit ? material : -1);
 
     if (!p.active || !shadesPixel) {
         return float3(0.0, 0.0, 0.0);

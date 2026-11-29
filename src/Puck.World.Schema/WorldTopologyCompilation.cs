@@ -6,14 +6,14 @@ namespace Puck.World;
 public static class WorldTopologyCompilation {
     private static readonly Puck.Abstractions.CodeDerivedTable<LatticeTopology, AnchoredCompile> Cache = new();
 
-    // Anchor is the resolving placement instance, not merely its id — see Find's remarks on why identity (not name)
-    // is the correct staleness test.
     private sealed class AnchoredCompile {
-        public WorldPlacement? Anchor;
+        public CompiledPlacementFrame Frame;
+        public System.Numerics.Vector3 Origin;
         public CompiledTopology? Compiled;
     }
 
-    private static WorldPlacement? FindAnchor(WorldDefinition definition, string topologyName) =>
+    /// <summary>Returns the placement carrying a named board. Offsets on that board use its frame.</summary>
+    public static WorldPlacement? FindAnchor(WorldDefinition definition, string topologyName) =>
         WorldPlacementIndex.Of(placements: definition.Placements).BoardOf(topology: topologyName);
 
     /// <summary>Finds and compiles a discrete topology by name, anchored: a topology a placement's <c>board</c> facet
@@ -22,11 +22,7 @@ public static class WorldTopologyCompilation {
     /// axes turn with the frame's yaw (<see cref="CompiledTopology.Heading"/>) and its lengths take the frame's scale,
     /// so a board, its cells and every position resolved against it turn and scale with the placement that carries it
     /// and match the glass it is drawn on. An unanchored topology (no placement's <c>board</c> facet names it) resolves exactly as
-    /// authored, identical to <see cref="TopologyCompilation.Find(IReadOnlyList{LatticeTopology}?, string)"/>. Cached
-    /// per (topology, anchor placement instance) pair, so a mutation that moves the anchor — a new
-    /// <see cref="WorldPlacement"/> instance, since rows are replaced wholesale, never mutated in place — recompiles
-    /// rather than serving a stale origin; the topology's own object identity alone is not enough once its resolved
-    /// origin depends on another row.</summary>
+    /// authored, identical to <see cref="TopologyCompilation.Find(IReadOnlyList{LatticeTopology}?, string)"/>. The resolved frame keys the cached grid, so a move of the board or any parent moves its cells.</summary>
     /// <param name="definition">The document — resolves the anchor, if any.</param>
     /// <param name="name">The topology name.</param>
     /// <returns>The compiled topology, or null if absent or malformed.</returns>
@@ -64,19 +60,11 @@ public static class WorldTopologyCompilation {
             );
 
             lock (cache) {
-                if (
-                    !ReferenceEquals(
-                    objA: cache.Anchor,
-                    objB: anchor
-                ) ||
-                    (cache.Compiled is null)
-                ) {
-                    var frame = WorldDefinitionRows.ResolvedFrame(
-                        definition: definition,
-                        placement: anchor
-                    );
-
-                    cache.Anchor = anchor;
+                var frame = WorldDefinitionRows.ResolvedFrame(definition, anchor);
+                var origin = topology.Origin.Value;
+                if (cache.Compiled is null || cache.Frame != frame || cache.Origin != origin) {
+                    cache.Origin = origin;
+                    cache.Frame = frame;
                     cache.Compiled = TopologyCompilation.Compile(
                         topology: topology,
                         anchorPosition: frame.FixedPosition,

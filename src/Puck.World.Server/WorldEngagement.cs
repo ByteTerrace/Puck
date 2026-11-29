@@ -67,8 +67,6 @@ public readonly record struct ScreenPadSnapshot(int ScreenIndex, MachinePadState
 /// launcher's window-pump thread, so no lock guards this state.</para>
 /// </remarks>
 public sealed partial class WorldEngagement {
-    private readonly Dictionary<WorldChannelTable, WorldPadElement?[]> m_defaultPads = [];
-
     private WorldInputCatalog? m_padCatalog;
 
     private readonly Func<WorldDefinition> m_definition;
@@ -79,8 +77,7 @@ public sealed partial class WorldEngagement {
     // cached per kit/mapping until the catalog changes. A screen's entry is
     // its authored reach mask and pad-kit name (what Compose stamps and FoldTick reads) and its light gun's mapping
     // (what FoldTick aims through); a kit's is its compiled pad map (channel ordinal -> pad element, or null when
-    // unmapped). A kit that declares no pad, like a screen naming no kit, reads the engine's baked default table; a null
-    // Kit on a body target never reaches a pad at all (pure passthrough).
+    // unmapped). A screen without an authored map forwards no pad input.
     private readonly Dictionary<int, (WorldScreen Row, ScreenPolicy Policy)> m_screenPolicies = new();
     private readonly Dictionary<(string Name, WorldChannelTable Channels), (WorldKit Row, WorldPadElement?[] Pad)> m_kitPads = new();
     // The live definition's screen and kit rows by index and name (IndexRows), for the section objects they were read from.
@@ -157,19 +154,6 @@ public sealed partial class WorldEngagement {
         WorldPadElement.Back => MachineButtons.Back,
         _ => MachineButtons.None,
     };
-    // The engine's baked pad map for a screen naming no kit: the two movement ROLES to the left stick (structural
-    // ChannelRole ordinals, no channel name involved). It names no gameplay channel — a screen whose machine needs
-    // a face button must name a kit whose pad map binds it.
-    private static WorldPadElement?[] CompileDefaultPad(WorldChannelTable channels) {
-        var table = new WorldPadElement?[ChannelLimits.MaxChannels];
-
-        var roles = channels.RoleOrdinals;
-
-        if (roles.MoveStrafe >= 0) { table[roles.MoveStrafe] = WorldPadElement.LeftStickX; }
-        if (roles.MoveAdvance >= 0) { table[roles.MoveAdvance] = WorldPadElement.LeftStickY; }
-
-        return table;
-    }
     // A kit's authored channel-name-keyed pad map resolved to an ordinal-indexed table. An unresolvable name —
     // validator-refused already — is simply skipped rather than throwing here, since this constructor has no error
     // channel.
@@ -269,6 +253,45 @@ public sealed partial class WorldEngagement {
         }
 
         return ControlOutcome.Dissolved;
+    }
+    internal ControlOutcome ReleaseTarget(int entityIndex, Principal actor, Principal principal, GrantSubject target) {
+        if (!OwnsABody(principal) || Body(index: entityIndex) is null || target == GrantSubject.Body(principal.Index)) {
+            return ControlOutcome.NotApplied;
+        }
+
+        var mount = MountOf(index: principal.Index);
+        if (!BuildReleaseApplications(principal, target)) { return ControlOutcome.NotApplied; }
+        if (!CheckEngage(target, actor).IsAllowed ||
+            !m_grants.TryValidateApplications(principal, m_composeScratch, out _)) {
+            return ControlOutcome.Denied;
+        }
+
+        m_grants.SetApplications(principal, m_composeScratch);
+        SyncLatch(principal, m_grants.Applications(principal));
+        if (mount >= 0 && mount == target.Value && target.Kind == GrantSubjectKind.Body) {
+            m_population.LeaveMount(mount: mount, rider: principal.Index);
+        }
+
+        return ControlOutcome.Dissolved;
+    }
+    private bool BuildReleaseApplications(Principal principal, GrantSubject target) {
+        var found = false;
+        m_composeScratch.Clear();
+        foreach (var application in m_grants.Applications(principal)) {
+            if (application.Target == target) { found = true; }
+            else { m_composeScratch.Add(application); }
+        }
+        if (m_composeScratch.Count == 0) { m_composeScratch.Add(ControlApplication.OwnBody(principal.Index)); }
+        return found;
+    }
+
+    // Includes a composition made earlier this tick, before ResolveMounts next derives its mount latch.
+    internal bool HasMountDriver(GrantSubject target) {
+        m_grants.CollectApplicationHolders(into: m_holderScratch, target: target);
+        foreach (var principal in m_holderScratch) {
+            if (MountOf(index: principal.Index) == target.Value) { return true; }
+        }
+        return false;
     }
     // Canonicalize in the deterministic fixed-point domain before narrowing to the presentation-facing pad float.
     // A channel's authored shape does not constrain which pad element an application may target, and raw
@@ -376,7 +399,14 @@ public sealed partial class WorldEngagement {
     /// seeded permissive default.</param>
     /// <param name="targetPrincipal">The identity whose set is composed — the entity's own resolved identity.</param>
     /// <returns>Whether the application was permitted and recorded.</returns>
-    public bool Compose(int entityIndex, GrantSubject target, bool exclusive, Principal actingPrincipal, Principal targetPrincipal) {
+    public bool Compose(int entityIndex, GrantSubject target, bool exclusive, Principal actingPrincipal, Principal targetPrincipal) =>
+        ComposeReplacing(entityIndex, target, exclusive, actingPrincipal, targetPrincipal, replace: null);
+
+    internal bool ComposeReplacing(int entityIndex, GrantSubject target, bool exclusive, Principal actingPrincipal, Principal targetPrincipal, GrantSubject? replace) {
+        if (replace is { } previous && previous != target && !CheckEngage(previous, actingPrincipal).IsAllowed) {
+            return false;
+        }
+
         if (!CheckEngage(
             actingPrincipal: actingPrincipal,
             target: target
@@ -404,7 +434,7 @@ public sealed partial class WorldEngagement {
 
                 continue;
             }
-            if (exclusive && (existing.Target == own)) {
+            if (existing.Target == replace || (exclusive && existing.Target == own)) {
                 continue;
             }
 
@@ -509,18 +539,7 @@ public sealed partial class WorldEngagement {
         );
 
         foreach (var principal in m_holderScratch) {
-            m_composeScratch.Clear();
-
-            foreach (var existing in m_grants.Applications(principal: principal)) {
-                if (existing.Target != target) {
-                    m_composeScratch.Add(item: existing);
-                }
-            }
-
-            if (m_composeScratch.Count == 0) {
-                m_composeScratch.Add(item: ControlApplication.OwnBody(bodyIndex: principal.Index));
-            }
-
+            _ = BuildReleaseApplications(principal, target);
             m_grants.SetApplications(
                 applications: m_composeScratch,
                 principal: principal
@@ -1173,14 +1192,12 @@ public sealed partial class WorldEngagement {
     }
 
     /// <summary>Translates a resolved <see cref="PlayerIntent"/> to a neutral standard-controller image through
-    /// <paramref name="kit"/>'s compiled pad map — an authored <see cref="WorldKit.Pad"/> when the application names
-    /// a kit, otherwise the engine's baked default (the two movement roles to the left stick only; an application
-    /// whose machine needs a face button or any other element must name a kit binding it). Analog channels are
+    /// <paramref name="kit"/>'s compiled <see cref="WorldKit.Pad"/>. An absent or empty map forwards no input. Analog channels are
     /// canonicalized for their destination element: stick axes to -1..1 and triggers to 0..1. Digital elements
     /// compare the RAW fixed-point value against <see cref="WorldChannelTable.DefaultBinaryThreshold"/>, never a
     /// float round-trip.</summary>
     /// <param name="intent">The resolved (and reach-masked) intent to translate.</param>
-    /// <param name="kit">The application's kit name, or <see langword="null"/> for the engine default.</param>
+    /// <param name="kit">The application's kit name, or <see langword="null"/> for a neutral pad.</param>
     /// <param name="channels">The source owner's current input mapping.</param>
     /// <returns>The controller image the intent presses.</returns>
     public MachinePadState Translate(PlayerIntent intent, string? kit, WorldChannelTable channels) {
@@ -1191,7 +1208,7 @@ public sealed partial class WorldEngagement {
         var leftTrigger = 0f;
         var rightTrigger = 0f;
 
-        for (var ordinal = 0; (ordinal < ChannelLimits.MaxChannels); ordinal++) {
+        for (var ordinal = 0; (ordinal < table.Length); ordinal++) {
             if (table[ordinal] is not { } element) {
                 continue;
             }
@@ -1271,7 +1288,7 @@ public sealed partial class WorldEngagement {
             m_indexedScreens = definition.ScreensRaw;
             m_screenRows.Clear();
 
-            var screens = definition.Screens;
+            var screens = definition.ScreenFrames;
 
             for (var index = 0; (index < screens.Count); index++) {
                 _ = m_screenRows.TryAdd(
@@ -1350,16 +1367,14 @@ public sealed partial class WorldEngagement {
 
         return policy;
     }
-    // A kit's compiled pad map from the live definition's row of that name, compiled once per row object; the engine's
-    // baked default table for no kit, a kit the definition does not declare, or a kit that declares no pad.
+    // A kit's authored pad map, compiled once per live row and channel table.
     private WorldPadElement?[] PadOf(string? kit, WorldChannelTable channels) {
         if (!ReferenceEquals(objA: m_padCatalog, objB: m_population.InputCatalog)) {
             m_padCatalog = m_population.InputCatalog;
-            m_defaultPads.Clear();
             m_kitPads.Clear();
         }
         if (kit is not { Length: > 0 } name) {
-            return DefaultPad(channels: channels);
+            return [];
         }
 
         IndexRows();
@@ -1371,7 +1386,7 @@ public sealed partial class WorldEngagement {
             ) ||
             (row.PadRaw is not { Count: > 0 })
         ) {
-            return DefaultPad(channels: channels);
+            return [];
         }
 
         if (
@@ -1394,10 +1409,6 @@ public sealed partial class WorldEngagement {
 
         m_kitPads[(name, channels)] = (row, pad);
 
-        return pad;
-    }
-    private WorldPadElement?[] DefaultPad(WorldChannelTable channels) {
-        if (!m_defaultPads.TryGetValue(key: channels, value: out var pad)) { m_defaultPads.Add(key: channels, value: pad = CompileDefaultPad(channels: channels)); }
         return pad;
     }
 

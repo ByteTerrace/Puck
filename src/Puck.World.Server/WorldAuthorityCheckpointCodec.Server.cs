@@ -811,6 +811,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteFixed(value: state.DrivePitch);
         writer.WriteFixedVector(value: state.OverlayVelocity);
         writer.WriteUInt64(value: state.OverlayRemainingTicks);
+        writer.WriteUInt16(state.LocalTimeFraction);
         WorldTimedBodyMove.Write(writer, state.TimedMove);
         WriteULongArray(
             writer: writer,
@@ -932,6 +933,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         var drivePitch = reader.ReadFixed();
         var overlayVelocity = reader.ReadFixedVector();
         var overlayRemainingTicks = reader.ReadUInt64();
+        var localTimeFraction = reader.ReadUInt16();
         var timedMove = WorldTimedBodyMove.Read(ref reader);
         var channelTimerTicks = ReadULongArray(
             field: "channel timer ticks",
@@ -1102,6 +1104,7 @@ public static partial class WorldAuthorityCheckpointCodec {
             OverlayRemainderX: overlayRemainderX,
             OverlayRemainderY: overlayRemainderY,
             OverlayRemainderZ: overlayRemainderZ,
+            LocalTimeFraction: localTimeFraction,
             OverlayRemainingTicks: overlayRemainingTicks,
             OverlayVelocity: overlayVelocity,
             TimedMove: timedMove,

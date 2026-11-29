@@ -9,6 +9,76 @@ public sealed partial class SdfWorldTables {
     private uint m_shadeDefaultFirst;
     private bool m_shadeDefaultReady;
     private (SdfProgram Program, SdfShadePipelines[] Selection)? m_shadePublished;
+    private (SdfAppearance Appearance, SdfShadeProgram? Default, SdfShadePipelines[] Ready)? m_glassSelectionKey;
+    private SdfShadePipelines[] m_glassSelection = [];
+    private bool m_glassSingleShade;
+    private (SdfAppearance Appearance, SdfShadeProgram? Default)? m_glassProgramsKey;
+    private SdfShadeProgram[] m_glassPrograms = [];
+    private IReadOnlyList<SdfMeshDraw>? m_hostDraws;
+    private long m_hostDrawRevision;
+    private bool m_hostSuppliesGlass;
+
+    private bool CheckHostSuppliesGlass(SdfFrame frame) {
+        if (!ReferenceEquals(m_hostDraws, frame.MeshDraws) || m_hostDrawRevision != frame.MeshDrawsRevision) {
+            m_hostDraws = frame.MeshDraws;
+            m_hostDrawRevision = frame.MeshDrawsRevision;
+            m_hostSuppliesGlass = false;
+            for (var i = 0; i < m_hostDraws.Count; i++) {
+                if (m_hostDraws[i].Glass) { m_hostSuppliesGlass = true; break; }
+            }
+        }
+        return m_hostSuppliesGlass;
+    }
+
+    // The distinct shade programs referenced by glass materials (null when explicit host glass draws can reference any
+    // palette row, leaving the caller to price the full scene list).
+    internal IReadOnlyList<SdfShadeProgram>? GlassShadePrograms(SdfFrame frame) {
+        if (CheckHostSuppliesGlass(frame: frame)) { return null; }
+        var key = (frame.Program.Appearance, frame.ShadeDefault);
+        if (m_glassProgramsKey != key) {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var list = new List<SdfShadeProgram>();
+            foreach (var material in frame.Program.Appearance.Materials) {
+                if (material.IsGlass && (material.Shade ?? frame.ShadeDefault) is { } shade && seen.Add(shade.Identity)) {
+                    list.Add(shade);
+                }
+            }
+            m_glassPrograms = [.. list];
+            m_glassProgramsKey = key;
+        }
+        return m_glassPrograms;
+    }
+
+    // Baked glass groups contain only glass shapes (SdfProgram.IsGlassRange). An explicit host draw can mark any
+    // triangle palette as glass, so it keeps the full selection. Both paths still interpret mixed interface stacks.
+    internal SdfShadePipelines[] GlassShadeSelection(SdfFrame frame, SdfShadePipelines[] ready) {
+        if (ready.Length == 0) { return ready; }
+        if (CheckHostSuppliesGlass(frame: frame)) { return ready; }
+
+        var key = (frame.Program.Appearance, frame.ShadeDefault, ready);
+        if (m_glassSelectionKey != key) {
+            var identities = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var material in frame.Program.Appearance.Materials) {
+                if (material.IsGlass && (material.Shade ?? frame.ShadeDefault) is { } shade) {
+                    identities.Add(shade.Identity);
+                }
+            }
+            m_glassSelection = Array.FindAll(ready, unit => identities.Contains(unit.Request.Programs[0].Identity));
+            m_glassSingleShade = (identities.Count == 1) && (m_glassSelection.Length == 1);
+            m_glassSelectionKey = key;
+        }
+        return m_glassSelection;
+    }
+
+    // True when every programmed glass material in the scene resolves to the one specialized pipeline in `selection`;
+    // unprogrammed physical glass and non-glass tile pixels already take their default paths inside that pipeline, so no
+    // interface stack can mix two programs or require the interpreter dispatch.
+    internal bool GlassSingleShade(SdfFrame frame, IReadOnlyList<SdfShadePipelines> selection) {
+        if ((selection.Count != 1) || CheckHostSuppliesGlass(frame: frame)) { return false; }
+        _ = GlassShadeSelection(frame: frame, ready: ((selection as SdfShadePipelines[]) ?? [.. selection]));
+        return m_glassSingleShade;
+    }
+
     internal void InvalidateShadeSelection() => m_programRevision++;
 
     // Readiness is presentation data in the ring-uploaded material rows, never in the authored program's words.

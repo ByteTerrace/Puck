@@ -76,6 +76,9 @@ public sealed partial class SdfMeshIrradiance {
     private int[] m_gpuSelectRows = [];
     // The selection's header and change rows (SelectionRows), rewritten in place while their length holds.
     private Vector4[] m_gpuSelectionRows = [];
+    private (int Geometry, ChangeTree? Tree)[]? m_packedChanges;
+    private Layout m_packedLayout;
+    private int m_packedGeometry;
     private Vector4[]? m_gpuLightingRows;
     // Set by a device reattach; cleared once a completed batch populated its new feedback.
     private bool m_republishOwed;
@@ -86,8 +89,8 @@ public sealed partial class SdfMeshIrradiance {
         get { lock (m_gate) { return (m_gpuReattach || m_republishOwed); } }
     }
 
-    // Allocation tokens never repeat. Selection validates both words on the device, so a cached CPU description
-    // cannot reuse hits after its slot was reclaimed. Only the coordinator allocates or frees, between jobs.
+    // Allocation tokens never repeat. A published probe names its token only after the committing device job
+    // completed. Reclaim, resize and device reattachment invalidate that ownership before the worker can reuse it.
     // The device hit cache holds GpuHitCapacity slots: every window cell's owner, plus two fresh slots for each probe a
     // batch places (its first trace and the trial it keeps, PlaceBatch), so it follows the published tier. A placement
     // round's other trials borrow free slots only until the round lands, and never more than are free.
@@ -161,22 +164,12 @@ public sealed partial class SdfMeshIrradiance {
             if (!Stands(in snapshot)) { throw new OperationCanceledException(); }
             records = m_volume;
         }
-        // The loop below writes every origin and every word of every row, so the reused arrays need no clearing.
-        var inputWords = (layout.TotalCount * SdfMeshProbeRelight.SelectionInputWords);
-        ArrayCapacity.EnsureScratch(ref m_gpuOrigins, layout.TotalCount);
-        ArrayCapacity.EnsureScratch(ref m_gpuInput, inputWords);
-        ArrayCapacity.EnsureScratch(ref m_gpuSelectRows, layout.TotalCount);
-        var origins = m_gpuOrigins;
-        var input = m_gpuInput;
-        var selectRows = m_gpuSelectRows;
-        var selections = 0;
         FitGpuHits(layout: layout);
         TrimGpuHits(layout: layout, lows: snapshot.Lows);
         var now = Time.GetTimestamp();
         candidates.Clear();
         var deferred = false;
-        // Nothing reads cached hits for a skipped row. The selector validates the allocation token on the device
-        // for every row that can consume those hits, including a rebase across changed geometry.
+        // Only a probe published into the current slot can carry its hits into a relight.
         for (var level = layout.Finest; level < m_levels.Length; level++) {
             var low = snapshot.Lows[level];
             var dims = layout.DimsOf(level);
@@ -197,43 +190,87 @@ public sealed partial class SdfMeshIrradiance {
                         var required = !written || token == 0 || probe.Geometry != snapshot.Geometry;
                         var owed = !all && OwedAfterJump(in probe, present, center, spacing, in snapshot);
                         if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, phase, now, ref deferred)) { continue; }
-                        // A probe holding no device hits traces, as the selector's first test answers (sdf-probe-select:
-                        // no token is never present), so it takes no row of the selection.
-                        if (token != 0) {
-                            var i = selections++;
-                            selectRows[i] = candidates.Count;
-                            origins[i] = new(center, probe.Reach);
-                            var row = input.AsSpan(i * SdfMeshProbeRelight.SelectionInputWords, SdfMeshProbeRelight.SelectionInputWords);
-                            row[0] = (uint)probe.Geometry;
-                            row[1] = (uint)level;
-                            row[2] = BitConverter.SingleToUInt32Bits(probe.Offset.X);
-                            row[3] = BitConverter.SingleToUInt32Bits(probe.Offset.Y);
-                            row[4] = BitConverter.SingleToUInt32Bits(probe.Offset.Z);
-                            row[5] = probe.GpuSlot;
-                            row[6] = PackedIntPair.Low(value: token);
-                            row[7] = PackedIntPair.High(value: token);
-                        }
                         var priority = ProbePriority((x, y, z), low, center, snapshot.Camera, spacing);
                         var visible = InAnyView(center, spacing, 0f, in snapshot);
-                        candidates.Add(new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: present ? probe.LitAt : 0, Trace: (token == 0),
+                        candidates.Add(new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: present ? probe.LitAt : 0, Trace: (token == 0 || probe.Geometry != snapshot.Geometry), ValidateHits: token != 0,
                             Overdue: bound > 0 && age >= bound, Stale: present && change != InputChange.None, Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible,
-                            Seen: owed));
+                            Seen: owed, Unread: !HasReceiver(visible, level, (x, y, z), center, spacing, in snapshot)));
                     }
                 }
             }
         }
-        if (selections == 0) {
-            OrderCandidates(candidates, all);
-            return deferred;
-        }
-        var changes = (m_gpuSelectionRows = SelectionRows(changes: snapshot.Changes, geometry: snapshot.Geometry, layout: layout, rows: m_gpuSelectionRows));
-        var selected = GpuTrace!.Select(snapshot.Scene, origins.AsMemory(start: 0, length: selections), input.AsMemory(start: 0, length: selections * SdfMeshProbeRelight.SelectionInputWords), changes, GpuHitCapacity, answer: GpuAnswer);
-        for (var i = 0; i < selections; i++) { candidates[selectRows[i]] = candidates[selectRows[i]] with { Trace = selected[i] != 0 }; }
         OrderCandidates(candidates, all);
         return deferred;
     }
 
-
+    // Validate only the batch granted time to land. A newer scene can retire a listing before it gets
+    // that grant. Testing every pending cell up front spent whole frames on lists that published nothing.
+    private void SelectBatch(List<Candidate> candidates, int first, int count, in Snapshot snapshot, in ReaderEpochs<Reclaimable>.Hold hold) {
+        var origins = ArrayCapacity.EnsureScratch(ref m_gpuOrigins, count);
+        var input = ArrayCapacity.EnsureScratch(ref m_gpuInput, count * SdfMeshProbeRelight.SelectionInputWords);
+        var indices = ArrayCapacity.EnsureScratch(ref m_gpuSelectRows, count);
+        var selections = 0;
+        var placements = 0;
+        var untouched = 0;
+        for (var index = first; index < first + count; index++) {
+            var candidate = candidates[index];
+            if (!candidate.ValidateHits) { continue; }
+            var cell = candidate.Cell;
+            var level = candidate.Level;
+            if (!m_levels[level].Cache.TryGetValue(cell, out var probe, hold: in hold) ||
+                !m_hitOwners.TryGetValue((level, cell), out var owner) || owner.Token != probe.GpuToken) {
+                candidates[index] = candidate with { Trace = true, ValidateHits = false };
+                continue;
+            }
+            var spacing = snapshot.Layout.SpacingOf(level);
+            var center = new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * spacing;
+            var geometry = probe.Geometry;
+            if (geometry == snapshot.Geometry) {
+                candidates[index] = candidate with { Trace = false, ValidateHits = false };
+                continue;
+            }
+            var placement = 1.5f * spacing + new Vector3(SdfMeshIrradianceProbe.Clearance);
+            if (MeetsChange(snapshot.Changes, geometry, center - placement, center + placement)) {
+                candidates[index] = candidate with { Trace = true, ValidateHits = false };
+                placements++;
+                continue;
+            }
+            var origin = center + probe.Offset;
+            var reach = new Vector3(Extended(probe.Reach));
+            if (!MeetsChange(snapshot.Changes, geometry, origin - reach, origin + reach)) {
+                candidates[index] = candidate with { Trace = false, ValidateHits = false };
+                untouched++;
+                continue;
+            }
+            indices[selections] = index;
+            origins[selections] = new(center, probe.Reach);
+            var row = input.AsSpan(selections++ * SdfMeshProbeRelight.SelectionInputWords, SdfMeshProbeRelight.SelectionInputWords);
+            row[0] = (uint)geometry;
+            row[1] = (uint)level;
+            row[2] = BitConverter.SingleToUInt32Bits(probe.Offset.X);
+            row[3] = BitConverter.SingleToUInt32Bits(probe.Offset.Y);
+            row[4] = BitConverter.SingleToUInt32Bits(probe.Offset.Z);
+            row[5] = probe.GpuSlot;
+            row[6] = PackedIntPair.Low(value: owner.Token);
+            row[7] = PackedIntPair.High(value: owner.Token);
+        }
+        Counters.Add(kind: ChangedPlacements, amount: placements);
+        Counters.Add(kind: UnchangedReach, amount: untouched);
+        if (selections == 0) { return; }
+        if (!ReferenceEquals(m_packedChanges, snapshot.Changes) || m_packedLayout != snapshot.Layout || m_packedGeometry != snapshot.Geometry) {
+            m_gpuSelectionRows = SelectionRows(snapshot.Geometry, snapshot.Changes, snapshot.Layout, m_gpuSelectionRows);
+            m_packedChanges = snapshot.Changes;
+            m_packedLayout = snapshot.Layout;
+            m_packedGeometry = snapshot.Geometry;
+        }
+        var selected = GpuTrace!.Select(snapshot.Scene, origins.AsMemory(0, selections),
+            input.AsMemory(0, selections * SdfMeshProbeRelight.SelectionInputWords), m_gpuSelectionRows, GpuHitCapacity,
+            geometry: snapshot.Geometry, window: snapshot.WindowVersion, answer: GpuAnswer);
+        for (var i = 0; i < selections; i++) {
+            var index = indices[i];
+            candidates[index] = candidates[index] with { Trace = selected[i] != 0, ValidateHits = false };
+        }
+    }
     // The relight's lighting rows, exactly sized: the array `rows` holds is rewritten and returned when it already has
     // the length, so batches under one lighting share one array. A null `rows` always allocates; a caller that keeps the
     // returned array owns it and passes it back.
@@ -287,8 +324,8 @@ public sealed partial class SdfMeshIrradiance {
     // (RelightRays), and on a queue without timestamps. A relight shades every hit texel of each probe toward every
     // shadowing light that reaches it (sdfProbeShade): a probe that reuses its local cube traces toward the directional
     // lights alone, a fresh one toward every point light in range as well, so one batch's cost spans two orders of
-    // magnitude for one probe count. A whole 384-probe batch of fresh probes beside the debug world's stage, 78 shadowing
-    // point lights in range of each (about 4.4 million rays), ran past the device's timeout as one dispatch.
+    // magnitude for one probe count. A batch with many shadowing lights per probe must be split before dispatch to
+    // stay inside the device timeout.
     internal const long RelightRaysPerJob = 1L << 17;
     // The predicted rays one relight job carries at most once the rate is measured, a quarter of that dispatch: the
     // measured rate cuts a job to the live frame allowance below it, and it bounds a job whose rays cost far

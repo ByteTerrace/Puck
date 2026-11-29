@@ -24,8 +24,7 @@ public sealed record WorldSearchSection(IReadOnlyList<WorldSearchRow>? Jobs = nu
 }
 /// <summary>One authored candidate shape a search job enumerates, ahead of token and target/direction in the walk's
 /// fixed order. Every shape but <see cref="Drop"/> requires the walked token on the board; <see cref="Drop"/>
-/// requires it off. Absent from <see cref="WorldSearchRow.Shapes"/>, a job's default and only shape is
-/// <see cref="Relocate"/> with <c>displace: true</c> — the one candidate this section always ran.</summary>
+/// requires it off.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 [JsonDerivedType(typeof(WorldSearchShape.Relocate), "relocate")]
 [JsonDerivedType(typeof(WorldSearchShape.Drop), "drop")]
@@ -36,15 +35,14 @@ public sealed record WorldSearchSection(IReadOnlyList<WorldSearchRow>? Jobs = nu
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public abstract record WorldSearchShape {
     /// <summary>One own token moves onto any other cell of the board, or, with <see cref="Moves"/>, onto a cell one of
-    /// the patterns that apply to it reaches. <see cref="Displace"/> (default true) evicts whatever token already stood
-    /// on the target — the section's original, unconditional behavior; false leaves it standing, so a judge rule that
-    /// reads two tokens sharing a cell decides the candidate itself.</summary>
+    /// the patterns that apply to it reaches. <see cref="Displace"/> evicts tokens already on the target. By default
+    /// both tokens stand on the destination and the judge decides whether the move is legal.</summary>
     /// <param name="Displace">Whether the token standing on the target leaves the board.</param>
     /// <param name="Codes">An integer row keyed by the tokens holding each token's code, which a pattern naming
     /// codes reads; required when one does.</param>
     /// <param name="Moves">The move patterns that narrow the targets tried; absent, every other cell is tried.</param>
     public sealed record Relocate(
-        bool Displace = true,
+        bool Displace = false,
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string? Codes = null,
         IReadOnlyList<WorldSearchMove>? Moves = null
     ) : WorldSearchShape;
@@ -53,14 +51,13 @@ public abstract record WorldSearchShape {
     public sealed record Drop : WorldSearchShape;
     /// <summary>The walked token steps two cells along one topology direction, over a token standing on the
     /// intermediate cell onto an empty destination; a direction with no such occupied intermediate, or whose
-    /// destination is not empty, is not a candidate. Past <see cref="MaxHops"/> 1 (the default, this shape's
-    /// original single hop, which evicts the token it steps over), one candidate chains 1..<see cref="MaxHops"/>
-    /// such hops as a single move, never revisiting a cell of the chain (the token's own starting cell included)
-    /// and evicting nothing along the way.</summary>
+    /// destination is not empty, is not a candidate. With <see cref="MaxHops"/> greater than 1, one candidate
+    /// chains up to that many hops without revisiting a landing or the starting cell.</summary>
     /// <param name="Over">The directions tried, in the topology's own vocabulary (<c>CompiledTopology.Direction</c>).
     /// The single-element list <c>["any"]</c> tries every direction the topology declares.</param>
     /// <param name="MaxHops">How many hops one candidate may chain.</param>
-    public sealed record Jump([property: DocumentText("direction names are local to the board's topology")] IReadOnlyList<string> Over, int MaxHops = 1) : WorldSearchShape;
+    /// <param name="Displace">Whether each hop evicts the tokens it passes over.</param>
+    public sealed record Jump([property: DocumentText("direction names are local to the board's topology")] IReadOnlyList<string> Over, int MaxHops = 1, bool Displace = false) : WorldSearchShape;
     /// <summary>The walked token relocates to the target cell and a second, fixed token — named by <see cref="With"/>,
     /// a cell key of <see cref="WorldSearchRow.Tokens"/> — relocates by the same lattice translation
     /// (<c>CompiledTopology.TryTranslation</c>: the axial step on a grid, ring, hex, or box), provided its own
@@ -69,12 +66,13 @@ public abstract record WorldSearchShape {
     /// search section for the reasoning).</summary>
     /// <param name="With">The companion token's cell key in <see cref="WorldSearchRow.Tokens"/>.</param>
     public sealed record Tandem([property: DocumentText("a cell key of the job's token row")] string With) : WorldSearchShape;
-    /// <summary>The walked token relocates onto any other cell, evicting what stood there, and its own code in
+    /// <summary>The walked token relocates onto any other cell and its own code in
     /// <see cref="Codes"/> becomes one of <see cref="To"/> — one candidate per (cell, code). The judge decides where
     /// a code may change; the shape only offers the change.</summary>
     /// <param name="Codes">An integer row keyed by the tokens holding each token's code.</param>
     /// <param name="To">The codes a token may take, at most <see cref="SearchCapacity.MaxPromotions"/>.</param>
-    public sealed record Promote([property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string Codes, IReadOnlyList<long> To) : WorldSearchShape;
+    /// <param name="Displace">Whether the tokens standing on the target leave the board.</param>
+    public sealed record Promote([property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string Codes, IReadOnlyList<long> To, bool Displace = false) : WorldSearchShape;
     /// <summary>The walked token — standing at the <see cref="Selector"/> end of one of the job's
     /// <see cref="WorldSearchRow.Zones"/> — moves onto any other of them, landing last (the top of the pile) or, with
     /// <see cref="InsertFirst"/>, first: the <c>transfer</c> transform as a candidate, so pile order is what the
@@ -124,8 +122,7 @@ public sealed record WorldSearchChance([property: DocumentName(WorldNameKind.Sta
 /// anchoring <paramref name="Board"/> supplies it.</param>
 /// <param name="Verdict">The slot row the rules judge a relocation into; absent, the same board binding supplies it.</param>
 /// <param name="Shapes">The candidate shapes the walk enumerates, in declared order, ahead of token and
-/// target/direction; absent or empty, the one default shape (<see cref="WorldSearchShape.Relocate"/>,
-/// <c>displace: true</c>).</param>
+/// target or direction. Omission or an empty list yields no candidates.</param>
 /// <param name="Legal">An integer row keyed by the tokens receiving, per token, the mask of cells it may relocate to;
 /// requires a board of at most 64 cells.</param>
 /// <param name="Reach">An integer board row over the same topology as <paramref name="Board"/> receiving, at 1, the
@@ -187,19 +184,7 @@ public sealed record WorldSearchRow(
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string? Enabled = null,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string? Revision = null,
     int? Member = null
-) {
-    /// <summary>The one candidate shape a job with none authored enumerates: a plain relocation that evicts
-    /// whatever stood on the target — this section's original, unconditional behavior.</summary>
-    private static readonly IReadOnlyList<WorldSearchShape> DefaultShapes = [new WorldSearchShape.Relocate(Displace: true)];
-
-    /// <summary>Gets the shapes the walk enumerates: <see cref="Shapes"/> when authored and non-empty, otherwise
-    /// the one default relocate shape.</summary>
-    [JsonIgnore]
-    public IReadOnlyList<WorldSearchShape> EffectiveShapes => ((Shapes is { Count: > 0 })
-        ? Shapes
-        : DefaultShapes
-    );
-}
+);
 /// <summary>Derives what a search job needs from the document: the rules a frame can evaluate, their cost, and each
 /// job's plan.</summary>
 public static class WorldSearchCompilation {
@@ -505,15 +490,12 @@ public static class WorldSearchCompilation {
     /// <param name="shapes">The compiled shapes, in declared order.</param>
     /// <param name="reason">Why a shape does not compile, or empty.</param>
     private static bool TryCompileShapes(WorldDefinition definition, WorldSearchRow row, CompiledTopology? topology, WorldStateRow tokens, out SearchShapePlan[] shapes, out string reason) {
-        var authored = row.EffectiveShapes;
+        var authored = row.Shapes ?? [];
 
         shapes = [];
 
-        if (
-            (authored.Count == 0) ||
-            (authored.Count > SearchCapacity.MaxShapesPerJob)
-        ) {
-            reason = $"search '{row.Name}' declares {authored.Count} shapes; the count must lie in 1..{SearchCapacity.MaxShapesPerJob}";
+        if (authored.Count > SearchCapacity.MaxShapesPerJob) {
+            reason = $"search '{row.Name}' declares {authored.Count} shapes; the maximum is {SearchCapacity.MaxShapesPerJob}";
 
             return false;
         }
@@ -648,7 +630,7 @@ public static class WorldSearchCompilation {
 
                         var jumpShape = new SearchShapePlan(
                             Kind: SearchShapeKind.Jump,
-                            Displace: false,
+                            Displace: jump.Displace,
                             Directions: directions,
                             CompanionIndex: -1,
                             MaxHops: jump.MaxHops
@@ -725,7 +707,7 @@ public static class WorldSearchCompilation {
 
                         compiled[index] = new SearchShapePlan(
                             Kind: SearchShapeKind.Promote,
-                            Displace: true,
+                            Displace: promote.Displace,
                             Directions: [],
                             CompanionIndex: -1,
                             Codes: promote.Codes,

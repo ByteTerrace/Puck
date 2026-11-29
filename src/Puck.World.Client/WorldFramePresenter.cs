@@ -82,10 +82,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private readonly IOverlayPredicateEvaluator? m_overlayFacts;
     private readonly WorldViewGraphHost? m_graphs;
 
-    // The instance each view FilmViews appended renders as, and the display pixels each of the frame's views is shown over.
-    private readonly List<string?> m_filmedViewNames = [];
-    private readonly List<float> m_rateViewPixels = [];
-
     // The display extent this frame's cameras and placements share.
     private uint m_displayHeight;
     private uint m_displayWidth;
@@ -129,6 +125,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     private int m_builtDefinitionRevision;
     private int m_builtCodeRevision;
+    private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_facetFrames;
     private float m_elapsedSeconds;
     private double m_presentedSeconds;
     private SdfProgram? m_lastProgram;
@@ -318,7 +315,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // marker chip never disagrees with what the mix plays from.
     private void ComposeMarkerCandidates(WorldDefinition definition) {
         var mirror = m_client.StateMirror;
-        var definitionRevision = m_client.DefinitionRevision;
+        var definitionRevision = m_client.PresentationRevision;
 
         if (definitionRevision != m_markerDefinitionRevision) {
             RebuildMarkerCache(definition: definition, mirror: mirror);
@@ -800,7 +797,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 WorldStaticSceneEmit.Emit(
                     builder: builder!,
                     derivedFaces: faces,
-                    screens: definition.Screens
+                    screens: definition.ScreenFrames
                 );
                 // Regional: a probe or a sweep walks the chains near its samples, not the whole static world.
                 fixedPart = WorldQueryField.PartOf(builder: builder!);
@@ -883,11 +880,14 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // so the binder's runtime source machinery reconciles to the new definition BEFORE the host rebuilds the program
     // off the live geometry — cameras FIRST, so a same-delivery View source change resolves the new camera rows.
     private void ReconcileDelivery() {
-        var definitionRevision = m_client.DefinitionRevision;
+        var definitionRevision = m_client.PresentationRevision;
         var codeRevision = Puck.Abstractions.CodeRevision.Current;
 
         // A hot-reload edit re-derives everything a delivery derives, as a delivery of the same definition would.
-        if ((definitionRevision == m_builtDefinitionRevision) && (codeRevision == m_builtCodeRevision)) {
+        var definition = m_client.PresentationDefinition;
+        var frames = definition.PlacementFrames;
+        var posesMoved = !ReferenceEquals(m_facetFrames, frames);
+        if (!posesMoved && (definitionRevision == m_builtDefinitionRevision) && (codeRevision == m_builtCodeRevision)) {
             return;
         }
 
@@ -896,38 +896,39 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // become screens at the reserved derived range. Cameras concatenate onto the document rows; the reserved
         // face range re-points the boot-registered slots. Never written to the document — recomputed each delivery.
         // A delivery that moved no part the facets read (a views row) keeps them, and with them every reader keyed on them.
-        if (codeRevision != m_builtCodeRevision) { m_facets.Forget(); }
-        var definition = m_client.Definition;
+        if (posesMoved || codeRevision != m_builtCodeRevision) { m_facets.Forget(); }
+        m_facetFrames = frames;
         var facets = m_facets.Of(document: definition, build: () => WorldPrototypeFacets.Derive(
             definition: definition,
-            derivedFaceBase: WorldPlacementPolicy.DerivedFaceBase(definition: definition),
+            derivedFaceBase: WorldPlacementPolicy.DerivedFaceBase(definition: m_client.Definition),
+            seating: m_client.Definition,
             derivedFaceScreens: m_derivedFaceScreens
         ));
 
         m_binder.ReconcileCameras(cameras: Concat(
-            first: m_client.Definition.Cameras,
+            first: definition.Cameras,
             second: facets.Cameras
         ));
-        PrewarmNamedCameraRigs(definition: definition);
-        m_binder.ReconcileScreens(materials: m_client.Definition.ScreenMaterials, screens: Concat(
-            first: m_client.Definition.Screens,
+        m_binder.ReconcileScreens(materials: definition.ScreenMaterials, screens: Concat(
+            first: definition.ScreenFrames,
             second: facets.Faces
         ));
         // Cable links reconcile SERVER-SIDE (Server.WorldMachineHost.ReconcileLinks, called from
         // WorldServer.Install), not here.
         // ReconcileSpeakers runs AFTER ReconcileScreens (the chiasmus: speakers consume screen slots) and before the
         // emitter's own delivery pass (whose stamp-pool reconcile runs at the rebuild the host is about to make).
-        m_audio.ReconcileSpeakers(definition: m_client.Definition);
-        m_text.Reconcile(definition: m_client.Definition);
-
-        // Every decal rebakes on delivery, which may have changed its text.
-        m_decals.Invalidate();
-        m_surfaceTexts.Invalidate();
+        if (definitionRevision != m_builtDefinitionRevision || codeRevision != m_builtCodeRevision) {
+            PrewarmNamedCameraRigs(definition: definition);
+            m_audio.ReconcileSpeakers(definition: definition);
+            m_text.Reconcile(definition: definition);
+            m_decals.Invalidate();
+            m_surfaceTexts.Invalidate();
+        }
         // The SAME facets.Faces the binder just reconciled its sources against, threaded to the emitter so the
         // ScreenSlab geometry it composes and the binder's bound sources never disagree about which face maps to
         // which placement — one WorldPrototypeFacets.Derive call per delivery, never two.
         m_emitter.ObserveDelivery(
-            definition: m_client.Definition,
+            definition: definition,
             derivedFaces: facets.Faces
         );
         m_deliveredFaces = facets.Faces;
@@ -1024,16 +1025,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             Orientation: bodyOrientation,
             Position: bodyPosition
         );
-        // views.cameraRig frames the seat instead of the ordinary chase rig while its published mode state targets
-        // camera (see WorldSeatBindings.IsCameraModeActive) — resolved through the SAME WorldCameraRigCompiler
-        // pipeline as chase/orbit, against this SAME anchor: the anchor above already resolved to the seat's
-        // PERCEIVED body, which possession has already retargeted onto the camera body by the time this runs, so no
-        // second anchor resolve is needed here.
-        var cameraMode = m_seatBindings.IsCameraModeActive(slot: slot);
-        var program = WorldSeatViewState.ProgramOf(cameraMode: cameraMode, views: views);
+        var modeProgram = WorldCameraPrograms.Named(views, m_seatBindings.ModeCamera(slot));
+        var program = modeProgram ?? views.SeatRig;
 
         bloom = m_settings.ResolveBloom(definition.Render, ((held is { } heldCamera) ? heldCamera.Bloom : program.Bloom), m_settings.BloomScale(seat: slot));
-        var rig = ((cameraMode && (views.CameraRig is not null))
+        var rig = ((modeProgram is not null)
             ? ResolveCameraModeRig(
                 cameraRig: program,
                 definition: definition,
@@ -1303,7 +1299,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         }
 
         // Indexed, since the rows are an interface list and a foreach over one boxes its enumerator.
-        var screens = m_client.Definition.Screens;
+        var screens = m_client.Definition.ScreenFrames;
 
         for (var row = 0; (row < screens.Count); row++) {
             var screen = screens[row];
@@ -1964,24 +1960,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     bool ISdfFrameDresser.TickLocked => TickLocked;
 
-    // The display pixels each of the frame's views is shown over, which the bodies lever rates a body by: a seat's view its
-    // region of the display, and a view the binder filmed after them the display's height times the share of it the view
-    // reached last frame (WorldViewGraphHost.DisplayShareOf), which is none for a window out of every view's sight; a
-    // filmed view no instance renders, or one before any share was measured, takes the whole display.
-    private List<float> RateViewPixels(uint height) {
-        m_rateViewPixels.Clear();
+    /// <summary>Returns the display height of a filmed view through its readers, or no measurement during startup.</summary>
+    public float? FilmedDisplayHeight(string name) =>
+        (m_displayExtentSupplied && m_graphs?.DisplayShareOf(instance: name) is { } share) ? (float)(m_displayHeight * share) : null;
 
-        for (var index = 0; (index < m_frameViews.Count); index++) {
-            var filmed = (index - m_views.Count);
-            var share = (((filmed >= 0) && (filmed < m_filmedViewNames.Count) && (m_filmedViewNames[filmed] is { } name))
-                ? (m_graphs?.DisplayShareOf(instance: name) ?? 1d)
-                : ((filmed >= 0) ? 1d : m_frameViews[index].Region.Height));
-
-            m_rateViewPixels.Add(item: ((float)(share * height)));
-        }
-
-        return m_rateViewPixels;
-    }
     // The dressed frame owns this array. Placement fills it after the current cameras have decided screen demand,
     // before the runtime schedules or uploads the frame.
     private byte[]? m_frameScreenRateCodes;
@@ -2053,7 +2035,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var joinedCount = m_roster.Count;
 
         // The authored `markers` section's candidate instances, resolved once for every seat's own cull below.
-        ComposeMarkerCandidates(definition: m_client.Definition);
+        ComposeMarkerCandidates(definition: m_client.PresentationDefinition);
 
         var quality = ViewQuality();
 
@@ -2218,15 +2200,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 ? EngagedScreenRow(held: out holdCamera, slot: slot)
                 : null);
 
-            m_anchor.PublishHoldView(
-                holdView: (holdCamera is not null),
-                slot: slot
-            );
-
             var engaged = (m_anchor.ScreenFramed(slot: slot)
                 ? carried
                 : null);
-            WorldHeldView? held = (((carried is not null) && (holdCamera is not null))
+            WorldHeldView? held = (((carried is not null) && (holdCamera is not null) &&
+                m_anchor.Frame(slot) == WorldScreenEngagementFrame.Held)
                 ? HeldView(
                     camera: holdCamera,
                     carried: carried
@@ -2476,10 +2454,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // The camera views film this frame as views of it after its own, so they render from the world's residency.
         m_frameViews.Clear();
         m_frameViews.AddRange(collection: m_views);
-        m_filmedViewNames.Clear();
         m_binder.FilmViews(
             authoritativeTick: m_client.Tick,
-            names: m_filmedViewNames,
             presentationSeconds: m_elapsedSeconds,
             transforms: transforms,
             views: m_frameViews
@@ -2490,7 +2466,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             counts: m_settings.RateCounts,
             height: height,
             intervals: m_settings.RateIntervals,
-            pixels: RateViewPixels(height: height),
             readings: m_settings.RateReadings,
             views: m_frameViews
         );
@@ -2511,8 +2486,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         m_client.StateMirror.ViewPoint = ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : null);
 
         var lighting = m_environment.Resolve(
-            definition: m_client.Definition,
-            revision: m_client.DefinitionRevision,
+            definition: m_client.PresentationDefinition,
+            revision: m_client.PresentationRevision,
             mirror: m_client.StateMirror,
             resolveLightAnchor: m_resolveLightAnchor,
             shadows: m_settings.ShadowSlots,
@@ -2609,11 +2584,14 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 // lands on the next frame, like the lighting), or the engine's pinned default when unauthored.
                 FarDistance = WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render),
                 ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: m_client.Definition.Render),
+                AmbientObscurance = (m_client.Definition.Render.AmbientObscurance ?? default),
+                ScreenStandby = (m_client.Definition.Render.ScreenStandby?.Pack() ?? default),
                 // The distant shadow map: render.distantShadows at boot, then the device table's row a quality preset
                 // applies.
                 DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: m_settings.DistantShadows),
                 ViewsRate = m_settings.ViewsRate,
                 Reflections = m_settings.Reflections,
+                SurfaceQuality = m_settings.SurfaceQuality,
                 FarShadows = WorldRenderFarDistance.ResolveFarShadows(authored: m_settings.FarShadows),
                 ShadowTexels = WorldRenderSettings.ResolveShadowTexels(row: m_settings.ShadowTexels),
                 Toon = m_settings.ResolveToon(render: m_client.Definition.Render),
@@ -2762,7 +2740,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // audio director's boot derivation follows (a booted world may already author speakers/facets/sounds).
         m_emitter = new WorldSceneEmitter(
             animator: animator,
-            audio: audio,
             client: client,
             continuum: continuum,
             envelope: envelope,
@@ -2770,15 +2747,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         );
         m_adjacencies = new WorldAdjacencySceneEmitter(
             client: client,
-            source: adjacencies,
-            suppressEntity: entity => continuum.IsFollowed(entity: in entity)
+            source: adjacencies
         );
         m_audio.ReconcileSpeakers(definition: definition);
         m_fields = new WorldFieldEmitter(client: client);
-        // Composing the emitter runs the ONE capacity probe (its worst-case branch: WorldRigCatalog.DetailedAvatarCapacity
-        // detailed avatars plus the remaining coarse crowd bodies, the reserved
-        // placement instances, the worst-case animated pool, and the authoring headroom), freezing the word, instance,
-        // and dynamic-transform envelopes every live rebuild fits inside by construction.
         try {
             // ParkPosition rides SdfCompositionFrameSource's own default (below the floor, outside the camera and
             // tile-cull reach) — every emitter that hides a slot reads it back from SdfEmitContext.ParkPosition
@@ -2795,7 +2767,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             // unhandled exception out of a service factory.
             throw new WorldRenderCapacityRefusedException(
                 innerException: capacity,
-                message: (((((((string)$"the composed render scene exceeds the engine's {capacity.Limit}-{capacity.Capacity} ceiling — {definition.Placements.Count} placement row(s), {definition.Screens.Count} screen(s), ")
+                message: (((((((string)$"the composed render scene exceeds the engine's {capacity.Limit}-{capacity.Capacity} ceiling — {definition.Placements.Count} placement row(s), {definition.ScreenFrames.Count} screen(s), ")
                     + $"population {definition.Population.Capacity} body slots, and ")
                     + $"{WorldAdjacencyBands.ProjectionCapacity(definition: definition)} adjacency band(s) at ")
                     + $"{WorldAdjacencyGeometry.MaximumPlacementsPerBand} solid(s) + {WorldAdjacencyGeometry.MaximumEntitiesPerBand} ")

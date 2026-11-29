@@ -19,7 +19,7 @@ public sealed class SdfSkyLightingLawTests {
     private static SdfSkyLayer[] Pack(SdfSky sky, out SdfSkyBlock block) {
         var layers = new SdfSkyLayer[SdfSky.MaxLayers];
 
-        sky.Pack(SdfLights.Default(), 40f, new SdfSkyDetails(), out block, layers);
+        sky.Pack(SdfEnvironmentFixture.ShadowedDirectional(), 40f, new SdfSkyDetails(), out block, layers);
         return layers;
     }
     private static Vector3[] Project(SdfSky sky) {

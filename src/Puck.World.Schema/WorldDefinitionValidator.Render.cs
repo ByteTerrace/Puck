@@ -25,6 +25,7 @@ public static partial class WorldDefinitionValidator {
         if (definition.Render.FarProduct?.Refusal(path: "render.farProduct") is { } farProduct) { errors.Add(item: farProduct); }
         if (definition.Render.ViewsRate?.Refusal(path: "render.viewsRate") is { } rate) { errors.Add(item: rate); }
         if (definition.Render.Reflections?.Refusal(path: "render.reflections") is { } reflections) { errors.Add(item: reflections); }
+        if (definition.Render.Surface?.Refusal(path: "render.surface") is { } surface) { errors.Add(item: surface); }
         if (definition.Render.FarShadows?.Refusal(path: "render.farShadows") is { } far) { errors.Add(item: far); }
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
 
@@ -63,6 +64,9 @@ public static partial class WorldDefinitionValidator {
             }
             if (row.IndirectLevels is <= 0) {
                 errors.Add(item: $"{path}[{index}].indirectLevels is {row.IndirectLevels}; a view reads at least the coarsest level.");
+            }
+            if (row.RefreshHertz < 0) {
+                errors.Add(item: $"{path}[{index}].refreshHertz must be nonnegative.");
             }
             if (row.RenderScale is { } scale) {
                 RequireRange(scale, 0.125f, 1f, $"{path}[{index}].renderScale", errors);
@@ -191,7 +195,7 @@ public static partial class WorldDefinitionValidator {
         var carried = WorldCreationLights.Carried(definition: definition).Count;
 
         if (carried > 0) {
-            var authored = (lighting?.Lights?.Count ?? (WorldRenderLighting.Pinned.Lights?.Count ?? 0));
+            var authored = (lighting?.Lights?.Count ?? 0);
 
             if ((authored + carried) > SdfLights.MaxLights) {
                 errors.Add(item: $"render.lighting.lights carries {authored} lights and the placed creations {carried} more; at most {SdfLights.MaxLights} fit the lights table.");
@@ -569,6 +573,25 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: "render.exposure authors automatic bounds, compensation, adaptation, local adaptation or the meter's band, percentiles or centre weight with mode Manual, which holds ev100; set mode: Auto or remove them.");
         }
     }
+    private static void ValidateScreenStandby(WorldScreenStandby? authored, List<string> errors) {
+        if (authored is not { } style) { return; }
+
+        var color = (System.Numerics.Vector3)style.Color;
+
+        RequireRange(value: color.X, min: 0f, max: 1f, name: "render.screenStandby.color[0]", errors: errors);
+        RequireRange(value: color.Y, min: 0f, max: 1f, name: "render.screenStandby.color[1]", errors: errors);
+        RequireRange(value: color.Z, min: 0f, max: 1f, name: "render.screenStandby.color[2]", errors: errors);
+        RequireRange(value: style.KeyShare, min: 0f, max: 1f, name: "render.screenStandby.keyShare", errors: errors);
+    }
+
+    private static void ValidateAmbientObscurance(SdfAmbientOcclusion? authored, List<string> errors) {
+        if (authored is not { } profile) { return; }
+
+        RequireRange(value: profile.Radius, min: 0f, max: WorldRenderDefaults.MaxFarDistance, name: "render.ambientObscurance.radius", errors: errors);
+        RequireRange(value: profile.Strength, min: 0f, max: float.MaxValue, name: "render.ambientObscurance.strength", errors: errors);
+        RequireRange(value: profile.DistanceShare, min: 0f, max: 1f, name: "render.ambientObscurance.distanceShare", errors: errors);
+    }
+
     // Judges a section after its keys are expanded, as ValidateRenderLighting does.
     private static void ValidateRenderSky(WorldDefinition definition, WorldRenderSky? sky, List<string> errors, string path = "render.sky", WorldRenderLighting? lighting = null) {
         if (sky?.Layers is not { } layers) {
@@ -618,18 +641,18 @@ public static partial class WorldDefinitionValidator {
 
                         break;
                     }
-                case WorldRenderSkyLayer.SunDisc disc: {
+                case WorldRenderSkyLayer.Disc disc: {
                         JudgeScalar(
                             definition: definition,
                             errors: errors,
-                            field: WorldValueFields.SunDiscRadius,
+                            field: WorldValueFields.DiscRadius,
                             path: $"{layerPath}.radius",
                             scalar: disc.Radius?.Value
                         );
                         JudgeScalar(
                             definition: definition,
                             errors: errors,
-                            field: WorldValueFields.SunDiscIntensity,
+                            field: WorldValueFields.DiscIntensity,
                             path: $"{layerPath}.intensity",
                             scalar: disc.Intensity
                         );
@@ -1292,6 +1315,15 @@ public static partial class WorldDefinitionValidator {
             JudgeScalar(definition: definition, errors: errors, field: WorldValueFields.MediumExtinction, path: $"{path}.medium.extinction", scalar: medium.Extinction);
             JudgeScalar(definition: definition, errors: errors, field: WorldValueFields.MediumLuminance, path: $"{path}.medium.luminance", scalar: medium.Luminance);
             JudgeColor(color: medium.Color, definition: definition, errors: errors, path: $"{path}.medium.color");
+            if (medium.Radiance is { } radiance) {
+                if ((medium.Color is not null) || (medium.Luminance is not null)) {
+                    errors.Add(item: $"{path}.medium.radiance cannot be combined with color or luminance.");
+                }
+                var rgb = (System.Numerics.Vector3)radiance;
+                RequireRange(value: rgb.X, min: 0f, max: float.MaxValue, name: $"{path}.medium.radiance[0]", errors: errors);
+                RequireRange(value: rgb.Y, min: 0f, max: float.MaxValue, name: $"{path}.medium.radiance[1]", errors: errors);
+                RequireRange(value: rgb.Z, min: 0f, max: float.MaxValue, name: $"{path}.medium.radiance[2]", errors: errors);
+            }
         }
 
         static void JudgeHeight(WorldRenderAirHeight? height, WorldDefinition definition, string path, List<string> errors) {

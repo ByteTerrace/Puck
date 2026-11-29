@@ -78,7 +78,7 @@ grants: map(
 )
 
 looks: map(["reversiDisc", "reversiCursor"], name => {
-  motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+  motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   name: name
   scale: 1
   source: creation(prototypeId: name)
@@ -101,8 +101,7 @@ placements {
       // The context button within 2.5 m of the board's centre sits the seat down at the table; seated, the camera
       // looks down on the board from the seat's side and the pointer picks cells 2 cm over the board's face.
       // Two chairs face each other across the board, at its -Z and +Z edges.
-      engage {
-        channel: "interact"
+      engage: tabletopEngagement() with {
         radius: 2.5
         pitch: 62
         margin: 0.12

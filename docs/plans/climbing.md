@@ -74,8 +74,8 @@ the hold system had these gaps. Each is closed once, in the engine, as a mechani
 | A camera-framed command was read as heading-framed on a face, so a wall facing east or west climbed sideways, and the take-on-drive probe turned the command by the body's heading a second time. | `WorldBody.CommandOnFace` lays a world-framed command onto a `Pull` face: the part pushing level into the wall climbs, the part pulling away descends, the part along the wall traverses. `WorldBody.PlanarCommand` is the one reading of the commanded direction. |
 | A hold on tilted walkable ground replaced a world-framed walker's axes with "uphill". | A `Gravity` row leaves a world-framed body's axes alone. |
 | The analytic provider answered a hold's probe with each collider's nearest point, kept only when its bearing matched the probe exactly, so a wall was taken only when driven at square on. | `FixedSurfaceQuery.TryCast` sphere-traces the same nearest-point primitive, so both providers answer the probe with a ray cast. |
-| The top of a wall was an instant placement, onto holdable ground only. | A row's `mantle` proves a landing on any walkable ground and carries the body there over time. |
-| Nothing stopped a climber walking off the side or the bottom of a face. | A row with a mantle guards its edges (`WorldBody.GuardHeldFace`). |
+| The top of a wall was an instant placement, onto holdable ground only. | The climb action targets a swept, supported landing with a timed move. |
+| Nothing stopped a climber walking off the side or the bottom of a face. | A row with `edgeReach` guards its edges (`WorldBody.GuardHeldFace`). |
 | A register drained while its holder hung still, and could only refill at once (`resetFact`). | `spend.restingRatePerSecond`, settled from where the step carried the body, and a row's `restore` with its own gate. |
 | A hold row had no condition of its own. | A row's `when` gate over facts, registers, timers and held channels. |
 | Brushing a wall took it. | A row's `driveSeconds`: a body on the ground takes a face only after driving into it that long; a body in the air takes it at once. |
@@ -83,28 +83,16 @@ the hold system had these gaps. Each is closed once, in the engine, as a mechani
 | An impulse ignored the face, and a climber kept the heading she arrived with. | An impulse under a pull lies in the face; `forward: Surface` faces the body into it. |
 | A look that steers the body (`player.look.steer`, `player.steer`) turned a climber off her wall, and with her heading went the meaning of her keys. | A row whose `forward` is `Surface` owns the heading while it holds a face (`WorldBody.HoldOwnsHeading`): a commanded facing turns the camera alone. |
 | A camera-framed stick changed meaning as the camera orbited: seen from the side, pushing forward traversed. | `views.seatControl.faceFrame: Body` resolves a seat's movement against its body's heading while the body holds a face (`WorldClient.ComposeMoveFrame`), the frame held free look already used. |
-| An outside corner was an edge. | A row's `corner` finds the face past the corner, proves the way round with the body's sweep and carries the body there (`WorldBody.TryBeginCornerWrap`). |
+| An outside corner was an edge. | The action targets a grip along the held tangent. The body sweeps to the new grip and recasts at arrival. |
 | The edge guard read only the command, so a leap carried a body off the end of its face and its cost was wasted. | The guard reads the command and the impulse together (`WorldBody.GuardHeldFace`): a leap becomes the mantle where a landing is proven and stops at the edge where none is, and a firing whose impulse an edge would stop whole is refused, so it spends nothing (`WorldBody.ImpulseStopsAtFaceEdge`). |
 | A blend between a near and a far orbit collapsed once a player zoomed, because the seat's distance replaced both. | A requested distance is read against the orbit the seat steers, and every other orbit keeps its proportion to it (`SdfCameraLook.OrbitDistance`). |
 
 ## The design
 
-The invariant: **a mantle moves a body only to a landing the body's own sweeps proved.** One place enforces it:
-`WorldBody.TryBeginMantle` is the only code that starts a mantle, and it starts one only from the landing
-`FixedStepUp.TryStep` returned (raise, step in, lower onto walkable support, each through the body's own sweep, the
-step a kerb takes), and only where `FixedStepUp.Stands` finds ground under her axis at the landing, so she stands on
-it rather than resting on its far edge and rolling off. A top narrower than the landing's depth is no landing, and she
-hangs under it. The move then runs through the ordinary swept contact step, as every timed move does. The
-guarantee stops at the path between: the move follows a parabola through the top of the proven raise and not the
-proven L itself, so contact may shorten it, and a shortened mantle leaves her on the wall or in the air above the
-ledge, never inside geometry.
-
-A corner wrap holds the same invariant: **a wrap moves a body only along a way its own sweeps proved, onto a face the
-row's own probe found behind where they ended.** `WorldBody.TryBeginCornerWrap` is the only code that starts one. It
-casts back at the corner from beyond it, sweeps the body out along the traverse and then in along the face it found,
-and probes that face again from where the sweeps ended. The same limit applies: the move follows a parabola through
-the corner of the proven path, so contact may shorten it, and a shortened wrap leaves her hanging off the new face or
-falling beside it.
+The standard's climb and free-running actions aim a timed move at support or a grip.
+The authority samples the target before the firing spends stamina or starts a timer.
+It sweeps each step of the authored path, so a narrow rail or a ceiling can shorten the move.
+See [contact targets](../reference/physics.md#the-motion-program-core-motion).
 
 How a climb runs, tick by tick:
 
@@ -116,9 +104,9 @@ How a climb runs, tick by tick:
    moves her; where it ends, that part of the command is removed, so she hangs at an edge.
 3. **Spend.** At the end of the step the register drains at the moving rate if the step carried her along the face,
    and at the resting rate otherwise.
-4. **Mantle.** While she drives or leaps up and the face ends within `mantle.height` of her feet, a landing is proven
-   and she is carried onto it. No row holds her meanwhile, and the row's `mantle.state` timer runs.
-5. **Corner.** While she drives or leaps sideways and the face ends one body radius ahead, the row's `corner` looks
+4. **Mantle.** While she drives or leaps up and the face ends within the action’s search height, a landing is proven
+   and she is carried onto it. No row holds her meanwhile, and the action’s `mantling` timer runs.
+5. **Corner.** While she drives or leaps sideways and the face ends one body radius ahead, the action’s grip query looks
    for the face past the corner, proves the way round and carries her onto it, still held and turned to face it.
 6. **Let go.** A closed `when` gate (the regrab timer, winded) or an emptied register drops the row, and her climb's
    momentum carries into the fall.

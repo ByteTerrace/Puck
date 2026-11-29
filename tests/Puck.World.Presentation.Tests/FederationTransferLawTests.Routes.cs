@@ -21,7 +21,7 @@ public sealed partial class FederationTransferLawTests {
     );
     private static WorldAuthorityRouteDescription Route(FixedQ4816 travelTurn) => new(
         BodyColor: Vector3.Zero,
-        CatalogRig: 0,
+
         Definition: Fixtures.BuildDocument(),
         Endpoint: "127.0.0.1:42001",
         Entity: new WorldEntityAddress(
@@ -333,7 +333,7 @@ public sealed partial class FederationTransferLawTests {
             BodyColor: new Vector3(x: 0.25f, y: 0.5f, z: 0.75f),
             Kit: 0,
             Look: 0,
-            CatalogRig: 71,
+
             TravelTurn: FixedQ4816.FromDouble(value: -2.25),
             PlacementId: "traveler-shell",
             Definition: Fixtures.BuildDocument(),
@@ -386,10 +386,6 @@ public sealed partial class FederationTransferLawTests {
         Assert.Equal(
             expected: expected.Look,
             actual: actual.Look
-        );
-        Assert.Equal(
-            expected: expected.CatalogRig,
-            actual: actual.CatalogRig
         );
         Assert.Equal(
             expected: expected.TravelTurn,

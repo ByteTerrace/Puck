@@ -27,6 +27,21 @@ remain in the author-shader plan. A views or glass register reading names its
 kernel: `[pipeline-statistics]` lines (Vulkan) print `sdf-world-views`,
 `sdf-world-views-plain` and `sdf-world-views.shade-<set>` apart.
 
+## Authored environment and standby surfaces
+
+`SdfLights` and `SdfSky` start with empty tables. `SdfAtmosphere.None` gives
+clear air and `SdfExposure.Default` applies unit gain. Author the look in
+`render.lighting`, `render.sky`, `render.atmosphere` and `render.exposure`.
+The standard's light, backdrop, air and exposure presets live in `stars.puck`,
+`skies.puck` and `tones.puck` under `worlds/standard/`.
+
+The ambient occlusion quality switch gates the profile from
+`render.ambientObscurance`. Zero radius or strength means unit visibility.
+The standard authors the profile in `worlds/standard/quality.puck`.
+`render.screenStandby` supplies the screen face's display-linear colour and
+key-light share while the source is missing. The standard's value is in
+`worlds/standard/panel.puck`.
+
 ## Camera bloom
 
 The [bloom decision](../../../docs/decisions/rendering.md#bloom-is-a-cameras-scatter-applied-once-before-tonemapping)
@@ -827,7 +842,7 @@ add the row you found.
 | Let one residency serve viewers of several disclosures (a window whose session is withheld some placements), or keep a draw out of every view but one audience's | A draw's audience tag (`SdfMeshDraw.Audience`, from its rigid copy's `SdfMeshInstance.Audience`, staged at `SdfMeshRecord.AudienceShift`) and a view's audience (`SdfViewSnapshot.Audience`), filtered in the selection kernel from the controls `SdfMeshOcclusion.Stage` writes (its audience argument has no default; a window, mirror or portal seen through a home view takes that view's audience, and cascades select their own viewers' draws only while every view is theirs, `SdfMeshAudience.NeutralOnly` otherwise); a tagged draw is never static, so the far product, the irradiance volume and the distant map hold none. The World's side: `WorldSceneProof.SharesContent`, `WorldPlacementAudiences.Varies`, `WorldAudienceOverlay`, `WorldRigidAssets.AudienceRefusal` | `src/Puck.SdfVm.Model/SdfMeshAudience.cs`, `src/Puck.World.Presentation/WorldScreenBinder.Device.Session.cs`; [decision 10](../../../docs/plans/streaming-and-memory.md#decision-10-a-world-is-resident-once-and-an-instance-is-an-overlay-on-it) |
 | Cut a run of slots behind a front that sweeps its real surface, with an emissive edge (a form dissolving or materializing) | The form bands: `SdfFormBand` in `SdfFrameContent.FormBands` (from each emitter's `ISdfSceneEmitter.FormBands`), packed into the frame's sampled table (`SdfFrameSampled`'s header and band words, `SdfWorldTables.PackFormBands`, whose draw rows `PackFormBandRows` names after staging), read by `frame/sdf-form-band.hlsli`: the raster's cut (`sdfMeshFormBandClip`, opaque and glass fragments), the views pass's edge (`sdfMeshFormBandEdge`). A band covers a run of slots, or the draws one displacement moves (`SdfFormBand.Displacement`: a net's sheet, whose static draws ride no slot), found for a draw through one door (`sdfMeshFormBand`); a front is a plane along its axis or a sphere about its origin (`SdfFormBand.Radial`). One front formula (`sdfFormBandAhead`) serves the cut, the edge and the motes; shadow passes do not cut | `src/Puck.SdfVm`, `src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-form-band.hlsli` |
 | Fly many small glowing points (motes) without storing them | The mote pass (`SdfKernel.Motes`, `passes/sdf-motes.comp.hlsl`): one invocation a mote of the frame's form bands, its surface point on a band's draw rows through the mesh door and its path closed forms of its seed and the band's time (PCG3D), splatted with integer atomics into the composite recorder's half-extent mote light (`SdfWorldPackage.MoteLightWritten`, `frame/sdf-mote-light.hlsli`), which the composite adds before the exposure; `SdfSkyRecorder` owns, clears and dispatches it only while a mote flies (`SdfWorldTables.FormMoteTotal`) | `src/Puck.SdfVm/SdfSkyRecorder.cs`, `passes/sdf-motes.comp.hlsl` |
-| Keep a body's other looks (its suits) baked and resident, and switch to one only once every group of it has landed | The forms: `SdfMeshForm`, `SdfFrame.MeshForms`, the bake's dormant and held forms behind `DressedCopiesOf` (`SdfMeshPathBake.Forms.cs`), the stamp pool's forms and their prewarm gate (`WorldCreationInstances.Forms.cs`); `world.residency`'s `forms` counts | `src/Puck.SdfVm`, `src/Puck.World.Client`; [mesh bake](references/mesh-bake.md#the-mesh-region) |
+| Keep drawing a body's current look until every group of its requested successor lands | The forms: `SdfMeshForm`, `SdfFrame.MeshForms`, the bake's dormant and held forms behind `DressedCopiesOf` (`SdfMeshPathBake.Forms.cs`), the stamp pool's hand-over (`WorldCreationInstances.Forms.cs`); `world.residency`'s `forms` counts | `src/Puck.SdfVm`, `src/Puck.World.Client`; [mesh bake](references/mesh-bake.md#the-mesh-region) |
 | Show something where a group's detail has not landed or was refused | The group's floor: planned first on an arrival in view (`SdfMeshDemand.Sees`; one out of view bakes its detail directly, behind the groups in view), kept while detail draws, evicted to on refusal (`SdfMeshPathBake.Floor.cs`, `Group.KeptFloor`); `world.residency`'s floor line | [mesh bake](references/mesh-bake.md#groups-poses-and-materials) |
 | Name a backend's compiled-kernel extension, or its target from an extension or some bytecode | `ShaderBytecode.FileExtension` (the extension), `ShaderTargets` (`Of` a backend or bytecode, `FileExtension` and `DeployedPath` of a `ShaderTarget`); never a `.dxil`/`.spv` ternary or string compare. A kernel-loading API (`SdfKernelSet.Load`, `SdfWorldPipelineCatalog.LoadDeployed`, `GpuRegionCopyPass`, `SdfMeshRasterPass`) takes a `ShaderTarget`, never an extension string | `src/Puck.Abstractions/Gpu/Shaders`, `src/Puck.Shaders.Model/Compiler/ShaderTarget.cs` |
 | Place several images into rects of one output in one pass, or let a package pass leave trailing inputs unbound | `RenderGraphPackageCatalog.PlaceViews` (the `place` kernel's body, `place.hlsli`, over up to `PlaceSourceCount` sources, recorded by `PlacePackage`, each source placed by its version's name through `IRenderGraphPlacements`), which `WorldRootGraph` places every view and pane through; `RenderGraphPackage.OptionalInputs` | `src/Puck.Shaders/Graph/PlacePackage.cs`, `src/Puck.Shaders.Model/Graph/RenderGraphPackages.cs`; [shaders reference](../../../docs/reference/shaders.md#the-default-root-graph) |
@@ -857,9 +872,11 @@ program with a glass shape (`SdfProgram.HasGlass`) inserts `glass-clear` →
 raster wrote in, and every later reader of the lit image reads `glassLit` where
 the glass tiles show a pixel's tile (`frame/sdf-glass-tiles.hlsli`). A view of a frame that runs authored programs inserts
 `views-filter` → `views-bins` before `views`, which then shades in bins
-(`SdfWorldPackage.WithBins`, [authored shading](references/authored-shading.md#per-program-views-and-glass-kernels)). The surface and
-views passes share one head and entry (`passes/sdf-pixel-pass.hlsli`,
-`passes/sdf-pixel-entry.hlsli`) and call no field query. The table in
+(`SdfWorldPackage.WithBins`, [authored shading](references/authored-shading.md#per-program-views-and-glass-kernels)). The surface pass
+runs a 16×16 shared-tile stage (`SdfWorldPackage.SurfaceTileEdge`,
+`passes/sdf-world-surface.comp.hlsl`), while `views` and `views-filter` share
+`passes/sdf-pixel-entry.hlsli`; all three share `passes/sdf-pixel-pass.hlsli`
+and call no field query. The table in
 [kernels](references/kernels.md#the-frame) says what each writes.
 
 The mesh bake's kernels (`sdf-mesh-bake-mask`, and the two samplers that share
@@ -877,8 +894,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 `gpu-work=[…]` counts, each job's GPU time measured by its own timestamps.
 
 - **AO and soft shadows are estimated in the surface pass and filtered in
-  views.** The estimates (`sdfMeshAmbient`, `sdfMeshShadow` and their shared
-  4×4 tap pattern `sdfMeshPattern`, `passes/sdf-surface-stage.hlsli`) are the
+  views.** The estimates (`sdfMeshAmbient`, `sdfMeshShadowFilter` and their shared
+  4×4 tap pattern `sdfMeshPattern`, `passes/sdf-surface-stage.hlsli`, configured by
+  `SdfSurfaceQuality` in `passGroup.surfaceQuality`) are the
   surface pass's, written into the visibility record; views only averages them
   over a 4×4 window (`sdfViewsFilter`, `passes/sdf-views-filter.hlsli`) before
   shading. A wrong occlusion or shadow value (a dark band, a missing crease,
@@ -2321,7 +2339,7 @@ counts in `sdf.transforms`, never in `records.posed`.
   session footprint and every root a filming camera gives a session it films (`RootFilmedViews`):
   the frustum test (`WorldPortalVisibility.Sees`, no facing test, since a slab's back and sides
   sample its image) against the consumer's current composed camera, then the views lever's hold of a glass
-  whose width and height are both at or below `SdfUpdateRateTiers.ViewHeldPixels` of the consumer's image.
+  whose larger dimension falls within an authored zero-refresh row (`WorldRenderSettings.NestedRefresh`).
   `PublishPanes` finishes demand after camera placement; display shares are measured before small-glass pruning.
   A reappearing view releases its rate floor immediately. Visibility reads `IWorldViewScenes.TryVisibilityCamera`,
   never the last-rendered camera retained for picking; an unknown current camera keeps demand conservatively.
@@ -2440,8 +2458,7 @@ counts in `sdf.transforms`, never in `records.posed`.
   pool registers by the creation it shows, `WorldCreationInstances.PoolOwns`) or `StaticTemplateRevision` (a template set the latest emission did not write); a new path that
   presents a response goes through one of the two. A solid row's response still rebuilds the presentation query field
   whole (`WorldFramePresenter.RebuildStaticField`).
-- **A pack visits only what woke.** The stamp pool, its rigid bodies (`WorldRigidAssets.Pack`) and the catalog
-  avatars (`WorldCatalogAvatars.Pack`) each keep an awake set, so a frame costs the registrations something woke, never
+- **A pack visits only what woke.** The stamp pool and its rigid bodies (`WorldRigidAssets.Pack`) each keep an awake set, so a frame costs the registrations something woke, never
   the pool: a body's presented inputs through the source's journal (`IWorldStampSource.BodyChanges`, which
   `WorldClient` fills as it resolves poses and admits snapshots), a leased state cell through the mirror's change log
   (`WorldLeaseWatch`, `WorldStateMirror.TryChangedSince`), a replay cursor or cue coming due (a deadline heap; nothing

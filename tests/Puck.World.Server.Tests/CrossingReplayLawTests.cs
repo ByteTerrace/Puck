@@ -364,7 +364,7 @@ public sealed class CrossingReplayLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-                CatalogRig: 0,
+
                 Mobility: new WorldMobilityIdentity(
                     DepartedFrom: new WorldEntityAddress(
                         Authority: "remote/source",

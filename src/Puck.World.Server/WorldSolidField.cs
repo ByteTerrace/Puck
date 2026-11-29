@@ -147,7 +147,7 @@ public sealed class WorldSolidField : IContactField {
             )
         );
         m_contactField = new UnionField(a: m_contactField, b: movingSolids.MovingField);
-        m_queryField = new UnionField(a: evaluator, b: movingSolids.MovingField);
+        m_queryField = new UnionField(a: evaluator, b: movingSolids.MovingQuery);
         m_query = new FieldWorldQuery(field: m_queryField);
         contactBounds = ((contactBounds is null) ? (IFieldBounds)movingSolids.MovingField : new FieldBoundsUnion(a: contactBounds, b: ((IFieldBounds)movingSolids.MovingField)));
         m_solver = new FixedFieldContactSolver(
@@ -375,6 +375,10 @@ public sealed class WorldSolidField : IContactField {
 
             built = product;
             return compiled;
+        } catch (ArgumentException exception) {
+            built = null;
+            reason = exception.Message.ReplaceLineEndings(replacementText: " ");
+            return false;
         } finally {
             var inputs = recording.End();
 
@@ -389,6 +393,9 @@ public sealed class WorldSolidField : IContactField {
         var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
         var builder = new SdfProgramBuilder();
         var placementShapeCount = 0L;
+        var spaces = WorldPlacementFrameCompilation.MovingSpaces(definition);
+        var local = new Dictionary<string, (SdfProgramBuilder Builder, List<int> Materials)>(StringComparer.Ordinal);
+        var frames = definition.PlacementFrames;
 
         var defaultGrip = definition.Collision.DefaultHold;
         var holdableMaterials = new List<bool>();
@@ -425,8 +432,18 @@ public sealed class WorldSolidField : IContactField {
             ));
             var center = (screen.Origin - (normal * screen.HalfDepth));
 
-            _ = builder
+            var target = builder;
+            if (screen.Parent is { } parent) {
+                if (!local.TryGetValue(parent, out var entry)) { local.Add(parent, entry = (new SdfProgramBuilder(), [])); }
+                target = entry.Builder;
+                var index = target.AddMaterial(new SdfMaterial(Vector3.One));
+                while (entry.Materials.Count <= index) { entry.Materials.Add(0); }
+                entry.Materials[index] = material;
+                material = index;
+            }
+            _ = target
                 .Translate(offset: center)
+                .Rotate(VectorFunctions.FromBasis(forward: normal, right: Vector3.Normalize(screen.Right), up: Vector3.Normalize(screen.Up)))
                 .Box(
                 halfExtents: new Vector3(
                     x: (screen.HalfWidth + solid.Margin),
@@ -459,11 +476,24 @@ public sealed class WorldSolidField : IContactField {
             // too would leave a second, standing copy at its authored pose.
             if (WorldPlacementStamp.CollidesLive(creation: creation, placement: placement)) { continue; }
             var stamp = WorldPlacementStamp.Resolve(definition, placement, worldSeed: worldSeed);
-            var (material, reach) = BeginRow(creation: creation, placement: placement, solid: solid, scale: stamp.Frame.Scale);
+            var target = builder;
+            List<int>? materialMap = null;
+            if (spaces.TryGetValue(placement.Id, out var root) && placement.Surface is null) {
+                if (!local.TryGetValue(root, out var entry)) { local.Add(root, entry = (new SdfProgramBuilder(), [])); }
+                (target, materialMap) = entry;
+                stamp = stamp.RelativeTo(frames[root]);
+            }
             var fixedRotation = stamp.FixedRotation;
             var scale = stamp.Frame.FixedScale;
+            var (material, reach) = BeginRow(creation: creation, placement: placement, solid: solid, scale: (float)(double)scale);
+            if (materialMap is not null) {
+                var id = target.AddMaterial(new SdfMaterial(Vector3.One));
+                while (materialMap.Count <= id) { materialMap.Add(0); }
+                materialMap[id] = material;
+                material = id;
+            }
 
-            stamp.ForEachFixed(visitor: instance => EmitCopy(creation: creation, material: material, reach: reach, solid: solid,
+            stamp.ForEachFixed(visitor: instance => EmitCopy(target: target, creation: creation, material: material, reach: reach, solid: solid,
                 transform: new FixedCreationStampTransform(
                     Origin: instance.Origin,
                     Rotation: fixedRotation,
@@ -478,7 +508,7 @@ public sealed class WorldSolidField : IContactField {
 
             var (material, reach) = BeginRow(placement: pose.Placement, creation: pose.Creation, solid: solid, scale: ((float)((double)pose.Scale)));
 
-            EmitCopy(creation: pose.Creation, material: material, reach: reach, solid: solid, transform: pose.Transform);
+            EmitCopy(target: builder, creation: pose.Creation, material: material, reach: reach, solid: solid, transform: pose.Transform);
         }
 
         // A row's material, its grip, and the bound of each of its copies: the creation's render reach at the copy's
@@ -497,26 +527,31 @@ public sealed class WorldSolidField : IContactField {
             return (material, ((CreationStampEmitter.RenderReach(document: creation.EngineDocument, scale: scale, fontFor: null) +
                 ((solid.Margin > 0f) ? solid.Margin : 0f)) + InstanceBoundMargin));
         }
-        void EmitCopy(WorldPrototype creation, WorldSolid solid, int material, float reach, FixedCreationStampTransform transform) {
-            _ = builder.BeginInstance(boundCenter: transform.Origin.ToVector3(), boundRadius: reach);
-            CreationStampEmitter.EmitContact(builder, creation.EngineDocument, transform, material, solid.Margin);
-            _ = builder.EndInstance();
+        void EmitCopy(SdfProgramBuilder target, WorldPrototype creation, WorldSolid solid, int material, float reach, FixedCreationStampTransform transform) {
+            _ = target.BeginInstance(boundCenter: transform.Origin.ToVector3(), boundRadius: reach);
+            CreationStampEmitter.EmitContact(target, creation.EngineDocument, transform, material, solid.Margin);
+            _ = target.EndInstance();
             placementShapeCount += (creation.Document.Shapes?.Count ?? 0);
         }
 
         var program = builder.Build();
-        SdfFieldEvaluator evaluator;
-
         WorldBootWork.Count(kind: WorldBootWork.ShapeBuilds);
+        var evaluator = new SdfFieldEvaluator(program);
 
-        try {
-            evaluator = new SdfFieldEvaluator(program: program);
-        } catch (ArgumentException exception) {
-            reason = exception.Message.ReplaceLineEndings(replacementText: " ");
-
-            return false;
+        var moving = WorldColliderSet.Build(definition, movingOnly: true);
+        var contactSpaces = new List<WorldContactSpace>(local.Count);
+        var kitReach = KitReach(definition);
+        foreach (var (root, entry) in local) {
+            var body = entry.Builder.Build();
+            var exact = new SdfFieldEvaluator(body);
+            var grid = CoverGrid(exact, body, tuning.GridCellSize);
+            var localBounds = new SdfBoundsCache(exact);
+            int[] materials = [.. entry.Materials];
+            var query = new WorldContactSpace(root, exact, localBounds, materials);
+            contactSpaces.Add(grid is null ? query : new WorldContactSpace(root,
+                new SdfBandedFieldEvaluator(exact: exact, grid: grid, contactReach: kitReach + tuning.ContactSkin), localBounds, materials, query));
         }
-
+        moving.PlaceSpaces(contactSpaces, definition);
         built = new WorldSolidField(
             evaluator: evaluator,
             grid: CoverGrid(
@@ -524,7 +559,7 @@ public sealed class WorldSolidField : IContactField {
                 evaluator: evaluator,
                 program: program
             ),
-            kitReach: KitReach(definition: definition),
+            kitReach: kitReach,
             regions: (regions ?? []),
             placementShapeCount: placementShapeCount,
             program: program,
@@ -532,7 +567,7 @@ public sealed class WorldSolidField : IContactField {
             holdableGrantedByOverride: [.. holdableGrantedByOverride],
             holdableMaterials: [.. holdableMaterials],
             defaultGrip: defaultGrip,
-            movingSolids: WorldColliderSet.Build(definition, movingOnly: true),
+            movingSolids: moving,
             tuning: tuning
         );
 

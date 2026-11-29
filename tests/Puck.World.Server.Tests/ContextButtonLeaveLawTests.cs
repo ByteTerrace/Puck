@@ -44,7 +44,7 @@ public sealed class ContextButtonLeaveLawTests {
                 Route = new WorldScreenRoute(
                     Engageable: true,
                     EngageRadius: 3f,
-                    EngageChannel: Interact,
+                    Interaction: new(Enter: Interact, Leave: Interact, Exclusive: true),
                     Kit: PadKitName
                 ),
             }],
@@ -148,7 +148,7 @@ public sealed class ContextButtonLeaveLawTests {
         ));
         Assert.Contains(
             actualString: reason,
-            expectedSubstring: "engageChannel 'interact' is a pad button of kit 'cabinet'"
+            expectedSubstring: "interaction.leave 'interact' is a pad button of kit 'cabinet'"
         );
     }
 }

@@ -241,7 +241,6 @@ public static partial class WorldFederationCodec {
         var active = reader.ReadBoolean();
         var kit = reader.ReadByte();
         var look = reader.ReadByte();
-        var catalogRig = reader.ReadByte();
         var continuityHead = reader.ReadByte();
         var continuityKind = ContinuityKindOf(head: continuityHead);
 
@@ -313,15 +312,6 @@ public static partial class WorldFederationCodec {
             state[slot] = reader.ReadInt64();
         }
 
-        if (
-            !reader.Failed &&
-            (catalogRig >= WorldLookSource.Catalog.RigCount)
-        ) {
-            reader.Fail(
-                detail: $"snapshot entity {index} catalog rig {catalogRig} is outside 0..{(WorldLookSource.Catalog.RigCount - 1)}",
-                refusal: WireRefusal.PayloadMalformed
-            );
-        }
 
         return new EntitySnapshot(
             index,
@@ -331,7 +321,6 @@ public static partial class WorldFederationCodec {
             active,
             kit,
             look,
-            catalogRig,
             new EntityContinuity(
                 Carried: carried,
                 Kind: continuityKind,
@@ -408,7 +397,6 @@ public static partial class WorldFederationCodec {
 
         var source = WorldWireCodec.ReadIntentSource(reader: ref reader);
         var bodyColor = reader.ReadFiniteVector(field: $"traveler {(ordinal + 1)} body color");
-        var catalogRig = reader.ReadByte();
         var identity = WorldIdentityProjectionWire.ReadOptional(reader: ref reader);
         var remoteHuman = reader.ReadBoolean();
 
@@ -428,7 +416,6 @@ public static partial class WorldFederationCodec {
             Identity: identity,
             Source: source,
             BodyColor: bodyColor,
-            CatalogRig: catalogRig,
             Mobility: mobility,
             RemoteHuman: remoteHuman
         );
@@ -877,7 +864,6 @@ public static partial class WorldFederationCodec {
                 source: member.Source
             );
             writer.WriteVector(value: member.BodyColor);
-            writer.WriteByte(value: member.CatalogRig);
             WorldIdentityProjectionWire.WriteOptional(
                 projection: member.Identity,
                 writer: writer
@@ -950,7 +936,6 @@ public static partial class WorldFederationCodec {
         writer.WriteVector(value: route.BodyColor);
         writer.WriteByte(value: route.Kit);
         writer.WriteByte(value: route.Look);
-        writer.WriteByte(value: route.CatalogRig);
         writer.WriteFixed(value: route.TravelTurn);
         writer.WriteNullableString(value: route.PlacementId);
         writer.WriteBlock(value: DocumentLeaf(payload: [], tier: tier, version: route.Version));
@@ -1034,7 +1019,6 @@ public static partial class WorldFederationCodec {
         writer.WriteBoolean(value: entry.Active);
         writer.WriteByte(value: entry.Kit);
         writer.WriteByte(value: entry.Look);
-        writer.WriteByte(value: entry.CatalogRig);
         var continuityHead = ContinuityHead(continuity: entry.Continuity);
 
         writer.WriteByte(value: continuityHead);
@@ -1685,7 +1669,6 @@ public static partial class WorldFederationCodec {
         var bodyColor = reader.ReadFiniteVector(field: "route body color");
         var kit = reader.ReadByte();
         var look = reader.ReadByte();
-        var catalogRig = reader.ReadByte();
         var travelTurn = WorldWireLeaves.ReadTravelTurn(
             field: "route travel turn",
             reader: ref reader
@@ -1733,18 +1716,16 @@ public static partial class WorldFederationCodec {
             (look >= Math.Max(
             val1: definition.Looks.Count,
             val2: 1
-        )) ||
-            (catalogRig >= WorldLookSource.Catalog.RigCount)
+        ))
         ) {
             reader.Fail(
-                detail: $"route kit/look/rig {kit}/{look}/{catalogRig} is outside the carried definition's authored sets",
+                detail: $"route kit/look {kit}/{look} is outside the carried definition's authored sets",
                 refusal: WireRefusal.PayloadMalformed
             );
         }
 
         route = new WorldAuthorityRouteDescription(
             BodyColor: bodyColor,
-            CatalogRig: catalogRig,
             Definition: definition,
             Endpoint: endpoint,
             Entity: entity,

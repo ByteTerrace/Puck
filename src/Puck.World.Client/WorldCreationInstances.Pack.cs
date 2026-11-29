@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
@@ -14,6 +15,7 @@ public sealed partial class WorldCreationInstances {
     /// <see langword="null"/> to pose them on the calling thread.</param>
     public WorldCreationInstances(JobPool? jobs = null) {
         Jobs = jobs;
+        Rigid.PixelsPerMetre = BodyPixelsPerMetre;
         m_posePartitions = new PosePartitions(owner: this);
     }
 
@@ -389,6 +391,7 @@ public sealed partial class WorldCreationInstances {
     }
     // One pool entry's pack between its passes: what the first pass decided and read, and what its pose changed.
     private struct PackStep {
+        public long OutsidePoseNanoseconds;
         public PackStage Stage;
         public int RootSlot;
         public int Slots;
@@ -657,6 +660,8 @@ public sealed partial class WorldCreationInstances {
         ref var step = ref m_steps[index];
         var live = m_pool[index]!;
         var poseFrameBefore = live.PoseFrame;
+        var outside = (live.RatePack == m_packCount && live.RatePixelsPerMetre == 0f) ? m_rateCounts : null;
+        var started = outside is null ? 0L : Stopwatch.GetTimestamp();
 
         step.SlotsMoved = PackRegistration(
             client: client,
@@ -672,6 +677,7 @@ public sealed partial class WorldCreationInstances {
             transforms: transforms
         );
         step.PoseFrameChanged = (live.PoseFrame != poseFrameBefore);
+        step.OutsidePoseNanoseconds = outside is null ? 0L : (long)Stopwatch.GetElapsedTime(started).TotalNanoseconds;
         if (step.SlotsMoved) {
             live.PoseSerial++;
         }
@@ -705,6 +711,14 @@ public sealed partial class WorldCreationInstances {
             MeasurePartSpeed(continuous: (step.MayHold && !step.Unseen), elapsedSeconds: step.ElapsedSeconds, live: live, root: in transforms[rootSlot], shapeCount: step.ShapeCount);
             PosedMotion(live: live, rootPosition: step.RootPosition, rootRotation: step.RootRotation);
             m_rateCounts?.Count(kind: ((live.BodyIndex is not null) ? SdfUpdateRateCounts.BodiesPosed : SdfUpdateRateCounts.PlacementsPosed));
+            if (live.RatePack == m_packCount && live.RatePixelsPerMetre == 0f && m_rateCounts is { } counters) {
+                counters.Count(SdfUpdateRateCounts.OutsidePoses);
+                counters.Add(SdfUpdateRateCounts.OutsidePoseNanoseconds, step.OutsidePoseNanoseconds);
+                if (live.RateHertz == SdfUpdateRateTiers.HeldHertz) {
+                    counters.Count(SdfUpdateRateCounts.UnrequestedPoses);
+                    counters.Add(SdfUpdateRateCounts.UnrequestedPoseNanoseconds, step.OutsidePoseNanoseconds);
+                }
+            }
             live.RateSeconds = 0f;
             live.RateOwed = false;
             live.PosedPack = m_packCount;
@@ -1051,7 +1065,7 @@ public sealed partial class WorldCreationInstances {
                 placementScale *= size;
             }
         }
-        var slotsMoved = SdfMovedTransforms.Write(slot: rootSlot, table: transforms, value: new DynamicTransform(Lanes: lanes, Orientation: rootRotation, Position: rootPosition) { Scale = placementScale });
+        var slotsMoved = SdfMovedTransforms.Write(slot: rootSlot, table: transforms, value: new DynamicTransform(Lanes: lanes, Orientation: rootRotation, Position: rootPosition) { Scale = placementScale, MaterialScale = placementScale });
 
         var shapes = (document.Shapes ?? []);
         var poses = FramePoses(
@@ -1154,7 +1168,7 @@ public sealed partial class WorldCreationInstances {
                         rotation: rootRotation,
                         value: (live.PartDeltaTranslation[shapeIndex] * placementScale)
                     ))
-                ) { Scale = placementScale };
+                ) { Scale = placementScale, MaterialScale = placementScale };
 
                 continue;
             }
@@ -1189,7 +1203,7 @@ public sealed partial class WorldCreationInstances {
                 Lanes: lanes,
                 Orientation: Quaternion.Normalize(value: (rootRotation * rotation)),
                 Position: worldPosition
-            ) { Scale = placementScale };
+            ) { Scale = placementScale, MaterialScale = placementScale };
         }
         live.StillPoseValid = true;
         live.StillRootPosition = rootPosition;
@@ -1208,7 +1222,7 @@ public sealed partial class WorldCreationInstances {
 
             slotsMoved |= SdfMovedTransforms.Write(slot: ((rootSlot + owner) + 1), table: transforms, value: new DynamicTransform(
                 Position: (posed.Position - Vector3.Transform((shape.Position.Value * placementScale), turn)),
-                Orientation: turn, Lanes: lanes) { Scale = placementScale });
+                Orientation: turn, Lanes: lanes) { Scale = placementScale, MaterialScale = placementScale });
         }
         MeasureEffectorErrors(live: live);
 

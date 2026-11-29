@@ -8,6 +8,7 @@
 [[vk::binding(4, 3)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> glassResults : register(u4, space3);
 // The same buffer as sdfGlassSumsRW, as the 64-bit words the layer list inserts into.
 [[vk::binding(5, 3)]] RWStructuredBuffer<uint64_t> sdfGlassLayersRW : register(u5, space3);
+[[vk::binding(6, 3)]] RWStructuredBuffer<uint> sdfGlassTilesRW : register(u6, space3);
 #define SDF_GLASS_ACCUMULATES
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-glass.hlsli"
 
@@ -21,13 +22,16 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     uint faces;
     uint stride;
     glassFaces.GetDimensions(faces, stride);
-    uint word = (SDF_GLASS_SUM_WORDS * id.x);
+    uint2 extent;
+    glassResults.GetDimensions(extent.x, extent.y);
+    extent.y = 1u;
+    uint word = sdfGlassSumWord(id.xy, extent);
 
     for (uint index = 0u; (index < faces); index++) {
         uint faceIndex = glassOrders[((id.x * faces) + index)];
         float4 face = glassFaces[faceIndex];
 
-        sdfGlassAccumulate(word, face.x, 0.0, face.y, (face.z > 0.5), glassAbsorptions[(uint)face.w].xyz,
+        sdfGlassAccumulate(id.xy, extent, face.x, 0.0, face.y, (face.z > 0.5), glassAbsorptions[(uint)face.w].xyz,
             (int)face.w, faceIndex, ((3u * faceIndex) + 1u), false);
     }
     float opaque = glassFaces[0].y;

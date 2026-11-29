@@ -31,7 +31,7 @@ public static class TopologyCompilation {
     // A validated graph (TryValidateGraph) compiles straight into the flat adjacency table every other kind fills
     // through its coordinates: slot (cell, direction) holds the edge's destination, the implied reverse edge fills
     // the destination's opposite slot, and every unfilled slot reads -1.
-    private static CompiledTopology CompileGraph(LatticeTopology.Graph graph, LatticeTopology source, FixedVector3 anchorPosition, FixedComplex heading, FixedQ4816 scale, TopologyKind kind, int radius) {
+    private static CompiledTopology CompileGraph(LatticeTopology.Graph graph, LatticeTopology source, TopologyKind kind, int radius) {
         var count = graph.Cells.Count;
         var directionCount = graph.Directions.Count;
         var ids = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
@@ -44,7 +44,7 @@ public static class TopologyCompilation {
                 key: cell.Id,
                 value: index
             );
-            centres[index] = (FixedVector3.FromVector3(value: cell.Centre) * scale);
+            centres[index] = FixedVector3.FromVector3(value: cell.Centre);
         }
         var slots = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
         var directionNames = new string[directionCount];
@@ -91,29 +91,16 @@ public static class TopologyCompilation {
             1,
             radius,
             TopologyWrap.None,
-            AnchoredOrigin(authored: graph.Origin, anchorPosition: anchorPosition, heading: heading, scale: scale),
-            (FixedQ4816.FromDouble(value: graph.CellSize) * scale),
+            FixedVector3.FromVector3(graph.Origin),
+            FixedQ4816.FromDouble(value: graph.CellSize),
             FixedQ4816.Zero,
             [identity],
             ["identity"],
             1,
             FixedQ4816.Zero,
             directionNames,
-            centres,
-            heading: heading
+            centres
         );
-    }
-    // The world origin an anchor places a topology at: the authored origin is a point of the anchor's frame, so it is
-    // scaled by the anchor's scale, turns by its heading and lands at its position. The default anchor (zero position,
-    // identity heading, unit scale) leaves the authored origin exactly as written.
-    private static FixedVector3 AnchoredOrigin(DocumentVector3 authored, FixedVector3 anchorPosition, FixedComplex heading, FixedQ4816 scale) {
-        var local = new FixedVector3(
-            X: FixedQ4816.FromDouble(value: authored.X),
-            Y: FixedQ4816.FromDouble(value: authored.Y),
-            Z: FixedQ4816.FromDouble(value: authored.Z)
-        );
-
-        return (anchorPosition + heading.RotateAboutY(vector: (local * scale)));
     }
     private static int ComputeMaxHexRadius() {
         var radius = 0;
@@ -650,12 +637,15 @@ public static class TopologyCompilation {
 
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value: scale, other: FixedQ4816.Zero, paramName: nameof(anchorScale));
 
+        var local = Cache.GetValue(topology, static shape => CompileLocal(shape));
+        var origin = anchorPosition + heading.RotateAboutY(FixedVector3.FromVector3(topology.Origin) * scale);
+        return local.Placed(origin, heading, scale);
+    }
+
+    private static CompiledTopology CompileLocal(LatticeTopology topology) {
         if (topology is LatticeTopology.Graph graph) {
             return CompileGraph(
-                anchorPosition: anchorPosition,
                 graph: graph,
-                heading: heading,
-                scale: scale,
                 kind: TopologyKind.Graph,
                 radius: 0,
                 source: graph
@@ -664,9 +654,6 @@ public static class TopologyCompilation {
         if (topology is LatticeTopology.Tiling tiling) {
             return CompileGraph(
                 graph: TilingGenerator.Generate(tiling: tiling),
-                anchorPosition: anchorPosition,
-                heading: heading,
-                scale: scale,
                 kind: TopologyKind.Tiling,
                 radius: tiling.Radius,
                 source: tiling
@@ -784,16 +771,15 @@ public static class TopologyCompilation {
             depth,
             radius,
             wrap,
-            AnchoredOrigin(authored: topology.Origin, anchorPosition: anchorPosition, heading: heading, scale: scale),
-            (FixedQ4816.FromDouble(value: topology.CellSize) * scale),
-            (FixedQ4816.FromDouble(value: band) * scale),
+            FixedVector3.FromVector3(topology.Origin),
+            FixedQ4816.FromDouble(value: topology.CellSize),
+            FixedQ4816.FromDouble(value: band),
             images,
             elementNames,
             layers,
-            (FixedQ4816.FromDouble(value: layerHeight) * scale),
+            FixedQ4816.FromDouble(value: layerHeight),
             directionNames,
-            coordinates: [.. coordinates],
-            heading: heading
+            coordinates: [.. coordinates]
         );
 
         compiled.InstallElementAliases(aliases: elementAliases);
@@ -826,10 +812,7 @@ public static class TopologyCompilation {
                 (topology.Name == name) &&
                 Validates(topology: topology)
             ) {
-                return Cache.GetValue(
-                    key: topology,
-                    derive: static topology => Compile(topology: topology)
-                );
+                return Compile(topology);
             }
         }
         return null;

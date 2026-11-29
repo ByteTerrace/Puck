@@ -193,8 +193,9 @@ public sealed record WorldFormPlay(WorldFormEffect Effect, bool Arriving, uint S
     /// <param name="origin">The run's root position this frame.</param>
     /// <param name="rotation">The run's root orientation this frame.</param>
     /// <param name="scale">The run's scale, metres a creation unit.</param>
+    /// <param name="side">The side of the band that stays drawn, or the effect’s own.</param>
     /// <returns>The band.</returns>
-    public SdfFormBand Band(double clock, int firstSlot, int slotCount, Vector3 origin, Quaternion rotation, float scale) =>
+    public SdfFormBand Band(double clock, int firstSlot, int slotCount, Vector3 origin, Quaternion rotation, float scale, SdfFormBandSide? side = null) =>
         WorldFormEffects.Band(effect: Effect, arriving: Arriving, seed: Seed, firstSlot: firstSlot, slotCount: slotCount, origin: origin, rotation: rotation,
-            low: (Low * scale), high: (High * scale), elapsed: Elapsed(clock: clock), parted: false);
+            low: (Low * scale), high: (High * scale), elapsed: Elapsed(clock: clock), parted: false, side: side);
 }

@@ -137,6 +137,11 @@
         "default": null,
         "title": "WorldPrototypeOcclusion"
       },
+      "localMaterials": {
+        "description": "Whether a placed copy reads its material layers in its own coordinates.",
+        "type": "boolean",
+        "default": false
+      },
       "document": {
         "description": "Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author\u0027s own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.",
         "title": "CreationDocument",

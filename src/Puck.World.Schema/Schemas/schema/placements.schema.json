@@ -35,8 +35,8 @@
             "type": "number"
           },
           "scale": {
-            "description": "The uniform stamp scale in Parent\u0027s frame (clamped to the placement policy envelope by validation). A parent\u0027s scale multiplies it as it multiplies the row\u0027s offset, as an SVG group\u0027s does (LocalFrame), so the row\u0027s size in the world is its composed frame\u0027s FixedScale (its stamp\u0027s Frame): every consumer that sizes the row\u0027s drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one.",
-            "type": "number"
+            "$ref": "./common.schema.json#/$defs/DocumentScalar",
+            "description": "The uniform stamp scale in Parent\u0027s frame (clamped to the placement policy envelope by validation). A parent\u0027s scale multiplies it as it multiplies the row\u0027s offset, as an SVG group\u0027s does (LocalFrame), so the row\u0027s size in the world is its composed frame\u0027s FixedScale (its stamp\u0027s Frame): every consumer that sizes the row\u0027s drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one."
           },
           "distribution": {
             "$ref": "./common.schema.json#/$defs/WorldDistribution",
@@ -157,6 +157,19 @@
           "shift": {
             "$ref": "./common.schema.json#/$defs/WorldPlacementShift",
             "description": "The placement\u0027s shift facet (see WorldPlacementShift): the row\u0027s root moves by an offset read from state, or null for a row that stays where it is placed. Omitted from the wire when null.",
+            "default": null
+          },
+          "presentationFrame": {
+            "description": "The placement whose presentation includes this row, independent of its coordinates.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "detailEffect": {
+            "$ref": "./common.schema.json#/$defs/WorldFormEffect",
+            "description": "The surface effect its descendants play through a change in their scale.",
             "default": null
           }
         },

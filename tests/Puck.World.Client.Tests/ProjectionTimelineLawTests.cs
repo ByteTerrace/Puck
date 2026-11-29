@@ -20,8 +20,8 @@ public sealed class ProjectionTimelineLawTests {
         var render = (section
             ? new WorldRenderDefaults(Sky: new WorldRenderSky(
                 Clock: clock,
-                Keys: [new WorldRenderSkyKey(At: 0d, Layers: new Dictionary<string, WorldRenderSkyLayer> { ["haze"] = new WorldRenderSkyLayer.SunDisc(Intensity: 0.02f) })],
-                Layers: [new WorldRenderSkyLayer.SunDisc(Intensity: 0.01f, Name: "haze")]
+                Keys: [new WorldRenderSkyKey(At: 0d, Layers: new Dictionary<string, WorldRenderSkyLayer> { ["haze"] = new WorldRenderSkyLayer.Disc(Intensity: 0.02f) })],
+                Layers: [new WorldRenderSkyLayer.Disc(Intensity: 0.01f, Name: "haze")]
             ))
             : new WorldRenderDefaults(Atmosphere: new WorldRenderAtmosphere(Fog: new WorldRenderFog(Density: new BindableScalar(keys: track)))));
 

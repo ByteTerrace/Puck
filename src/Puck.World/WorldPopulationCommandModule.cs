@@ -440,13 +440,9 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         var farDistance = WorldRenderFarDistance.Resolve(defaults: server.Definition.Render);
         // A keyed fog is judged at its thinnest key, where the most of the far plane shows through.
         var atmosphere = server.Definition.Render.Atmosphere;
-        var fogDensity = ((atmosphere is null)
-            ? Puck.SignedDistance.SdfSky.DefaultFogDensity
-            : (atmosphere.Fog?.Density?.AuthoredValues().DefaultIfEmpty(defaultValue: Puck.SignedDistance.SdfSky.DefaultFogDensity).Min() ?? ((atmosphere.Fog is null) ? 0f : Puck.SignedDistance.SdfSky.DefaultFogDensity)));
+        var fogDensity = (atmosphere?.Fog?.Density?.AuthoredValues().DefaultIfEmpty(defaultValue: 0f).Min() ?? 0f);
         // The atmosphere kinds the composite may evaluate at a pixel, each counted in its atmosphere detail row.
-        var atmosphereKinds = ((atmosphere is null)
-            ? 1
-            : ((((atmosphere.Fog is null) ? 0 : 1) + ((atmosphere.Haze is null) ? 0 : 1)) + ((atmosphere.Medium is null) ? 0 : 1)));
+        var atmosphereKinds = (((atmosphere?.Fog is null) ? 0 : 1) + ((atmosphere?.Haze is null) ? 0 : 1) + ((atmosphere?.Medium is null) ? 0 : 1));
         var far = string.Create(
             provider: CultureInfo.InvariantCulture,
             handler: $"far {farDistance:0.##} unit(s) (reach x{(farDistance / Puck.SdfVm.SdfFrame.DefaultFarDistance):0.##} the {Puck.SdfVm.SdfFrame.DefaultFarDistance:0}-unit default; fog remnant at the far plane {MathF.Exp(x: (-fogDensity * farDistance)):0.###}; atmosphere {atmosphereKinds} kind(s), each at most one composite evaluation a pixel)"
@@ -736,18 +732,6 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
                 ? $"producer:{producer}"
                 : "live"
         ));
-        var looks = server.ReadView(context: context).Definition.Looks;
-        var workload = WorldRigCatalog.ActiveWorkload(
-            isActive: index => (Population.IsActive(index: index) && (WorldDefinitionRows.ResolveLook(looks, Population.LookIndex(index: index)).Source is WorldLookSource.Catalog)),
-            capacity: Population.Capacity,
-            rigFor: index => WorldRigCatalog.RigFor(
-                WorldDefinitionRows.ResolveLook(
-                    looks,
-                    Population.LookIndex(index: index)
-                ),
-                Population.CatalogRig(index: index)
-            )
-        );
         // The per-kit census derives its names and counts from the definition rows, in row order.
         var counts = Population.ActiveKitCounts();
         var kits = string.Join(
@@ -758,7 +742,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         var kitAssignment = DescribeAssignment(assignment: server.ReadView(context: context).Definition.Assignment);
         var lookAssignment = DescribeAssignment(assignment: server.ReadView(context: context).Definition.LookAssignment);
 
-        return $"[world.population: {simulated} network-human stand-ins active (0..{Population.PeerCapacity}), behavior {behavior} | distribution {DescribeDistribution(distribution: defaults.Distribution)} | peerVariation {DescribeVariation(variation: defaults.PeerVariation)} seatVariation {DescribeVariation(variation: defaults.SeatVariation)} peerColors {DescribeSequence(sequence: defaults.PeerColors)} | assignments kit={kitAssignment} look={lookAssignment} | {local} local + {simulated} = {(local + simulated)}/{Population.Capacity} inhabitants | archetypes {kits} | {WorldRigCatalog.RigCount} catalog looks, {WorldRigCatalog.MinInstructionCount}..{WorldRigCatalog.MaxInstructionCount} instructions/avatar; catalog workload {workload.Leaves} leaves in {workload.Instances} leaf cull instances, {workload.Instructions} authored VM instructions (creation stamps accounted separately)]";
+        return $"[world.population: {simulated} network-human stand-ins active (0..{Population.PeerCapacity}), behavior {behavior} | distribution {DescribeDistribution(distribution: defaults.Distribution)} | peerVariation {DescribeVariation(variation: defaults.PeerVariation)} seatVariation {DescribeVariation(variation: defaults.SeatVariation)} peerColors {DescribeSequence(sequence: defaults.PeerColors)} | assignments kit={kitAssignment} look={lookAssignment} | {local} local + {simulated} = {(local + simulated)}/{Population.Capacity} inhabitants | archetypes {kits}]";
     }
     private static string DescribeSequence(WorldSequence sequence) =>
         $"{sequence.Name}(offset={sequence.Offset},step={sequence.Step:0.########})";

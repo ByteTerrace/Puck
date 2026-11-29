@@ -488,9 +488,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         foreach (var anchor in m_anchors) { anchor.View = -1; }
         for (var view = 0; (view < views); view++) {
             m_viewAnchors[view] = -1;
-            if (frame.Views[view].Quality.DisableSoftShadows) { continue; }
+            var reader = frame.Views[view];
+            if (!reader.ReadsShadows) { continue; }
 
-            var eye = frame.Views[view].Camera.Position;
+            var eye = reader.Camera.Position;
             var cell = SdfMeshShadowCascades.CellOf(eye: eye, reach: SdfMeshShadowCascades.ReachOf(frame: frame, index: SdfMeshShadowCascades.NearEntry));
             var chosen = -1;
 
@@ -1491,8 +1492,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         // The shares one redraw takes: the shares that keep each under the upload's budget by the entry's measured
         // vertices, never fewer than the distant map's authored frames or the far entry's refresh period (the authored far
         // rate, farShadows.hertz, spreads a redraw over the frames of one of its periods). Unmeasured, the near and
-        // secondary entries, whose light boxes hold a room's casters, take a few shares, and the far and distant entries,
-        // whose boxes hold a valley's, many.
+        // secondary entries take a few shares for their smaller bounds. The far and distant entries take more shares.
         private int SlicesOf(SdfFrame frame, SdfUpdateRates rates) {
             var authored = Index switch {
                 SdfMeshShadowCascades.DistantEntry when ((rates & SdfUpdateRates.ShadowDistant) != 0) => frame.DistantShadows.Slices,
@@ -1573,6 +1573,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
         public void ReleaseLayers() {
             EndRedraw();
+            ReleaseOptical();
             m_owner.RetirePair(pair: m_front);
             m_front = null;
             m_stands = false;
@@ -1983,7 +1984,6 @@ internal sealed class SdfWorldShadows : IDisposable {
 
         public void Dispose() {
             ReleaseLayers();
-            ReleaseOptical();
             foreach (var selection in m_selections) { selection.Dispose(); }
             m_selectionStorage.Dispose();
             m_owner.m_gpu.Bindings.DestroyPool(poolHandle: m_pool);

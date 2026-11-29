@@ -160,7 +160,7 @@ public sealed class StreamGenerationLawTests {
         var ordinal = 0L;
         WorldStreamStamp Next(long generation) => new(Generation: generation, Ordinal: ++ordinal, Stream: 5UL);
         static WorldSnapshot At(ulong tick, float x) => new(Authority: "a", Revision: 0, StepTicks: 1UL, Tick: tick, EngineTick: tick,
-            Entries: new[] { new EntitySnapshot(Active: true, BodyColor: System.Numerics.Vector3.One, CatalogRig: 0, Continuity: EntityContinuity.Continuous,
+            Entries: new[] { new EntitySnapshot(Active: true, BodyColor: System.Numerics.Vector3.One, Continuity: EntityContinuity.Continuous,
                 Generation: 1, Index: 0, Kit: 0, Look: 0, Orientation: System.Numerics.Quaternion.Identity, Position: new System.Numerics.Vector3(x, 0f, 0f)) });
 
         mirror.DeliverDefinition(definition: document, stream: Next(0L), version: default);

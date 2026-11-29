@@ -1814,6 +1814,10 @@ template lattice(base, cells, pitch, height, bar = 0.025, frame = 0.09, rail = 0
 // `strand` is the thickness a body meets each strand at; `bodyMass` the mass a full-size body loads it with while
 // holding it (a shrunk body loads it with the cube of its size). Override any member with `with`.
 let ropeNet = {
+  pinLeft: true
+  pinRight: true
+  pinBottom: true
+  pinTop: true
   nodeMass: 0.25
   stiffness: 20000
   damping: 6
@@ -1824,7 +1828,7 @@ let ropeNet = {
   bodyMass: 60
   restSpeed: 0.01
   sleepSeconds: 1
-  gravity: 9.81
+  gravity [0, -9.81, 0]
 }
 // The net facet over a `lattice` frame's opening, for its placement: the knots of `net`'s mesh (`latticeNetGrid`, the
 // same the frame draws its strands along), pinned along the frame, of `rope`'s material with `net`'s strand. Every knot

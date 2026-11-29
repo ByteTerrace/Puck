@@ -8,6 +8,10 @@
 // Colours are #RRGGBB or #RRGGBBAA; sizes and spacing are pixels; durations are milliseconds, except the keycap's march,
 // which is seconds. A component style's colour is a core role (`{ role: Accent }`) or its own (`{ color: "#RRGGBB" }`).
 // A world overrides any token by authoring the same path in its own `theme` block.
+import "panel"
+
+render { screenStandby: screenStandby }
+
 theme {
   color {
     // Surfaces, darkest to lightest, and the translucent scrims panels, strips and chips sit on.

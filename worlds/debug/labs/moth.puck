@@ -32,6 +32,7 @@ import "../still-noon"
 import "lab-standard"
 import "../../standard/camera"
 import "lab-kit"
+import "../../standard/pad-kit"
 
 metadata {
   title: "Moth lab"
@@ -125,6 +126,31 @@ views {
     cameraLayout($"frame-{f.id}")
   }
 }
+
+// The suit press on the pad for testing the suit changes: right trigger with West steps the Moth to her next form, as
+// `moth.suit` does. It overrides the standard's shared trigger pages by id and keeps the left trigger's page as it is.
+bindingOverlays [
+  {
+    id: "pad-pages"
+    document {
+      version: "puck.input.bindings.v1"
+      modifiers: padModifiers
+      chords [
+        { chord ["lt"], group: "play", page { id: "pad-lt", inherits: "base", label: "View", entries [] } }
+        {
+          chord ["rt"]
+          group: "play"
+          page {
+            id: "pad-rt"
+            inherits: "base"
+            label: "Debug"
+            entries [{ command: "moth.suit", sources ["gamepad.buttonWest"] }]
+          }
+        }
+      ]
+    }
+  }
+]
 
 commands [
   goCommand(

@@ -557,7 +557,7 @@ public abstract record WorldLatticeFill {
     /// <param name="Threshold">The patch admission level in [0, 1); higher = sparser patches.</param>
     /// <param name="Octaves">Octave count, 1..4.</param>
     /// <param name="Seed">The hash seed, folded with the world seed.</param>
-    public sealed record Noise(float Value, int Frequency, float Threshold = 0.5f, int Octaves = 3, uint Seed = 0u) : WorldLatticeFill;
+    public sealed record Noise(float Value, int Frequency, float Threshold, int Octaves, uint Seed = 0u) : WorldLatticeFill;
     /// <summary>Scattered discs: one jittered point per <paramref name="Spacing"/>-cell block (integer-hash offset),
     /// and every cell within <paramref name="Radius"/> cells of a point takes <paramref name="Value"/> -- the CPU
     /// boot-fill sibling of the renderer's CellJitter scatter.</summary>

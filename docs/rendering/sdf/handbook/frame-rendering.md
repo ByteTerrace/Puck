@@ -45,7 +45,7 @@ scatter alone. Screen fidelity fades scatter to zero and removes its pyramid at
 full fidelity. CRT material has no separate brightness knee.
 
 A seat takes its lens from the same active program and presented endpoint as its
-camera: camera mode selects `views.cameraRig`, and a routed seat inherits the
+camera: a seat mode can select a named camera program, and a routed seat inherits the
 destination world's render settings. Placement eligibility uses these composed
 views. Resolved lens settings are values and allocate no objects each frame.
 
@@ -282,13 +282,7 @@ The cadence also rates changing work by its size on screen (`world.rates`,
 perceptible (`SdfUpdateRateTiers`). Each tier is a floor: the item updates at
 least that many times a second of presentation time, whatever the frames' pace.
 The far cascade stands between refreshes at least 30 times a second
-([the shadow cascades](#the-shadow-cascades)); a footprint showing a nested
-portal or session view asks for it at least 30 times a second at or below 120
-display pixels high, 15 at or below 60, 10 at or below 40 and 5 at or below 20, and holds it entirely while its glass
-covers no more than two such steps on either axis of the image showing it
-(`SdfUpdateRateTiers.ViewHeldPixels`), which bounds the held image's error to
-the glass itself ([views](motion-and-views.md)); one showing a screen's source at
-least 30 times a second once the screen stands at or below its image's height
+([the shadow cascades](#the-shadow-cascades)); a nested portal or session uses the refresh rate its quality row assigns to its display share. A zero rate holds a seeded image ([views](motion-and-views.md)). A screen source refreshes at least 30 times a second once the screen stands at or below its image's height
 on the display and 15 at or below half of it (`RenderGraphRefresh.AtLeast` on
 `RenderGraphFootprint.Refresh`, which the scheduler honours as it does a root's
 refresh, the most frequent demand winning); and a body's pose evaluation runs
@@ -621,18 +615,16 @@ but a disc.
   share up to the surface transport's distance, and the sky share up to the far
   distance.
 
-An unauthored world renders the default look: the two-stop gradient `SdfSky`
-starts from and the default atmosphere's fog (`SdfAtmosphere.Default`), read like
-any authored sky. A debug view's lit image is its whole picture, so it passes
-through no atmosphere, the sky evaluates nothing and the composite passes it
-through.
+With no authored sky layers, the sky supplies zero radiance. Import
+`worlds/standard/skies.puck` for a gradient backdrop or a more detailed sky.
+A debug view's lit image bypasses the sky and atmosphere.
 
 ### The atmosphere
 
 `render.atmosphere` is the air between the camera and what it sees, written into
 the sky block's atmosphere lanes (`SdfAtmosphere`, packed by
-`SdfSky.PackAtmosphere`). An absent section is the default look's fog; an
-authored one is exactly the kinds it states, each off at zero:
+`SdfSky.PackAtmosphere`). An absent section gives clear air with unit
+transmittance. Each authored kind is off at zero density or extinction.
 
 - The **fog**, `density` per world unit, alike at every height or, with a
   `height` profile, falling by a factor of e over each `falloff` above its
@@ -648,7 +640,8 @@ authored one is exactly the kinds it states, each off at zero:
   Henyey-Greenstein phase of its `anisotropy`, so it glows toward a low sun. It
   lies before the sky as well as before the surfaces.
 - The **medium**, water below a level `surface`, has its own `extinction` and
-  in-scatter `color`. The fog and the haze fill the air above it, so a ray
+  in-scatter `color` and `luminance`, or a linear RGB `radiance` in nits.
+  The fog and the haze fill the air above it, so a ray
   crossing the surface passes through the air and the water in order, and a
   camera below the surface sees the world and the sky through the water.
 

@@ -55,7 +55,7 @@ pieceKit(name: "marble", collider: sphere(radius: 0.4), mass: 4)
 
 looks [
   {
-    motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     name: "marble"
     scale: 1
     source: creation(prototypeId: marble)

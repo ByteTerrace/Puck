@@ -338,20 +338,20 @@ public sealed partial class WorldRuleHost {
 
                 return 0L;
             case BoardSeatFacet.Pointer:
-                return (((ReadPointerRay(seat: operand.Seat) is { } ray) && WorldTabletopFrame.TryPointerCell(
+                return (((ReadPointerRay(seat: operand.Seat) is { } ray) && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var pointerBoard, out var pointerTopology) && WorldTabletopFrame.TryPointerCell(
                     cell: out var cell,
                     ray: in ray,
-                    surface: operand.Surface,
-                    topology: operand.Topology
+                    surface: FixedQ4816.FromDouble(pointerBoard.Surface),
+                    topology: pointerTopology
                 ))
                     ? cell
                     : -1L);
             default:
-                return ((Host.Body(index: operand.Seat) is { } body)
+                return ((Host.Body(index: operand.Seat) is { } body && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var seatBoard, out var seatTopology))
                     ? WorldTabletopFrame.SeatSide(
-                        engage: operand.Engage,
+                        engage: seatBoard,
                         position: body.FixedPosition,
-                        topology: operand.Topology
+                        topology: seatTopology
                     )
                     : -1L);
         }

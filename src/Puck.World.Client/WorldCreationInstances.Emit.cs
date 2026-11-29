@@ -154,7 +154,7 @@ public sealed partial class WorldCreationInstances {
             document: document,
             hidden: hidden,
             motion: live.Motion,
-            pool: (rootSlot, live.Scale),
+            pool: (rootSlot, 1f),
             tint: null
         );
 
@@ -162,9 +162,8 @@ public sealed partial class WorldCreationInstances {
         // A live creation's geometry is emitted at its own size, in its slots' own units: PackTransforms gives every slot
         // the registration's scale (DynamicTransform.Scale), the bake samples each group in its slot's units and the
         // group's draws scale it, so a body drawn at another size keeps every mesh, and every bound, reach and layout
-        // below is in creation units. Its material layers stay in world units, at the registration's scale, since the
-        // slots' poses the shading reads are world poses.
-        var materialScale = live.Scale;
+        // below is in creation units. Material layers use the same local frame.
+        const float MaterialScale = 1f;
 
         // The mesh rides the registration's root, drawn by the mesh pass rather than emitted into the program; the
         // material is this build's registration of its palette entry.
@@ -192,8 +191,6 @@ public sealed partial class WorldCreationInstances {
         if (document.Noise is not null) {
             // CreationMotionPlan admits relief only when all shapes ride the root. Keep the same composed field
             // as a static stamp, baked once in creation units; PackTransforms alone moves and scales that field.
-            var glass = document.HasGlass;
-            var opaqueHidden = (glass ? shapes.Select((shape, index) => document.IsGlassShape(shape) || (hidden?[index] ?? false)).ToArray() : hidden);
             int MaterialFor(ShapeDocument shape) {
                 var index = -1;
                 if (screenMaterials is not null) {
@@ -203,21 +200,12 @@ public sealed partial class WorldCreationInstances {
                 }
                 var material = (((screenMaterials is { } carried) && (index >= 0) && (carried[index] >= 0))
                     ? carried[index] : paletteIds[(shape.Material ?? 0) % paletteIds.Length]);
-                return WorldPlacementStamper.MaterialForShape(builder, material, shape, materialScale);
+                return WorldPlacementStamper.MaterialForShape(builder, material, shape, MaterialScale);
             }
             int TextMaterial(TextRunDocument run) => paletteIds[(run.Material ?? 0) % paletteIds.Length];
 
-            if ((opaqueHidden is null) || opaqueHidden.Contains(false) || hasText) {
-                WorldPlacementStamper.EmitRootSurface(builder, document, rootSlot, opaqueHidden, hasText, textCatalog,
-                    MaterialFor, TextMaterial, textLayouts: textLayouts);
-            }
-            if (glass) {
-                var glassHidden = shapes.Select((shape, index) => !document.IsGlassShape(shape) || (hidden?[index] ?? false)).ToArray();
-                if (glassHidden.Contains(false)) {
-                    WorldPlacementStamper.EmitRootSurface(builder, document, rootSlot, glassHidden, false, textCatalog,
-                        MaterialFor, TextMaterial, glass: true);
-                }
-            }
+            WorldPlacementStamper.EmitRootSurfaces(builder, document, rootSlot, hidden, hasText, textCatalog,
+                MaterialFor, TextMaterial, textLayouts);
             return;
         }
         var reach = CreationStampEmitter.RenderReach(
@@ -240,7 +228,7 @@ public sealed partial class WorldCreationInstances {
         var coupled = (hasText && !textApart);
 
         if (coupled && (live.Motion.Owners.Length > 0)) {
-            EmitEngravedOwners(builder: builder, document: document, materialScale: materialScale, motion: live.Motion, paletteIds: paletteIds, radius: rootRadius,
+            EmitEngravedOwners(builder: builder, document: document, materialScale: MaterialScale, motion: live.Motion, paletteIds: paletteIds, radius: rootRadius,
                 rootSlot: rootSlot, textCatalog: textCatalog!, textLayouts: textLayouts);
             return;
         }
@@ -299,7 +287,7 @@ public sealed partial class WorldCreationInstances {
                     builder: builder,
                     frame: in frame,
                     inScope: false,
-                    material: WorldPlacementStamper.MaterialForShape(builder, material, placed, materialScale),
+                    material: WorldPlacementStamper.MaterialForShape(builder, material, placed, MaterialScale),
                     shape: placed,
                     shapes: shapes
                 );
@@ -354,7 +342,7 @@ public sealed partial class WorldCreationInstances {
                 fromIndex: index,
                 groupId: groupId,
                 hidden: hidden,
-                materialScale: materialScale,
+                materialScale: MaterialScale,
                 motion: live.Motion,
                 ownInstance: !coupled,
                 paletteIds: paletteIds,

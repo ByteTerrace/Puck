@@ -22,8 +22,8 @@ namespace Puck.World.Client;
 /// </summary>
 public sealed class WorldPerceptionAnchor {
     private readonly int[] m_engagedScreen;
-    private readonly bool[] m_frameToggled = new bool[WorldSeatBindings.SeatCount];
-    private readonly bool[] m_holdView = new bool[WorldSeatBindings.SeatCount];
+    private readonly int[] m_frameCursor = new int[WorldSeatBindings.SeatCount];
+    private readonly IReadOnlyList<WorldScreenEngagementFrame>?[] m_frames = new IReadOnlyList<WorldScreenEngagementFrame>?[WorldSeatBindings.SeatCount];
     private readonly string?[] m_engagedTabletop = new string?[WorldSeatBindings.SeatCount];
     private readonly int[] m_perceivedBody;
 
@@ -96,59 +96,35 @@ public sealed class WorldPerceptionAnchor {
             m_engagedTabletop[slot] = placementId;
         }
     }
-    /// <summary>Publishes the screen seat <paramref name="slot"/> is captured on. Called only from
-    /// <c>WorldSeatContextSync.Publish</c>, beside <see cref="Publish"/>.</summary>
-    /// <param name="slot">The 0-based local seat slot.</param>
-    /// <param name="screenIndex">The engaged screen's index, or -1 for none.</param>
-    public void PublishEngagedScreen(int slot, int screenIndex) {
-        if (((uint)slot) < ((uint)m_engagedScreen.Length)) {
-            if (m_engagedScreen[slot] != screenIndex) {
-                m_frameToggled[slot] = false;
-            }
-
-            m_engagedScreen[slot] = screenIndex;
-        }
+    /// <summary>Publishes the seat's captured screen and authored view sequence.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <param name="screenIndex">The screen index, or -1 for none.</param>
+    /// <param name="frames">The authored sequence, with the initial view first.</param>
+    public void PublishEngagedScreen(int slot, int screenIndex, IReadOnlyList<WorldScreenEngagementFrame>? frames = null) {
+        if ((uint)slot >= (uint)m_engagedScreen.Length) { return; }
+        if (m_engagedScreen[slot] != screenIndex || !ReferenceEquals(m_frames[slot], frames)) { m_frameCursor[slot] = 0; }
+        m_engagedScreen[slot] = screenIndex;
+        m_frames[slot] = frames;
     }
-    /// <summary>Whether seat <paramref name="slot"/>'s view shows the engaged screen's picture alone (the framed screen,
-    /// <c>WorldScreenFraming</c>): it engages a screen and is on the view that engagement starts on, or on the other one
-    /// after <see cref="ToggleFrame"/>. A screen a body carries with a held view (<see cref="PublishHoldView"/>) starts on
-    /// that view, and every other screen on its picture.</summary>
-    /// <param name="slot">The 0-based local seat slot.</param>
-    /// <returns><see langword="true"/> when the seat's view frames the picture; <see langword="false"/> when it engages
-    /// no screen, shows the held view, or is out of range.</returns>
-    public bool ScreenFramed(int slot) => ((((uint)slot) < ((uint)m_engagedScreen.Length)) &&
-        (m_engagedScreen[slot] >= 0) &&
-        (m_holdView[slot] == m_frameToggled[slot]));
-    /// <summary>Switches seat <paramref name="slot"/> between the view its engagement starts on and the other one: the
-    /// framed picture and, on a carried screen with a held view, the camera that shows the body holding the device. The
-    /// choice lasts until the seat's engaged screen changes.</summary>
-    /// <param name="slot">The 0-based local seat slot.</param>
-    /// <returns><see langword="false"/> when the seat engages no screen (or is out of range) and nothing changed.</returns>
+
+    /// <summary>Returns the view selected from the engaged screen's authored sequence.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <returns>The selected view, or the ordinary room view.</returns>
+    public WorldScreenEngagementFrame Frame(int slot) => EngagedScreen(slot) >= 0 && m_frames[slot] is { Count: > 0 } frames
+        ? frames[m_frameCursor[slot]]
+        : WorldScreenEngagementFrame.Room;
+
+    /// <summary>Returns whether the seat selected the screen's picture view.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <returns>Whether the seat frames the picture.</returns>
+    public bool ScreenFramed(int slot) => Frame(slot) == WorldScreenEngagementFrame.Picture;
+
+    /// <summary>Advances the seat to the next authored frame and wraps at the end.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <returns>Whether an alternate frame was available.</returns>
     public bool ToggleFrame(int slot) {
-        if (
-            (((uint)slot) >= ((uint)m_engagedScreen.Length)) ||
-            (m_engagedScreen[slot] < 0)
-        ) {
-            return false;
-        }
-
-        m_frameToggled[slot] = !m_frameToggled[slot];
-
+        if (EngagedScreen(slot) < 0 || m_frames[slot] is not { Count: > 1 } frames) { return false; }
+        m_frameCursor[slot] = (m_frameCursor[slot] + 1) % frames.Count;
         return true;
-    }
-    /// <summary>Whether seat <paramref name="slot"/>'s engaged screen has a held view this frame
-    /// (<see cref="PublishHoldView"/>).</summary>
-    /// <param name="slot">The 0-based local seat slot.</param>
-    /// <returns><see langword="true"/> when a body carries the screen and its carry authors a camera.</returns>
-    public bool HoldView(int slot) => ((((uint)slot) < ((uint)m_holdView.Length)) && m_holdView[slot]);
-    /// <summary>Publishes whether seat <paramref name="slot"/>'s engaged screen is carried by a body this frame with a
-    /// held view to show it on (<see cref="WorldScreenCarry.Camera"/>). Called only from the frame presenter, which
-    /// resolves the carry.</summary>
-    /// <param name="slot">The 0-based local seat slot.</param>
-    /// <param name="holdView"><see langword="true"/> when the engaged screen has a held view this frame.</param>
-    public void PublishHoldView(int slot, bool holdView) {
-        if (((uint)slot) < ((uint)m_holdView.Length)) {
-            m_holdView[slot] = holdView;
-        }
     }
 }

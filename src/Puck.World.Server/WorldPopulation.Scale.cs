@@ -25,7 +25,7 @@ public sealed partial class WorldPopulation {
         var slot = WorldBodyStateReads.PlanFor(definition: definition).Scale;
         var scaling = (slot >= 0);
 
-        if (!scaling && !m_scaling) {
+        if (!scaling && !m_scaling && m_bodySpaces.Count == 0) {
             return;
         }
 
@@ -73,8 +73,10 @@ public sealed partial class WorldPopulation {
             return;
         }
 
+        var frameScale = m_entries[index].PlacementId is { } id && m_spaceMembers is not null && m_spaceMembers.TryGetValue(id, out var root)
+            ? m_bodySpaces[root].Current.FixedScale : FixedQ4816.One;
         if ((slot < 0) || !m_entries[index].Active) {
-            body.SetScale(value: FixedQ4816.One);
+            body.SetScale(value: frameScale);
 
             return;
         }
@@ -82,7 +84,7 @@ public sealed partial class WorldPopulation {
         var asked = m_actionStateLane.Counter(
             ordinal: index,
             slot: slot
-        );
+        ) * frameScale;
 
         if (!holdGrowthByClearance) {
             body.SetScale(value: asked);
@@ -98,7 +100,7 @@ public sealed partial class WorldPopulation {
 
         if (taken != asked) {
             body.ApplyClearanceScale(
-                raw: taken.Value,
+                raw: (taken / frameScale).Value,
                 slot: slot
             );
         }

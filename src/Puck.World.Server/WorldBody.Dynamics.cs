@@ -1,14 +1,23 @@
 using Puck.Maths;
+using Puck.Physics.Motion;
 
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
-    // The exact simulation rate a compiled follower step was bound at (TicksPerSecond / StepTicks — an exact integer
-    // division by construction: FixedWorldKit.Compile derives StepTicks as FixedTickConversion.TicksPerSecond /
-    // simulationRateHz, and the world's own simulationRateHz is validated to divide it exactly). Multiplying a target
-    // delta by this integer Hz is the ZOH target-velocity term x' = (target − previous) / dt.
+    private SecondOrderDynamics m_followerSource;
+    private SecondOrderStep m_localFollower;
+
+    private SecondOrderStep FollowerStep(in FixedMotionDynamics dynamics, ulong ticks) {
+        if (ticks == dynamics.Planar.StepTicks) { return dynamics.Planar; }
+        if (ticks != m_localFollower.StepTicks || dynamics.Source != m_followerSource) {
+            m_followerSource = dynamics.Source;
+            m_localFollower = dynamics.Source.Compile(ticks, dynamics.Planar.TicksPerSecond);
+        }
+        return m_localFollower;
+    }
+
     private static FixedQ4816 StepRateHz(in SecondOrderStep step) =>
-        FixedQ4816.FromInteger(value: unchecked((long)(step.TicksPerSecond / step.StepTicks)));
+        new((long)(((UInt128)step.TicksPerSecond << FixedQ4816.FractionBitCount) / step.StepTicks));
     // Advances the planar dynamics follower by one step and writes m_planarVelocity from it, magnitude-clamped to
     // the resolved planar move speed (sprint included, never the CURRENT target's own magnitude — a released stick's
     // target is zero, and clamping to that would snap the coast-down to zero instead of letting it decay through the

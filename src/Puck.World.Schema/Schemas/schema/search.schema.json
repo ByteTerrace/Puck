@@ -65,13 +65,13 @@
             "default": null
           },
           "shapes": {
-            "description": "The candidate shapes the walk enumerates, in declared order, ahead of token and target/direction; absent or empty, the one default shape (Relocate, displace: true).",
+            "description": "The candidate shapes the walk enumerates, in declared order, ahead of token and target or direction. Omission or an empty list yields no candidates.",
             "type": [
               "array",
               "null"
             ],
             "items": {
-              "description": "One authored candidate shape a search job enumerates, ahead of token and target/direction in the walk\u0027s fixed order. Every shape but Drop requires the walked token on the board; Drop requires it off. Absent from Shapes, a job\u0027s default and only shape is Relocate with displace: true \u2014 the one candidate this section always ran.",
+              "description": "One authored candidate shape a search job enumerates, ahead of token and target/direction in the walk\u0027s fixed order. Every shape but Drop requires the walked token on the board; Drop requires it off.",
               "type": [
                 "object",
                 "null"
@@ -81,7 +81,7 @@
               ],
               "anyOf": [
                 {
-                  "description": "One own token moves onto any other cell of the board, or, with Moves, onto a cell one of the patterns that apply to it reaches. Displace (default true) evicts whatever token already stood on the target \u2014 the section\u0027s original, unconditional behavior; false leaves it standing, so a judge rule that reads two tokens sharing a cell decides the candidate itself.",
+                  "description": "One own token moves onto any other cell of the board, or, with Moves, onto a cell one of the patterns that apply to it reaches. Displace evicts tokens already on the target. By default both tokens stand on the destination and the judge decides whether the move is legal.",
                   "properties": {
                     "$type": {
                       "const": "relocate"
@@ -89,7 +89,7 @@
                     "displace": {
                       "description": "Whether the token standing on the target leaves the board.",
                       "type": "boolean",
-                      "default": true
+                      "default": false
                     },
                     "codes": {
                       "description": "An integer row keyed by the tokens holding each token\u0027s code, which a pattern naming codes reads; required when one does.",
@@ -173,7 +173,7 @@
                   "title": "WorldSearchShapeDrop"
                 },
                 {
-                  "description": "The walked token steps two cells along one topology direction, over a token standing on the intermediate cell onto an empty destination; a direction with no such occupied intermediate, or whose destination is not empty, is not a candidate. Past MaxHops 1 (the default, this shape\u0027s original single hop, which evicts the token it steps over), one candidate chains 1..MaxHops such hops as a single move, never revisiting a cell of the chain (the token\u0027s own starting cell included) and evicting nothing along the way.",
+                  "description": "The walked token steps two cells along one topology direction, over a token standing on the intermediate cell onto an empty destination; a direction with no such occupied intermediate, or whose destination is not empty, is not a candidate. With MaxHops greater than 1, one candidate chains up to that many hops without revisiting a landing or the starting cell.",
                   "properties": {
                     "$type": {
                       "const": "jump"
@@ -192,6 +192,11 @@
                       "description": "How many hops one candidate may chain.",
                       "type": "integer",
                       "default": 1
+                    },
+                    "displace": {
+                      "description": "Whether each hop evicts the tokens it passes over.",
+                      "type": "boolean",
+                      "default": false
                     }
                   },
                   "required": [
@@ -218,7 +223,7 @@
                   "title": "WorldSearchShapeTandem"
                 },
                 {
-                  "description": "The walked token relocates onto any other cell, evicting what stood there, and its own code in Codes becomes one of To \u2014 one candidate per (cell, code). The judge decides where a code may change; the shape only offers the change.",
+                  "description": "The walked token relocates onto any other cell and its own code in Codes becomes one of To \u2014 one candidate per (cell, code). The judge decides where a code may change; the shape only offers the change.",
                   "properties": {
                     "$type": {
                       "const": "promote"
@@ -233,6 +238,11 @@
                       "items": {
                         "type": "integer"
                       }
+                    },
+                    "displace": {
+                      "description": "Whether the tokens standing on the target leave the board.",
+                      "type": "boolean",
+                      "default": false
                     }
                   },
                   "required": [

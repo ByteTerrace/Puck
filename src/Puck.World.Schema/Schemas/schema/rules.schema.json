@@ -108,7 +108,7 @@
                     "retainCurrent": {
                       "description": "Spend one inspection on the current individual first. If still perceptible and eligible, reserve one retained slot for it. A budget of one can spend all attention on the incumbent.",
                       "type": "boolean",
-                      "default": true
+                      "default": false
                     }
                   },
                   "required": [

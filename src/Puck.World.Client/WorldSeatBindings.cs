@@ -424,7 +424,7 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         m_contextInstalls[slot] = (reads.Mirror?.Installs ?? 0);
     }
     // Whether the authority's mirrored selection targets the camera control application.
-    private bool PublishesCameraTarget(int slot, IReadOnlyList<WorldSeatModeFamily> families) {
+    private string? SelectedModeCamera(int slot, IReadOnlyList<WorldSeatModeFamily> families) {
         // Indexed, since the lists are interfaces and a foreach over one boxes its enumerator.
         for (var at = 0; (at < families.Count); at++) {
             var family = families[at];
@@ -444,24 +444,13 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
             for (var index = 0; (index < states.Count); index++) {
                 var state = states[index];
 
-                if (
-                    string.Equals(
-                    a: state.Name,
-                    b: published,
-                    comparisonType: StringComparison.Ordinal
-                ) &&
-                    string.Equals(
-                    a: state.Target,
-                    b: WorldSeatModeState.CameraTarget,
-                    comparisonType: StringComparison.Ordinal
-                )
-                ) {
-                    return true;
+                if (state.Name == published && state.Camera is { } camera) {
+                    return camera;
                 }
             }
         }
 
-        return false;
+        return null;
     }
     private void RecomposeSeat(int slot) {
         var label = $"seat {(slot + 1)}";
@@ -1149,23 +1138,27 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         )
         );
     }
-    /// <summary>Returns a value indicating whether seat <paramref name="slot"/> builds: its
-    /// <see cref="WorldContextFamilies.Editor"/> family holds <see cref="WorldContextFamilies.EditorBuild"/>.</summary>
-    /// <param name="slot">The 0-based seat slot.</param>
-    public bool IsBuilding(int slot) => string.Equals(
-        a: ModeState(family: WorldContextFamilies.Editor, slot: slot),
-        b: WorldContextFamilies.EditorBuild,
-        comparisonType: StringComparison.Ordinal
-    );
-    /// <summary>Returns a value indicating whether seat <paramref name="slot"/>'s currently published state, on any
-    /// AUTHORED family its routed document declares, targets <see cref="WorldSeatModeState.CameraTarget"/> — the
-    /// frame source's own condition for resolving <see cref="WorldViewDefaults.CameraRig"/> instead of
-    /// <see cref="WorldViewDefaults.SeatRig"/>.</summary>
-    /// <param name="slot">The 0-based seat slot.</param>
-    public bool IsCameraModeActive(int slot) => ((((uint)slot) < SeatCount) && PublishesCameraTarget(
-        families: m_definitions[slot].SeatModes,
-        slot: slot
-    ));
+    /// <summary>Returns whether the seat is in build mode.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <returns>Whether the editor mode is active.</returns>
+    public bool IsBuilding(int slot) => EditorMode(slot) is { } mode && ModeState(slot, mode.Family) == mode.ActiveState;
+
+    /// <summary>Returns the editor mode declared by this seat's routed world.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <returns>The editor mode, or null when omitted.</returns>
+    public WorldEditorMode? EditorMode(int slot) => (uint)slot < SeatCount ? m_definitions[slot].EditorRaw?.Mode : null;
+
+    /// <summary>Returns the view program named by the seat's published mode.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <returns>The selected program name, or null.</returns>
+    public string? ModeCamera(int slot) => (uint)slot < SeatCount
+        ? SelectedModeCamera(slot, m_definitions[slot].SeatModes)
+        : null;
+
+    /// <summary>Returns whether a published mode selects a view program for the seat.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <returns>Whether the mode names a program.</returns>
+    public bool IsCameraModeActive(int slot) => ModeCamera(slot) is not null;
     /// <summary>The seat's currently published state for an authored mode family, or <see langword="null"/> when the
     /// family has never been published. An authoritative family waits for its routed input publication.</summary>
     /// <param name="slot">The 0-based seat slot.</param>
@@ -1212,7 +1205,6 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
             families: m_definitions[slot].SeatModes,
             slot: slot
         );
-        m_contextStates[slot][WorldContextFamilies.Editor] = WorldContextFamilies.EditorPlay;
         DeriveActiveGroup(slot: slot);
     }
     /// <inheritdoc/>
@@ -1562,14 +1554,9 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
 
         return false;
     }
-    /// <summary>Resolves the AUTHORED family and state that compose seat <paramref name="slot"/>'s camera control
-    /// application — the first state, in document order, whose <see cref="WorldSeatModeState.Target"/> is
-    /// <see cref="WorldSeatModeState.CameraTarget"/>. <see langword="null"/> when the seat's routed document declares
-    /// no such state.</summary>
-    /// <param name="slot">The 0-based seat slot.</param>
-    /// <returns>The family and its camera-targeting state.</returns>
-    /// <remarks>The one lookup a no-token Free Cam binding resolves through, so a wheel sector and an explicit
-    /// <c>player.mode</c> line compose the identical application.</remarks>
+    /// <summary>Finds a possession with an authored camera for the camera shortcut.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <returns>The family and its camera state, or null.</returns>
     public (WorldSeatModeFamily Family, WorldSeatModeState State)? TryResolveCameraMode(int slot) {
         if (((uint)slot) >= SeatCount) {
             return null;
@@ -1577,11 +1564,7 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
 
         foreach (var family in m_definitions[slot].SeatModes) {
             foreach (var state in family.States) {
-                if (string.Equals(
-                    a: state.Target,
-                    b: WorldSeatModeState.CameraTarget,
-                    comparisonType: StringComparison.Ordinal
-                )) {
+                if (state.Camera is not null && state.PlacementFor(slot) is not null) {
                     return (Family: family, State: state);
                 }
             }
@@ -1589,23 +1572,14 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
 
         return null;
     }
-    /// <summary>Resolves a seat-mode family <c>player.mode</c> may flip by name for seat <paramref name="slot"/>: the
-    /// built-in <see cref="EditorFamily"/>, or an AUTHORED (world-declared) family of the seat's currently routed
-    /// document. The other built-in families (roster, engagement, layout) are never resolved here; they are not
-    /// player-settable.</summary>
-    /// <param name="slot">The 0-based seat slot.</param>
-    /// <param name="family">The family name to resolve.</param>
-    public WorldSeatModeFamily? TryResolveMode(int slot, string family) => ((((uint)slot) < SeatCount)
-        ? (string.Equals(a: family, b: WorldContextFamilies.Editor, comparisonType: StringComparison.Ordinal)
-            ? EditorFamily
-            : FindSeatMode(
-                definition: m_definitions[slot],
-                family: family
-            ))
-        : null
-    );
+    /// <summary>Resolves a family of the seat's routed world.</summary>
+    /// <param name="slot">The local seat slot.</param>
+    /// <param name="family">The family name.</param>
+    /// <returns>The authored family, or null.</returns>
+    public WorldSeatModeFamily? TryResolveMode(int slot, string family) =>
+        (uint)slot < SeatCount ? FindSeatMode(m_definitions[slot], family) : null;
 
-    /// <summary>Returns whether a mode family selects simulation input or a camera control application, so its
+    /// <summary>Returns whether a mode family selects simulation input or composes a control application, so its
     /// selection and publication belong to the seat's authority.</summary>
     /// <param name="slot">The 0-based seat slot.</param>
     /// <param name="family">The family name.</param>
@@ -1616,7 +1590,7 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
     private static bool IsAuthoritativeMode(WorldDefinition definition, string family) {
         if (FindSeatMode(definition, family) is { } seatMode) {
             foreach (var state in seatMode.States) {
-                if (state.Target == WorldSeatModeState.CameraTarget) { return true; }
+                if (state.Possess is { Count: > 0 }) { return true; }
             }
         }
         if (definition.InputModes is { } modes) {
@@ -1627,13 +1601,6 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         return false;
     }
 
-    /// <summary>Gets the built-in editor family as a mode family: <see cref="WorldContextFamilies.EditorPlay"/> and
-    /// <see cref="WorldContextFamilies.EditorBuild"/>, starting in play, neither targeting a camera.</summary>
-    public static WorldSeatModeFamily EditorFamily { get; } = new(
-        DefaultState: WorldContextFamilies.EditorPlay,
-        Name: WorldContextFamilies.Editor,
-        States: [new WorldSeatModeState(Name: WorldContextFamilies.EditorPlay), new WorldSeatModeState(Name: WorldContextFamilies.EditorBuild)]
-    );
 
     /// <summary>Checks a prospective live session layer against the seat's actual current composition and routed
     /// channel table without installing it. Stale route-local rows in older layers receive the same surgical filtering
@@ -1842,7 +1809,6 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
             m_contextStates[slot] = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
                 [WorldContextFamilies.Roster] = WorldContextFamilies.RosterUnjoined,
                 [WorldContextFamilies.Engagement] = WorldContextFamilies.EngagementNone,
-                [WorldContextFamilies.Editor] = WorldContextFamilies.EditorPlay,
                 [WorldContextFamilies.Pointer] = WorldContextFamilies.PointerNone,
             };
             m_seatContexts[slot] = (seedDocument.Contexts ?? []);

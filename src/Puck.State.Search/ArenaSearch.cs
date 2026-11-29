@@ -84,18 +84,18 @@ public sealed partial class ArenaSearch {
     // One ply of the walk: the root, a move ply, or a chance ply. A chance ply enumerates outcomes through its
     // candidate cursor and folds a weighted sum instead of a maximum; the rest of its window goes unused.
     private sealed class Level {
-        public long Alpha = -SearchCapacity.MateScore;
+        public long Alpha = -SearchCapacity.TerminalScoreBound;
 
         public long AlphaEntry;
         public long BaseTurn;
 
-        public long Best = -SearchCapacity.MateScore;
+        public long Best = -SearchCapacity.TerminalScoreBound;
         public int BestTarget = -1;
         public int BestToken = -1;
-        public long Beta = SearchCapacity.MateScore;
+        public long Beta = SearchCapacity.TerminalScoreBound;
 
         // The outcomes folded so far, each value times its weight, and the weight they carried. The sum is exact:
-        // a baked table's whole weight fits one word, so values of MateScore magnitude under it stay inside 128 bits
+        // a baked table's whole weight fits one word, so values of TerminalScoreBound magnitude under it stay inside 128 bits
         // however many outcomes share it.
         public Int128 ChanceSum;
         public ulong ChanceWeight;
@@ -1133,11 +1133,11 @@ public sealed partial class ArenaSearch {
     // every pass, and the running negamax result starts over at the terminal sentinel. The caller owns PassDepth.
     private static void ResetPass(Job job) {
         job.Active = 0;
-        job.Alpha = -SearchCapacity.MateScore;
-        job.Best = -SearchCapacity.MateScore;
+        job.Alpha = -SearchCapacity.TerminalScoreBound;
+        job.Best = -SearchCapacity.TerminalScoreBound;
         job.BestTarget = -1;
         job.BestToken = -1;
-        job.Beta = SearchCapacity.MateScore;
+        job.Beta = SearchCapacity.TerminalScoreBound;
         job.Root.ChanceSum = Int128.Zero;
         job.Root.ChanceWeight = 0UL;
         job.Count = 0L;

@@ -43,7 +43,6 @@ public sealed class CrossingReplayTravellerLawTests {
                     $"planar={state.PlanarVelocity}",
                     $"vertical={state.VerticalVelocity}",
                     $"turn={population.TravelTurn(index: slot)}",
-                    $"rig={population.CatalogRig(index: slot)}",
                     $"census={population.SimulatedCount}",
                 ]);
             }

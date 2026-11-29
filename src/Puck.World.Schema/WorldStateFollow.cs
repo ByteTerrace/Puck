@@ -8,9 +8,7 @@ namespace Puck.World;
 /// discloses to this one, and only that world writes it. The world it follows is a global destination this document
 /// declares; its authority observes that world as a session and adopts the delivered value at a tick boundary, as an
 /// ordinary state write its tape records, whenever this row no longer reads what the followed row reads. One value
-/// therefore has one writer, the authority that owns it, wherever it is read: the moon's day is the debug world's day,
-/// a lever's pull in one world is a fact the other world's rules read, and neither world reaches into the other's
-/// state.
+/// has one writer, the authority that owns it. Rules can read the adopted value on either authority.
 /// </summary>
 /// <remarks>
 /// <para>Between adoptions the row moves by its own trait, so a followed row that advances (a day) authors the advance

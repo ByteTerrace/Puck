@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.SignedDistance;
 using Xunit;
@@ -13,7 +12,7 @@ public sealed class SdfLightAndSkyLayoutLawTests {
 
         sky.Block.Ambient = .375f;
         sky.Block.Reflection = .625f;
-        sky.Pack(SdfLights.Default(), 40f, new SdfSkyDetails(), out var block, new SdfSkyLayer[SdfSky.MaxLayers]);
+        sky.Pack(new SdfLights(), 40f, new SdfSkyDetails(), out var block, new SdfSkyLayer[SdfSky.MaxLayers]);
         var bytes = MemoryMarshal.AsBytes(span: MemoryMarshal.CreateReadOnlySpan(length: 1, reference: ref block));
         var structure = SdfKernelInterfaces.LightAndSkyTables.Single(predicate: m => (m.Name == SdfKernelInterfaces.Sky)).Structure!;
 
@@ -23,12 +22,11 @@ public sealed class SdfLightAndSkyLayoutLawTests {
         Assert.DoesNotContain(collection: SdfKernelInterfaces.LightAndSkyTables, filter: m => m.Name.Contains(comparisonType: StringComparison.OrdinalIgnoreCase, value: "softbox"));
     }
     [Fact]
-    public void DefaultLightsContainOnlyTheSunAndAmbientComesFromTheSky() {
-        var lights = SdfLights.Default();
+    public void DefaultLightsHaveNoDirectLights() {
+        var lights = new SdfLights();
 
-        Assert.Equal(1, lights.Count);
-        Assert.Equal(SdfLightKind.Directional, lights[0].Kind);
-        Assert.Equal(Vector3.One, lights[0].Color);
+        Assert.Equal(0, lights.Count);
+        Assert.Equal(0, lights.ShadowSlots.SlotCount);
         Assert.DoesNotContain("Hemisphere", Enum.GetNames<SdfLightKind>());
     }
 }

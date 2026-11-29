@@ -63,15 +63,8 @@
             "description": "When set, engaging the screen first boots the selected magazine entry (the \u0022walk over, press the button, the screen lights\u0022 gesture), so the interaction is one act rather than an insert then an engage.",
             "type": "boolean"
           },
-          "engageChannel": {
-            "description": "The world-event channel whose arrival on a body engages this screen, or null (the default) for a route that does not answer gestures. The author chooses this name freely; the engine never special-cases a spelling. Omitted from the wire when null.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "cycleChannel": {
-            "description": "Same, for advancing the magazine selector. Omitted from the wire when null.",
+            "description": "Channel for advancing the magazine selector.",
             "type": [
               "string",
               "null"
@@ -91,7 +84,7 @@
             }
           },
           "kit": {
-            "description": "The Name whose Pad map an application onto this screen wears, or null for the engine\u0027s default pad map. The named kit must carry a pad map \u2014 refused by name otherwise. Omitted from the wire when null.",
+            "description": "The Name whose Pad map an application onto this screen uses. A missing or empty map forwards no pad input. Omitted from the wire when null.",
             "type": [
               "string",
               "null"
@@ -186,6 +179,39 @@
             "items": {
               "$ref": "./common.schema.json#/$defs/WorldPointerRegion"
             }
+          },
+          "interaction": {
+            "$ref": "./common.schema.json#/$defs/WorldRouteInteraction",
+            "description": "Optional input edges for composing and releasing this route."
+          },
+          "distance": {
+            "$ref": "./common.schema.json#/$defs/WorldRouteDistance",
+            "description": "Metric for measuring the route\u0027s reach."
+          },
+          "holderOnly": {
+            "description": "Whether a carried screen is usable only by its current holder.",
+            "type": "boolean"
+          },
+          "frames": {
+            "description": "The initial view followed by the views selected by successive frame commands. Omission keeps the room view.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "A view of an engaged screen and its surroundings.",
+              "enum": [
+                "Room",
+                "Picture",
+                "Held"
+              ],
+              "title": "WorldScreenEngagementFrame",
+              "x-enumDescriptions": {
+                "Room": "The seat\u0027s ordinary view.",
+                "Picture": "The picture fitted to the seat\u0027s viewport.",
+                "Held": "The screen\u0027s authored carried-device camera, when available."
+              }
+            }
           }
         },
         "additionalProperties": false,
@@ -247,7 +273,7 @@
             "default": 0
           },
           "wrap": {
-            "description": "Whether advancing past the last entry returns to the first (the arcade cabinet\u0027s wrapping cycle); when false the selector clamps at both ends.",
+            "description": "Whether advancing past the last entry returns to the first; when false the selector clamps at both ends.",
             "type": "boolean",
             "default": true
           }
@@ -335,6 +361,22 @@
       },
       "material": {
         "description": "The id of the screen material (WorldScreenMaterial, the document\u0027s screenMaterials) the face draws its picture through, or null for none: the picture as its source made it, filling the face. Refused on a window, which is an opening rather than a display. Omitted from the wire when null.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
+      "presentationFrame": {
+        "description": "The placement whose presentation includes this row, independent of its coordinates.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
+      "parent": {
+        "description": "The placement whose coordinates the screen occupies.",
         "type": [
           "string",
           "null"

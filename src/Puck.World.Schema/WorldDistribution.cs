@@ -41,7 +41,7 @@ public abstract record WorldDistributionRegion {
     /// <param name="Threshold">The patch admission level in [0, 1); higher = sparser patches.</param>
     /// <param name="Octaves">Octave count, 1..4.</param>
     /// <param name="Seed">The hash seed, folded with the world seed.</param>
-    public sealed record Noise(float CellSize, int Width, int Depth, int Frequency, float Threshold = 0.5f, int Octaves = 3, uint Seed = 0u) : WorldDistributionRegion;
+    public sealed record Noise(float CellSize, int Width, int Depth, int Frequency, float Threshold, int Octaves, uint Seed = 0u) : WorldDistributionRegion;
     /// <summary>One jittered instance per <paramref name="Spacing"/>-cell block over a placement-local grid,
     /// centered on the placement. The placement twin of <see cref="WorldLatticeFill.Scatter"/>: same integer PCG3D
     /// block jitter, same seed fold — every block materializes exactly the one jittered point (never a filled

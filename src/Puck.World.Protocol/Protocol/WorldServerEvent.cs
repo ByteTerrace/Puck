@@ -16,8 +16,6 @@ namespace Puck.World.Protocol;
 /// excluded from destination-authored census reconciliation.</param>
 /// <param name="PlacementId">The source-local inhabited placement claim, carried only so an aborted detach can restore
 /// the exact admission row; a committed destination admission starts without it.</param>
-/// <param name="CatalogRig">The occupant-owned procedural appearance rig, recorded so replay restores the same shape
-/// even when authority admission selected another population slot.</param>
 /// <param name="TravelTurn">The occupant's accumulated arrival turn (<see cref="WorldFrameIsometry.AccumulateTurn"/>),
 /// recorded so a replayed transferred occupant describes the same turn to an observer that follows it onward.</param>
 /// <param name="RemoteHuman">Whether a remote human occupies the body, as opposed to a census or inhabitant body that
@@ -25,7 +23,7 @@ namespace Puck.World.Protocol;
 /// <paramref name="Source"/> cannot tell the two apart, and every occupancy rule keys on it.</param>
 /// <param name="AdmissionTrust">The exact trust policy identity that authenticated the peer.</param>
 /// <param name="Tier">The disclosure entitlement admitted with this connection.</param>
-public readonly record struct WorldPeerEventEntry(int BodyIndex, int Generation, IntentSource Source, Principal Identity, string IdentityDomain, string IdentitySubject, bool AuthorityTransferred, string? PlacementId, byte CatalogRig, Puck.Maths.FixedQ4816 TravelTurn, bool RemoteHuman, WorldAdmissionTrustIdentity? AdmissionTrust = null, WorldDisclosureTier Tier = WorldDisclosureTier.Frames);
+public readonly record struct WorldPeerEventEntry(int BodyIndex, int Generation, IntentSource Source, Principal Identity, string IdentityDomain, string IdentitySubject, bool AuthorityTransferred, string? PlacementId, Puck.Maths.FixedQ4816 TravelTurn, bool RemoteHuman, WorldAdmissionTrustIdentity? AdmissionTrust = null, WorldDisclosureTier Tier = WorldDisclosureTier.Frames);
 /// <summary>Server-authored entries in the same ordered domain as submissions. They are not submission payloads and
 /// can never arrive from a client.</summary>
 public abstract record WorldServerEvent {

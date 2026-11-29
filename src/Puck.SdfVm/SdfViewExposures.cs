@@ -15,8 +15,8 @@ namespace Puck.SdfVm;
 /// over once the frame that drew it completes (<see cref="Publish"/>), a few frames after it rendered. The exposure holds
 /// while the reading stays within the dead band (<see cref="SdfExposure.Band"/>) of the one it last settled on, and once
 /// a reading leaves the band it follows the meter, easing over presentation time, until it settles again; after a camera
-/// cut it holds until a reading the view rendered after the cut lands, then snaps to it, so the exposure after a teleport
-/// depends only on the destination's picture. A view that publishes its luminance partially exposed
+/// cut the first destination reading replaces the old target. An already presented view adapts to it at the author's
+/// rate, including when the destination's own camera lighting arrives. A view that publishes its luminance partially exposed
 /// (<see cref="SdfViewSnapshot.Unexposed"/>) still takes its exposure, which divides its display-referred terms, while
 /// its composite applies the window share of it (<see cref="SdfPhotometry.WindowAdaptation"/>); it meters its own image
 /// at its whole exposure. Presentation only: no value here reaches simulation state.
@@ -41,7 +41,11 @@ public sealed class SdfViewExposures {
         internal float LightScale;
         internal float AirLight;
         internal LightRows Light;
+        internal double? SampleTransitionAt;
+        internal float HeldAirLight;
+        internal LightRows HeldLight;
         internal bool Sampled;
+        internal SdfCameraSampleSource LastSample;
         internal string? SampleSource;
         internal double StagedAt;
         internal long StagedFrame;
@@ -199,22 +203,26 @@ public sealed class SdfViewExposures {
         m_views[index].StagedAt = m_clock;
         // Another view in the slot is a cut: a new generation, whose camera sample and meter the slot owes afresh. The last
         // sample's light holds, as the exposure does, until the cut's own sample arrives (SampleCamera).
-        if (view.Cut != m_views[index].Cut) {
+        var cut = view.Cut != m_views[index].Cut;
+        if (cut) {
             m_views[index].Cut = view.Cut;
             m_views[index].Generation++;
             m_views[index].SampleOwed = true;
             m_views[index].MeterOwed = true;
+            m_views[index].SampleTransitionAt = null;
         }
-        // Another residency renders the view and meters it there; its camera is in that world's coordinates.
-        if (view.Elsewhere) {
-            m_views[index].SampleSource = "elsewhere";
-            m_views[index].MeterSource = "elsewhere";
-            m_views[index].Multiplier = SdfPhotometry.ExposureOf(ev100: (float.IsFinite(f: m_views[index].Ev100) ? m_views[index].Ev100 : exposure.Ev100));
+        if (!view.HasDisplayDemand) {
+            var source = view.Elsewhere ? "elsewhere" : "undisplayed";
+            m_views[index].SampleSource = source;
+            m_views[index].MeterSource = source;
+            m_views[index].Multiplier = exposure.GainAt(ev100: (float.IsFinite(f: m_views[index].Ev100) ? m_views[index].Ev100 : exposure.Ev100));
             m_views[index].LightScale = SdfPhotometry.StoredLightScale(held: m_views[index].LightScale, multiplier: m_views[index].Multiplier);
             return;
         }
-        SampleCamera(index: index, irradiance: irradiance, view: view);
+        SampleCamera(index: index, irradiance: irradiance, view: view, cut: cut);
 
+        // Time spent waiting for the destination histogram belongs to the previous exposure.
+        if (m_views[index].MeterOwed) { seconds = 0f; }
         var snap = Meter(exposure: in exposure, index: index);
         var ev100 = exposure.Ev100;
 
@@ -230,7 +238,7 @@ public sealed class SdfViewExposures {
             }
         }
         m_views[index].Ev100 = ev100;
-        m_views[index].Multiplier = SdfPhotometry.ExposureOf(ev100: ev100);
+        m_views[index].Multiplier = exposure.GainAt(ev100: ev100);
         m_views[index].LightScale = SdfPhotometry.StoredLightScale(held: m_views[index].LightScale, multiplier: m_views[index].Multiplier);
 
         // The meter eases toward the reading it follows; once it arrives, the band holds again.
@@ -239,22 +247,38 @@ public sealed class SdfViewExposures {
             if (m_views[index].MeterEv == m_views[index].HeldEv) { m_views[index].Adapting = false; }
         }
     }
-    // Samples the volume at the view's camera. A failed sample holds the last one's light (none before the first), and
-    // its open sky only within the shot it was taken in: until a sample of the view's current shot arrives (before the
-    // first, and after a cut while SampleOwed) no sky is known open about the camera, so the air takes none. The air never
-    // assumes the open sky: in a closed room the sky's in-scatter outweighs every surface the room lights.
-    private void SampleCamera(int index, SdfMeshIrradiance irradiance, SdfViewSnapshot view) {
+    // A cut can show its own measured light immediately. When the volume first replaces a traced fallback in
+    // an already presented shot, ease from that shot's light. Hold all seven values together across a missed read.
+    private void SampleCamera(int index, SdfMeshIrradiance irradiance, SdfViewSnapshot view, bool cut) {
         Span<Vector3> light = stackalloc Vector3[6];
 
         var sampled = irradiance.TrySampleCamera(fresh: m_views[index].SampleOwed, light: light, position: view.Camera.Position, skyVisibility: out var airLight, source: out var source);
 
         if (sampled) {
+            if (m_views[index].SampleOwed) {
+                // A histogram recorded using the fallback light describes another picture. Let the first
+                // destination-lit image choose the new target, even inside the old target's dead band.
+                m_views[index].Generation++;
+                m_views[index].MeterOwed = true;
+            }
+            if (!cut && m_views[index].Sampled && (m_views[index].SampleOwed ||
+                (source == SdfCameraSampleSource.Probes && m_views[index].LastSample == SdfCameraSampleSource.CameraTrace))) {
+                m_views[index].SampleTransitionAt = m_clock;
+                m_views[index].HeldLight = m_views[index].Light;
+                m_views[index].HeldAirLight = m_views[index].AirLight;
+            }
             m_views[index].SampleOwed = false;
             m_views[index].Sampled = true;
-            m_views[index].AirLight = airLight;
-            for (var axis = 0; (axis < 6); axis++) { m_views[index].Light[axis] = new Vector4(value: light[axis], w: 1f); }
-        } else if (m_views[index].SampleOwed || !m_views[index].Sampled) {
-            m_views[index].AirLight = 0f;
+            m_views[index].LastSample = source;
+            var share = m_views[index].SampleTransitionAt is { } start
+                ? m_exposure.Adapt(0f, 1f, (float)(m_clock - start))
+                : 1f;
+            if (share >= 1f) { m_views[index].SampleTransitionAt = null; }
+            m_views[index].AirLight = share < 1f ? float.Lerp(m_views[index].HeldAirLight, airLight, share) : airLight;
+            for (var axis = 0; axis < 6; axis++) {
+                var target = new Vector4(light[axis], 1f);
+                m_views[index].Light[axis] = share < 1f ? Vector4.Lerp(m_views[index].HeldLight[axis], target, share) : target;
+            }
         }
         m_views[index].SampleSource = (source switch {
             SdfCameraSampleSource.Probes => "probes",
@@ -263,8 +287,8 @@ public sealed class SdfViewExposures {
         });
     }
     // Takes the view's newest image reading, settled for the local adaptation it was shaded with, and moves the band: a
-    // reading after a cut (or the first) snaps the meter to it, a reading beyond the band from the one held starts
-    // following, and a reading while following is followed. Returns whether the meter snapped.
+    // first reading initializes the meter. A new generation takes its own target even within the old dead
+    // band. A meter already displayed approaches that target at its authored adaptation rate.
     private bool Meter(in SdfExposure exposure, int index) {
         Span<uint> words = stackalloc uint[SdfExposure.MeterWords];
 
@@ -280,10 +304,11 @@ public sealed class SdfViewExposures {
             m_views[index].MeterSource = "image";
             if (m_views[index].MeterOwed || !float.IsFinite(f: m_views[index].HeldEv)) {
                 m_views[index].MeterOwed = false;
-                m_views[index].Adapting = false;
                 m_views[index].HeldEv = reading;
-                m_views[index].MeterEv = reading;
-                return true;
+                var first = !float.IsFinite(m_views[index].MeterEv);
+                m_views[index].Adapting = !first;
+                if (first) { m_views[index].MeterEv = reading; }
+                return first;
             }
             if (m_views[index].Adapting || (MathF.Abs(x: (reading - m_views[index].HeldEv)) > exposure.Band)) {
                 m_views[index].Adapting = true;
@@ -315,8 +340,7 @@ public sealed class SdfViewExposures {
     }
     /// <summary>Returns the share of the sky the air about a view's camera sees open, which scales the sky's in-scatter
     /// into the view's atmosphere, staging the view on its first read in the frame: one in the open, held at its last
-    /// sample while the volume cannot answer within the same shot, and zero until a camera sample of the view's current
-    /// shot arrives (before its first, and after a cut), since no sky is then known open about the camera.</summary>
+    /// sample while the volume cannot answer, and zero until the first sample.</summary>
     /// <param name="view">The view's index in the frame's views.</param>
     /// <returns>The share, in [0, 1]; zero for a view the frame does not hold.</returns>
     public float AirLightOf(int view) {

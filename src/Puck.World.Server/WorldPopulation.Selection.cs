@@ -76,6 +76,7 @@ public sealed partial class WorldPopulation {
         var rebound = (!ReferenceEquals(objA: m_bodyCellDefinition, objB: definition) || (m_bodyCellBinding != m_actionStateLane.Binding));
 
         if (rebound) {
+            m_actionStateLane.LocalTimeRateSlot = plan.LocalTimeRate;
             m_bodyCellsWatched = m_actionStateLane.WatchTouches(slots: plan.Watched, watch: m_bodyCellTouches);
             m_bodyCellDefinition = definition;
             m_bodyCellBinding = m_actionStateLane.Binding;

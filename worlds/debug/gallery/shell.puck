@@ -1128,6 +1128,7 @@ template shellPlacements(has) {
     for k in shellStairStoreys {
       placement $"gallery-stair-{stair.id}-{k}" {
         prototype: shellStairPiece(stair, k)
+        presentationFrame: $"gallery-floor-{k}"
         parent: "gallery"
         position [stairCentreX(stair), galleryFloor[k], stairCentreZ(stair)]
         yawDegrees: stair.yaw
@@ -1197,6 +1198,7 @@ template shellPlacements(has) {
   for (bay, n) in shellBays {
     placement $"gallery-bay-{n}" {
       prototype: "gallery-bay"
+      presentationFrame: $"gallery-floor-{bay.level}"
       parent: "gallery"
       position [shellBayAt(bay.face, bay.at, 0)[0], galleryFloor[bay.level], shellBayAt(bay.face, bay.at, 0)[1]]
       yawDegrees: shellBayYaw(bay.face)
@@ -1206,6 +1208,7 @@ template shellPlacements(has) {
   for (bay, n) in shellShaded {
     placement $"gallery-fan-{n}" {
       prototype: $"gallery-fan-{bay.level}"
+      presentationFrame: $"gallery-floor-{bay.level}"
       parent: "gallery"
       position [
         shellBayAt(bay.face, bay.at, 0.26)[0],
@@ -1219,6 +1222,7 @@ template shellPlacements(has) {
     for (z, n) in tallBayZs {
       placement $"gallery-bay-tall-{tier.level}-{n}" {
         prototype: (tier.stained ? "gallery-bay-stained" : "gallery-bay-tall")
+        presentationFrame: (tier.stained ? "gallery-module-stainedGlass" : $"gallery-floor-{tier.level}")
         parent: "gallery"
         position [(galleryWidth - (galleryWall / 2)), galleryFloor[tier.level], z]
         yawDegrees: 270
@@ -1253,6 +1257,7 @@ template shellPlacements(has) {
   for panel in (has.nets ? shellLattices(has) : []) {
     placement $"gallery-lattice-{panel.id}" {
       prototype: shellLatticePrototype(panel)
+      presentationFrame: "gallery-module-nets"
       parent: "gallery"
       position [panel.x, galleryFloor[1], panel.z]
       yawDegrees: panel.yaw
@@ -1266,6 +1271,7 @@ template shellPlacements(has) {
   for (planter, n) in shellPlanters {
     placement $"gallery-planter-{n}" {
       prototype: "gallery-planter"
+      presentationFrame: $"gallery-floor-{planter.y}"
       parent: "gallery"
       position [galleryTileX(planter.x), galleryFloor[planter.y], galleryTileZ(planter.z)]
       yawDegrees: planter.yaw

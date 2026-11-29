@@ -60,7 +60,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         var auroraDirections = CountDirections(included: direction => (direction.Y > ((aurora.Base - aurora.Fold) - .05f)));
 
         foreach (var (name, sky, evaluations) in new (string Name, SdfSky Sky, long Evaluations)[] {
-            ("default", new SdfSky(), SdfSkyEnvironment.Texels),
+            ("gradient", Backdrop(), SdfSkyEnvironment.Texels),
             ("four stops", FourStops(), SdfSkyEnvironment.Texels),
             ("tilted cone", tilted, (SdfSkyEnvironment.Texels + tintDirections)),
             ("panels", Panels(), (3L * SdfSkyEnvironment.Texels)),
@@ -72,7 +72,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         }) {
             var layers = new SdfSkyLayer[SdfSky.MaxLayers];
 
-            sky.Pack(block: out var block, details: new SdfSkyDetails(), farDistance: 40f, layers: layers, lights: SdfLights.Default());
+            sky.Pack(block: out var block, details: new SdfSkyDetails(), farDistance: 40f, layers: layers, lights: new SdfLights());
 
             var expected = new Vector3[SdfSkyEnvironment.Texels];
 
@@ -158,15 +158,24 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         sky.ClearLayers();
         if (withBackdrop) {
             // Keep the noise's threshold and partial opacity observable while avoiding a near-zero output-ULP oracle.
-            var backdrop = SdfSky.DefaultGradient with { Color0 = new Vector3(value: .25f), Color1 = new Vector3(value: .25f) };
+            var backdrop = new SdfSkyGradient { Count = 1u, Color0 = new Vector3(value: .25f) };
 
             sky.Add(label: "backdrop", parameters: backdrop, visibility: SdfSkyVisibility.Lighting);
         }
         sky.Add(parameters, "lit", visibility: SdfSkyVisibility.Lighting);
         return sky;
     }
-    private static SdfSky Panels() {
+    private static SdfSky Backdrop() {
         var sky = new SdfSky();
+        var gradient = new SdfSkyGradient { Count = 2u };
+
+        gradient.SetStop(color: new Vector3(x: 400f, y: 500f, z: 700f), elevation: -1f, index: 0);
+        gradient.SetStop(color: new Vector3(x: 1000f, y: 1300f, z: 2000f), elevation: 1f, index: 1);
+        sky.Add(label: "gradient", parameters: gradient, visibility: SdfSkyVisibility.Both);
+        return sky;
+    }
+    private static SdfSky Panels() {
+        var sky = Backdrop();
 
         sky.Add(new SdfSkyPanel { Direction = Vector3.UnitY, Size = new Vector2(x: .2f, y: .6f), Color = new Vector3(x: 1f, y: .5f, z: .2f), Intensity = 2f, Blur = .1f }, "key", blend: SdfSkyBlend.Add, visibility: SdfSkyVisibility.Lighting);
         sky.Add(new SdfSkyPanel { Direction = Vector3.UnitZ, Size = new Vector2(x: .4f, y: .1f), Color = Vector3.One, Intensity = .5f, Blur = .05f }, "fill", blend: SdfSkyBlend.Add, visibility: SdfSkyVisibility.Lighting);
@@ -191,7 +200,8 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
     // A tilted sky frame, and over the default look a second gradient the lighting alone sees, turned and tilted, masked to
     // a soft cone and multiplied over the first.
     private static SdfSky Tilted() {
-        var sky = new SdfSky { FrameUp = new Vector3(x: 0.3f, y: 0.9f, z: -0.2f) };
+        var sky = Backdrop();
+        sky.FrameUp = new Vector3(x: 0.3f, y: 0.9f, z: -0.2f);
         var tint = new SdfSkyGradient { Count = 2u };
 
         tint.SetStop(color: new Vector3(x: 1f, y: 0.6f, z: 0.3f), elevation: -0.5f, index: 0);

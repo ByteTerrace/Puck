@@ -107,7 +107,7 @@ grants: map(
 )
 
 looks: map(["alchemyToken", "alchemyCursor"], name => {
-  motion { cues [], gaitAmplitude: 0, replayFrames: false, secondsPerFrame: 0 }
+  motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   name: name
   scale: 1
   source: creation(prototypeId: name)
@@ -128,8 +128,7 @@ placements {
       turn: "alchemyTurn"
       verdict: "alchemyVerdict"
       // One chair, at the -Z edge facing the lectern across the board.
-      engage {
-        channel: "interact"
+      engage: tabletopEngagement() with {
         radius: 2.5
         pitch: 62
         margin: 0.12

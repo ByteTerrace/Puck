@@ -176,7 +176,6 @@ public sealed partial class WorldRenderEnvelopeLawTests {
         return (client, new WorldSceneEmitter(
             client,
             new(),
-            new SilentAudio(),
             new(
                 client,
                 routes,

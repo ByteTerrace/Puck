@@ -5,7 +5,7 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 /// <summary>One emitting patch of a scene's static draws: the triangles of one emissive material of one draw whose
-/// centroids share a cell (<see cref="SdfMeshIrradianceScene.EmitterCell"/>), summed in world space. The irradiance
+/// centroids share a mesh-local cell (<see cref="SdfMeshIrradianceScene.EmitterCell"/>), summed in world space. The irradiance
 /// volume samples it explicitly at each probe (<see cref="SdfMeshIrradiance"/>'s relight), so an emitter far smaller
 /// than a probe ray's solid angle still lights what stands about it.</summary>
 /// <param name="Centroid">The patch's area-weighted centroid, in world space.</param>
@@ -26,7 +26,7 @@ public readonly record struct SdfMeshEmitter(Vector3 Centroid, Vector3 Normal, f
 }
 
 public sealed partial class SdfMeshIrradianceScene {
-    /// <summary>The edge, in metres, of the cells an emitter's triangles are gathered in: half the finest probe spacing,
+    /// <summary>The edge in mesh-local units of the cells an emitter's triangles are gathered in: half the finest probe spacing,
     /// so a patch is small beside the probes that sample it. A draw whose emissive triangles span more than
     /// <see cref="EmitterCellsPerAxis"/> of these gathers them in cells of that share of its span instead, which bounds
     /// any one draw's patches.</summary>
@@ -89,7 +89,7 @@ public sealed partial class SdfMeshIrradianceScene {
 
             for (var triangle = 0; (triangle < geometry.Count); triangle++) {
                 if (!emits(arg: MaterialAt(instance: in instance, materials: materials, triangle: triangle))) { continue; }
-                var (a, b, c) = WorldCorners(indices: indices, instance: in instance, positions: positions, triangle: triangle);
+                var (a, b, c) = LocalCorners(indices: indices, positions: positions, triangle: triangle);
 
                 low = Vector3.Min(value1: low, value2: Vector3.Min(value1: a, value2: Vector3.Min(value1: b, value2: c)));
                 high = Vector3.Max(value1: high, value2: Vector3.Max(value1: a, value2: Vector3.Max(value1: b, value2: c)));
@@ -104,10 +104,16 @@ public sealed partial class SdfMeshIrradianceScene {
                 var material = MaterialAt(instance: in instance, materials: materials, triangle: triangle);
 
                 if (!emits(arg: material)) { continue; }
-                var (a, b, c) = WorldCorners(indices: indices, instance: in instance, positions: positions, triangle: triangle);
+                var (a, b, c) = LocalCorners(indices: indices, positions: positions, triangle: triangle);
                 // The triangle's outward normal times its area: half the cross product of its world edges, wound as its mesh
                 // winds it (a mirroring placement reverses the winding, which the cross product of carried edges follows).
-                var normal = (0.5f * Vector3.Cross(vector1: (b - a), vector2: (c - a)));
+                var first = b - a;
+                var second = c - a;
+                if (!instance.Identity) {
+                    first = Vector3.TransformNormal(first, instance.ObjectToWorld);
+                    second = Vector3.TransformNormal(second, instance.ObjectToWorld);
+                }
+                var normal = 0.5f * Vector3.Cross(first, second);
                 var area = normal.Length();
 
                 if (!(area > 0f)) { continue; }
@@ -117,7 +123,8 @@ public sealed partial class SdfMeshIrradianceScene {
                 var key = (material, (int)MathF.Floor(x: at.X), (int)MathF.Floor(x: at.Y), (int)MathF.Floor(x: at.Z));
                 var sum = cells.GetValueOrDefault(key: key);
 
-                cells[key] = ((sum.Area + area), (sum.Centroid + (centroid * area)), (sum.Normal + normal));
+                var world = instance.Identity ? centroid : Vector3.Transform(centroid, instance.ObjectToWorld);
+                cells[key] = ((sum.Area + area), (sum.Centroid + (world * area)), (sum.Normal + normal));
             }
             foreach (var ((material, _, _, _), sum) in cells) {
                 var emitter = new SdfMeshEmitter(Area: sum.Area, Centroid: (sum.Centroid / sum.Area), Material: material, Normal: sum.Normal);
@@ -135,17 +142,8 @@ public sealed partial class SdfMeshIrradianceScene {
     }
     // Whether any material a draw's triangles carry emits: its base alone when its mesh carries no triangle materials.
     private static bool AnyEmits(in Instance run, Func<int, bool> emits) {
-        using var held = run.Mesh.Hold();
-        var materials = held.LevelMaterials(run.Geometry.Level).Span;
-
-        if (materials.IsEmpty) { return emits(arg: run.Material); }
-
-        var last = -1L;
-
-        foreach (var material in materials) {
-            if (material == last) { continue; }
-            last = material;
-            if (emits(arg: (run.Material + (int)material))) { return true; }
+        foreach (var offset in run.Mesh.MaterialOffsets(run.Geometry.Level)) {
+            if (emits(run.Material + (int)offset)) { return true; }
         }
         return false;
     }
@@ -153,14 +151,7 @@ public sealed partial class SdfMeshIrradianceScene {
     // level's triangles, as the mesh's held materials are numbered.
     private static int MaterialAt(in Instance instance, ReadOnlySpan<uint> materials, int triangle) =>
         (instance.Material + (materials.IsEmpty ? 0 : (int)materials[triangle]));
-    // A traced triangle's corners in world space.
-    private static (Vector3 A, Vector3 B, Vector3 C) WorldCorners(in Instance instance, ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, int triangle) {
-        var a = positions[(int)indices[(3 * triangle)]];
-        var b = positions[(int)indices[((3 * triangle) + 1)]];
-        var c = positions[(int)indices[((3 * triangle) + 2)]];
-
-        return (instance.Identity
-            ? (a, b, c)
-            : (Vector3.Transform(position: a, matrix: instance.ObjectToWorld), Vector3.Transform(position: b, matrix: instance.ObjectToWorld), Vector3.Transform(position: c, matrix: instance.ObjectToWorld)));
-    }
+    // A patch keeps its triangles when the draw moves. Its projected area and light position follow the draw.
+    private static (Vector3 A, Vector3 B, Vector3 C) LocalCorners(ReadOnlySpan<Vector3> positions, ReadOnlySpan<uint> indices, int triangle) =>
+        (positions[(int)indices[3 * triangle]], positions[(int)indices[3 * triangle + 1]], positions[(int)indices[3 * triangle + 2]]);
 }

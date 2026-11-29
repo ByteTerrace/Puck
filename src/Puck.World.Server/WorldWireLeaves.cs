@@ -265,19 +265,13 @@ public static class WorldWireLeaves {
         var tier = ReadDisclosureTier(reader: ref reader);
         var authorityTransferred = reader.ReadBoolean();
         var placementId = reader.ReadNullableString(field: "peer placement id");
-        var catalogRig = reader.ReadByte();
         var travelTurn = ReadTravelTurn(
             field: "peer event entry travel turn",
             reader: ref reader
         );
         var remoteHuman = reader.ReadBoolean();
 
-        if (catalogRig >= WorldLookSource.Catalog.RigCount) {
-            reader.Fail(
-                detail: $"peer event entry catalog rig {catalogRig} is outside 0..{(WorldLookSource.Catalog.RigCount - 1)}",
-                refusal: WireRefusal.PayloadMalformed
-            );
-        } else if (
+        if (
             (identity.Kind != PrincipalKind.Peer) ||
             (identity.Index != bodyIndex) ||
             (identity.Generation != generation)
@@ -292,7 +286,6 @@ public static class WorldWireLeaves {
             AdmissionTrust: admissionTrust,
             AuthorityTransferred: authorityTransferred,
             BodyIndex: bodyIndex,
-            CatalogRig: catalogRig,
             Generation: generation,
             Identity: identity,
             IdentityDomain: identityDomain,
@@ -330,7 +323,6 @@ public static class WorldWireLeaves {
         writer.WriteByte(value: ((byte)peer.Tier));
         writer.WriteBoolean(value: peer.AuthorityTransferred);
         writer.WriteNullableString(value: peer.PlacementId);
-        writer.WriteByte(value: peer.CatalogRig);
         writer.WriteFixed(value: peer.TravelTurn);
         writer.WriteBoolean(value: peer.RemoteHuman);
 
@@ -429,6 +421,7 @@ public static class WorldWireLeaves {
             items: continuity.Registers,
             writeItem: WriteActionRegister
         );
+        writer.WriteUInt16(continuity.LocalTimeFraction);
     }
     public static WorldTransferActionContinuity ReadActionContinuity(ref WireReader reader) {
         var registers = reader.ReadArray(
@@ -438,7 +431,7 @@ public static class WorldWireLeaves {
         );
 
         return new WorldTransferActionContinuity(
-            Registers: registers
+            Registers: registers, LocalTimeFraction: reader.ReadUInt16()
         );
     }
     /// <summary>Writes a <see cref="WorldTransferCommitMember"/>'s arrival motion: everything but its profile, which

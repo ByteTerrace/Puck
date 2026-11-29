@@ -131,7 +131,7 @@ public sealed partial class AdmissionArrivalLawTests {
                 Identity: identity?.Project(),
                 Source: IntentSource.Live,
                 BodyColor: default,
-                CatalogRig: 0,
+
                 Mobility: new WorldMobilityIdentity(
                     DepartedFrom: new WorldEntityAddress(
                         Authority: "origin/world",
