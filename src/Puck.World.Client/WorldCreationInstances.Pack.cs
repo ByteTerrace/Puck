@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
@@ -389,6 +390,7 @@ public sealed partial class WorldCreationInstances {
     }
     // One pool entry's pack between its passes: what the first pass decided and read, and what its pose changed.
     private struct PackStep {
+        public long OutsidePoseNanoseconds;
         public PackStage Stage;
         public int RootSlot;
         public int Slots;
@@ -657,6 +659,8 @@ public sealed partial class WorldCreationInstances {
         ref var step = ref m_steps[index];
         var live = m_pool[index]!;
         var poseFrameBefore = live.PoseFrame;
+        var outside = (live.RatePack == m_packCount && live.RatePixelsPerMetre == 0f) ? m_rateCounts : null;
+        var started = outside is null ? 0L : Stopwatch.GetTimestamp();
 
         step.SlotsMoved = PackRegistration(
             client: client,
@@ -672,6 +676,7 @@ public sealed partial class WorldCreationInstances {
             transforms: transforms
         );
         step.PoseFrameChanged = (live.PoseFrame != poseFrameBefore);
+        step.OutsidePoseNanoseconds = outside is null ? 0L : (long)Stopwatch.GetElapsedTime(started).TotalNanoseconds;
         if (step.SlotsMoved) {
             live.PoseSerial++;
         }
@@ -705,8 +710,13 @@ public sealed partial class WorldCreationInstances {
             MeasurePartSpeed(continuous: (step.MayHold && !step.Unseen), elapsedSeconds: step.ElapsedSeconds, live: live, root: in transforms[rootSlot], shapeCount: step.ShapeCount);
             PosedMotion(live: live, rootPosition: step.RootPosition, rootRotation: step.RootRotation);
             m_rateCounts?.Count(kind: ((live.BodyIndex is not null) ? SdfUpdateRateCounts.BodiesPosed : SdfUpdateRateCounts.PlacementsPosed));
-            if ((live.RatePack == m_packCount) && (live.RatePixelsPerMetre == 0f)) {
-                m_rateCounts?.Count(kind: SdfUpdateRateCounts.OutsidePoses);
+            if (live.RatePack == m_packCount && live.RatePixelsPerMetre == 0f && m_rateCounts is { } counters) {
+                counters.Count(SdfUpdateRateCounts.OutsidePoses);
+                counters.Add(SdfUpdateRateCounts.OutsidePoseNanoseconds, step.OutsidePoseNanoseconds);
+                if (live.RateHertz == SdfUpdateRateTiers.HeldHertz) {
+                    counters.Count(SdfUpdateRateCounts.UnrequestedPoses);
+                    counters.Add(SdfUpdateRateCounts.UnrequestedPoseNanoseconds, step.OutsidePoseNanoseconds);
+                }
             }
             live.RateSeconds = 0f;
             live.RateOwed = false;

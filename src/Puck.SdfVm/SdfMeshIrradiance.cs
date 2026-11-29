@@ -2831,6 +2831,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         candidates.Sort(comparison: static (a, b) => {
             if (a.Trace != b.Trace) { return a.Trace ? -1 : 1; }
+            if (a.Trace && a.Visible != b.Visible) { return a.Visible ? -1 : 1; }
             if (!a.Trace) {
                 if (a.Seen != b.Seen) { return a.Seen ? -1 : 1; }
                 if (a.Overdue != b.Overdue) { return a.Overdue ? -1 : 1; }
@@ -2943,6 +2944,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_results = results;
         }
 
+        if (GpuTrace is not null && pass <= 0) { SelectBatch(candidates, first, count, in snapshot, in hold); }
         var traces = false;
 
         for (var index = 0; (index < count); index++) { traces |= candidates[(first + index)].Trace; }
@@ -3811,7 +3813,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // time of the lighting it was last relit under (zero for none), the relights it holds under the current lighting,
     // and its radial priority band and Morton cell order within that band. Seen: a view may read it, or the probes about
     // its hits, and a lighting jump left it owing the views a relight (OwedAfterJump, OwesSeenRelight).
-    private readonly record struct Candidate(int Level, (int X, int Y, int Z) Cell, bool Trace, long LitAt, int Band, uint Morton, bool Overdue, bool Stale, int Urgency, bool Visible, bool Seen = false);
+    private readonly record struct Candidate(int Level, (int X, int Y, int Z) Cell, bool Trace, long LitAt, int Band, uint Morton, bool Overdue, bool Stale, int Urgency, bool Visible, bool Seen = false, bool ValidateHits = false);
     // One probe: its geometry (where it stands relative to its cell's centre, the share of its rays that met back faces,
     // whether it lies inside geometry, the geometry it was traced against, its hit buffer, sky shares and surface map
     // in a trace batch's ProbeBlock, and the farthest its rays travelled, which every hit lies within), and its light (its radiance and sky-light cubes and traced-light visibility in a relight batch's

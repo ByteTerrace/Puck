@@ -348,6 +348,12 @@ public static class SdfUpdateRateCounts {
     public static readonly WorkKind BodiesPosed = new(name: "sdf.rates.bodies.posed", unit: "bodies", workClass: WorkClass.Pacing);
     /// <summary>Counts full poses of bodies and placed creations whose last rate decision this pack found outside every displayed view. A shadow or another rig can still read the pose.</summary>
     public static readonly WorkKind OutsidePoses = new(name: "sdf.rates.poses.outside", unit: "poses", workClass: WorkClass.Pacing);
+    /// <summary>Outside poses packed while their completed rate decision asked for a hold.</summary>
+    public static readonly WorkKind UnrequestedPoses = new(name: "sdf.rates.poses.without-demand", unit: "poses", workClass: WorkClass.Pacing);
+    /// <summary>Elapsed time inside pose evaluations outside every direct camera, summed across workers.</summary>
+    public static readonly WorkKind OutsidePoseNanoseconds = new(name: "sdf.rates.poses.outside-nanoseconds", unit: "nanoseconds", workClass: WorkClass.Pacing);
+    /// <summary>Elapsed time inside pose evaluations with a completed hold decision, summed across workers.</summary>
+    public static readonly WorkKind UnrequestedPoseNanoseconds = new(name: "sdf.rates.poses.without-demand-nanoseconds", unit: "nanoseconds", workClass: WorkClass.Pacing);
     /// <summary>Counts each body pose a frame held, carrying its last pose rigidly with its root.</summary>
     public static readonly WorkKind BodiesHeld = new(name: "sdf.rates.bodies.held", unit: "bodies", workClass: WorkClass.Pacing);
     /// <summary>Counts each animated placed creation's pose a frame evaluated in full.</summary>
@@ -377,7 +383,7 @@ public static class SdfUpdateRateCounts {
     /// <summary>Counts each frame a screen's source was shown at a reduced rate.</summary>
     public static readonly WorkKind ScreensRated = new(name: "sdf.rates.screens.rated", unit: "footprints", workClass: WorkClass.Pacing);
 
-    private static readonly WorkKind[] DeclaredKinds = [BodiesPosed, BodiesHeld, PlacementsPosed, PlacementsHeld, OutsidePoses,
+    private static readonly WorkKind[] DeclaredKinds = [BodiesPosed, BodiesHeld, PlacementsPosed, PlacementsHeld, OutsidePoses, UnrequestedPoses, OutsidePoseNanoseconds, UnrequestedPoseNanoseconds,
         .. ShadowEntries.SelectMany(selector: static entry => (WorkKind[])[entry.Static, entry.Share, entry.Live, entry.Held]),
         ViewsRated, ViewsHeld, PortalRenders, PortalMaintenanceRenders, ScreensRated];
 

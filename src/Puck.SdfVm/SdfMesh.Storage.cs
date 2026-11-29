@@ -103,6 +103,11 @@ public sealed partial record SdfMesh {
     /// (<see cref="SdfMeshChunks.Join"/>).</summary>
     public long StorageBytes => (m_payload?.Charged ?? ManagedBytes());
 
+    // A draw can borrow both geometry and material planes. Attribute a shared host allocation to every
+    // reader, using its current account balance so planes released since publication cost zero.
+    internal void MarkHostStorage(Dictionary<MemoryAccount.Owner, bool> owners, bool selected) =>
+        m_payload?.MarkOwners(owners, selected);
+
     private long ManagedBytes() {
         var bytes = OwnArrayBytes(attributes: true, mesh: this);
 
@@ -522,6 +527,13 @@ public sealed partial record SdfMesh {
 
         // The bytes this payload and its parts are charged, fixed once the mesh is published (Seal).
         public long Charged { get; private set; }
+
+        internal void MarkOwners(Dictionary<MemoryAccount.Owner, bool> owners, bool selected) {
+            ref var used = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(owners, owner, out var known);
+            if (known && (used || !selected)) { return; }
+            used = selected;
+            foreach (var source in m_sources) { source.MarkOwners(owners, selected); }
+        }
 
         public OwnedBuffer<T> Block<T>(IAllocator allocator, int length) where T : unmanaged {
             var block = new OwnedBuffer<T>(allocator: allocator, observer: owner);
