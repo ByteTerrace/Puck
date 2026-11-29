@@ -9971,7 +9971,7 @@
         "aoSamples": {
           "description": "The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.",
           "type": "integer",
-          "default": 8
+          "default": 6
         },
         "shadowSearchRate": {
           "description": "The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).",
@@ -9981,17 +9981,17 @@
         "shadowSearchTaps": {
           "description": "The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.",
           "type": "integer",
-          "default": 12
+          "default": 8
         },
         "shadowFilterTaps": {
           "description": "The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.",
           "type": "integer",
-          "default": 16
+          "default": 12
         },
         "shadowContactTexels": {
           "description": "The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].",
           "type": "number",
-          "default": 0.35
+          "default": 1
         },
         "glassFrostTaps": {
           "description": "The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.",

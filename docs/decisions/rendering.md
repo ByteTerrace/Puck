@@ -902,42 +902,52 @@ scalar depth loads per percentage-closer filter tap and unconditional reads of
 the shadow optical-extinction buffer tax every penumbra pixel whenever stained
 glass is resident. The surface pass instead runs as a 16×16 shared-tile compute
 workgroup (`SdfWorldPackage.SurfaceTileEdge`, `passes/sdf-surface-stage.hlsli`).
-All 256 lanes decode their rasterized mesh hit and surface normal once into
-group memory. Ambient occlusion evaluates on a compacted queue of reduced-rate
-cell representatives (`aoRate` 1, 2 or 4, with a one-cell border ring so tile
-edges never seam) and upsamples bilaterally by tangent-plane distance and normal
-turn, falling back to a direct pixel sample only when no surrounding cell sits
-on the pixel's plane. Shadow classification runs per pixel against the reduced
+All 256 lanes decode their rasterized mesh hit once and elect one representative
+per reduced-rate cell via `InterlockedMin` into a compact 64-cell shared grid
+holding exact world positions and unquantized geometric face normals. Ambient
+occlusion evaluates on a compacted queue of those cell representatives (`aoRate`
+1, 2 or 4, `aoSamples` 6 by default) with precomputed linear ray increments and
+upsamples bilaterally by world-space tangent-plane distance and normal turn,
+falling back to a direct pixel sample only when no surrounding cell sits on the
+pixel's plane. Shadow classification runs per pixel against the reduced
 shadow-block bounds (`sdfMeshShadowClass`), narrowing optical extinction to none
 whenever `SdfShadowBlockGlass` is clear in the block's apron and skipping the
 entire shadow search and filter when no pixel in the 16×16 tile lands in
 `SdfShadowClassFilter`. In penumbra tiles, only cells touched by a penumbra
-pixel enter the compacted blocker search (`shadowSearchRate` 1, 2 or 4), whose
-disk rotation is anchored to light-space cascade texels and weighted by inverse
-squared blocker gap so penumbra width hardens down to `shadowContactTexels` at
-contact without swimming under camera motion; penumbra pixels whose cell
-representatives saw no blocker take one center `GatherRed` quad to confirm lit
-or catch sub-cell contact casters, and genuine penumbra pixels compact onto
-contiguous warps that fetch each 2×2 tap with one `GatherRed` instruction and
-scale tap count from four at tight contact up to `shadowFilterTaps`.
+pixel enter the compacted blocker search (`shadowSearchRate` 1, 2 or 4,
+`shadowSearchTaps` 8 by default), which rotates temporally with `sdfMeshPattern`
+and takes the nearest blocker distance so penumbra width hardens down to
+`shadowContactTexels` at contact without blotches on grazing faces; penumbra
+pixels whose cell representatives searched lit take one center `GatherRed` quad
+to confirm lit or catch sub-cell contact casters, and genuine penumbra pixels
+fetch each 2×2 filter tap with one `GatherRed` instruction, scaling tap count
+from four at tight contact up to `shadowFilterTaps` (`12` by default).
 
 Stacked glass (`SDF_GLASS_LAYERS`, `passes/sdf-glass-stage.hlsli`) previously
-repeated wave light culling, full light walks, sky reflection lookups, 8-tap
-frost discs and 16-corner `sdfMeshProbesAt` volume gathers on each interface
-behind the nearest and again in starting media. `glass-shade` now narrows the
-wave's light and occluder masks once per ray before the interface loop and
-reuses the nearest interface's spatially resolved probe slots (`glass-probes`,
-with the camera probe as the unanswered fallback) across every farther interface
-and starting medium, removing `sdfMeshProbesAt` from the glass shading kernel.
-Parallel interfaces of matching roughness behind the nearest reuse the nearest
-layer's diffuse irradiance, highlights and environment reflection directly while
-still integrating their own Beer–Lambert absorption, paints, refraction offset
-and Fresnel transmission; curved or tilted inner interfaces re-orient the
-resolved probe slots along their own normal and reflection direction and walk
-only specular lobes when visible through nearer panes. Frost blur skips extra
-taps below one pixel of spread, where hardware bilinear sampling on `lit`
-already covers the footprint, and scales with blur radius up to
-`glassFrostTaps`.
+priced its indirect jobs against all scene shade programs, dispatched the
+interpreter alongside specialized pipelines, and repeated wave light culling,
+full light walks, sky reflection lookups, 8-tap frost discs and 16-corner
+`sdfMeshProbesAt` volume gathers on each interface behind the nearest and again
+in starting media. `SdfWorldTables.GlassShadePrograms` now prices the glass plan
+only against programs referenced by glass materials, and when all programmed
+glass materials resolve to one specialized pipeline (`GlassSingleShade`,
+`SdfGlassSingleShadeBit`), `SdfGlassRecorder` skips the interpreter dispatch and
+the 5-layer `sdfGlassProgramMaterial` prepass while non-glass border pixels exit
+before ray unprojection or light culling. `glass-shade` narrows the wave's light
+and occluder masks once per ray before the interface loop and reuses the nearest
+interface's spatially resolved probe slots (`glass-probes`, with the camera
+probe as the unanswered fallback) across every farther interface and starting
+medium, removing `sdfMeshProbesAt` from the glass shading kernel. Parallel
+interfaces of matching program, roughness and wrap behind the nearest (including
+`cel+ink` stained glass) reuse the nearest layer's diffuse irradiance,
+highlights, rim, linework and environment reflection directly while still
+integrating their own Beer–Lambert absorption, paints, refraction offset and
+Fresnel transmission; curved or tilted inner interfaces re-orient the resolved
+probe slots along their own normal and reflection direction and walk only
+specular lobes when unprogrammed and visible through nearer panes. Frost blur
+skips extra taps below one pixel of spread, where hardware bilinear sampling on
+`lit` already covers the footprint, and scales with blur radius up to
+`glassFrostTaps` (`6` by default).
 
 Rates and tap budgets live in `SdfSurfaceQuality` (`render.surface` and each
 quality preset's `surface` row in `worlds/standard/quality.puck`, packed into

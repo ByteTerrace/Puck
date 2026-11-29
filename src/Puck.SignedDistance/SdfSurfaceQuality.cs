@@ -17,11 +17,11 @@ namespace Puck.SignedDistance;
 /// through <see cref="MaxGlassFrostTaps"/>.</param>
 public sealed record SdfSurfaceQuality(
     int AoRate = 2,
-    int AoSamples = 8,
+    int AoSamples = 6,
     int ShadowSearchRate = 2,
-    int ShadowSearchTaps = 12,
-    int ShadowFilterTaps = 16,
-    float ShadowContactTexels = 0.35f,
+    int ShadowSearchTaps = 8,
+    int ShadowFilterTaps = 12,
+    float ShadowContactTexels = 1f,
     int GlassFrostTaps = 6
 ) {
     /// <summary>The fewest depth-pyramid rays an ambient-occlusion evaluation marches.</summary>
@@ -33,7 +33,7 @@ public sealed record SdfSurfaceQuality(
     /// <summary>The most shadow-map samples a blocker search or penumbra filter takes.</summary>
     public const int MaxShadowTaps = 32;
     /// <summary>The smallest contact-hardening filter floor, in shadow texels.</summary>
-    public const float MinContactTexels = 0.1f;
+    public const float MinContactTexels = 0.25f;
     /// <summary>The largest contact-hardening filter floor, in shadow texels.</summary>
     public const float MaxContactTexels = 2f;
     /// <summary>The most background samples a frosted glass interface blends.</summary>

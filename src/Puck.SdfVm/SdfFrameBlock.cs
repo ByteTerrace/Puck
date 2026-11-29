@@ -42,6 +42,8 @@ public static partial class SdfFrameBlock {
     private static readonly int DisableAmbientOcclusion = Offset(member: SdfWorldPackage.DisableAmbientOcclusion);
     private static readonly int AmbientObscurance = Offset(member: SdfWorldPackage.AmbientObscurance);
     private static readonly int SurfaceQuality = Offset(member: SdfWorldPackage.SurfaceQuality);
+    private static readonly int GlassSurfaceQuality = ((int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.SurfaceQuality));
+    private const uint GlassSingleShadeBit = 0x10000u;
     private static readonly int ScreenStandby = Offset(member: SdfWorldPackage.ScreenStandby);
     private static readonly int GeometryOnly = Offset(member: SdfWorldPackage.GeometryOnly);
     private static readonly int ScreenFidelity = Offset(member: SdfWorldPackage.ScreenFidelity);
@@ -134,6 +136,14 @@ public static partial class SdfFrameBlock {
         foreach (var copy in copies) {
             block.Slice(length: copy.Length, start: copy.Source).CopyTo(destination: passBlock.Slice(length: copy.Length, start: copy.Destination));
         }
+    }
+
+    // Sets or clears the single-specialized-program flag in a glass shading pass block's `surfaceQuality.z` word.
+    internal static void SetGlassSingleShade(Span<byte> passBlock, bool singleShade) {
+        var offset = (GlassSurfaceQuality + (2 * sizeof(uint)));
+        var word = MemoryMarshal.Read<uint>(source: passBlock.Slice(start: offset, length: sizeof(uint)));
+
+        WriteUInt32(block: passBlock, offset: offset, value: (singleShade ? (word | GlassSingleShadeBit) : (word & ~GlassSingleShadeBit)));
     }
 
     /// <summary>Writes the instance's temporal sample after the frame values, keeping cadence signatures independent of jitter.</summary>

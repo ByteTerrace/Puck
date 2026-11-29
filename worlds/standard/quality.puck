@@ -134,8 +134,8 @@ render {
           aoSamples: 6
           shadowSearchRate: 4
           shadowSearchTaps: 8
-          shadowFilterTaps: 12
-          shadowContactTexels: 0.35
+          shadowFilterTaps: 8
+          shadowContactTexels: 1
           glassFrostTaps: 4
         }
         reflections { cell: 2, steps: 24 }
@@ -207,8 +207,8 @@ render {
       aoSamples: 4
       shadowSearchRate: 4
       shadowSearchTaps: 6
-      shadowFilterTaps: 8
-      shadowContactTexels: 0.5
+      shadowFilterTaps: 6
+      shadowContactTexels: 1
       glassFrostTaps: 2
     }
     indirectBudget {
@@ -253,8 +253,8 @@ render {
       aoSamples: 6
       shadowSearchRate: 4
       shadowSearchTaps: 8
-      shadowFilterTaps: 12
-      shadowContactTexels: 0.35
+      shadowFilterTaps: 8
+      shadowContactTexels: 1
       glassFrostTaps: 4
     }
     reflections {
@@ -296,11 +296,11 @@ render {
     }
     surface {
       aoRate: 2
-      aoSamples: 8
+      aoSamples: 6
       shadowSearchRate: 2
-      shadowSearchTaps: 12
-      shadowFilterTaps: 16
-      shadowContactTexels: 0.35
+      shadowSearchTaps: 8
+      shadowFilterTaps: 12
+      shadowContactTexels: 1
       glassFrostTaps: 6
     }
     reflections {
