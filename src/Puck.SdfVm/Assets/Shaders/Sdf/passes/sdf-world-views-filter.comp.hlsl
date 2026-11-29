@@ -11,9 +11,8 @@
 #include "sdf-views-filter.hlsli"
 #include "sdf-views-lights.hlsli"
 
-// The group's bins among its pixels that have a program: the lowest and the highest.
-groupshared uint sdfViewsTileLow;
-groupshared uint sdfViewsTileHigh;
+// Each program contributes one bit from its immutable identity. Collisions only keep extra groups alive.
+groupshared uint sdfViewsTilePrograms;
 
 void sdfViewsFilterStage(SdfPixel p) {
     // The levers and the view's mode are uniform across the group, so every lane reaches every barrier or none does.
@@ -23,8 +22,7 @@ void sdfViewsFilterStage(SdfPixel p) {
     bool first = all((p.pixel % SDF_VISIBILITY_GROUP_EDGE) == 0u);
 
     if (first) {
-        sdfViewsTileLow = 0xFFFFFFFFu;
-        sdfViewsTileHigh = 0u;
+        sdfViewsTilePrograms = 0u;
     }
     // The gather's barrier, or this one, orders the initialization before any lane's bin.
     if (ambientFilter || shadowFilter || edgeSearch) {
@@ -33,7 +31,6 @@ void sdfViewsFilterStage(SdfPixel p) {
         GroupMemoryBarrierWithGroupSync();
     }
 
-    uint bin = SdfShadeBinPlain;
     SdfSurfaceSample s = (SdfSurfaceSample)0;
 
     if (p.active) {
@@ -64,14 +61,12 @@ void sdfViewsFilterStage(SdfPixel p) {
                 sdfViewsFilterRecordsRW[sdfViewsFilterRecord(p.pixel, p.viewIndex) + 2u] = sdfViewsEdgesWord(p);
                 sdfWorkTexels = 1u;
             }
-            if (sdfShadeBound(sdfShadeBinding(s.material))) {
-                bin = SdfShadeBinShaded;
+            SdfShadeBinding binding = sdfShadeBinding(s.material);
+            if (sdfShadeBound(binding)) {
+                uint identity = sdfShadeRead(binding.range.xy, SDF_SHADE_IDENTITY_VECTOR).x;
+                InterlockedOr(sdfViewsTilePrograms, 1u << (identity & 31u));
             }
         }
-    }
-    if (bin != SdfShadeBinPlain) {
-        InterlockedMin(sdfViewsTileLow, bin);
-        InterlockedMax(sdfViewsTileHigh, bin);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -81,13 +76,11 @@ void sdfViewsFilterStage(SdfPixel p) {
     SdfLightMasks lights = sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
 
     if (first) {
-        // A tile whose programmed pixels share a bin takes it; one whose pixels part between bins takes the shading
-        // selection's, which shades every program the frame runs.
-        uint tileBin = ((sdfViewsTileHigh == 0u) ? SdfShadeBinPlain : ((sdfViewsTileLow == sdfViewsTileHigh) ? sdfViewsTileLow : SdfShadeBinShaded));
+        uint tileBin = (sdfViewsTilePrograms == 0u ? SdfShadeBinPlain : SdfShadeBinShaded);
         uint tile = sdfShadeTileOf(p.pixel);
         uint word = sdfShadeTileLightsWord(p.viewIndex, tile);
 
-        sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, tile)] = tileBin;
+        sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
         InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
         sdfShadeTilesRW[word] = lights.lights.x;
         sdfShadeTilesRW[word + 1u] = lights.lights.y;

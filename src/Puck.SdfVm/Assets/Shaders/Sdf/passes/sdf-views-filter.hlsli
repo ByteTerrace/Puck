@@ -431,7 +431,7 @@ void sdfViewsFilterUnpack(uint2 words, out float ambient, out float4 shadows) {
 
 // A view's shade bins (SdfWorldPackage.ShadeTiles), over its 8x8 tiles in row order from the render extent's corner: a
 // header of each bin's tile count, the bin's first entry in the tile list and the scatter's cursor, SDF_SHADE_BINS words
-// each; then each tile's bin; then the tile list, every bin's tiles together in bin order; then each tile's light masks,
+// each; then each tile's program mask; then the tile list, every bin's tiles together in bin order; then each tile's light masks,
 // SDF_SHADE_TILE_LIGHT_WORDS words a tile (sdf-views-lights.hlsli). Bin zero holds the tiles no pixel of which has a
 // program, which the plain kernel shades; bin one every other tile, which the frame's shading selection shades.
 static const uint SdfShadeCountWord = 0u;
@@ -449,7 +449,7 @@ uint sdfShadeTileCount() {
 uint sdfShadeBinsBase(uint viewIndex) {
     return (viewIndex * (SDF_SHADE_TILE_HEADER_WORDS + (((2u + SDF_SHADE_TILE_LIGHT_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount())));
 }
-uint sdfShadeTileBinWord(uint viewIndex, uint tile) {
+uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
     return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + tile);
 }
 uint sdfShadeListWord(uint viewIndex, uint entry) {

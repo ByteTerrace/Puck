@@ -38,7 +38,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID) {
     // A tile an invocation, striding by the most invocations one dispatch axis may hold (65535 groups of 64), so an
     // extent past that many tiles still scatters every tile; the host dispatches at most that many groups.
     for (uint tile = id.x; (tile < tiles); tile += (65535u * 64u)) {
-        uint tileBin = min(sdfShadeTilesRW[sdfShadeTileBinWord(viewIndex, tile)], (SDF_SHADE_BINS - 1u));
+        uint tileBin = (sdfShadeTilesRW[sdfShadeTileProgramsWord(viewIndex, tile)] == 0u ? SdfShadeBinPlain : SdfShadeBinShaded);
         uint slot;
 
         InterlockedAdd(sdfShadeTilesRW[(base + SdfShadeCursorWord) + tileBin], 1u, slot);

@@ -47,6 +47,13 @@ public static partial class SdfShadeHlsl {
         text.Append("#define SDF_SHADE_MAX_PHASE_WORK ").Append(SdfShadeProgram.MaxPhaseWork).Append("u\n");
         // The straight-line arms the include holds: zero for the interpreter, which shades every bound program.
         text.Append("#define SDF_SHADE_ARMS ").Append((programs?.Length ?? 0)).Append("u\n");
+        if (programs is { Length: > 0 }) {
+            uint mask = 0;
+            foreach (var program in programs) {
+                mask |= 1u << (int)(program.Words[SdfShadeProgram.IdentityVector * 4] & 31u);
+            }
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_MASK {mask}u\n");
+        }
         text.Append("#define SDF_SHADE_IDENTITY_VECTOR ").Append(SdfShadeProgram.IdentityVector).Append("u\n");
         text.Append("#define SDF_SHADE_READ_PAINT ").Append((uint)SdfShadeReads.PaintCoverage).Append("u\n");
         text.Append("#define SDF_SHADE_READ_PROBE_SHARE ").Append((uint)SdfShadeReads.ProbeShare).Append("u\n");

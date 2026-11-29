@@ -737,8 +737,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var selection = m_decided.Selection;
 
                     // The fixed interpreter owns only pending programs; each ready permutation writes only pixels
-                    // of its own identity. Bin zero runs once. All permutations reuse the shaded tile list and reject
-                    // other identities before their light walk; no authored program enters another's compile closure.
+                    // of its own identity. Bin zero runs once. Every permutation reuses the shaded tile list and
+                    // skips tiles whose program mask excludes it before reading their visibility.
                     for (var unit = -1; unit < selection.Programs.Count; unit++) {
                         if (!m_shadePlan!.Binned) {
                             var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Views) : selection.Programs[unit].Pipeline(SdfKernel.Views);
