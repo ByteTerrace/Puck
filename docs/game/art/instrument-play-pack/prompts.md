@@ -7,7 +7,7 @@ The prompts below are the submitted text, grouped by panel. See the
 
 ## 1. Instrument
 
-[Moth construction details](../moth-concept-pack/02-construction-details.png) supplied the gauntlet mass and its outer vents.
+[Moth construction details](../moth-concept-pack/01-suited-turnaround.png) supplied the gauntlet mass and its outer vents.
 
 ```text
 Landscape 3:2 professional videogame concept development sheet with original slightly futuristic product design, stylized painterly toon shading on large clear forms, colored cool shadows, warm cream linen paper ground, restrained dusty lavender / warm ivory shells and charcoal pivots, little ochre, tiny functional cyan light. Puck Canyon Workshop art direction. No brand or borrowed real/game designs. Clean thin rules and spacious layout.
@@ -44,7 +44,7 @@ Edit the MOTH PLAYING STANCE concept sheet. Preserve all four figures exactly an
 
 ## 3. Fingering and joint range
 
-[Moth construction details](../moth-concept-pack/02-construction-details.png) supplied the hand. The first instrument study supplied the vent deck.
+[Moth construction details](../moth-concept-pack/01-suited-turnaround.png) supplied the hand. The first instrument study supplied the vent deck.
 
 ```text
 Landscape 3:2 professional videogame concept development sheet with original slightly futuristic product design, stylized painterly toon shading on large clear forms, colored cool shadows, warm cream linen paper ground, restrained dusty lavender / warm ivory shells and charcoal pivots, little ochre, tiny functional cyan light. Puck Canyon Workshop art direction. No brand or borrowed real/game designs. Clean thin rules and spacious layout.
@@ -54,7 +54,7 @@ Panel 3 FINGERING STUDY. Reference one finger armor style, reference two device.
 
 ### First revision
 
-The initial image was the edit target. The [construction details](../moth-concept-pack/02-construction-details.png) supplied the charcoal hand reference.
+The initial image was the edit target. The [construction details](../moth-concept-pack/01-suited-turnaround.png) supplied the charcoal hand reference.
 
 ```text
 Make a simpler, corrected version of this FINGERING STUDY for an animator. Use same warm parchment and tan-lavender Moth LEFT gauntlet and charcoal RIGHT hand at the same scale. Remove the whole upper row to enlarge the bottom studies. Final design dark charcoal fingers with visible pins rather than ivory tops. Keep the big open hand and the finger and thumb profile diagrams with the same joint-angle labels. Thumb profile has only TWO short rigid phalanges beyond its MCP, no third phalanx; show CMC motion at the base of the thumb metacarpal inside the hand. To the left put an exact six-panel contact matrix in two rows by three. Each cell has a matching 2x2 vent deck, air bore sized to a fingertip, and an identical right armored hand with FIVE digits entering from the upper right, fingertips bent down naturally to meet the deck. Each aperture is a shallow rectangular dark well with a single pinhole in the center, circled cyan only when open. Use this fixed PORT MAP in image coordinates: 1 upper left, 2 upper right, 3 lower left, 4 lower right. Row 1 panels: ONE finger directly on top left, ONE finger directly on top right, ONE finger directly on bottom left. Row 2 panels: ONE finger directly on bottom right, TWO fingers directly on top left and top right, TWO fingers directly on bottom left and bottom right. All other fingertip pads hover visibly. Every cyan light must match whether the exact hole is covered. It is mechanically important that position 3 really touch the bottom LEFT aperture and that the last pair touch both bottom apertures. Four distinct aperture centers and no incorrect extra details. No repetitive or crossed fingers.

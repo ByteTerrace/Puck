@@ -1,18 +1,13 @@
 # Moth flight studio
 
 [moth.puck](moth.puck) contains a playable SDF character with directly authored
-dimensions and rig. The [original concept sheets](../../../../docs/game/art/moth-concept-pack/README.md)
-are the visual standard.
+dimensions and rig. The [Moth concept pack](../../../../docs/game/art/moth-concept-pack/README.md)
+holds the current visual target and wearer-fit study.
 
-The character renders inside Puck as a native SDF creation: the suited Moth of
-the concept pack's turnaround, a 2.06 m mech suit of thick lavender and ivory
-plates over charcoal joints. Her real head sits inside the open hood with dark
-lining round it, the braid rooted by her right cheek. A flat chest slab, two
-stacked shoulder slabs on round pivots, heavy gauntlets, hip pivot discs,
-pistons at the elbows and knees, flared greaves and heavy boots on thick
-charcoal soles carry the silhouette. Exactly two curved flight pods carry two
-ivory bands and a recessed nozzle each. The plates are pristine, as on the
-sheets: a modest clear coat and studio reflections, and no wear.
+The playable model currently has a flat chest slab and stacked shoulder
+plates. Use the [canonical armor turnarounds](../../../../docs/game/art/moth-concept-pack/README.md#canonical-armor)
+for the modular suits and the [jetpack turnaround](../../../../docs/game/art/moth-concept-pack/suit-lineup.png)
+for the two swept pods.
 
 ## Open the studio
 

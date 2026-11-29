@@ -3534,17 +3534,9 @@ intent is in its guide.
     she "isn't sacred and would be vastly improved", so her current sculpt,
     palette, rig and bake cost carry no weight. The suit, the off-suit pilot
     and the shared head.
-  - The suited Moth toward the mech-suit sheets 01, 02, 03 and 10
-    ([moth.md](../../worlds/debug/avatars/moth/moth.md#geometry-and-motion)).
-  - Her back thrusters to references 07, 08, 09, 12 and 13: proportions from
-    the straight rear view; each wing a hollow casing around a dark core,
-    leaning in at the top, with domed shoulders; the shell a chain of band
-    plates hinged at the top edge, each lower edge overlapping the plate
-    below; the opening facing in and down along a steep diagonal with a
-    gunmetal trim and each nozzle flush to it; the spine a stack of chamfered
-    blocks.
-  - Her boots as one form after `01-suited-turnaround.png` and the boot row
-    of `02-construction-details.png`, judged at the sheets' framing
+  - Fit the helmet and armor around the wearer, then shape the shoulder,
+    greave, and jetpack silhouettes to the [owner's references and fit study](../game/art/moth-concept-pack/README.md).
+  - Judge the boots and greaves together at the construction study's framing
     (`body.pose 48 0 -48 0 0 0`,
     `view.override camera orbit 48 0.95 -48 9 <yaw> 0 14`). Today the shell,
     sole, ankle hub and heel each bake alone, so every junction is a hard

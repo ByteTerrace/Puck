@@ -375,18 +375,13 @@ template pilotLeg(name, side, baseId) {
     rounding: 0.01
   }
 
-  shape Prism $"boot-{name}" {
+  shape Superellipsoid $"boot-{name}" {
     id: baseId + 3
-    position [side * -0.105, 0.025, -0.04]
-    rotation: compose(rotate([0, 1, 0], 180), [0, -diagonal, 0, diagonal])
-    scale [0.13, 0.13, 0.055]
+    position [side * -0.105, 0.07, -0.05]
+    scale [0.055, 0.053, 0.119]
     material: leather
     parent: $"shin-{name}"
-    profile {
-      kind: "Convex"
-      cornerRadius: 0.12
-      vertices [[-1, 0], [-1, 0.62], [-0.4, 0.78], [0.35, 0.55], [0.78, 0.41], [1, 0.24], [1, 0]]
-    }
+    exponent: 2.5
     swings [
       swing("gait", [-1, 0, 0], 0.2, [side * -0.105, 0.085, 0.005]) with {
         wave: "sine"
@@ -408,7 +403,7 @@ template pilotLeg(name, side, baseId) {
     scale [0.058, 0.09, 0.066]
     material: leather
     parent: $"boot-{name}"
-    exponent: 3
+    exponent: 2.45
   }
 
   shape Prism $"sole-{name}" {
@@ -582,19 +577,8 @@ prototypes {
           // The mouth and the closed lids' lash lines (head.puck).
           paints: mothSkinPaints(pilotHeadScale)
         }
-        {
-          color: "#171210"
-          roughness: 0.32
-          specular: 0.1
-          coat: 0.05
-          sheen: 0.3
-        }
-        {
-          color: "#FFF8E9"
-          roughness: 0.22
-          specular: 0.04
-          paints: mothLidPaints(pilotHeadScale)
-        }
+        mothHairSurface,
+        (mothEyeWhiteSurface with { paints: mothLidPaints(pilotHeadScale) })
         {
           color: "#754137"
           roughness: 0.6
@@ -964,7 +948,7 @@ prototypes {
           a [0, 0, 0]
           b [-0.03, -0.068, 0.03]
           c [-0.005, -0.133, 0.058]
-          radiusStart: 0.01
+          radiusStart: 0.013
           radiusEnd: 0.016
         }
       }

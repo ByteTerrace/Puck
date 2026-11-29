@@ -107,7 +107,7 @@ made the three finish insets from these prompts and images:
   an unlabelled landscape macro of muted lavender and ivory armour over
   a charcoal flexible cuff. Keep the layered plate edge, subtle wear and
   restrained highlights. Fill the frame with the material detail.
-  [Moth gauntlet source](../moth-concept-pack/02-construction-details.png)
+  [Moth gauntlet source](../moth-concept-pack/01-suited-turnaround.png)
 
 ### Build sheet audit
 

@@ -14,6 +14,8 @@
 
 let mothHeadPivot = [0, 1.745, -0.2]
 let mothHeadSoftness = 2.1
+let mothHairSurface = { color: "#171210", roughness: 0.45, specular: 0.065, sheen: 0.16 }
+let mothEyeWhiteSurface = { color: "#EEE3D6", roughness: 0.32, specular: 0.025 }
 
 // Where the head point `v` stands on a creation whose head stands at `at`, scaled by `s` about mothHeadPivot.
 function mothHeadPoint(at, s, v) = at + (v - mothHeadPivot) * s
@@ -121,7 +123,7 @@ template mothHairLock(name, id, a, b, c, radiusStart, radiusEnd, s, at, parentNa
     position: mothHeadPoint(at, s, a)
     material: hair
     blend: "SmoothUnion"
-    smooth: 0.028 * s
+    smooth: 0.018 * s
     group: 9
     parent: parentName
     curve {
@@ -179,9 +181,9 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
 
   shape Superellipsoid $"iris-{name}" {
     id: baseId + 3
-    position: mothHeadPoint(at, s, [side * 0.07456, 1.74842, -0.23045])
+    position: mothHeadPoint(at, s, [side * 0.07456, 1.74842, -0.2285])
     rotation: rotate([0, 1, 0], 180)
-    scale: map([0.023, 0.028, 0.006], v => v * s)
+    scale: map([0.0245, 0.029, 0.009], v => v * s)
     material: iris
     parent: parentName
     exponent: mothHeadSoftness
@@ -269,8 +271,8 @@ template mothEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, i
       a [0, 0, 0]
       b: map([side * 0.04048, 0.02332, -0.0072], v => v * s)
       c: map([side * 0.09988, 0.00132, 0.02655], v => v * s)
-      radiusStart: 0.005 * s
-      radiusEnd: 0.005 * s
+      radiusStart: 0.007 * s
+      radiusEnd: 0.0035 * s
     }
   }
 }
@@ -297,11 +299,11 @@ function mothSkinPaints(s) = concat(
       parent: "face"
       type: "Sweep"
       curve {
-        a: map([-0.05808, -0.088389, 0.1068], v => v * s)
-        b: map([0, -0.1141765, 0.1082], v => v * s)
-        c: map([0.05808, -0.0862981, 0.1078], v => v * s)
-        radiusStart: 0.0015
-        radiusEnd: 0.0015
+        a: map([-0.052, -0.091, 0.107], v => v * s)
+        b: map([0, -0.117, 0.108], v => v * s)
+        c: map([0.052, -0.0885, 0.108], v => v * s)
+        radiusStart: 0.0025 * s
+        radiusEnd: 0.0025 * s
       }
       color: "#754137"
     }
@@ -403,7 +405,7 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     id: 37
     position: mothHeadPoint(at, s, [0, 1.6915, -0.2415])
     rotation: rotate([0, 1, 0], 180)
-    scale: map([0.0135, 0.0105, 0.0105], v => v * s)
+    scale: map([0.015, 0.0115, 0.013], v => v * s)
     material: skin
     blend: "SmoothUnion"
     smooth: 0.006 * s
@@ -502,10 +504,10 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     "fringe-0",
     81,
     [-0.0028, 1.9201, -0.1111],
-    [-0.0162, -0.0204, -0.1322],
-    [0.1416, -0.0968, -0.064],
-    0.04,
-    0.016,
+    [0.025, -0.008, -0.155],
+    [0.153, -0.108, -0.066],
+    0.046,
+    0.019,
     s,
     at,
     parentName,
@@ -515,10 +517,10 @@ template mothHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)
     "fringe-1",
     82,
     [-0.0056, 1.9201, -0.1103],
-    [-0.0461, -0.0232, -0.0743],
-    [-0.1623, -0.0612, -0.0393],
-    0.034,
-    0.014,
+    [-0.069, -0.014, -0.103],
+    [-0.167, -0.071, -0.046],
+    0.039,
+    0.017,
     s,
     at,
     parentName,

@@ -387,7 +387,7 @@ charcoal cuff and elbow piston. The wrist assembly follows the left forearm
 animation via the bracer. This pack depicts the left by default. When the
 player chooses the right side, mirror the module, flap and opening pose
 with the arm. Keep the screen artwork and text readable in the same order.
-[Moth suit details](../moth-concept-pack/02-construction-details.png)
+[Moth suit details](../moth-concept-pack/01-suited-turnaround.png)
 · [Authored bracer](../../../../worlds/debug/avatars/moth.puck)
 · [Menu decision](../../../decisions/play.md#in-world-consoles)
 
