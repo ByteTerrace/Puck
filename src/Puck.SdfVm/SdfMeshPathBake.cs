@@ -3424,6 +3424,10 @@ public sealed partial class SdfMeshPathBake {
     }
     // One bake group as the plan formed it (SdfMeshBakeGroup), and where its bake stands.
     private sealed class Group(int selector, bool dynamic) : SdfMeshBakeGroup(dynamic: dynamic, selector: selector) {
+        // Where the group's moving operands last snapped (SdfMeshGeometry.OperandSignature) and for how many successive
+        // frames they have stood there, which Revisit waits on before planning the group again (OperandSettleFrames).
+        public ulong SettlingSignature { get; set; }
+        public int SettlingFrames { get; set; }
         public bool Contouring { get => m_contouring; set { m_contouring = value; Settle(); } }
         // Whether the group stands at an index of its bake's group list (GroupList, its one writer).
         public bool Listed {

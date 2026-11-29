@@ -23,6 +23,22 @@ public sealed partial class SdfMeshPathBake {
     // readers. A reader still baking older inputs keeps baking them, and the newest plan waits as its successor, which the
     // frame after it lands starts (Promote): one bake of a group in flight, the latest inputs winning. A reader whose
     // successor already holds the frame's inputs is not planned again.
+    // Frames a moving operand must stand at one snapped pose before the group it cuts is planned again: long enough to
+    // let a blink or an eased transition pass through its steps without baking them, short enough that a cutter that
+    // comes to rest is baked within a tenth of a second.
+    private const int OperandSettleFrames = 6;
+
+    // Whether a group's operands have stood at one snapped pose for OperandSettleFrames successive frames.
+    private static bool OperandsSettled(Group group, IReadOnlyList<DynamicTransform> transforms) {
+        var signature = group.Geometry.OperandSignature(transforms: transforms);
+
+        if (signature != group.SettlingSignature) {
+            group.SettlingSignature = signature;
+            group.SettlingFrames = 0;
+            return false;
+        }
+        return (++group.SettlingFrames >= OperandSettleFrames);
+    }
     private void Revisit(SdfFrame frame) {
         var restarted = Stopwatch.GetTimestamp();
         var sampled = frame.Sampled.Baked;
@@ -52,6 +68,12 @@ public sealed partial class SdfMeshPathBake {
                 continue;
             }
             if ((group.Successor is { } successor) && Holds(geometry: successor.Geometry, sampled: sampled, transforms: transforms)) { continue; }
+            // A moving operand is planned for once it stands still, not at every step it passes through: each step snaps
+            // to a geometry no store holds, so following a cutter through a blink or a swap baked a new mesh every few
+            // frames on the GPU, beside the frame. The settled poses repeat (an eye open or closed, a suit at rest), so
+            // they are baked once and then answered by the store. The mesh drawn meanwhile shows the cut where the operand
+            // last settled.
+            if (!resampled && geometry.ReadsOperands && !OperandsSettled(group: group, transforms: transforms)) { continue; }
             (stale ??= []).Add(item: group);
             (indices ??= []).Add(item: index);
         }

@@ -164,6 +164,27 @@ public sealed class SdfMeshGeometryBuilder(bool dynamic) {
 
         return true;
     }
+    /// <summary>Returns a signature of where every operand the geometry keyed (<see cref="AppendOperands"/>) snaps at a
+    /// frame's transforms, at the keys' own steps: equal signatures on successive frames say the operands stand still.
+    /// Presentation only; zero for a geometry reading no operand.</summary>
+    /// <param name="transforms">The frame's dynamic transforms.</param>
+    /// <returns>The signature.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="transforms"/> is <see langword="null"/>.</exception>
+    public ulong OperandSignature(IReadOnlyList<DynamicTransform> transforms) {
+        ArgumentNullException.ThrowIfNull(argument: transforms);
+        if (m_operandSlots.Length == 0) { return 0UL; }
+
+        var hash = Fnv1aHash.Create();
+
+        for (var at = 0; (at < m_operandSlots.Length); at++) {
+            var key = m_operandKeys[at];
+            var pose = RelativePose(orientationSteps: key.OrientationSteps, ownSlot: m_ownSlot, positionSteps: key.PositionSteps, slot: m_operandSlots[at], transforms: transforms);
+
+            hash.Add(values: MemoryMarshal.AsBytes(span: new ReadOnlySpan<Pose>(reference: in pose)));
+        }
+
+        return hash.Value;
+    }
     /// <summary>Gets each operand slot the geometry keyed (<see cref="AppendOperands"/>), ascending, with its pose in the
     /// group's frame as snapped and the cell its position snapped to.</summary>
     public IEnumerable<(int Slot, DynamicTransform Pose, float Cell)> Operands {
