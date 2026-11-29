@@ -66,15 +66,17 @@ internal sealed class SdfPortalSight {
         m_readers.Remove(reader);
         Array.Clear(m_verdicts);
     }
-    internal long Capture(Span<Vector4> rows, Sighting?[] sightings, in CameraSnapshot camera) {
+    internal long Capture(Span<Vector4> rows, Sighting?[] sightings, in CameraSnapshot camera, out uint queryLimit) {
         var reach = Math.Clamp(value: ((m_capturedEye is { } previous) ? (ReachSteps * Vector3.Distance(value1: previous, value2: camera.Position)) : MaximumReach),
             min: MinimumReach, max: MaximumReach);
 
         m_capturedEye = camera.Position;
+        queryLimit = 0;
         for (var index = 0; index < Capacity; index++) {
             var sighting = ((m_queries[index] is { } requested) && (requested.Camera == camera)) ? new Sighting(Query: requested, Reach: reach) : (Sighting?)null;
             sightings[index] = sighting;
             if (sighting is not { Query: var slab }) { continue; }
+            queryLimit = (uint)index + 1;
             var first = index * 4;
             rows[first] = new Vector4(slab.Center, 1f);
             rows[first + 1] = new Vector4(slab.HalfX, reach);

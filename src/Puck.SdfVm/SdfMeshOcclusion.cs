@@ -73,6 +73,8 @@ internal sealed class SdfMeshOcclusion : IDisposable {
     private bool m_cascade;
     private int m_slot;
     private readonly SdfPortalSight? m_sight;
+    // One past the last slab this stage tests. A stage with no reader only builds the farthest depth chain.
+    private uint m_sightLimit;
     private readonly ReadbackSlot[] m_readbackSlots;
     // Each slot's copy of the counts (sight verdicts, selection marks or both), read only once the node proves that
     // slot complete, which precedes the slot's next Stage.
@@ -272,14 +274,17 @@ internal sealed class SdfMeshOcclusion : IDisposable {
         var sightSlot = m_readbackSlots[slot];
         Span<System.Numerics.Vector4> rows = stackalloc System.Numerics.Vector4[SdfKernelInterfaces.MeshSightRow + (4 * SdfPortalSight.Capacity)];
         rows.Clear();
-        if (occlude && m_sight is not null) { sightSlot.Epoch = m_sight.Capture(rows[SdfKernelInterfaces.MeshSightRow..], sightSlot.Sightings, in camera); }
+        m_sightLimit = 0;
+        if (m_lateFollows && m_sight is not null) {
+            sightSlot.Epoch = m_sight.Capture(rows[SdfKernelInterfaces.MeshSightRow..], sightSlot.Sightings, in camera, out m_sightLimit);
+        }
         var words = System.Runtime.InteropServices.MemoryMarshal.Cast<System.Numerics.Vector4, uint>(span: rows);
 
         words[0] = count;
         words[1] = m_levels;
         words[2] = (occlude ? 1u : 0u) | (splitExit ? 2u : 0u) | (m_argumentPhases << 2);
         words[3] = (glass ? 1u : 0u) | (skipsDepth ? 2u : 0u) | (skipsExit ? 4u : 0u) | (m_marking ? 8u : 0u) | ((motion == SdfMeshMotion.Static) ? 16u : 0u) | ((motion == SdfMeshMotion.Dynamic) ? 32u : 0u) | (m_optical ? 64u : 0u) |
-            (NearChain(occlude: occlude) ? 128u : 0u) | (((uint)(slices - 1)) << 8) | (((uint)slice) << 16) | (((uint)audience) << SdfMeshAudience.ControlShift);
+            ((m_sightLimit > 0) ? 128u : 0u) | (((uint)(slices - 1)) << 8) | (((uint)slice) << 16) | (((uint)audience) << SdfMeshAudience.ControlShift);
         detail.WriteGpu(rows: rows[1..4], held: held);
         cull.WriteGpu(rows: rows[4..]);
         EnsureBuffers(commands: m_commands, depth: occlude, draws: count);
@@ -456,11 +461,11 @@ internal sealed class SdfMeshOcclusion : IDisposable {
         recorder.EndBarriers(commandBufferHandle: commandBuffer);
         Dispatch(commandBuffer: commandBuffer, invocations: m_count, level: 0u, pipeline: pipeline, recorder: recorder, step: SdfKernelInterfaces.MeshOcclusionLateStep);
         Compact(commandBuffer: commandBuffer, late: true, pipeline: pipeline, recorder: recorder);
-        if (m_sight is not null) {
+        if (m_sightLimit > 0) {
             Ready(buffer: m_storage.Counts.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.ShaderWrite, sourceStage: GpuStage.ComputeShader);
-            Dispatch(commandBuffer: commandBuffer, invocations: SdfPortalSight.Capacity, level: 0u, pipeline: pipeline, recorder: recorder, step: SdfKernelInterfaces.MeshOcclusionSightStep);
+            Dispatch(commandBuffer: commandBuffer, invocations: m_sightLimit, level: 0u, pipeline: pipeline, recorder: recorder, step: SdfKernelInterfaces.MeshOcclusionSightStep);
         }
-        RecordReadback(commandBuffer: commandBuffer, recorder: recorder, sight: (m_sight is not null));
+        RecordReadback(commandBuffer: commandBuffer, recorder: recorder, sight: (m_sightLimit > 0));
         ToIndirect(commandBuffer: commandBuffer, recorder: recorder);
         recorder.TransitionImageLayout(
             commandBufferHandle: commandBuffer,
@@ -527,15 +532,12 @@ internal sealed class SdfMeshOcclusion : IDisposable {
 
         if (!depth) { return; }
         var chainBytes = DepthWords(height: m_height, levels: m_levels, width: m_width) * sizeof(uint);
-        var nearBytes = NearChain(occlude: depth) ? chainBytes : 0UL;
+        var nearBytes = (m_sightLimit > 0) ? chainBytes : 0UL;
         m_readbackSlots[m_slot].NearestDepthBytes = (long)nearBytes;
 
         m_storage.Depth.Fit(chainBytes + nearBytes);
     }
     private GpuObjectName Name(string detail, int index = 0) => new(detail: detail, index: index, owner: m_owner, part: m_part);
-    // Whether the pyramid builds its nearest chain after its farthest, which the portal sight's test over a reach of eyes
-    // reads (sdfOcclusionHiddenWithin): only an occluding pass that tests portal sight.
-    private bool NearChain(bool occlude) => (occlude && (m_sight is not null));
     private static void Bind(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint set) {
         recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, pipelineHandle: pipeline.Handle);
         recorder.BindDescriptorSet(
