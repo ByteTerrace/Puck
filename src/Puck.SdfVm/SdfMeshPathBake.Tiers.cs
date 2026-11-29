@@ -894,6 +894,8 @@ public sealed partial class SdfMeshPathBake {
     // product stands in the mesh region. FinishReplacements retires the replaced group once the product has the draws.
     // Under the gate.
     private TierStart StartReplacement(Group group, Group old, int index) {
+        var eviction = group.Evicted;
+        var fill = group.Fill;
         // A tier of a live group is live: its tiers bake as its steps do, and no cache holds them.
         group.InheritLive(from: old);
         // A bake that starts from a shipped cache counts each rung asked that the cache did not carry, before the stored
@@ -917,28 +919,39 @@ public sealed partial class SdfMeshPathBake {
             group.Retired = true;
             return TierStart.None;
         }
+        group.Identity = Identity.Value;
+        var baked = floor;
+        var resident = baked is not null || Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked) ||
+            (group.Dynamic && Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked));
+        var outside = float.IsPositiveInfinity(old.DemandPixel);
+        if (outside && !resident && !eviction && !fill) {
+            // The queued tier may have lost its reader since it was chosen. Leave the old draws in
+            // place. A later demand can request the tier again, including at the same resolution.
+            group.Retired = true;
+            return TierStart.None;
+        }
         SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStarts);
-        if (float.IsPositiveInfinity(old.DemandPixel)) {
+        if (outside) {
             SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStartsWithoutDemand);
         }
         group.TakeDemandBox();
         group.Replaces = old;
         Replace(group: group, index: index);
         m_replacing.Add(item: group);
-        group.Identity = Identity.Value;
         ShowReplaced(group: group, old: old);
         // The mesh of the geometry, or for a dynamic group the latest of its form, baked at another pose, as an
         // arriving group takes one (Place).
-        var baked = floor;
-        if (baked is not null || Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked) ||
-            (group.Dynamic && Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked))) {
+        if (resident) {
             Draw(group: group, mesh: baked);
             group.Done = true;
             group.Stored = true;
             return TierStart.Landed;
         }
 
-        if (float.IsPositiveInfinity(old.DemandPixel)) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierJobsWithoutDemand); }
+        if (outside) {
+            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierJobsWithoutDemand);
+            SdfResidencyWork.ProcessWork.Count(kind: eviction ? SdfResidencyWork.UnseenEvictionJobs : SdfResidencyWork.UnseenFillJobs);
+        }
         CountStarted(how: Start(group: group));
 
         return TierStart.Baking;
