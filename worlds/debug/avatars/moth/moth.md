@@ -283,7 +283,7 @@ run's pose as she lands.
 
 The bell suit (`moth-bell`, suit register 3) is [Suit B](../../../../docs/game/art/moth-concept-pack/suit-b.png) on the
 same frame: `suitPrototype(bell: true)` in [suits.puck](suits.puck) keeps the body, head, rig and greaves, and refits
-the chest (a broad ivory plate and two waist plates), the pauldrons (a lavender dome over a rounded ivory rim, a cyan
+the chest (a broad ivory plate and three waist plates), the pauldrons (a lavender dome over a rounded ivory rim, a cyan
 light under it), the thighs (lavender plates with an ivory plate and cyan light above each knee), the gauntlets
 (lavender under an ivory outer panel), the helmet (lavender ear cups, ivory cheek guards with cyan diamonds) and the
 heels (round chrome nozzles facing back). In place of the pods it carries one bell jetpack (`bellJetpack`): a lavender

@@ -169,8 +169,9 @@ function sidePanelTurn(isRight) = compose(halfTurn, mirrorRotation(isRight, [0, 
 // One greave's paints, on shinViolet: the ivory band round the front arch and the back arch, each edged by a seam and
 // clipped to its half of the greave, and the ivory side panel with its two vent slots. Each band is the arch's outline at
 // a larger size, posed where the arch is cut (poseIn), so the band hugs the cut; the scout's greave, cut no back arch
-// for a heel jet, wears the back one whole as an ivory heel plate.
-function greavePaints(side, isRight, ivoryPlate, lavenderSeam) = let at = mirrorX(isRight, greaveAt) in let front = poseIn(
+// for a heel jet, wears the back one whole as an ivory heel plate. The bell suit's greave (suit-b.png) wears an oval ivory
+// side panel with no vents, and an ivory band round its back at the ankle, over its round heel nozzle.
+function greavePaints(side, isRight, ivoryPlate, lavenderSeam, bell = false) = let at = mirrorX(isRight, greaveAt) in let front = poseIn(
   at,
   halfTurn,
   mirrorX(isRight, archFrontAt),
@@ -185,7 +186,7 @@ function greavePaints(side, isRight, ivoryPlate, lavenderSeam) = let at = mirror
   halfTurn,
   mirrorX(isRight, sidePanelAt),
   sidePanelTurn(isRight)
-) in let arch = { kind: "Convex", vertices: archOutline, cornerRadius: archCorner } in [
+) in let arch = { kind: "Convex", vertices: archOutline, cornerRadius: archCorner } in let oval = { kind: "Ellipse" } in concat([
   frontBand with { parent: $"shin-{side}", type: "Prism", scale [0.212, 0.159, 0.16], profile: arch, color: ivoryPlate }
   frontBand with {
     parent: $"shin-{side}"
@@ -195,6 +196,11 @@ function greavePaints(side, isRight, ivoryPlate, lavenderSeam) = let at = mirror
     stroke: 0.004
     color: lavenderSeam
   }
+], bell ? [
+  panel with { parent: $"shin-{side}", type: "Prism", scale [0.1, 0.16, 0.2], profile: oval, color: ivoryPlate }
+  panel with { parent: $"shin-{side}", type: "Prism", scale [0.1, 0.16, 0.2], profile: oval, stroke: 0.003, color: lavenderSeam }
+  { parent: $"shin-{side}", type: "Box", position [0, -0.19, -0.16], scale [0.3, 0.026, 0.12], color: ivoryPlate }
+] : [
   back with { parent: $"shin-{side}", type: "Prism", scale [0.19, 0.205, 0.2], profile: arch, color: ivoryPlate }
   back with { parent: $"shin-{side}", type: "Prism", scale [0.19, 0.205, 0.2], profile: arch, stroke: 0.004, color: lavenderSeam }
   panel with {
@@ -214,7 +220,7 @@ function greavePaints(side, isRight, ivoryPlate, lavenderSeam) = let at = mirror
   }
   { parent: $"shin-{side}", type: "Box", position: mirrorX(isRight, [0.16, 0.115, 0.03]), scale [0.08, 0.0075, 0.032], color: ventSlot }
   { parent: $"shin-{side}", type: "Box", position: mirrorX(isRight, [0.16, 0.08, 0.03]), scale [0.08, 0.0075, 0.032], color: ventSlot }
-]
+])
 
 // The back pod: one lavender shell, cut flat against her back and on its inner face and bevelled over its shoulder, with
 // the nozzle in a well under it. Its segmented look is paint: the ivory bands and the seams between its plates follow
@@ -1120,6 +1126,17 @@ template mothLimbs(side, isRight, scout, bell) {
   // The bell suit's heel thruster (suit-b.png): a round chrome nozzle low on the back of the heel, facing straight back,
   // its bore dark round a cyan lens and a pale core. The lens's -Z faces out of the bore, the way its exhaust leaves.
   if bell {
+    // The rounded lavender heel the nozzle sits in, closing the boot's back where the mech suit hangs its hinged guards.
+    shape Superellipsoid $"heelBlock-{side}" {
+      id: 2104 + isRight * 20
+      position: mirrorX(isRight, [-0.2, 0.125, 0.09])
+      scale [0.15 * slim, 0.095, 0.085]
+      material: violet
+      group: bootGroup(isRight)
+      parent: $"boot-{side}"
+      exponent: 3
+    }
+
     shape Cylinder $"heelHousing-{side}" {
       id: 202 + isRight * 68
       position: mirrorX(isRight, [-0.2, 0.13, 0.15])
@@ -1433,9 +1450,9 @@ template mothLimbs(side, isRight, scout, bell) {
 // nozzle in its base and a stack of three steel fins in a cyan-lit vent low on each side. Every shape rides the shell's
 // slot, so the pack comes off and goes back on as one rigid piece, and every cut is in its own group. Its seams and the
 // collar's are paint (`bellShellPaints`, `bellCollarPaints`).
-let bellAt = [0, 1.07, 0.37]
+let bellAt = [0, 1.12, 0.39]
 let bellPivot = [0, 1.6, 0.2]
-let bellNozzleY = 0.815
+let bellNozzleY = 0.865
 
 function bellShellPaints(lavenderSeam) = [
   { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: lavenderSeam }
@@ -1461,7 +1478,7 @@ template bellJetpack() {
   shape Superellipsoid "bellShell" {
     id: 2200
     position: bellAt
-    scale [0.27, 0.31, 0.23]
+    scale [0.27, 0.31, 0.21]
     material: bellShellSlot
     group: bellGroup
     parent: "torso"
@@ -1476,8 +1493,8 @@ template bellJetpack() {
   // The narrower dome above, smoothly joined, so the shell reads as an egg wider at its foot.
   shape Superellipsoid "bellDome" {
     id: 2201
-    position [0, 1.3, 0.36]
-    scale [0.215, 0.3, 0.195]
+    position [0, 1.33, 0.36]
+    scale [0.215, 0.29, 0.195]
     material: bellShellSlot
     blend: "SmoothUnion"
     smooth: 0.12
@@ -1489,8 +1506,8 @@ template bellJetpack() {
   // The collar bulges round the foot, the widest part of the pack, as the sheet's heavy ivory plate does.
   shape Superellipsoid "bellCollar" {
     id: 2202
-    position [0, 0.89, 0.37]
-    scale [0.305, 0.13, 0.22]
+    position [0, 0.94, 0.405]
+    scale [0.305, 0.13, 0.19]
     material: bellCollarSlot
     group: bellGroup
     parent: "bellShell"
@@ -1500,7 +1517,7 @@ template bellJetpack() {
   // The flat foot under the collar.
   shape Box "bellFoot" {
     id: 2203
-    position [0, 0.66, 0.37]
+    position [0, 0.71, 0.37]
     scale [0.4, 0.15, 0.37]
     material: charcoal
     blend: "Subtraction"
@@ -1510,7 +1527,7 @@ template bellJetpack() {
 
   shape Cylinder "bellNozzle" {
     id: 2204
-    position [0, bellNozzleY, 0.37]
+    position [0, bellNozzleY, 0.39]
     scale [0.2, 0.03, 0.2]
     material: pistonSteel
     group: bellGroup
@@ -1520,7 +1537,7 @@ template bellJetpack() {
 
   shape Cylinder "bellBore" {
     id: 2205
-    position [0, 0.83, 0.37]
+    position [0, 0.88, 0.39]
     scale [0.165, 0.1, 0.165]
     material: jet
     blend: "Subtraction"
@@ -1530,7 +1547,7 @@ template bellJetpack() {
 
   shape Cylinder "bellGlow" {
     id: 2206
-    position [0, 0.924, 0.37]
+    position [0, 0.974, 0.39]
     scale [0.155, 0.006, 0.155]
     material: thrusterCyan
     group: bellGroup
@@ -1539,7 +1556,7 @@ template bellJetpack() {
 
   shape Cylinder "bellCore" {
     id: 2207
-    position [0, 0.918, 0.37]
+    position [0, 0.968, 0.39]
     scale [0.07, 0.006, 0.07]
     material: thrusterGlow
     group: bellGroup
@@ -1549,7 +1566,7 @@ template bellJetpack() {
   for (vent, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
     shape Box $"bellVent-{vent.side}" {
       id: 2210 + k * 10
-      position [vent.x * 0.27, 1.03, 0.38]
+      position [vent.x * 0.27, 1.08, 0.4]
       scale [0.075, 0.1, 0.135]
       material: charcoal
       blend: "Subtraction"
@@ -1559,17 +1576,17 @@ template bellJetpack() {
 
     shape Box $"bellVentGlow-{vent.side}" {
       id: 2211 + k * 10
-      position [vent.x * 0.215, 1.03, 0.38]
+      position [vent.x * 0.215, 1.08, 0.4]
       scale [0.006, 0.098, 0.13]
       material: bootCyan
       group: bellGroup
       parent: "bellShell"
     }
 
-    for (fin, f) in [0.965, 1.03, 1.095] {
+    for (fin, f) in [1.015, 1.08, 1.145] {
       shape Box $"bellFin-{vent.side}-{f}" {
         id: 2212 + f + k * 10
-        position [vent.x * 0.26, fin, 0.38]
+        position [vent.x * 0.26, fin, 0.4]
         scale [0.06, 0.019, 0.13]
         material: pistonSteel
         group: bellGroup
@@ -1579,19 +1596,22 @@ template bellJetpack() {
     }
   }
 
-  // The yoke over her shoulder blades, its two round steel fittings and the hub at its middle with its cyan light.
-  shape Sweep "bellYoke" {
-    id: 2230
-    position [-0.27, 1.52, 0.15]
-    material: charcoal
-    group: bellGroup
-    parent: "bellShell"
-    curve {
-      a [0, 0, 0]
-      b [0.27, 0.16, 0.08]
-      c [0.54, 0, 0]
-      radiusStart: 0.028
-      radiusEnd: 0.028
+  // The yoke: a strap from each shoulder blade's round steel fitting up to the hub between them, which carries the cyan
+  // light, as the sheet's V of straps meets at her neck.
+  for (strap, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
+    shape Sweep $"bellYoke-{strap.side}" {
+      id: 2230 + k * 5
+      position [strap.x * 0.27, 1.52, 0.17]
+      material: charcoal
+      group: bellGroup
+      parent: "bellShell"
+      curve {
+        a [0, 0, 0]
+        b [strap.x * -0.14, 0.055, 0.035]
+        c [strap.x * -0.27, 0.08, 0.045]
+        radiusStart: 0.03
+        radiusEnd: 0.024
+      }
     }
   }
 
@@ -1687,12 +1707,13 @@ function heelExhaust(side, seed) = {
 }
 let mechExhaust = [podExhaust("left", 0, 31), podExhaust("right", 1, 39), heelExhaust("left", 53), heelExhaust("right", 59)]
 
-// The bell's exhaust leaves its nozzle straight down, as wide as the bore, under the jets' lane.
+// The bell's exhaust leaves its nozzle as wide as the bore, under the jets' lane, leaning 20 degrees back from straight
+// down so a straight-legged hover keeps it behind her greaves.
 let bellExhaust = {
   kind: "flow"
   parent: "bellShell"
-  position [0, -0.585, 0]
-  rotation [0, 0, 0, 1]
+  position [0, -0.567, 0.103]
+  rotation [-0.1736482, 0, 0, 0.9848078]
   halfExtent [0.26, 0.3, 0.26]
   axis: 0.5
   width: 0.12
@@ -1927,7 +1948,7 @@ prototypes {
           lavenderPlate,
           89,
           lilacUndercoat,
-          paints: concat(greavePaints("left", 0, ivoryPlate, lavenderSeam), greavePaints("right", 1, ivoryPlate, lavenderSeam))
+          paints: concat(greavePaints("left", 0, ivoryPlate, lavenderSeam, bell), greavePaints("right", 1, ivoryPlate, lavenderSeam, bell))
         )
         {
           color: "#43464E"
@@ -2184,7 +2205,7 @@ prototypes {
       // One flat chamfered slab over the chest; its ivory border and lavender centre are paint (chestArmor). The
       // scout's is smaller.
       if bell {
-        // The bell suit's chest: a broad ivory plate over the pectorals, its lavender band painted along its foot, and two
+        // The bell suit's chest: a broad ivory plate over the pectorals, its lavender band painted along its foot, and three
         // ivory plates stepping down over the waist, each standing proud of the one below.
         shape Prism "chestPlate" {
           id: 3
@@ -2202,7 +2223,11 @@ prototypes {
           rounding: 0.015
         }
 
-        for (ab, k) in [{ y: 1.275, z: -0.112, half [0.12, 0.035, 0.035] }, { y: 1.205, z: -0.108, half [0.1, 0.032, 0.032] }] {
+        for (ab, k) in [
+          { y: 1.268, z: -0.112, half [0.12, 0.03, 0.034] }
+          { y: 1.212, z: -0.11, half [0.105, 0.028, 0.032] }
+          { y: 1.158, z: -0.106, half [0.09, 0.026, 0.03] }
+        ] {
           shape Prism $"abPlate-{k}" {
             id: 2240 + k
             position [0, ab.y, ab.z]
