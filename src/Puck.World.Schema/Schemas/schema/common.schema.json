@@ -7434,6 +7434,98 @@
       "additionalProperties": false,
       "title": "StateTransformSort"
     },
+    "FiniteUnknown": {
+      "description": "A finite unknown whose selected ordinal is written to a state slot.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "into": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The destination integer slot."
+        },
+        "domain": {
+          "description": "The possible ordinals, represented as a signed 64-bit mask.",
+          "type": "integer"
+        },
+        "from": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "Optional integer slot holding a live mask to intersect with the declared domain.",
+          "default": null
+        }
+      },
+      "required": [
+        "into",
+        "domain"
+      ],
+      "additionalProperties": false,
+      "title": "FiniteUnknown"
+    },
+    "FiniteRelation": {
+      "description": "Allowed values of a right unknown indexed by a left unknown\u0027s value ordinal.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "left": {
+          "description": "The left unknown\u0027s ordinal in the solve\u0027s variable list.",
+          "type": "integer"
+        },
+        "right": {
+          "description": "The right unknown\u0027s ordinal in the solve\u0027s variable list.",
+          "type": "integer"
+        },
+        "allowed": {
+          "description": "One right-value mask per left value; omitted entries support nothing.",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "left",
+        "right",
+        "allowed"
+      ],
+      "additionalProperties": false,
+      "title": "FiniteRelation"
+    },
+    "StateTransformSolveFinite": {
+      "description": "Finds and publishes a satisfying assignment to integer state slots as one firing.",
+      "properties": {
+        "$type": {
+          "const": "solveFinite"
+        },
+        "variables": {
+          "description": "Unknowns in deterministic tie-break order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FiniteUnknown"
+          }
+        },
+        "relations": {
+          "description": "Binary compatibility tables, all required to hold.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FiniteRelation"
+          }
+        },
+        "budget": {
+          "description": "Maximum search nodes plus propagation steps for this firing.",
+          "type": "integer",
+          "default": 128
+        }
+      },
+      "required": [
+        "variables",
+        "relations"
+      ],
+      "additionalProperties": false,
+      "title": "StateTransformSolveFinite"
+    },
     "StateTransformWriteSet": {
       "description": "Writes one value into every cell of a board whose bit is set in a cell-set mask read from a state cell: the way a set built from $board:mask and the and/or/xor/not/shift/image expression ops lands back on the board. The one board-writing form for every topology of at most 64 cells; a wider topology has no transform of its own and composes through per-cell rules instead.",
       "properties": {
@@ -7846,6 +7938,9 @@
         },
         {
           "$ref": "#/$defs/StateTransformSort"
+        },
+        {
+          "$ref": "#/$defs/StateTransformSolveFinite"
         },
         {
           "$ref": "#/$defs/StateTransformWriteSet"

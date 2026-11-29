@@ -28,6 +28,7 @@ public static partial class ArenaTransforms {
         }
 
         return (transform switch {
+            ArenaTransform.SolveFinite solve => TrySolveFinite(context: in context, solve: solve, moved: out moved, refusal: out refusal),
             ArenaTransform.Arrange arrange => TryArrange(
             arrange: arrange,
             binding: in binding,

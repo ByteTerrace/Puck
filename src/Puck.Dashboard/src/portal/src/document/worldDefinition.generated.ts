@@ -2038,6 +2038,42 @@ export type ExpressionProgramNonNullable2 = {
   [k: string]: unknown;
 };
 
+/**
+ * Allowed values of a right unknown indexed by a left unknown's value ordinal.
+ */
+export type FiniteRelation = {
+  /**
+   * The left unknown's ordinal in the solve's variable list.
+   */
+  left: number;
+  /**
+   * The right unknown's ordinal in the solve's variable list.
+   */
+  right: number;
+  /**
+   * One right-value mask per left value; omitted entries support nothing.
+   */
+  allowed: number[];
+};
+
+/**
+ * A finite unknown whose selected ordinal is written to a state slot.
+ */
+export type FiniteUnknown = {
+  /**
+   * The destination integer slot.
+   */
+  into: StateChannelRefNonNullable;
+  /**
+   * The possible ordinals, represented as a signed 64-bit mask.
+   */
+  domain: number;
+  /**
+   * Optional integer slot holding a live mask to intersect with the declared domain.
+   */
+  from?: StateChannelRefNonNullable;
+};
+
 export type FrameDocument = {
   /**
    * The frame's name (rest is the live pose).
@@ -5424,7 +5460,7 @@ export type StateSpace = {
 /**
  * The closed set of atomic state transforms. Each folds one candidate document and journals once.
  */
-export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | null;
+export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | null;
 
 /**
  * Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell — the inverse of $reduce:arrangementRank: rank 0 is the token domain's own order, and a rank at or past k! refuses.
@@ -5720,6 +5756,25 @@ export type StateTransformShuffle = {
    * The integer streamDraw site supplying the samples.
    */
   draw: StateChannelRefNonNullable;
+};
+
+/**
+ * Finds and publishes a satisfying assignment to integer state slots as one firing.
+ */
+export type StateTransformSolveFinite = {
+  $type?: "solveFinite";
+  /**
+   * Unknowns in deterministic tie-break order.
+   */
+  variables: (FiniteUnknown | null)[];
+  /**
+   * Binary compatibility tables, all required to hold.
+   */
+  relations: (FiniteRelation | null)[];
+  /**
+   * Maximum search nodes plus propagation steps for this firing.
+   */
+  budget?: number;
 };
 
 /**

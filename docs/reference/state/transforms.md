@@ -250,6 +250,49 @@ and advances a site's cursor, and it works on any keyed row or ordered pile of
 any size. `arrange` is deterministic: the same rank always gives the same order,
 it consumes nothing, and it stops at 20 tokens.
 
+## Solve finite compatibility constraints
+
+Three relays share a site. Any two that can hear each other must use
+different channels. A rule can assign all three without knowing the
+channels in advance:
+
+```puck
+rule "assign-relay-frequencies" {
+  when requested == 1
+  transform solveFinite(
+    budget: 40,
+    variables: [
+      { into: north, domain: 7, from: northAllowed },
+      { into: east, domain: 7 },
+      { into: south, domain: 7 }
+    ],
+    relations: [
+      { left: 0, right: 1, allowed: [6, 5, 3] },
+      { left: 1, right: 2, allowed: [6, 5, 3] },
+      { left: 2, right: 0, allowed: [6, 5, 3] }
+    ]
+  )
+  requested = 0
+}
+```
+
+Each `into` names a different integer state slot. Bit *n* of `domain` admits
+value *n*, so mask `7` admits channels 0, 1, and 2. An optional `from` reads
+an integer mask from a separate slot and intersects it with the declared
+domain. Setting `northAllowed` to `2` therefore pins the north relay to
+channel 1. The relation endpoints index the variable list. For each left
+value, its entry in `allowed` gives the right values it accepts. For example,
+`allowed[0] = 6` permits channels 1 and 2, but not 0.
+
+The solver narrows the domains and tries choices in a deterministic order.
+It returns the first feasible assignment, not an optimum. The firing checks
+the finished assignment again before publishing it. If the problem is
+infeasible or the budget expires without a verdict, the firing refuses and
+leaves the previous channels and `requested` unchanged. The two refusals are
+distinct: exhaustion does not prove impossibility. See
+`StateTransform.SolveFinite`, `FiniteUnknown`, and `FiniteRelation` for the
+model, and `FiniteConstraintPlan.Solve` for the work units.
+
 ## Rewrite a board
 
 These transforms write a board row: a row over a topology's cells. The cell and

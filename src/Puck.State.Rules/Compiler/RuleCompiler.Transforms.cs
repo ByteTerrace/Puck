@@ -793,6 +793,10 @@ public static partial class RuleCompiler {
 
                     break;
                 }
+            case StateTransform.SolveFinite solve: {
+                    resolved = ResolveFiniteSolve(context: context, solve: solve, reads: reads, writes: writes, ruleName: ruleName);
+                    break;
+                }
             case StateTransform.Arrange arrange: {
                     var arrangeRow = arrange.Row.Spelling;
                     var arrangeFrom = arrange.From.Spelling;
@@ -1102,6 +1106,7 @@ public static partial class RuleCompiler {
                 arrange: arrange,
                 context: context
             ),
+            ArenaTransform.SolveFinite solve => FiniteSolveWork(context: context, solve: solve),
             // The order lease and its fill, a select and swap a position, the reorder, and the site's stream.
             ArenaTransform.Shuffle shuffle => ShuffleWork(
                 rows: Ends(live: fromRow, own: shuffle.RowOrdinal),
