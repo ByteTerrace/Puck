@@ -467,9 +467,9 @@ template mothLimbs(side, isRight, scout, bell) {
   if scout == false {
     shape Prism $"shoulderSlabLower-{side}" {
       id: 152 + isRight * 68
-      position: mirrorX(isRight, [-0.415, 1.43, 0])
+      position: mirrorX(isRight, bell ? [-0.415, 1.445, 0] : [-0.415, 1.43, 0])
       rotation: compose(halfTurn, mirrorRotation(isRight, [0, 0, -0.0698, 0.9976]), rotate([0, 1, 0], 90))
-      scale [0.185, 0.12, 0.14]
+      scale: bell ? [0.17, 0.095, 0.135] : [0.185, 0.12, 0.14]
       material: bySide(isRight, violetBandLeft, violetBandRight)
       group: upperArmGroup(isRight)
       parent: $"upperArm-{side}"
@@ -1404,8 +1404,8 @@ template bellJetpack() {
   // The narrower dome above, smoothly joined, so the shell reads as an egg wider at its foot.
   shape Superellipsoid "bellDome" {
     id: 2201
-    position [0, 1.32, 0.355]
-    scale [0.205, 0.31, 0.172]
+    position [0, 1.31, 0.36]
+    scale [0.225, 0.29, 0.185]
     material: bellShellSlot
     blend: "SmoothUnion"
     smooth: 0.12
@@ -1416,9 +1416,9 @@ template bellJetpack() {
 
   shape Prism "bellCollar" {
     id: 2202
-    position [0, 0.92, 0.37]
+    position [0, 0.925, 0.37]
     rotation [0.7071068, 0, 0, 0.7071068]
-    scale [0.29, 0.19, 0.07]
+    scale [0.305, 0.232, 0.075]
     material: bellCollarSlot
     group: bellGroup
     parent: "bellShell"
@@ -1498,12 +1498,12 @@ template bellJetpack() {
     for (fin, f) in [0.98, 1.035, 1.09] {
       shape Box $"bellFin-{vent.side}-{f}" {
         id: 2212 + f + k * 10
-        position [vent.x * 0.27, fin, 0.39]
-        scale [0.055, 0.013, 0.1]
+        position [vent.x * 0.262, fin, 0.39]
+        scale [0.045, 0.013, 0.1]
         material: pistonSteel
         group: bellGroup
         parent: "bellShell"
-        rounding: 0.009
+        rounding: 0.012
       }
     }
   }
