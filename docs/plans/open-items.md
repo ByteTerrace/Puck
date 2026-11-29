@@ -196,6 +196,8 @@ structural answers. The Moth's eyes are the white intersected with an eye
 opening on its own slot, which makes every eye a moving-cutter group; a cut
 that moves often belongs at render time, not in a re-meshed bake.
 
+**The Moth's suits are being rebuilt as a module system** (the owner's ruling): a suit is composed from components (chassis, head, chest, legs, jetpack, each its own file under `worlds/debug/avatars/moth/suits/`), and it replaces the prototype suits in `suits.puck` entirely; the old mech and scout carry no weight. The bell suit (Suit B) and the head's eye fix (the eye white and its opening no longer move, so blinks and swaps start no operand bakes) were built in the prototype and are ported into the module system, not dropped, when the module branch merges.
+
 **Engine flaws seen this round, all open:** a lighting rebuild is shown while
 in progress (the whole ground brightens and turns bluer for two frames on a
 suit swap with the sky unchanged; the live-scale floor shift and the camera-cut
