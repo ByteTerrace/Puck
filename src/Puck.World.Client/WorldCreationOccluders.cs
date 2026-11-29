@@ -144,7 +144,7 @@ public sealed class WorldCreationOccluders {
         }
         foreach (var (anchor, local, source) in m_placed) {
             if (WorldAnchorPoses.TryResolve(anchor: anchor, pose: out var pose, scope: in scope)) {
-                m_candidates.Add(item: (local.Placed(orientation: pose.Orientation, position: pose.Position, scale: 1f), source));
+                m_candidates.Add(item: (local.Placed(orientation: pose.Orientation, position: pose.Position, scale: pose.FrameScale), source));
             }
         }
 
@@ -213,11 +213,10 @@ public sealed class WorldCreationOccluders {
                 continue;
             }
 
-            var scale = (placement.HasStaticFrame ? WorldDefinitionRows.ResolvedFrame(definition: definition, placement: placement).Scale : placement.Scale);
 
             foreach (var prototypeId in WorldPlacementResponse.Showable(placement: placement).Distinct(comparer: StringComparer.Ordinal)) {
                 if ((WorldDefinitionRows.FindCreation(creations: definition.Creations, id: prototypeId) is { } creation) && (LocalOf(prototype: creation) is { } local)) {
-                    m_placed.Add(item: (new WorldAnchor.Placement(PlacementId: id, ShapeId: null, Showing: prototypeId), local.Placed(orientation: Quaternion.Identity, position: Vector3.Zero, scale: scale), $"placement {id} showing {prototypeId}"));
+                    m_placed.Add(item: (new WorldAnchor.Placement(PlacementId: id, ShapeId: null, Showing: prototypeId), local, $"placement {id} showing {prototypeId}"));
                 }
             }
         }

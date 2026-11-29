@@ -491,6 +491,25 @@ follow their parent. The `presenting` block gives rows emitted by a template
 one owner even when they use world coordinates. Face indices and body-look
 indices keep their authority assignments as the presentation changes.
 
+## Placing a rigid space
+
+A uniform scale multiplies every distance to a surface by the same factor.
+Baking a mesh at each scale makes moving a room depend on every exhibit's
+triangle count. `WorldRigidAssets` keeps a unit-space template per rigid
+creation and draws each occurrence through its composed frame. A camera
+bookmark can use the same placement as its subject. The simulation resolves
+the frame in fixed point through `WorldPlacementFrameCompilation`. A spatial
+volume with `CarriesBodies` carries travellers standing inside it.
+
+`WorldSolidField` groups static solids under the nearest moving frame. Its
+distance grid and exact query program stay in local coordinates.
+`WorldColliderSet` publishes the posed analytic colliders to navigation.
+Light has further dependencies. A window gives an interior receiver a path
+to an outdoor light and caster. `SdfMeshIrradiance` places its sampling grid
+in world space and `SdfWorldShadows` fits each cascade in light space. Reuse
+of illumination requires the receiver, caster and source to keep their
+relative transforms.
+
 ## A raster pass draws only what it can show
 
 Every raster pass skips the mesh draws it cannot show any of, by a world box per

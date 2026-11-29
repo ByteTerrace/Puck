@@ -1133,6 +1133,7 @@ public sealed partial class WorldPopulation {
         SimulatedBodyVisits = 0;
         m_rigidTickStepTicks = stepTicks;
 
+        MovePlacementSpaces(definition);
         // Orbits place their riders first, so a solid, an area or a tide source attached to a rider reads it where this
         // step puts it.
         if (m_orbitField is { Count: > 0 } orbits) { orbits.Advance(definition: definition, engineTick: stepStartEngineTick, population: this, stepTicks: stepTicks, tick: tick); }

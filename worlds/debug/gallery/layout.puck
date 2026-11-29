@@ -69,6 +69,8 @@ function galleryModulesRested(floors, puzzles, rentals) = {
 }
 // Every module on the floor that holds it: the gallery as the owner laid it out. The holiday firs stand in their own
 // Christmas theme lab, not the gallery (the owner's ruling).
+let galleryScaleMin = 0.25
+let galleryScaleMax = 2
 let galleryFloorsAll = [
   galleryFloorOf(0, ["lifts", "displays", "tree", "climbingWall", "stewards"])
   galleryFloorOf(1, ["lifts", "toybox", "rentals", "wonder", "mouseHouse", "nets", "timePuzzles"])
@@ -576,7 +578,7 @@ let galleryGameRows = [
 function galleryFacingNave(z) = ((z < ((arcadeSouth + arcadeNorth) / 2)) ? 0 : 180)
 // Every station of a building standing in `frame`, in the world's frame, south row then north, each west to east. A
 // station's creation's floor lies 0.5 m under its origin (the standard's gameStationFloor), so it stands on level 2. A
-// station turns with the frame; it stands at its own size, since the standard's station takes no scale.
+// galleryGames reads these coordinates in the local frame and parents the station there.
 function galleryGameStationsIn(frame) = flatMap(galleryGameRows, row => map(range(0, length(galleryGameBays)), n => {
   id: $"{row.name}{n + 1}"
   at: galleryAt(frame, [bayX(galleryGameBays[n]), (galleryFloor[gameStationLevel] - 0.5), row.z])

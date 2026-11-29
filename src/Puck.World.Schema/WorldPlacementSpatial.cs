@@ -45,6 +45,7 @@ public sealed record WorldSpatialShape(
 /// <param name="Role">Whether the volume occupies, reserves clearance, or reports influence.</param>
 /// <param name="Shape">The common bounded shape.</param>
 /// <param name="Channel">An author-defined influence label. Required only for influence volumes.</param>
+/// <param name="CarriesBodies">Whether bodies inside this volume travel with its placement frame.</param>
 /// <param name="Pinned">Whether layout policy must preserve this volume's placement transform.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldPlacementSpatialVolume(
@@ -52,7 +53,8 @@ public sealed record WorldPlacementSpatialVolume(
     WorldPlacementSpatialRole Role,
     WorldSpatialShape Shape,
     [property: DocumentText("an author-defined spatial influence channel")] string? Channel = null,
-    bool Pinned = false
+    bool Pinned = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CarriesBodies = false
 );
 /// <summary>One compiled named volume and its broadphase envelope.</summary>
 public readonly record struct CompiledSpatialVolume(
@@ -492,7 +494,8 @@ public static class WorldSpatialQueryCompilation {
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldPlacementsSection, CompiledIndex> Cache = new();
     private static readonly WorldSpatialQueryIndex Empty = new([]);
 
-    private static FixedSpatialShape CompileShape(WorldSpatialShape authored, CompiledPlacementFrame frame) {
+    /// <summary>Places an authored bounded shape in a fixed-point frame.</summary>
+    public static FixedSpatialShape CompileShape(WorldSpatialShape authored, CompiledPlacementFrame frame) {
         var center = checked((frame.FixedPosition + Rotate(
             vector: checked((FixedVector3.FromVector3(value: authored.Center.Value) * frame.FixedScale)),
             yaw: frame.FixedYawRadians

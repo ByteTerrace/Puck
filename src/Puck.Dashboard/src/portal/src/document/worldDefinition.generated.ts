@@ -11373,7 +11373,7 @@ export type WorldPlacement = {
   /**
    * The uniform stamp scale in Parent's frame (clamped to the placement policy envelope by validation). A parent's scale multiplies it as it multiplies the row's offset, as an SVG group's does (LocalFrame), so the row's size in the world is its composed frame's FixedScale (its stamp's Frame): every consumer that sizes the row's drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one.
    */
-  scale: number;
+  scale: DocumentScalar;
   /**
    * The placement distribution, or null for a single copy. Static placements accept a Lattice, Noise, or Scatter region, each with a none fill — Lattice materializes a regular two-axis grid (PatternFor); Noise and Scatter materialize a deterministic hash-sampled instance set instead (SampledFixedOffsetsFor), the placement twin of the field lattice's own Noise/Scatter fills. Refused together with Attach.
    */
@@ -11466,6 +11466,10 @@ export type WorldPlacement = {
    * The placement whose presentation includes this row, independent of its coordinates.
    */
   presentationFrame?: string | null;
+  /**
+   * The surface effect its descendants play through a change in their scale.
+   */
+  detailEffect?: WorldFormEffect | null;
 };
 
 /**
@@ -12076,6 +12080,10 @@ export type WorldPlacementSpatialVolume = {
    * Whether layout policy must preserve this volume's placement transform.
    */
   pinned?: boolean;
+  /**
+   * Whether bodies inside this volume travel with its placement frame.
+   */
+  carriesBodies?: boolean;
 };
 
 export type WorldPlacementSpatialVolumeList = (WorldPlacementSpatialVolume | null)[];
@@ -12528,6 +12536,10 @@ export type WorldPrototype = {
    * How the creation darkens what stands about it (WorldPrototypeOcclusion): an analytic sphere, capsule or box fitted to its shapes that takes its share of the ambient and indirect light of the surfaces about it and casts a soft shadow toward every ranged light, screen and emitter face, wherever a placement or a body wearing it as a look stands. null, the engine default, casts none.
    */
   occlusion?: WorldPrototypeOcclusion | null;
+  /**
+   * Whether a placed copy reads its material layers in its own coordinates.
+   */
+  localMaterials?: boolean;
   /**
    * Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author's own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.
    */

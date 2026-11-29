@@ -102,7 +102,7 @@ public sealed class WorldBodyStampCensus {
                 placements: definition.Placements,
                 id: placementId
             ) is { } placement) {
-                placementScale = placement.Scale;
+                placementScale = WorldDefinitionRows.ResolvedFrame(definition, placement).Scale;
                 prototypeId = ((look.Source is WorldLookSource.Creation inhabitLook)
                     ? inhabitLook.PrototypeId.Value
                     : placement.PrototypeId

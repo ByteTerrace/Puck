@@ -79,7 +79,8 @@ template gameStationSet(stations, holodeck = true, autoplay = null, seats = game
 
   prototypes {
     for (station, index) in stations {
-      gameStationPrototype(station: station, index: index, catalog: gameStationCatalog, boardPanels: chessStationPanels(station, index))
+      let surface = (station with { at: [0, 0, 0], yaw: 0 })
+      gameStationPrototype(station: surface, index: index, catalog: gameStationCatalog, boardPanels: chessStationPanels(surface, index))
     }
     chessStationPrototypes()
     patienceStationPrototypes()

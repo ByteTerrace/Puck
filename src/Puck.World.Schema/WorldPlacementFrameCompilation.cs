@@ -29,6 +29,12 @@ public readonly record struct CompiledPlacementFrame(FixedVector3 FixedPosition,
     /// <summary>Replaces the world origin without narrowing through presentation.</summary>
     /// <param name="position">The new exact origin.</param><returns>The updated frame.</returns>
     public CompiledPlacementFrame WithFixedPosition(FixedVector3 position) => this with { FixedPosition = position };
+
+    /// <summary>Expresses a world point in this placement's coordinates.</summary>
+    public FixedVector3 ToLocal(FixedVector3 point) => FixedRotation.RotateInverse(point - FixedPosition) / FixedScale;
+
+    /// <summary>Places a point authored in this frame into the world.</summary>
+    public FixedVector3 ToWorld(FixedVector3 point) => FixedPosition + FixedRotation.Rotate(point * FixedScale);
 }
 /// <summary>Compiles placement parent chains through one deterministic transform composition: the frame table, the
 /// spatial query index and the canonical surface frames all resolve a parent chain through <see cref="Compose"/>
@@ -50,8 +56,33 @@ public static class WorldPlacementFrameCompilation {
         new FrameInputs(Live: [.. (rows.Rows ?? []).Where(predicate: IsLive)])).Live;
     internal static bool HasLiveInputs(WorldPlacementsSection section) => (LiveRows(section: section).Length != 0);
 
-    /// <summary>What one live row's bindings read: its translation and its lattice steps.</summary>
-    internal readonly record struct LiveReading(FixedVector3 Position, bool Finite, Vector3 StepA, Vector3 StepB);
+    private static readonly CodeDerivedTable<WorldPlacementsSection, Dictionary<string, string>> MovingRoots = new();
+
+    /// <summary>Finds the nearest placement on each parent chain whose translation or uniform scale reads live state.
+    /// The membership stands when the values move. Each owner's current transform is in the document's frame table.</summary>
+    public static IReadOnlyDictionary<string, string> MovingSpaces(WorldDefinition definition) {
+        var section = definition.PlacementRowsSection;
+        return section is null ? EmptySpaces : MovingRoots.GetValue(section, static rows => {
+            if (!HasLiveInputs(rows)) { return EmptySpaces; }
+            var membership = new Dictionary<string, string>(StringComparer.Ordinal);
+            var placements = WorldPlacementIndex.ById(rows.Rows ?? []);
+            foreach (var row in rows.Rows ?? []) {
+                var node = row;
+                for (var depth = 0; depth <= placements.Count; depth++) {
+                    if (node.Position.Reference is not null || node.Scale.Reference is not null) {
+                        membership[row.Id] = node.Id;
+                        break;
+                    }
+                    if (node.Parent is not { } parent || !placements.TryGetValue(parent, out node)) { break; }
+                }
+            }
+            return membership;
+        });
+    }
+    private static readonly Dictionary<string, string> EmptySpaces = new(StringComparer.Ordinal);
+
+    /// <summary>What one live row's bindings read: its translation, scale and lattice steps.</summary>
+    internal readonly record struct LiveReading(FixedVector3 Position, float Scale, bool Finite, Vector3 StepA, Vector3 StepB);
 
     // Reads the bound values a section's live rows hold now, as LocalFrame and the lattice read them, into held; returns
     // whether held already held them. A frame of the section is a function of these readings and the literal rows.
@@ -64,7 +95,7 @@ public static class WorldPlacementFrameCompilation {
             var row = live[index];
             var finite = row.Position.IsFinite;
             var lattice = (row.Distribution?.Region as WorldDistributionRegion.Lattice);
-            var reading = new LiveReading(Position: (finite ? row.Position.FixedValue : default), Finite: finite,
+            var reading = new LiveReading(Scale: row.Scale.Value, Position: (finite ? row.Position.FixedValue : default), Finite: finite,
                 StepA: (lattice?.StepA.Value ?? default), StepB: (lattice?.StepB.Value ?? default));
 
             if (!held![index].Equals(other: reading)) { held[index] = reading; standing = false; }
@@ -73,7 +104,7 @@ public static class WorldPlacementFrameCompilation {
     }
 
     // Whether a row's frame, or a dealt child's slot offset over it, reads a bound value that moves without the row.
-    private static bool IsLive(WorldPlacement row) => ((row.Position.Reference is not null) ||
+    private static bool IsLive(WorldPlacement row) => ((row.Position.Reference is not null) || (row.Scale.Reference is not null) ||
         ((row.Distribution?.Region is WorldDistributionRegion.Lattice lattice) &&
         ((lattice.StepA.Reference is not null) || (lattice.StepB.Reference is not null))));
 
@@ -126,7 +157,7 @@ public static class WorldPlacementFrameCompilation {
             var frame = WorldDefinitionRows.ResolvedFrame(definition: definition, placement: parent);
 
             fixedPosition = frame.FixedRotation.RotateInverse(vector: checked((fixedPosition - frame.FixedPosition)));
-            if (!WorldPlacementDeal.IsChild(parent: parent, placement: row)) { fixedPosition /= frame.FixedScale; }
+            fixedPosition /= InheritedScale(frame, parent, !WorldPlacementDeal.IsChild(parent: parent, placement: row));
         }
         return row with { Position = StoredPosition(parent, row, fixedPosition, (definition.Generation?.WorldSeed ?? 0UL)) };
     }
@@ -138,11 +169,14 @@ public static class WorldPlacementFrameCompilation {
     /// <returns>The exact world frame.</returns>
     /// <exception cref="OverflowException">The composition exceeds the fixed-point range.</exception>
     public static CompiledPlacementFrame Compose(CompiledPlacementFrame parentFrame, WorldPlacement parent, WorldPlacement child, ulong worldSeed) =>
-        ComposeCore(parentFrame, LocalFrame(parent: parent, row: child, worldSeed: worldSeed, inheritScale: out var inherit), inherit, null);
+        ComposeCore(parentFrame, LocalFrame(parent: parent, row: child, worldSeed: worldSeed, inheritScale: out var inherit), InheritedScale(parentFrame, parent, inherit), null);
+
+    // Dealt children include the template scale in their own row. Their offsets and sizes still follow the outer frame.
+    private static FixedQ4816 InheritedScale(CompiledPlacementFrame frame, WorldPlacement parent, bool inherit) =>
+        inherit ? frame.FixedScale : WorldPlacementRegion.GroupScale(frame, parent);
 
     private static CompiledPlacementFrame ComposeCore(CompiledPlacementFrame parent, CompiledPlacementFrame local,
-        bool inheritScale, Func<FixedQ4816, bool>? within) {
-        var inherited = inheritScale ? parent.FixedScale : FixedQ4816.One;
+        FixedQ4816 inherited, Func<FixedQ4816, bool>? within) {
         var offset = checked(local.FixedPosition * inherited);
         if (within is not null && !Within(within, offset)) { throw new OverflowException("Placement rotation input exceeds the query range."); }
         return new CompiledPlacementFrame(
@@ -194,7 +228,7 @@ public static class WorldPlacementFrameCompilation {
                 if ((within is not null) || !TryCarried(frame: out frame, parent: parent, parentFrame: parentFrame, row: placement, worldSeed: worldSeed)) {
                     var local = LocalFrame(inheritScale: out var inherit, parent: parent, row: placement, worldSeed: worldSeed);
 
-                    frame = ComposeCore(inheritScale: inherit, local: local, parent: parentFrame, within: within);
+                    frame = ComposeCore(inherited: InheritedScale(parentFrame, parent, inherit), local: local, parent: parentFrame, within: within);
                     if (within is null) { Carry(frame: frame, parent: parent, parentFrame: parentFrame, row: placement, worldSeed: worldSeed); }
                 }
             } else if ((within is not null) || !TryCarried(frame: out frame, parent: null, parentFrame: default, row: placement, worldSeed: worldSeed)) {

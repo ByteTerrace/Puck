@@ -37,6 +37,7 @@ namespace Puck.World;
 /// analytic sphere, capsule or box fitted to its shapes that takes its share of the ambient and indirect light of the
 /// surfaces about it and casts a soft shadow toward every ranged light, screen and emitter face, wherever a placement
 /// or a body wearing it as a look stands. <see langword="null"/>, the engine default, casts none.</param>
+/// <param name="LocalMaterials">Whether a placed copy reads its material layers in its own coordinates.</param>
 public sealed record WorldPrototype(
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Declares)] DocumentIdentifier Id,
     CreationDocument Document,
@@ -44,7 +45,8 @@ public sealed record WorldPrototype(
     [property: JsonPropertyName("hash"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HashRaw = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeMesh? Mesh = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLight>? Lights = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeOcclusion? Occlusion = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeOcclusion? Occlusion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LocalMaterials = false
 ) {
     // Both caches derive from Document alone. A `with` copies them, so Document's init clears them; a `with` that
     // keeps Document keeps caches that still hold.
@@ -786,6 +788,7 @@ public interface IWorldInhabitants {
 /// <param name="Net">The placement's net facet (see <see cref="WorldPlacementNet"/>): the row's creation is a net of rope
 /// strands the authority steps, that gives under the bodies leaning on it and carries the bodies holding it, or
 /// <see langword="null"/> for a rigid row. Omitted from the wire when null.</param>
+/// <param name="DetailEffect">The surface effect its descendants play through a change in their scale.</param>
 /// <param name="PresentationFrame">The placement whose presentation includes this row, independent of its coordinates.</param>
 /// <param name="Shift">The placement's shift facet (see <see cref="WorldPlacementShift"/>): the row's root moves by an offset
 /// read from state, or <see langword="null"/> for a row that stays where it is placed. Omitted from the wire when null.</param>
@@ -794,7 +797,7 @@ public sealed record WorldPlacement(
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)] string PrototypeId,
     WorldPlacementTranslation Position,
     float YawDegrees,
-    float Scale,
+    DocumentScalar Scale,
     WorldDistribution? Distribution = null,
     WorldPlacementMirror? Mirror = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldEmission? Emission = null,
@@ -819,7 +822,8 @@ public sealed record WorldPlacement(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementNet? Net = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementShift? Shift = null,
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? DetailEffect = null
 ) {
     /// <summary>The body-reference token a rule's <c>placement:$each</c> binds to its <c>forEach</c> key; no placement
     /// may be named it.</summary>

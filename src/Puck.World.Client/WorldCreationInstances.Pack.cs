@@ -15,6 +15,7 @@ public sealed partial class WorldCreationInstances {
     /// <see langword="null"/> to pose them on the calling thread.</param>
     public WorldCreationInstances(JobPool? jobs = null) {
         Jobs = jobs;
+        Rigid.PixelsPerMetre = BodyPixelsPerMetre;
         m_posePartitions = new PosePartitions(owner: this);
     }
 

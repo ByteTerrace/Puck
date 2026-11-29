@@ -5,9 +5,8 @@
 // station never touches another. The debug world stands only the first (../game-station-deck.puck), so its floors leave
 // this module out. ../game-station.md says how to play and drive them.
 //
-// A module library: `galleryGames(frame)` stands the twelve where the frame stands the building, each turned with it,
-// and building.puck expands it on a floor that enables `gameStations`. A station stands at its own size, since the
-// standard's station takes no scale. The document that expands the building declares the chess game's vocabularies
+// The stations use gallery-local coordinates. The table, board, pieces and chair bookmarks follow the building’s
+// placement frame. The document that expands the building declares the chess game’s vocabularies
 // itself (`PieceKind`, `MoveKind`, `TurnColor`, as ../game-stations.puck's header gives them): a template's rules fold an
 // enum's members only when the expanding source declares the enum (gallery-root.puck), and holds room in its
 // `bodies.capacity` for each station's largest game (`gameStationBodies` a station).
@@ -15,8 +14,8 @@
 import "layout"
 import "../game-stations"
 
-template galleryGames(frame) {
-  let stations = galleryRoomStationsIn(frame)
+template galleryGames() {
+  let stations = map(galleryRoomStationsIn(frameIdentity), station => (station with { parent: "gallery" }))
 
   gameStationSet(stations: stations)
 
@@ -25,11 +24,13 @@ template galleryGames(frame) {
   spawnPoints [
     {
       id: "cards"
+      parent: gallery
       position: gameStationChairAt(stations[0], "near")
       yawDegrees: gameStationChairYaw(stations[0], "near")
     }
     {
       id: "chess"
+      parent: gallery
       position: gameStationChairAt(stations[0], "near")
       yawDegrees: gameStationChairYaw(stations[0], "near")
     }

@@ -152,6 +152,7 @@ public sealed partial class WorldPopulation {
                 throw new InvalidOperationException(message: $"the target/contact field could not compile the world's solids at boot: {reason}");
             }
         }
+        BindPlacementSpaces(definition);
         BuildNets(definition: definition);
         m_baseContactField = ResolveContactField(
             definition: definition,
@@ -161,6 +162,7 @@ public sealed partial class WorldPopulation {
         if (MovingSolids is { } moving) { moving.Nets = m_nets; }
         MovingSolids?.CarrySamplesFrom(previous: previousMoving);
         if ((derivedSolids is not null) && (m_baseContactField is WorldColliderSet analytic)) {
+            analytic.PlaceSpaces(derivedSolids.MovingSolids.ContactSpaces, definition);
             derivedSolids = derivedSolids.WithRegions(movingSolids: analytic, regions: m_fieldRegions, tuning: tuning);
         }
         m_adjacencyDefinition = definition;

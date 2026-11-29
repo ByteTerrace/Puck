@@ -31,6 +31,7 @@ public sealed class WorldNets {
         private FixedStaticCollider[] m_holdColliders = [];
         private int m_holdCollidersRevision = -1;
 
+        internal CompiledPlacementFrame Frame;
         internal ushort TimeFraction;
         internal ulong LastStepTicks;
 
@@ -180,11 +181,23 @@ public sealed class WorldNets {
         foreach (var placement in definition.Placements) {
             if ((placement.Net is not { } facet) || !facet.TrySpecIn(definition: definition, placement: placement, spec: out var spec, scale: out var scale)) { continue; }
 
+            var frame = WorldDefinitionRows.ResolvedFrame(definition, placement);
             var net = new FixedNet(spec: in spec);
 
-            var panel = new Panel(contactReach: contactReach, facet: facet, net: net, placement: placement, scale: scale);
-            if ((previous is not null) && previous.TryPanel(id: placement.Id, panel: out var before) && (before.Net.Spec == spec) && (before.Facet == facet)) {
-                net.Restore(state: before.Net.Capture());
+            var panel = new Panel(contactReach: contactReach, facet: facet, net: net, placement: placement, scale: scale) { Frame = frame };
+            if ((previous is not null) && previous.TryPanel(id: placement.Id, panel: out var before) && (before.Facet == facet) && (before.Net.Spec == spec || before.Frame != frame)) {
+                var state = before.Net.Capture();
+                if (before.Frame != frame) {
+                    var rotation = frame.FixedRotation * before.Frame.FixedRotation.Conjugate();
+                    var ratio = frame.FixedScale / before.Frame.FixedScale;
+                    for (var node = 0; node < state.Offsets.Length; node++) {
+                        state.Offsets[node] = rotation.Rotate(state.Offsets[node] * ratio);
+                        state.Velocities[node] = rotation.Rotate(state.Velocities[node] * ratio);
+                        state.SliceVelocities[node] = rotation.Rotate(state.SliceVelocities[node] * ratio);
+                    }
+                    state = state with { Awake = true, StillTicks = 0 };
+                }
+                net.Restore(state);
                 panel.TimeFraction = before.TimeFraction;
                 panel.LastStepTicks = before.LastStepTicks;
             } else {

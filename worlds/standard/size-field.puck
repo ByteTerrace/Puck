@@ -187,7 +187,13 @@ function sizeFieldSpanned(zone, span, spanSquared) = zone with {
   curved: (zone.arc != null)
 }
 
-template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity) {
+// Box zones on parallel flights can share exactly the same progress and size curve. Only moving axes enter the projection.
+function sizeFieldCurve(z) = {
+  start: z.start, end: z.end, span: z.span, ease: z.ease, part: z.part, arc: z.arc
+  from: [(z.ax ? z.from[0] : 0), (z.ay ? z.from[1] : 0), (z.az ? z.from[2] : 0)]
+}
+
+template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "") {
   state {
     world {
       row {
@@ -199,14 +205,30 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     }
   }
 
-  let prepared = map(zones, zone => sizeFieldZone(frame, zone))
-  let count = length(prepared)
+  let prepared = map(zones, zone => (sizeFieldZone(frame, zone) with { constantSize: (zone.start == zone.end) }))
+  let curves = map(prepared, z => sizeFieldCurve(z))
+  let zoneCurves = map(range(0, length(prepared)), i => (prepared[i] with { first: indexOf(curves, curves[i]) }))
+  let count = length(zoneCurves)
   let passKey = ((passSize == "") ? sizes[0].key : passSize)
 
+  if (liveScale != null) and (outside != "") {
+    rule $"size-field-{name}-outside" {
+      local units = frame.scale / $"{liveScale.row}"[liveScale.key]
+      when $"sizeField-{name}"[outside] != units
+      mode: Level
+      $"sizeField-{name}"[outside] = units
+    }
+  }
   rule $"size-field-{name}" {
-    local px = bodyPosition(each, x)
-    local py = bodyPosition(each, y)
-    local pz = bodyPosition(each, z)
+    for unused in ((liveScale == null) ? [0] : []) {
+      local ratio = 1.0
+    }
+    for binding in ((liveScale == null) ? [] : [liveScale]) {
+      local ratio = $"{binding.row}"[binding.key] / frame.scale
+    }
+    local px = frame.position[0] + (bodyPosition(each, x) - frame.position[0]) / ratio
+    local py = frame.position[1] + (bodyPosition(each, y) - frame.position[1]) / ratio
+    local pz = frame.position[2] + (bodyPosition(each, z) - frame.position[2]) / ratio
     // Whether the body holds a pass: any of the named registers nonzero.
     local held0 = 0
     for (pass, f) in passes {
@@ -216,10 +238,10 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     // does (every size is positive). Two locals a plain zone, three an eased one or one covering part of a path, and five
     // an arc, so a field of a dozen pieces of a turning path stays inside a rule's locals.
     local size0 = 0.0
-    for (zone, z) in prepared {
+    for (zone, z) in zoneCurves {
       // An arc's progress: the foot's offset from the centre along its two axes, and the angle they make over the arc's
       // sweep, not held to the arc's ends (a foot outside them is outside the zone).
-      for e in (zone.curved ? [z] : []) {
+      for e in ((zone.curved and (zone.first == z)) ? [z] : []) {
         local $"arcA{e}" = (
           ((px - zone.arc.centre[0]) * zone.arc.e1[0]) +
           ((py - zone.arc.centre[1]) * zone.arc.e1[1]) +
@@ -235,7 +257,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
       // A segment's progress: the foot's progress along the path, held to its two ends. The dot product is divided by the
       // span's squared length here rather than multiplied by a folded reciprocal, so a foot at either end reads exactly 0
       // or 1.
-      for e in (zone.curved ? [] : [z]) {
+      for e in (((not zone.curved) and (zone.first == z)) ? [z] : []) {
         local $"along{e}" = (
           zone.moving ?
             clamp(
@@ -252,11 +274,14 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
       }
       // A zone eased or covering part of a longer path reads its exponent from its progress carried into its part and
       // eased (sizeFieldShareName); a plain zone declares nothing more.
-      for e in (zone.plain ? [] : [z]) {
+      for e in (((not zone.plain) and (zone.first == z)) ? [z] : []) {
         local $"share{e}" = sizeFieldEase(
           (zone.part[0] + (clamp($"along{e}", 0, 1) * (zone.part[1] - zone.part[0]))),
           zone.ease
         )
+      }
+      for e in ((zone.first == z) ? [z] : []) {
+        local $"zoneSize{e}" = zone.constantSize ? $"sizeField-{name}"[zone.start] : ($"sizeField-{name}"[zone.start] * power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"{sizeFieldShareName(zone, e)}"))
       }
       // An arc holds a foot between its ends, within reach of its circle in its plane and of its plane.
       for e in (zone.curved ? [z] : []) {
@@ -264,11 +289,11 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
           ($"size{e}" != 0) ? $"size{e}" :
           (
             (
-              ($"along{e}" >= 0) and
-              ($"along{e}" <= 1) and
-              ((($"arcA{e}" * $"arcA{e}") + ($"arcB{e}" * $"arcB{e}")) >= sizeFieldInner(zone)) and
+              ($"along{zone.first}" >= 0) and
+              ($"along{zone.first}" <= 1) and
+              ((($"arcA{zone.first}" * $"arcA{zone.first}") + ($"arcB{zone.first}" * $"arcB{zone.first}")) >= sizeFieldInner(zone)) and
               (
-                (($"arcA{e}" * $"arcA{e}") + ($"arcB{e}" * $"arcB{e}")) <=
+                (($"arcA{zone.first}" * $"arcA{zone.first}") + ($"arcB{zone.first}" * $"arcB{zone.first}")) <=
                   ((zone.arc.radius + zone.reach) * (zone.arc.radius + zone.reach))
               ) and
               (
@@ -277,13 +302,12 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
                   ((py - zone.arc.centre[1]) * (py - zone.arc.centre[1])) +
                   ((pz - zone.arc.centre[2]) * (pz - zone.arc.centre[2]))
                 ) -
-                  (($"arcA{e}" * $"arcA{e}") + ($"arcB{e}" * $"arcB{e}"))
+                  (($"arcA{zone.first}" * $"arcA{zone.first}") + ($"arcB{zone.first}" * $"arcB{zone.first}"))
               ) <=
                 (zone.reach * zone.reach)
             ) ?
               (
-                $"sizeField-{name}"[zone.start] *
-                power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"share{e}")
+                $"zoneSize{zone.first}"
               ) :
             0.0
           )
@@ -313,16 +337,16 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
                     (
                       (
                         (
-                          (px - zone.from[0] - ($"along{e}" * zone.span[0])) *
-                          (px - zone.from[0] - ($"along{e}" * zone.span[0]))
+                          (px - zone.from[0] - ($"along{zone.first}" * zone.span[0])) *
+                          (px - zone.from[0] - ($"along{zone.first}" * zone.span[0]))
                         ) +
                         (
-                          (py - zone.from[1] - ($"along{e}" * zone.span[1])) *
-                          (py - zone.from[1] - ($"along{e}" * zone.span[1]))
+                          (py - zone.from[1] - ($"along{zone.first}" * zone.span[1])) *
+                          (py - zone.from[1] - ($"along{zone.first}" * zone.span[1]))
                         ) +
                         (
-                          (pz - zone.from[2] - ($"along{e}" * zone.span[2])) *
-                          (pz - zone.from[2] - ($"along{e}" * zone.span[2]))
+                          (pz - zone.from[2] - ($"along{zone.first}" * zone.span[2])) *
+                          (pz - zone.from[2] - ($"along{zone.first}" * zone.span[2]))
                         )
                       ) <=
                       (zone.reach * zone.reach)
@@ -331,8 +355,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
               )
             ) ?
               (
-                $"sizeField-{name}"[zone.start] *
-                power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"{sizeFieldShareName(zone, e)}")
+                $"zoneSize{zone.first}"
               ) :
             0.0
           )
@@ -341,7 +364,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     }
     local hold = bodyState(each, sizeHold)
     local inside = $"size{count}" != 0
-    local target = ($"held{length(passes)}" or (hold != 0)) ? $"sizeField-{name}"[passKey] : $"size{count}"
+    local target = ratio * (($"held{length(passes)}" or (hold != 0)) ? $"sizeField-{name}"[passKey] : $"size{count}")
     local holdNext = ((hold == 1) and not inside) ? 0.0 : hold
     when ((inside or hold) and bodyState(each, register) != target) or hold != holdNext
     mode: Level

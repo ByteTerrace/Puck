@@ -9083,6 +9083,19 @@
         }
       ]
     },
+    "DocumentScalar": {
+      "title": "DocumentScalar",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "description": "A state.\u003Crow\u003E[.\u003Ckey\u003E] reference the containing document resolves from a cell."
+        }
+      ]
+    },
     "WorldPlacementMirror": {
       "description": "A reflection plane in a placement\u0027s local frame.",
       "type": [
@@ -10148,6 +10161,11 @@
           "description": "Whether layout policy must preserve this volume\u0027s placement transform.",
           "type": "boolean",
           "default": false
+        },
+        "carriesBodies": {
+          "description": "Whether bodies inside this volume travel with its placement frame.",
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -10667,8 +10685,8 @@
           "type": "number"
         },
         "scale": {
-          "description": "The uniform stamp scale in Parent\u0027s frame (clamped to the placement policy envelope by validation). A parent\u0027s scale multiplies it as it multiplies the row\u0027s offset, as an SVG group\u0027s does (LocalFrame), so the row\u0027s size in the world is its composed frame\u0027s FixedScale (its stamp\u0027s Frame): every consumer that sizes the row\u0027s drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one.",
-          "type": "number"
+          "$ref": "#/$defs/DocumentScalar",
+          "description": "The uniform stamp scale in Parent\u0027s frame (clamped to the placement policy envelope by validation). A parent\u0027s scale multiplies it as it multiplies the row\u0027s offset, as an SVG group\u0027s does (LocalFrame), so the row\u0027s size in the world is its composed frame\u0027s FixedScale (its stamp\u0027s Frame): every consumer that sizes the row\u0027s drawn form, colliders, faces, net, region, board or anchored light reads that, never this local value. An attached or inhabited row has no static frame, so its own scale is its whole one."
         },
         "distribution": {
           "$ref": "#/$defs/WorldDistribution",
@@ -10797,6 +10815,11 @@
             "string",
             "null"
           ],
+          "default": null
+        },
+        "detailEffect": {
+          "$ref": "#/$defs/WorldFormEffect",
+          "description": "The surface effect its descendants play through a change in their scale.",
           "default": null
         }
       },
@@ -12826,19 +12849,6 @@
         "CubicSmoothIntersection": "Intersection with a smooth seam whose curvature stays continuous (blend radius = instruction Data1.x). Subject to the accumulator rule on SdfBlendOp.",
         "CubicSmoothSubtraction": "Subtraction with a smooth carve seam whose curvature stays continuous (blend radius = instruction Data1.x)."
       }
-    },
-    "DocumentScalar": {
-      "title": "DocumentScalar",
-      "anyOf": [
-        {
-          "type": "number"
-        },
-        {
-          "type": "string",
-          "minLength": 1,
-          "description": "A state.\u003Crow\u003E[.\u003Ckey\u003E] reference the containing document resolves from a cell."
-        }
-      ]
     },
     "ShapeDomainOpSymmetry": {
       "description": "Reflection fold across a plane \u2014 Symmetry. One authored half repeats mirror-imaged across the plane.",

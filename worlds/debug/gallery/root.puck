@@ -16,13 +16,6 @@ import "building"
 function galleryRootBodies(floors) = (galleryPopulation +
   (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
 
-// The world's size range (../size.puck) widened to a building stood in `frame`: down to Alice's size in it and up to its
-// own, so a body takes every size the building's size field writes. At full size it is ../size.puck's own.
-function gallerySizeRange(frame) = {
-  minimum: minimum([0.1, (0.5 * lookWonderSize * frame.scale)])
-  maximum: maximum([1, frame.scale])
-}
-
 template galleryRoot(frame, floors) {
   // Sample the body around the viewport centre under this world's chase framing.
   views {
@@ -46,21 +39,19 @@ template galleryRoot(frame, floors) {
   ]
   galleryBuilding(frame: frame, floors: floors, home: "gallery/")
 
-  if frame.scale != 1 {
-    state {
-      body [
-        {
-          name: "size"
-          kind: "Counter"
-          initial: 1
-          envelope {
-            $type: "range"
-            maximum: gallerySizeRange(frame).maximum
-            minimum: gallerySizeRange(frame).minimum
-          }
+  state {
+    body [
+      {
+        name: "size"
+        kind: "Counter"
+        initial: 1
+        envelope {
+          $type: "range"
+          maximum: galleryScaleMax
+          minimum: (0.5 * lookWonderSize * galleryScaleMin)
         }
-      ]
-    }
+      }
+    ]
   }
 
   // The seat boots on the west forecourt facing the entrance, with the hall's length beyond it; the building declares its

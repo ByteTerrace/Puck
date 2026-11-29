@@ -21,6 +21,8 @@ public sealed partial class WorldRigidAssets {
         public required WorldFormPlay Play;
         public int Body = -1;
         public SdfMeshInstance? Remnant;
+        public SdfMeshInstance? Surface;
+        public object? SurfaceIdentity;
     }
 
     private double m_formClock;
@@ -43,9 +45,11 @@ public sealed partial class WorldRigidAssets {
         var bands = new List<SdfFormBand>(capacity: m_formPlays.Count);
 
         foreach (var play in m_formPlays) {
-            if ((play.Remnant ?? CopyOf(body: play.Body)) is not { FrameSlot: > 0 } copy) { continue; }
+            if (play.Surface is { } surface && !Equals(surface.MotionIdentity, play.SurfaceIdentity)) { continue; }
+            if ((play.Surface ?? play.Remnant ?? CopyOf(body: play.Body)) is not { FrameSlot: > 0 } copy) { continue; }
 
-            bands.Add(item: play.Play.Band(clock: m_formClock, firstSlot: copy.FrameSlot, slotCount: 1, origin: copy.Transform.Position, rotation: copy.Transform.Orientation, scale: copy.Scale));
+            bands.Add(item: play.Play.Band(clock: m_formClock, firstSlot: copy.FrameSlot, slotCount: 1, origin: copy.Transform.Position, rotation: copy.Transform.Orientation, scale: copy.Scale,
+                side: play.Surface is null ? null : SdfFormBandSide.Whole));
         }
         m_formBands = [.. bands];
         m_formBandsSerial = m_formSerial;
@@ -58,6 +62,23 @@ public sealed partial class WorldRigidAssets {
             Play = WorldFormEffects.Begin(arriving: arriving, body: body, creation: creation, effect: effect, ordinal: m_formPlaysBegun++, start: m_formClock),
             Body = ((remnant is null) ? body : -1),
             Remnant = remnant,
+        });
+        m_formSerial++;
+    }
+    internal Func<System.Numerics.Vector3, float, float>? PixelsPerMetre { get; set; }
+    private void NoteDetailChange(StaticCopy occurrence, SdfMeshInstance previous) {
+        if (!m_formsArmed || previous.Scale == occurrence.Scale || !Equals(previous.MotionIdentity, occurrence.MotionKey) ||
+            m_formPlays.Count >= SdfFormBand.MaxBands || PixelsPerMetre is null || m_staticDefinition is not { } definition) { return; }
+        var owner = WorldPlacementFrameCompilation.MovingSpaces(definition).GetValueOrDefault(occurrence.Placement.Id);
+        if (owner is null || WorldPlacementIndex.ById(definition.Placements)[owner].DetailEffect is not { } effect) { return; }
+        var reach = Metadata(occurrence.Asset.Creation).Reach;
+        var pixels = PixelsPerMetre(occurrence.Position, reach * occurrence.Scale);
+        if (pixels <= 0 || !float.IsFinite(pixels)) { return; }
+        var before = PixelsPerMetre(previous.Transform.Position, reach * previous.Scale);
+        if (SdfMeshTier.Of(1f / (before * previous.Scale)) == SdfMeshTier.Of(1f / (pixels * occurrence.Scale))) { return; }
+        m_formPlays.Add(new FormPlay {
+            Play = WorldFormEffects.Begin(effect, true, occurrence.Asset.Creation, -1, m_formPlaysBegun++, m_formClock),
+            Surface = previous, SurfaceIdentity = occurrence.MotionKey,
         });
         m_formSerial++;
     }

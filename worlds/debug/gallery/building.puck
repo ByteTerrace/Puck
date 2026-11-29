@@ -39,6 +39,7 @@ import "../../standard/architecture"
 import "../../standard/contexts/terminal"
 import "../../standard/reach"
 import "../../standard/frame"
+import "../../standard/form-transition"
 import "../../standard/panel"
 import "../shapes"
 import "../portal-library"
@@ -70,6 +71,18 @@ import "displays"
 // holiday firs' fibre lanes).
 template galleryBuilding(frame, floors, home = "") {
   let has = galleryModulesOf(floors)
+  state {
+    world {
+      row {
+        name: "galleryScale"
+        kind: Fixed
+        capacity: 1
+        min: $"{galleryScaleMin}"
+        max: $"{galleryScaleMax}"
+        cells [{ key: "factor", value: frame.scale }]
+      }
+    }
+  }
   // The portals' panels are terminals, numbered after the displays' in the building's one `terminalPlay`.
   let panels = (has.portals ? panelTerminals(galleryPanelsIn(frame)) : [])
 
@@ -129,13 +142,16 @@ template galleryBuilding(frame, floors, home = "") {
   }
   if has.gameStations {
     presenting "gallery-module-gameStations" {
-      galleryGames(frame: frame)
+      galleryGames()
     }
   }
 
   // The root every row of the building stands under. A world places the building by placing this row.
   placements {
-    frameRoot(id: "gallery", frame: frame)
+    frameRoot(id: "gallery", frame: (frame with { scale: "state.galleryScale.factor" }),
+      spatial: map(galleryInterior, zone => { name: zone.name, role: Influence, channel: "building", carriesBodies: true,
+        shape: { kind: Box, center: ((zone.lo + zone.hi) * 0.5), halfExtents: ((zone.hi - zone.lo) * 0.5) } }),
+      detailEffect: formMaterialize(delay: 0, seconds: 0.4, motes: 160))
     for item in galleryModuleFrames {
       placement $"gallery-module-{item.name}" {
         prototype: "place"
@@ -219,8 +235,8 @@ let hallLampLevels = map(range(0, 4), k => { key: $"level{k}", level: k, value: 
 // scale than the world's own. A body in the building is the building's size, so its collider, speeds, gravity, jump,
 // step height and reach follow the frame's scale (bodies.scale) and moving through a scaled building feels as moving
 // through the full-size one does; the entrance carries a body between the world's size outside and the building's inside
-// as it walks through the doorway, `start * power(end / start, t)` over the threshold's depth. At full size the building
-// is the world's own size, so it adds no entrance zone and a body outside every zone keeps the size it last took.
+// as it walks through the doorway. The live frame scales the rooms and the inside endpoint. The outside endpoint stays
+// at one world unit.
 let galleryEntranceDepth = galleryTile
 let galleryEntranceZone = {
   from [(galleryWestOut - galleryEntranceDepth), galleryFloor[0], naveMid]
@@ -236,21 +252,22 @@ let galleryEntranceZone = {
   start: "world"
   end: "full"
 }
+let galleryInterior = [
+  { name: "hall", lo: [galleryWestIn, -0.5, 0], hi: [galleryEast, galleryParapet, galleryNorth] },
+  { name: "wing", lo: [wingWest, (galleryFloor[wingLevel] - 0.5), wingSouth], hi: [galleryEast, galleryParapet, 0] }
+]
 template gallerySizeField(frame, has) {
-  let scaled = (frame.scale != 1)
-  let zones = concat((scaled ? [galleryEntranceZone] : []), (has.wonder ? wonderZones : []))
-  // `world` is the world's own size in the building's measure, which the field's frame scales back to one.
-  let sizes = concat(wonderSizes, (scaled ? [{ key: "world", value: (1 / frame.scale) }] : []))
-  if length(zones) > 0 {
-    sizeField(
-      name: "gallery",
-      zones: zones,
-      sizes: sizes,
-      passes: (has.wonder ? wonderPasses : []),
-      passSize: "full",
-      frame: frame
-    )
-  }
+  let rooms = map(galleryInterior, z => { box: { x0: z.lo[0], x1: z.hi[0], y0: z.lo[1], y1: z.hi[1], z0: z.lo[2], z1: z.hi[2] }, start: "full", end: "full" })
+  sizeField(
+    name: "gallery",
+    zones: concat([galleryEntranceZone], (has.wonder ? wonderZones : []), rooms),
+    sizes: concat(wonderSizes, [{ key: "world", value: (1 / frame.scale) }]),
+    passes: (has.wonder ? wonderPasses : []),
+    passSize: "full",
+    frame: frame,
+    liveScale: { row: "galleryScale", key: "factor" },
+    outside: "world"
+  )
 }
 
 // The hall that is the building whatever its floors hold: the shell and its theme (shell.puck), the root's lights, each
@@ -499,16 +516,16 @@ template galleryHall(frame, has) {
     galleryExposure[$"hold"] = 0
   }
 
-  // One camera per bookmarked viewpoint (look.puck's lookShots), its eye and aim placed in the building's frame when the
-  // document compiles; `gallery.shot` selects one. The displays' station views are the station's own (shapeStation).
+  // One camera per bookmarked viewpoint (look.puck's lookShots), its eye and aim placed in the building's frame when the frame moves; `gallery.shot` selects one. The displays' station views are the station's own (shapeStation).
   cameras: map(lookShots, view => {
     name: $"gallery-shot-{view.name}"
     rig {
       name: $"gallery-shot-{view.name}"
       version: "puck.camera.program.v1"
       operations [
-        { $type: "anchor", subject { $type: "worldPoint", point: galleryAt(frame, view.eye) } }
-        { $type: "lookAt", subject { $type: "worldPoint", point: galleryAt(frame, view.aim) } }
+        { $type: "anchor", subject { $type: "placement", placementId: gallery } }
+        { $type: "offset", value: view.eye }
+        { $type: "lookAt", subject { $type: "placement", placementId: gallery }, targetOffset: view.aim }
         { $type: "fieldOfView", fieldOfViewRadians: (view.fov * 0.017453293) }
       ]
     }
@@ -517,6 +534,12 @@ template galleryHall(frame, has) {
   })
 
   commands [
+    {
+      name: "gallery.scale"
+      help: "Set the gallery frame's uniform scale."
+      parameters [{ name: "scale", kind: Number }]
+      lines ["world.state.cell.set galleryScale factor {scale}"]
+    }
     {
       name: "gallery.module"
       help: "Show or hide an exhibit module locally while the gallery runs."

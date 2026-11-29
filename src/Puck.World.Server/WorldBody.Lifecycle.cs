@@ -329,6 +329,29 @@ public sealed partial class WorldBody {
         InvalidateRigidRest();
         m_position = position;
     }
+    // Change coordinates at a frame discontinuity. Velocities measure distance in the moving space.
+    internal void TravelWithFrame(CompiledPlacementFrame before, CompiledPlacementFrame after) {
+        var rotation = after.FixedRotation * before.FixedRotation.Conjugate();
+        var ratio = after.FixedScale / before.FixedScale;
+        m_position = after.ToWorld(before.ToLocal(m_position));
+        m_orientation = rotation * m_orientation;
+        m_yaw = FixedQ4816.WrapAngle(m_yaw + after.FixedYawRadians - before.FixedYawRadians);
+        m_rigidVelocity = rotation.Rotate(m_rigidVelocity * ratio);
+        m_angularVelocity = rotation.Rotate(m_angularVelocity);
+        m_planarVelocity = rotation.Rotate(m_planarVelocity * ratio);
+        m_verticalVelocity *= ratio;
+        m_directVerticalVelocity *= ratio;
+        m_ballisticTangent = rotation.Rotate(m_ballisticTangent * ratio);
+        m_up = rotation.Rotate(m_up);
+        m_upNeedsReseat = true;
+        m_grounded = false;
+        m_resting = false;
+        m_restingHoldTicks = 0;
+        m_lastContactCount = 0;
+        CommitTeleport(resetVertical: false);
+        m_continuity = EntityContinuity.Teleport;
+    }
+
     /// <summary>Teleports to a full pose already expressed in deterministic numerics.</summary>
     public void Pose(FixedVector3 position, FixedQ4816 yawRadians, FixedQ4816 pitchRadians, FixedQ4816 rollRadians) {
         m_position = position;

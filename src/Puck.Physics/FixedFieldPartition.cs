@@ -19,6 +19,16 @@ public enum FixedFieldRegion {
 /// <param name="Frame">The oriented box's world axes and half-extent along each, or a frame that separates nothing for an
 /// operand without bounds.</param>
 public readonly record struct FixedFieldReach(FixedAabb Box, FixedColliderFrame Frame) {
+    internal FixedFieldReach Placed(FixedVector3 origin, FixedQuaternion rotation, FixedQ4816 scale) {
+        if (Box.IsEverywhere) { return Unbounded(); }
+        var x = rotation.Rotate(Frame.AxisX);
+        var y = rotation.Rotate(Frame.AxisY);
+        var z = rotation.Rotate(Frame.AxisZ);
+        var pad = new FixedVector3(Padding, Padding, Padding);
+        var extent = Frame.Reach * scale + pad;
+        return new(FixedAabb.FromCenter(origin + rotation.Rotate(Box.Center * scale),
+            FixedAabb.OrientedHalfExtent(x, y, z, extent) + pad), new FixedColliderFrame(x, y, z, extent));
+    }
     /// <summary>Gets the padding, in metres, an oriented reach adds past its operand's extent on every axis: far wider than
     /// any rounding of a primitive's field or of a turned box, as a collider's own bounds padding is.</summary>
     public static FixedQ4816 Padding => FixedStaticCollider.BoundsPadding;
@@ -77,6 +87,10 @@ public readonly record struct FixedFieldPiece(FixedFieldReach Reach, FixedStatic
 public sealed class FixedFieldPartition {
     private readonly FixedFieldPiece[] m_pieces;
     private readonly FixedFieldReach[] m_carves;
+
+    internal FixedFieldPartition Placed(FixedVector3 origin, FixedQuaternion rotation, FixedQ4816 scale) =>
+        new(m_pieces.Select(piece => new FixedFieldPiece(piece.Reach.Placed(origin, rotation, scale),
+            piece.Exact?.Placed(origin, rotation, scale))), m_carves.Select(reach => reach.Placed(origin, rotation, scale)));
 
     /// <summary>Initializes a new instance of the <see cref="FixedFieldPartition"/> class.</summary>
     /// <param name="pieces">The hard-union pieces.</param>

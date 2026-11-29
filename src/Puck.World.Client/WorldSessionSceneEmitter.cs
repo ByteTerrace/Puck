@@ -716,6 +716,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         return true;
     }
 
+    private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_preparedFrames;
     private int m_preparedDefinition = int.MinValue;
     private int m_preparedComposing = int.MinValue;
     private int m_preparedSnapshot = int.MinValue;
@@ -737,13 +738,15 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         var formsMoved = m_pool.TryTakeFormsMove();
 
         if (formsMoved) { m_formsRevision++; }
-        var standing = (!formsMoved && (m_preparedSnapshot == m_mirror.SnapshotRevision) && (m_preparedComposing == m_mirror.ComposingRevision) && !m_census.TryTakeMove());
+        var definition = Scoped(m_mirror.Definition);
+        var frames = definition.PlacementFrames;
+        var standing = (ReferenceEquals(frames, m_preparedFrames) && !formsMoved && (m_preparedSnapshot == m_mirror.SnapshotRevision) && (m_preparedComposing == m_mirror.ComposingRevision) && !m_census.TryTakeMove());
 
         if (standing && (m_preparedDefinition == m_mirror.DefinitionRevision)) { return; }
         m_preparedDefinition = m_mirror.DefinitionRevision;
         m_preparedSnapshot = m_mirror.SnapshotRevision;
         m_preparedComposing = m_mirror.ComposingRevision;
-        var definition = Scoped(m_mirror.Definition);
+        m_preparedFrames = frames;
 
         // A delivery that moved holdings alone, on rows the rigid catalog copies, moves those copies and nothing else.
         if (standing && m_pool.Rigid.TryPresentHoldingsAlone(definition: definition)) { return; }

@@ -170,6 +170,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private int m_preparedPresentation = -1;
 
     private int m_preparedCode;
+    private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_preparedFrames;
 
     public void PrepareFrame() {
         PrepareRegistrations();
@@ -186,13 +187,15 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         var formsMoved = m_animator.TryTakeFormsMove();
 
         if (formsMoved) { m_formsRevision++; }
-        var standing = (m_prepared && !formsMoved && revision.SequenceEqual(other: m_preparedRevision) && (m_preparedPresentation == m_continuum.PresentationRevision) && (m_preparedCode == Puck.Abstractions.CodeRevision.Current) && !m_census.TryTakeMove());
+        var frames = m_client.PresentationDefinition.PlacementFrames;
+        var standing = (ReferenceEquals(frames, m_preparedFrames) && m_prepared && !formsMoved && revision.SequenceEqual(other: m_preparedRevision) && (m_preparedPresentation == m_continuum.PresentationRevision) && (m_preparedCode == Puck.Abstractions.CodeRevision.Current) && !m_census.TryTakeMove());
         var holdingMoved = (m_preparedHolding != m_client.HoldingRevision);
 
         var overlaysMoved = (m_preparedOverlays != m_overlaysRevision);
 
         if (standing && !holdingMoved && !overlaysMoved) { return; }
         revision.CopyTo(destination: m_preparedRevision);
+        m_preparedFrames = frames;
         m_prepared = true;
         m_preparedHolding = m_client.HoldingRevision;
         m_preparedOverlays = m_overlaysRevision;
