@@ -1372,7 +1372,7 @@ template mothLimbs(side, isRight, scout, bell) {
 // collar's are paint (`bellShellPaints`, `bellCollarPaints`).
 let bellAt = [0, 1.08, 0.37]
 let bellPivot = [0, 1.6, 0.2]
-let bellNozzleY = 0.85
+let bellNozzleY = 0.83
 
 function bellShellPaints(lavenderSeam) = [
   { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: lavenderSeam }

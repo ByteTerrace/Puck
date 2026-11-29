@@ -21,12 +21,13 @@ let mothEyeWhiteSurface = { color: "#EEE3D6", roughness: 0.32, specular: 0.025 }
 function mothHeadPoint(at, s, v) = at + (v - mothHeadPivot) * s
 
 // The blink frame's poses in the head's unscaled frame, [id, x, y, z, yaw]: each closed lid forward over its eye, each
-// open eye's white, opening, iris, pupil, catchlights, lids and lash back inside the face, each keeping the yaw of its own
-// pose (a half turn, but none for a sweep). A creation places each at its own head (mothHeadPoint).
+// open eye's iris, pupil, catchlights, lids and lash back inside the face, each keeping the yaw of its own pose (a half
+// turn, but none for a sweep). A creation places each at its own head (mothHeadPoint). The white and the almond opening
+// it is clipped to stay where they are, under the closed lid, which stands proud of the white across the whole opening:
+// a frame gives every shape it poses a slot of its own, and an opening on another slot from its white is a cutter that
+// re-meshes the eye whenever the two move apart (each blink, and each piece flying off in a suit swap).
 let mothBlinkPose = [
-  [284, -0.07656, 1.74842, -0.21045, 180]
-  [41, -0.07656, 1.74842, -0.06945, 180]
-  [42, -0.07656, 1.74842, -0.06945, 180]
+  [284, -0.07656, 1.74842, -0.215, 180]
   [43, -0.07456, 1.74842, -0.11045, 180]
   [44, -0.07456, 1.74842, -0.11545, 180]
   [45, -0.06856, 1.76042, -0.11945, 180]
@@ -34,9 +35,7 @@ let mothBlinkPose = [
   [47, -0.02956, 1.74842, -0.09645, 0]
   [48, -0.02956, 1.74842, -0.09645, 0]
   [49, -0.11656, 1.76542, -0.09945, 0]
-  [286, 0.07656, 1.74842, -0.21045, 180]
-  [57, 0.07656, 1.74842, -0.06945, 180]
-  [58, 0.07656, 1.74842, -0.06945, 180]
+  [286, 0.07656, 1.74842, -0.215, 180]
   [59, 0.07456, 1.74842, -0.11045, 180]
   [60, 0.07456, 1.74842, -0.11545, 180]
   [61, 0.06856, 1.76042, -0.11945, 180]
