@@ -133,6 +133,95 @@ lanes, [the release](#the-release), the
     architecture work are both on the integration branch; their branches are
     deleted.
 
+### The gallery frame: where the next push starts
+
+The owner's direction for this push: no more incremental fixes; the next lead
+takes the per-pixel pipeline, the swap and lighting hitches and the memory bar
+as structural work, from the measured state below. The readings are attribution
+on the lead machine's RTX 4070 (D3D12, 2560 by 1421 window, sky pinned at day
+0.5, bakes and residency settled, every program specialized); their commits
+carry the full figures.
+
+**Read every GPU timing with the clock and the render scale beside it.**
+
+- *Clocks.* Under vsync a light scene lets the driver lower the graphics clock
+  until the frame only just makes the interval: the Moth lab ran at about
+  1.3 GHz of a 3.1 GHz maximum, the gallery at about 2.9 GHz. Lab
+  `world.gpu-timing` figures are therefore inflated roughly twice and sit at
+  the frame interval by construction, and a burst of work at a lowered clock
+  drops frames while the clock ramps. `world.gpu-timing` records no clock; a
+  timing instrument that reads the adapter's clock with each window is a gap to
+  fill before more per-pass work is judged, and timing claims go through
+  `puck benchmark`, whose report records clocks and refuses a disturbed run.
+- *Render scale.* The Moth lab renders with automatic scaling (ceiling about
+  0.87, so native size is not measurable there); the gallery renders native.
+  Pin the scale (`world.render-scale pin <s>`) and record it with every
+  reading. `resolve` and `composite` run at output resolution and do not fall
+  with the render scale.
+
+**The gallery's per-pixel cost (native, about 2.9 GHz, ms per frame):**
+
+| Shot | surface | views-filter | views | views-probes | glass (raster, probes, shade) |
+|---|---:|---:|---:|---:|---:|
+| hall | 2.4 | 2.6 | 6.1 | 1.0 | 0.4, 0.6, 0.8 |
+| atrium | 2.4 | 2.6 | 6.5 | 1.0 | 0.3, 0.3, 0.4 |
+| toybox | 3.1 | 2.6 | 7.1 | 1.4 | 1.0, 0.8, 1.7 |
+| east end | 2.3 | 2.8 | 4.8 | 1.2 | 0.6, 0.5, 0.7 |
+| bay (stained glass) | 3.1 | 2.4 | 5.2 | 1.2 | 4.0, 1.2, 4.2 |
+
+`resolve` adds about 3 ms and `composite` about 1 ms at every shot. The world
+node is 20 to 27 ms against the 16.7 ms bar. Switching whole gallery modules
+off live (`gallery.module <name> off`) moves it by at most about 2 ms, so the
+cost is the pipeline's fixed per-pixel work, not content. The code sites, from
+reading the kernels: four passes re-read the full-resolution visibility buffer
+(surface writes it; views-filter loads a 16 by 16 tile per 8 by 8 group; views
+re-reads it per pixel; resolve loads a 13 by 13 tile); views walks the lights
+per pixel after a flat per-tile cull; resolve's 8-phase window and tile load
+dominate it, not its history taps (a 5-tap history measured no gain); glass
+behind the nearest layer was the largest glass cost and is now shared with the
+nearest layer. The [frame budget](frame-budget.md) holds the design and steps
+this measures against. A fused views and filter pass measured slower (one heavy
+kernel lost occupancy across the program-specialized jobs); its work is
+preserved on `agy/pixel-views` and is not a design to resume as it stands.
+
+**The suit swap and moving cutters.** The frame thread no longer allocates
+through a swap (the bake memoizes each selector's rung keys, and an operand-cut
+group is planned again only once its cutter settles), so a swap costs one small
+eye bake. Each swap still drops about three frames to 33 ms with the CPU idle:
+GPU bursts (that bake, mesh landing, shadow redraw) at a lowered clock in a
+light scene. A swap is also a whole program change (body, mech and scout are
+separate creations), so owned forms resident ahead of the switch, bake work
+paced into the GPU time a frame leaves, and the clock behaviour above are the
+structural answers. The Moth's eyes are the white intersected with an eye
+opening on its own slot, which makes every eye a moving-cutter group; a cut
+that moves often belongs at render time, not in a re-meshed bake.
+
+**Engine flaws seen this round, all open:** a lighting rebuild is shown while
+in progress (the whole ground brightens and turns bluer for two frames on a
+suit swap with the sky unchanged; the live-scale floor shift and the camera-cut
+flash are the same class); the whole scene brightens and fades back over about
+four frames after a camera reframe; the gallery entrance's haze, the blocky
+reflection inside its doorway and a floating black blob seen through it; a
+shimmer around both glass lifts seen from the tree; live scale still drops a
+frame of 70 to 100 ms on each change because indirect light and shadow
+cascades are world-space.
+
+**Memory against the 8 GiB host bar.** A D3D12 device allocation is charged to
+the process's commit, so device bytes come off private bytes one for one
+(gallery: about 8.5 GiB private, of which about 5.6 GiB driver-mapped device
+memory and about 3.2 GiB host memory). The largest savings a code audit found,
+none landed: shadow glass-extinction sums at 64 bits a channel where 32 hold
+(about 450 MB); shadow anchors no view reads kept for 240 uploads
+(`SdfWorldShadows.AnchorKeptUploads`, 0.3 to 0.6 GB); glass sums sized for
+every tile where only glass tiles are written (about 250 MB); mesh vertices at
+24 bytes where the drawn mesh is already on a 16-bit grid with octahedral
+normals, 32-bit indices and a 32-bit material word a triangle (about 0.4 GB
+resident, half of every cold bake's bytes); the 8-phase history window at 100
+bytes a pixel; the array pool keeping arrays to 1 MiB on the large-object heap
+(`RentedArrays.MaxPooledBytes`); the native allocator collecting only its own
+thread (`MimallocAllocator`); and draw records held in several copies
+(`SdfMeshRows`, the irradiance snapshots, the dynamic transforms).
+
 ### The first lanes
 
 From here on at most two subagents run at once (the owner's standing order, AGENTS.md); the five lanes below started before it and finish as briefed, and any continuation runs two at a time. Four campaigns, started together in the first hour, one principal each, with
