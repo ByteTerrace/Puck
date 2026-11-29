@@ -632,7 +632,7 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
 
         return Fact.Finite(
             kind: CellKind.Int,
-            value: (((Host.Body(index: index) is { } body) && operand.Topology.TryCellOf(
+            value: (((Host.Body(index: index) is { } body) && WorldTopologyCompilation.Find(Host.Definition, operand.Topology) is { } topology && topology.TryCellOf(
                 cell: out var cell,
                 position: body.FixedPosition
             ))

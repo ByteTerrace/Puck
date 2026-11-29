@@ -46,13 +46,14 @@ public static class WorldTabletopFrame {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
         if (
-            (WorldDefinitionRows.FindPlacement(id: placementId, placements: definition.Placements) is { Board: { Engage: { } found } board }) &&
+            (WorldDefinitionRows.FindPlacement(id: placementId, placements: definition.Placements) is { Board: { Engage: { } found } board } placement) &&
             (WorldTopologyCompilation.Find(
             definition: definition,
             name: board.Topology
         ) is { } compiled)
         ) {
-            engage = found;
+            var scale = WorldDefinitionRows.ResolvedFrame(definition, placement).Scale;
+            engage = scale == 1f ? found : found with { Radius = found.Radius * scale, Margin = found.Margin * scale, Surface = found.Surface * scale };
             topology = compiled;
 
             return true;

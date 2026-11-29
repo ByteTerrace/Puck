@@ -941,12 +941,10 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// followers against its look's <see cref="WorldLookMotion.Dynamics"/>/<see cref="WorldLookMotion.PartDynamics"/>.</param>
     /// <param name="bodyStamps">The resolved body-rooted stamps (inhabitants + crowd creation-looks) this frame.</param>
     /// <param name="looks">The world's declared looks, whose rigid assets are compiled independently of body membership.</param>
-    /// <param name="lookAssignment">The world's look assignment, whose selectors name the looks a body can switch between
-    /// (the forms the pool keeps for a body near a view), or <see langword="null"/> for none.</param>
-    public void Reconcile(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook>? looks = null, WorldRowAssignment? lookAssignment = null) {
+    public void Reconcile(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook>? looks = null) {
         Rigid.Reconcile(bodies: bodyStamps, creations: creations, looks: looks, placements: placements);
         bodyStamps = bodyStamps.Where(predicate: stamp => !WorldRigidAssets.IsRigid(creation: stamp.Creation, look: stamp.Look)).ToArray();
-        ReconcileSlots(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: (looks ?? []), placementFrames: placementFrames, placements: placements);
+        ReconcileSlots(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, placementFrames: placementFrames, placements: placements);
         IndexBodyReaders();
         IndexWakes();
         // Any pool index may hold another registration now, so everything kept by index starts again and the next pack
@@ -1026,7 +1024,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
     // Zero denotes an empty entry. Live entries store the pool slot plus one.
     private int[] m_bodySlots = [];
-    private void ReconcileSlots(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook> looks, WorldRowAssignment? lookAssignment) {
+    private void ReconcileSlots(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps) {
         // Diff-by-stable-key (KeyedReconciler.Reconcile): the entry's current row resolves the fate — gone releases the
         // slot, changed content releases+recreates, otherwise the entry updates in place (clock preserved, and the
         // refreshed Row/Creation carries any edited offset). A body's registrations are its forms, reconciled apart
@@ -1125,7 +1123,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
         // Pass 3 — every body's forms: the one its look wears, the ones it may still be drawn in, and, near a view, every
         // other its look's selectors can choose (ReconcileBodies).
-        ReconcileBodies(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: looks);
+        ReconcileBodies(bodyStamps: bodyStamps, dynamics: dynamics);
 
         RefillRootSlotOffsets();
         var hasVolumes = false;
@@ -1227,7 +1225,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
         return ((shape.Domain is { Count: > 0 }) ? new DynamicTransform(
             Position: (pose.Position + Vector3.Transform((shape.Position.Value * pose.Scale), pose.Orientation)),
-            Orientation: Quaternion.Normalize(value: (pose.Orientation * shape.Rotation.Value)), Lanes: pose.Lanes) { Scale = pose.Scale } : pose);
+            Orientation: Quaternion.Normalize(value: (pose.Orientation * shape.Rotation.Value)), Lanes: pose.Lanes) { Scale = pose.Scale, MaterialScale = pose.Scale } : pose);
     }
 
     /// <summary>Resolves a body-rooted creation look's authored part pose from the current packed transforms.</summary>

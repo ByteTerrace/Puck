@@ -37,7 +37,10 @@ public readonly record struct WorldFaceRow(
     int ScreenIndex,
     GpuSamplerFilter Filter = GpuSamplerFilter.Nearest,
     string? Material = null
-);
+) {
+    /// <summary>The shape frame in its placement, for a face carried by a moving space.</summary>
+    public WorldFaceFrame? LocalFrame { get; init; }
+}
 /// <summary>One portal door of a document (<see cref="WorldFaceCatalog.PortalDoors"/>): a placement face row naming a
 /// portal, and the region its face opens.</summary>
 /// <param name="Row">The placement's 0-based index in <see cref="WorldDefinition.Placements"/>.</param>
@@ -142,6 +145,8 @@ public sealed class WorldFaceCatalog {
         var notices = new List<string>();
         var cameras = DerivedCameraNames(definition: definition);
         var claiming = 0;
+        var moving = WorldPlacementFrameCompilation.MovingSpaces(definition);
+        var identity = new CompiledPlacementFrame(Vector3.Zero, 0f);
         var screenIndex = WorldPlacementPolicy.DerivedFaceBase(definition: definition);
 
         foreach (var placement in definition.Placements) {
@@ -187,17 +192,13 @@ public sealed class WorldFaceCatalog {
                     FaceName: face.Name,
                     ShapeId: shape?.Id,
                     ShapeType: shape?.Type,
-                    Frame: DeriveFrame(
-                        definition: definition,
-                        placement: placement,
-                        shape: shape
-                    ),
+                    Frame: DeriveFrame(WorldDefinitionRows.ResolvedFrame(definition, placement), shape),
                     Aperture: WorldFaceApertures.For(primitive: shape?.Type),
                     Filter: (faceOverride?.Filter ?? GpuSamplerFilter.Nearest),
                     Material: faceOverride?.Material,
                     Source: source,
                     ScreenIndex: seated
-                ));
+                ) { LocalFrame = seated >= 0 && moving.ContainsKey(placement.Id) ? DeriveFrame(identity, shape) : null });
             }
         }
 
@@ -217,11 +218,7 @@ public sealed class WorldFaceCatalog {
     // own normal as Cross(Right, Up) (Client.WorldScreenStamper), so the drawn screen and the walked slab would sit
     // on planes that disagree by the pitch angle, with nothing to notice it. A yaw-only face is unaffected bit for
     // bit — rotating (0,1,0) about +Y leaves it unchanged exactly (both cross products vanish).
-    private static WorldFaceFrame DeriveFrame(WorldDefinition definition, WorldPlacement placement, ShapeDocument? shape) {
-        var frame = WorldDefinitionRows.ResolvedFrame(
-            definition: definition,
-            placement: placement
-        );
+    private static WorldFaceFrame DeriveFrame(CompiledPlacementFrame frame, ShapeDocument? shape) {
         var origin = FixedVector3.FromVector3(value: frame.Position);
         var scale = frame.FixedScale;
         var yawDegrees = FixedQ4816.FromDouble(value: frame.YawDegrees);
@@ -508,7 +505,8 @@ public sealed class WorldFaceCatalog {
 
         return PerDefinition.GetValue(
             definition: definition,
-            derive: static built => Derive(definition: built)
+            derive: static built => Derive(definition: built),
+            dependency: definition.PlacementFrames
         );
     }
     /// <summary>Finds one derived face row.</summary>
@@ -631,8 +629,7 @@ public sealed class WorldFaceCatalog {
         return false;
     }
 
-    // The catalog reads placements, creations, cameras and the authoring policy, never a state row, so a definition
-    // that replaced another's state section alone derives the same catalog.
+    // A state-only delivery can share its catalog while its live placement frame table stands.
     internal static void CarryAcrossState(WorldDefinition source, WorldDefinition target) => _ = PerDefinition.Carry(source: source, target: target);
     // Hands a definition's catalog to one that differs from it only in the holding masks of the named rows
     // (WorldDefinition.WithPlacementHoldings), when no creation a named row shows before or after derives a facet:

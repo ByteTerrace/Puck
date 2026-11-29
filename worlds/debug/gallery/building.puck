@@ -114,7 +114,7 @@ template galleryBuilding(frame, floors, home = "") {
   if (has.tree or has.rentals or has.wonder) {
     galleryWonderRegisters()
   }
-  gallerySizeField(frame: frame, has: has)
+  gallerySizeField(frame: frame, has: has, liveScale: { row: "galleryScale", key: "factor" })
   if has.wonder {
     presenting "gallery-module-wonder" {
       galleryWonder(frame: frame)
@@ -256,16 +256,16 @@ let galleryInterior = [
   { name: "hall", lo: [galleryWestIn, -0.5, 0], hi: [galleryEast, galleryParapet, galleryNorth] },
   { name: "wing", lo: [wingWest, (galleryFloor[wingLevel] - 0.5), wingSouth], hi: [galleryEast, galleryParapet, 0] }
 ]
-template gallerySizeField(frame, has) {
+template gallerySizeField(frame, has, liveScale = null) {
   let rooms = map(galleryInterior, z => { box: { x0: z.lo[0], x1: z.hi[0], y0: z.lo[1], y1: z.hi[1], z0: z.lo[2], z1: z.hi[2] }, start: "full", end: "full" })
   sizeField(
     name: "gallery",
-    zones: concat([galleryEntranceZone], (has.wonder ? wonderZones : []), rooms),
+    zones: concat((((liveScale != null) or (frame.scale != 1)) ? [galleryEntranceZone] : []), (has.wonder ? wonderZones : []), ((liveScale != null) ? rooms : [])),
     sizes: concat(wonderSizes, [{ key: "world", value: (1 / frame.scale) }]),
     passes: (has.wonder ? wonderPasses : []),
     passSize: "full",
     frame: frame,
-    liveScale: { row: "galleryScale", key: "factor" },
+    liveScale: liveScale,
     outside: "world"
   )
 }

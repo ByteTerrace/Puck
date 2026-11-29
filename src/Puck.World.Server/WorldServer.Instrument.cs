@@ -85,7 +85,7 @@ public sealed partial class WorldServer {
     }
 
     private long? InstrumentTicksPerBeat(int screenIndex) {
-        var screen = m_document.Definition.Screens.FirstOrDefault(predicate: candidate => (candidate?.Index == screenIndex));
+        var screen = m_document.Definition.ScreenFrames.FirstOrDefault(predicate: candidate => (candidate?.Index == screenIndex));
 
         return ((screen?.Source is WorldScreenSource.Machine machine)
             ? m_machines.InstrumentTicksPerBeat(instance: machine.Instance)

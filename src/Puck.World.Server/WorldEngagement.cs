@@ -1288,7 +1288,7 @@ public sealed partial class WorldEngagement {
             m_indexedScreens = definition.ScreensRaw;
             m_screenRows.Clear();
 
-            var screens = definition.Screens;
+            var screens = definition.ScreenFrames;
 
             for (var index = 0; (index < screens.Count); index++) {
                 _ = m_screenRows.TryAdd(

@@ -15126,6 +15126,10 @@ export type WorldScreen = {
    * The placement whose presentation includes this row, independent of its coordinates.
    */
   presentationFrame?: string | null;
+  /**
+   * The placement whose coordinates the screen occupies.
+   */
+  parent?: string | null;
 };
 
 export type WorldScreenCarry = {

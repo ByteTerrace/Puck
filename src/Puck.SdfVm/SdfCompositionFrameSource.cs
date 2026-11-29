@@ -127,6 +127,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private int m_layout;
     private int m_programLayout;
     private int m_buildingLayout;
+    private bool m_templateLayoutChanged;
     private Puck.Abstractions.Presentation.FrameCaptureRequest? m_convergence;
     private float m_interpolationAlpha;
     private Vector3 m_packedParkPosition;
@@ -239,8 +240,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         if (built.SharesField(other: held)) { AppearanceBuilds++; } else { ProgramBuilds++; }
     }
 
-    private bool Converging => (m_convergence is { Completion.IsCompleted: false });
     private bool WaitsForBuild => (Converging || m_dresser.TickLocked);
+    private bool Converging => (m_convergence is { Completion.IsCompleted: false });
 
     /// <inheritdoc/>
     /// <remarks>Until the request completes, a frame carries the held program only with <see cref="LockedWaiting"/>
@@ -871,6 +872,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 length: m_buildingRevisions.Length
             );
             m_buildingLayout = m_layout;
+            m_templateLayoutChanged = !TemplateLayoutFits();
 
             if (!BuildsInBackground) {
                 var held = m_program;
@@ -891,8 +893,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             }
         }
 
-        // The one door every frame passes before packing: no program emitted under the current layout, no frame.
-        if (!fits) {
+        // Emit updated the owners of slots, copies and templates together. Keep the previous complete frame until
+        // its successor can present all three with the program that addresses them.
+        if (!fits || (m_building is not null && m_templateLayoutChanged)) {
             Waiting = ((m_program is null) ? FirstProgramWaiting : LayoutWaiting);
 
             return false;
@@ -900,6 +903,17 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         Waiting = ((WaitsForBuild && (m_building is not null)) ? LockedWaiting : null);
         return true;
+    }
+
+    private bool TemplateLayoutFits() {
+        var index = 0;
+        for (var owner = 0; owner < m_emitters.Count; owner++) {
+            var ranges = m_emitters[owner].MeshTemplateRanges;
+            for (var i = 0; i < ranges.Count; i++) {
+                if (index == m_meshTemplateRanges.Count || m_meshTemplateRanges[index++] != ranges[i]) { return false; }
+            }
+        }
+        return index == m_meshTemplateRanges.Count;
     }
 
     // Only the source's transform and draw journals and its emitters' own packers run here.
@@ -931,12 +945,12 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_sampled = SdfSampledSet.Capture(program: m_program!, previous: (m_sampled ?? m_program!.Sampled));
         dressed.PickMap = ComposePickMap();
         // Every emitter writes its templates into the one composed program, so its ranges are already that program's.
-        m_meshTemplateRanges.Clear();
-        for (var owner = 0; (owner < m_emitters.Count); owner++) { m_meshTemplateRanges.AddRange(collection: m_emitters[owner].MeshTemplateRanges); }
         // Each emitter's forms ride its own slot range of the one table, which its pack placed them in. They describe the
         // emitters' latest emission, so a frame holding the previous program while its successor builds keeps the forms
         // that program was emitted with: the bake must never judge one form by another's groups at the same slots.
         if (m_building is null) {
+            m_meshTemplateRanges.Clear();
+            for (var owner = 0; owner < m_emitters.Count; owner++) { m_meshTemplateRanges.AddRange(m_emitters[owner].MeshTemplateRanges); }
             m_meshForms.Clear();
             for (var owner = 0; (owner < m_emitters.Count); owner++) { m_meshForms.AddRange(collection: m_emitters[owner].MeshForms); }
         }

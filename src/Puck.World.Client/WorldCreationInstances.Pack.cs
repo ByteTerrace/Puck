@@ -1065,7 +1065,7 @@ public sealed partial class WorldCreationInstances {
                 placementScale *= size;
             }
         }
-        var slotsMoved = SdfMovedTransforms.Write(slot: rootSlot, table: transforms, value: new DynamicTransform(Lanes: lanes, Orientation: rootRotation, Position: rootPosition) { Scale = placementScale });
+        var slotsMoved = SdfMovedTransforms.Write(slot: rootSlot, table: transforms, value: new DynamicTransform(Lanes: lanes, Orientation: rootRotation, Position: rootPosition) { Scale = placementScale, MaterialScale = placementScale });
 
         var shapes = (document.Shapes ?? []);
         var poses = FramePoses(
@@ -1168,7 +1168,7 @@ public sealed partial class WorldCreationInstances {
                         rotation: rootRotation,
                         value: (live.PartDeltaTranslation[shapeIndex] * placementScale)
                     ))
-                ) { Scale = placementScale };
+                ) { Scale = placementScale, MaterialScale = placementScale };
 
                 continue;
             }
@@ -1203,7 +1203,7 @@ public sealed partial class WorldCreationInstances {
                 Lanes: lanes,
                 Orientation: Quaternion.Normalize(value: (rootRotation * rotation)),
                 Position: worldPosition
-            ) { Scale = placementScale };
+            ) { Scale = placementScale, MaterialScale = placementScale };
         }
         live.StillPoseValid = true;
         live.StillRootPosition = rootPosition;
@@ -1222,7 +1222,7 @@ public sealed partial class WorldCreationInstances {
 
             slotsMoved |= SdfMovedTransforms.Write(slot: ((rootSlot + owner) + 1), table: transforms, value: new DynamicTransform(
                 Position: (posed.Position - Vector3.Transform((shape.Position.Value * placementScale), turn)),
-                Orientation: turn, Lanes: lanes) { Scale = placementScale });
+                Orientation: turn, Lanes: lanes) { Scale = placementScale, MaterialScale = placementScale });
         }
         MeasureEffectorErrors(live: live);
 

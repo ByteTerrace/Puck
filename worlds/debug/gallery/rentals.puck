@@ -1201,11 +1201,9 @@ template galleryRentals(frame, home = "") {
       rentalModels,
       m => {
         index: rentalScreenOf(b, m.model)
-        origin: galleryAt(
-          frame,
-          [rentalScreenRest[0], (galleryFloor[toyboxLevel] + rentalCounterTop), rentalScreenRest[1]]
-        )
-        right: rotatePoint(frameTurn(frame), [1, 0, 0])
+        parent: gallery
+        origin [rentalScreenRest[0], (galleryFloor[toyboxLevel] + rentalCounterTop), rentalScreenRest[1]]
+        right [1, 0, 0]
         up [0, 1, 0]
         halfWidth: ((m.model == 1) ? 0.022 : 0.0306)
         halfHeight: ((m.model == 1) ? 0.0198 : 0.0204)

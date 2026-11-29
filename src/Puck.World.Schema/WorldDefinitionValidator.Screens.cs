@@ -34,6 +34,10 @@ public static partial class WorldDefinitionValidator {
                 continue;
             }
 
+            if (screen.Parent is { } parent && WorldDefinitionRows.FindPlacement(definition.Placements, parent) is null) {
+                errors.Add($"{path}.parent names unknown placement '{parent}'.");
+            }
+
             if (
                 (screen.Index < 0) ||
                 (screen.Index >= SdfProgramBuilder.MaxScreenIdentities)

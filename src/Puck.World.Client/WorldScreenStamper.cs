@@ -8,7 +8,7 @@ namespace Puck.World.Client;
 /// every continuum-composed scene.</summary>
 public static class WorldScreenStamper {
     /// <summary>Emits one sampled screen slab at its authored world-space frame.</summary>
-    public static void Emit(SdfProgramBuilder builder, WorldScreen screen) {
+    public static void Emit(SdfProgramBuilder builder, WorldScreen screen, int surfaceSlot = -1) {
         ArgumentNullException.ThrowIfNull(argument: builder);
         ArgumentNullException.ThrowIfNull(argument: screen);
 
@@ -32,13 +32,15 @@ public static class WorldScreenStamper {
         // The chain starts at the world point itself: it follows whatever the composition emitted before it, and an
         // instance before it may have left its pose on the point (a stamp-pool slot's TransformDynamic), which a segment
         // without its own ResetPoint would inherit.
+        var radius = halfExtents.Length() + MathF.Max(0f, screen.Round);
+        var detail = MathF.Min(MathF.Min(screen.HalfWidth, screen.HalfHeight), screen.HalfDepth);
+        if (surfaceSlot >= 0) {
+            builder.BeginInstanceDynamic(surfaceSlot, center, radius, detail: detail, separateBake: true, boundInSlotFrame: true, restPoseSkin: true)
+                .ResetPoint().TransformDynamic(surfaceSlot);
+        } else {
+            builder.BeginInstance(center, radius, detail: detail).ResetPoint();
+        }
         _ = builder
-            .BeginInstance(
-                boundCenter: center,
-                boundRadius: (halfExtents.Length() + MathF.Max(0f, screen.Round)),
-                detail: MathF.Min(MathF.Min(screen.HalfWidth, screen.HalfHeight), screen.HalfDepth)
-            )
-            .ResetPoint()
             .Translate(offset: center)
             .Rotate(rotation: orientation)
             .ScreenSlab(
@@ -46,6 +48,7 @@ public static class WorldScreenStamper {
             round: screen.Round,
             worldOrigin: screen.Origin,
             worldOrientation: orientation,
+            surfaceSlot: surfaceSlot,
             screenIndex: screen.Index
         )
             .ResetPoint()

@@ -473,7 +473,8 @@ public sealed partial class SdfProgramBuilder {
     /// <paramref name="worldUp"/> is not finite or has zero length, <paramref name="worldRight"/> and
     /// <paramref name="worldUp"/> are not orthogonal, or <paramref name="blend"/> is not a defined
     /// <see cref="SdfBlendOp"/>.</exception>
-    public SdfProgramBuilder ScreenSlab(Vector3 halfExtents, float round, Vector3 worldOrigin, Vector3 worldRight, Vector3 worldUp, int screenIndex, SdfBlendOp blend = SdfBlendOp.Union, float smooth = 0f) {
+    /// <param name="surfaceSlot">The slot carrying a local sampling frame, or -1 for world coordinates.</param>
+    public SdfProgramBuilder ScreenSlab(Vector3 halfExtents, float round, Vector3 worldOrigin, Vector3 worldRight, Vector3 worldUp, int screenIndex, SdfBlendOp blend = SdfBlendOp.Union, float smooth = 0f, int surfaceSlot = -1) {
         // The slab geometry carries Box's contract; the UV frame's two axes are normalized host-side into the screen
         // surface record, so a zero axis would map every hit point to a NaN UV.
         RequireNonNegative(
@@ -507,6 +508,7 @@ public sealed partial class SdfProgramBuilder {
             shapeName: "screen-slab"
         );
         AddScreenSurface(
+            surfaceSlot: surfaceSlot,
             halfHeight: halfExtents.Y,
             halfWidth: halfExtents.X,
             screenIndex: screenIndex,
@@ -542,7 +544,7 @@ public sealed partial class SdfProgramBuilder {
     /// <param name="screenIndex">The screen's identity, 0 through <see cref="MaxScreenIdentities"/> − 1, unique in the program.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentOutOfRangeException">A half-extent is not positive and finite, or the frame or index is
-    /// refused as <see cref="ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float)"/> refuses
+    /// refused as <see cref="ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float, int)"/> refuses
     /// it.</exception>
     public SdfProgramBuilder ScreenSurface(Vector3 worldOrigin, Vector3 worldRight, Vector3 worldUp, float halfWidth, float halfHeight, int screenIndex) {
         RequireFaceHalves(halfHeight: halfHeight, halfWidth: halfWidth, subject: "A screen surface");
@@ -598,7 +600,7 @@ public sealed partial class SdfProgramBuilder {
 
     // The surface half of a sampled screen: its frame, refused unless finite, unit-normalizable and orthogonal, and its
     // index, refused outside the screen table or past its capacity.
-    private void AddScreenSurface(Vector3 worldOrigin, Vector3 worldRight, Vector3 worldUp, float halfWidth, float halfHeight, int screenIndex) {
+    private void AddScreenSurface(Vector3 worldOrigin, Vector3 worldRight, Vector3 worldUp, float halfWidth, float halfHeight, int screenIndex, int surfaceSlot = -1) {
         RequireScreenFrame(worldOrigin: worldOrigin, worldRight: worldRight, worldUp: worldUp);
 
         if (
@@ -625,7 +627,7 @@ public sealed partial class SdfProgramBuilder {
             Right: Vector3.Normalize(value: worldRight),
             ScreenIndex: screenIndex,
             Up: Vector3.Normalize(value: worldUp)
-        ));
+        ) { TransformSlot = surfaceSlot });
     }
     // A face's half-extents, a sampled screen's or an emitter face's: refused unless positive and finite, since the shaders
     // divide a hit's projection by them and sample the face's area.
@@ -664,7 +666,7 @@ public sealed partial class SdfProgramBuilder {
         );
     }
 
-    /// <summary>Adds a <see cref="ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float)"/>
+    /// <summary>Adds a <see cref="ScreenSlab(Vector3, float, Vector3, Vector3, Vector3, int, SdfBlendOp, float, int)"/>
     /// screen slab that derives the screen's world-space right/up axes from the slab's static orientation.</summary>
     /// <param name="halfExtents">The slab's local half-extents.</param>
     /// <param name="round">The corner-rounding radius.</param>
@@ -676,7 +678,8 @@ public sealed partial class SdfProgramBuilder {
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="worldOrientation"/> is not finite or has zero
     /// length, or the overload this forwards to refuses an argument.</exception>
-    public SdfProgramBuilder ScreenSlab(Vector3 halfExtents, float round, Vector3 worldOrigin, Quaternion worldOrientation, int screenIndex, SdfBlendOp blend = SdfBlendOp.Union, float smooth = 0f) {
+    /// <param name="surfaceSlot">The slot carrying a local sampling frame, or -1 for world coordinates.</param>
+    public SdfProgramBuilder ScreenSlab(Vector3 halfExtents, float round, Vector3 worldOrigin, Quaternion worldOrientation, int screenIndex, SdfBlendOp blend = SdfBlendOp.Union, float smooth = 0f, int surfaceSlot = -1) {
         // Checked HERE rather than left to the forwarded overload: a non-unit orientation would have produced two
         // zero axes, and the refusal would then have named worldRight instead of the argument the caller supplied.
         RequireRotation(
@@ -688,6 +691,7 @@ public sealed partial class SdfProgramBuilder {
         var unit = Quaternion.Normalize(value: worldOrientation);
 
         return ScreenSlab(
+            surfaceSlot: surfaceSlot,
             blend: blend,
             halfExtents: halfExtents,
             round: round,

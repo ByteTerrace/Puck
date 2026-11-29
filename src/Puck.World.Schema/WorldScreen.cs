@@ -588,6 +588,7 @@ public sealed record WorldScreenCarry(
 /// <see cref="WorldScreenCarry"/>), or <see langword="null"/> for a screen that stays where it is authored. A
 /// placement-carried screen's frame here is where its surface rests while nobody holds it; it draws no slab there.
 /// Omitted from the wire when null.</param>
+/// <param name="Parent">The placement whose coordinates the screen occupies.</param>
 /// <param name="PresentationFrame">The placement whose presentation includes this row, independent of its coordinates.</param>
 /// <param name="Material">The id of the screen material (<see cref="WorldScreenMaterial"/>, the document's
 /// <c>screenMaterials</c>) the face draws its picture through, or <see langword="null"/> for none: the picture as its
@@ -612,8 +613,25 @@ public sealed record WorldScreen(
     [property: DocumentName(WorldNameKind.ScreenMaterial, WorldNameRole.Names, WorldExportFacet.Binding)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Material = null,
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null,
+    [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Parent = null
 ) {
+    /// <summary>Gets the authored slab from a resolved screen in a placement frame.</summary>
+    [JsonIgnore] public WorldScreen? Local { get; private init; }
+
+    /// <summary>Resolves the screen into its parent placement while retaining its local slab for drawing.</summary>
+    public WorldScreen Placed(IReadOnlyDictionary<string, CompiledPlacementFrame> frames) {
+        var screen = Local ?? this;
+        if (screen.Parent is not { } parent || !frames.TryGetValue(parent, out var frame)) { return screen; }
+        return screen with {
+            Local = screen, Origin = frame.ToWorld(Puck.Maths.FixedVector3.FromVector3(screen.Origin)).ToVector3(),
+            Right = frame.FixedRotation.Rotate(Puck.Maths.FixedVector3.FromVector3(screen.Right)).ToVector3(), Up = frame.FixedRotation.Rotate(Puck.Maths.FixedVector3.FromVector3(screen.Up)).ToVector3(),
+            HalfWidth = screen.HalfWidth * frame.Scale, HalfHeight = screen.HalfHeight * frame.Scale,
+            HalfDepth = screen.HalfDepth * frame.Scale, Round = screen.Round * frame.Scale,
+        };
+    }
+
     /// <summary>Returns the unit normal of the screen's face in fixed point, pointing to the side the picture faces:
     /// <see cref="Right"/> crossed with <see cref="Up"/>, the side the drawn slab's front stands toward. A simulation
     /// decision that asks which side of the screen a body stands on reads this, so every machine answers alike.</summary>

@@ -221,14 +221,16 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
   }
   rule $"size-field-{name}" {
     for unused in ((liveScale == null) ? [0] : []) {
-      local ratio = 1.0
+      local px = bodyPosition(each, x)
+      local py = bodyPosition(each, y)
+      local pz = bodyPosition(each, z)
     }
     for binding in ((liveScale == null) ? [] : [liveScale]) {
       local ratio = $"{binding.row}"[binding.key] / frame.scale
+      local px = frame.position[0] + (bodyPosition(each, x) - frame.position[0]) / ratio
+      local py = frame.position[1] + (bodyPosition(each, y) - frame.position[1]) / ratio
+      local pz = frame.position[2] + (bodyPosition(each, z) - frame.position[2]) / ratio
     }
-    local px = frame.position[0] + (bodyPosition(each, x) - frame.position[0]) / ratio
-    local py = frame.position[1] + (bodyPosition(each, y) - frame.position[1]) / ratio
-    local pz = frame.position[2] + (bodyPosition(each, z) - frame.position[2]) / ratio
     // Whether the body holds a pass: any of the named registers nonzero.
     local held0 = 0
     for (pass, f) in passes {
@@ -364,16 +366,21 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     }
     local hold = bodyState(each, sizeHold)
     local inside = $"size{count}" != 0
-    local target = ratio * (($"held{length(passes)}" or (hold != 0)) ? $"sizeField-{name}"[passKey] : $"size{count}")
-    local holdNext = ((hold == 1) and not inside) ? 0.0 : hold
-    when ((inside or hold) and bodyState(each, register) != target) or hold != holdNext
+    local fieldSize = (($"held{length(passes)}" or (hold != 0)) ? $"sizeField-{name}"[passKey] : $"size{count}")
+    for unused in ((liveScale == null) ? [0] : []) {
+      local target = fieldSize
+    }
+    for binding in ((liveScale == null) ? [] : [liveScale]) {
+      local target = ratio * fieldSize
+    }
+    when ((inside or hold) and bodyState(each, register) != target) or ((hold == 1) and not inside)
     mode: Level
     forEach: $players
     if (inside or hold) and bodyState(each, register) != target {
       setBodyState(key: $each, state: register, expression: target)
     }
-    if hold != holdNext {
-      setBodyState(key: $each, state: "sizeHold", expression: holdNext)
+    if (hold == 1) and not inside {
+      setBodyState(key: $each, state: "sizeHold", expression: 0.0)
     }
   }
 }

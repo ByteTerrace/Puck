@@ -48,7 +48,7 @@ public sealed class WorldPresentationFrames {
             }
             return document with {
                 PlacementsRaw = branches.Section,
-                ScreensRaw = document.ScreensRaw?.Where(screen => Presented(screen.PresentationFrame)).ToArray(),
+                ScreensRaw = document.ScreensRaw?.Where(screen => Presented(screen.PresentationFrame) && Presented(screen.Parent)).ToArray(),
                 RenderRaw = document.RenderRaw is { Lighting: { Lights: { } lights } lighting } render
                     ? render with { Lighting = lighting with { Lights = lights.Where(LightShown).ToArray() } } : document.RenderRaw
             };

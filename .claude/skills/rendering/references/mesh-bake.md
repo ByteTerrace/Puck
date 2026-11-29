@@ -1339,11 +1339,9 @@ laws exercise that boundary.
   form leaves the frame (nothing is left to hold), and at a piece the
   region refused, as above. The pool side is
   `WorldCreationInstances.Forms.cs`: a body keeps the form its look wears,
-  every form the bake still draws (`SdfMeshForm.Drawn`), and, while it
-  would pose every frame at a stride's speed in some view, every other look
-  its look assignment's selectors switch between, so a switch near a view
-  draws the new form on the next frame; a form neither named nor drawn
-  rests on the root and costs no pose. A form whose look plays a leave
+  every form the bake still draws (`SdfMeshForm.Drawn`), and any form
+  playing its authored leave effect. A view moving nearer a body leaves
+  its geometry program and its set of forms intact. A form whose look plays a leave
   effect lingers past the hand-over (`SdfMeshFormRange.Lingers`, set by
   the pool when the form loses the name while drawn): it is neither
   dormant nor held, so its rows draw beside the new form until the pool

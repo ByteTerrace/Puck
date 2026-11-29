@@ -160,6 +160,7 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
 
     // Whether a definition carries the very lists the rows derive from (screens, placements, creations, authoring,
     // cameras and machines, which WorldPrototypeFacets and Shown read): a delivery that moved only state shares them.
+    private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_frames;
     private static bool SharesRowInputs(WorldDefinition? definition, WorldDefinition? previous) => (
         (definition is not null) && (previous is not null) &&
         ReferenceEquals(objA: definition.Screens, objB: previous.Screens) &&
@@ -275,15 +276,18 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
         ArgumentNullException.ThrowIfNull(argument: sessions);
 
         var definition = m_definition();
+        var frameTable = definition?.PlacementFrames;
+        var posed = !ReferenceEquals(m_frames, frameTable);
+        m_frames = frameTable;
         var within = (Depth < nestingDepth);
         var rowsMoved = ((m_reconciledDepth < 0) || (within != (Depth < m_reconciledDepth)));
 
         // A presented world delivers a new definition whenever its state moves, which a world whose rules run on a
         // timer does every few ticks. Its screens move only when the rows they derive or its cameras do, so only then
         // do the mappings and the views the render graph runs.
-        if (!ReferenceEquals(objA: definition, objB: m_reconciled) && SharesRowInputs(definition: definition, previous: m_reconciled)) {
+        if (!posed && !ReferenceEquals(objA: definition, objB: m_reconciled) && SharesRowInputs(definition: definition, previous: m_reconciled)) {
             m_reconciled = definition;
-        } else if (!ReferenceEquals(objA: definition, objB: m_reconciled)) {
+        } else if (posed || !ReferenceEquals(objA: definition, objB: m_reconciled)) {
             var previousCameras = m_reconciled?.Cameras;
             var probeCameras = (m_filmsProbeCameras ? ProbeCameraNames(definition: definition) : []);
 
@@ -293,7 +297,7 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
             IReadOnlyList<WorldScreen> rows = ((definition is null)
                 ? []
                 : [
-                    .. definition.Screens.Select(selector: Shown),
+                    .. definition.ScreenFrames.Select(selector: Shown),
                     .. WorldPrototypeFacets.Seated(definition: definition).Select(selector: Shown),
                 ]);
 

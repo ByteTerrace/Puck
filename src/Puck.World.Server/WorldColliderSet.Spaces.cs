@@ -3,16 +3,16 @@ using Puck.Physics;
 namespace Puck.World.Server;
 
 public sealed partial class WorldColliderSet {
-    private sealed record SpaceRange(WorldPlacement Placement, string Root, PlacementColliders Local, int First, int FirstHoldable) {
+    private sealed record SpaceRange(WorldPlacement? Placement, string Root, FixedStaticCollider[] Colliders, WorldDiagnosticCollider[] Diagnostics, int First, int FirstHoldable) {
         public CompiledPlacementFrame Frame;
 
         public void Place(CompiledPlacementFrame frame, FixedStaticCollider[] colliders, WorldDiagnosticCollider[] diagnostics,
             FixedStaticCollider[] holdable) {
             var rotation = frame.FixedRotation;
-            for (var i = 0; i < Local.Colliders.Length; i++) {
-                var collider = Local.Colliders[i].Placed(frame.FixedPosition, rotation, frame.FixedScale);
+            for (var i = 0; i < Colliders.Length; i++) {
+                var collider = Colliders[i].Placed(frame.FixedPosition, rotation, frame.FixedScale);
                 colliders[First + i] = collider;
-                diagnostics[First + i] = Local.Diagnostics[i] with { Collider = collider };
+                diagnostics[First + i] = Diagnostics[i] with { Collider = collider };
                 if (FirstHoldable >= 0) { holdable[FirstHoldable + i] = collider; }
             }
             Frame = frame;

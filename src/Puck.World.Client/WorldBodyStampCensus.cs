@@ -7,7 +7,7 @@ namespace Puck.World.Client;
 /// placement, look and live size determine the stamp the scene registers.
 /// </summary>
 public sealed class WorldBodyStampCensus {
-    private readonly List<(int Body, string Hash, float Scale, WorldLook Look)> m_articulated = [];
+    private readonly List<(int Body, string Hash, WorldLook Look)> m_articulated = [];
     internal int ArticulatedRevision { get; private set; }
 
     internal void ObserveArticulation(IReadOnlyList<WorldCreationInstances.BodyStamp> stamps) {
@@ -16,7 +16,7 @@ public sealed class WorldBodyStampCensus {
         for (var index = 0; index < stamps.Count; index++) {
             var stamp = stamps[index];
             if (WorldRigidAssets.IsRigid(stamp.Creation, stamp.Look)) { continue; }
-            var entry = (stamp.BodyIndex, stamp.Creation.Hash, stamp.Scale, stamp.Look);
+            var entry = (stamp.BodyIndex, stamp.Creation.Hash, stamp.Look);
             if (count == m_articulated.Count) {
                 m_articulated.Add(entry);
                 changed = true;

@@ -125,6 +125,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     private int m_builtDefinitionRevision;
     private int m_builtCodeRevision;
+    private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_facetFrames;
     private float m_elapsedSeconds;
     private double m_presentedSeconds;
     private SdfProgram? m_lastProgram;
@@ -796,7 +797,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 WorldStaticSceneEmit.Emit(
                     builder: builder!,
                     derivedFaces: faces,
-                    screens: definition.Screens
+                    screens: definition.ScreenFrames
                 );
                 // Regional: a probe or a sweep walks the chains near its samples, not the whole static world.
                 fixedPart = WorldQueryField.PartOf(builder: builder!);
@@ -883,7 +884,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var codeRevision = Puck.Abstractions.CodeRevision.Current;
 
         // A hot-reload edit re-derives everything a delivery derives, as a delivery of the same definition would.
-        if ((definitionRevision == m_builtDefinitionRevision) && (codeRevision == m_builtCodeRevision)) {
+        var definition = m_client.PresentationDefinition;
+        var frames = definition.PlacementFrames;
+        var posesMoved = !ReferenceEquals(m_facetFrames, frames);
+        if (!posesMoved && (definitionRevision == m_builtDefinitionRevision) && (codeRevision == m_builtCodeRevision)) {
             return;
         }
 
@@ -892,8 +896,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // become screens at the reserved derived range. Cameras concatenate onto the document rows; the reserved
         // face range re-points the boot-registered slots. Never written to the document — recomputed each delivery.
         // A delivery that moved no part the facets read (a views row) keeps them, and with them every reader keyed on them.
-        if (codeRevision != m_builtCodeRevision) { m_facets.Forget(); }
-        var definition = m_client.PresentationDefinition;
+        if (posesMoved || codeRevision != m_builtCodeRevision) { m_facets.Forget(); }
+        m_facetFrames = frames;
         var facets = m_facets.Of(document: definition, build: () => WorldPrototypeFacets.Derive(
             definition: definition,
             derivedFaceBase: WorldPlacementPolicy.DerivedFaceBase(definition: m_client.Definition),
@@ -905,21 +909,21 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             first: definition.Cameras,
             second: facets.Cameras
         ));
-        PrewarmNamedCameraRigs(definition: definition);
         m_binder.ReconcileScreens(materials: definition.ScreenMaterials, screens: Concat(
-            first: definition.Screens,
+            first: definition.ScreenFrames,
             second: facets.Faces
         ));
         // Cable links reconcile SERVER-SIDE (Server.WorldMachineHost.ReconcileLinks, called from
         // WorldServer.Install), not here.
         // ReconcileSpeakers runs AFTER ReconcileScreens (the chiasmus: speakers consume screen slots) and before the
         // emitter's own delivery pass (whose stamp-pool reconcile runs at the rebuild the host is about to make).
-        m_audio.ReconcileSpeakers(definition: definition);
-        m_text.Reconcile(definition: definition);
-
-        // Every decal rebakes on delivery, which may have changed its text.
-        m_decals.Invalidate();
-        m_surfaceTexts.Invalidate();
+        if (definitionRevision != m_builtDefinitionRevision || codeRevision != m_builtCodeRevision) {
+            PrewarmNamedCameraRigs(definition: definition);
+            m_audio.ReconcileSpeakers(definition: definition);
+            m_text.Reconcile(definition: definition);
+            m_decals.Invalidate();
+            m_surfaceTexts.Invalidate();
+        }
         // The SAME facets.Faces the binder just reconciled its sources against, threaded to the emitter so the
         // ScreenSlab geometry it composes and the binder's bound sources never disagree about which face maps to
         // which placement — one WorldPrototypeFacets.Derive call per delivery, never two.
@@ -1295,7 +1299,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         }
 
         // Indexed, since the rows are an interface list and a foreach over one boxes its enumerator.
-        var screens = m_client.Definition.Screens;
+        var screens = m_client.Definition.ScreenFrames;
 
         for (var row = 0; (row < screens.Count); row++) {
             var screen = screens[row];
@@ -2762,7 +2766,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             // unhandled exception out of a service factory.
             throw new WorldRenderCapacityRefusedException(
                 innerException: capacity,
-                message: (((((((string)$"the composed render scene exceeds the engine's {capacity.Limit}-{capacity.Capacity} ceiling — {definition.Placements.Count} placement row(s), {definition.Screens.Count} screen(s), ")
+                message: (((((((string)$"the composed render scene exceeds the engine's {capacity.Limit}-{capacity.Capacity} ceiling — {definition.Placements.Count} placement row(s), {definition.ScreenFrames.Count} screen(s), ")
                     + $"population {definition.Population.Capacity} body slots, and ")
                     + $"{WorldAdjacencyBands.ProjectionCapacity(definition: definition)} adjacency band(s) at ")
                     + $"{WorldAdjacencyGeometry.MaximumPlacementsPerBand} solid(s) + {WorldAdjacencyGeometry.MaximumEntitiesPerBand} ")

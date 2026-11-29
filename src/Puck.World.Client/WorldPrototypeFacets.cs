@@ -225,13 +225,14 @@ public static class WorldPrototypeFacets {
             }
 
             _ = seated.Add(item: row.ScreenIndex);
-            faces.Add(item: FaceScreen(
+            var face = FaceScreen(
                 filter: row.Filter,
                 material: row.Material,
-                frame: row.Frame,
+                frame: row.LocalFrame ?? row.Frame,
                 index: row.ScreenIndex,
                 source: row.Source
-            ));
+            );
+            faces.Add(row.LocalFrame is null ? face : (face with { Parent = row.PlacementId }).Placed(definition.PlacementFrames));
         }
 
         // Pad the reserved range so the reconcile always covers every reserved slot — a slot dropped from the

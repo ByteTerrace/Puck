@@ -645,8 +645,12 @@ public sealed partial class WorldColliderSet : IContactField {
                 ))
             );
 
+            var diagnostic = new WorldDiagnosticCollider(screenCollider, $"screen:{screen.Index}", "screen", "slab", "box", solid.Margin);
+            if (screen.Parent is { } parent) {
+                ranges.Add(new(null, parent, [screenCollider], [diagnostic], colliders.Count, worldDefaultGrip ? holdableColliders.Count : -1));
+            }
             colliders.Add(item: screenCollider);
-            diagnosticColliders.Add(item: new WorldDiagnosticCollider(screenCollider, $"screen:{screen.Index}", "screen", "slab", "box", solid.Margin));
+            diagnosticColliders.Add(item: diagnostic);
             // A screen carries no grip facet — its collider always follows the world default, never an override.
             if (worldDefaultGrip) {
                 holdableColliders.Add(item: screenCollider);
@@ -737,7 +741,7 @@ public sealed partial class WorldColliderSet : IContactField {
             }
 
             if (space is null) { placementsCompiled[placement] = compiled; }
-            else { ranges.Add(new(placement, space, compiled, colliders.Count, compiled.Holdable ? holdableColliders.Count : -1)); }
+            else { ranges.Add(new(placement, space, compiled.Colliders, compiled.Diagnostics, colliders.Count, compiled.Holdable ? holdableColliders.Count : -1)); }
             colliders.AddRange(collection: compiled.Colliders);
             diagnosticColliders.AddRange(collection: compiled.Diagnostics);
             if (compiled.Holdable) {
@@ -1090,7 +1094,7 @@ public sealed partial class WorldColliderSet : IContactField {
             } else {
                 foreach (var range in m_spaceRanges) {
                     if (!ReferenceEquals(range.Placement, placement)) { continue; }
-                    foreach (ref readonly var collider in m_colliders.AsSpan(range.First, range.Local.Colliders.Length)) { box.Fold(in collider); }
+                    foreach (ref readonly var collider in m_colliders.AsSpan(range.First, range.Colliders.Length)) { box.Fold(in collider); }
                 }
             }
             for (var attached = 0; (attached < m_attachedRows.Count); attached++) {

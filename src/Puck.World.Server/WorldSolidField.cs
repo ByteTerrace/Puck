@@ -432,8 +432,18 @@ public sealed class WorldSolidField : IContactField {
             ));
             var center = (screen.Origin - (normal * screen.HalfDepth));
 
-            _ = builder
+            var target = builder;
+            if (screen.Parent is { } parent) {
+                if (!local.TryGetValue(parent, out var entry)) { local.Add(parent, entry = (new SdfProgramBuilder(), [])); }
+                target = entry.Builder;
+                var index = target.AddMaterial(new SdfMaterial(Vector3.One));
+                while (entry.Materials.Count <= index) { entry.Materials.Add(0); }
+                entry.Materials[index] = material;
+                material = index;
+            }
+            _ = target
                 .Translate(offset: center)
+                .Rotate(VectorFunctions.FromBasis(forward: normal, right: Vector3.Normalize(screen.Right), up: Vector3.Normalize(screen.Up)))
                 .Box(
                 halfExtents: new Vector3(
                     x: (screen.HalfWidth + solid.Margin),

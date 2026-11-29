@@ -696,6 +696,15 @@ public sealed partial record WorldDefinition(
     /// <summary>Gets the diegetic screens standing in the plaza — ABSENT resolves to none.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldScreen> Screens => (ScreensRaw ?? []);
+
+    private static readonly WorldDocumentDerivedTable<IReadOnlyList<WorldScreen>> PlacedScreens = new();
+    /// <summary>Gets the declared screens at their current placement poses for spatial queries and presentation.</summary>
+    [JsonIgnore] public IReadOnlyList<WorldScreen> ScreenFrames => PlacedScreens.GetValue(this, static document => {
+        var screens = document.Screens;
+        if (!screens.Any(static screen => screen.Parent is not null)) { return screens; }
+        var frames = document.PlacementFrames;
+        return screens.Select(screen => screen.Placed(frames)).ToArray();
+    }, PlacementFrames);
     /// <summary>Gets the screen materials screens and creation faces name; absent declares none, so every screen draws
     /// its picture untreated.</summary>
     [JsonIgnore]

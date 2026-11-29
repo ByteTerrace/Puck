@@ -96,8 +96,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private WorldBakedColors? m_bakedColors;
     private WorldStateMirror? m_bakedColorsMirror;
     private int m_bakedColorRevision;
-    // A counter moved when a stamped body's live scale moves, so the stamps bake it (WorldBodyStampCensus.TryTakeMove).
-
     private readonly WorldBodyStampCensus m_census = new();
 
     private readonly WorldSceneMeshDraws m_meshDraws;
@@ -108,6 +106,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     public ISdfPickMap? PickMap => m_picks.Snapshot(pool: m_pool.PickMeshTargets);
 
     private readonly WorldCreationInstances m_pool;
+    private readonly WorldScreenSlots m_screenSlots = new();
+    private IReadOnlyList<WorldScreen> m_faces = [];
 
     /// <summary>The scene's body presentation registrations, shared by routed rig reads and animation reseeding.</summary>
     public WorldCreationInstances BodyStamps => m_pool;
@@ -171,6 +171,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         m_fieldOfViewRadians = fieldOfViewRadians;
         m_meshDraws = new WorldSceneMeshDraws(pool: m_pool);
         m_source = new WorldSessionStampSource(mirror: mirror);
+        var initial = Scoped(mirror.Definition);
+        m_faces = WorldPrototypeFacets.Seated(initial);
+        m_screenSlots.Reconcile(initial.ScreenFrames, m_faces);
         m_deliveredShadows.SetSettings(settings: (shadowSettings?.Invoke() ?? WorldShadowSettings.From(render: mirror.Definition.Render)));
         m_shadowObservation = mirror.ObserveDeliveredState(observer: (definition, revision, state) => {
             if (m_shadowSettings is null) { m_deliveredShadows.SetSettings(settings: WorldShadowSettings.From(render: definition.Render)); }
@@ -573,8 +576,10 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         // with no screen keeps a program that may stand unchanged between frames.
         WorldStaticSceneEmit.Emit(
             builder: builder,
-            derivedFaces: WorldPrototypeFacets.Seated(definition: definition),
-            screens: definition.Screens
+            derivedFaces: m_faces,
+            slots: m_screenSlots,
+            slotBase: context.SlotBase + m_pool.DynamicSlotCount,
+            screens: definition.ScreenFrames
         );
         m_pool.Emit(
             builder: builder,
@@ -588,12 +593,13 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     // Whether the scene draws a body's avatar: the mirror's active bodies, none in far geometry.
     // The definition the scene emits: the whole of it, or, for far geometry, its placements of the named prototypes alone and
     // none of its screens.
-    private WorldDefinition Scoped(WorldDefinition definition) => ((m_onlyPrototypes is null)
+    private readonly WorldDocumentDerivedTable<WorldDefinition> m_scoped = new();
+    private WorldDefinition Scoped(WorldDefinition definition) => (m_onlyPrototypes is null)
         ? definition
-        : (definition with {
-            PlacementRowsRaw = [.. definition.Placements.Where(predicate: placement => m_onlyPrototypes.Contains(item: placement.PrototypeId))],
+        : m_scoped.GetValue(definition, source => source with {
+            PlacementRowsRaw = [.. source.Placements.Where(predicate: placement => m_onlyPrototypes.Contains(item: placement.PrototypeId))],
             ScreensRaw = null,
-        }));
+        });
 
     /// <summary>Counts what a proposed destination definition costs this view's composed program: its scene as this
     /// view draws it, without the adjacency bands a session never reserves.</summary>
@@ -606,6 +612,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <inheritdoc/>
     public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
 
+        if (m_preparedFrames is { } frames) { m_screenSlots.Pack(frames, slots, moved, context.SlotBase + m_pool.DynamicSlotCount); }
         if (m_onlyPrototypes is null) { m_pool.PresentCues(m_mirror.CueFrames, m_source); }
         m_pool.PackTransforms(
             client: m_source,
@@ -743,6 +750,10 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         var standing = (ReferenceEquals(frames, m_preparedFrames) && !formsMoved && (m_preparedSnapshot == m_mirror.SnapshotRevision) && (m_preparedComposing == m_mirror.ComposingRevision) && !m_census.TryTakeMove());
 
         if (standing && (m_preparedDefinition == m_mirror.DefinitionRevision)) { return; }
+        if (!ReferenceEquals(frames, m_preparedFrames) || m_preparedComposing != m_mirror.ComposingRevision || m_preparedDefinition != m_mirror.DefinitionRevision) {
+            m_faces = WorldPrototypeFacets.Seated(definition);
+            m_screenSlots.Reconcile(definition.ScreenFrames, m_faces);
+        }
         m_preparedDefinition = m_mirror.DefinitionRevision;
         m_preparedSnapshot = m_mirror.SnapshotRevision;
         m_preparedComposing = m_mirror.ComposingRevision;
@@ -755,7 +766,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         var stamps = (m_onlyPrototypes is null) ? m_census.Stamps : [];
         m_census.ObserveArticulation(stamps);
         m_pool.Rigid.ReconcileStatic(definition, definition.Placements, riding: true);
-        m_pool.Reconcile(definition.PlacementFrames, definition.Placements, definition.Creations, definition.Dynamics, stamps, definition.Looks, definition.LookAssignment);
+        m_pool.Reconcile(definition.PlacementFrames, definition.Placements, definition.Creations, definition.Dynamics, stamps, definition.Looks);
         m_pool.Rigid.PresentHoldings(placements: definition.Placements);
     }
 
@@ -811,7 +822,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     }
 
     /// <summary>Gets the articulation and local-template transform count.</summary>
-    public int DynamicSlotCount => m_pool.DynamicSlotCount;
+    public int DynamicSlotCount => m_pool.DynamicSlotCount + m_screenSlots.Count;
     /// <inheritdoc/>
     public int RevisionComponentCount => 6;
     /// <inheritdoc/>

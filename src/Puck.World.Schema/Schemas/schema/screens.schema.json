@@ -374,6 +374,14 @@
           "null"
         ],
         "default": null
+      },
+      "parent": {
+        "description": "The placement whose coordinates the screen occupies.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
       }
     },
     "required": [

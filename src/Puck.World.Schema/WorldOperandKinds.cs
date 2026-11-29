@@ -430,7 +430,7 @@ public sealed class NavigationOperand : WorldOperandFact {
 /// <summary>The board cell under a body (<c>$board:cellOf:&lt;row&gt;:&lt;bodyRef&gt;</c>), or -1 off the board — the one
 /// board query that needs a body's position, so it is the world's rather than the library's.</summary>
 public sealed class BoardCellOfOperand : WorldOperandFact {
-    public BoardCellOfOperand(string row, CompiledTopology topology, CompiledBodyRef bodyA) : base(CellKind.Int) {
+    public BoardCellOfOperand(string row, string topology, CompiledBodyRef bodyA) : base(CellKind.Int) {
         Row = row;
         Topology = topology;
         BodyA = bodyA;
@@ -438,7 +438,7 @@ public sealed class BoardCellOfOperand : WorldOperandFact {
 
     public CompiledBodyRef BodyA { get; }
     public string Row { get; }
-    public CompiledTopology Topology { get; }
+    public string Topology { get; }
 }
 /// <summary>What a <see cref="BoardSeatOperand"/> read reports of one seat at an engageable tabletop.</summary>
 public enum BoardSeatFacet : byte {
@@ -460,23 +460,15 @@ public sealed class BoardSeatOperand : WorldOperandFact {
     /// <param name="row">The board row the read names.</param>
     /// <param name="placementId">The id of the placement whose board facet carries the row's topology and an
     /// engagement.</param>
-    /// <param name="topology">The row's anchored topology.</param>
-    /// <param name="surface">The playing surface's height above the topology origin, in world units.</param>
     /// <param name="seat">The zero-based local seat.</param>
     /// <param name="facet">The facet the read reports.</param>
-    /// <param name="engage">The board's engagement, whose chairs the side read chooses among.</param>
-    public BoardSeatOperand(string row, string placementId, CompiledTopology topology, FixedQ4816 surface, int seat, BoardSeatFacet facet, WorldTabletopEngage engage) : base(CellKind.Int) {
-        Engage = engage;
+    public BoardSeatOperand(string row, string placementId, int seat, BoardSeatFacet facet) : base(CellKind.Int) {
         Row = row;
         PlacementId = placementId;
-        Topology = topology;
-        Surface = surface;
         Seat = seat;
         Facet = facet;
     }
 
-    /// <summary>Gets the board's engagement, whose chairs the side read chooses among.</summary>
-    public WorldTabletopEngage Engage { get; }
     /// <summary>Gets the facet the read reports.</summary>
     public BoardSeatFacet Facet { get; }
     /// <summary>Gets the id of the placement carrying the tabletop.</summary>
@@ -485,10 +477,6 @@ public sealed class BoardSeatOperand : WorldOperandFact {
     public string Row { get; }
     /// <summary>Gets the zero-based local seat.</summary>
     public int Seat { get; }
-    /// <summary>Gets the playing surface's height above the topology origin, in world units.</summary>
-    public FixedQ4816 Surface { get; }
-    /// <summary>Gets the row's anchored topology.</summary>
-    public CompiledTopology Topology { get; }
 }
 /// <summary>A <c>$pair:&lt;bodyRefA&gt;:&lt;bodyRefB&gt;</c> cell key, resolved from the two bodies' indices at evaluation.</summary>
 public sealed class PairKeyFact {

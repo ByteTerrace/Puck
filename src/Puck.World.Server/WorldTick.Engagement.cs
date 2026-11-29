@@ -21,7 +21,7 @@ public sealed partial class WorldTick {
             return true;
         }
 
-        foreach (var screen in Host.Document.Definition.Screens) {
+        foreach (var screen in Host.Document.Definition.ScreenFrames) {
             if (screen.Index == target.Value) {
                 return CheckScreenEngagePolicy(
                     entityIndex: entityIndex,
@@ -147,7 +147,7 @@ public sealed partial class WorldTick {
     // put down, returned or handed to another body leaves: every application on it dissolves, and the holder engages
     // again with the context button.
     private void ReleaseCarriedScreens() {
-        var screens = Host.Document.Definition.Screens;
+        var screens = Host.Document.Definition.ScreenFrames;
 
         for (var row = 0; (row < screens.Count); row++) {
             var screen = screens[row];
@@ -349,7 +349,7 @@ public sealed partial class WorldTick {
             (int Ordinal, GrantSubject Target, bool Exclusive, int Priority, FixedQ4816 Distance, int TiePriority) best =
                 (-1, default, false, 0, default, 0);
 
-            foreach (var screen in definition.Screens) {
+            foreach (var screen in definition.ScreenFrames) {
                 if (screen.Route.Interaction is not { Enter: not null } policy ||
                     !CheckScreenEngagePolicy(slot, screen, out _, out var distance, describe: false) ||
                     !Host.Engagement.TryFreeSeat(screenIndex: screen.Index, except: principal, port: out _)) {
@@ -409,7 +409,7 @@ public sealed partial class WorldTick {
                     ? placement.Board?.Engage?.Interaction
                     : null;
             case GrantSubjectKind.Screen:
-                foreach (var screen in definition.Screens) {
+                foreach (var screen in definition.ScreenFrames) {
                     if (screen.Index == target.Value) { return screen.Route.Interaction; }
                 }
                 break;

@@ -157,12 +157,13 @@ template galleryToybox(frame, home = "") {
       ))
       {
         index: (toyboxScreen + i)
-        origin: galleryAt(frame, [at[0], (at[1] + picture[1]), (at[2] + (s.facing * picture[2]))])
-        right: rotatePoint(frameTurn(frame), [s.facing, 0, 0])
-        up: rotatePoint(frameTurn(frame), ((s.kind == "cabinet") ? cabinetPictureUp(s.facing) : [0, 1, 0]))
-        halfWidth: frameLength(frame, half[0])
-        halfHeight: frameLength(frame, half[1])
-        halfDepth: frameLength(frame, 0.004)
+        parent: gallery
+        origin [at[0], (at[1] + picture[1]), (at[2] + (s.facing * picture[2]))]
+        right [s.facing, 0, 0]
+        up: ((s.kind == "cabinet") ? cabinetPictureUp(s.facing) : [0, 1, 0])
+        halfWidth: half[0]
+        halfHeight: half[1]
+        halfDepth: 0.004
         round: 0
         source: machine(instance: s.machine, output: "video")
         luminance: lookCabinetLuminance

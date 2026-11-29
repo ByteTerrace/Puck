@@ -33,8 +33,8 @@ public sealed partial class WorldTick {
     // application on one. The occupied image is read once a tick, by the first machine that asks, after the
     // population's advance: occupiedRead carries that across a sweep.
     private bool MachineAttended(WorldDefinition definition, string machine, WorldMachineAttention attention, ref bool occupiedRead) {
-        if (!ReferenceEquals(objA: m_machineSiteScreens, objB: definition.Screens)) {
-            IndexMachineSites(screens: definition.Screens);
+        if (!ReferenceEquals(objA: m_machineSiteScreens, objB: definition.ScreenFrames)) {
+            IndexMachineSites(screens: definition.ScreenFrames);
         }
         if (!m_machineSites.TryGetValue(key: machine, value: out var sites)) {
             return false;

@@ -66,8 +66,6 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private readonly WorldBakedColors m_bakedColors;
 
     private int m_bakedColorRevision;
-    // A counter moved when a stamped body's live scale moves, so the stamps bake it (WorldBodyStampCensus.TryTakeMove).
-    private int m_censusRevision;
     // The screens a body carried at the last revision watch, one bit per screen index, and the counter that moves when
     // the set does: a carried screen draws no slab of its own, so picking it up or putting it down rebuilds the program.
     private ulong[] m_carriedScreens = [];
@@ -80,6 +78,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private long m_carriedCarryRevision;
     private WorldScreen[] m_carryableScreens = [];
     private long m_staticVolumesRevision;
+
+    private readonly WorldScreenSlots m_screenSlots = new();
 
     private void Compose(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, int slotBase) {
         var client = m_client;
@@ -100,6 +100,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         // reserved band), so emitting them back-to-back cannot double-declare a screen index.
         WorldStaticSceneEmit.Emit(
             builder: builder,
+            slotBase: slotBase + m_animator.DynamicSlotCount,
+            slots: m_screenSlots,
             carried: CarriedRow,
             derivedFaces: derivedFaces,
             screens: screens
@@ -155,7 +157,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_bakedColors.Begin();
         Compose(
             builder: builder,
-            screens: definition.Screens,
+            screens: definition.ScreenFrames,
             derivedFaces: m_derivedFaceRows,
             placements: definition.Placements,
             creations: definition.Creations,
@@ -173,6 +175,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_preparedFrames;
 
     public void PrepareFrame() {
+        m_screenSlots.Reconcile(m_client.PresentationDefinition.ScreenFrames, m_derivedFaceRows);
         PrepareRegistrations();
         m_animator.PrepareGuess(source: m_client);
         m_nets.Publish(definition: m_client.PresentationDefinition, read: m_netReader);
@@ -258,8 +261,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             placements: definition.Placements,
             creations: definition.Creations,
             dynamics: definition.Dynamics,
-            bodyStamps: m_presentedStamps,
-            lookAssignment: definition.LookAssignment
+            bodyStamps: m_presentedStamps
         );
     }
 
@@ -293,6 +295,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     }
     /// <inheritdoc/>
     public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
+        m_screenSlots.Pack(m_client.PresentationDefinition.PlacementFrames, slots, moved, context.SlotBase + m_animator.DynamicSlotCount);
         m_animator.PresentCues(m_client.CueFrames, m_client);
         m_animator.PackTransforms(
             transforms: slots,
@@ -320,13 +323,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
         destination[WorldClient.RevisionComponentCount] = m_bakedColorRevision;
 
-        if (m_census.TryTakeMove()) {
-            m_censusRevision++;
-        }
-
-        destination[WorldClient.RevisionComponentCount + 1] = m_censusRevision;
-        destination[WorldClient.RevisionComponentCount + 2] = m_continuum.PresentationRevision;
-        destination[WorldClient.RevisionComponentCount + 3] = m_animator.Isolation.Revision;
+        destination[WorldClient.RevisionComponentCount + 1] = m_continuum.PresentationRevision;
+        destination[WorldClient.RevisionComponentCount + 2] = m_animator.Isolation.Revision;
 
         var defRevision = m_client.PresentationRevision;
         var activeRevision = m_client.ActiveRevision;
@@ -350,10 +348,10 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             }
         }
 
-        destination[WorldClient.RevisionComponentCount + 4] = m_carriedRevision;
-        destination[WorldClient.RevisionComponentCount + 5] = m_animator.Rigid.HoldingComposeRevision;
-        destination[WorldClient.RevisionComponentCount + 6] = m_animator.Rigid.StaticTemplateRevision;
-        destination[WorldClient.RevisionComponentCount + 7] = m_formsRevision;
+        destination[WorldClient.RevisionComponentCount + 3] = m_carriedRevision;
+        destination[WorldClient.RevisionComponentCount + 4] = m_animator.Rigid.HoldingComposeRevision;
+        destination[WorldClient.RevisionComponentCount + 5] = m_animator.Rigid.StaticTemplateRevision;
+        destination[WorldClient.RevisionComponentCount + 6] = m_formsRevision;
     }
 
     private void RefreshCarryableScreens() {
@@ -456,12 +454,13 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             derivedFaceScreens: m_derivedFaceScreens
         );
 
+        m_screenSlots.Reconcile(definition.ScreenFrames, m_derivedFaceRows);
         // The capacity probe sees the same registered stamps as the live emitter.
         ReconcileStamps();
     }
 
     /// <summary>The transform slots occupied by the creation pool.</summary>
-    public int DynamicSlotCount => m_animator.DynamicSlotCount;
+    public int DynamicSlotCount => m_animator.DynamicSlotCount + m_screenSlots.Count;
     /// <summary>Always <see langword="true"/>: this emitter's material palette is its own. Sole tenancy makes this
     /// true; the scope makes it structural, so a positional stride this
     /// scene grows later (a wallpaper fold or polar repeat over a sculpted creation) can only ever recolor materials
@@ -469,7 +468,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     /// composed words are byte-identical to the unscoped build.</summary>
     public bool OwnsMaterialScope => true;
     /// <inheritdoc/>
-    public int RevisionComponentCount => (WorldClient.RevisionComponentCount + 8);
+    public int RevisionComponentCount => (WorldClient.RevisionComponentCount + 7);
     /// <summary>Gets the bounded volumes the latest live build's static placements baked into world space.</summary>
     public IReadOnlyList<SdfVolume> StaticVolumes => m_staticVolumes;
     /// <summary>Gets a monotonic revision bumped whenever <see cref="StaticVolumes"/> is rebuilt.</summary>
