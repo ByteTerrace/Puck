@@ -2940,10 +2940,6 @@ What the light gets wrong:
   the far-wall stops (`finding-teal-roof`, `gallery-entrance`, `devices`,
   `desktop`, `rate-range`, `camera-course`, `stage`, `jump`, `flight`,
   `noclip`, the garden return portal).
-- [low] At a camera cut the exposure snaps to the first image rendered after
-  it, shaded with the previous place's held `airLight`, so walking indoors
-  gives a short dim transient. Snap only after a fresh camera sample
-  (`SdfViewExposures.Meter`), bounded so a missing sample cannot hold it.
 - [low · one reading] Auto-exposure's first indoor stop after the lawn settled
   late on Direct3D 12 and not on Vulkan. Repeat it before treating it as a
   defect of `SdfExposure.Meter`.

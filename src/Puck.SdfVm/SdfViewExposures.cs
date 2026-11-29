@@ -15,8 +15,8 @@ namespace Puck.SdfVm;
 /// over once the frame that drew it completes (<see cref="Publish"/>), a few frames after it rendered. The exposure holds
 /// while the reading stays within the dead band (<see cref="SdfExposure.Band"/>) of the one it last settled on, and once
 /// a reading leaves the band it follows the meter, easing over presentation time, until it settles again; after a camera
-/// cut it holds until a reading the view rendered after the cut lands, then snaps to it, so the exposure after a teleport
-/// depends only on the destination's picture. A view that publishes its luminance partially exposed
+/// cut the first destination reading replaces the old target. An already presented view adapts to it at the author's
+/// rate, including when the destination's own camera lighting arrives. A view that publishes its luminance partially exposed
 /// (<see cref="SdfViewSnapshot.Unexposed"/>) still takes its exposure, which divides its display-referred terms, while
 /// its composite applies the window share of it (<see cref="SdfPhotometry.WindowAdaptation"/>); it meters its own image
 /// at its whole exposure. Presentation only: no value here reaches simulation state.
@@ -41,6 +41,9 @@ public sealed class SdfViewExposures {
         internal float LightScale;
         internal float AirLight;
         internal LightRows Light;
+        internal double? SampleTransitionAt;
+        internal float HeldAirLight;
+        internal LightRows HeldLight;
         internal bool Sampled;
         internal string? SampleSource;
         internal double StagedAt;
@@ -204,6 +207,7 @@ public sealed class SdfViewExposures {
             m_views[index].Generation++;
             m_views[index].SampleOwed = true;
             m_views[index].MeterOwed = true;
+            m_views[index].SampleTransitionAt = null;
         }
         if (!view.HasDisplayDemand) {
             var source = view.Elsewhere ? "elsewhere" : "undisplayed";
@@ -249,10 +253,28 @@ public sealed class SdfViewExposures {
         var sampled = irradiance.TrySampleCamera(fresh: m_views[index].SampleOwed, light: light, position: view.Camera.Position, skyVisibility: out var airLight, source: out var source);
 
         if (sampled) {
+            if (m_views[index].SampleOwed) {
+                // A histogram recorded using the fallback light describes another picture. Let the first
+                // destination-lit image choose the new target, even inside the old target's dead band.
+                m_views[index].Generation++;
+                m_views[index].MeterOwed = true;
+                if (m_views[index].Sampled) {
+                    m_views[index].SampleTransitionAt = m_clock;
+                    m_views[index].HeldLight = m_views[index].Light;
+                    m_views[index].HeldAirLight = m_views[index].AirLight;
+                }
+            }
             m_views[index].SampleOwed = false;
             m_views[index].Sampled = true;
-            m_views[index].AirLight = airLight;
-            for (var axis = 0; (axis < 6); axis++) { m_views[index].Light[axis] = new Vector4(value: light[axis], w: 1f); }
+            var share = m_views[index].SampleTransitionAt is { } start
+                ? m_exposure.Adapt(0f, 1f, (float)(m_clock - start))
+                : 1f;
+            if (share >= 1f) { m_views[index].SampleTransitionAt = null; }
+            m_views[index].AirLight = share < 1f ? float.Lerp(m_views[index].HeldAirLight, airLight, share) : airLight;
+            for (var axis = 0; axis < 6; axis++) {
+                var target = new Vector4(light[axis], 1f);
+                m_views[index].Light[axis] = share < 1f ? Vector4.Lerp(m_views[index].HeldLight[axis], target, share) : target;
+            }
         } else if (m_views[index].SampleOwed || !m_views[index].Sampled) {
             m_views[index].AirLight = 0f;
         }
@@ -263,8 +285,8 @@ public sealed class SdfViewExposures {
         });
     }
     // Takes the view's newest image reading, settled for the local adaptation it was shaded with, and moves the band: a
-    // reading after a cut (or the first) snaps the meter to it, a reading beyond the band from the one held starts
-    // following, and a reading while following is followed. Returns whether the meter snapped.
+    // first reading initializes the meter. A new generation takes its own target even within the old dead
+    // band. A meter already displayed approaches that target at its authored adaptation rate.
     private bool Meter(in SdfExposure exposure, int index) {
         Span<uint> words = stackalloc uint[SdfExposure.MeterWords];
 
@@ -280,10 +302,11 @@ public sealed class SdfViewExposures {
             m_views[index].MeterSource = "image";
             if (m_views[index].MeterOwed || !float.IsFinite(f: m_views[index].HeldEv)) {
                 m_views[index].MeterOwed = false;
-                m_views[index].Adapting = false;
                 m_views[index].HeldEv = reading;
-                m_views[index].MeterEv = reading;
-                return true;
+                var first = !float.IsFinite(m_views[index].MeterEv);
+                m_views[index].Adapting = !first;
+                if (first) { m_views[index].MeterEv = reading; }
+                return first;
             }
             if (m_views[index].Adapting || (MathF.Abs(x: (reading - m_views[index].HeldEv)) > exposure.Band)) {
                 m_views[index].Adapting = true;

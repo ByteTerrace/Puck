@@ -1149,8 +1149,12 @@ the reading stays within `render.exposure.band` stops of the one it settled
 on; a reading past the band starts it following the meter, easing over the
 adaptation time until it settles again, so a walk through an evenly lit room
 does not move it and walking into a dark room or out under the sky does. A
-camera cut holds the exposure until a reading rendered after the cut lands,
-then snaps to it. The meter reads what the view shows: dynamic meshes,
+camera cut holds the exposure until a destination reading lands, then adapts
+at the authored rate. When the destination's camera lighting arrives, its
+first image replaces the fallback target even inside the dead band.
+The same adaptation time brings in the camera's measured sky share and
+six directions of incoming light when a destination sample arrives late.
+The meter reads what the view shows: dynamic meshes,
 anchored lights, screens, emissive fittings and the sky. Each view meters
 its own image, a window's or a sky layer's view included, and a portal's
 picture enters its viewer's image at the brightness the window shares give

@@ -211,6 +211,8 @@ public sealed partial class SdfMeshIrradiance {
         var input = ArrayCapacity.EnsureScratch(ref m_gpuInput, count * SdfMeshProbeRelight.SelectionInputWords);
         var indices = ArrayCapacity.EnsureScratch(ref m_gpuSelectRows, count);
         var selections = 0;
+        var placements = 0;
+        var untouched = 0;
         for (var index = first; index < first + count; index++) {
             var candidate = candidates[index];
             if (!candidate.ValidateHits) { continue; }
@@ -221,11 +223,29 @@ public sealed partial class SdfMeshIrradiance {
                 candidates[index] = candidate with { Trace = true, ValidateHits = false };
                 continue;
             }
-            var center = new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * snapshot.Layout.SpacingOf(level);
+            var spacing = snapshot.Layout.SpacingOf(level);
+            var center = new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * spacing;
+            var geometry = probe.Geometry;
+            if (geometry != snapshot.Geometry) {
+                // A changed placement always traces. If no changed box can reach any recorded ray,
+                // only the allocation token needs checking. Both proofs use the CPU trace's change tree.
+                var placement = 1.5f * spacing + new Vector3(SdfMeshIrradianceProbe.Clearance);
+                if (MeetsChange(snapshot.Changes, geometry, center - placement, center + placement)) {
+                    candidates[index] = candidate with { Trace = true, ValidateHits = false };
+                    placements++;
+                    continue;
+                }
+                var origin = center + probe.Offset;
+                var reach = new Vector3(Extended(probe.Reach));
+                if (!MeetsChange(snapshot.Changes, geometry, origin - reach, origin + reach)) {
+                    geometry = snapshot.Geometry;
+                    untouched++;
+                }
+            }
             indices[selections] = index;
             origins[selections] = new(center, probe.Reach);
             var row = input.AsSpan(selections++ * SdfMeshProbeRelight.SelectionInputWords, SdfMeshProbeRelight.SelectionInputWords);
-            row[0] = (uint)probe.Geometry;
+            row[0] = (uint)geometry;
             row[1] = (uint)level;
             row[2] = BitConverter.SingleToUInt32Bits(probe.Offset.X);
             row[3] = BitConverter.SingleToUInt32Bits(probe.Offset.Y);
@@ -234,6 +254,8 @@ public sealed partial class SdfMeshIrradiance {
             row[6] = PackedIntPair.Low(value: owner.Token);
             row[7] = PackedIntPair.High(value: owner.Token);
         }
+        Counters.Add(kind: ChangedPlacements, amount: placements);
+        Counters.Add(kind: UnchangedReach, amount: untouched);
         if (selections == 0) { return; }
         if (!ReferenceEquals(m_packedChanges, snapshot.Changes) || m_packedLayout != snapshot.Layout || m_packedGeometry != snapshot.Geometry) {
             m_gpuSelectionRows = SelectionRows(snapshot.Geometry, snapshot.Changes, snapshot.Layout, m_gpuSelectionRows);
