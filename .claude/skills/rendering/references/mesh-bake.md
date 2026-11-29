@@ -455,11 +455,10 @@ laws exercise that boundary.
   the demand points rank alike.
 - **Work goes near-first** ([residency](../../../../docs/decisions/residency.md)).
   `SdfMeshDemand` holds the eye of every view of the residency's latest frame
-  (an `Elsewhere` or hidden view demands nothing; a filmed camera measures in
-  its own image's pixels, `SdfViewSnapshot.DemandHeight`; a window fitted to
-  its glass measures in the display pixels the glass spans from the viewer's
-  eye, `WorldWindowFrustumFit.ShownHeight`, and demands nothing of a box
-  outside its frustum, `SdfViewSnapshot.DemandWithinView`). A group whose
+  that can reach the display (`SdfViewSnapshot.HasDisplayDemand`). All
+  cameras measure inside the widened frustum at the detail their readers
+  can see (`SdfViewSnapshot.DetailHeight`). A fitted window also accounts
+  for its aperture (`WorldWindowFrustumFit.ShownHeight`). A group whose
   planned box (`Group.TakeDemandBox`, kept before `Begin` cubes it) projects
   past a pixel ranks by the pixels a metre covers at the box, nearest first
   whatever its size; one under a pixel ranks after. Ranking by projected size

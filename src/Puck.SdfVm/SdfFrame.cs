@@ -61,11 +61,6 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
         var native = DemandHeight > 0f ? DemandHeight : Region.Height * height;
         return DisplayHeight is { } shown ? MathF.Min(native, shown) : native;
     }
-    /// <summary>Whether the view demands meshes only inside its frustum (<see cref="SdfMeshDemand"/>): a window fitted
-    /// to its glass, whose frustum is the aperture from the viewer's eye however the viewer turns, so nothing beside or
-    /// before the glass can enter its image without the viewer walking. <see langword="false"/>, the default, for a view
-    /// that can turn to anything about its eye within a frame, which demands by distance alone.</summary>
-    public bool DemandWithinView { get; init; }
     /// <summary>The part of the glass a window's image spans when its frustum is fitted to the part of the glass its
     /// viewer sees: the rectangle's left, top, right and bottom in the glass's image coordinates, each in [0, 1]. The
     /// views that sample the image map it onto that rectangle (<see cref="SdfWorldPasses"/>), whatever frame it was

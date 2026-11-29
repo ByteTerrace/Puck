@@ -411,7 +411,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             DemandHeight = ((fitted is null)
                 ? 0f
                 : WorldWindowFrustumFit.ShownHeight(fitted: in camera, viewerPixelsPerMetre: (ViewerPixelsPerMetre?.Invoke() ?? 0f))),
-            DemandWithinView = (fitted is not null),
             ImageWindow = (fitted?.Window ?? default),
             Quality = (Session?.NestedViewQuality(view: ViewName) ?? default),
             RenderScale = (((Session is { } settings) && (ViewName is { } name)) ? settings.Ceiling(view: name) : 1f),

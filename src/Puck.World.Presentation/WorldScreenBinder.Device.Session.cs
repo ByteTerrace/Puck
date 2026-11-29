@@ -260,8 +260,8 @@ public sealed partial class WorldScreenBinder {
         if (fit is not { Window: var window }) { return view; }
 
         return ((WindowDemandOf(fitted: in camera) is > 0f and var shown)
-            ? (view with { DemandHeight = shown, DemandWithinView = true, ImageWindow = window })
-            : (view with { DemandWithinView = true, ImageWindow = window }));
+            ? (view with { DemandHeight = shown, ImageWindow = window })
+            : (view with { ImageWindow = window }));
     }
     // The display pixels a fitted window's glass spans from the presentation's viewer, which its mesh demand measures
     // projected sizes in; zero before a dress has published a viewer, when the view measures in its own image. A window
