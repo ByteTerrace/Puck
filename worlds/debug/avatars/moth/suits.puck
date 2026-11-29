@@ -760,21 +760,21 @@ template mothLimbs(side, isRight, scout, bell) {
       exponent: 3
     }
 
-    shape Prism $"thighPlateLower-{side}" {
+    shape Superellipsoid $"thighPlateLower-{side}" {
       id: 2102 + isRight * 20
-      position: mirrorX(isRight, [-0.215, 0.85, -0.12])
-      rotation: halfTurn
-      scale [0.07, 0.055, 0.022]
+      position: mirrorX(isRight, [-0.21, 0.85, -0.105])
+      rotation: mirrorRotation(isRight, [0, 0, -0.0872, 0.9962])
+      scale [0.078, 0.072, 0.05]
       material: skin
       group: thighGroup(isRight)
       parent: $"thigh-{side}"
-      profile { kind: "Convex", vertices [[-1, 1], [1, 1], [1, -0.3], [0.4, -1], [-0.4, -1], [-1, -0.3]], cornerRadius: 0.2 }
-      rounding: 0.01
+      exponent: 2.6
     }
 
     shape Box $"thighLight-{side}" {
       id: 2103 + isRight * 20
-      position: mirrorX(isRight, [-0.258, 0.855, -0.14])
+      position: mirrorX(isRight, [-0.258, 0.855, -0.152])
+      rotation: mirrorRotation(isRight, [0, 0.2588, 0, 0.9659])
       scale [0.008, 0.036, 0.006]
       material: bootCyan
       group: thighGroup(isRight)
@@ -1450,9 +1450,9 @@ template mothLimbs(side, isRight, scout, bell) {
 // nozzle in its base and a stack of three steel fins in a cyan-lit vent low on each side. Every shape rides the shell's
 // slot, so the pack comes off and goes back on as one rigid piece, and every cut is in its own group. Its seams and the
 // collar's are paint (`bellShellPaints`, `bellCollarPaints`).
-let bellAt = [0, 1.12, 0.39]
+let bellAt = [0, 1.12, 0.42]
 let bellPivot = [0, 1.6, 0.2]
-let bellNozzleY = 0.865
+let bellNozzleY = 0.825
 
 function bellShellPaints(lavenderSeam) = [
   { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: lavenderSeam }
@@ -1478,7 +1478,7 @@ template bellJetpack() {
   shape Superellipsoid "bellShell" {
     id: 2200
     position: bellAt
-    scale [0.27, 0.31, 0.21]
+    scale [0.29, 0.31, 0.24]
     material: bellShellSlot
     group: bellGroup
     parent: "torso"
@@ -1493,8 +1493,8 @@ template bellJetpack() {
   // The narrower dome above, smoothly joined, so the shell reads as an egg wider at its foot.
   shape Superellipsoid "bellDome" {
     id: 2201
-    position [0, 1.33, 0.36]
-    scale [0.215, 0.29, 0.195]
+    position [0, 1.33, 0.39]
+    scale [0.23, 0.29, 0.21]
     material: bellShellSlot
     blend: "SmoothUnion"
     smooth: 0.12
@@ -1506,8 +1506,8 @@ template bellJetpack() {
   // The collar bulges round the foot, the widest part of the pack, as the sheet's heavy ivory plate does.
   shape Superellipsoid "bellCollar" {
     id: 2202
-    position [0, 0.94, 0.405]
-    scale [0.305, 0.13, 0.19]
+    position [0, 0.93, 0.44]
+    scale [0.32, 0.15, 0.22]
     material: bellCollarSlot
     group: bellGroup
     parent: "bellShell"
@@ -1517,7 +1517,7 @@ template bellJetpack() {
   // The flat foot under the collar.
   shape Box "bellFoot" {
     id: 2203
-    position [0, 0.71, 0.37]
+    position [0, 0.66, 0.42]
     scale [0.4, 0.15, 0.37]
     material: charcoal
     blend: "Subtraction"
@@ -1527,8 +1527,8 @@ template bellJetpack() {
 
   shape Cylinder "bellNozzle" {
     id: 2204
-    position [0, bellNozzleY, 0.39]
-    scale [0.2, 0.03, 0.2]
+    position [0, bellNozzleY, 0.44]
+    scale [0.21, 0.03, 0.21]
     material: pistonSteel
     group: bellGroup
     parent: "bellShell"
@@ -1537,8 +1537,8 @@ template bellJetpack() {
 
   shape Cylinder "bellBore" {
     id: 2205
-    position [0, 0.88, 0.39]
-    scale [0.165, 0.1, 0.165]
+    position [0, 0.86, 0.44]
+    scale [0.18, 0.14, 0.18]
     material: jet
     blend: "Subtraction"
     group: bellGroup
@@ -1547,8 +1547,8 @@ template bellJetpack() {
 
   shape Cylinder "bellGlow" {
     id: 2206
-    position [0, 0.974, 0.39]
-    scale [0.155, 0.006, 0.155]
+    position [0, 0.994, 0.44]
+    scale [0.17, 0.006, 0.17]
     material: thrusterCyan
     group: bellGroup
     parent: "bellShell"
@@ -1556,8 +1556,8 @@ template bellJetpack() {
 
   shape Cylinder "bellCore" {
     id: 2207
-    position [0, 0.968, 0.39]
-    scale [0.07, 0.006, 0.07]
+    position [0, 0.988, 0.44]
+    scale [0.075, 0.006, 0.075]
     material: thrusterGlow
     group: bellGroup
     parent: "bellShell"
@@ -1566,7 +1566,7 @@ template bellJetpack() {
   for (vent, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
     shape Box $"bellVent-{vent.side}" {
       id: 2210 + k * 10
-      position [vent.x * 0.27, 1.08, 0.4]
+      position [vent.x * 0.29, 1.08, 0.44]
       scale [0.075, 0.1, 0.135]
       material: charcoal
       blend: "Subtraction"
@@ -1576,7 +1576,7 @@ template bellJetpack() {
 
     shape Box $"bellVentGlow-{vent.side}" {
       id: 2211 + k * 10
-      position [vent.x * 0.215, 1.08, 0.4]
+      position [vent.x * 0.235, 1.08, 0.44]
       scale [0.006, 0.098, 0.13]
       material: bootCyan
       group: bellGroup
@@ -1586,7 +1586,7 @@ template bellJetpack() {
     for (fin, f) in [1.015, 1.08, 1.145] {
       shape Box $"bellFin-{vent.side}-{f}" {
         id: 2212 + f + k * 10
-        position [vent.x * 0.26, fin, 0.4]
+        position [vent.x * 0.28, fin, 0.44]
         scale [0.06, 0.019, 0.13]
         material: pistonSteel
         group: bellGroup
@@ -1712,7 +1712,7 @@ let mechExhaust = [podExhaust("left", 0, 31), podExhaust("right", 1, 39), heelEx
 let bellExhaust = {
   kind: "flow"
   parent: "bellShell"
-  position [0, -0.567, 0.103]
+  position [0, -0.607, 0.103]
   rotation [-0.1736482, 0, 0, 0.9848078]
   halfExtent [0.26, 0.3, 0.26]
   axis: 0.5
