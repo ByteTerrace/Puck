@@ -9,6 +9,38 @@ public sealed partial class SdfWorldTables {
     private uint m_shadeDefaultFirst;
     private bool m_shadeDefaultReady;
     private (SdfProgram Program, SdfShadePipelines[] Selection)? m_shadePublished;
+    private (SdfAppearance Appearance, SdfShadeProgram? Default, SdfShadePipelines[] Ready)? m_glassSelectionKey;
+    private SdfShadePipelines[] m_glassSelection = [];
+    private IReadOnlyList<SdfMeshDraw>? m_hostDraws;
+    private long m_hostDrawRevision;
+    private bool m_hostSuppliesGlass;
+
+    // Baked glass groups contain only glass shapes (SdfProgram.IsGlassRange). An explicit host draw can mark any
+    // triangle palette as glass, so it keeps the full selection. Both paths still interpret mixed interface stacks.
+    internal SdfShadePipelines[] GlassShadeSelection(SdfFrame frame, SdfShadePipelines[] ready) {
+        if (ready.Length == 0) { return ready; }
+        if (!ReferenceEquals(m_hostDraws, frame.MeshDraws) || m_hostDrawRevision != frame.MeshDrawsRevision) {
+            m_hostDraws = frame.MeshDraws;
+            m_hostDrawRevision = frame.MeshDrawsRevision;
+            m_hostSuppliesGlass = false;
+            for (var i = 0; i < m_hostDraws.Count; i++) {
+                if (m_hostDraws[i].Glass) { m_hostSuppliesGlass = true; break; }
+            }
+        }
+        if (m_hostSuppliesGlass) { return ready; }
+
+        var key = (frame.Program.Appearance, frame.ShadeDefault, ready);
+        if (m_glassSelectionKey != key) {
+            var identities = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var material in frame.Program.Appearance.Materials) {
+                if (material.IsGlass && (material.Shade ?? frame.ShadeDefault) is { } shade) { identities.Add(shade.Identity); }
+            }
+            m_glassSelection = Array.FindAll(ready, unit => identities.Contains(unit.Request.Programs[0].Identity));
+            m_glassSelectionKey = key;
+        }
+        return m_glassSelection;
+    }
+
     internal void InvalidateShadeSelection() => m_programRevision++;
 
     // Readiness is presentation data in the ring-uploaded material rows, never in the authored program's words.

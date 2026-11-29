@@ -93,7 +93,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         // The plan whose job widths the glass tiles pass wrote this pass's arguments at.
         m_shadePlan = m_owner.ShadePlanOf(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
             tableLights: tables.Lights.Count, lightMask: tables.GlassLightMaskOf(frame: frame, view: index), glass: true);
-        var selection = m_shade.RecordSelection(recording.Slot, residency, m_shadePlan);
+        var selection = m_shade.RecordSelection(recording.Slot, residency, m_shadePlan, glass: true);
 
         for (var unit = -1; unit < selection.Programs.Count; unit++) {
             var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Glass) : selection.Programs[unit].Pipeline(SdfKernel.Glass);

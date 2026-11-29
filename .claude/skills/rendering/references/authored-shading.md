@@ -288,6 +288,9 @@ counts for every program. Shading permutations read those slots only for their
 owned pixels and write disjoint colors and sky-filter words; spatial-pixel and
 shading work counts follow the same ownership guard in `sdf-glass-stage.hlsli`.
 Glass plans always price interpreter work, including after all units publish.
+`SdfWorldTables.GlassShadeSelection` records only the permutations a baked
+glass material can call, including an inherited world default. A host-supplied
+glass draw can reference any palette row and retains the full selection.
 The shared irradiance gather and directional reads keep their outer corner
 loops rolled, so their nested helper bodies enter DXC once rather than being
 copied for every corner.

@@ -80,10 +80,10 @@ public sealed class SdfShadeSlots {
     // by the capture before any native handle reaches the recorder, so the pin travels with the submission even if a later
     // frame publishes another set or this recorder follows another residency. The selection answers every kernel of the
     // recording from that one capture.
-    internal SdfShadeSelection RecordSelection(int slot, SdfWorldResidency residency, SdfShadeDispatch plan) {
+    internal SdfShadeSelection RecordSelection(int slot, SdfWorldResidency residency, SdfShadeDispatch plan, bool glass = false) {
         ArgumentNullException.ThrowIfNull(residency);
         ArgumentNullException.ThrowIfNull(plan);
-        var pipelines = residency.ShadeSelection;
+        var pipelines = glass ? residency.Tables!.GlassShadeSelection(residency.Frame!, residency.ShadeSelection) : residency.ShadeSelection;
 
         // A plan bounds a job's work only on the kernels it was priced for and those before them (SdfShadeTier): the
         // interpreter runs a straight-priced plan's pixels at its per-instruction cost, and either runs programs a neutral
