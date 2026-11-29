@@ -16,8 +16,8 @@ namespace Puck.World.Presentation.Tests;
 public sealed partial class WorldViewPaneMappingLawTests {
     private static readonly WorldRenderDefaults RatedGlassDefaults = new(Nested: [
         new(4f / 64f, RefreshHertz: 0),
-        new(20f / 64f, RefreshHertz: 5),
-        new(40f / 64f, RefreshHertz: 10),
+        new(10f / 64f, RefreshHertz: 5),
+        new(16f / 64f, RefreshHertz: 10),
         new(60f / 64f, RefreshHertz: 15),
         new(1f, RefreshHertz: 30),
     ]);

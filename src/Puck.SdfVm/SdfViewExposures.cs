@@ -205,10 +205,10 @@ public sealed class SdfViewExposures {
             m_views[index].SampleOwed = true;
             m_views[index].MeterOwed = true;
         }
-        // Another residency renders the view and meters it there; its camera is in that world's coordinates.
-        if (view.Elsewhere) {
-            m_views[index].SampleSource = "elsewhere";
-            m_views[index].MeterSource = "elsewhere";
+        if (!view.HasDisplayDemand) {
+            var source = view.Elsewhere ? "elsewhere" : "undisplayed";
+            m_views[index].SampleSource = source;
+            m_views[index].MeterSource = source;
             m_views[index].Multiplier = exposure.GainAt(ev100: (float.IsFinite(f: m_views[index].Ev100) ? m_views[index].Ev100 : exposure.Ev100));
             m_views[index].LightScale = SdfPhotometry.StoredLightScale(held: m_views[index].LightScale, multiplier: m_views[index].Multiplier);
             return;

@@ -38,6 +38,7 @@ public sealed partial class WorldViewGraphHost {
                 reading.Sight = m_host.ReadPortalCoverage(consumer: Topology.Names[Topology.Consumer[edge]], producer: Topology.Names[Topology.Producer[edge]], coverage: out var read, glassIndex: out reading.Glass);
                 (reading.Width, reading.Height) = read;
                 reading.Occlusion = 0;
+                reading.PresentedSight = null;
                 reading.Frame = m_frame;
             }
             coverage = (reading.Width, reading.Height);
