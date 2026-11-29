@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 
@@ -21,6 +22,31 @@ namespace Puck.SdfVm;
 // buffer being the view's memory manager. The members, vertex members and influences are kept for the mesh's
 // lifetime and need no hold.
 public sealed partial record SdfMesh {
+    // A remapped mesh can share geometry with another paint. Its palette belongs to that mesh and level
+    // and survives streaming of the triangle planes. The weak key follows the lifetime of the mesh header.
+    // Keep this read-side cache out of the mesh type initializer, which runs in the contouring bake.
+    private static class Palettes {
+        internal static readonly CodeDerivedTable<SdfMesh, uint[][]> Levels = new();
+    }
+
+    internal ReadOnlySpan<uint> MaterialOffsets(int level) {
+        if (!HasTriangleMaterials || Lost) { return [0u]; }
+        var levels = Palettes.Levels.GetValue(this, static mesh => new uint[mesh.Levels.Count + 1][]);
+        if (Volatile.Read(ref levels[level]) is { } cached) { return cached; }
+
+        using var held = Hold();
+        var triangles = held.LevelMaterials(level).Span;
+        if (triangles.IsEmpty) { return [0u]; }
+        var offsets = new HashSet<uint>();
+        var last = triangles[0];
+        offsets.Add(last);
+        foreach (var material in triangles[1..]) {
+            if (material != last) { offsets.Add(material); last = material; }
+        }
+        var palette = offsets.ToArray();
+        return Interlocked.CompareExchange(ref levels[level], palette, null) ?? palette;
+    }
+
     private Restorable? m_restorable;
 
     // A mesh prints its counts: its joined indices may be absent and its planes let go.

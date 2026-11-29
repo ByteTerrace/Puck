@@ -335,20 +335,17 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             content.Instances = RentedArrays.Rent<Instance>(minimumLength: statics, owner: content.Memory);
 
             var materials = new HashSet<int>();
-            var materialRuns = new HashSet<(SdfMesh Mesh, int Level, int Base)>();
             for (var index = 0; (index < draws.Count); index++) {
                 var draw = draws[index];
 
                 if (!draw.IsStatic) { continue; }
 
                 var geometry = geometries[GeometryKey.Of(error: traceError, mesh: draw.Mesh)];
-                using var held = draw.Mesh.Hold();
-                var triangleMaterials = held.LevelMaterials(geometry.Level);
 
                 if (Instance.TryCreate(draw: in draw, geometry: geometry, instance: out var instance)) {
                     content.Instances[content.InstanceCount++] = instance;
-                    if (materialRuns.Add(item: (draw.Mesh, geometry.Level, draw.Material))) {
-                        AddMaterials(draw: in draw, materials: materials, triangles: triangleMaterials.Span);
+                    foreach (var offset in draw.Mesh.MaterialOffsets(geometry.Level)) {
+                        materials.Add(draw.Material + (int)offset);
                     }
                 }
             }
@@ -381,22 +378,6 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
     /// <summary>Gets the program material ids the scene's triangles carry, in increasing order: the materials a ray that
     /// meets the scene reads, and the only ones whose values its bounce light depends on.</summary>
     public int[] Materials { get; private init; } = [];
-
-    // Adds the program material ids a draw's traced triangles carry: its base, offset by each distinct triangle material.
-    private static void AddMaterials(HashSet<int> materials, in SdfMeshDraw draw, ReadOnlySpan<uint> triangles) {
-        if (triangles.IsEmpty) {
-            _ = materials.Add(item: draw.Material);
-            return;
-        }
-
-        var last = -1L;
-
-        foreach (var material in triangles) {
-            if (material == last) { continue; }
-            last = material;
-            _ = materials.Add(item: (draw.Material + ((int)material)));
-        }
-    }
 
     // Takes the content, whose draws Build filled, and fills its entries and nodes; Build releases it if this throws.
     private SdfMeshIrradianceScene(Content content, MemoryAccount.Owner workspace, Dictionary<GeometryKey, Geometry> geometries, IReadOnlyList<SdfMeshDraw> draws, List<KeyValuePair<GeometryKey, Geometry>> retained, int geometriesBuilt, long trianglesBuilt) {
@@ -902,6 +883,8 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
             return ((length > 0f) ? (normal / length) : Vector3.UnitY);
         }
         public int MaterialOf(int triangle) {
+            var offsets = Mesh.MaterialOffsets(Geometry.Level);
+            if (offsets.Length == 1) { return Material + (int)offsets[0]; }
             using var held = Mesh.Hold();
             var materials = held.LevelMaterials(Geometry.Level).Span;
             return Material + (materials.IsEmpty ? 0 : (int)materials[Geometry.Triangles[triangle]]);

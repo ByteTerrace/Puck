@@ -505,7 +505,9 @@ volume with `CarriesBodies` carries travellers standing inside it.
 distance grid and exact query program stay in local coordinates.
 `WorldColliderSet` publishes the posed analytic colliders to navigation.
 Light has further dependencies. A window gives an interior receiver a path
-to an outdoor light and caster. `SdfMeshIrradiance` places its sampling grid
+to an outdoor light and caster. `SdfMeshIrradianceScene` groups emitting
+triangles into patches in mesh space. A placement carries each patch's
+centroid and changes its projected area. `SdfMeshIrradiance` places its sampling grid
 in world space and `SdfWorldShadows` fits each cascade in light space. Reuse
 of illumination requires the receiver, caster and source to keep their
 relative transforms.
