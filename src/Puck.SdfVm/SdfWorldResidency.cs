@@ -829,24 +829,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
             tables: tables
         );
 
-        foreach (var local in frame.Program.Appearance.ScreenSurfaces) {
-            if (local.TransformSlot < 0) { continue; }
-            var face = PlaceSurface(frame, local);
-            tables.SetScreenSurface(face.ScreenIndex, face.Origin, face.Right, face.Up, face.HalfWidth, face.HalfHeight);
-        }
-        foreach (var (screenIndex, provider) in m_screenSurfaceTransforms) {
-            if (provider() is { } transform) {
-                tables.SetScreenSurface(
-                    screenIndex: screenIndex,
-                    origin: transform.Origin,
-                    right: transform.Right,
-                    up: transform.Up,
-                    halfWidth: transform.HalfWidth,
-                    halfHeight: transform.HalfHeight
-                );
-            }
-        }
-
         // Screen DECALS (the material-level text tier): a resident screen showing dense reading text this frame binds its
         // glyph-cell grid, asked of its provider once in BindScreens; a null result clears the slot back to the image or
         // unbound-glass path.
@@ -891,6 +873,25 @@ public sealed partial class SdfWorldResidency : IDisposable {
             // it (PackAhead) leaves Frame standing.
             m_frame = frame;
             m_pendingFrame = null;
+        }
+
+        // UploadProgram installs the authored local faces. Place them after it, including on the first presented frame.
+        foreach (var local in frame.Program.Appearance.ScreenSurfaces) {
+            if (local.TransformSlot < 0) { continue; }
+            var face = PlaceSurface(frame, local);
+            tables.SetScreenSurface(face.ScreenIndex, face.Origin, face.Right, face.Up, face.HalfWidth, face.HalfHeight);
+        }
+        foreach (var (screenIndex, provider) in m_screenSurfaceTransforms) {
+            if (provider() is { } transform) {
+                tables.SetScreenSurface(
+                    screenIndex: screenIndex,
+                    origin: transform.Origin,
+                    right: transform.Right,
+                    up: transform.Up,
+                    halfWidth: transform.HalfWidth,
+                    halfHeight: transform.HalfHeight
+                );
+            }
         }
 
         return true;

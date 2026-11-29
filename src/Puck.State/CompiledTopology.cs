@@ -9,6 +9,11 @@ namespace Puck.State;
 /// Grid N, NE, E, SE, S, SW, W, NW; Hex the six in <see cref="TopologyCompilation.HexDirectionNames"/>; Box the 26
 /// in <see cref="BoxDirectionNames"/>; Ring forward and backward.</summary>
 public sealed partial class CompiledTopology {
+    private readonly record struct Space(FixedVector3 Origin, FixedComplex Heading, FixedQ4816 Scale, FixedQ4816 CellSize, FixedQ4816 Band, FixedQ4816 LayerHeight) {
+        public bool Turned { get; } = Heading != FixedComplex.MultiplicativeIdentity;
+    }
+    // Only the freshly cloned shell receives a new placement. Its adjacency, symmetries and coordinate tables are immutable.
+    private Space m_space;
     private readonly int[] m_neighbours;
     private readonly int[] m_opposite;
     private readonly string[] m_keys;
@@ -18,15 +23,7 @@ public sealed partial class CompiledTopology {
     private readonly int m_depth;
     private readonly int m_radius;
     private readonly int m_layers;
-    private readonly FixedQ4816 m_layerHeight;
     private readonly TopologyWrap m_wrap;
-    private readonly FixedVector3 m_origin;
-    // The board's heading about +Y (a unit rotor, exact at quarter turns), and whether it is anything but the
-    // identity: an unturned board resolves positions on the world axes with no rotation at all.
-    private readonly FixedComplex m_heading;
-    private readonly bool m_turned;
-    private readonly FixedQ4816 m_cellSize;
-    private readonly FixedQ4816 m_band;
     // Authored centres relative to the origin, present for a Graph or Tiling alone; every other kind derives its centres.
     private readonly FixedVector3[]? m_cellCentres;
     // Each cell's axial coordinate — (x, z, layer) on a grid, ring, or box, (q, r, 0) on a hex — and its inverse, present
@@ -44,10 +41,9 @@ public sealed partial class CompiledTopology {
     internal CompiledTopology(LatticeTopology source, TopologyKind kind, int count, int directions, int[] neighbours, int[] opposite,
         int width, int depth, int radius, TopologyWrap wrap, FixedVector3 origin, FixedQ4816 cellSize, FixedQ4816 band,
         int[][] images, string[] elementNames, int layers, FixedQ4816 layerHeight, string[] directionNames, FixedVector3[]? cellCentres = null,
-        (int X, int Y, int Z)[]? coordinates = null, FixedComplex? heading = null) {
+        (int X, int Y, int Z)[]? coordinates = null) {
         Source = source;
-        m_heading = (heading ?? FixedComplex.MultiplicativeIdentity);
-        m_turned = (m_heading != FixedComplex.MultiplicativeIdentity);
+        m_space = new(origin, FixedComplex.MultiplicativeIdentity, FixedQ4816.One, cellSize, band, layerHeight);
         m_cellCentres = cellCentres;
         m_coordinates = coordinates;
         if (coordinates is not null) {
@@ -56,9 +52,7 @@ public sealed partial class CompiledTopology {
                 m_coordinateIndex[coordinates[cell]] = cell;
             }
         }
-        m_band = band;
         m_layers = layers;
-        m_layerHeight = layerHeight;
         m_images = images;
         m_elementNames = elementNames;
         Kind = kind;
@@ -71,8 +65,6 @@ public sealed partial class CompiledTopology {
         m_depth = depth;
         m_radius = radius;
         m_wrap = wrap;
-        m_origin = origin;
-        m_cellSize = cellSize;
         m_keys = new string[count];
         m_names = new CellName[count];
         for (var cell = 0; (cell < count); cell++) {
@@ -122,24 +114,31 @@ public sealed partial class CompiledTopology {
     /// <summary>Gets the anchored origin <see cref="CellCentre"/> and <see cref="TryCellOf"/> resolve against, in
     /// world units: a grid or box's minimum corner, a hex's origin-cell lattice point, and the point a graph's or
     /// tiling's authored centres are relative to. The board's own axes turn about it by <see cref="Heading"/>.</summary>
-    public FixedVector3 Origin => m_origin;
+    public FixedVector3 Origin => m_space.Origin;
     /// <summary>Gets the board's heading about +Y: the unit rotation (<see cref="FixedComplex.RotateAboutY"/>) carrying
     /// the board's own axes (columns along its +X, rows along its +Z) onto the world's, its anchor's yaw. Exact at a
     /// whole number of quarter turns (<see cref="FixedComplex.FromAngleCardinal"/>), and the identity for an unanchored
     /// board.</summary>
-    public FixedComplex Heading => m_heading;
+    public FixedComplex Heading => m_space.Heading;
     /// <summary>Carries an offset in the board's own frame to the world's: the offset turned by <see cref="Heading"/>.
     /// Add <see cref="Origin"/> to place a board point.</summary>
     /// <param name="offset">The offset along the board's own axes, in world units.</param>
     /// <returns>The same offset along the world's axes; exactly <paramref name="offset"/> on an unturned board.</returns>
-    public FixedVector3 Turn(in FixedVector3 offset) => (m_turned ? m_heading.RotateAboutY(vector: offset) : offset);
+    public FixedVector3 Turn(in FixedVector3 offset) => (m_space.Turned ? m_space.Heading.RotateAboutY(vector: offset) : offset);
     /// <summary>Carries an offset along the world's axes into the board's own frame, the inverse of
     /// <see cref="Turn"/>.</summary>
     /// <param name="offset">The offset along the world's axes, in world units (a world point less <see cref="Origin"/>).</param>
     /// <returns>The same offset along the board's own axes; exactly <paramref name="offset"/> on an unturned board.</returns>
-    public FixedVector3 Unturn(in FixedVector3 offset) => (m_turned ? m_heading.Conjugate().RotateAboutY(vector: offset) : offset);
+    public FixedVector3 Unturn(in FixedVector3 offset) => (m_space.Turned ? m_space.Heading.Conjugate().RotateAboutY(vector: offset) : offset);
+    internal CompiledTopology Placed(FixedVector3 origin, FixedComplex heading, FixedQ4816 scale) {
+        if (origin == m_space.Origin && heading == m_space.Heading && scale == m_space.Scale) { return this; }
+        var placed = (CompiledTopology)MemberwiseClone();
+        placed.m_space = new(origin, heading, scale, m_space.CellSize * scale, m_space.Band * scale, m_space.LayerHeight * scale);
+        return placed;
+    }
+
     /// <summary>Gets the declared cell edge, world units.</summary>
-    public FixedQ4816 CellSize => m_cellSize;
+    public FixedQ4816 CellSize => m_space.CellSize;
     /// <summary>Gets the cell count along +X.</summary>
     public int Width => m_width;
     /// <summary>Gets the cell count along +Z.</summary>
@@ -157,7 +156,7 @@ public sealed partial class CompiledTopology {
     /// <see cref="LocalCellCentre"/> turned by <see cref="Heading"/>).</summary>
     /// <param name="cell">The cell ordinal.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="cell"/> is not a cell of the topology.</exception>
-    public FixedVector3 CellCentre(int cell) => (m_origin + Turn(offset: LocalCellCentre(cell: cell)));
+    public FixedVector3 CellCentre(int cell) => (m_space.Origin + Turn(offset: LocalCellCentre(cell: cell)));
     /// <summary>Returns the centre of a cell in the board's own frame: its offset from <see cref="Origin"/> along the
     /// board's axes, columns along +X and rows along +Z, before <see cref="Heading"/> turns it.</summary>
     /// <param name="cell">The cell ordinal.</param>
@@ -169,7 +168,7 @@ public sealed partial class CompiledTopology {
             other: ((uint)CellCount)
         );
         if (m_cellCentres is { } centres) {
-            return centres[cell];
+            return centres[cell] * m_space.Scale;
         }
         if (Kind == TopologyKind.Hex) {
             var coordinate = new HexagonalIndex(value: cell).ToCoordinate();
@@ -177,18 +176,18 @@ public sealed partial class CompiledTopology {
             var r = FixedQ4816.FromInteger(value: coordinate.R);
 
             return new FixedVector3(
-                X: (m_cellSize * (q - (r * Half))),
+                X: (m_space.CellSize * (q - (r * Half))),
                 Y: FixedQ4816.Zero,
-                Z: (m_cellSize * (r * HexRowSpacing))
+                Z: (m_space.CellSize * (r * HexRowSpacing))
             );
         }
         var planar = (cell % (m_width * m_depth));
         var layer = (cell / (m_width * m_depth));
 
         return new FixedVector3(
-            X: (m_cellSize * (FixedQ4816.FromInteger(value: (planar % m_width)) + Half)),
-            Y: (m_layerHeight * FixedQ4816.FromInteger(value: layer)),
-            Z: (m_cellSize * (FixedQ4816.FromInteger(value: (planar / m_width)) + Half))
+            X: (m_space.CellSize * (FixedQ4816.FromInteger(value: (planar % m_width)) + Half)),
+            Y: (m_space.LayerHeight * FixedQ4816.FromInteger(value: layer)),
+            Z: (m_space.CellSize * (FixedQ4816.FromInteger(value: (planar / m_width)) + Half))
         );
     }
     /// <summary>Resolves the cell a world position falls in, read in the board's own frame (the position less
@@ -203,7 +202,7 @@ public sealed partial class CompiledTopology {
     /// <returns>Whether the position lies over a declared cell.</returns>
     public bool TryCellOf(in FixedVector3 position, out int cell) => TryUnturnedCellOf(
         cell: out cell,
-        position: (m_turned ? (m_origin + Unturn(offset: (position - m_origin))) : position)
+        position: (m_space.Turned ? (m_space.Origin + Unturn(offset: (position - m_space.Origin))) : position)
     );
     // Resolves a position already carried onto the board's own axes, so the origin's offsets are along columns and rows.
     private bool TryUnturnedCellOf(in FixedVector3 position, out int cell) {
@@ -227,29 +226,29 @@ public sealed partial class CompiledTopology {
         var layer = 0;
 
         if (Kind == TopologyKind.Box) {
-            var localY = (((Int128)position.Y.Value) - m_origin.Y.Value);
+            var localY = (((Int128)position.Y.Value) - m_space.Origin.Y.Value);
 
             if (localY < Int128.Zero) {
                 return false;
             }
-            var y = (localY / m_layerHeight.Value);
+            var y = (localY / m_space.LayerHeight.Value);
 
             if (y >= m_layers) {
                 return false;
             }
             layer = ((int)y);
-        } else if (m_band > FixedQ4816.Zero) {
-            var localY = (((Int128)position.Y.Value) - m_origin.Y.Value);
+        } else if (m_space.Band > FixedQ4816.Zero) {
+            var localY = (((Int128)position.Y.Value) - m_space.Origin.Y.Value);
 
             if (
-                (localY > m_band.Value) ||
-                (localY < -((Int128)m_band.Value))
+                (localY > m_space.Band.Value) ||
+                (localY < -((Int128)m_space.Band.Value))
             ) {
                 return false;
             }
         }
-        var localX = (((Int128)position.X.Value) - m_origin.X.Value);
-        var localZ = (((Int128)position.Z.Value) - m_origin.Z.Value);
+        var localX = (((Int128)position.X.Value) - m_space.Origin.X.Value);
+        var localZ = (((Int128)position.Z.Value) - m_space.Origin.Z.Value);
 
         if (
             (localX < Int128.Zero) ||
@@ -257,8 +256,8 @@ public sealed partial class CompiledTopology {
         ) {
             return false;
         }
-        var x = (localX / m_cellSize.Value);
-        var z = (localZ / m_cellSize.Value);
+        var x = (localX / m_space.CellSize.Value);
+        var z = (localZ / m_space.CellSize.Value);
 
         if (
             (x >= m_width) ||
@@ -283,14 +282,14 @@ public sealed partial class CompiledTopology {
     // units cannot overflow an Int128.
     private bool TryNearestCellOf(in FixedVector3 position, FixedVector3[] centres, out int cell) {
         cell = -1;
-        var half = ((Int128)(m_cellSize.Value >> 1));
+        var half = ((Int128)(m_space.CellSize.Value >> 1));
         var best = ((half * half) + Int128.One);
 
         for (var index = 0; (index < centres.Length); index++) {
-            var centre = centres[index];
-            var dx = (((Int128)position.X.Value) - (((Int128)m_origin.X.Value) + centre.X.Value));
-            var dy = (((Int128)position.Y.Value) - (((Int128)m_origin.Y.Value) + centre.Y.Value));
-            var dz = (((Int128)position.Z.Value) - (((Int128)m_origin.Z.Value) + centre.Z.Value));
+            var centre = centres[index] * m_space.Scale;
+            var dx = (((Int128)position.X.Value) - (((Int128)m_space.Origin.X.Value) + centre.X.Value));
+            var dy = (((Int128)position.Y.Value) - (((Int128)m_space.Origin.Y.Value) + centre.Y.Value));
+            var dz = (((Int128)position.Z.Value) - (((Int128)m_space.Origin.Z.Value) + centre.Z.Value));
             var distance = (((dx * dx) + (dy * dy)) + (dz * dz));
 
             if (distance < best) {
@@ -302,18 +301,18 @@ public sealed partial class CompiledTopology {
     }
     private bool TryHexCellOf(in FixedVector3 position, out int cell) {
         cell = -1;
-        if (m_band > FixedQ4816.Zero) {
-            var localY = (((Int128)position.Y.Value) - m_origin.Y.Value);
+        if (m_space.Band > FixedQ4816.Zero) {
+            var localY = (((Int128)position.Y.Value) - m_space.Origin.Y.Value);
 
             if (
-                (localY > m_band.Value) ||
-                (localY < -((Int128)m_band.Value))
+                (localY > m_space.Band.Value) ||
+                (localY < -((Int128)m_space.Band.Value))
             ) {
                 return false;
             }
         }
-        var localX = ((position.X - m_origin.X) / m_cellSize);
-        var localZ = ((position.Z - m_origin.Z) / m_cellSize);
+        var localX = ((position.X - m_space.Origin.X) / m_space.CellSize);
+        var localZ = ((position.Z - m_space.Origin.Z) / m_space.CellSize);
         var r = (localZ / HexRowSpacing);
         var q = (localX + (r * Half));
         var coordinate = HexagonalCoordinate.Round(

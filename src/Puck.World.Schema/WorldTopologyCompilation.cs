@@ -8,6 +8,7 @@ public static class WorldTopologyCompilation {
 
     private sealed class AnchoredCompile {
         public CompiledPlacementFrame Frame;
+        public System.Numerics.Vector3 Origin;
         public CompiledTopology? Compiled;
     }
 
@@ -60,7 +61,9 @@ public static class WorldTopologyCompilation {
 
             lock (cache) {
                 var frame = WorldDefinitionRows.ResolvedFrame(definition, anchor);
-                if (cache.Compiled is null || cache.Frame != frame) {
+                var origin = topology.Origin.Value;
+                if (cache.Compiled is null || cache.Frame != frame || cache.Origin != origin) {
+                    cache.Origin = origin;
                     cache.Frame = frame;
                     cache.Compiled = TopologyCompilation.Compile(
                         topology: topology,
