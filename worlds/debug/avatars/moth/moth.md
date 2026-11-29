@@ -279,6 +279,20 @@ hands and her knees tuck up under her, and her hands let go once her chest is ov
 them. Then her left leg reaches over the top and her right pushes off, back in her
 run's pose as she lands.
 
+## The bell suit
+
+The bell suit (`moth-bell`, suit register 3) is [Suit B](../../../../docs/game/art/moth-concept-pack/suit-b.png) on the
+same frame: `suitPrototype(bell: true)` in [suits.puck](suits.puck) keeps the body, head, rig and greaves, and refits
+the chest (a broad ivory plate and two waist plates), the pauldrons (a lavender dome over a rounded ivory rim, a cyan
+light under it), the thighs (lavender plates with an ivory plate and cyan light above each knee), the gauntlets
+(lavender under an ivory outer panel), the helmet (lavender ear cups, ivory cheek guards with cyan diamonds) and the
+heels (round chrome nozzles facing back). In place of the pods it carries one bell jetpack (`bellJetpack`): a lavender
+egg slung from a charcoal yoke, a bulging ivory collar, a recessed steel nozzle with a cyan glow and three steel rings in
+a cyan vent on each side. Every piece of the pack rides the shell's one slot, so a suit swap blows it off and gathers it
+back whole. `moth.suit` steps her through the mech, scout and bell suits and her own body. A live edit to a suit she is
+wearing does not show until she changes form (the held form keeps its meshes), so edit with another form worn and swap
+back.
+
 ## Verify edits
 
 Check document admission, the bake groups and instructions, and what one Moth

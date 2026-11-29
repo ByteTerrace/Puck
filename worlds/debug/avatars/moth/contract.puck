@@ -1,8 +1,8 @@
 // The Moth's avatar contract: what the standard player module (../../../standard/player/player.puck) reads of her. A
 // module library: it hands its importers lets and emits no document. Her own body, the 1.68 m pilot of body.puck, and
-// the two suits she owns, sculpted in suits.puck, each named by the kit and look rows it wears, its capsule, its pace and
-// the actions it grants. The register `suit` holds what she wears: 0 her body, 1 the mech suit she is born in, 2 the
-// scout suit.
+// the three suits she owns, sculpted in suits.puck, each named by the kit and look rows it wears, its capsule, its pace
+// and the actions it grants. The register `suit` holds what she wears: 0 her body, 1 the mech suit she is born in, 2 the
+// scout suit, 3 the bell suit.
 //
 // What each form grants:
 //
@@ -12,6 +12,7 @@
 //                flight turns the jump into thrust), the mantle to 1.9 m, the climb, a swim, lock and strafe
 //   scout suit   sprint at a quicker pace, a 6 m/s jump with no air jump, a shorter dash, the mantle to 2.2 m, a
 //                faster climb, a swim, lock and strafe: no jetpack, so its pods and heel jets stay dark
+//   bell suit    the mech suit's actions, flown on one central bell jetpack (suit-b.png) and its round heel nozzles
 
 import "../../../standard/player/player"
 import "../../../standard/player/actions"
