@@ -20,10 +20,12 @@ public sealed class CreationMotionPlan {
 
         ShapeSlots = new int[shapes.Count];
         var owners = new List<int>();
-        var followed = new HashSet<int>();
+        var separate = new HashSet<int>();
 
+        // A follower moves without a finite envelope, and a piece moves apart from its bone when a form transition flies
+        // it: each partitions its group by owner, so it bakes as its own mesh on its own slot.
         for (var index = 0; (index < shapes.Count); index++) {
-            if ((rig.Writers(shape: index) & CreationRigWriters.Follower) != 0) { _ = followed.Add(item: index); }
+            if ((rig.Writers(shape: index) & (CreationRigWriters.Follower | CreationRigWriters.Piece)) != 0) { _ = separate.Add(item: index); }
         }
         for (var index = 0; (index < shapes.Count); index++) {
             var own = (rig.Owner(shape: index) == index);
@@ -44,12 +46,11 @@ public sealed class CreationMotionPlan {
 
         // A group an operand cuts bakes one piece a surface owner, each riding that owner's slot alone.
         rejected.UnionWith(other: CreationMotion.SharedOperandGroups(keys: ShapeSlots, operands: m_operands, shapes: shapes));
-        // A follower has no finite authored envelope. Partition its entire group by owner as well; an operand follower
-        // joins no seam.
-        var followedSlots = followed.Where(predicate: index => !m_operands[index]).Select(selector: index => ShapeSlots[index]).ToHashSet();
+        // Partition a follower's or a piece's entire group by owner as well; an operand joins no seam.
+        var separateSlots = separate.Where(predicate: index => !m_operands[index]).Select(selector: index => ShapeSlots[index]).ToHashSet();
 
         for (var index = 0; (index < shapes.Count); index++) {
-            if (followedSlots.Contains(item: ShapeSlots[index]) && ((shapes[index].Group ?? 0) != 0)) { rejected.Add(item: shapes[index].Group!.Value); }
+            if (separateSlots.Contains(item: ShapeSlots[index]) && ((shapes[index].Group ?? 0) != 0)) { rejected.Add(item: shapes[index].Group!.Value); }
         }
         var partitions = new Dictionary<(int Group, int Slot), int>();
         var nextGroup = shapes.Select(selector: s => (s.Group ?? 0)).DefaultIfEmpty().Max();

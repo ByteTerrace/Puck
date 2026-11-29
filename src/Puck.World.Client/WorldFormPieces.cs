@@ -7,7 +7,8 @@ namespace Puck.World.Client;
 
 /// <summary>
 /// A form shed or assembled piece by piece (<see cref="WorldFormEffect.Pieces"/>): each moving part of a body's form (each
-/// of its slots that carries geometry) flies on its own and carries a band of its own over itself.
+/// of its slots that carries geometry, or only its declared pieces when it has any) flies on its own and carries a band of
+/// its own over itself, and the rest of the form is the body the pieces leave or arrive on.
 /// <para>
 /// Shedding launches each piece, after its staggered start, from the pose the form last drew it at with a seeded
 /// impulse (out from the body's root, leaning up by the effect's lift, spread by the stream) and a seeded tumble, then
@@ -40,6 +41,7 @@ public sealed class WorldFormPieces {
 
     private struct Piece {
         public bool Solid;
+        public bool Vanishes;
         public float Radius;
         public Vector3 Centre;
         public float Stagger;
@@ -70,11 +72,14 @@ public sealed class WorldFormPieces {
     /// which no piece moves.</param>
     /// <param name="centres">Each piece's centre in its slot's own frame, metres.</param>
     /// <param name="outward">Each piece's way out from the body's root, in the root's frame (unit, or zero to draw one).</param>
+    /// <param name="flies">Which slots fly, one flag a slot; empty when every slot carrying geometry flies. A slot that
+    /// carries geometry and does not fly is drawn whole where the form puts it when the pieces assemble, and vanishes at
+    /// once, with no motes, when they are shed: the body a creation's pieces are worn on.</param>
     /// <exception cref="ArgumentNullException"><paramref name="effect"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">The spans differ in length.</exception>
-    public WorldFormPieces(WorldFormEffect effect, bool arriving, uint seed, ReadOnlySpan<float> radii, ReadOnlySpan<Vector3> centres, ReadOnlySpan<Vector3> outward) {
+    public WorldFormPieces(WorldFormEffect effect, bool arriving, uint seed, ReadOnlySpan<float> radii, ReadOnlySpan<Vector3> centres, ReadOnlySpan<Vector3> outward, ReadOnlySpan<bool> flies = default) {
         ArgumentNullException.ThrowIfNull(argument: effect);
-        if ((radii.Length != centres.Length) || (radii.Length != outward.Length)) { throw new ArgumentException(message: "One radius, centre and way out a slot.", paramName: nameof(centres)); }
+        if ((radii.Length != centres.Length) || (radii.Length != outward.Length) || (!flies.IsEmpty && (flies.Length != radii.Length))) { throw new ArgumentException(message: "One radius, centre, way out and flight flag a slot.", paramName: nameof(centres)); }
 
         m_effect = effect;
         m_arriving = arriving;
@@ -93,8 +98,12 @@ public sealed class WorldFormPieces {
             var spinAxis = LowDiscrepancy.SphereAt(u: Unit(stream: ref stream), v: Unit(stream: ref stream));
             var twistAngle = ((0.6f + (0.6f * Unit(stream: ref stream))) * MathF.PI * 0.5f);
 
+            var carries = (radii[index] > 0f);
+            var flight = (flies.IsEmpty || flies[index]);
+
             m_pieces[index] = new Piece {
-                Solid = (radii[index] > 0f),
+                Solid = (carries && flight),
+                Vanishes = (carries && !flight && !arriving),
                 Radius = radii[index],
                 Centre = centres[index],
                 Stagger = (MathF.Max(x: effect.PieceStagger, y: 0f) * Unit(stream: ref stream)),
@@ -138,7 +147,17 @@ public sealed class WorldFormPieces {
             ref var piece = ref m_pieces[index];
             var slot = (firstSlot + index);
 
-            if (!piece.Solid || (slot < 0) || (slot >= table.Length)) { continue; }
+            if ((slot < 0) || (slot >= table.Length)) { continue; }
+            if (piece.Vanishes) {
+                var held = table[slot];
+                var heldCentre = (held.Position + Vector3.Transform(value: piece.Centre, rotation: held.Orientation));
+
+                // A sweep already past its end, so the slot is drawn nowhere from the first frame and sheds no motes.
+                bands.Add(item: WorldFormEffects.Band(effect: m_effect, arriving: false, seed: m_seed, firstSlot: slot, slotCount: 1, origin: heldCentre, rotation: held.Orientation,
+                    low: -piece.Radius, high: piece.Radius, elapsed: 1f, parted: true, seconds: 1e-3f) with { MoteCount = 0 });
+                continue;
+            }
+            if (!piece.Solid) { continue; }
 
             var since = (elapsed - piece.Stagger);
             var pose = (m_arriving ? Assemble(piece: ref piece, since: since, current: table[slot], root: in root) : Shed(piece: ref piece, since: since, step: step, current: table[slot], field: field));

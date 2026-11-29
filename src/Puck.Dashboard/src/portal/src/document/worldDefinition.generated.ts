@@ -4367,6 +4367,10 @@ export type ShapeDocument = {
    * How the shape's surface lights its surroundings with what its material shows (null = it lights nothing): Face lights from a box's face (its local +Z). The light is the mean of the material's painted albedo times its emissive over the face, so a console's interface or a marquee's lettering lights the room in its own colours, and the shape keeps its material and paints.
    */
   lightsAs?: ShapeLightForm | null;
+  /**
+   * Whether the shape is a separable piece (null = false): it owns a transform slot of its own that follows its parent's motion exactly (Piece), so it and the shapes hanging from it mesh once and move as one rigid part apart from the bone they ride. A form played in pieces flies only a creation's pieces when it declares any, and draws everything else whole: armour comes off a body without the body coming apart.
+   */
+  piece?: boolean | null;
 };
 
 /**

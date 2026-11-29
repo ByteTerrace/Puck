@@ -456,6 +456,7 @@ template mothLimbs(side, isRight, scout, bell) {
       group: upperArmGroup(isRight)
       parent: $"upperArm-{side}"
       exponent: 2.5
+      piece: true
     }
   } else {
     shape Prism $"shoulderSlab-{side}" {
@@ -480,7 +481,7 @@ template mothLimbs(side, isRight, scout, bell) {
       scale [0.165, 0.07, 0.175]
       material: skin
       group: upperArmGroup(isRight)
-      parent: $"upperArm-{side}"
+      parent: $"shoulderSlab-{side}"
       exponent: 3
     }
   }
@@ -508,7 +509,7 @@ template mothLimbs(side, isRight, scout, bell) {
       scale [0.055, 0.009, 0.009]
       material: bootCyan
       group: upperArmGroup(isRight)
-      parent: $"upperArm-{side}"
+      parent: $"shoulderSlab-{side}"
       rounding: 0.006
     }
   }
@@ -597,8 +598,11 @@ template mothLimbs(side, isRight, scout, bell) {
     group: forearmGroup(isRight)
     parent: $"forearm-{side}"
     exponent: 3.6
+    piece: bell
   }
 
+  // The gauntlet's open mouth at the wrist: on a suit whose gauntlet is a piece it rides the gauntlet, so the cut and the
+  // plate it opens leave together.
   shape Box $"bracerMouth-{side}" {
     id: 161 + isRight * 68
     position: mirrorX(isRight, [-0.379697, 0.474186, -0.104559])
@@ -607,7 +611,7 @@ template mothLimbs(side, isRight, scout, bell) {
     material: charcoal
     blend: "Subtraction"
     group: forearmGroup(isRight)
-    parent: $"forearm-{side}"
+    parent: bell ? $"bracer-{side}" : $"forearm-{side}"
   }
 
   shape Cylinder $"cuff-{side}" {
@@ -758,6 +762,7 @@ template mothLimbs(side, isRight, scout, bell) {
       group: thighGroup(isRight)
       parent: $"thigh-{side}"
       exponent: 3
+      piece: true
     }
 
     shape Superellipsoid $"thighPlateLower-{side}" {
@@ -767,7 +772,7 @@ template mothLimbs(side, isRight, scout, bell) {
       scale [0.078, 0.072, 0.05]
       material: skin
       group: thighGroup(isRight)
-      parent: $"thigh-{side}"
+      parent: $"thighPlate-{side}"
       exponent: 2.6
     }
 
@@ -778,7 +783,7 @@ template mothLimbs(side, isRight, scout, bell) {
       scale [0.008, 0.036, 0.006]
       material: bootCyan
       group: thighGroup(isRight)
-      parent: $"thigh-{side}"
+      parent: $"thighPlate-{side}"
       rounding: 0.005
     }
   }
@@ -842,6 +847,7 @@ template mothLimbs(side, isRight, scout, bell) {
     material: skin
     group: thighGroup(isRight)
     parent: $"thigh-{side}"
+    piece: bell
     profile {
       kind: "Convex"
       vertices [
@@ -1483,6 +1489,7 @@ template bellJetpack() {
     group: bellGroup
     parent: "torso"
     exponent: 2.3
+    piece: true
     // It sways back a little as flight mode deploys the pack and rolls with a banking turn, about the yoke.
     swings [
       swing("wings", [-1, 0, 0], 0.08, bellPivot) with { wave: "linear", phase: 0 }
@@ -1789,7 +1796,7 @@ prototypes {
             ),
             [
               {
-                parent: "helmet"
+                parent: bell ? "helmetShell" : "helmet"
                 type: "Prism"
                 position [0, -0.0198, 0.21575]
                 scale [0.243, 0.255, 0.2]
@@ -1799,7 +1806,7 @@ prototypes {
               }
             ],
             // The bell suit's helmet vent: a dark slit at the crown's front.
-            bell ? [{ parent: "helmet", type: "Box", position [0, 0.235, 0.16], scale [0.045, 0.006, 0.04], color: ventSlot }] : []
+            bell ? [{ parent: "helmetShell", type: "Box", position [0, 0.235, 0.16], scale [0.045, 0.006, 0.04], color: ventSlot }] : []
           )
         )
         {
@@ -2130,6 +2137,7 @@ prototypes {
         material: violet
         group: pelvisGroup
         parent: "pelvis"
+        piece: bell
         profile {
           kind: "Convex"
           vertices [[-1, 1], [1, 1], [0.85, 0.2], [0.3, -1], [-0.3, -1], [-0.85, 0.2]]
@@ -2146,6 +2154,7 @@ prototypes {
         group: pelvisGroup
         parent: "pelvis"
         exponent: softness
+        piece: bell
       }
 
       shape Prism "beltClasp" {
@@ -2155,7 +2164,7 @@ prototypes {
         scale [0.069, 0.027, 0.015]
         material: bell ? gunmetal : brass
         group: pelvisGroup
-        parent: "pelvis"
+        parent: bell ? "belt" : "pelvis"
         profile {
           kind: "Convex"
           vertices [
@@ -2215,6 +2224,7 @@ prototypes {
           material: chestArmor
           group: torsoGroup
           parent: "torso"
+          piece: true
           profile {
             kind: "Convex"
             vertices [[-0.75, 1], [0.75, 1], [1, 0.45], [0.8, -0.55], [0.35, -1], [-0.35, -1], [-0.8, -0.55], [-1, 0.45]]
@@ -2235,7 +2245,7 @@ prototypes {
             scale: ab.half
             material: plainIvory
             group: torsoGroup
-            parent: "torso"
+            parent: "chestPlate"
             profile { kind: "Convex", vertices [[-1, 1], [1, 1], [0.85, -1], [-0.85, -1]], cornerRadius: 0.2 }
             rounding: 0.01
           }
@@ -2335,12 +2345,14 @@ prototypes {
         parent: "torso"
       }
 
+      // The head's bone. On a suit whose armour comes off in pieces it is a small knot hidden inside her head, and the hood
+      // is a piece of its own riding it (`helmetShell`), so the hood can leave and her head stay.
       shape Superellipsoid "helmet" {
         id: 23
-        position [0, 1.7603, 0.01575]
+        position: bell ? [0, 1.775, -0.13] : [0, 1.7603, 0.01575]
         rotation: halfTurn
-        scale [0.2882, 0.3014, 0.2475]
-        material: violet
+        scale: bell ? [0.04, 0.04, 0.04] : [0.2882, 0.3014, 0.2475]
+        material: bell ? ink : violet
         group: hoodGroup
         parent: "torso"
         exponent: softness
@@ -2355,6 +2367,20 @@ prototypes {
         ]
       }
 
+      if bell {
+        shape Superellipsoid "helmetShell" {
+          id: 2260
+          position [0, 1.7603, 0.01575]
+          rotation: halfTurn
+          scale [0.2882, 0.3014, 0.2475]
+          material: violet
+          group: hoodGroup
+          parent: "helmet"
+          exponent: softness
+          piece: true
+        }
+      }
+
       // The hood's charcoal interior, the headroom round her face reading as its padded lining: the cut takes the
       // cutter's charcoal, and its rounded seam leaves no knife edge where it meets the face opening.
       shape Superellipsoid "helmetInner" {
@@ -2365,7 +2391,7 @@ prototypes {
         blend: "SmoothSubtraction"
         smooth: 0.02
         group: hoodGroup
-        parent: "helmet"
+        parent: bell ? "helmetShell" : "helmet"
         exponent: softness
       }
 
@@ -2378,7 +2404,7 @@ prototypes {
         blend: "SmoothSubtraction"
         smooth: 0.026
         group: hoodGroup
-        parent: "helmet"
+        parent: bell ? "helmetShell" : "helmet"
         profile {
           kind: "Ellipse"
         }
@@ -2392,7 +2418,7 @@ prototypes {
         blend: "SmoothSubtraction"
         smooth: 0.012
         group: hoodGroup
-        parent: "helmet"
+        parent: bell ? "helmetShell" : "helmet"
       }
 
       // The ivory ear mounts; each one's lavender cover, brass ring and button are paint (`earPaints`).
@@ -2405,7 +2431,7 @@ prototypes {
           rounding: 0.006
           material: skin
           group: hoodGroup
-          parent: "helmet"
+          parent: bell ? "helmetShell" : "helmet"
         }
       }
 
@@ -2421,7 +2447,7 @@ prototypes {
             rounding: 0.012
             material: violet
             group: hoodGroup
-            parent: "helmet"
+            parent: "helmetShell"
           }
 
           shape Prism $"cheekGuard-{ear.side}" {
@@ -2431,7 +2457,7 @@ prototypes {
             scale [0.05, 0.085, 0.022]
             material: skin
             group: hoodGroup
-            parent: "helmet"
+            parent: "helmetShell"
             profile { kind: "Convex", vertices [[-1, 1], [1, 1], [0.9, -0.4], [0, -1], [-0.9, -0.4]], cornerRadius: 0.2 }
             rounding: 0.008
           }
@@ -2443,7 +2469,7 @@ prototypes {
             scale [0.012, 0.02, 0.006]
             material: bootCyan
             group: hoodGroup
-            parent: "helmet"
+            parent: "helmetShell"
             profile { kind: "Polygon", sides: 4 }
           }
         }

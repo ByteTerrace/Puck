@@ -2215,6 +2215,7 @@ public static partial class WorldModelShape {
                 M("steps", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.Authoring.ShapeDocument), "Steps", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDocument)value).Steps),
                 M("morph", typeof(global::Puck.World.Authoring.ShapeMorphDocument), typeof(global::Puck.World.Authoring.ShapeDocument), "Morph", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDocument)value).Morph),
                 M("lightsAs", typeof(global::System.Nullable<global::Puck.World.Authoring.ShapeLightForm>), typeof(global::Puck.World.Authoring.ShapeDocument), "LightsAs", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDocument)value).LightsAs),
+                M("piece", typeof(global::System.Nullable<global::System.Boolean>), typeof(global::Puck.World.Authoring.ShapeDocument), "Piece", Read | Write, static value => ((global::Puck.World.Authoring.ShapeDocument)value).Piece),
                 M("smoothRadius", typeof(global::System.Single), typeof(global::Puck.World.Authoring.ShapeDocument), "SmoothRadius", None),
             ],
             []),

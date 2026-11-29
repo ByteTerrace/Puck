@@ -20,6 +20,9 @@ public enum CreationRigWriters : byte {
     Frame = 8,
     /// <summary>A look's part follower (<c>partDynamics</c>) moves the shape (<see cref="CreationRig.Follow"/>).</summary>
     Follower = 16,
+    /// <summary>The shape is a separable piece (<see cref="ShapeDocument.Piece"/>): it writes no motion of its own and
+    /// follows its parent exactly, but owns a slot, so a form transition can move it apart from the bone it rides.</summary>
+    Piece = 32,
 }
 /// <summary>Which motion a <see cref="CreationRigTerm"/> plays.</summary>
 public enum CreationRigTermKind : byte {
@@ -635,6 +638,7 @@ public sealed class CreationRig {
             }
             if (terms.Count > termStarts[index]) { writers[index] |= CreationRigWriters.Term; }
             if (FramesMove(document: document, shape: shape)) { writers[index] |= CreationRigWriters.Frame; }
+            if (shape.Piece == true) { writers[index] |= CreationRigWriters.Piece; }
         }
         termStarts[shapes.Count] = terms.Count;
 

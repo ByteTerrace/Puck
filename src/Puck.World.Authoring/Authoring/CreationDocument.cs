@@ -191,6 +191,10 @@ public sealed record PaletteEntryDocument(
 /// nothing): <see cref="ShapeLightForm.Face"/> lights from a box's face (its local +Z). The light is the
 /// mean of the material's painted albedo times its emissive over the face, so a console's interface or a marquee's
 /// lettering lights the room in its own colours, and the shape keeps its material and paints.</param>
+/// <param name="Piece">Whether the shape is a separable piece (null = false): it owns a transform slot of its own that
+/// follows its parent's motion exactly (<see cref="CreationRigWriters.Piece"/>), so it and the shapes hanging from it mesh
+/// once and move as one rigid part apart from the bone they ride. A form played in pieces flies only a creation's pieces
+/// when it declares any, and draws everything else whole: armour comes off a body without the body coming apart.</param>
 public sealed record ShapeDocument(
     int Id,
     DocumentIdentifier? Name,
@@ -231,7 +235,8 @@ public sealed record ShapeDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Elongate = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Steps = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapeMorphDocument? Morph = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapeLightForm? LightsAs = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShapeLightForm? LightsAs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Piece = null
 ) {
     /// <summary>Gets the document names of the members whose zero is the member omitted: a zero
     /// <see cref="Chamfer"/> or <see cref="Rounding"/> shapes nothing, so canonical form never writes one.</summary>

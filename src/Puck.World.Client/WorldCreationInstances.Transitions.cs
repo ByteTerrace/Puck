@@ -1,6 +1,7 @@
 using System.Numerics;
 using Puck.SdfVm;
 using Puck.SignedDistance;
+using Puck.World.Authoring;
 
 namespace Puck.World.Client;
 
@@ -171,9 +172,23 @@ public sealed partial class WorldCreationInstances {
                 centres[slot] = Vector3.Transform(value: (sums[slot] - slotPose.Position), rotation: Quaternion.Inverse(value: slotPose.Orientation));
                 outward[slot] = Vector3.Transform(value: (sums[slot] - rootPose.Position), rotation: inverseRoot);
             }
-            play.Pieces = new WorldFormPieces(effect: effect, arriving: arriving, seed: play.Play.Seed, radii: radii, centres: centres, outward: outward);
+            play.Pieces = new WorldFormPieces(effect: effect, arriving: arriving, seed: play.Play.Seed, radii: radii, centres: centres, outward: outward, flies: PieceSlots(live: live));
         }
         m_formPlays[live] = play;
         WakeEntry(index: index);
+    }
+    // Which of a registration's slots fly in a play in pieces: the slots its declared pieces own (CreationRigWriters.Piece),
+    // or none to say every slot flies when it declares no piece. Slot 0 is the root and owner k rides slot k + 1.
+    private static bool[] PieceSlots(Registration live) {
+        var owners = live.Motion.Owners;
+        bool[]? flies = null;
+
+        for (var owner = 0; (owner < owners.Length); owner++) {
+            if ((live.Rig.Writers(shape: owners[owner]) & CreationRigWriters.Piece) == 0) { continue; }
+            flies ??= new bool[live.Slots];
+            flies[(owner + 1)] = true;
+        }
+
+        return (flies ?? []);
     }
 }

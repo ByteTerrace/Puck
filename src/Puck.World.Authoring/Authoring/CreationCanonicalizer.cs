@@ -2251,6 +2251,7 @@ public static partial class CreationCanonicalizer {
         if (shape.Panel is not null) { yield return "panel"; }
         if (shape.Trims is { Count: > 0 }) { yield return "trims"; }
         if (shape.Detail == true) { yield return "detail"; }
+        if (shape.Piece == true) { yield return "piece"; }
         if (shape.Flare is not null) { yield return "flare"; }
         if (shape.Bumps is { Count: > 0 }) { yield return "bumps"; }
         if (shape.Shear is not null) { yield return "shear"; }
