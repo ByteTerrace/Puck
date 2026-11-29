@@ -889,7 +889,7 @@ is not proof a command succeeded. Record runtime probes in the landing commit.
 | Native `codex exec` | Configured on | Own-branch commits; checkout and common Git directory granted by profile | Refused for a lane | Lead grant and lease | Project `puck` registration | Current definitions trusted through `/hooks` | `.agents/skills` link |
 | Codex companion `task --write` | Sandbox has no network | `workspace-write` excludes Git; lead commits | Refused | No sandbox GPU; lead verifies | Project `puck` registration | Same per-user trust, on supported tool paths | Same link |
 | Claude worktree agent | Harness permissions | Own-branch commits; own-tree isolation | Refused | Lead grant and lease | Shared `puck` server | Project registration | `.claude/skills` |
-| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Refused by git-safety | No sandbox GPU; lead verifies | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
+| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Refused by git-safety | None from its terminal; a granted lane drives a windowed World through `puck_operator`, which runs outside the sandbox and takes the GPU lease | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
 
 A native Codex lane commits directly; git-safety and git.rules guard shared
 state. Linked worktrees need a grant to their separate common Git directory
@@ -1001,7 +1001,10 @@ configuration because a bare `.agents/mcp_config.json` is not a discovery root.
 
 Antigravity lists the `puck_operator` tool names in its context and loads their
 input schemas lazily, from `<appDataDir>/mcp/puck_operator/<toolName>.json`; it calls
-them through `call_mcp_tool`. A brief for an Antigravity lane that drives a World
+them through `call_mcp_tool`. A lane whose work needs a look or a timing (renderer and GPU work) gets that
+grant in its brief, so the author measures and sees its own change instead of handing
+back unmeasured code (the owner agreed, after two per-pixel lanes were briefed
+without it). A brief for an Antigravity lane that drives a World
 says to read the schema file of each `puck_operator` tool before its first call,
 to pass the `world` argument on every call, and to wait for a start with
 `puck_world_start_wait` `timeoutMs` 60000 or more, so a cold build costs few polls.
