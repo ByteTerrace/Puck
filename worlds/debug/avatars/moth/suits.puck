@@ -318,8 +318,8 @@ function bellGauntletPaints(side, isRight, ivoryPlate) = [
 ]
 
 // The gunmetal fittings' paints: each ankle hub's lavender bezel round its dark lens on its outer face, and each heel jet's
-// bright steel ring round its mouth. The scout's plain heels carry no jet.
-function fittingPaints(lavenderPlate, scout) = concat(
+// bright steel ring round its mouth. The scout's plain heels carry no jet, and the bell suit's chrome nozzles need no ring.
+function fittingPaints(lavenderPlate, scout, bell = false) = concat(
   flatMap(
     ["left", "right"],
     side => [
@@ -327,7 +327,7 @@ function fittingPaints(lavenderPlate, scout) = concat(
       { parent: $"ankleHub-{side}", type: "Cylinder", scale [0.036, 0.05, 0.036], color: "#120D13" }
     ]
   ),
-  scout ? [] : flatMap(
+  (scout or bell) ? [] : flatMap(
     [["left", 0], ["right", 1]],
     s => [
       poseIn(
@@ -891,8 +891,8 @@ template mothLimbs(side, isRight, scout, bell) {
     profile { kind: "Convex", vertices: archOutline, cornerRadius: archCorner }
   }
 
-  // The back arch clears the heel jet; the scout's plain heel needs none.
-  if scout == false {
+  // The back arch clears the heel jet; the scout's plain heel and the bell suit's low nozzle need none.
+  if (scout == false) and (bell == false) {
     shape Prism $"shinArchBack-{side}" {
       id: 964 + isRight * 8
       position: mirrorX(isRight, archBackAt)
@@ -1023,7 +1023,7 @@ template mothLimbs(side, isRight, scout, bell) {
     }
   }
 
-  if scout == false {
+  if (scout == false) and (bell == false) {
     // Clearance follows the nozzle axis through the instep and the ankle, then the jet's housing, its bore, the dark
     // inset at the bore's foot and the lens with its pale core.
     shape Cylinder $"bootJetClearance-{side}" {
@@ -1102,7 +1102,55 @@ template mothLimbs(side, isRight, scout, bell) {
     exponent: 2.55
   }
 
-  if scout == false {
+  // The bell suit's heel thruster (suit-b.png): a round chrome nozzle low on the back of the heel, facing straight back,
+  // its bore dark round a cyan lens and a pale core. The lens's -Z faces out of the bore, the way its exhaust leaves.
+  if bell {
+    shape Cylinder $"heelHousing-{side}" {
+      id: 202 + isRight * 68
+      position: mirrorX(isRight, [-0.2, 0.13, 0.15])
+      rotation [0.7071068, 0, 0, 0.7071068]
+      scale [0.066, 0.045, 0.066]
+      material: pistonSteel
+      group: bootGroup(isRight)
+      parent: $"boot-{side}"
+      rounding: 0.012
+    }
+
+    shape Cylinder $"heelBore-{side}" {
+      id: 1302 + isRight * 20
+      position: mirrorX(isRight, [-0.2, 0.13, 0.2])
+      rotation [0.7071068, 0, 0, 0.7071068]
+      scale [0.047, 0.03, 0.047]
+      material: jet
+      blend: "Subtraction"
+      group: bootGroup(isRight)
+      parent: $"boot-{side}"
+    }
+
+    shape Superellipsoid $"heelLight-{side}" {
+      id: 205 + isRight * 68
+      position: mirrorX(isRight, [-0.2, 0.13, 0.172])
+      rotation: halfTurn
+      scale [0.042, 0.042, 0.005]
+      material: bootCyan
+      group: bootGroup(isRight)
+      parent: $"boot-{side}"
+      exponent: 2
+    }
+
+    shape Superellipsoid $"heelCore-{side}" {
+      id: 980 + isRight * 1
+      position: mirrorX(isRight, [-0.2, 0.13, 0.175])
+      rotation: halfTurn
+      scale [0.02, 0.02, 0.004]
+      material: bootGlow
+      group: bootGroup(isRight)
+      parent: $"boot-{side}"
+      exponent: 2
+    }
+  }
+
+  if (scout == false) and (bell == false) {
     // The air gate opens the heel before a second-jump jet fires: fold the centre tread forward, and splay the two
     // carved guards at their front hinges.
     shape Prism $"heelTread-{side}" {
@@ -1876,7 +1924,7 @@ prototypes {
             under [{ threshold: 0.22, surface { color: "#858891", roughness: 0.6, metal: 0.5 } }]
             deposit { color: "#615B53", roughness: 0.85, metal: 0 }
           }
-          paints: fittingPaints(lavenderPlate, scout)
+          paints: fittingPaints(lavenderPlate, scout, bell)
         }
         {
           color: "#8B9099"
