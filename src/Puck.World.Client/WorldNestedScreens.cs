@@ -399,6 +399,8 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
 
         var shown = m_rows;
         var cameras = (definition?.Cameras ?? []);
+        var previousSources = Mappings.Sources;
+        var previousCameraReads = CameraReads;
 
         Mappings.Reconcile(
             cameraView: CameraView,
@@ -474,15 +476,20 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
         }
 
         Cameras = filmed;
-        FilmReads = [
-            .. m_viewScreens.Select(selector: screen => m_names[screen]),
-            .. Mappings.Sources.Instances.Select(selector: static source => source.Name),
-        ];
-        Reads = [
-            .. m_viewScreens.Select(selector: screen => m_names[screen]),
-            .. CameraReads,
-            .. Mappings.Sources.Instances.Select(selector: static source => source.Name),
-        ];
+        var readsMoved = childrenMoved || !ReferenceEquals(previousSources, Mappings.Sources);
+        if (readsMoved) {
+            FilmReads = [
+                .. m_viewScreens.Select(selector: screen => m_names[screen]),
+                .. Mappings.Sources.Instances.Select(selector: static source => source.Name),
+            ];
+        }
+        if (readsMoved || !ReferenceEquals(previousCameraReads, CameraReads)) {
+            Reads = [
+                .. m_viewScreens.Select(selector: screen => m_names[screen]),
+                .. CameraReads,
+                .. Mappings.Sources.Instances.Select(selector: static source => source.Name),
+            ];
+        }
 
         return true;
     }

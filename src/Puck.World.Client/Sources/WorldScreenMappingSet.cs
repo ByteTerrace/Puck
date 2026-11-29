@@ -48,6 +48,7 @@ public sealed class WorldScreenMappingSet {
     // The source instances the rows show, before the routed worlds' are joined to them (Sources), and those routed
     // worlds' instances as ReconcileRouted last set them.
     private WorldSourceInstances m_rowSources;
+    private bool m_sessionsPastDepth;
 
     private IReadOnlyList<RenderGraphInstance> m_routedSources = [];
 
@@ -279,12 +280,18 @@ public sealed class WorldScreenMappingSet {
                 : screen);
         }
 
-        var sources = WorldSourceInstances.Of(
-            shown: [.. shown.Select(selector: screen => ((sessionsPastDepth && (screen.Source is WorldScreenSource.Session session))
+        // The sampling plane can move without changing any producer. Preserve the source table (and
+        // the graph keyed on it) while the effective sources at its ordered positions still stand.
+        var sourcesChanged = sessionsPastDepth != m_sessionsPastDepth || shown.Length != m_rows.Length;
+        for (var position = 0; !sourcesChanged && position < shown.Length; position++) {
+            sourcesChanged = !Equals(m_rows[position].Screen.Source, shown[position].Source);
+        }
+        var sources = sourcesChanged ? WorldSourceInstances.Of(
+            shown: [.. shown.Select(screen => sessionsPastDepth && screen.Source is WorldScreenSource.Session session
                 ? WorldPortalFallback.SourceOf(session: session)
-                : screen.Source))],
+                : screen.Source)],
             world: World
-        );
+        ) : m_rowSources;
         var rows = new Row[shown.Length];
 
         for (var position = 0; (position < shown.Length); position++) {
@@ -327,8 +334,11 @@ public sealed class WorldScreenMappingSet {
         m_publishedRevision = 0L;
         m_published.Clear();
         Screens = screens;
-        m_rowSources = sources;
-        Sources = sources.Including(others: m_routedSources);
+        if (sourcesChanged) {
+            m_sessionsPastDepth = sessionsPastDepth;
+            m_rowSources = sources;
+            Sources = sources.Including(others: m_routedSources);
+        }
     }
     /// <summary>Joins the source instances the screens of the worlds seats are presented in show to <see cref="Sources"/>,
     /// which then changes only when an instance joins or leaves.</summary>
