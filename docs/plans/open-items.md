@@ -2940,6 +2940,16 @@ What the light gets wrong:
   the far-wall stops (`finding-teal-roof`, `gallery-entrance`, `devices`,
   `desktop`, `rate-range`, `camera-course`, `stage`, `jump`, `flight`,
   `noclip`, the garden return portal).
+- [high] Carry visible receiver demand back to the probe cells that light it,
+  including cells read by a bounce, and to the casters its shadow samples use.
+  `SdfMeshIrradiance.SelectBatch` can spend a gallery measurement window
+  validating hits without publishing a relight. Measure validation against
+  published work and count indirect readers before retiring those cells.
+  The [display demand decision](../decisions/rendering.md#presentation-demand-follows-the-paths-to-a-display)
+  describes which readers must survive a camera turn.
+- [medium] The frame after a gallery camera cut still changes visibly on
+  both backends as destination lighting arrives. Compare exposure, camera
+  irradiance and glass on the first two presented destination frames.
 - [low · one reading] Auto-exposure's first indoor stop after the lawn settled
   late on Direct3D 12 and not on Vulkan. Repeat it before treating it as a
   defect of `SdfExposure.Meter`.
