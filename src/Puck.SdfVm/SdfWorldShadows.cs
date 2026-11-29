@@ -1573,6 +1573,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
         public void ReleaseLayers() {
             EndRedraw();
+            ReleaseOptical();
             m_owner.RetirePair(pair: m_front);
             m_front = null;
             m_stands = false;
@@ -1983,7 +1984,6 @@ internal sealed class SdfWorldShadows : IDisposable {
 
         public void Dispose() {
             ReleaseLayers();
-            ReleaseOptical();
             foreach (var selection in m_selections) { selection.Dispose(); }
             m_selectionStorage.Dispose();
             m_owner.m_gpu.Bindings.DestroyPool(poolHandle: m_pool);
