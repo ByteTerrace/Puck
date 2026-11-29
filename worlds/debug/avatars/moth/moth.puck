@@ -93,8 +93,30 @@ looks [
     transition: {
       arrive: formMaterialize()
       leave: formDissolve()
-      switches [{ look: "moth", arrive: formAssemble(), leave: formShed() }]
+      switches [
+        { look: "moth", arrive: formAssemble(), leave: formShed() }
+        { look: "moth-bell", arrive: formAssemble(), leave: formShed() }
+      ]
     }
+  }
+  {
+    motion {
+      replayFrames: false
+      secondsPerFrame: 0
+      lanes [
+        0
+        maximum(bodyState($body, flightFuel) / 1000 * (0.2 + 0.8 * airPose[$body]), dashPose[$body])
+        maximum(bodyState($body, flightFuel) / 1000, dashPose[$body])
+        bootBoost[$body]
+      ]
+      poses {
+        blink: "state.blink.$body"
+      }
+    }
+    name: "moth-bell"
+    scale: 1
+    source: creation(prototypeId: `moth-bell`)
+    transition: formPieces()
   }
   {
     motion {
@@ -335,30 +357,30 @@ state {
   }
 }
 
+// The suits that carry a jetpack: the mech suit's two pods and the bell suit's bell (contract.puck).
+function wearsJetpack(body) = (bodyState(body, suit) == 1) or (bodyState(body, suit) == 3)
+
 // Fly: a player pressing rise without jump (the fly bindings, not Space or South, which press both) switches flight mode
-// on, so she takes off and climbs. Only the mech suit carries the jetpack. One rule over every player's body, a seat's
-// or a visitor's.
+// on, so she takes off and climbs. Only a suit with a jetpack flies. One rule over every player's body, a seat's or a
+// visitor's.
 rule "fly" {
-  when channel(each, rise) >= 1 and channel(each, jump) == 0 and bodyState(each, flightFuel) == 0 and bodyState(
-      each,
-      suit
-    ) == 1
+  when channel(each, rise) >= 1 and channel(each, jump) == 0 and bodyState(each, flightFuel) == 0 and wearsJetpack(each)
   mode: Level
   forEach: $players
   setBodyState(key: $each, state: "flightFuel", expression: 1000)
 }
 
-// Out of the mech suit she has no jetpack, so flight mode she wore when it came off ends.
+// Out of a jetpack suit she cannot fly, so flight mode she wore when it came off ends.
 rule "suit-off-flight" {
-  when bodyState(each, suit) != 1 and bodyState(each, flightFuel) > 0
+  when not wearsJetpack(each) and bodyState(each, flightFuel) > 0
   mode: Level
   forEach: $players
   setBodyState(key: $each, state: "flightFuel", expression: 0)
 }
 
-// The flight pose and wings deploy only in flight mode, in the mech suit; an ordinary jump keeps her upright.
+// The flight pose and wings deploy only in flight mode, in a jetpack suit; an ordinary jump keeps her upright.
 rule "airborne-on" {
-  when fact(each, Airborne) == 1 and bodyState(each, flightFuel) > 0 and bodyState(each, suit) == 1
+  when fact(each, Airborne) == 1 and bodyState(each, flightFuel) > 0 and wearsJetpack(each)
   mode: Edge
   forEach: airPose
   airPose[$each] = 1

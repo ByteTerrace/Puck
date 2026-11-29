@@ -23,7 +23,7 @@ import "contract"
 
 // What an importer binds: the creations its looks wear.
 exports {
-  reads [moth, $"moth-scout"]
+  reads [moth, $"moth-scout", $"moth-bell"]
 }
 
 // Her real head, about 0.26 m from crown to chin, sits recessed in the hood with dark lining round it.
@@ -58,6 +58,10 @@ let violetBandLeft = 12 // lavender left shoulder plates under their ivory bands
 let violetBandRight = 13 // lavender right shoulder plates under their ivory bands
 let violetPodLeft = 14 // lavender left back pod under its painted ivory bands, seams, vent and grey plate
 let violetPodRight = 15 // lavender right back pod under its painted ivory bands, seams, vent and grey plate
+// The bell suit has no pods, so it takes their two slots for its jetpack: the lavender shell under its seams and the ivory
+// collar under its seams.
+let bellShellSlot = 14
+let bellCollarSlot = 15
 let chestArmor = 16 // ivory chest slab round its lavender centre
 let plainIvory = 17 // ivory with no paints: the scout's dorsal plate
 let shinViolet = 18 // lavender greaves under their painted ivory arch bands, side panels and vents
@@ -90,6 +94,7 @@ function greaveGroup(isRight) = 43 + isRight * 10
 function bootGroup(isRight) = 44 + isRight * 10
 function toeGroup(isRight) = 45 + isRight * 10
 function podGroup(isRight) = 70 + isRight
+let bellGroup = 72
 
 // Wear is a faint floor on a pristine suit: its coverage stays under the primer's threshold except at the tightest
 // edges, where pale primer shows first, then the dark alloy.
@@ -289,9 +294,9 @@ let shoulderLowerOutline = [
   [0.85, -1]
 ]
 // The shoulder plates' paints, on violetBand: an ivory band along the upper plate's lower edge, and the lower plate
-// ivory above its lavender skirt. The scout's single plate carries the upper band alone.
-function shoulderPaints(side, ivoryPlate, scout) = concat(
-  [{ parent: $"shoulderSlab-{side}", type: "Box", position [0, -0.04, 0], scale [0.25, 0.026, 0.2], color: ivoryPlate }],
+// ivory above its lavender skirt. The scout's single plate carries the upper band alone; the bell suit's dome carries none.
+function shoulderPaints(side, ivoryPlate, scout, bell = false) = concat(
+  bell ? [] : [{ parent: $"shoulderSlab-{side}", type: "Box", position [0, -0.04, 0], scale [0.25, 0.026, 0.2], color: ivoryPlate }],
   scout ? [] : [
     { parent: $"shoulderSlabLower-{side}", type: "Box", position [0, 0.035, 0], scale [0.25, 0.034, 0.2], color: ivoryPlate }
   ]
@@ -301,6 +306,13 @@ function shoulderPaints(side, ivoryPlate, scout) = concat(
 // face.
 function gauntletPaints(side, isRight, lavenderPlate) = [
   { parent: $"bracer-{side}", type: "Box", position: mirrorX(isRight, [-0.11, 0, 0]), scale [0.09, 0.25, 0.2], color: lavenderPlate }
+  { parent: $"bracer-{side}", type: "Box", position: mirrorX(isRight, [0.12, 0.075, 0]), scale [0.03, 0.0075, 0.042], color: ventSlot }
+  { parent: $"bracer-{side}", type: "Box", position: mirrorX(isRight, [0.12, 0.04, 0]), scale [0.03, 0.0075, 0.042], color: ventSlot }
+]
+
+// The bell suit's gauntlet is lavender: an ivory panel over its outer face, carrying the two vent slots.
+function bellGauntletPaints(side, isRight, ivoryPlate) = [
+  { parent: $"bracer-{side}", type: "Box", position: mirrorX(isRight, [0.1, 0.02, 0]), scale [0.08, 0.16, 0.2], color: ivoryPlate }
   { parent: $"bracer-{side}", type: "Box", position: mirrorX(isRight, [0.12, 0.075, 0]), scale [0.03, 0.0075, 0.042], color: ventSlot }
   { parent: $"bracer-{side}", type: "Box", position: mirrorX(isRight, [0.12, 0.04, 0]), scale [0.03, 0.0075, 0.042], color: ventSlot }
 ]
@@ -342,9 +354,11 @@ function earPaints(lavenderPlate) = flatMap(
 // Both sides of the body: the left side is written out, and `standard/mirror` gives the right side its values from it.
 // `side` is "left" or "right" and `isRight` 0 or 1; `scout` cuts the scout suit's lighter frame.
 
-template mothLimbs(side, isRight, scout) {
+template mothLimbs(side, isRight, scout, bell) {
   // The scout's plates are narrower front to back and across.
   let slim = scout ? 0.86 : 1
+  // Only the mech suit hangs the two pods; the bell suit carries one central bell (`bellJetpack`) instead.
+  let pods = (scout == false) and (bell == false)
 
   shape Sweep $"upperArm-{side}" {
     id: 148 + isRight * 68
@@ -424,16 +438,30 @@ template mothLimbs(side, isRight, scout) {
     exponent: 3
   }
 
-  shape Prism $"shoulderSlab-{side}" {
-    id: 151 + isRight * 68
-    position: mirrorX(isRight, scout ? [-0.385, 1.545, 0.005] : [-0.395, 1.57, 0.005])
-    rotation: compose(halfTurn, mirrorRotation(isRight, [0, 0, -0.1305, 0.9914]), rotate([0, 1, 0], 90))
-    scale: scout ? [0.165, 0.11, 0.125] : [0.175, 0.115, 0.135]
-    material: bySide(isRight, violetBandLeft, violetBandRight)
-    group: upperArmGroup(isRight)
-    parent: $"upperArm-{side}"
-    profile { kind: "Convex", vertices: shoulderUpperOutline, cornerRadius: 0.15 }
-    rounding: 0.025
+  // The bell suit's upper plate is a rounded lavender dome over the lower plate, as its sheet draws the pauldron.
+  if bell {
+    shape Superellipsoid $"shoulderSlab-{side}" {
+      id: 151 + isRight * 68
+      position: mirrorX(isRight, [-0.405, 1.535, 0])
+      rotation: mirrorRotation(isRight, [0, 0, -0.1305, 0.9914])
+      scale [0.155, 0.12, 0.16]
+      material: bySide(isRight, violetBandLeft, violetBandRight)
+      group: upperArmGroup(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 2.5
+    }
+  } else {
+    shape Prism $"shoulderSlab-{side}" {
+      id: 151 + isRight * 68
+      position: mirrorX(isRight, scout ? [-0.385, 1.545, 0.005] : [-0.395, 1.57, 0.005])
+      rotation: compose(halfTurn, mirrorRotation(isRight, [0, 0, -0.1305, 0.9914]), rotate([0, 1, 0], 90))
+      scale: scout ? [0.165, 0.11, 0.125] : [0.175, 0.115, 0.135]
+      material: bySide(isRight, violetBandLeft, violetBandRight)
+      group: upperArmGroup(isRight)
+      parent: $"upperArm-{side}"
+      profile { kind: "Convex", vertices: shoulderUpperOutline, cornerRadius: 0.15 }
+      rounding: 0.025
+    }
   }
 
   if scout == false {
@@ -447,6 +475,20 @@ template mothLimbs(side, isRight, scout) {
       parent: $"upperArm-{side}"
       profile { kind: "Convex", vertices: shoulderLowerOutline, cornerRadius: 0.15 }
       rounding: 0.025
+    }
+  }
+
+  // The bell suit's cyan running light under the front of each pauldron.
+  if bell {
+    shape Box $"shoulderLight-{side}" {
+      id: 2100 + isRight * 20
+      position: mirrorX(isRight, [-0.43, 1.33, -0.118])
+      rotation: mirrorRotation(isRight, [0, 0.2588, 0, 0.9659])
+      scale [0.055, 0.009, 0.009]
+      material: bootCyan
+      group: upperArmGroup(isRight)
+      parent: $"upperArm-{side}"
+      rounding: 0.006
     }
   }
 
@@ -683,7 +725,45 @@ template mothLimbs(side, isRight, scout) {
     ]
   }
 
+  // The bell suit's thigh armor instead of the bare thigh's hip disc: a lavender plate over the thigh's front and outer
+  // side, an ivory plate over it above the knee, and a cyan running light on that plate's outer edge.
+  if bell {
+    shape Superellipsoid $"thighPlate-{side}" {
+      id: 2101 + isRight * 20
+      position: mirrorX(isRight, [-0.175, 0.905, -0.02])
+      rotation: mirrorRotation(isRight, [0, 0, -0.0872, 0.9962])
+      scale [0.112, 0.165, 0.115]
+      material: violet
+      group: thighGroup(isRight)
+      parent: $"thigh-{side}"
+      exponent: 3
+    }
+
+    shape Prism $"thighPlateLower-{side}" {
+      id: 2102 + isRight * 20
+      position: mirrorX(isRight, [-0.19, 0.85, -0.125])
+      rotation: halfTurn
+      scale [0.085, 0.06, 0.025]
+      material: skin
+      group: thighGroup(isRight)
+      parent: $"thigh-{side}"
+      profile { kind: "Convex", vertices [[-1, 1], [1, 1], [1, -0.3], [0.4, -1], [-0.4, -1], [-1, -0.3]], cornerRadius: 0.2 }
+      rounding: 0.01
+    }
+
+    shape Box $"thighLight-{side}" {
+      id: 2103 + isRight * 20
+      position: mirrorX(isRight, [-0.24, 0.855, -0.148])
+      scale [0.008, 0.036, 0.006]
+      material: bootCyan
+      group: thighGroup(isRight)
+      parent: $"thigh-{side}"
+      rounding: 0.005
+    }
+  }
+
   // The hip pivot: a large charcoal disc on the hip's axis, set on an ivory guard, both riding the thigh.
+  if bell == false {
   shape Prism $"hipGuard-{side}" {
     id: 175 + isRight * 68
     position: mirrorX(isRight, [-0.222, 1.05, 0])
@@ -708,6 +788,7 @@ template mothLimbs(side, isRight, scout) {
     group: thighGroup(isRight)
     parent: $"thigh-{side}"
     rounding: 0.01
+  }
   }
 
   // The knee piston, behind the knee: a cylinder on the thigh and a rod on the shin, both aimed at the hinge.
@@ -1097,6 +1178,9 @@ template mothLimbs(side, isRight, scout) {
       }
     }
 
+  }
+
+  if pods {
     // The thruster pod (`podAt`): one lavender shell cut flat against her back and on its inner face, bevelled over its
     // shoulder, with the nozzle in a dark well under it. Its plates' bands, seams and vent are paint (`podPaints`).
     shape Superellipsoid $"pod-{side}" {
@@ -1281,6 +1365,199 @@ template mothLimbs(side, isRight, scout) {
   }
 }
 
+// The bell suit's jetpack (suit-b.png): one lavender egg on her back between the shoulder armor and the upper pelvis,
+// slung from a charcoal yoke over her shoulder blades, an ivory collar plate round its foot, a recessed steel bell
+// nozzle in its base and a stack of three steel fins in a cyan-lit vent low on each side. Every shape rides the shell's
+// slot, so the pack comes off and goes back on as one rigid piece, and every cut is in its own group. Its seams and the
+// collar's are paint (`bellShellPaints`, `bellCollarPaints`).
+let bellAt = [0, 1.08, 0.37]
+let bellPivot = [0, 1.6, 0.2]
+let bellNozzleY = 0.85
+
+function bellShellPaints(lavenderSeam) = [
+  { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: lavenderSeam }
+  { parent: "bellShell", type: "Box", position [0, 0.135, 0], scale [0.6, 0.0035, 0.6], color: lavenderSeam }
+]
+// In the collar's frame, whose local y is her back's depth and local z points down.
+function bellCollarPaints(lavenderSeam) = [
+  { parent: "bellCollar", type: "Box", position [-0.135, 0.15, 0], scale [0.0035, 0.15, 0.2], color: lavenderSeam }
+  { parent: "bellCollar", type: "Box", position [0.135, 0.15, 0], scale [0.0035, 0.15, 0.2], color: lavenderSeam }
+  { parent: "bellCollar", type: "Box", position [0, 0.15, 0], scale [0.0035, 0.15, 0.2], color: lavenderSeam }
+]
+
+template bellJetpack() {
+  shape Superellipsoid "bellShell" {
+    id: 2200
+    position: bellAt
+    scale [0.29, 0.29, 0.215]
+    material: bellShellSlot
+    group: bellGroup
+    parent: "torso"
+    exponent: 2.3
+    // It sways back a little as flight mode deploys the pack and rolls with a banking turn, about the yoke.
+    swings [
+      swing("wings", [-1, 0, 0], 0.08, bellPivot) with { wave: "linear", phase: 0 }
+      swing("bank", [0, 0, -1], 0.04, bellPivot) with { wave: "linear", phase: 0 }
+    ]
+  }
+
+  // The narrower dome above, smoothly joined, so the shell reads as an egg wider at its foot.
+  shape Superellipsoid "bellDome" {
+    id: 2201
+    position [0, 1.32, 0.355]
+    scale [0.205, 0.31, 0.172]
+    material: bellShellSlot
+    blend: "SmoothUnion"
+    smooth: 0.12
+    group: bellGroup
+    parent: "bellShell"
+    exponent: 2.1
+  }
+
+  shape Prism "bellCollar" {
+    id: 2202
+    position [0, 0.92, 0.37]
+    rotation [0.7071068, 0, 0, 0.7071068]
+    scale [0.29, 0.19, 0.07]
+    material: bellCollarSlot
+    group: bellGroup
+    parent: "bellShell"
+    profile { kind: "Ellipse" }
+    rounding: 0.03
+  }
+
+  // The flat foot under the collar.
+  shape Box "bellFoot" {
+    id: 2203
+    position [0, 0.7, 0.37]
+    scale [0.4, 0.15, 0.4]
+    material: charcoal
+    blend: "Subtraction"
+    group: bellGroup
+    parent: "bellShell"
+  }
+
+  shape Cylinder "bellNozzle" {
+    id: 2204
+    position [0, bellNozzleY, 0.37]
+    scale [0.17, 0.028, 0.17]
+    material: pistonSteel
+    group: bellGroup
+    parent: "bellShell"
+    rounding: 0.01
+  }
+
+  shape Cylinder "bellBore" {
+    id: 2205
+    position [0, 0.86, 0.37]
+    scale [0.14, 0.09, 0.14]
+    material: jet
+    blend: "Subtraction"
+    group: bellGroup
+    parent: "bellShell"
+  }
+
+  shape Cylinder "bellGlow" {
+    id: 2206
+    position [0, 0.944, 0.37]
+    scale [0.13, 0.006, 0.13]
+    material: thrusterCyan
+    group: bellGroup
+    parent: "bellShell"
+  }
+
+  shape Cylinder "bellCore" {
+    id: 2207
+    position [0, 0.938, 0.37]
+    scale [0.055, 0.006, 0.055]
+    material: thrusterGlow
+    group: bellGroup
+    parent: "bellShell"
+  }
+
+  for (vent, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
+    shape Box $"bellVent-{vent.side}" {
+      id: 2210 + k * 10
+      position [vent.x * 0.27, 1.035, 0.39]
+      scale [0.07, 0.08, 0.1]
+      material: charcoal
+      blend: "Subtraction"
+      group: bellGroup
+      parent: "bellShell"
+    }
+
+    shape Box $"bellVentGlow-{vent.side}" {
+      id: 2211 + k * 10
+      position [vent.x * 0.225, 1.035, 0.39]
+      scale [0.006, 0.078, 0.095]
+      material: bootCyan
+      group: bellGroup
+      parent: "bellShell"
+    }
+
+    for (fin, f) in [0.98, 1.035, 1.09] {
+      shape Box $"bellFin-{vent.side}-{f}" {
+        id: 2212 + f + k * 10
+        position [vent.x * 0.27, fin, 0.39]
+        scale [0.055, 0.013, 0.1]
+        material: pistonSteel
+        group: bellGroup
+        parent: "bellShell"
+        rounding: 0.009
+      }
+    }
+  }
+
+  // The yoke over her shoulder blades, its two round steel fittings and the hub at its middle with its cyan light.
+  shape Sweep "bellYoke" {
+    id: 2230
+    position [-0.27, 1.52, 0.15]
+    material: charcoal
+    group: bellGroup
+    parent: "bellShell"
+    curve {
+      a [0, 0, 0]
+      b [0.27, 0.16, 0.08]
+      c [0.54, 0, 0]
+      radiusStart: 0.028
+      radiusEnd: 0.028
+    }
+  }
+
+  for (fitting, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
+    shape Cylinder $"bellFitting-{fitting.side}" {
+      id: 2231 + k
+      position [fitting.x * 0.27, 1.52, 0.17]
+      rotation [0.7071068, 0, 0, 0.7071068]
+      scale [0.042, 0.02, 0.042]
+      material: gunmetal
+      group: bellGroup
+      parent: "bellShell"
+      rounding: 0.006
+    }
+  }
+
+  shape Superellipsoid "bellHub" {
+    id: 2233
+    position [0, 1.6, 0.215]
+    scale [0.05, 0.045, 0.035]
+    material: charcoal
+    group: bellGroup
+    parent: "bellShell"
+    exponent: 3
+  }
+
+  shape Box "bellHubLight" {
+    id: 2234
+    position [0, 1.605, 0.25]
+    scale [0.009, 0.025, 0.006]
+    material: bootCyan
+    group: bellGroup
+    parent: "bellShell"
+    rounding: 0.005
+  }
+}
+
 // The mech suit's exhaust: each pod's leaves its nozzle 55 degrees back from straight down and narrows to two and a half
 // times its mouth, so in a straight-legged hover it passes behind the greaves rather than over them (sheet 10), and each
 // heel thruster's lens fires one, dark but for the air jump's boost. Each pod's is posed in its shell's frame.
@@ -1339,9 +1616,34 @@ function heelExhaust(side, seed) = {
 }
 let mechExhaust = [podExhaust("left", 0, 31), podExhaust("right", 1, 39), heelExhaust("left", 53), heelExhaust("right", 59)]
 
+// The bell's exhaust leaves its nozzle straight down, as wide as the bore, under the jets' lane.
+let bellExhaust = {
+  kind: "flow"
+  parent: "bellShell"
+  position [0, -0.56, 0]
+  rotation [0, 0, 0, 1]
+  halfExtent [0.22, 0.3, 0.22]
+  axis: 0.5
+  width: 0.09
+  spread: 2
+  fade: 1.5
+  noiseScale: 0.08
+  noiseDepth: 0.4
+  speed: 1.5
+  seed: 37
+  steps: 40
+  intensity: 150000
+  extinction: 1.2
+  pulseAmplitude: 0.04
+  pulseFrequency: 14
+  intensityLane: 1
+  ramp: exhaustRamp
+}
+let bellSuitExhaust = [bellExhaust, heelExhaust("left", 53), heelExhaust("right", 59)]
+
 // One suit: the frame below as the prototype `id`, its ivory plates, lavender plates and the lavender of its grooves in
 // the colours given; `scout` cuts the scout's lighter frame.
-template suitPrototype(id, ivoryPlate = "#F2C49A", lavenderPlate = "#744080", lavenderSeam = "#5E3468", scout = false) {
+template suitPrototype(id, ivoryPlate = "#F2C49A", lavenderPlate = "#744080", lavenderSeam = "#5E3468", scout = false, bell = false) {
 prototypes {
   allow PUCK133 "her wall toes solve after her ground feet on the same legs: on a face the ground feet have let go, and at a wall's foot the toes are meant to win"
   prototype $"{id}" {
@@ -1359,7 +1661,7 @@ prototypes {
       frames [mothBlinkFrame(headAt, headScale)]
       // The suit is pristine, as on the sheets: wear reaches only the tightest edges, and faintly.
       palette [
-        plateSlot(ivoryPlate, 71, creamUndercoat, paints: earPaints(lavenderPlate))
+        plateSlot(ivoryPlate, 71, creamUndercoat, paints: bell ? [] : earPaints(lavenderPlate))
         // The sole grooves, and the hood's ivory trim in the helmet's frame: a horseshoe round the face opening, its
         // ellipse projected along the face's forward axis; the throat opening leaves the helmet no surface below it.
         plateSlot(
@@ -1403,7 +1705,9 @@ prototypes {
                 stroke: 0.025
                 color: ivoryPlate
               }
-            ]
+            ],
+            // The bell suit's helmet vent: a dark slit at the crown's front.
+            bell ? [{ parent: "helmet", type: "Box", position [0, 0.235, 0.16], scale [0.045, 0.006, 0.04], color: ventSlot }] : []
           )
         )
         {
@@ -1502,9 +1806,9 @@ prototypes {
           coat: 0
         }
         // The shoulder plates, each side's in its plates' own frames.
-        plateSlot(lavenderPlate, 83, lilacUndercoat, roughness: 0.3, specular: 0.12, coat: 0.4, paints: shoulderPaints("left", ivoryPlate, scout))
-        plateSlot(lavenderPlate, 84, lilacUndercoat, roughness: 0.3, specular: 0.12, coat: 0.4, paints: shoulderPaints("right", ivoryPlate, scout))
-        // The back pods, each in its shell's frame.
+        plateSlot(lavenderPlate, 83, lilacUndercoat, roughness: 0.3, specular: 0.12, coat: 0.4, paints: shoulderPaints("left", ivoryPlate, scout, bell))
+        plateSlot(lavenderPlate, 84, lilacUndercoat, roughness: 0.3, specular: 0.12, coat: 0.4, paints: shoulderPaints("right", ivoryPlate, scout, bell))
+        // The back pods, each in its shell's frame; on the bell suit, the bell's lavender shell and its ivory collar.
         plateSlot(
           lavenderPlate,
           85,
@@ -1512,16 +1816,16 @@ prototypes {
           roughness: 0.3,
           specular: 0.12,
           coat: 0.4,
-          paints: scout ? [] : podPaints("left", 0, ivoryPlate, lavenderPlate, lavenderSeam)
+          paints: scout ? [] : (bell ? bellShellPaints(lavenderSeam) : podPaints("left", 0, ivoryPlate, lavenderPlate, lavenderSeam))
         )
         plateSlot(
-          lavenderPlate,
+          bell ? ivoryPlate : lavenderPlate,
           86,
-          lilacUndercoat,
+          bell ? creamUndercoat : lilacUndercoat,
           roughness: 0.3,
           specular: 0.12,
           coat: 0.4,
-          paints: scout ? [] : podPaints("right", 1, ivoryPlate, lavenderPlate, lavenderSeam)
+          paints: scout ? [] : (bell ? bellCollarPaints(lavenderSeam) : podPaints("right", 1, ivoryPlate, lavenderPlate, lavenderSeam))
         )
         // The chest slab's lavender centre, in the slab's frame, leaving the ivory border round it.
         plateSlot(
@@ -1530,7 +1834,9 @@ prototypes {
           creamUndercoat,
           roughness: 0.34,
           coat: 0.3,
-          paints: [
+          paints: bell ? [
+            { parent: "chestPlate", type: "Box", position [0, -0.08, 0], scale [0.075, 0.016, 0.2], color: lavenderPlate }
+          ] : [
             {
               parent: "chestSlab"
               type: "Prism"
@@ -1608,8 +1914,8 @@ prototypes {
           coat: 0
         }
         // The gauntlets, each in its own frame.
-        plateSlot(ivoryPlate, 94, creamUndercoat, paints: gauntletPaints("left", 0, lavenderPlate))
-        plateSlot(ivoryPlate, 95, creamUndercoat, paints: gauntletPaints("right", 1, lavenderPlate))
+        bell ? plateSlot(lavenderPlate, 94, lilacUndercoat, roughness: 0.3, specular: 0.12, coat: 0.4, paints: bellGauntletPaints("left", 0, ivoryPlate)) : plateSlot(ivoryPlate, 94, creamUndercoat, paints: gauntletPaints("left", 0, lavenderPlate))
+        bell ? plateSlot(lavenderPlate, 95, lilacUndercoat, roughness: 0.3, specular: 0.12, coat: 0.4, paints: bellGauntletPaints("right", 1, ivoryPlate)) : plateSlot(ivoryPlate, 95, creamUndercoat, paints: gauntletPaints("right", 1, lavenderPlate))
         {
           color: "#1F9BAE"
           roughness: 0.25
@@ -1744,7 +2050,7 @@ prototypes {
         position [0, 1.118, 0]
         rotation: halfTurn
         scale [0.17, 0.026, 0.1325]
-        material: brass
+        material: bell ? gunmetal : brass
         group: pelvisGroup
         parent: "pelvis"
         exponent: softness
@@ -1755,7 +2061,7 @@ prototypes {
         position [0, 1.126, -0.133]
         rotation: halfTurn
         scale [0.069, 0.027, 0.015]
-        material: brass
+        material: bell ? gunmetal : brass
         group: pelvisGroup
         parent: "pelvis"
         profile {
@@ -1806,19 +2112,53 @@ prototypes {
 
       // One flat chamfered slab over the chest; its ivory border and lavender centre are paint (chestArmor). The
       // scout's is smaller.
-      shape Prism "chestSlab" {
-        id: 3
-        position [0, 1.38, -0.1]
-        rotation: halfTurn
-        scale: scout ? [0.15, 0.14, 0.045] : [0.175, 0.165, 0.055]
-        material: chestArmor
-        group: torsoGroup
-        parent: "torso"
-        profile {
-          kind: "ChamferedRectangle"
-          cornerRadius: 0.3
+      if bell {
+        // The bell suit's chest: a broad ivory plate over the pectorals, its lavender band painted along its foot, and two
+        // ivory plates stepping down over the waist, each standing proud of the one below.
+        shape Prism "chestPlate" {
+          id: 3
+          position [0, 1.405, -0.105]
+          rotation: halfTurn
+          scale [0.185, 0.105, 0.05]
+          material: chestArmor
+          group: torsoGroup
+          parent: "torso"
+          profile {
+            kind: "Convex"
+            vertices [[-0.75, 1], [0.75, 1], [1, 0.45], [0.8, -0.55], [0.35, -1], [-0.35, -1], [-0.8, -0.55], [-1, 0.45]]
+            cornerRadius: 0.12
+          }
+          rounding: 0.015
         }
-        rounding: 0.012
+
+        for (ab, k) in [{ y: 1.275, z: -0.112, half [0.12, 0.035, 0.035] }, { y: 1.205, z: -0.108, half [0.1, 0.032, 0.032] }] {
+          shape Prism $"abPlate-{k}" {
+            id: 2240 + k
+            position [0, ab.y, ab.z]
+            rotation: halfTurn
+            scale: ab.half
+            material: plainIvory
+            group: torsoGroup
+            parent: "torso"
+            profile { kind: "Convex", vertices [[-1, 1], [1, 1], [0.85, -1], [-0.85, -1]], cornerRadius: 0.2 }
+            rounding: 0.01
+          }
+        }
+      } else {
+        shape Prism "chestSlab" {
+          id: 3
+          position [0, 1.38, -0.1]
+          rotation: halfTurn
+          scale: scout ? [0.15, 0.14, 0.045] : [0.175, 0.165, 0.055]
+          material: chestArmor
+          group: torsoGroup
+          parent: "torso"
+          profile {
+            kind: "ChamferedRectangle"
+            cornerRadius: 0.3
+          }
+          rounding: 0.012
+        }
       }
 
       shape Superellipsoid "neckYoke" {
@@ -1866,7 +2206,7 @@ prototypes {
         position [0, 1.585, -0.09]
         rotation: compose(halfTurn, [diagonal, 0, 0, diagonal])
         scale [0.1, 0.095, 0.03]
-        material: brass
+        material: bell ? charcoal : brass
         group: torsoGroup
         parent: "torso"
         profile {
@@ -1973,6 +2313,46 @@ prototypes {
         }
       }
 
+      if bell {
+        // The bell suit's helmet: a lavender cup standing out of each ivory ear mount, which shows as its rim, and an ivory
+        // cheek guard down each side of the face opening with a cyan diamond light on its face.
+        for (ear, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
+          shape Cylinder $"earCup-{ear.side}" {
+            id: 2250 + k
+            position [ear.x * 0.3, 1.7295, 0.01575]
+            rotation: compose(halfTurn, [0, 0, diagonal, diagonal])
+            scale [0.076, 0.032, 0.076]
+            rounding: 0.012
+            material: violet
+            group: hoodGroup
+            parent: "helmet"
+          }
+
+          shape Prism $"cheekGuard-{ear.side}" {
+            id: 2252 + k
+            position [ear.x * 0.2, 1.63, -0.19]
+            rotation: compose(rotate([0, 1, 0], ear.x * -35), halfTurn)
+            scale [0.05, 0.085, 0.022]
+            material: skin
+            group: hoodGroup
+            parent: "helmet"
+            profile { kind: "Convex", vertices [[-1, 1], [1, 1], [0.9, -0.4], [0, -1], [-0.9, -0.4]], cornerRadius: 0.2 }
+            rounding: 0.008
+          }
+
+          shape Prism $"cheekLight-{ear.side}" {
+            id: 2254 + k
+            position [ear.x * 0.214, 1.615, -0.21]
+            rotation: compose(rotate([0, 1, 0], ear.x * -35), halfTurn)
+            scale [0.012, 0.02, 0.006]
+            material: bootCyan
+            group: hoodGroup
+            parent: "helmet"
+            profile { kind: "Polygon", sides: 4 }
+          }
+        }
+      }
+
       mothHead(headScale, headAt, "helmet", rust, leather, ivory, umber, jet, pearl, ink)
 
       // The braid roots under the lock beside her right cheek as one smooth tapering root, then plaits as three twisted
@@ -2040,8 +2420,12 @@ prototypes {
         exponent: softness
       }
 
-      mothLimbs("left", 0, scout)
-      mothLimbs("right", 1, scout)
+      mothLimbs("left", 0, scout, bell)
+      mothLimbs("right", 1, scout, bell)
+
+      if bell {
+        bellJetpack()
+      }
 
       drivers [
         // A gentle tread while the medium hold carries her shoulders at the surface.
@@ -2249,7 +2633,7 @@ prototypes {
         // she steps out running.
         progressLayer(name: "mantle", row: "mantlePose")
       ]
-      volumes: scout ? [] : mechExhaust
+      volumes: scout ? [] : (bell ? bellSuitExhaust : mechExhaust)
       effectors [
         {
           name: "foot-left"
@@ -2399,3 +2783,7 @@ suitPrototype(id: "moth")
 
 // The scout suit: bone plates over teal, the lighter frame with no flight in it.
 suitPrototype(id: "moth-scout", ivoryPlate: "#E6DFCF", lavenderPlate: "#2E7A80", lavenderSeam: "#215C61", scout: true)
+
+// The bell suit (suit-b.png): the mech suit's lavender and ivory, its chest, pauldrons, thighs, gauntlets and helmet refit
+// after the sheet, and one central bell jetpack on its back in place of the pods.
+suitPrototype(id: "moth-bell", bell: true)

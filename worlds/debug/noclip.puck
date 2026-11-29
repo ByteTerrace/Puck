@@ -9,7 +9,8 @@ import "../standard/kits"
 // engine steps her out to the nearest free pose up or sideways, never down through the floor.
 //
 // The kit assignment reads one register, so its selector reads `form`, the suit register plus two while noclip is on
-// (0 her body, 1 the mech suit, 2 and 3 the same with noclip on, 6 the scout suit and 7 it with noclip on), which a rule
+// (0 her body, 1 the mech suit, 2 and 3 the same with noclip on, 6 the scout suit and 7 it with noclip on, 8 the bell
+// suit and 9 it with noclip on), which a rule
 // keeps in step with both; a craft (../standard/ship.puck's register, on the launch field's ship) is form 4 whatever the
 // other two hold, and 5 while its `space` register says nothing pulls it, as craft-form.puck has it on the moon, so a
 // ship crossing the sky seam either way keeps the form it flew in. The look assignment reads the same register, and
@@ -43,7 +44,7 @@ state {
       name: "form"
       kind: "Counter"
       initial: 1
-      envelope { $type: "set", values [0, 1, 2, 3, 4, 5, 6, 7] }
+      envelope { $type: "set", values [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }
     }
   ]
 }
@@ -59,6 +60,8 @@ looks {
           { value: 2, row: "moth-pilot" }
           { value: 6, row: "moth-scout" }
           { value: 7, row: "moth-scout" }
+          { value: 8, row: "moth-bell" }
+          { value: 9, row: "moth-bell" }
           { value: 4, row: "ship" }
           { value: 5, row: "ship" }
         ]
@@ -79,6 +82,8 @@ kits {
           { value: 3, row: "noclip" }
           { value: 6, row: "scout" }
           { value: 7, row: "noclip" }
+          { value: 8, row: "bell" }
+          { value: 9, row: "noclip" }
           { value: 4, row: "ship" }
           { value: 5, row: "ship-space" }
         ]
@@ -137,7 +142,8 @@ kits {
   ]
 }
 
-// Keeps every body's `form` the suit register plus two while noclip is on (6 in the scout suit, 7 with noclip on), 4 on
+// Keeps every body's `form` the suit register plus two while noclip is on (6 in the scout suit, 7 with noclip on, 8 in
+// the bell suit, 9 with noclip on), 4 on
 // a craft and 5 on a craft in space. Rules run before the tick's kit selection, so a toggle moves her kit the tick it
 // lands. The gate and the write read one local, so the work sheet sees that a firing closes its own gate and prices the
 // rule by the registers that move.
@@ -148,6 +154,7 @@ rule "noclip-form" {
       (1 - bodyState(each, craft)) *
       (
         (bodyState(each, suit) == 2) ? (6 + bodyState(each, noclip)) :
+        (bodyState(each, suit) == 3) ? (8 + bodyState(each, noclip)) :
         (bodyState(each, suit) + 2 * bodyState(each, noclip))
       )
     )
@@ -161,7 +168,7 @@ rule "noclip-form" {
 // In the suit, noclip holds flight mode on, so she wears her flight pose while she flies through things and hovers
 // where she switches noclip off. Out of the suit she has no flight pack (suit-toggle.puck), so she falls when it ends.
 rule "noclip-flight" {
-  when bodyState(each, noclip) == 1 and bodyState(each, suit) == 1 and bodyState(each, flightFuel) == 0
+  when bodyState(each, noclip) == 1 and ((bodyState(each, suit) == 1) or (bodyState(each, suit) == 3)) and bodyState(each, flightFuel) == 0
   mode: Level
   forEach: $bodies
   setBodyState(key: $each, state: "flightFuel", expression: 1000)
