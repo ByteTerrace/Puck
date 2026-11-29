@@ -389,6 +389,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_VISIBILITY_KIND_SHIFT", value: SdfVisibility.KindShift);
         declarations.Bits(name: "SDF_VISIBILITY_SOURCE_MASK", value: SdfVisibility.SourceMask);
         declarations.Count(name: "SDF_VISIBILITY_GROUP_EDGE", value: SdfVisibility.GroupEdgePixels);
+        declarations.Count(name: "SDF_SURFACE_TILE_EDGE", value: SdfWorldPackage.SurfaceTileEdge);
         declarations.Count(name: "SDF_SHADE_BINS", value: SdfWorldPackage.ShadeBins);
         declarations.Count(name: "SDF_SHADE_TILE_HEADER_WORDS", value: SdfWorldPackage.ShadeTileHeaderWords);
         declarations.Count(name: "SDF_SHADE_TILE_LIGHT_WORDS", value: SdfWorldPackage.ShadeTileLightWords);

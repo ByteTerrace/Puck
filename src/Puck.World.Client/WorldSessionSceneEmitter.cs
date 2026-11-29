@@ -483,6 +483,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 // screen-space reflections its temporal views trace.
                 ShadowTexels = WorldRenderSettings.ResolveShadowTexels(row: Session?.ShadowTexels),
                 Reflections = ((Session is { } reflecting) ? reflecting.Reflections : m_mirror.Definition.Render.Reflections),
+                SurfaceQuality = ((Session is { } surfacing) ? surfacing.SurfaceQuality : m_mirror.Definition.Render.Surface),
                 IndirectSources = environment.Indirect.Gains.Sources,
                 IndirectGains = environment.Indirect.Gains,
                 IndirectBounces = environment.Indirect.Bounces,

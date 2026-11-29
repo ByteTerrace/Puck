@@ -872,9 +872,11 @@ program with a glass shape (`SdfProgram.HasGlass`) inserts `glass-clear` →
 raster wrote in, and every later reader of the lit image reads `glassLit` where
 the glass tiles show a pixel's tile (`frame/sdf-glass-tiles.hlsli`). A view of a frame that runs authored programs inserts
 `views-filter` → `views-bins` before `views`, which then shades in bins
-(`SdfWorldPackage.WithBins`, [authored shading](references/authored-shading.md#per-program-views-and-glass-kernels)). The surface and
-views passes share one head and entry (`passes/sdf-pixel-pass.hlsli`,
-`passes/sdf-pixel-entry.hlsli`) and call no field query. The table in
+(`SdfWorldPackage.WithBins`, [authored shading](references/authored-shading.md#per-program-views-and-glass-kernels)). The surface pass
+runs a 16×16 shared-tile stage (`SdfWorldPackage.SurfaceTileEdge`,
+`passes/sdf-world-surface.comp.hlsl`), while `views` and `views-filter` share
+`passes/sdf-pixel-entry.hlsli`; all three share `passes/sdf-pixel-pass.hlsli`
+and call no field query. The table in
 [kernels](references/kernels.md#the-frame) says what each writes.
 
 The mesh bake's kernels (`sdf-mesh-bake-mask`, and the two samplers that share
@@ -892,8 +894,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 `gpu-work=[…]` counts, each job's GPU time measured by its own timestamps.
 
 - **AO and soft shadows are estimated in the surface pass and filtered in
-  views.** The estimates (`sdfMeshAmbient`, `sdfMeshShadow` and their shared
-  4×4 tap pattern `sdfMeshPattern`, `passes/sdf-surface-stage.hlsli`) are the
+  views.** The estimates (`sdfMeshAmbient`, `sdfMeshShadowFilter` and their shared
+  4×4 tap pattern `sdfMeshPattern`, `passes/sdf-surface-stage.hlsli`, configured by
+  `SdfSurfaceQuality` in `passGroup.surfaceQuality`) are the
   surface pass's, written into the visibility record; views only averages them
   over a 4×4 window (`sdfViewsFilter`, `passes/sdf-views-filter.hlsli`) before
   shading. A wrong occlusion or shadow value (a dark band, a missing crease,

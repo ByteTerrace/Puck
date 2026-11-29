@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/b8e28a78bfb0a4d170a40f33eb9bfa85b0368724b93e0ed5fd7e5725dd923da7). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/42e1da345bddbdc7c99004378e816ba7dad54c52221140b0f26a7b28df2c8575). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -265,28 +265,29 @@ struct SdfSkyPass {
     [[vk::offset(3388)]] uint _pad3388;
     [[vk::offset(3392)]] float4 skyViews[40];
     [[vk::offset(4032)]] float3 stampFade;
-    [[vk::offset(4044)]] float tanHalfFieldOfView;
-    [[vk::offset(4048)]] uint temporal;
-    [[vk::offset(4052)]] float toonMode;
-    [[vk::offset(4056)]] uint viewBase;
-    [[vk::offset(4060)]] uint _pad4060;
-    [[vk::offset(4064)]] float3 viewForward;
-    [[vk::offset(4076)]] uint _pad4076;
-    [[vk::offset(4080)]] float3 viewPosition;
+    [[vk::offset(4044)]] uint _pad4044;
+    [[vk::offset(4048)]] uint4 surfaceQuality;
+    [[vk::offset(4064)]] float tanHalfFieldOfView;
+    [[vk::offset(4068)]] uint temporal;
+    [[vk::offset(4072)]] float toonMode;
+    [[vk::offset(4076)]] uint viewBase;
+    [[vk::offset(4080)]] float3 viewForward;
     [[vk::offset(4092)]] uint _pad4092;
-    [[vk::offset(4096)]] float3 viewRight;
+    [[vk::offset(4096)]] float3 viewPosition;
     [[vk::offset(4108)]] uint _pad4108;
-    [[vk::offset(4112)]] float3 viewUp;
-    [[vk::offset(4124)]] uint viewportCount;
-    [[vk::offset(4128)]] uint4 viewsRate;
-    [[vk::offset(4144)]] uint workCounterRow;
-    [[vk::offset(4148)]] uint workCounterRowDetail;
-    [[vk::offset(4152)]] uint _pad4152;
-    [[vk::offset(4156)]] uint _pad4156;
-    [[vk::offset(4160)]] float4 worldLanes;
+    [[vk::offset(4112)]] float3 viewRight;
+    [[vk::offset(4124)]] uint _pad4124;
+    [[vk::offset(4128)]] float3 viewUp;
+    [[vk::offset(4140)]] uint viewportCount;
+    [[vk::offset(4144)]] uint4 viewsRate;
+    [[vk::offset(4160)]] uint workCounterRow;
+    [[vk::offset(4164)]] uint workCounterRowDetail;
+    [[vk::offset(4168)]] uint _pad4168;
+    [[vk::offset(4172)]] uint _pad4172;
+    [[vk::offset(4176)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa32899D45 : register(b0, space3);
-#define passGroup passGroupIsa32899D45
+[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa9F499F9B : register(b0, space3);
+#define passGroup passGroupIsa9F499F9B
 [[vk::binding(1, 3)]] Texture2D<float4> skyViewImages[8] : register(t1, space3);
 [[vk::binding(9, 3)]] Texture2D<float4> lit : register(t9, space3);
 [[vk::binding(10, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t10, space3);

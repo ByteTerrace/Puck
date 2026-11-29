@@ -372,6 +372,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         link.SubmitSessionLever(lever: WorldSessionLevers.FarShadowPolicy(preset: preset), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.ShadowTexelsPolicy(preset: preset), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.ReflectionsPolicy(reflections: preset.Reflections), principal: principal);
+        link.SubmitSessionLever(lever: WorldSessionLevers.SurfaceQualityPolicy(surface: preset.Surface), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.IndirectBudgetPolicy(preset: preset), principal: principal);
         link.SubmitSessionLever(lever: new WorldSessionLever(Section: WorldSection.Render, Name: WorldSessionLevers.NestedTable, A: 0d, View: table), principal: principal);
         SubmitLever(

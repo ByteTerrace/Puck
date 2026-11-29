@@ -48,6 +48,9 @@ public readonly record struct SdfFrameSettings {
     /// temporal view's fragment traces (<c>SdfWorldPackage.WithReflections</c>) at the setting's cell and within its step
     /// budget. Absent, every view reflects the irradiance volume alone.</summary>
     public SdfScreenReflections? Reflections { get; init; }
+    /// <summary>The surface and glass shading sample rates and tap budgets (<c>render.surface</c> or the device table's row).
+    /// Absent runs <see cref="SdfSurfaceQuality.Default"/>.</summary>
+    public SdfSurfaceQuality? SurfaceQuality { get; init; }
     /// <summary>The display transform every view of the frame that converts for the display puts its exposed light
     /// through before the encode (<c>render.tone</c>, the display pass); the default applies no curve.</summary>
     public SdfToneCurve Tone { get; init; }

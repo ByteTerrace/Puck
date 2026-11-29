@@ -831,7 +831,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         SdfWorldPackage.Parts.ViewsProbes or SdfWorldPackage.Parts.GlassProbes => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.ViewsProbeRate).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), recording.Height.CeilingDivide(divisor: SdfWorldPackage.ViewsProbeRate).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels)),
                         // One invocation a render pixel, a group a tile of the field pass.
                         SdfWorldPackage.Parts.Field => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge), recording.Height.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge)),
-                        _ => (recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels)),
+                        _ => (recording.Width.CeilingDivide(divisor: SdfWorldPackage.SurfaceTileEdge), recording.Height.CeilingDivide(divisor: SdfWorldPackage.SurfaceTileEdge)),
                     };
 
                     if (m_writesReflectionDepth) {

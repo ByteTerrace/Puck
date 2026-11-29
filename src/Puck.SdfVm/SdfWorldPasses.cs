@@ -903,8 +903,10 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     internal SdfShadeDispatch CommitShadePlan(string instance, SdfFrame frame, uint width, uint height, int tableLights, UInt128 lightMask, bool glass = false) {
         var entry = Refresh(instance: instance);
         var residency = entry.View?.Residency;
+        var glassPrograms = (glass ? residency?.Tables?.GlassShadePrograms(frame: frame) : null);
         var plan = SdfShadeDispatch.For(previous: (glass ? entry.GlassPlan : entry.ShadePlan), frame: frame, glass: glass, height: height, tableLights: tableLights,
-            lightMask: lightMask, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: (!glass && (residency?.ShadesInBins ?? false)));
+            lightMask: lightMask, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: (!glass && (residency?.ShadesInBins ?? false)),
+            glassPrograms: glassPrograms);
 
         if (glass) { entry.GlassPlan = plan; } else { entry.ShadePlan = plan; }
         return plan;

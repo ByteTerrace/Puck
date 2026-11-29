@@ -130,6 +130,7 @@
 #define SDF_VISIBILITY_KIND_SHIFT        30u
 #define SDF_VISIBILITY_SOURCE_MASK       0x3FFFFFFFu
 #define SDF_VISIBILITY_GROUP_EDGE        8u
+#define SDF_SURFACE_TILE_EDGE            16u
 #define SDF_SHADE_BINS                   2u
 #define SDF_SHADE_TILE_HEADER_WORDS      6u
 #define SDF_SHADE_TILE_LIGHT_WORDS       8u
