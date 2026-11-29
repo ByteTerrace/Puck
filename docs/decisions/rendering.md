@@ -482,6 +482,15 @@ the bounce. The support includes the surface normal offset. This lets the
 renderer omit cells in empty space while preserving potential indirect light
 paths. An explicit full-volume convergence still fills every cell.
 
+An author can name a placement subtree for local inspection. We considered
+masking draw calls and projecting the delivered scene before it declares its
+readers. A draw mask leaves the screen binder, lighting and bake planner
+working for an absent exhibit. `WorldPresentationFrames` supplies the visible
+rows to those consumers together. Spatial children and attached placements
+follow their parent. The `presenting` block gives rows emitted by a template
+one owner even when they use world coordinates. Face indices and body-look
+indices keep their authority assignments as the presentation changes.
+
 ## A raster pass draws only what it can show
 
 Every raster pass skips the mesh draws it cannot show any of, by a world box per

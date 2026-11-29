@@ -158,6 +158,14 @@
             "$ref": "./common.schema.json#/$defs/WorldPlacementShift",
             "description": "The placement\u0027s shift facet (see WorldPlacementShift): the row\u0027s root moves by an offset read from state, or null for a row that stays where it is placed. Omitted from the wire when null.",
             "default": null
+          },
+          "presentationFrame": {
+            "description": "The placement whose presentation includes this row, independent of its coordinates.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [

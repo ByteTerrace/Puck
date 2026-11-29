@@ -648,8 +648,12 @@ public static partial class WorldDocumentEmitter {
         var id = block.Identifier;
 
         if (TryLowerCompositionEndpointBlock(block: block, parent: parent, scope: scope)) { return; }
+        if (id == "presenting" && ReferenceEquals(parent, scope.Annotations.GetValueOrDefault("WorldDocumentRoot"))) {
+            LowerRowGroup(block, parent, scope, "presentationFrame", PresentationRows);
+            return;
+        }
         if ((id == "group") && (block.Target is null) && (scope.Annotations.GetValueOrDefault(key: PrototypeRowKey) is true)) {
-            LowerShapeGroup(block: block, parent: parent, scope: scope);
+            LowerRowGroup(block, parent, scope, "group", ShapeRows);
             return;
         }
 
@@ -1024,29 +1028,35 @@ public static partial class WorldDocumentEmitter {
     // place, and every shape they write joins the group by its name, which the creation numbers when its document is
     // canonicalized (WorldDocumentMembers.NumberNamedGroups). A group composes in a scope of its own, so its booleans
     // reach only its own members (CreationStampEmitter.GroupRuns). A shape that names a group of its own keeps it.
-    private static void LowerShapeGroup(BlockNode block, JsonObject parent, DocumentScope scope) {
-        var name = DocumentLowering.ResolveBlockName(block: block, scope: scope);
+    private static readonly string[][] ShapeRows = [["shapes"]];
+    private static readonly string[][] PresentationRows = [["placements"], ["screens"], ["looks"], ["render", "lighting", "lights"]];
+    private static JsonArray? GroupRows(JsonObject root, string[] path) {
+        JsonNode? node = root;
+        foreach (var name in path) { node = (node as JsonObject)?[name]; }
+        return node as JsonArray ?? (node as JsonObject)?["rows"] as JsonArray;
+    }
 
+    private static void LowerRowGroup(BlockNode block, JsonObject parent, DocumentScope scope, string member, string[][] paths) {
+        var name = DocumentLowering.ResolveBlockName(block: block, scope: scope);
         if (name is not { Length: > 0 }) {
-            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: "A shape group is named: write 'group \"name\" { … }'.", span: block.Span);
+            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"'{block.Identifier}' requires a name.", span: block.Span);
             return;
         }
-
-        var start = ((parent["shapes"] as JsonArray)?.Count ?? 0);
-        var active = scope;
-
-        foreach (var statement in block.Statements) {
-            if (statement is LetNode binding) {
-                active = DocumentLowering.BindLocalLet(binding: binding, scope: active);
-                continue;
+        var starts = Array.ConvertAll(paths, path => GroupRows(parent, path)?.Count ?? 0);
+        LowerMembers(block, parent, scope);
+        for (var i = 0; i < paths.Length; i++) {
+            if (GroupRows(parent, paths[i]) is not { } rows) { continue; }
+            for (var row = starts[i]; row < rows.Count; row++) {
+                if (rows[row] is JsonObject item && !item.ContainsKey(member)) { item[member] = name; }
             }
-            ProcessStatement(scope: active, statement: statement, target: parent);
         }
-        if (parent["shapes"] is not JsonArray shapes) { return; }
-        for (var index = start; (index < shapes.Count); index++) {
-            if ((shapes[index] is JsonObject shape) && !shape.ContainsKey(propertyName: "group")) {
-                shape["group"] = name;
-            }
+    }
+
+    private static void LowerMembers(BlockNode block, JsonObject parent, DocumentScope scope) {
+        var active = scope;
+        foreach (var statement in block.Statements) {
+            if (statement is LetNode binding) { active = DocumentLowering.BindLocalLet(binding: binding, scope: active); }
+            else { ProcessStatement(statement, parent, active); }
         }
     }
     private static JsonObject LowerBlockToObject(BlockNode block, DocumentScope scope) {
@@ -1063,19 +1073,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         var obj = new JsonObject();
-        var active = scope;
-
-        foreach (var stmt in block.Statements) {
-            if (stmt is LetNode binding) {
-                active = DocumentLowering.BindLocalLet(binding: binding, scope: active);
-                continue;
-            }
-            ProcessStatement(
-                scope: active,
-                statement: stmt,
-                target: obj
-            );
-        }
+        LowerMembers(block, obj, scope);
         return obj;
     }
     private static JsonNode? LowerExpression(ExpressionNode expr, DocumentScope scope, string? fieldKey = null) =>

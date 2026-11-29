@@ -89,6 +89,11 @@ public sealed class WorldBodyStampCensus {
 
     internal static bool TryResolveLook(WorldDefinition definition, WorldLook look, string? placementId,
         [NotNullWhen(true)] out WorldPrototype? creation, out float scale) {
+        if (look.PresentationFrame is { } frame && WorldDefinitionRows.FindPlacement(definition.Placements, frame) is null) {
+            creation = null;
+            scale = 1f;
+            return false;
+        }
         var placementScale = 1f;
         string? prototypeId = null;
 
@@ -126,29 +131,14 @@ public sealed class WorldBodyStampCensus {
     // placement scale, the look scale, and the body's own live scale (see LiveBodyScale) — the same bodies.scale register
     // WorldPopulation.SyncBodyScale reads server-side.
     private WorldCreationInstances.BodyStamp? ResolveStampCreation(IWorldStampSource source, WorldDefinition definition, int index) {
-        var liveScale = LiveBodyScale(
-            definition: definition,
-            index: index,
-            source: source
-        );
-
+        var look = source.Look(index);
+        if (!TryResolveLook(definition, look, source.PlacementId(index), out var creation, out var scale)) {
+            if (index < m_reads.Length) { m_reads[index]?.Release(); }
+            return null;
+        }
+        var liveScale = LiveBodyScale(source, definition, index);
         m_bakedScale[index] = liveScale;
-
-        return (TryResolveCreation(
-            creation: out var creation,
-            definition: definition,
-            index: index,
-            scale: out var scale,
-            source: source
-        )
-            ? new WorldCreationInstances.BodyStamp(
-                BodyIndex: index,
-                Creation: creation,
-                Scale: (scale * liveScale),
-                Look: source.Look(index: index)
-            )
-            : null
-        );
+        return new WorldCreationInstances.BodyStamp(BodyIndex: index, Creation: creation, Scale: scale * liveScale, Look: look);
     }
 
     /// <summary>Refreshes the census from a source's active entities. Called at each rebuild.</summary>

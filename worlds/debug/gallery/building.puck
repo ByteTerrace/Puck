@@ -74,53 +74,87 @@ template galleryBuilding(frame, floors, home = "") {
   let panels = (has.portals ? panelTerminals(galleryPanelsIn(frame)) : [])
 
   if has.holiday {
-    galleryHoliday(frame: frame)
+    presenting "gallery-module-holiday" {
+      galleryHoliday(frame: frame)
+    }
   }
   if has.toybox {
-    galleryToybox(frame: frame, home: home)
+    presenting "gallery-module-toybox" {
+      galleryToybox(frame: frame, home: home)
+    }
   }
   if has.tree {
-    galleryTree(frame: frame)
+    presenting "gallery-module-tree" {
+      galleryTree(frame: frame)
+    }
   }
   if has.climbingWall {
-    galleryClimbingWall(frame: frame)
+    presenting "gallery-module-climbingWall" {
+      galleryClimbingWall(frame: frame)
+    }
   }
   if has.rentals {
-    galleryRentals(frame: frame, home: home)
+    presenting "gallery-module-rentals" {
+      galleryRentals(frame: frame, home: home)
+    }
   }
   if (has.tree or has.rentals or has.wonder) {
     galleryWonderRegisters()
   }
   gallerySizeField(frame: frame, has: has)
   if has.wonder {
-    galleryWonder(frame: frame)
+    presenting "gallery-module-wonder" {
+      galleryWonder(frame: frame)
+    }
   }
   if has.mouseHouse {
-    galleryMouseHouse(frame: frame)
+    presenting "gallery-module-mouseHouse" {
+      galleryMouseHouse(frame: frame)
+    }
   }
   if has.stewards {
-    galleryStewards(frame: frame)
+    presenting "gallery-module-stewards" {
+      galleryStewards(frame: frame)
+    }
   }
   if has.portals {
-    galleryPortals(frame: frame)
+    presenting "gallery-module-portals" {
+      galleryPortals(frame: frame)
+    }
   }
   if has.timePuzzles {
-    galleryTimePuzzles(frame: frame)
+    presenting "gallery-module-timePuzzles" {
+      galleryTimePuzzles(frame: frame)
+    }
   }
   if has.gameStations {
-    galleryGames(frame: frame)
+    presenting "gallery-module-gameStations" {
+      galleryGames(frame: frame)
+    }
   }
 
   // The root every row of the building stands under. A world places the building by placing this row.
   placements {
     frameRoot(id: "gallery", frame: frame)
+    for item in galleryModuleFrames {
+      placement $"gallery-module-{item.name}" {
+        prototype: "place"
+        position [0, 0, 0]
+        parent: "gallery"
+        presentationFrame: ((item.floor < 0) ? "gallery" : $"gallery-floor-{item.floor}")
+      }
+    }
   }
   galleryHall(frame: frame, has: has)
   if has.lifts {
-    galleryLifts(frame: frame)
+    presenting "gallery-module-lifts" {
+      galleryLifts(frame: frame)
+    }
   }
   if has.displays {
-    galleryDisplayModule(frame: frame, terminals: panels)
+    presenting "gallery-module-displays" {
+      galleryDisplayModule(frame: frame, terminals: panels)
+    }
   } else if length(panels) > 0 {
     terminalPlay(terminals: panels)
   }
@@ -307,6 +341,7 @@ template galleryHall(frame, has) {
       placement $"hall-switch-{k}" {
         prototype: "hall-switch-on"
         parent: "gallery"
+        presentationFrame: $"gallery-floor-{k}"
         position [galleryEast, galleryFloor[k], switchZ]
         yawDegrees: 90
         respond [
@@ -320,6 +355,7 @@ template galleryHall(frame, has) {
     placement "stair-pendant" {
       prototype: "stair-pendant-on"
       parent: "gallery"
+        presentationFrame: "gallery-floor-1"
       position: stairPendantAt
       respond [
         {
@@ -481,6 +517,24 @@ template galleryHall(frame, has) {
   })
 
   commands [
+    {
+      name: "gallery.module"
+      help: "Show or hide an exhibit module locally while the gallery runs."
+      parameters [
+        { name: "module", kind: Choice, values: map(galleryModuleFrames, item => item.name) }
+        { name: "state", kind: Choice, values ["on", "off"] }
+      ]
+      lines ["view.frame gallery-module-{module} {state}"]
+    }
+    {
+      name: "gallery.floor"
+      help: "Show or hide a storey's slab, fixtures and modules locally. The shared lift cars and structural shell span floors."
+      parameters [
+        { name: "level", kind: Choice, values ["0", "1", "2", "3"] }
+        { name: "state", kind: Choice, values ["on", "off"] }
+      ]
+      lines ["view.frame gallery-floor-{level} {state}"]
+    }
     {
       name: "gallery.inspect"
       help: "Switches the gallery's inspection exposure On or Off: On pins the camera at EV100 7, so captures of different exhibits compare at one exposure; Off releases it to the automatic exposure. It adds no light; the building's own lights (gallery.lights, gallery.blinds) light every exhibit."

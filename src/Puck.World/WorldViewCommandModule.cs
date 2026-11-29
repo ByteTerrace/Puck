@@ -38,6 +38,17 @@ namespace Puck.World;
 /// <c>world.view.panes</c> does without the GPU presentation's <see cref="WorldViewGraphHost"/>.</para></remarks>
 internal sealed partial class WorldViewCommandModule(IServerLink link, WorldViewComposer composer, WorldClient client, WorldCompositionState composition, WorldCreationInstances stamps, WorldCursorFeed? cursorFeed = null, WorldRenderProbe? renderProbe = null, WorldViewGraphHost? graphs = null, WorldSeatMotionTrace? motionTrace = null, WorldDiagnostics? diagnostics = null, WorldSeatViewports? viewports = null, WorldPresentationProbe? presentationProbe = null) : ICommandModule {
     private static readonly CommandForms WorldViewPanesForms = CommandForms.Of(verb: "world.view.panes", "[<x> <y>]");
+    private static readonly CommandForms FrameForms = CommandForms.Of(verb: "view.frame", "<placement> on|off");
+    private CommandResult SetFrame(WireArgs args) {
+        if (args.Count != 2 || !(args.Is(1, "on") || args.Is(1, "off"))) { return FrameForms.Refuse(args: in args); }
+        var id = args[0].ToString();
+        if (WorldDefinitionRows.FindPlacement(client.Definition.Placements, id) is null) {
+            return CommandResult.Error(output: $"[view.frame: unknown placement '{id}']");
+        }
+        client.PresentationFrames.Set(id, args.Is(1, "on"));
+        var shown = client.PresentationDefinition;
+        return new CommandResult(Output: $"[view.frame: {id} {args[1].ToString()} placements={shown.Placements.Count}/{client.Definition.Placements.Count} screens={shown.Screens.Count}/{client.Definition.Screens.Count}]");
+    }
     private static readonly CommandForms ViewOverrideForms = CommandForms.Of(verb: "view.override", "camera|layout <name|auto|toggle|next>", "camera pose|look|orbit|turn|swing|move|fov <numbers>");
     // The plan-wide clear-to-absent tokens for a live override: 'auto' (and '-') clear it back to the composer's own
     // selection; any other token is the forced name.
@@ -348,6 +359,11 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
+            name: "view.frame", description: $"Show or hide a placement subtree in the local presentation. {FrameForms.Spelling}.",
+            forms: FrameForms, handler: (context, args) => SetFrame(args), routing: CommandRouting.Immediate
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone, bindability: CommandBindability.Bindable,
             name: "view.isolate",
             description: $"LIVE shape isolation, for inspecting part of a creation alone: {ViewIsolateForms.Spelling}. Naming shapes keeps the named shapes of that prototype and every shape parented beneath them, transitively, wherever the prototype renders in the boot world (its body stamps and its animated, attached and static placements), and hides every other shape of it from rendering: a hidden shape emits nothing into the frame's program, so it bakes into no mesh and casts no shadow, and the paints and volumes parented to it, the prototype's mesh and its text go with it. A hidden shape's transform still packs, so a hidden parent still poses and animates the shapes beneath it (swings, effectors, gait). A name ending in * keeps every shape whose name starts with what precedes it (thigh-*). view.isolate toggle <prototype> <shape-name>... turns isolation off when that exact selection is already live and sets it otherwise, so one bound key flips between the named shapes alone and the whole creation. view.isolate off restores every shape; view.isolate alone echoes the live isolation. Echoes [view.isolate: <prototype> kept=<n> hidden=<n> names=<names>] or [view.isolate: off]; refuses by name, changing nothing, a prototype the live document does not author and a name that matches none of its shapes. One isolation at a time, replacing the last. Session presentation only: no document field, no simulation effect, nothing a replay hashes; it rebuilds the program, and the changed groups bake (or load) their own meshes. Headless it records the isolation and echoes it, with nothing to draw.",
             forms: ViewIsolateForms,

@@ -11,7 +11,7 @@ public sealed partial class WorldFramePresenter {
         AdvanceShadows(m_client.Definition, m_client.DefinitionRevision, m_client.StateMirror);
     }
     private void AdvanceShadows(WorldDefinition definition, int revision, WorldStateMirror mirror) =>
-        m_deliveredShadows.Advance(definition: definition, mirror: mirror, revision: revision);
+        m_deliveredShadows.Advance(definition: m_client.PresentationFrames.Of(definition), mirror: mirror, revision: unchecked(revision + m_client.PresentationFrames.Revision));
 
     /// <summary>Reads the last presented shadow selection of the queried authority: the boot world's when the client's
     /// delivered version names the authority's activation, else the routed world's whose delivered version does. A

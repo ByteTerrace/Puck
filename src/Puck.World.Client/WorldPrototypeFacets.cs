@@ -159,9 +159,10 @@ public static class WorldPrototypeFacets {
     /// <param name="definition">The delivered definition.</param>
     /// <param name="derivedFaceBase">The first reserved derived-face screen index.</param>
     /// <param name="derivedFaceScreens">The count of reserved derived-face screen slots.</param>
+    /// <param name="seating">The complete delivery whose face indices remain assigned while a subtree is hidden.</param>
     /// <returns>The derived camera and face rows.</returns>
-    public static DerivedFacets Derive(WorldDefinition definition, int derivedFaceBase, int derivedFaceScreens) {
-        var catalog = WorldFaceCatalog.For(definition: definition);
+    public static DerivedFacets Derive(WorldDefinition definition, int derivedFaceBase, int derivedFaceScreens, WorldDefinition? seating = null) {
+        var catalog = WorldFaceCatalog.For(definition: seating ?? definition);
         var cameras = new List<WorldCamera>();
         var faces = new List<WorldScreen>();
         var seated = new HashSet<int>();
@@ -210,7 +211,7 @@ public static class WorldPrototypeFacets {
         }
 
         foreach (var row in catalog.Rows) {
-            if (row.ScreenIndex < 0) {
+            if (row.ScreenIndex < 0 || (seating is not null && !ReferenceEquals(definition, seating) && WorldDefinitionRows.FindPlacement(definition.Placements, row.PlacementId) is null)) {
                 continue;
             }
 

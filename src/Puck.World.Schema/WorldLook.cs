@@ -85,8 +85,11 @@ public readonly record struct WorldLookMotion(
 /// <param name="Source">Where the appearance resolves from (an authored creation or an empty appearance).</param>
 /// <param name="Scale">The uniform render scale. Appearance only — it does not resize the body's motion tuning or its
 /// collision volume.</param>
+/// <param name="PresentationFrame">The placement whose presentation includes this row, independent of its coordinates.</param>
 /// <param name="Motion">How the look animates with the body (see <see cref="WorldLookMotion"/>).</param>
-public sealed record WorldLook(DocumentIdentifier Name, WorldLookSource Source, float Scale, WorldLookMotion Motion) {
+public sealed record WorldLook(DocumentIdentifier Name, WorldLookSource Source, float Scale, WorldLookMotion Motion,
+    [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null) {
     /// <summary>Gets how a body's form changes on screen as it starts or stops wearing the look (see
     /// <see cref="WorldFormTransition"/>), or <see langword="null"/>, the default, for an instant switch.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

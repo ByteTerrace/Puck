@@ -1483,6 +1483,14 @@
               "null"
             ],
             "default": null
+          },
+          "presentationFrame": {
+            "description": "The placement whose presentation includes this row, independent of its coordinates.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [
@@ -3979,6 +3987,14 @@
             "$ref": "#/$defs/WorldPlacementShift",
             "description": "The placement\u0027s shift facet (see WorldPlacementShift): the row\u0027s root moves by an offset read from state, or null for a row that stays where it is placed. Omitted from the wire when null.",
             "default": null
+          },
+          "presentationFrame": {
+            "description": "The placement whose presentation includes this row, independent of its coordinates.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [
@@ -5291,6 +5307,14 @@
             },
             "additionalProperties": false,
             "title": "WorldLookMotion"
+          },
+          "presentationFrame": {
+            "description": "The placement whose presentation includes this row, independent of its coordinates.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           },
           "transition": {
             "description": "Gets how a body\u0027s form changes on screen as it starts or stops wearing the look (see WorldFormTransition), or null, the default, for an instant switch.",
@@ -10397,6 +10421,13 @@
             "null"
           ]
         },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bounce": {
           "$ref": "#/$defs/BindableScalar",
           "description": "Gets the finite nonnegative gain of this light\u0027s diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain."
@@ -10435,6 +10466,13 @@
           "default": null
         },
         "lightName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
           "type": [
             "string",
             "null"
@@ -10689,6 +10727,13 @@
             "null"
           ]
         },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bounce": {
           "$ref": "#/$defs/BindableScalar",
           "description": "Gets the finite nonnegative gain of this light\u0027s diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain."
@@ -10762,6 +10807,13 @@
             "null"
           ]
         },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bounce": {
           "$ref": "#/$defs/BindableScalar",
           "description": "Gets the finite nonnegative gain of this light\u0027s diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain."
@@ -10805,6 +10857,13 @@
           "default": null
         },
         "lightName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
           "type": [
             "string",
             "null"
@@ -10873,6 +10932,13 @@
           "default": null
         },
         "lightName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presentationFrame": {
+          "description": "Gets the placement frame whose presentation includes this light.",
           "type": [
             "string",
             "null"
@@ -21106,6 +21172,14 @@
         "shift": {
           "$ref": "#/$defs/WorldPlacementShift",
           "description": "The placement\u0027s shift facet (see WorldPlacementShift): the row\u0027s root moves by an offset read from state, or null for a row that stays where it is placed. Omitted from the wire when null.",
+          "default": null
+        },
+        "presentationFrame": {
+          "description": "The placement whose presentation includes this row, independent of its coordinates.",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         }
       },

@@ -786,6 +786,7 @@ public interface IWorldInhabitants {
 /// <param name="Net">The placement's net facet (see <see cref="WorldPlacementNet"/>): the row's creation is a net of rope
 /// strands the authority steps, that gives under the bodies leaning on it and carries the bodies holding it, or
 /// <see langword="null"/> for a rigid row. Omitted from the wire when null.</param>
+/// <param name="PresentationFrame">The placement whose presentation includes this row, independent of its coordinates.</param>
 /// <param name="Shift">The placement's shift facet (see <see cref="WorldPlacementShift"/>): the row's root moves by an offset
 /// read from state, or <see langword="null"/> for a row that stays where it is placed. Omitted from the wire when null.</param>
 public sealed record WorldPlacement(
@@ -816,7 +817,9 @@ public sealed record WorldPlacement(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPointerSurface? Pointer = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementTurn? Turn = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementNet? Net = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementShift? Shift = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementShift? Shift = null,
+    [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null
 ) {
     /// <summary>The body-reference token a rule's <c>placement:$each</c> binds to its <c>forEach</c> key; no placement
     /// may be named it.</summary>

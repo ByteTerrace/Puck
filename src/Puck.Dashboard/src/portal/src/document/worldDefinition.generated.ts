@@ -10585,6 +10585,10 @@ export type WorldLook = {
    */
   motion: WorldLookMotion;
   /**
+   * The placement whose presentation includes this row, independent of its coordinates.
+   */
+  presentationFrame?: string | null;
+  /**
    * Gets how a body's form changes on screen as it starts or stops wearing the look (see WorldFormTransition), or null, the default, for an instant switch.
    */
   transition?: WorldFormTransition | null;
@@ -11458,6 +11462,10 @@ export type WorldPlacement = {
    * The placement's shift facet (see WorldPlacementShift): the row's root moves by an offset read from state, or null for a row that stays where it is placed. Omitted from the wire when null.
    */
   shift?: WorldPlacementShift | null;
+  /**
+   * The placement whose presentation includes this row, independent of its coordinates.
+   */
+  presentationFrame?: string | null;
 };
 
 /**
@@ -13246,6 +13254,10 @@ export type WorldRenderLightDirectional = {
   source?: WorldRenderLightSource | null;
   lightName?: string | null;
   /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
+  /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
   bounce?: BindableScalar;
@@ -13277,6 +13289,10 @@ export type WorldRenderLightOccluder = {
    */
   name?: string | null;
   lightName?: string | null;
+  /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
   /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
@@ -13352,6 +13368,10 @@ export type WorldRenderLightPoint = {
   temperature?: BindableScalar;
   lightName?: string | null;
   /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
+  /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
   bounce?: BindableScalar;
@@ -13379,6 +13399,10 @@ export type WorldRenderLightRim = {
    */
   name?: string | null;
   lightName?: string | null;
+  /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
   /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
@@ -13454,6 +13478,10 @@ export type WorldRenderLightSpot = {
   name?: string | null;
   lightName?: string | null;
   /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
+  /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
   bounce?: BindableScalar;
@@ -13501,6 +13529,10 @@ export type WorldRenderLightTube = {
    */
   name?: string | null;
   lightName?: string | null;
+  /**
+   * Gets the placement frame whose presentation includes this light.
+   */
+  presentationFrame?: string | null;
   /**
    * Gets the finite nonnegative gain of this light's diffuse contribution to indirect transport. Absent is one; zero excludes it from the traced indirect light while leaving direct shading unchanged. Rim and attenuation-only lights have no diffuse contribution. Literals, state bindings and keys use the same domain.
    */
@@ -15078,6 +15110,10 @@ export type WorldScreen = {
    * The id of the screen material (WorldScreenMaterial, the document's screenMaterials) the face draws its picture through, or null for none: the picture as its source made it, filling the face. Refused on a window, which is an opening rather than a display. Omitted from the wire when null.
    */
   material?: string | null;
+  /**
+   * The placement whose presentation includes this row, independent of its coordinates.
+   */
+  presentationFrame?: string | null;
 };
 
 export type WorldScreenCarry = {

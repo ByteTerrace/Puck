@@ -588,6 +588,7 @@ public sealed record WorldScreenCarry(
 /// <see cref="WorldScreenCarry"/>), or <see langword="null"/> for a screen that stays where it is authored. A
 /// placement-carried screen's frame here is where its surface rests while nobody holds it; it draws no slab there.
 /// Omitted from the wire when null.</param>
+/// <param name="PresentationFrame">The placement whose presentation includes this row, independent of its coordinates.</param>
 /// <param name="Material">The id of the screen material (<see cref="WorldScreenMaterial"/>, the document's
 /// <c>screenMaterials</c>) the face draws its picture through, or <see langword="null"/> for none: the picture as its
 /// source made it, filling the face. Refused on a window, which is an opening rather than a display. Omitted from the wire
@@ -609,7 +610,9 @@ public sealed record WorldScreen(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Luminance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenCarry? Carry = null,
     [property: DocumentName(WorldNameKind.ScreenMaterial, WorldNameRole.Names, WorldExportFacet.Binding)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Material = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Material = null,
+    [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null
 ) {
     /// <summary>Returns the unit normal of the screen's face in fixed point, pointing to the side the picture faces:
     /// <see cref="Right"/> crossed with <see cref="Up"/>, the side the drawn slab's front stands toward. A simulation

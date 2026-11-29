@@ -765,6 +765,10 @@ public sealed record WorldRenderLightOrbit(
 [JsonDerivedType(typeof(WorldRenderLight.Tube), typeDiscriminator: "tube")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 public abstract record WorldRenderLight {
+    /// <summary>Gets the placement frame whose presentation includes this light.</summary>
+    [DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PresentationFrame { get; init; }
     private WorldRenderLight() {
     }
 

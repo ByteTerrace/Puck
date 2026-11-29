@@ -314,7 +314,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // marker chip never disagrees with what the mix plays from.
     private void ComposeMarkerCandidates(WorldDefinition definition) {
         var mirror = m_client.StateMirror;
-        var definitionRevision = m_client.DefinitionRevision;
+        var definitionRevision = m_client.PresentationRevision;
 
         if (definitionRevision != m_markerDefinitionRevision) {
             RebuildMarkerCache(definition: definition, mirror: mirror);
@@ -879,7 +879,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // so the binder's runtime source machinery reconciles to the new definition BEFORE the host rebuilds the program
     // off the live geometry — cameras FIRST, so a same-delivery View source change resolves the new camera rows.
     private void ReconcileDelivery() {
-        var definitionRevision = m_client.DefinitionRevision;
+        var definitionRevision = m_client.PresentationRevision;
         var codeRevision = Puck.Abstractions.CodeRevision.Current;
 
         // A hot-reload edit re-derives everything a delivery derives, as a delivery of the same definition would.
@@ -893,28 +893,29 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // face range re-points the boot-registered slots. Never written to the document — recomputed each delivery.
         // A delivery that moved no part the facets read (a views row) keeps them, and with them every reader keyed on them.
         if (codeRevision != m_builtCodeRevision) { m_facets.Forget(); }
-        var definition = m_client.Definition;
+        var definition = m_client.PresentationDefinition;
         var facets = m_facets.Of(document: definition, build: () => WorldPrototypeFacets.Derive(
             definition: definition,
-            derivedFaceBase: WorldPlacementPolicy.DerivedFaceBase(definition: definition),
+            derivedFaceBase: WorldPlacementPolicy.DerivedFaceBase(definition: m_client.Definition),
+            seating: m_client.Definition,
             derivedFaceScreens: m_derivedFaceScreens
         ));
 
         m_binder.ReconcileCameras(cameras: Concat(
-            first: m_client.Definition.Cameras,
+            first: definition.Cameras,
             second: facets.Cameras
         ));
         PrewarmNamedCameraRigs(definition: definition);
-        m_binder.ReconcileScreens(materials: m_client.Definition.ScreenMaterials, screens: Concat(
-            first: m_client.Definition.Screens,
+        m_binder.ReconcileScreens(materials: definition.ScreenMaterials, screens: Concat(
+            first: definition.Screens,
             second: facets.Faces
         ));
         // Cable links reconcile SERVER-SIDE (Server.WorldMachineHost.ReconcileLinks, called from
         // WorldServer.Install), not here.
         // ReconcileSpeakers runs AFTER ReconcileScreens (the chiasmus: speakers consume screen slots) and before the
         // emitter's own delivery pass (whose stamp-pool reconcile runs at the rebuild the host is about to make).
-        m_audio.ReconcileSpeakers(definition: m_client.Definition);
-        m_text.Reconcile(definition: m_client.Definition);
+        m_audio.ReconcileSpeakers(definition: definition);
+        m_text.Reconcile(definition: definition);
 
         // Every decal rebakes on delivery, which may have changed its text.
         m_decals.Invalidate();
@@ -923,7 +924,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // ScreenSlab geometry it composes and the binder's bound sources never disagree about which face maps to
         // which placement — one WorldPrototypeFacets.Derive call per delivery, never two.
         m_emitter.ObserveDelivery(
-            definition: m_client.Definition,
+            definition: definition,
             derivedFaces: facets.Faces
         );
         m_deliveredFaces = facets.Faces;
@@ -2030,7 +2031,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var joinedCount = m_roster.Count;
 
         // The authored `markers` section's candidate instances, resolved once for every seat's own cull below.
-        ComposeMarkerCandidates(definition: m_client.Definition);
+        ComposeMarkerCandidates(definition: m_client.PresentationDefinition);
 
         var quality = ViewQuality();
 
@@ -2481,8 +2482,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         m_client.StateMirror.ViewPoint = ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : null);
 
         var lighting = m_environment.Resolve(
-            definition: m_client.Definition,
-            revision: m_client.DefinitionRevision,
+            definition: m_client.PresentationDefinition,
+            revision: m_client.PresentationRevision,
             mirror: m_client.StateMirror,
             resolveLightAnchor: m_resolveLightAnchor,
             shadows: m_settings.ShadowSlots,

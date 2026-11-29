@@ -108,7 +108,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         var meshDraws = new List<SdfMeshDraw>();
 
         m_staticVolumes.Clear();
-        WorldPlacementStamper.EmitStatic(builder: builder, definition: client.Definition, creations: creations,
+        WorldPlacementStamper.EmitStatic(builder: builder, definition: client.PresentationDefinition, creations: creations,
             placements: placements, textCatalog: m_text.Catalog, tintFor: null, volumes: m_staticVolumes,
             meshDraws: meshDraws, colors: m_bakedColors, palettes: m_palettes, picks: m_picks, isolation: m_animator.Isolation, sharedAssets: m_animator.Rigid,
             displacementFor: m_netDisplacement);
@@ -150,7 +150,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         // A live rebuild. The stamp pool reconciles FIRST on every rebuild (a definition delivery OR a population/look
         // change): animated placements root statically, attached ones root on their target body; the creation-stamp bodies (inhabitants + crowd creation-looks)
         // root on live body poses, so the set follows the active-entity/look census, not just the document.
-        var definition = m_client.Definition;
+        var definition = m_client.PresentationDefinition;
 
         m_bakedColors.Begin();
         Compose(
@@ -174,7 +174,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     public void PrepareFrame() {
         PrepareRegistrations();
         m_animator.PrepareGuess(source: m_client);
-        m_nets.Publish(definition: m_client.Definition, read: m_netReader);
+        m_nets.Publish(definition: m_client.PresentationDefinition, read: m_netReader);
         m_nets.StepPartings(deltaSeconds: m_netDeltaSeconds, mirror: m_client.StateMirror);
         m_netDeltaSeconds = 0f;
     }
@@ -200,9 +200,9 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_preparedPresentation = m_continuum.PresentationRevision;
         m_preparedCode = Puck.Abstractions.CodeRevision.Current;
         // A delivery that moved holdings alone, on rows the rigid catalog copies, moves those copies and nothing else.
-        if (standing && m_animator.Rigid.TryPresentHoldingsAlone(definition: m_client.Definition)) { return; }
+        if (standing && m_animator.Rigid.TryPresentHoldingsAlone(definition: m_client.PresentationDefinition)) { return; }
         ReconcileStamps();
-        m_animator.Rigid.PresentHoldings(placements: m_client.Definition.Placements);
+        m_animator.Rigid.PresentHoldings(placements: m_client.PresentationDefinition.Placements);
     }
     // The holding revision the latest reconcile read (WorldClient.HoldingRevision).
     private int m_preparedHolding;
@@ -239,7 +239,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     public bool CarriesAudience(byte viewAudience) => m_animator.Rigid.CarriesAudience(viewAudience: viewAudience);
 
     private void ReconcileStamps() {
-        var definition = m_client.Definition;
+        var definition = m_client.PresentationDefinition;
         m_census.Refresh(source: m_client);
         m_presentedStamps.Clear();
         foreach (var stamp in m_census.Stamps) {
@@ -248,7 +248,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             }
         }
         m_census.ObserveArticulation(m_presentedStamps);
-        m_animator.Rigid.ReconcileStatic(definition, definition.Placements, riding: true, overlays: m_overlays);
+        m_animator.Rigid.ReconcileStatic(definition, definition.Placements, riding: true, overlays: m_overlays.Length == 0 ? m_overlays : Array.ConvertAll(m_overlays, overlay => overlay with { Definition = m_client.PresentationFrames.Of(overlay.Definition) }));
         m_animator.Reconcile(
             placementFrames: definition.PlacementFrames,
             looks: definition.Looks,
@@ -325,7 +325,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         destination[WorldClient.RevisionComponentCount + 2] = m_continuum.PresentationRevision;
         destination[WorldClient.RevisionComponentCount + 3] = m_animator.Isolation.Revision;
 
-        var defRevision = m_client.DefinitionRevision;
+        var defRevision = m_client.PresentationRevision;
         var activeRevision = m_client.ActiveRevision;
         var carryRevision = m_animator.CarryRevision;
 
@@ -354,7 +354,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     }
 
     private void RefreshCarryableScreens() {
-        var screens = m_client.Definition.Screens;
+        var screens = m_client.PresentationDefinition.Screens;
         var count = 0;
 
         for (var row = 0; (row < screens.Count); row++) {
@@ -430,7 +430,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         ArgumentNullException.ThrowIfNull(argument: text);
 
         m_client = client;
-        m_netDisplacement = placement => m_nets.DisplacementFor(definition: m_client.Definition, placement: placement);
+        m_netDisplacement = placement => m_nets.DisplacementFor(definition: m_client.PresentationDefinition, placement: placement);
         m_netReader = m_client.NetOffsets;
         m_bakedColors = new WorldBakedColors(mirror: client.StateMirror);
         m_continuum = continuum;
@@ -438,7 +438,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_meshDraws = new WorldSceneMeshDraws(pool: animator);
         m_text = text;
 
-        var definition = client.Definition;
+        var definition = client.PresentationDefinition;
 
         envelope ??= new WorldSceneEnvelope(boot: definition);
 

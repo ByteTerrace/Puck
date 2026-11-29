@@ -273,6 +273,12 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         return new Vector4(x: values[0], y: values[1], z: values[2], w: values[3]);
     }
 
+    internal static WorldAnchor? RangedAnchor(WorldRenderLight light) => light switch {
+        WorldRenderLight.Point point => point.Anchor,
+        WorldRenderLight.Spot spot => spot.Anchor,
+        WorldRenderLight.Tube tube => tube.Anchor,
+        _ => null
+    };
     // A point light's anchor rides the live dynamic-transform slot every call, never the cached resolution: an anchored
     // placement's pool slot can differ from frame to frame independently of the definition. A light anchored to the
     // root of a row no body carries stands where the document puts that row, so it is static as an unanchored light is
@@ -289,12 +295,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         );
 
         for (var index = 0; (index < count); index++) {
-            var anchor = lights[index] switch {
-                WorldRenderLight.Point point => point.Anchor,
-                WorldRenderLight.Spot spot => spot.Anchor,
-                WorldRenderLight.Tube tube => tube.Anchor,
-                _ => null,
-            };
+            var anchor = RangedAnchor(lights[index]);
 
             if (anchor is null) {
                 continue;
