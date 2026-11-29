@@ -472,6 +472,16 @@ must enter the demand decision before their producer can sleep. A sampled
 draw mark alone cannot prove that all readers have released a mesh.
 Authoritative rules and physics advance independently of presentation.
 
+A probe supplies light and shadow visibility to the same interpolation gather.
+The gather at a bounced ray's hit can read it even when the probe lies behind
+the camera. Live probe selection therefore keeps a cell when a displayed
+camera can reach its support, a static triangle's bounding box intersects
+that support, or the cell sits at the clamped edge of its window.
+`SdfMeshIrradianceScene.MayContainReceiver` queries the trace scene used by
+the bounce. The support includes the surface normal offset. This lets the
+renderer omit cells in empty space while preserving potential indirect light
+paths. An explicit full-volume convergence still fills every cell.
+
 ## A raster pass draws only what it can show
 
 Every raster pass skips the mesh draws it cannot show any of, by a world box per

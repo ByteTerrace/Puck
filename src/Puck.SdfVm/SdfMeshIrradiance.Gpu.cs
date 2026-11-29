@@ -194,7 +194,7 @@ public sealed partial class SdfMeshIrradiance {
                         var visible = InAnyView(center, spacing, 0f, in snapshot);
                         candidates.Add(new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: present ? probe.LitAt : 0, Trace: (token == 0 || probe.Geometry != snapshot.Geometry), ValidateHits: token != 0,
                             Overdue: bound > 0 && age >= bound, Stale: present && change != InputChange.None, Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible,
-                            Seen: owed));
+                            Seen: owed, Unread: !HasReceiver(visible, level, (x, y, z), center, spacing, in snapshot)));
                     }
                 }
             }

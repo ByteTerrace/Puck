@@ -1,5 +1,6 @@
 using Puck.Abstractions.Jobs;
 using Puck.Maths;
+using Puck.SignedDistance;
 using System.Diagnostics.CodeAnalysis;
 using Puck.Hosting.Jobs;
 using System.Numerics;
@@ -551,6 +552,15 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         material = hit.MaterialOf(triangle: nearest.Triangle);
         bakeHalfDiagonal = hit.BakeHalfDiagonal;
         return true;
+    }
+    // A bounce samples the volume at a front hit on this tree. A box disjoint from every leaf contains no
+    // such receiver, including on later bounces. Leaf bounds may conservatively cover empty air.
+    internal bool MayContainReceiver(Vector3 low, Vector3 high) => m_content.NodeCount != 0 && MayContainReceiver(0, low, high);
+
+    private bool MayContainReceiver(int index, Vector3 low, Vector3 high) {
+        ref readonly var node = ref m_content.Nodes[index];
+        return SdfBoundAlgebra.BoxesMeet(node.Low, node.High, low, high) &&
+            (node.Count != 0 || MayContainReceiver(node.First, low, high) || MayContainReceiver(node.First + 1, low, high));
     }
     // A ray already outside a face of the scene and pointing away from that face cannot hit a caster.
     internal bool PointsOutside(Vector3 origin, Vector3 direction) {
