@@ -267,7 +267,7 @@ public sealed class WorldCreationInstancesRateLawTests {
         var counts = SdfUpdateRateCounts.Counters();
 
         pool.PresentAt(rate: Paced60, rates: SdfUpdateRates.All);
-        pool.RateBy(counts: counts, height: 900U, intervals: null, pixels: [pixels], views: ViewFrom(distance: 3f));
+        pool.RateBy(counts: counts, height: 900U, intervals: null, views: [ViewFrom(distance: 3f)[0] with { DisplayHeight = pixels }]);
 
         for (var tick = 1UL; (tick <= 6UL); tick++) {
             _ = Walk(client: client, pool: pool, tick: tick, transforms: transforms);

@@ -78,10 +78,8 @@ public sealed partial class WorldCreationInstances {
     /// <param name="readings">The readings the pool publishes its rated bodies' sizes and tiers into each pack, or
     /// <see langword="null"/> for none.</param>
     /// <param name="codes">Whether each pack writes its bodies' tiers into <see cref="SlotRateCodes"/>.</param>
-    /// <param name="pixels">The display pixels each view is shown over, by view, or <see langword="null"/> for each
-    /// view's region of <paramref name="height"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="views"/> is <see langword="null"/>.</exception>
-    public void RateBy(WorkCounterSet? counts, SdfUpdateRateIntervals? intervals, IReadOnlyList<SdfViewSnapshot> views, uint height, SdfUpdateRateReadings? readings = null, bool codes = false, IReadOnlyList<float>? pixels = null) {
+    public void RateBy(WorkCounterSet? counts, SdfUpdateRateIntervals? intervals, IReadOnlyList<SdfViewSnapshot> views, uint height, SdfUpdateRateReadings? readings = null, bool codes = false) {
         ArgumentNullException.ThrowIfNull(argument: views);
 
         m_rateCounts = counts;
@@ -91,7 +89,8 @@ public sealed partial class WorldCreationInstances {
         m_rateViews.Clear();
 
         for (var index = 0; (index < views.Count); index++) {
-            m_rateViews.Add(item: (views[index].Camera, (((pixels is not null) && (index < pixels.Count)) ? pixels[index] : (views[index].Region.Height * height))));
+            var view = views[index];
+            m_rateViews.Add(item: (view.Camera, view.HasDisplayDemand ? view.DetailHeight(height) : 0f));
         }
     }
     /// <summary>Records the shadow cascades of the views <see cref="RateBy"/> recorded, fitted on the frame just dressed
@@ -273,19 +272,18 @@ public sealed partial class WorldCreationInstances {
         }
     }
     // Whether anything but a displayed view's image may show a body's pose or read it, so it may not hold: something
-    // read one of its parts since the previous pack (NotePoseRead, the one record of a pose's consumers); a camera may
-    // see the sphere it reaches though the display showed its view none last frame (a window about to open); or a shadow
+    // read one of its parts since the previous pack (NotePoseRead, the one record of a pose's consumers), or a shadow
     // cascade of any view may draw it where that view shows its shadow (the renderer's own caster cull, every body while
     // the cascades are not known).
     private bool Shown(Registration live, Vector3 center, float radius) =>
         ((live.PoseReadPack >= (m_packCount - 1L)) || !m_rateShadowsKnown || MayShow(center: center, half: new Vector3(value: radius)));
-    // Whether a view's camera may see any of an axis-aligned box, displayed or not, or a shadow cascade may draw any of
+    // Whether a displayed camera may see any of an axis-aligned box, or a shadow cascade may draw any of
     // it: the one test a registration's own sphere (Shown) and a held cell's box (WakeShown) both take.
     private bool MayShow(Vector3 center, Vector3 half) {
         var (halfX, halfY, halfZ) = ((Vector3.UnitX * half.X), (Vector3.UnitY * half.Y), (Vector3.UnitZ * half.Z));
 
-        foreach (var (camera, _) in m_rateViews) {
-            if (camera.MaySee(center: center, halfX: halfX, halfY: halfY, halfZ: halfZ, margin: WorldPortalVisibility.Margin)) {
+        foreach (var (camera, pixels) in m_rateViews) {
+            if (pixels > 0f && camera.MaySee(center: center, halfX: halfX, halfY: halfY, halfZ: halfZ, margin: WorldPortalVisibility.Margin)) {
                 return true;
             }
         }

@@ -239,9 +239,9 @@ public sealed class SdfMeshDemand {
             var camera = view.Camera;
             var tan = camera.TanHalfFieldOfView;
 
-            if (view.Elsewhere || !(view.Region.Height > 0f) || !(tan > 0f) || !float.IsFinite(f: camera.Position.X)) { continue; }
+            if (!view.HasDisplayDemand || !(tan > 0f) || !float.IsFinite(f: camera.Position.X)) { continue; }
 
-            var focal = ((((view.DemandHeight > 0f) ? view.DemandHeight : MathF.Max(x: 1f, y: (view.Region.Height * height))) * 0.5f) / tan);
+            var focal = ((MathF.Max(1f, view.DetailHeight(height)) * 0.5f) / tan);
             if (view.DisplayHeight == 0f) { undisplayed++; }
             var within = view.DemandWithinView;
             var held = (within ? (camera with { Near = (camera.Near * SdfMeshCull.NearKeeps) }) : camera);

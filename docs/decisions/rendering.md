@@ -440,6 +440,35 @@ rests on the shader compiler and the driver, as every kernel's does.
 - The **screen effect hook** (a program over the composite's output) is
   deferred.
 
+## Presentation demand follows the paths to a display
+
+The composed graph owns the screen footprint of a view. A seat supplies its
+viewport. A filmed camera takes the largest footprint by which a reader can
+show it, including paths through other cameras. Keeping a camera registered
+preserves its identity and its place in the frame. Registration alone gives
+its detail planner no audience. The gallery demonstrated the difference when
+its atrium scheduled no secondary render yet staged camera demand for meshes
+on every frame.
+
+We considered asking every scheduler to walk the portal graph, reading the
+depth buffer synchronously, and carrying the graph's answer in the frame.
+We chose the frame. `WorldViewGraphHost` already composes screen coverage and
+authored nested quality across readers. `SdfPortalSight` consumes completed
+`SdfMeshOcclusion` depth results and checks the slab, camera and movement
+margin before accepting a hidden verdict. Unknown coverage stays eligible.
+The frame carries display height separately from render resolution. An
+undisplayed view requests no detail. A displayed view asks for detail up to
+the smaller of its output height and the height at which it is seen.
+`SdfMeshDemand` combines readers in world space and the residency selector
+owns their shared storage.
+
+For a light, caster, probe or pose the reader can be indirect. A caster can
+shade a receiver on screen, another rig can read a pose, and a visible
+surface can receive light bounced outside the frustum. These dependencies
+must enter the demand decision before their producer can sleep. A sampled
+draw mark alone cannot prove that all readers have released a mesh.
+Authoritative rules and physics advance independently of presentation.
+
 ## A raster pass draws only what it can show
 
 Every raster pass skips the mesh draws it cannot show any of, by a world box per

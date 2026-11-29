@@ -31,7 +31,7 @@ public sealed partial class WorldFramePresenter {
     private void LatchHostDemand(IReadOnlyList<SdfViewSnapshot> views, uint height) {
         m_hostDemandViews.Clear();
         foreach (var view in views) {
-            if (view.Elsewhere || !(view.Region.Height > 0f)) { continue; }
+            if (!view.HasDisplayDemand) { continue; }
             m_hostDemandViews.Add(item: ((view.DemandHeight > 0f) ? view : (view with { DemandHeight = MathF.Max(x: 1f, y: (view.Region.Height * height)) })));
         }
     }

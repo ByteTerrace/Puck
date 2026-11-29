@@ -82,10 +82,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private readonly IOverlayPredicateEvaluator? m_overlayFacts;
     private readonly WorldViewGraphHost? m_graphs;
 
-    // The instance each view FilmViews appended renders as, and the display pixels each of the frame's views is shown over.
-    private readonly List<string?> m_filmedViewNames = [];
-    private readonly List<float> m_rateViewPixels = [];
-
     // The display extent this frame's cameras and placements share.
     private uint m_displayHeight;
     private uint m_displayWidth;
@@ -1959,28 +1955,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     bool ISdfFrameDresser.TickLocked => TickLocked;
 
-    // The display pixels each of the frame's views is shown over, which the bodies lever rates a body by: a seat's view its
-    // region of the display, and a view the binder filmed after them the display's height times the share of it the view
-    // reached last frame (WorldViewGraphHost.DisplayShareOf), which is none for a window out of every view's sight; a
-    // filmed view no instance renders, or one before any share was measured, takes the whole display.
-    private List<float> RateViewPixels(uint height) {
-        m_rateViewPixels.Clear();
+    /// <summary>Returns the display height of a filmed view through its readers, or no measurement during startup.</summary>
+    public float? FilmedDisplayHeight(string name) =>
+        (m_displayExtentSupplied && m_graphs?.DisplayShareOf(instance: name) is { } share) ? (float)(m_displayHeight * share) : null;
 
-        for (var index = 0; (index < m_frameViews.Count); index++) {
-            var filmed = (index - m_views.Count);
-            var share = (((filmed >= 0) && (filmed < m_filmedViewNames.Count) && (m_filmedViewNames[filmed] is { } name))
-                ? (m_graphs?.DisplayShareOf(instance: name) ?? 1d)
-                : ((filmed >= 0) ? 1d : m_frameViews[index].Region.Height));
-
-            var pixels = (float)(share * height);
-            m_rateViewPixels.Add(item: pixels);
-            if ((filmed >= 0) && (filmed < m_filmedViewNames.Count) && (m_filmedViewNames[filmed] is not null)) {
-                m_frameViews[index] = m_frameViews[index] with { DisplayHeight = pixels };
-            }
-        }
-
-        return m_rateViewPixels;
-    }
     // The dressed frame owns this array. Placement fills it after the current cameras have decided screen demand,
     // before the runtime schedules or uploads the frame.
     private byte[]? m_frameScreenRateCodes;
@@ -2471,10 +2449,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // The camera views film this frame as views of it after its own, so they render from the world's residency.
         m_frameViews.Clear();
         m_frameViews.AddRange(collection: m_views);
-        m_filmedViewNames.Clear();
         m_binder.FilmViews(
             authoritativeTick: m_client.Tick,
-            names: m_filmedViewNames,
             presentationSeconds: m_elapsedSeconds,
             transforms: transforms,
             views: m_frameViews
@@ -2485,7 +2461,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             counts: m_settings.RateCounts,
             height: height,
             intervals: m_settings.RateIntervals,
-            pixels: RateViewPixels(height: height),
             readings: m_settings.RateReadings,
             views: m_frameViews
         );
