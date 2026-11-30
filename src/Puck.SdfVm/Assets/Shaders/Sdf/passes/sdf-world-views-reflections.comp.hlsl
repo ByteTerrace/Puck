@@ -17,10 +17,12 @@
 groupshared float4 sdfReflectColorSums[64];
 groupshared float sdfReflectColorCounts[64];
 
-// The reflection record of one cell, traced from its representative pixel (passes/sdf-views-reflections.hlsli).
-uint4 sdfReflectTrace(SdfPixel p) {
+// The reflection record of one cell, traced from its representative pixel (passes/sdf-views-reflections.hlsli), and what
+// its ray answered (sdfReflectAlong); sdfWorkTexels says whether it traced one.
+uint4 sdfReflectTrace(SdfPixel p, out uint outcome) {
     uint4 none = uint4(0u, 0u, SDF_VISIBILITY_ZERO_NORMAL, 0u);
 
+    outcome = SDF_REFLECT_OUTCOME_UNMARCHED;
     if (!sdfDebugComposesFinal(passGroup.debugMode)) {
         return none;
     }
@@ -59,7 +61,7 @@ uint4 sdfReflectTrace(SdfPixel p) {
     // record whose ray answered nothing leaves the pixels on that surface the volume's reflection.
     float plane = dot((surface - rows[0].xyz), normal);
     SdfReflectAnswer answer = sdfReflectAlong(rows, p.view, p.viewIndex, surface, normal, direction, (p.pixelFootprint * visibility.t),
-        material.roughness, glossy, p.farDistance);
+        material.roughness, glossy, p.farDistance, outcome);
 
     return sdfViewsReflectionPack(answer, normalWord, plane);
 }
@@ -163,10 +165,17 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID, uint3
     if (all((id.xy * cellEdge) < dims)) {
         // The cell's representative this frame, or its last pixel along an axis the extent cuts short.
         uint2 pixel = min(((id.xy * cellEdge) + sdfViewsReflectionPhase(passGroup.historyFrames, cellEdge)), (dims - 1u));
+        uint outcome;
 
-        sdfViewsReflectionsRW[sdfViewsReflectionCell(id.xy, viewIndex, cellEdge)] = sdfReflectTrace(sdfPixelAt(worldView(), pixel, viewIndex));
+        sdfViewsReflectionsRW[sdfViewsReflectionCell(id.xy, viewIndex, cellEdge)] = sdfReflectTrace(sdfPixelAt(worldView(), pixel, viewIndex), outcome);
+        // A cell whose mirror ray it marched counts as a texel, and each read of the pyramid as a step, in the detail row
+        // of what the ray answered (SdfWorldPackage.ReflectionOutcomes), which the ledger sums into the pass's row.
+        if (sdfWorkTexels != 0u) {
+            puckCountDetail(outcome, sdfWorkSteps, sdfWorkTexels, 0u, 0u, 0u);
+            sdfWorkSteps = 0u;
+            sdfWorkTexels = 0u;
+        }
     }
-    // A cell whose mirror ray it marched counts as a texel, and each read of the pyramid as a step.
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
     puckCountShading(0u, sdfWorkEnvironmentLookups);
 }
