@@ -1483,12 +1483,19 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   its block's covered pixels lie on, if one, since a plane's inverse depth is affine on
   screen, so a ray in front of that plane where it enters and leaves a cell skips it too:
   without it a ray rising off a floor sees the floor's near edge in every coarse cell and
-  crawls a pixel at a time until its budget runs out, in stripes by row), which
+  crawls a pixel at a time until its budget runs out, in stripes by row; a ray that crosses
+  a planar cell's plane inside the cell steps to that crossing and reads it at level zero
+  rather than descending a level a read, since the budget's fade by reads drew the pyramid's
+  lattice wherever reads ran long), which
   the pyramid pass writes beside the occlusion's pyramid in a reflecting fragment;
   level zero is the mesh target itself. Levels above a group's own are gathered with
   atomics into words the recorder clears (`SdfWorldPackage.ReflectionDepthWordsBelow`,
-  the C# twin of `sdfReflectDepthBase`). A ray walks at most `SdfReflectBehindPixels`
-  render pixels behind occluders before it gives up, and at most `passGroup.reflectionSteps`
+  the C# twin of `sdfReflectDepthBase`). A ray the march finds behind a face met it only if
+  its crossing of the face's plane projects onto that face (`sdfReflectEnteredFace`), and
+  passed behind it where the crossing lies over a gap (the opening over a sill); an
+  occluder's assumed thickness decides only where a nearer surface hides the crossing, since
+  a fixed thickness thickened every reflected silhouette by pixel steps. A ray walks at most
+  `SdfReflectBehindPixels` render pixels behind occluders before it gives up, and at most `passGroup.reflectionSteps`
   reads; a hit's share fades over the budget's last quarter (`SdfReflectBudgetFade`), over
   the pixels it walked behind an occluder before it and toward the screen's edge, and an
   open-sky answer fades as the ray's end nears the edge, so where rays stop answering the
