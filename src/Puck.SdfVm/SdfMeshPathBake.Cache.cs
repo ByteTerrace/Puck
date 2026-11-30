@@ -302,12 +302,13 @@ public sealed partial class SdfMeshPathBake {
     // for one drawing nothing) it is the nearest stored rung finer still, which shows every detail the demand asks. A
     // first detail with none takes the stored rung nearest the tier asked between it and the floor it raises: the first
     // detail is the arrival's own step, outside the budget, so whatever it would bake past the store is left to the
-    // tier decisions, which ask the rest as an owed finer tier under the budget. For a coarser tier, which only the
-    // region's budget asks (its spare groups and its bias), it is the nearest stored rung between the tier drawn and the
-    // one asked, else the nearest coarser than the one asked: the budget gives detail up to free bytes, and any stored
-    // rung coarser than the tier drawn frees them without a bake. Null for live geometry, a tier the store holds, a ladder
-    // bake, or a shape the store holds no such rung of, which bakes.
-    private Group? DemandRung(Group planned, UInt128 identity, int drawn) {
+    // tier decisions, which ask the rest as an owed finer tier under the budget. For a coarser tier (a spare tier given
+    // back, or one followed) it is the nearest stored rung between the tier drawn and the one asked; where the region's
+    // budget presses for the bytes (`pressed`), else the nearest coarser than the one asked, since any stored rung
+    // coarser than the tier drawn frees them without a bake. Nothing else lands past the tier asked: the group would owe
+    // the finer tier back at once, and the decisions would cycle between the two rungs. Null for live geometry, a tier
+    // the store holds, a ladder bake, or a shape the store holds no such rung of, which bakes.
+    private Group? DemandRung(Group planned, UInt128 identity, int drawn, bool pressed = false) {
         if ((Library.Policy == SdfMeshCachePolicy.Ladder) || planned.Live || (Library.Disk is not { } disk) || Stores(group: planned, identity: identity) ||
             (planned.Dynamic && disk.Holds(geometry: SdfMeshLibrary.FormGeometry(form: planned.Form), identity: identity))) { return null; }
 
@@ -323,6 +324,7 @@ public sealed partial class SdfMeshPathBake {
             }
             return null;
         }
+        if (!pressed) { return null; }
         for (var tier = (planned.Tier + 1); (tier <= planned.CoarsestTier); tier++) {
             if (StoredRungAt(identity: identity, planned: planned, tier: tier) is { } rung) { return rung; }
         }
