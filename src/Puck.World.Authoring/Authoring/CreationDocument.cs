@@ -182,7 +182,7 @@ public sealed record PaletteEntryDocument(
 /// <param name="Warp">The shape's cross-coupled sinusoidal domain warp (null = none) — see
 /// <see cref="ShapeWarpDocument"/>. Applied to the shape's own local point after <see cref="Bumps"/>, before
 /// <see cref="Elongate"/>. Render-only.</param>
-/// <param name="Displace">The shape's sine relief (null = none) — see <see cref="ShapeDisplaceDocument"/>. Added to
+/// <param name="Displace">The shape's geometric relief (null = none) — see <see cref="ShapeDisplaceDocument"/>. Added to
 /// the shape's own field inside its own scope. Render-only.</param>
 /// <param name="Elongate">The half-extents the primitive's cross-section is swept over, creation units (null = none):
 /// <see cref="SdfProgramBuilder.Elongate"/>, the capsule-from-sphere operator, applied last to the shape's own local
@@ -332,7 +332,7 @@ public enum CreationContact {
     Shapes,
 }
 /// <summary>The creation-level noise-relief facet: bounded hash-lattice fBm displacement
-/// (<see cref="SdfProgramBuilder.NoiseDisplace"/>) applied to the creation's whole composed field inside its stamp
+/// (<see cref="SdfOp.NoiseDisplace"/>) applied to the creation's whole composed field inside its stamp
 /// scope — irregular rock, terrain, bark. A solid placement collides with the relieved surface: the analytic provider
 /// compiles each copy as one field collider over its contact shapes and this relief. Whole-creation motion and scaling
 /// carry that composed field on one root; frames, drivers, effectors and followers that move individual parts refuse
@@ -380,10 +380,14 @@ public sealed record CreationNoiseDocument(
     /// it as its detail (<c>SdfInstanceRange.Detail</c>), so a lattice sized by the creation's extent does not alias the
     /// relief away; fainter octaves fall under the lattice and are drawn only as the field's shading.</summary>
     /// <returns>The spacing, in creation units; zero for a facet with no positive frequency.</returns>
-    public float DetailSpacing() {
-        var octaves = Math.Clamp(value: (Octaves ?? 4), min: 1, max: SdfProgramBuilder.MaxNoiseOctaves);
-        var gain = Math.Clamp(value: (Gain ?? 0.5f), min: MinGain, max: MaxGain);
-        var lacunarity = Math.Clamp(value: (Lacunarity ?? 2f), min: MinLacunarity, max: MaxLacunarity);
+    public float DetailSpacing() => DetailSpacing(
+        frequency: MathF.Abs(x: Frequency),
+        octaves: Math.Clamp(value: (Octaves ?? 4), min: 1, max: SdfProgramBuilder.MaxNoiseOctaves),
+        gain: Math.Clamp(value: (Gain ?? 0.5f), min: MinGain, max: MaxGain),
+        lacunarity: Math.Clamp(value: (Lacunarity ?? 2f), min: MinLacunarity, max: MaxLacunarity)
+    );
+
+    internal static float DetailSpacing(float frequency, int octaves, float gain, float lacunarity) {
         var total = 0f;
         var power = 1f;
 
@@ -392,7 +396,6 @@ public sealed record CreationNoiseDocument(
             power *= gain;
         }
 
-        var frequency = MathF.Abs(x: Frequency);
         var share = 1f;
 
         // The first octave carries the largest share, so the walk always keeps it.

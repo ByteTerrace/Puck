@@ -149,16 +149,18 @@ public sealed partial class SdfFieldEvaluator {
 
         // On the grid, the point rule's own roundings (its rounded amplitude and lattice point); off it, the
         // outward-rounded products over the enclosures, which hold those roundings and the floats' exact products.
-        var frequency = instruction.Bounds0X;
         var exact = (instruction.ExactData0 && instruction.ExactData1X);
         var amplitude = (exact ? Point(value: (instruction.Data0Y * instruction.Data1X)) : (instruction.Bounds0Y * instruction.Bounds1X));
         var relief = (amplitude * Pcg3dLatticeNoise.Fbm3Bounds(gain: instruction.Bounds0Z, lacunarity: instruction.Bounds0W, octaves: ((int)instruction.Blend), seed: instruction.Shape,
-            x: (exact ? FixedInterval.RoundedProduct(factor: frequency.Lower, value: local.X) : (local.X * frequency)),
-            y: (exact ? FixedInterval.RoundedProduct(factor: frequency.Lower, value: local.Y) : (local.Y * frequency)),
-            z: (exact ? FixedInterval.RoundedProduct(factor: frequency.Lower, value: local.Z) : (local.Z * frequency))));
+            x: Axis(local.X, instruction.Bounds0X),
+            y: Axis(local.Y, instruction.Bounds1Y),
+            z: Axis(local.Z, instruction.Bounds1Z)));
         var unweighted = ((weight is not { } held) || (held == FixedInterval.FromPoint(value: FixedQ4816.One)));
 
         return (result + (unweighted ? relief : (relief * weight!.Value)));
+
+        static FixedInterval Axis(FixedInterval position, FixedInterval frequency) =>
+            frequency.Lower == frequency.Upper ? FixedInterval.RoundedProduct(factor: frequency.Lower, value: position) : position * frequency;
     }
     // A masked relief's weight over a box (MaskProduct): each region's distance through the shape bounds at its pose,
     // the least of a mask's regions, and the band read at both ends of that interval, since the weight is monotone in the

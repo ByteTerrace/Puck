@@ -5,15 +5,15 @@ namespace Puck.SignedDistance;
 /// <summary>A noise relief (<see cref="SdfOp.NoiseDisplace"/>): bounded hash-lattice fBm value noise added to the field
 /// accumulated so far, decoded once from its instruction. Its normalization is derived, never carried: the octave sum
 /// divided by it stays in <c>[-1, 1]</c>, so the relief reaches no farther than its amplitude and its slope is
-/// <see cref="ReliefSlope"/>. <see cref="SdfProgramBuilder.NoiseDisplace"/> packs the instruction this value describes,
+/// <see cref="ReliefSlope"/>. The builder packs the instruction this value describes,
 /// and <see cref="SdfProgram"/> refuses one whose packed normalization is not <see cref="Normalization"/>.</summary>
-/// <param name="Frequency">The base lattice frequency, cells per unit of the relief's frame; its sign is absorbed.</param>
+/// <param name="Frequency">The base lattice frequency along each axis, in cells per unit of the relief's frame.</param>
 /// <param name="Amplitude">The peak displacement, in field units; its sign reverses the relief.</param>
 /// <param name="Octaves">The octave count, in 1..<see cref="SdfProgramBuilder.MaxNoiseOctaves"/>.</param>
 /// <param name="Gain">The per-octave amplitude factor, finite and above zero.</param>
 /// <param name="Lacunarity">The per-octave frequency factor, finite and above zero.</param>
 /// <param name="Seed">The hash seed folded into every lattice corner.</param>
-public readonly record struct SdfNoiseDisplacement(float Frequency, float Amplitude, int Octaves, float Gain, float Lacunarity, uint Seed) {
+public readonly record struct SdfNoiseDisplacement(Vector3 Frequency, float Amplitude, int Octaves, float Gain, float Lacunarity, uint Seed) {
     // The quintic blend's slope bound over the [-1, 1] corner span, (15/8)·2 per axis, combined Euclidean: (15/4)·√3.
     private const float NoiseGradientBound = 6.49519053f;
 
@@ -24,7 +24,7 @@ public readonly record struct SdfNoiseDisplacement(float Frequency, float Amplit
     /// (<see cref="Slope(float, float, int, float, float)"/>).</summary>
     public float ReliefSlope => Slope(
         amplitude: MathF.Abs(x: Amplitude),
-        frequency: MathF.Abs(x: Frequency),
+        frequency: MathF.Max(x: MathF.Abs(x: Frequency.X), y: MathF.Max(x: MathF.Abs(x: Frequency.Y), y: MathF.Abs(x: Frequency.Z))),
         gain: Gain,
         lacunarity: Lacunarity,
         octaves: Octaves
@@ -62,7 +62,7 @@ public readonly record struct SdfNoiseDisplacement(float Frequency, float Amplit
         return (((amplitude * (1.0f / GainSum(octaves: octaves, gain: gain))) * frequency) * (NoiseGradientBound * gradientSum));
     }
     /// <summary>Decodes a noise relief from its instruction and checks every lane against the domain
-    /// <see cref="SdfProgramBuilder.NoiseDisplace"/> enforces: the frequency and amplitude finite, the gain and lacunarity
+    /// the builder enforces: the frequencies and amplitude finite, the gain and lacunarity
     /// finite and above zero, the octave count in range, the normalization the derived one bit for bit, the mask row
     /// count in range (the program door checks it against the rows before the relief), and the unused lanes zero.</summary>
     /// <param name="instruction">The <see cref="SdfOp.NoiseDisplace"/> instruction.</param>
@@ -79,7 +79,7 @@ public readonly record struct SdfNoiseDisplacement(float Frequency, float Amplit
 
         var relief = new SdfNoiseDisplacement(
             Amplitude: instruction.Data0.Y,
-            Frequency: instruction.Data0.X,
+            Frequency: new Vector3(instruction.Data0.X, instruction.Data1.Y, instruction.Data1.Z),
             Gain: instruction.Data0.Z,
             Lacunarity: instruction.Data0.W,
             Octaves: ((int)instruction.Blend),
@@ -94,8 +94,8 @@ public readonly record struct SdfNoiseDisplacement(float Frequency, float Amplit
         if (instruction.Material > ((uint)SdfReliefMask.MaxRows)) {
             throw new ArgumentException(message: $"A noise relief counts {instruction.Material} mask rows before it in its Material lane; a relief reads at most {SdfReliefMask.MaxRows}.", paramName: nameof(instruction));
         }
-        if ((instruction.Data1 with { X = 0f }) != Vector4.Zero) {
-            throw new ArgumentException(message: "A noise relief carries a nonzero Data1.y, Data1.z or Data1.w lane; its operation leaves them zero.", paramName: nameof(instruction));
+        if (instruction.Data1.W != 0f) {
+            throw new ArgumentException(message: "A noise relief carries a nonzero Data1.w lane.", paramName: nameof(instruction));
         }
 
         return relief;
@@ -104,7 +104,7 @@ public readonly record struct SdfNoiseDisplacement(float Frequency, float Amplit
     /// <exception cref="ArgumentOutOfRangeException">The frequency or amplitude is not finite, the gain or lacunarity is not
     /// finite and above zero, or the octave count lies outside 1..<see cref="SdfProgramBuilder.MaxNoiseOctaves"/>.</exception>
     public void Validate() {
-        if (!float.IsFinite(f: Frequency)) { throw new ArgumentOutOfRangeException(paramName: nameof(Frequency), message: $"A noise relief's frequency must be finite; got {Frequency}."); }
+        if (!Puck.Maths.VectorFunctions.IsFinite(vector: Frequency)) { throw new ArgumentOutOfRangeException(paramName: nameof(Frequency), message: $"A noise relief's frequency must be finite; got {Frequency}."); }
         if (!float.IsFinite(f: Amplitude)) { throw new ArgumentOutOfRangeException(paramName: nameof(Amplitude), message: $"A noise relief's amplitude must be finite; got {Amplitude}."); }
         if (!(float.IsFinite(f: Gain) && (Gain > 0f))) { throw new ArgumentOutOfRangeException(paramName: nameof(Gain), message: $"A noise relief's gain must be finite and above zero; got {Gain}."); }
         if (!(float.IsFinite(f: Lacunarity) && (Lacunarity > 0f))) { throw new ArgumentOutOfRangeException(paramName: nameof(Lacunarity), message: $"A noise relief's lacunarity must be finite and above zero; got {Lacunarity}."); }
@@ -118,8 +118,8 @@ public readonly record struct SdfNoiseDisplacement(float Frequency, float Amplit
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="rows"/> lies outside 0..<see cref="SdfReliefMask.MaxRows"/>.</exception>
     public SdfInstruction ToInstruction(int rows = 0) => new(
         Blend: ((uint)Octaves),
-        Data0: new Vector4(x: Frequency, y: Amplitude, z: Gain, w: Lacunarity),
-        Data1: new Vector4(x: Normalization, y: 0f, z: 0f, w: 0f),
+        Data0: new Vector4(x: Frequency.X, y: Amplitude, z: Gain, w: Lacunarity),
+        Data1: new Vector4(x: Normalization, y: Frequency.Y, z: Frequency.Z, w: 0f),
         Material: (((rows >= 0) && (rows <= SdfReliefMask.MaxRows)) ? ((uint)rows) : throw new ArgumentOutOfRangeException(paramName: nameof(rows), message: $"A relief reads 0..{SdfReliefMask.MaxRows} mask rows; got {rows}.")),
         Op: SdfOp.NoiseDisplace,
         Shape: Seed

@@ -8,7 +8,7 @@ namespace Puck.SdfVm;
 /// (<see cref="SdfFieldEvaluator.TryExactGradient"/>), as the bake kernel's gradient walk answers it, wherever that walk
 /// covers every op it meets; only a sample whose walk meets an op or formula without a fixed-point dual takes four
 /// tetrahedral taps (<see cref="SdfMeshBakeTaps"/>) at <see cref="TapSpacing"/>, and each answer says which it took.</summary>
-public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
+public sealed class SdfMeshCpuField : ISdfMeshLevelField {
     /// <summary>The narrowest spacing, in metres, the evaluator answers a gradient tap at: it reads positions and values in
     /// 2⁻¹⁶ m steps, and four taps closer than a few steps read that rounding as slope, which a loose field (a flare's
     /// slope near a fifth) multiplies.</summary>
@@ -32,8 +32,7 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
     /// <summary>Answers one bake lattice on the CPU as the bake kernel answers it: every sample's distance and material,
     /// and for a points lattice that asks for gradients each sample's gradient by this field's one rule, written in the
     /// kernel's output layout (<see cref="SdfMeshBakeRequest.WriteSample"/>). Samples are answered in parallel, an
-    /// evaluator a worker.</summary>
-    /// <param name="field">The field the lattice samples, in the lattice's frame (<see cref="SdfMeshAudit.Field"/>).</param>
+    /// shared evaluator for all workers.</summary>
     /// <param name="lattice">The lattice.</param>
     /// <param name="output">The buffer the answer is written into.</param>
     /// <param name="offset">The byte offset of the lattice's output in <paramref name="output"/>; its
@@ -41,12 +40,10 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
     /// <param name="tapped">The marks, one byte a sample in the lattice's order, set to one where the sample's gradient
     /// took the four taps and left alone elsewhere; empty to mark none.</param>
     /// <returns>The samples whose gradient took the four taps; zero for a lattice that asks no gradient.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="field"/> or <paramref name="output"/> is
-    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="output"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The lattice's output does not fit <paramref name="output"/> at
     /// <paramref name="offset"/>, or <paramref name="tapped"/> is neither empty nor long enough for every sample.</exception>
-    public static int Answer(SdfProgram field, SdfMeshBakeRequest lattice, byte[] output, int offset, Memory<byte> tapped = default) {
-        ArgumentNullException.ThrowIfNull(argument: field);
+    public int Answer(SdfMeshBakeRequest lattice, byte[] output, int offset, Memory<byte> tapped = default) {
         ArgumentNullException.ThrowIfNull(argument: output);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: (long)offset + lattice.OutputBytes, other: output.LongLength);
         if (!tapped.IsEmpty) { ArgumentOutOfRangeException.ThrowIfLessThan(value: tapped.Length, other: lattice.Samples); }
@@ -57,23 +54,23 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
         _ = Parallel.For(
             fromInclusive: 0,
             toExclusive: lattice.Samples,
-            localInit: () => (Reader: new Reader(program: field), Tapped: 0),
-            body: (local, _, worker) => {
+            localInit: static () => 0,
+            body: (local, _, workerTapped) => {
                 var position = lattice.SampleAt(local: local);
-                var value = worker.Reader.Value(material: out var material, point: position);
+                var value = m_reader.Value(material: out var material, point: position);
                 var gradient = Vector3.Zero;
 
                 if (gradients) {
-                    gradient = worker.Reader.Gradient(point: position, spacing: lattice.TapSpacing, tapped: out var took);
+                    gradient = m_reader.Gradient(point: position, spacing: lattice.TapSpacing, tapped: out var took);
                     if (took) {
-                        worker.Tapped++;
+                        workerTapped++;
                         if (!tapped.IsEmpty) { tapped.Span[local] = 1; }
                     }
                 }
                 lattice.WriteSample(output.AsSpan(start: offset, length: lattice.OutputBytes), local, value, material, gradient);
-                return worker;
+                return workerTapped;
             },
-            localFinally: worker => Interlocked.Add(location1: ref count, value: worker.Tapped)
+            localFinally: workerTapped => Interlocked.Add(location1: ref count, value: workerTapped)
         );
 
         return count;
@@ -81,21 +78,19 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
 
     private const int Serial = 256;
 
-    private readonly ThreadLocal<Reader> m_readers;
+    private readonly Reader m_reader;
 
     /// <summary>Initializes a new instance of the <see cref="SdfMeshCpuField"/> class over a program's render field, one
-    /// evaluator a thread that reads it.</summary>
+    /// shared evaluator with a bounded regional index.</summary>
     /// <param name="program">The program, in the frame its answers are asked in.</param>
     public SdfMeshCpuField(SdfProgram program) {
-        m_readers = new(valueFactory: () => new Reader(program: program));
-        StepScale = ((float)((double)m_readers.Value!.Field.StepScale));
+        m_reader = new Reader(program: program);
+        StepScale = ((float)((double)m_reader.Field.StepScale));
     }
 
     /// <inheritdoc/>
     public float StepScale { get; }
 
-    /// <summary>Releases the evaluators.</summary>
-    public void Dispose() => m_readers.Dispose();
     /// <inheritdoc/>
     public void Values(ReadOnlySpan<Vector3> points, Span<float> values, Span<int> materials, SdfMeshLevelWork work) => _ = Read(gradients: default, materials: materials, points: points, spacing: 0f, values: values);
     /// <inheritdoc/>
@@ -109,12 +104,10 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
         var tapped = 0;
 
         void One(int index) {
-            var reader = m_readers.Value!;
-
-            answers[index] = reader.Value(material: out var material, point: at[index]);
+            answers[index] = m_reader.Value(material: out var material, point: at[index]);
             if (found.Length > 0) { found[index] = material; }
             if (slopes.Length > 0) {
-                slopes[index] = reader.Gradient(point: at[index], spacing: spacing, tapped: out var took);
+                slopes[index] = m_reader.Gradient(point: at[index], spacing: spacing, tapped: out var took);
                 if (took) { _ = Interlocked.Increment(location: ref tapped); }
             }
         }
@@ -129,7 +122,7 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
         return tapped;
     }
 
-    // One worker's reader of the render field: its evaluator, and its distance as the taps read it.
+    // The shared render field and its distance as the taps read it. The evaluator owns thread-local walk scratch.
     private sealed class Reader {
         // The value a point outside the evaluation frame reads: far outside every surface.
         private const float Far = 1000f;
@@ -137,7 +130,7 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
         private readonly Func<Vector3, float> m_value;
 
         public Reader(SdfProgram program) {
-            Field = new SdfFieldEvaluator(program: program, reading: SdfFieldReading.Render);
+            Field = SdfMeshAudit.RenderEvaluator(program);
             m_value = point => Value(material: out _, point: point);
         }
 
