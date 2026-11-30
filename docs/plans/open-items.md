@@ -37,7 +37,7 @@ How the file stays usable:
 
 ## Hand-off
 
-The lead session orchestrates on the integration branch `lead/creature`, and
+The lead session orchestrates on the integration branch `lead/next`, and
 every lane lands there. The next lead rewrites this section when it hands off.
 A new lead can act from this section alone: where things stand, the first
 lanes, [the release](#the-release), the
@@ -144,7 +144,17 @@ by name (`SendMessage`; `ListAgents` shows whether it is connected):
 | Session | Machine | Use it for |
 |---|---|---|
 | `puck-mmo-rtx2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch |
-| `puck-mmo-steam-deck-remote` | the Steam Machine | runs and benchmarks against the Steam Deck's bar (45 fps on its own panel), and a second device beside the 2060 |
+| `puck-mmo-steam-deck-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | first, bringing Puck's GPU path up on it; then runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
+
+The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
+and on RADV (the owner's ruling: the hurdles it meets come first while it
+works). Each one it meets (device creation, the window and display seams,
+SPIR-V and shader compilation, driver faults, the toolchain on a read-only
+root) is an engine or tooling defect fixed at its cause, in the area that owns
+it, ahead of anything else the machine is asked to measure; a fix that needs
+the lead machine's own work as well gets a lane at once. Its display is an
+external 2560 by 1440 panel, not the Deck's own, so its readings are judged
+against no device bar until it runs the Deck's native configuration.
 
 What worked with a partner this round: hand it a pushed branch and a brief with
 the exact checks and conditions, and have it report before and after under the
@@ -263,12 +273,12 @@ thread (`MimallocAllocator`); and draw records held in several copies
 
 ### The first lanes
 
-From here on at most two subagents run at once (the owner's standing order, AGENTS.md); the five lanes below started before it and finish as briefed, and any continuation runs two at a time. Four campaigns, started together in the first hour, one principal each, with
+Subagents are not capped (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
 the two milestones folded into them rather than queued behind them (the
 owner's ruling). How they run:
 
 - **Integration.** Each principal merges the integration tip into its branch
-  often, and the lead merges a campaign's branch into `lead/creature`
+  often, and the lead merges a campaign's branch into `lead/next`
   whenever it builds and boots, so the four branches stay close, no work is
   lost and a regression names one campaign.
 - **Measurement is the lead's instrument** (the owner's ruling: observations
