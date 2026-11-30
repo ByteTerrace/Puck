@@ -551,7 +551,7 @@ no collider.
 | `extinction` | ≥ 0 | 1 |
 | `pulseAmplitude` | [0, 1] | 0 |
 | `pulseFrequency` | ≥ 0 | 0 |
-| `intensityLane` | [0, 7] | null |
+| `intensityLane` | [0, 7]; its value scales emission and extinction both, so zero is no medium at all | null |
 | `enabled` | bool; a disabled volume is omitted from emission | true |
 | `coverage` | [0, 1]; cloud only | 0.55 |
 | `softness` | (0, 1]; cloud only | 0.18 |

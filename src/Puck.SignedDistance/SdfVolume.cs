@@ -24,7 +24,8 @@ public readonly record struct SdfDensityStop(float Density, Vector3 Color);
 /// of a flow's density its noise modulates: one multiplies by the noise, zero leaves a smooth column whose density peaks
 /// at one on the axis at the mouth, where the ramp's top stop colours a core. Ramp contains one to four ascending density stops, evaluated at each sample before integration.
 /// PulseAmplitude is in [0, 1]; PulseFrequency is cycles per second. IntensityLane selects a render lane
-/// (<see cref="SdfLanes"/>), or null for constant gain; a slot lane on a static volume reads zero. Seed preserves all 32 bits.
+/// (<see cref="SdfLanes"/>), or null for constant gain; the lane's value, never below zero, scales the medium's emission
+/// and its extinction, so a gain of zero is a medium that is not there, and a slot lane on a static volume reads zero. Seed preserves all 32 bits.
 /// Coverage is in [0, 1]; Softness is the cloud density transition width in (0, 1]. Scatter, in [0, 1], is the
 /// share of each sample's extinction that scatters the light-casting bodies' light toward the eye (its single-scattering
 /// albedo, by the phase of <see cref="ScatterAnisotropy"/>, through the sky block's air lights); zero scatters none, and
