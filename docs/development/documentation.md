@@ -80,10 +80,10 @@ title. Keep `README.md` for directory entry points. Don't number filenames to
 set a reading order; the directory's README or index sets the order and
 explains which paths suit which readers. Source-owned example names and
 generated filenames have useful naming conventions of their own; no filename
-carries a date. Rename a file when its meaning or discoverability improves, then repair
-its incoming links. Changing a linked heading is the same kind of intentional
-interface change: it is not a reason to keep an old anchor or an obsolete page
-in place, and the pages that reference it get repaired in the same change.
+carries a date. Rename a file or a heading whenever its meaning or
+discoverability improves; an incoming link is not a reason to keep an old
+anchor or an obsolete page, and the change repairs every page that references
+it ([connect pages](#connect-pages-without-duplicating-them)).
 
 ## Keep terminology and punctuation consistent
 
@@ -114,9 +114,11 @@ links without repeating the whole manual.
 
 A heading change can break a section link even when the file stays in place.
 Inspect incoming references before renaming files or headings, then update paths,
-fragments, index labels, and prose that names the old heading. Preserve each
-removed requirement or explanation in an identified home unless source evidence
-shows that it is stale.
+fragments, index labels, and prose that names the old heading.
+
+When deleting or moving prose, list every factual claim it removes and give
+each one a surviving home or the evidence that retired it, then repair every
+incoming link and anchor in the same change.
 
 ## Choose the authoritative home
 
@@ -146,8 +148,7 @@ Summarize a concept only far enough to identify the package, then link to its
 owner. Do not copy setup instructions, dependency inventories, release status,
 licensing policy, or API tables into package READMEs. Project declarations and
 package metadata own dependencies; release tooling owns release status; legal
-files own terms. When moving material, identify the surviving home and repair
-consumers in the same change. Generated inventories stay generated.
+files own terms. Generated inventories stay generated.
 
 Every active project and independently distributed package has a README.
 Nested source folders need one only when they own a useful explanation,
@@ -208,29 +209,23 @@ example again if its executable content changes. Agent execution guidance —
 the operational constraints an agent follows while working in an area — stays
 in that area's skill rather than in this register.
 
-Explain current behavior in guides and proposed work in plans, in the present
-tense and [without dates or commit SHAs](#leave-out-dates-and-commit-shas).
-A passing test establishes only the behavior it
-exercised. Do not turn that result into a general claim of correctness or a
-permanent capability guarantee; name the check that proves a claim so a reader
-can run it again. Keep numerical units,
-algorithm conditions, failure behavior, and verification limits explicit.
+A passing test establishes only the behavior it exercised. Do not turn that
+result into a general claim of correctness or a permanent capability guarantee;
+name the check that proves a claim so a reader can run it again. Keep numerical
+units, algorithm conditions, failure behavior, and verification limits explicit.
 
 Edit generated documentation at its source. The world-name registry, generated
 project-map block, API output, and other generated registers are not prose-editing
-targets. Check paths and section fragments with `puck docs links`, which compares
-each fragment with the target file's heading anchors. Follow the [contributor guide](contributing.md)
-for the checks appropriate to changed examples, XML comments, and generated inputs.
+targets. Follow the [contributor guide](contributing.md) for the checks
+appropriate to changed examples, XML comments, and generated inputs.
 
 ## Leave out dates and commit SHAs
 
-Docs, plans, skills, READMEs, and filenames name no date and no commit SHA.
-They state current behavior, limitations, and open work in the present tense.
-The commit message that lands a change carries its verification evidence: the
-candidate, the commands, and their results.
-
-A date or SHA stays only where it is part of the fact itself rather than a
-record of when this repository changed:
+The [placement rules](#placement-and-scope-rules) state the rule: no page or
+filename names a date or a commit SHA, and the commit message that lands a
+change carries its verification evidence (the candidate, the commands, and
+their results). A date or SHA stays only where it is part of the fact itself
+rather than a record of when this repository changed:
 
 - A legal effective date, in [the license](../../LICENSE.md),
   [platform terms](../../PLATFORM-TERMS.md), [privacy policy](../../PRIVACY.md),
@@ -253,7 +248,7 @@ the first commit.
 ## Keep documents from rotting
 
 Puck changes constantly, and a document that copies the code drifts from it.
-A whole-corpus sweep found the same causes over and over:
+Documents rot from the same few causes:
 
 - done work left in plans;
 - one fact kept in two homes whose copies drifted apart;
@@ -282,11 +277,10 @@ hold are held by a check; the rest are procedure.
   "done", "landed" or "is green" is a deletion that has not happened yet.
   Evidence (timings, hashes, run outputs) goes into the commit message that
   lands the change, never into the plan.
-- **No one machine's details.** A skill, plan or doc holds no single
-  machine's paths, installed tools, OS settings, hardware events, incidents
-  or readings ([rule 9](../../AGENTS.md#core-rules)). Evidence
-  goes in the commit message, and setup every machine needs goes in
-  [machine setup](contributing.md#setting-up-a-machine).
+- **No one machine's details.** [Rule 9](../../AGENTS.md#core-rules) keeps
+  one machine's paths, tools, settings, incidents and readings out of every
+  durable page: they go in the commit message, and setup every machine needs
+  goes in [machine setup](contributing.md#setting-up-a-machine).
 - **One fact, one home.** A second page links to the owner instead of restating
   it ([choose the authoritative home](#choose-the-authoritative-home)). A list
   that ranks work, such as open items' Next, names and links its packets; it
@@ -365,10 +359,6 @@ punctuation marks.
   `docs/api/api/` and `docs/api/_site/` is git-ignored build output of
   `dotnet docfx docs/api/docfx.json`. Editing any of them closes nothing.
   Everything else under `docs/api/` is hand-maintained.
-
-When deleting or moving prose, list every factual claim it removes and give
-each one a surviving home or the evidence that retired it, then repair every
-incoming link and anchor.
 
 ### The register, characterized
 
@@ -643,13 +633,11 @@ real failures.
   command or statement it grades (`search\b[^\n]*[ \t]-M\s*0\b`, not
   `-M\s*0`), so a mention in passing, a negation or a fact the prompt already
   states does not pass it.
-- Read the transcripts of a sample of runs and check each LLM grader's verdict
-  against your own. A grader that disagrees with a careful reading is
-  repaired before any score built on it is believed.
-- Validate graders before believing any score built on them. For each grader
-  `puck evals graders` lists, label each run's reply PASS or FAIL yourself,
-  record your agreement with the judge, and repair the rubric where you
-  disagree.
+- Validate graders before believing any score built on them. Read the
+  transcripts of a sample of runs and check each LLM grader's verdict against
+  your own; for each grader `puck evals graders` lists, label each run's reply
+  PASS or FAIL yourself and record your agreement with the judge. A grader
+  that disagrees with a careful reading is repaired first.
 - A rule added to fix a failing case is stated generally, never as that
   case's answer.
 
