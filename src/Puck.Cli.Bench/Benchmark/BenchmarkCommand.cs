@@ -30,7 +30,8 @@ public static partial class BenchmarkCommand {
     // The most loops world.benchmark plays; the World refuses more.
     private const int MaxLoops = 16;
     private const int MaxSeats = 4;
-    private const string GalleryWorld = "worlds/debug/gallery-root.puck";
+    private const string GalleryDocument = "gallery-root.puck";
+    private const string GalleryWorld = "worlds/debug/" + GalleryDocument;
     private const string GalleryRoute = "gallery";
     private const string GalleryQuickRoute = "gallery-quick";
     private const string DebugRoute = "debug";
@@ -287,7 +288,7 @@ public static partial class BenchmarkCommand {
         var routeName = ((route is null) ? null : (File.Exists(path: route) ? RouteName(root: root, path: route) : route));
         var prefix = (parse.GetValue(options.Chapter) ?? string.Empty);
         var legs = ((route is null)
-            ? StandingLegs(backends: backends, gallery: PuckPaths.Comparer.Equals(x: world, y: Path.GetFullPath(path: GalleryWorld)))
+            ? StandingLegs(backends: backends, gallery: PuckPaths.Comparer.Equals(x: Path.GetFileName(path: world), y: GalleryDocument))
             : backends.Select(selector: backend => new Leg(Backend: backend, Name: routeName!, Plays: [new Play(Name: routeName!, Route: route)], Remote: remote, Seats: parse.GetValue(options.Seats))).ToArray());
         var runs = new JsonArray();
         var unrun = new JsonArray();
@@ -371,18 +372,19 @@ public static partial class BenchmarkCommand {
 
     private static Leg[] StandingLegs(WorldBackendPreference?[] backends, bool gallery) => gallery
         ? [
-            .. from backend in backends
-               from route in new[] { GalleryQuickRoute, GalleryRoute }
-               select new Leg(Backend: backend, Name: route, Plays: [new Play(Name: route, Route: route)], Remote: null, Seats: 1),
+            .. backends.SelectMany(selector: static backend => new[] {
+                new Leg(Backend: backend, Name: GalleryQuickRoute, Plays: [new Play(Name: GalleryQuickRoute, Route: GalleryQuickRoute)], Remote: null, Seats: 1),
+                new Leg(Backend: backend, Name: GalleryRoute, Plays: [new Play(Name: GalleryRoute, Route: GalleryRoute)], Remote: null, Seats: 1),
+            }),
         ]
         : [
-        .. backends.Select(selector: static backend => new Leg(Backend: backend, Name: DebugRoute, Plays: [
-            new Play(Name: DebugRoute, Route: DebugRoute),
-            new Play(Name: MoonRoute, Route: MoonRoute, WaitsOn: "the world authors no `moon` route: the round trip (the pad, the sky seam, a landing on the moon and back) plays here once it does"),
-        ], Remote: null, Seats: 1)),
-        new Leg(Backend: backends[0], Name: "remote", Plays: [new Play(Name: "remote", Route: DebugRoute)], Remote: "local", Seats: 1),
-        new Leg(Backend: backends[0], Name: "four-seat", Plays: [new Play(Name: "four-seat", Route: DebugRoute)], Remote: "local", Seats: MaxSeats),
-    ];
+            .. backends.Select(selector: static backend => new Leg(Backend: backend, Name: DebugRoute, Plays: [
+                new Play(Name: DebugRoute, Route: DebugRoute),
+                new Play(Name: MoonRoute, Route: MoonRoute, WaitsOn: "the world authors no `moon` route: the round trip (the pad, the sky seam, a landing on the moon and back) plays here once it does"),
+            ], Remote: null, Seats: 1)),
+            new Leg(Backend: backends[0], Name: "remote", Plays: [new Play(Name: "remote", Route: DebugRoute)], Remote: "local", Seats: 1),
+            new Leg(Backend: backends[0], Name: "four-seat", Plays: [new Play(Name: "four-seat", Route: DebugRoute)], Remote: "local", Seats: MaxSeats),
+        ];
 
     // The backends to play on: none for a headless run (one World, no device), the ones named, or both on Windows and
     // Vulkan elsewhere. A report holds one run per backend and says which, so automatic selection is no backend.

@@ -60,10 +60,9 @@ can act from this section and [Next](#next) alone.
 3. Run the [verification debts](#verification-debts) that run now, in one
    windowed pass of the labs and the gallery root, and send each failure to a
    lane.
-4. Start [Next](#next) from the top with the lane slots free: item 1
-   (measurement reliability: merge `wip/tidy-18` first) and item 2 (the
-   gallery benchmark routes) as the two Claude lanes, then items 3 to 7 as
-   slots free, the non-Claude slots alternating between Codex and Antigravity.
+4. Start [Next](#next) from the top as lane slots free. Use the
+   [gallery benchmark](benchmark.md#what-the-lead-runs) to judge changes in
+   motion.
    One leg of item 13 is the lead's own: the RADV spill question's
    cross-check on NVIDIA. Boot the Moth lab cold on Vulkan, hot-load the
    gradient kernel built at `-O3`, capture with
@@ -76,8 +75,8 @@ within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
 (engine flaws and performance, the avatar modules, the state solvers and the
 rules engine, client/server play, the hurdles a platform bring-up meets, clean
 small labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), which
-puts proof on the gallery root and the labs. Reliable measurement and booted
-gallery benchmark routes lead [Next](#next).
+puts proof on the gallery root and the labs. The
+[gallery benchmark](benchmark.md#what-the-lead-runs) supplies the routes.
 
 **Lanes.** AGENTS.md sets the limits (two Claude and two non-Claude lanes on
 the lead machine, the non-Claude lanes alternating between Codex and
@@ -293,9 +292,7 @@ serves instead. A deploy recovers from whatever its predecessor left
    readings are
    `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`,
    `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace,
-   over a benchmark route. `world.benchmark run debug` is held while the debug
-   world is not validated (AGENTS.md); the leg runs the gallery root's route
-   once [Next](#next) item 2 builds it.
+   over the [gallery benchmark route](benchmark.md#what-the-lead-runs).
 5. [Delivery](#delivery-launcher-and-ci) holds what to check on the deployed
    worker afterwards.
 
@@ -588,26 +585,11 @@ instance of an item below, so each fix also closes that item:
 - **The architecture**: the climbing wall short of the ceiling, a strip left
   over from an earlier layout, lifts standing off their walls, railings that
   guard nothing, and the debug world's ship showing in the gallery. One
-  authoring pass over the whole shell takes these. Item 2's routes walk the
-  building it leaves.
+  authoring pass over the whole shell takes these. The
+  [gallery routes](benchmark.md#what-the-lead-runs) walk the building.
 
 **The foundation: measurement first, then what the measurements show.**
 
-2. [high] **The gallery benchmark routes.** A walkthrough is booted and
-   measured, never hand-driven or generated
-   ([AGENTS.md](../../AGENTS.md#the-owners-velocity-rulings) holds the
-   ruling). The gallery root
-   imports no route today. Build its routes on [the benchmark](benchmark.md)'s machinery
-   (`world.benchmark`, `puck benchmark --route`, the standard's `walker` seat
-   program, `worlds/debug/benchmark-route.puck` as the model):
-   - `gallery`, a few minutes: in through the entrance, each floor walked end
-     to end, up by lift or stairs, until every wing is covered (the lab wing,
-     the glass, the painting wing, the stations);
-   - `gallery-quick`, about a minute: short chapters, each spawned at a stress
-     area, since a chapter starts at a declared spawn and running faster than
-     real time is refused;
-   - the gallery root joins the standing `puck benchmark` set while it is the
-     main test.
 3. [high] **Station-arrival hitches** ([the CPU frame](#the-cpu-frame)): moving
    between stations drops many frames on the 4070 and the Steam Machine both.
    The causes are capture, prepare and pack spikes and collections. Take a
@@ -617,8 +599,8 @@ instance of an item below, so each fix also closes that item:
    [AGENTS.md](../../AGENTS.md#change-is-the-default)). A seat joined to an
    authority on another machine plays the gallery root as it plays locally,
    which also lets the Steam Deck be tested as a client. Its parts are the
-   packets below, each keeping its own next step, and the gallery routes of
-   item 2 are its first benchmark:
+   packets below, each keeping its own next step. The
+   [gallery routes](benchmark.md#what-the-lead-runs) are its first benchmark:
    - [Delivery](#delivery-launcher-and-ci): [the release](#the-release), then
      the consumer-class partner's hosted leg, the first reading of either bar
      against a hosted authority;
@@ -2691,10 +2673,8 @@ The volume's cost and convergence:
   frame thread's job recording compete with the simulation and the frame while
   it does: on a loaded machine the valley chapter with a cold window read
   simulate and produce medians a third or more higher with indirect light on
-  than off, and warm showed no difference. Next, held while the debug world is
-  not validated (AGENTS.md), then on the gallery root's route once
-  [Next](#next) item 2 builds it: in a quiet window,
-  run `puck benchmark --route debug --backend directx vulkan` on the build
+  than off, and warm showed no difference. Next, in a quiet window,
+  run `puck benchmark --route gallery --backend directx vulkan` on the build
   before the probe-jobs change and on the head, then the head again with
   `world.indirect off`, and read the simulate and produce medians per chapter
   beside the `[sdf.mesh-gi] done` seconds; if the cost holds, find where the
@@ -5264,8 +5244,7 @@ authority, which M1's verdict needs
 ([a hosted world on a client](#a-hosted-world-on-a-client) closes the
 federation defects below), and a four-seat route, which M2's needs
 ([a multi-seat client](#a-multi-seat-client)); then the owner's windowed watch
-of `puck benchmark --route debug --loops 2` on both backends (held while the
-debug world is not validated, then the gallery root's route), then the
+of `puck benchmark --route gallery-quick --loops 2` on both backends, then the
 remainders of stages 3 and 4 in [the build order](benchmark.md#the-build-order).
 
 The tour this replaces was, in the owner's words, "slow as shit and mostly
@@ -5279,9 +5258,8 @@ memo owns the design and the stages; this packet holds what a stage does not.
   rigid surface probes and full replica frame serialization
   (`WorldSessionSink.DeliverState`, `WorldDeliveryCursor.FrameMoved`); the
   replica wire still encodes the whole definition when an observable frame
-  changes. Profile the remaining spikes (held while the debug world is not
-  validated, then on a gallery route's chapter) with `puck benchmark --headless
-  --route debug --chapter "the lift"` and its `frameThread` report, and
+  changes. Profile the remaining spikes with `puck benchmark --headless
+  --route gallery` and read the lift rides in its `frameThread` report. Then
   isolate cold rigid contact work from the delivery hitches.
 - [low] A route chapter's control-line refusals are counted when the chapter
   ends (`WorldSeatDriver.Refused`), so a line still settling then is not

@@ -1,7 +1,7 @@
 // The gallery on its own: the whole building (gallery/building.puck) with every module the owner laid out on its floors
 // (gallery/layout.puck's `galleryFloorsAll`, the board game room's twelve stations included), at full size, under the
-// debug world's day (day-alone.puck, the day with the clocks it reads), booted alone so a change to the gallery bakes and
-// boots only the gallery. gallery-shell.puck boots the shell and its theme alone, and gallery-half.puck and
+// debug world's day (day-alone.puck, the day with the clocks it reads). The ground-floor paintings and lab doors
+// bring their destinations into view as the walks in gallery-route.puck pass them. gallery-shell.puck boots the shell and its theme alone, and gallery-half.puck and
 // gallery-double.puck the whole building at half and twice its size. Boot it with
 // `--world worlds/debug/gallery-root.puck`.
 
