@@ -50,7 +50,7 @@ carried in the temporary's name.
 
 Batch writers own pending writes until each is committed or disposed. `PendingWrite.Commit(overwrite: false)`
 preserves a concurrent winner; replacing that with an existence check followed by an overwriting write does not.
-Deleting or rewriting files and persisted data is a review-only class in
+Deleting, moving or rewriting files and persisted data outside the intended root or shape is a review-only class in
 [hazards](../../../docs/development/hazards.md#silent-invariants): a change to these boundaries gets that review.
 
 ## Route adjacent work
