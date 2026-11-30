@@ -3348,6 +3348,48 @@ frame and the pixel-pass gap at locked clocks.
   caller-stated layouts and batched submission: the attempted run did not
   complete.
 
+### Linux bring-up
+
+Owner: rendering (on a RADV machine) · high · Next: take the mesh bake's
+gradient kernel under the register file, then confirm the zero lattices are
+gone with ACO's scheduler on.
+
+- [high] **RADV's ACO miscompiles the mesh bake's gradient kernel.** On RADV
+  (a Mesa 26.2 development build, native Vulkan), a share of the
+  `sdf-mesh-bake-gradient` points lattices of every cold moth lab read back
+  all zero: their samples take `sdfIsaErrorHit` at `mapCore`'s
+  ascending-segment check, because the lattice's one instance's range comes
+  back after it was walked. The failing set is the same on every run and
+  persists at `-O0` SPIR-V. The floor point lattices of the lettering groups
+  are among them, so their floor meshes come from error samples.
+  - The code is sound: a GPU readback shows each failing lattice's instance
+    mask and summary words correct (one bit); every path of
+    `sdfNextVisibleInstanceRange` assigns its outputs; the kernel's SPIR-V
+    validates, its only subgroup ops and barriers are the work counters' tail
+    in uniform flow (`puckAddGroupWork`), its three `OpUndef` are float
+    loop-entry phis, its only groupshared words are the counters', and it
+    reads the instance masks through the read-only view alone.
+  - Only ACO's pre-RA scheduler is implicated: the error hits are unchanged
+    under `RADV_DEBUG=nocache` with `ACO_DEBUG` unset, `novn`, `nosched-ilp`
+    or `nosched-vopd`, and gone under `nosched` or `noopt`. Any store or read
+    added near the error path hides it.
+  - The kernel spills: at the 256-VGPR ceiling its ACO IR holds well over a
+    thousand `vgpr_spill` scratch loads and stores and as many SGPR spills and
+    reloads, the same with and without the scheduler, since ACO spills before
+    it schedules (`RADV_DEBUG=shaders`). The likeliest mechanism is the scheduler
+    reordering around that spill code; a kernel that does not spill dodges it,
+    and stops paying those scratch accesses on every device.
+  - Upstream filing is the owner's call. A RenderDoc capture as the repro is
+    still owed: `gpu.capture` under `--capture-tool renderdoc` on Vulkan
+    writes frames holding two queue submits and no dispatch, not the World's
+    frame, so the capture path itself needs fixing first.
+- [medium] **Tests that fail only on Linux.** `RunDirectorySweepLawTests`
+  (path too long, symlinks), `TemporaryDirectory`'s symlink teardown,
+  `WorldDocumentCarrierLawTests`' ordering, and a hang in `Puck.Shaders.Tests`.
+- [low] **The MCP World build's refusal names no error.** A refused
+  `puck_world_start` build said "no error line" and quoted the build's last
+  lines, which showed only projects building.
+
 ### Author shaders
 
 Owner: rendering · ordinary · Next: [the memo](author-shaders.md#the-remaining-steps)'s
