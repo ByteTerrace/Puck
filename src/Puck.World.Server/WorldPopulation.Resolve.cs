@@ -548,15 +548,11 @@ public sealed partial class WorldPopulation {
             : m_entries[index].KitIndex
         )
     );
-    private byte? ResolveKitOrNull(string name) => KitRowIndex(row: ResolveRowIndex(
+    private byte? ResolveKitOrNull(string name) => ResolveRowIndex<WorldKit, byte>(
         name: name,
         nameOf: KitRowName,
         rows: m_kitRows
-    ));
-    // A row's place in its table as the index a body carries: one byte for a kit and sixteen bits for a look, which the
-    // validator's bounds on the two tables keep exact (WorldDefinitionRows.MaxKitRows, MaxLookRows).
-    private static byte? KitRowIndex(int? row) => ((row is { } index) ? checked((byte)index) : null);
-    private static ushort? LookRowIndex(int? row) => ((row is { } index) ? checked((ushort)index) : null);
+    );
     // The look row index a kebab name resolves to. The validator gates unknown names at startup / apply.
     private ushort ResolveLook(string name) => (ResolveLookOrNull(name: name)
         ?? throw new InvalidOperationException(message: $"No look row named '{name}' in the world definition."));
@@ -576,22 +572,23 @@ public sealed partial class WorldPopulation {
             );
         }
     }
-    private ushort? ResolveLookOrNull(string name) => LookRowIndex(row: ResolveRowIndex(
+    private ushort? ResolveLookOrNull(string name) => ResolveRowIndex<WorldLook, ushort>(
         name: name,
         nameOf: LookRowName,
         rows: m_lookRows
-    ));
+    );
     // The one ordinal name search every named row table resolves through, so a kit lookup and a look lookup can never
-    // disagree on what "the same name" means. Cached nameOf delegates keep the call allocation-free. It answers the
-    // row's place whole: each table narrows it to the index its bodies carry (KitRowIndex, LookRowIndex).
-    private static int? ResolveRowIndex<TRow>(IReadOnlyList<TRow> rows, string name, Func<TRow, string> nameOf) {
+    // disagree on what "the same name" means. Cached nameOf delegates keep the call allocation-free. The row's place
+    // is answered as the index a body carries, one byte for a kit and sixteen bits for a look, which the validator's
+    // bounds on the two tables keep exact (WorldDefinitionRows.MaxKitRows, MaxLookRows).
+    private static TIndex? ResolveRowIndex<TRow, TIndex>(IReadOnlyList<TRow> rows, string name, Func<TRow, string> nameOf) where TIndex : struct, System.Numerics.INumberBase<TIndex> {
         for (var row = 0; (row < rows.Count); row++) {
             if (string.Equals(
                 a: nameOf(arg: rows[row]),
                 b: name,
                 comparisonType: StringComparison.Ordinal
             )) {
-                return row;
+                return TIndex.CreateChecked(value: row);
             }
         }
 
