@@ -16,6 +16,8 @@ public sealed partial class WorldSliceCommandModule {
 
     private static readonly CommandForms WorldSliceLiveForms = CommandForms.Of(verb: LiveVerb,
         "off",
+        "status",
+        "budget <evaluations>",
         "camera [<distance-m>] [bands <m>] [mode distance|gradient|both] [opacity <0..1>]",
         "eye [<height-m>] [bands <m>] [mode distance|gradient|both] [opacity <0..1>]",
         "pointer [x|y|z] [bands <m>] [mode distance|gradient|both] [opacity <0..1>]",
@@ -26,7 +28,7 @@ public sealed partial class WorldSliceCommandModule {
         audience: CommandAudience.Anyone,
         bindability: CommandBindability.Bindable,
         name: LiveVerb,
-        description: $"Draws a slicing plane through the World's field over every view of the World's own residency, the field evaluated at every render pixel where the plane shows, through the field the renderer bakes (every placement, body and template copy where it stands): {WorldSliceLiveForms.Spelling}. camera faces each view <distance-m> ahead of the eye (default {DefaultCameraDistance}); eye is horizontal <height-m> above the eye (default 0); pointer passes through the surface under the pointer (two metres along its ray over the sky), facing the view or normal to the axis named, and keeps its last point while the pointer is off the view; <x|y|z> <offset> is the fixed plane where that coordinate is offset; the placement form passes through a placement's position (plus offset along the axis), its bands a tenth of {WorldSliceRequest.PlacementMargin} times the creation's reach. bands sets the band spacing in metres (default {DefaultLiveBand}). mode picks what the plane shows: distance (default; warm bands outside, cool inside, darkening toward the surface, a white surface line, so bands that bunch, spread or kink show where a min or max breaks the distance), gradient (|grad d| from four taps: white exact, blue a bound, red an overestimate, the surface black), or both (distance on the view's left half, gradient on its right). opacity sets how much the plane covers in front of a surface (default {DefaultLiveOpacity}); behind a surface it keeps a fifth of that. The plane answers everywhere the resident world reaches: outside every shape's bound it reads the bound, which its gradient shows blue. off removes the plane; with no plane and no proximity view (world.debug-view proximity) nothing is evaluated, uploaded or drawn. Refused with no renderer.",
+        description: $"Draws a slicing plane through the World's field over every view of the World's own residency, the field evaluated at every render pixel where the plane shows, through the field the renderer bakes (every placement, body and template copy where it stands): {WorldSliceLiveForms.Spelling}. camera faces each view <distance-m> ahead of the eye (default {DefaultCameraDistance}); eye is horizontal <height-m> above the eye (default 0); pointer passes through the surface under the pointer (two metres along its ray over the sky), facing the view or normal to the axis named, and keeps its last point while the pointer is off the view; <x|y|z> <offset> is the fixed plane where that coordinate is offset; the placement form passes through a placement's position (plus offset along the axis), its bands a tenth of {WorldSliceRequest.PlacementMargin} times the creation's reach. bands sets the band spacing in metres (default {DefaultLiveBand}). mode picks what the plane shows: distance (default; warm bands outside, cool inside, darkening toward the surface, a white surface line, so bands that bunch, spread or kink show where a min or max breaks the distance), gradient (|grad d| from four taps: white exact, blue a bound, red an overestimate, the surface black), or both (distance on the view's left half, gradient on its right). opacity sets how much the plane covers in front of a surface (default {DefaultLiveOpacity}); behind a surface it keeps a fifth of that. The plane answers everywhere the resident world reaches: outside every shape's bound it reads the bound, which its gradient shows blue. Each view writes the plane a band of tiles a frame, sized from the field evaluations its tiles last counted to fit the budget (default {SdfFieldView.DefaultEvaluationBudget}), so a costly field shows late rather than holding the GPU; budget <evaluations> sets it, and status reports it with the latest band. off removes the plane; with no plane and no proximity view (world.debug-view proximity) nothing is evaluated, uploaded or drawn. Refused with no renderer.",
         forms: WorldSliceLiveForms,
         handler: (context, args) => {
             if (renderProbe.Residency is not { } residency) {
@@ -40,6 +42,16 @@ public sealed partial class WorldSliceCommandModule {
                 residency.FieldView.Plane = null;
                 residency.FieldView.Pointer = null;
                 return new CommandResult(Output: $"[{LiveVerb}: off]");
+            }
+            if ((tokens.Length == 1) && string.Equals(a: tokens[0], b: "status", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                return new CommandResult(Output: StatusOf(view: residency.FieldView));
+            }
+            if ((tokens.Length >= 1) && string.Equals(a: tokens[0], b: "budget", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                if ((tokens.Length != 2) || !long.TryParse(s: tokens[1], style: NumberStyles.Integer, provider: CultureInfo.InvariantCulture, result: out var budget) || (budget <= 0L)) {
+                    return CommandResult.Error(output: $"[{LiveVerb}: budget takes a positive count of field evaluations a frame]");
+                }
+                residency.FieldView.EvaluationBudget = budget;
+                return new CommandResult(Output: StatusOf(view: residency.FieldView));
             }
             if ((tokens.Length > 0) && !TryResolveNear(context: context, placement: ref tokens[0], refusal: out var nearRefusal, verb: LiveVerb)) {
                 return nearRefusal;
@@ -173,6 +185,14 @@ public sealed partial class WorldSliceCommandModule {
         return true;
     }
 
+    private static string StatusOf(SdfFieldView view) {
+        var plane = (view.Plane is { } shown ? shown.Kind.ToString().ToLowerInvariant() : "none");
+
+        return ((view.LatestBand is { } band)
+            ? string.Create(provider: CultureInfo.InvariantCulture,
+                handler: $"[{LiveVerb}: plane={plane} budget={view.EvaluationBudget} latest band: instance={band.Instance} tiles={band.BandFirst}+{band.BandTiles}/{band.Tiles} evaluations={band.Evaluations} costliest-tile={band.CostliestTile:0} budget-then={band.Budget}]")
+            : string.Create(provider: CultureInfo.InvariantCulture, handler: $"[{LiveVerb}: plane={plane} budget={view.EvaluationBudget} no band measured]"));
+    }
     // The pointer a pointer plane follows: where the drawn cursor lies in its seat's view, while it has a position there.
     private static Func<Vector2?>? PointerOf(WorldCursorFeed? cursor) => ((cursor is null)
         ? null

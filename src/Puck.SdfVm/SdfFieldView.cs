@@ -42,6 +42,16 @@ public enum SdfFieldPanel {
 /// <param name="Panel">The reading the plane shows.</param>
 public sealed record SdfFieldPlane(SdfFieldPlaneKind Kind, Vector3 Normal, float Offset, float Band, float Opacity, SdfFieldPanel Panel);
 
+/// <summary>One band of a view's field pass, as its evaluation count read back.</summary>
+/// <param name="Instance">The view's graph instance.</param>
+/// <param name="Tiles">The tiles the view's field covers.</param>
+/// <param name="BandFirst">The band's first tile, in row-major order.</param>
+/// <param name="BandTiles">The band's tiles.</param>
+/// <param name="Evaluations">The field evaluations the band counted.</param>
+/// <param name="CostliestTile">The most evaluations any tile is priced at.</param>
+/// <param name="Budget">The evaluations a band was sized to.</param>
+public sealed record SdfFieldBandReport(string Instance, int Tiles, int BandFirst, int BandTiles, ulong Evaluations, double CostliestTile, long Budget);
+
 /// <summary>
 /// A residency's field views' settings: the slicing plane its views draw (<c>world.slice.live</c>), and the pointer a
 /// pointer plane follows. The proximity view is the residency's debug mode (<see cref="DebugViewModes.Proximity"/>). While
@@ -50,9 +60,31 @@ public sealed record SdfFieldPlane(SdfFieldPlaneKind Kind, Vector3 Normal, float
 /// them once a frame.</para>
 /// </summary>
 public sealed class SdfFieldView {
+    /// <summary>The field evaluations one view's field pass is sized to each frame by default: 2^18, a quarter of a million
+    /// interpreter walks, several milliseconds of an integrated GPU.</summary>
+    public const long DefaultEvaluationBudget = (1L << 18);
+
     private SdfFieldPlane? m_plane;
     private Func<Vector2?>? m_pointer;
     private Vector2? m_lastPointer;
+    private long m_evaluationBudget = DefaultEvaluationBudget;
+    private SdfFieldBandReport? m_report;
+
+    /// <summary>Gets or sets the field evaluations (interpreter walks of one entry at one point) each view's field pass
+    /// spends a frame: the pass writes a band of tiles a frame whose evaluations, as the tiles last measured, fit it,
+    /// and at least one tile. Positive.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
+    public long EvaluationBudget {
+        get => Volatile.Read(location: ref m_evaluationBudget);
+        set {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            Volatile.Write(location: ref m_evaluationBudget, value: value);
+        }
+    }
+    /// <summary>Gets the latest band a view's field pass measured, or <see langword="null"/> before any.</summary>
+    public SdfFieldBandReport? LatestBand => Volatile.Read(location: ref m_report);
+
+    internal void Report(SdfFieldBandReport report) => Volatile.Write(location: ref m_report, value: report);
 
     /// <summary>Gets or sets the plane the views draw, or <see langword="null"/> for none.</summary>
     public SdfFieldPlane? Plane {

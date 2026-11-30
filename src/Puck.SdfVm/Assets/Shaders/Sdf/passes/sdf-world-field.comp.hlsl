@@ -17,6 +17,10 @@
 // sphere cannot beat the query's best; a tile that keeps more than SDF_FIELD_TILE_ENTRIES walks every entry.
 // Each pixel writes one word of the field colours: red, green and blue display-encoded in the low bytes, the share of the
 // pixel they cover in the high byte.
+// A dispatch covers a band of tiles, a group a tile, row-major from the pushed index's tile (Puck.SdfVm.SdfFieldBands);
+// every group adds the
+// field evaluations it made (mapCore walks) to the 64-bit count in the SDF_FIELD_COUNTER_WORDS past the pixels, low word
+// first, which the recorder clears before the band and reads back to size the next.
 #define SDF_DYNAMIC_TRANSFORMS
 #define SDF_INSTANCE_RUNS
 #define SDF_GLYPH_ATLAS
@@ -66,6 +70,8 @@ groupshared uint sdfFieldTileCut;
 groupshared uint sdfFieldTileThreshold;
 groupshared uint sdfFieldTileTally;
 groupshared uint sdfFieldTileCount;
+// The field evaluations the group's queries made.
+groupshared uint sdfFieldTileEvaluations;
 // The tile's box of query points as order-preserving words (sdfFieldOrdered): low xyz, then high xyz.
 groupshared uint sdfFieldTileBox[6];
 // The tile's upper bound on the plane's field, ordered.
@@ -263,9 +269,11 @@ float4 sdfFieldOver(float4 under, float3 colour, float alpha) {
 }
 
 [numthreads(SDF_FIELD_TILE_EDGE, SDF_FIELD_TILE_EDGE, 1)]
-void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupLocal : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+void CSMain(uint3 group : SV_GroupID, uint3 groupLocal : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     uint2 extent = passGroup.imageExtent;
-    uint2 pixel = id.xy;
+    uint across = max(((extent.x + SDF_FIELD_TILE_EDGE - 1u) / SDF_FIELD_TILE_EDGE), 1u);
+    uint tile = (pushedIndex.index + group.x);
+    uint2 pixel = ((uint2((tile % across), (tile / across)) * SDF_FIELD_TILE_EDGE) + groupLocal.xy);
     bool inside = all(pixel < extent);
     uint panelKind = (uint)passGroup.fieldStyle.w;
     uint planeKind = (uint)passGroup.fieldStyle.z;
@@ -278,6 +286,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupLocal : SV_GroupThreadID,
     sdfProgramLayout = sdfLoadProgramLayout();
     if (lane == 0u) {
         sdfFieldTileCount = 0u;
+        sdfFieldTileEvaluations = 0u;
         sdfFieldTileUpper = sdfFieldOrdered(SDF_FAR_DISTANCE);
         sdfFieldTileBox[0] = 0xFFFFFFFFu;
         sdfFieldTileBox[1] = 0xFFFFFFFFu;
@@ -534,7 +543,26 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupLocal : SV_GroupThreadID,
 
     sdfFieldTilePlane[tileIndex] = ((planeShown && (planeValue < SDF_FAR_DISTANCE)) ? planeValue : asfloat(0x7FC00000u));
     sdfFieldTileProximity[tileIndex] = ((surfaceShown && (surfaceOther < SDF_FAR_DISTANCE)) ? surfaceOther : asfloat(0x7FC00000u));
+
+    uint previousEvaluations;
+
+    InterlockedAdd(sdfFieldTileEvaluations, sdfWorkSteps, previousEvaluations);
     GroupMemoryBarrierWithGroupSync();
+
+    if ((lane == 0u) && (sdfFieldTileEvaluations != 0u)) {
+        uint words;
+        uint stride;
+        uint low;
+
+        sdfFieldColorsRW.GetDimensions(words, stride);
+
+        uint counter = (words - SDF_FIELD_COUNTER_WORDS);
+
+        InterlockedAdd(sdfFieldColorsRW[counter], sdfFieldTileEvaluations, low);
+        if ((low + sdfFieldTileEvaluations) < low) {
+            InterlockedAdd(sdfFieldColorsRW[counter + 1u], 1u, low);
+        }
+    }
 
     if (inside) {
         float4 layer = float4(0.0, 0.0, 0.0, 0.0);
