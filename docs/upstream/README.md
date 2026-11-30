@@ -1,0 +1,22 @@
+# Upstream bugs
+
+Defects Puck has found in third-party software it depends on: drivers, shader compilers, operating
+systems, runtimes and tools. A defect in Puck's own code is fixed, never recorded here.
+
+Each bug has its own page. A page holds:
+
+- **What breaks:** the symptom, as Puck meets it.
+- **Where:** the component, its version or commit, and the hardware it was seen on.
+- **Reproduction:** the smallest input that shows the bug, and how it was reduced.
+- **What Puck does about it:** how the engine stays correct meanwhile, and what removing that
+  workaround needs.
+- **Report:** whether the report is drafted or filed, and where. Filing a report is outward-facing,
+  so it is the owner's call. A page records the draft until then.
+
+A bug that the upstream project fixes keeps its page until Puck drops the workaround. The change
+that drops the workaround deletes the page.
+
+## Bugs
+
+| Page | Component | Report |
+|---|---|---|

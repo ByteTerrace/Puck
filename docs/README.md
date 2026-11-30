@@ -16,6 +16,7 @@ Puck is a C# engine for document-defined interactive worlds. Start with the
 
 [Plans](plans/README.md) describe proposed work and its completion criteria.
 [Design decisions](decisions/README.md) explain important engineering choices.
+[Upstream bugs](upstream/README.md) record defects found in third-party software Puck depends on.
 The [reference game](game/README.md) has its own design and artwork; it is not
 required reading for using the engine libraries.
 
