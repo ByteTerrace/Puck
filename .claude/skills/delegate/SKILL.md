@@ -10,8 +10,8 @@ Proceed on reversible work that follows from your brief; stop only for a product
 should do), an owner-only action or the brief's stopping condition. A look value is yours and the
 lead's to decide, never a reason to stop (AGENTS.md, Authors rule). [AGENTS.md](../../../AGENTS.md#when-you-are-the-delegate)
 holds the rules every family shares, and this skill does not repeat them: Git, pushing and stop
-orders, verifying a change by building and running it, and fixing a defect at its named cause
-(rule 7 and "the proper fix").
+orders, editing tracked files through the edit tool, code first and verification after, and fixing
+a defect at its named cause (rule 7 and "the proper fix").
 
 ## Start
 
@@ -34,22 +34,22 @@ orders, verifying a change by building and running it, and fixing a defect at it
 - Build only the projects you touch (`dotnet build <project> -c Release -m:2 -nodeReuse:false`).
   A lane boots no World, headless or windowed: it writes the code and hands off, and the lead builds,
   runs and judges it in real time. Beyond the build, run only the checks that read your tree
-  (`puck compile --validate`, schema and shader checks) and any focused check your brief names (a
-  scenario file by name, `puck test <file> --jobs 1`, boots its own World, so a brief grants one
-  deliberately): no `Puck.slnx` build, full suite, `worlds/debug` sweep, benchmark route or GPU leg
-  unless your brief grants it.
+  (`puck compile --validate`, schema and shader checks) and a focused law you wrote, once, to see it
+  pass. No `puck test` (it boots a World), `Puck.slnx` build, suite, sweep, bake, benchmark or GPU
+  leg: those are the lead's (AGENTS.md, "Structural change is the aim"). While the debug world is not
+  validated, a `compile --validate` names a gallery root, a lab or a world based on them, never
+  `worlds/debug/debug.puck` (AGENTS.md, "Puck's purpose").
 - Run `puck` verbs from a lane-named private copy of your worktree's built CLI, rebuilt after every
   merge of the integration tip ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)).
-- Heavy and GPU work go through `puck lease` as [verification](../verification/SKILL.md#what-uses-the-gpu)
-  says: one `puck test` per heavy hold, and Git Bash by its full path,
-  `"C:/Program Files/Git/usr/bin/bash.exe" <script>`, since a bare `bash` is WSL's and has no .NET.
-  Keep working while a ticket waits.
+- A law that holds gigabytes runs under `puck lease heavy`
+  ([verification](../verification/SKILL.md#what-uses-the-gpu)), and a script forwarded to a lease
+  names Git Bash by its full path, `"C:/Program Files/Git/usr/bin/bash.exe" <script>`, since a bare
+  `bash` is WSL's and has no .NET. Keep working while a ticket waits.
 - Your finish line is the build and the checks that read your tree. The GPU, the machine's memory
   and quiet time are shared and scheduled by the lead, so every run, look or feel check (a headless
   boot, a windowed view, a capture, a benchmark) goes in your hand-back as a **verification request**
   (the World, the view or stop, the commands, the settle state, what you expect to see and what
-  decides it), and the lead runs it in its live World. Pass a fresh `--cache-dir` (a cold bake,
-  about a minute at full CPU and up to 18 GB) to a check you run only when your brief asks for one.
+  decides it), and the lead runs it in its live World.
 
 ## Shell under the worktree guard
 
@@ -91,10 +91,11 @@ orders, verifying a change by building and running it, and fixing a defect at it
 - A design lane (a memo, an architecture, a design review) delivers a document. The document names
   its invariant, what enforces it and where that guarantee stops; it answers each finding its review
   raised, one by one; and it gives every implementation step a mechanical check that shows the step
-  worked. A question a bounded prototype or measurement settles, the design lane settles itself and
-  records in the memo (what ran, where, what it showed and what it decided); a question that needs
-  more than that, or a GPU leg the lane has no grant for, becomes a step for another lane, named with
-  what it would show and what it decides. The memo never leaves an open question unowned.
+  worked. A question a bounded prototype or a counted measurement settles, the design lane settles
+  itself and records in the memo (what ran, where, what it showed and what it decided); a question
+  that needs more than that (a World, a timing, a GPU leg) becomes a verification or measurement
+  request for the lead, or a step for another lane, named with what it would show and what it
+  decides. The memo never leaves an open question unowned.
 
 ## Finish
 
@@ -125,19 +126,16 @@ orders, verifying a change by building and running it, and fixing a defect at it
   counters, hashes, bytes, executes, laws, captures. Report no timing as a result. A timing
   question goes in your hand-back as a measurement request (frozen before and after builds, the
   command, what decides it) for the lead's quiet window. Where your brief asks for a check beyond
-  the build, use filtered laws and a reproduce of only the scenarios the step reaches;
-  the lead runs the full suites once per batch.
-- A build takes no lease beyond the build lease a `puck` verb takes itself: `puck lease heavy` is
-  for the memory-heavy test assemblies and reproduce replicas, and a build queued behind them waits
-  for nothing. The World build store builds in your checkout's own `bin`/`obj`, and every build a
-  `puck` verb starts there queues on the checkout's `obj/puck-build.lock`; a hand `dotnet build`
-  does not, so never run one while a `puck test`, `puck canary` or `puck_world_start` of the same
-  checkout is building, or run it as `puck lease build -- dotnet build …`. Two builds writing one
-  checkout at once leave a half-written reference assembly (`CS0009`).
-- Code first (AGENTS.md, "Code first, verification after"). Write the change properly, build what
-  you touched, and hand back. Boots, windowed runs, benchmarks, look critics and broad testing are
-  the lead's passes after landing, not your gate: ask for them under **Needs you** as a verification
-  request instead of running them. Never re-run the same check to gain confidence.
+  the build, use filtered laws; the lead runs the suites once per batch.
+- A build takes no lease beyond the build lease a `puck` verb takes itself. Every build a `puck`
+  verb starts in your checkout (the World build store publishes from its `bin` and `obj`) queues on
+  `obj/puck-build.lock` (`CliCheckoutBuildLock`); a hand `dotnet build` does not, so never run one
+  while the lead's `puck_world_start` of your checkout is building, or run it as
+  `puck lease build -- dotnet build …`. Two builds writing one checkout at once leave a half-written
+  reference assembly (`CS0009`).
+- Boots, windowed runs, benchmarks, look critics and broad testing are the lead's passes after
+  landing, not your gate (AGENTS.md, "Code first, verification after"): ask for them under
+  **Needs you** as verification requests. Never re-run the same check to gain confidence.
 - Code first defers verification, never code quality. Writing the change properly includes the
   search before you build a mechanism (Start, and AGENTS.md rule 7) and fixing the duplicates you
   read or write in the same change (AGENTS.md, vigilance against duplication); one too large for
@@ -155,8 +153,7 @@ orders, verifying a change by building and running it, and fixing a defect at it
   its cause rather than into a second `Brief:` commit. Merge the tip once for that final evidence,
   never again because it moved while your checks ran: during a wave the lead lands lanes often, a
   tip that moves after your merge is the lead's to merge, and a lane that chases it rebuilds for
-  nothing (one lane merged the tip eight times in its last hour, each followed by a five-minute
-  World build).
+  nothing.
 - Before your final commit, run `puck scan --only duplicates --against <base>` from your CLI copy
   (`<base>` is the integration tip your brief names; the scan reads the working tree, uncommitted
   files included) and read every `neighbour` and `helper` record
