@@ -32,8 +32,26 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         float3 keptLocal = device ? asfloat(uint3(sdfProbeCache[cache + 18 + 3 * lane], sdfProbeCache[cache + 19 + 3 * lane], sdfProbeCache[cache + 20 + 3 * lane])) :
             asfloat(uint3(sdfProbeInput[previous], sdfProbeInput[previous + 1], sdfProbeInput[previous + 2]));
         local = reuse ? keptLocal : local / total;
-        varying = varying / total + local;
+        varying /= total;
         sky /= total;
+        // The directional part and the sky light blend into the probe's history at one over the relights it holds
+        // (SdfMeshProbeRelight.HistoryLimit, KEEP IN SYNC with SdfMeshIrradiance.BlendHistory); one starts it afresh.
+        uint history = (flags >> SDF_PROBE_RELIGHT_HISTORY_SHIFT) & 15u;
+        if (history > 1) {
+            uint before = device ? cache : input + SDF_PROBE_RELIGHT_PREVIOUS_WORD;
+            float3 beforeVarying, beforeLocal, beforeSky;
+            [unroll] for (uint c = 0; c < 3; c++) {
+                uint word = before + 3 * lane + c;
+                uint skyWord = before + SDF_PROBE_RELIGHT_SKY_OUTPUT_WORD + 3 * lane + c;
+                beforeVarying[c] = asfloat(device ? sdfProbeCache[word] : sdfProbeInput[word]);
+                beforeLocal[c] = asfloat(device ? sdfProbeCache[word + 18] : sdfProbeInput[word + 18]);
+                beforeSky[c] = asfloat(device ? sdfProbeCache[skyWord] : sdfProbeInput[skyWord]);
+            }
+            float share = 1.0 / float(history);
+            varying = lerp(beforeVarying - beforeLocal, varying, share);
+            sky = lerp(beforeSky, sky, share);
+        }
+        varying += local;
         [unroll] for (uint c = 0; c < 3; c++) {
             sdfProbeHitsRW[output + 3 * lane + c] = asuint(varying[c]);
             sdfProbeHitsRW[output + 18 + 3 * lane + c] = asuint(local[c]);

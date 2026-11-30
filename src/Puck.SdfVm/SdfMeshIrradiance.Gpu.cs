@@ -363,7 +363,7 @@ public sealed partial class SdfMeshIrradiance {
             var cell = candidate.Cell;
             origins[i] = new(new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * snapshot.Layout.SpacingOf(candidate.Level) + probe.Offset, snapshot.Layout.Reach);
             var row = input.AsSpan(i * SdfMeshProbeRelight.InputWords, SdfMeshProbeRelight.InputWords);
-            row[0] = (probe.Invalid ? 0u : 1u) | 8u;
+            row[0] = (probe.Invalid ? 0u : 1u) | 8u | ((uint)probe.History << SdfMeshProbeRelight.HistoryShift) | (probe.Draws << SdfMeshProbeRelight.DrawShift);
             if (candidate.Trace) {
                 // The trace already wrote this probe's hits into its fresh device slot (PlaceBatch); the relight's cache
                 // pass stamps the slot with the new token before anything reads it.
@@ -438,14 +438,15 @@ public sealed partial class SdfMeshIrradiance {
         }
         return true;
     }
-    // The rays sdfProbeShade traces from one valid probe, for each of its hit texels at most, and the selected centre
-    // visibility rays after them: one toward each shadowing directional light from each hit, and unless the probe reuses
-    // its local cube, one toward each point light whose range reaches the probe's origin from each hit, plus `centreRays`
-    // toward the probe's <= 16 selected traced lights, and one toward each emitting patch in range of its centre.
+    // The rays a relight traces from one valid probe: one closest hit a texel along its drawn radiance ray, then
+    // sdfProbeShade's for each hit at most: one toward each shadowing directional light from each hit, and unless the
+    // probe reuses its local cube, one toward each point light whose range reaches the probe's origin from each hit (a
+    // hit's own distance is not known before the trace answers); then `centreRays` toward the probe's selected traced
+    // lights, and one toward each emitting patch in range of its centre (sdfProbeEmitters).
     private static long RelightRays(Lighting lighting, Vector3 origin, bool reuses, int centreRays) {
         var lights = 0L;
         foreach (var light in lighting.Lights) { if (light.CastsShadow) { lights++; } }
-        var rays = ((lights * SdfMeshProbeDepth.HitCount) + centreRays);
+        var rays = ((SdfMeshProbeDepth.HitCount + (lights * SdfMeshProbeDepth.HitCount)) + centreRays);
         if (!reuses) {
             foreach (var point in lighting.Points) {
                 if (Vector3.DistanceSquared(point.Position, origin) < (point.Range * point.Range)) {

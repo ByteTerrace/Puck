@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Illumination;
 
@@ -55,24 +56,48 @@ public static class SdfMeshProbeDepth {
         ArgumentNullException.ThrowIfNull(scene);
         backFaces = 0;
         for (var texel = 0; (texel < HitCount); texel++) {
-            var direction = HitDirections[texel];
-
-            if (!scene.Intersect(direction: direction, distance: out var distance, material: out var material, maximum: maximum, normal: out var normal, origin: origin)) {
-                hits[(2 * texel)] = BitConverter.SingleToUInt32Bits(value: float.PositiveInfinity);
-                hits[((2 * texel) + 1)] = 0u;
-                continue;
-            }
-
-            var back = (Vector3.Dot(vector1: normal, vector2: direction) > 0f);
-
-            if (back) {
-                normal = -normal;
-                backFaces++;
-            }
-            hits[(2 * texel)] = BitConverter.SingleToUInt32Bits(value: (back ? -distance : distance));
-            hits[((2 * texel) + 1)] = PackNormal(normal: normal) | ((uint)(((material >= 0) && (material < UnknownMaterial)) ? material : UnknownMaterial));
+            if (TraceHit(scene: scene, origin: origin, direction: HitDirections[texel], maximum: maximum, hits: hits, texel: texel)) { backFaces++; }
         }
         return HitCount;
+    }
+    /// <summary>Traces one closest hit along a direction and writes it as a texel of a hit buffer.</summary>
+    /// <param name="scene">The existing static mesh hierarchy.</param>
+    /// <param name="origin">The probe position.</param>
+    /// <param name="direction">The unit ray direction.</param>
+    /// <param name="maximum">The ray's reach, in metres.</param>
+    /// <param name="hits">The hit buffer the texel's two words are written into.</param>
+    /// <param name="texel">The texel written.</param>
+    /// <returns>Whether the ray met a back face.</returns>
+    public static bool TraceHit(SdfMeshIrradianceScene scene, Vector3 origin, Vector3 direction, float maximum, Span<uint> hits, int texel) {
+        ArgumentNullException.ThrowIfNull(scene);
+        if (!scene.Intersect(direction: direction, distance: out var distance, material: out var material, maximum: maximum, normal: out var normal, origin: origin)) {
+            hits[(2 * texel)] = BitConverter.SingleToUInt32Bits(value: float.PositiveInfinity);
+            hits[((2 * texel) + 1)] = 0u;
+            return false;
+        }
+
+        var back = (Vector3.Dot(vector1: normal, vector2: direction) > 0f);
+
+        if (back) { normal = -normal; }
+        hits[(2 * texel)] = BitConverter.SingleToUInt32Bits(value: (back ? -distance : distance));
+        hits[((2 * texel) + 1)] = PackNormal(normal: normal) | ((uint)(((material >= 0) && (material < UnknownMaterial)) ? material : UnknownMaterial));
+        return back;
+    }
+    /// <summary>Returns a texel's radiance ray for a relight's draw: the octahedral point the draw's R2 point
+    /// (<see cref="LowDiscrepancy.R2AlphaXQ32"/>, <see cref="LowDiscrepancy.R2AlphaYQ32"/>, wrapping at 32 bits) places
+    /// inside the texel's cell, so consecutive draws cover the cell evenly and the depth texel the fixed ray measured
+    /// still holds it. KEEP IN SYNC with sdfProbeRadianceDirection.</summary>
+    /// <param name="texel">The texel.</param>
+    /// <param name="draw">The draw, the R2 index.</param>
+    /// <returns>The unit ray direction.</returns>
+    public static Vector3 RadianceDirection(int texel, uint draw) {
+        var u = (unchecked(draw * LowDiscrepancy.R2AlphaXQ32) * (1.0 / 4294967296.0));
+        var v = (unchecked(draw * LowDiscrepancy.R2AlphaYQ32) * (1.0 / 4294967296.0));
+        var x = (texel % Size);
+        var y = (texel / Size);
+        var direction = SdfOctahedral.Decode(x: ((((x + u) * 2.0) / Size) - 1.0), y: ((((y + v) * 2.0) / Size) - 1.0));
+
+        return Vector3.Normalize(value: new Vector3(x: ((float)direction.X), y: ((float)direction.Y), z: ((float)direction.Z)));
     }
     /// <summary>Reads one texel's hit.</summary>
     /// <param name="hits">A probe's hit buffer.</param>

@@ -3404,10 +3404,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // A probe never relit before (a fresh trace) owes no jump anything: it read no light from before one.
         var jumpRelights = ((probe.Lighting == 0) ? JumpRelights : ((probe.Lighting >= lighting.Jump) ? Math.Min(val1: (probe.JumpRelights + 1), val2: JumpRelights) : 1));
         var previous = probe;
+        // The radiance history starts afresh on a trace, on a probe never relit, and past a lighting jump (a directional
+        // turned or changed in power past DirectionalsJump's bounds, or the local version moved): a sun the clock turns
+        // smoothly keeps it, so the history converges while the light moves.
+        var reset = (candidate.Trace || (previous.Lighting == 0) || (previous.Lighting < lighting.Jump));
+        var history = (reset ? 1 : Math.Min(val1: (previous.History + 1), val2: SdfMeshProbeRelight.HistoryLimit));
 
         // A listed probe either traced against this geometry or holds hits no change since its own geometry reaches.
         probe = (probe with { Geometry = geometry, LightIndex = index, Moved = false, Sweep = sweep, Lighting = lighting.Version, LocalVersion = lighting.LocalVersion, LitAt = lighting.CapturedAt, Passes = passes, ShadingBlock = lights.Index,
-            Epoch = lighting.Epoch, JumpRelights = jumpRelights });
+            Epoch = lighting.Epoch, JumpRelights = jumpRelights, History = history, Draws = unchecked(previous.Draws + 1u) });
         if (!probe.Invalid && (GpuTrace is null)) {
             var origin = ((new Vector3(x: (candidate.Cell.X + 0.5f), y: (candidate.Cell.Y + 0.5f), z: (candidate.Cell.Z + 0.5f)) * layout.SpacingOf(level: candidate.Level)) + probe.Offset);
 
@@ -3422,10 +3427,27 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var spacing = layout.SpacingOf(level: candidate.Level);
             Relight(feedback: feedback, hits: probe.HitWords, layout: layout, lighting: lighting, lights: lights.Lights(index: index), local: lights.Local(index: index),
                 lows: lows, origin: origin, radiance: lights.Radiance(index: index), reuseLocal: reuseLocal, scene: scene, sky: lights.SkyLight(index: index), hold: in hold,
-                receiverReach: SurfaceReachOf(spacing: spacing));
+                receiverReach: SurfaceReachOf(spacing: spacing), draw: probe.Draws);
+            if ((probe.History > 1) && (previous.Shading is not null)) {
+                BlendHistory(history: probe.History, local: lights.Local(index: index), previous: in previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index));
+            }
             probe = (probe with { Moved = Moves(trace: candidate.Trace, previous: previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index)) });
         }
         return probe;
+    }
+    // Blends a relight's cubes into the probe's history at one over the relights it holds (SdfMeshProbeRelight.HistoryLimit):
+    // the radiance's directional part and the sky light. The local part is the relight's own, which a relight that reuses
+    // it carries unchanged and one that does not shaded afresh. KEEP IN SYNC with sdf-probe-combine.
+    private static void BlendHistory(int history, in ProbeData previous, Span<Vector3> radiance, ReadOnlySpan<Vector3> local, Span<Vector3> sky) {
+        var share = (1f / history);
+        var before = previous.Radiance;
+        var beforeLocal = previous.Local;
+        var beforeSky = previous.SkyLight;
+
+        for (var axis = 0; (axis < 6); axis++) {
+            radiance[axis] = (Vector3.Lerp(value1: (before[axis] - beforeLocal[axis]), value2: (radiance[axis] - local[axis]), amount: share) + local[axis]);
+            sky[axis] = Vector3.Lerp(value1: beforeSky[axis], value2: sky[axis], amount: share);
+        }
     }
     // Whether a relight keeps the bounce iteration going (Work, Drain): a fresh trace, a probe with no earlier relight, or
     // a change past the convergence bound in either cube a later relight reads about its hits (Incoming: the radiance and
@@ -3495,24 +3517,35 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // radiance about it into `sky`. The same quadrature weighs the cubes as weighed its sky shares. When `open` is not
     // empty it receives each texel's reflectance its bounce leaves open (Shade's Open, zero for a miss or a back face).
     private void Relight(Vector3 origin, ReadOnlySpan<uint> hits, Layout layout, Lighting lighting, (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene,
-        bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default, float receiverReach = 0f, bool countOverflow = true) {
+        bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default, float receiverReach = 0f, bool countOverflow = true, uint? draw = null) {
         var directions = SdfMeshProbeDepth.RayDirections;
         var weights = SdfMeshProbeDepth.RayWeights;
+        Span<uint> drawn = stackalloc uint[2];
 
         radiance.Clear();
         sky.Clear();
         open.Clear();
         if (!reuseLocal) { local.Clear(); }
         for (var texel = 0; (texel < SdfMeshProbeDepth.HitCount); texel++) {
-            if (!SdfMeshProbeDepth.TryHit(backFace: out var back, distance: out var distance, hits: hits, material: out var material, normal: out var normal, texel: texel)) {
+            // A draw shades a ray of its own inside the texel's cell (SdfMeshProbeRelight.HistoryLimit); the depth texel
+            // keeps the fixed hit.
+            var direction = directions[texel];
+            scoped ReadOnlySpan<uint> shaded = hits;
+            var at = texel;
+
+            if (draw is { } index) {
+                direction = SdfMeshProbeDepth.RadianceDirection(draw: index, texel: texel);
+                _ = SdfMeshProbeDepth.TraceHit(direction: direction, hits: drawn, maximum: layout.Reach, origin: origin, scene: scene, texel: 0);
+                shaded = drawn;
+                at = 0;
+            }
+            if (!SdfMeshProbeDepth.TryHit(backFace: out var back, distance: out var distance, hits: shaded, material: out var material, normal: out var normal, texel: at)) {
                 for (var axis = 0; (axis < 6); axis++) {
-                    sky[axis] += (lighting.SkyTexels[texel] * (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: directions[texel], vector2: Axes[axis]))));
+                    sky[axis] += (lighting.SkyTexels[texel] * (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: direction, vector2: Axes[axis]))));
                 }
                 continue;
             }
             if (back) { continue; }
-
-            var direction = directions[texel];
 
             var (varying, fixedLight, texelOpen) = Shade(feedback: feedback, layout: layout, lighting: lighting, local: !reuseLocal, lows: lows, material: material, normal: normal,
                 point: (origin + (direction * distance)), scene: scene, hold: in hold, readback: readback.IsEmpty ? null : readback[texel]);
@@ -4189,13 +4222,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // in a trace batch's ProbeBlock, and the farthest its rays travelled, which every hit lies within), and its light (its radiance and sky-light cubes and traced-light visibility in a relight batch's
     // LightBlock, the lighting version and capture time it was relit under, and the relights it holds under that
     // version, the sweep it was last relit in and whether that relight moved it past the convergence bound, and the
-    // lighting epoch it was relit under and how many relights it holds since the latest jump, at most JumpRelights). A batch
+    // lighting epoch it was relit under and how many relights it holds since the latest jump, at most JumpRelights, and its
+    // radiance history: the relights its cubes average, at most SdfMeshProbeRelight.HistoryLimit, and the draws it has
+    // taken, the R2 index its next relight jitters its radiance rays by). A batch
     // allocates one block of each rather than arrays a probe; a landed block is never written again, so
     // readers outside the gate read it whole. The blocks are named by their registry indices (ProbeStorage.Index), so a
     // probe holds no reference and the probe cache keeps its entries natively.
     private readonly record struct ProbeData(int Geometry, int HitsBlock, int HitIndex, bool Invalid, Vector3 Offset, float Inside,
         int ShadingBlock = 0, int LightIndex = 0, int Lighting = 0, long LitAt = 0L, int Passes = 0, int Sweep = 0, bool Moved = false, int LocalVersion = 0, uint GpuSlot = 0, ulong GpuToken = 0,
-        float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0) {
+        float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0, int History = 0, uint Draws = 0) {
         public ProbeBlock? Hits => ProbeStorage.Find<ProbeBlock>(index: HitsBlock);
         public LightBlock? Shading => ProbeStorage.Find<LightBlock>(index: ShadingBlock);
         public ReadOnlySpan<float> Sky => Hits!.Sky(index: HitIndex);

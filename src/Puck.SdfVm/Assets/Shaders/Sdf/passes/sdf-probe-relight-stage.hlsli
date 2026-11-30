@@ -17,7 +17,6 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint slice = group.x % SDF_PROBE_RELIGHT_SLICES;
     uint probe = sdfProbeWork[3 + group.x / SDF_PROBE_RELIGHT_SLICES];
     uint input = probe * SDF_PROBE_RELIGHT_INPUT_WORDS;
-    uint hits = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + 2;
     uint flags = sdfProbeInput[input];
     bool valid = (flags & 1u) != 0;
     bool reuse = (flags & 2u) != 0;
@@ -36,11 +35,19 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     uint texel = slice * SDF_PROBE_GROUP_SIZE + lane;
-    float distance = (valid && texel < SDF_PROBE_HIT_COUNT) ? asfloat(sdfProbeCache[hits + 2 * texel]) : -1;
+    // The texel's radiance ray for this relight's draw (SdfMeshProbeRelight.HistoryLimit), traced afresh; the cached hit
+    // along the texel's centre stays the depth texel and is never shaded.
+    float4 ray = float4(0, 0, 0, 0);
+    uint2 drawn = uint2(0, 0);
+    if (valid && texel < SDF_PROBE_HIT_COUNT) {
+        ray = float4(sdfProbeRadianceDirection(texel, flags >> SDF_PROBE_RELIGHT_DRAW_SHIFT), sdfProbeDirections[texel].w);
+        uint2 identity;
+        drawn = sdfProbeHit(origin, ray.xyz, sdfProbeOrigins[probe].w, lane, identity);
+    }
+    float distance = (valid && texel < SDF_PROBE_HIT_COUNT) ? asfloat(drawn.x) : -1;
     if (isfinite(distance) && distance >= 0) {
-        uint packed = sdfProbeCache[hits + 1 + 2 * texel];
+        uint packed = drawn.y;
         float3 normal = sdfOctDecode(float2((int)(packed << 8) >> 24, (int)packed >> 24) / SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE);
-        float4 ray = sdfProbeDirections[texel];
         float3 local, unanswered;
         float3 varying = sdfProbeShade(origin + ray.xyz * distance, normal, packed & 65535u, reuse, lane, local, unanswered);
         [unroll] for (uint axis = 0; axis < 6; axis++) {
@@ -49,8 +56,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             probeLocal[axis * SDF_PROBE_GROUP_SIZE + lane] = local * (ray.w * cosine);
         }
     } else if (valid && texel < SDF_PROBE_HIT_COUNT && distance > 0) {
-        // A miss carries the sky's radiance about its own ray.
-        float4 ray = sdfProbeDirections[texel];
+        // A miss carries the sky's radiance about its texel.
         float3 sky = sdfProbeLighting[SDF_PROBE_RELIGHT_SKY_ROW + texel].xyz;
         [unroll] for (uint axis = 0; axis < 6; axis++) {
             float cosine = max(0, ray[axis / 2] * ((axis & 1) == 0 ? 1 : -1));

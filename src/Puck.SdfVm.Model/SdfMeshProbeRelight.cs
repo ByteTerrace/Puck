@@ -17,6 +17,18 @@ public static class SdfMeshProbeRelight {
     public const int CacheWords = CacheResultWord + OutputWords;
     /// <summary>The retained relight result after the allocation token and hit words.</summary>
     public const int CacheResultWord = 2 + SdfMeshProbeTrace.HitWords;
+    /// <summary>The relights a probe's radiance history averages at most. A relight shades one ray a hit texel, jittered
+    /// inside the texel's octahedral cell by the probe's draw (<see cref="DrawShift"/>), and blends its directional and
+    /// sky cubes into the history at a weight of one over the relights it holds since its last reset, so the estimate
+    /// converges on the texels' whole cells rather than holding the aliasing of one fixed ray set. A reset (a trace, or
+    /// a lighting jump since the probe's last relight) starts the history afresh.</summary>
+    public const int HistoryLimit = 8;
+    /// <summary>The first bit of a relight's flags word holding the relights its history holds with this one, one to
+    /// <see cref="HistoryLimit"/>: one starts the history afresh.</summary>
+    public const int HistoryShift = 4;
+    /// <summary>The first bit of a relight's flags word holding its draw, the R2 index (low 24 bits) that jitters each
+    /// texel's radiance ray inside its octahedral cell.</summary>
+    public const int DrawShift = 8;
     /// <summary>Relative per-channel convergence bound shared by host and device.</summary>
     public const float ConvergedShare = 0.02f;
     /// <summary>Absolute convergence bound in nits shared by host and device.</summary>

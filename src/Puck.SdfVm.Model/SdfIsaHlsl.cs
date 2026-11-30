@@ -319,6 +319,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PROBE_CACHE_WORDS", value: SdfMeshProbeRelight.CacheWords);
         declarations.Count(name: "SDF_PROBE_CACHE_RESULT_WORD", value: SdfMeshProbeRelight.CacheResultWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_MOVED_WORD", value: SdfMeshProbeRelight.MovedWord);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_HISTORY_SHIFT", value: SdfMeshProbeRelight.HistoryShift);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_DRAW_SHIFT", value: SdfMeshProbeRelight.DrawShift);
         declarations.Real(name: "SDF_PROBE_CONVERGED_SHARE", value: SdfMeshProbeRelight.ConvergedShare);
         declarations.Real(name: "SDF_PROBE_CONVERGED_FLOOR", value: SdfMeshProbeRelight.ConvergedFloor);
         declarations.Count(name: "SDF_PROBE_RELIGHT_RESULT_WORDS", value: SdfMeshProbeRelight.ResultWords);

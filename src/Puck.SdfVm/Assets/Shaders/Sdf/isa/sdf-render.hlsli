@@ -30,6 +30,8 @@
 #define SDF_PROBE_CACHE_WORDS                        360u
 #define SDF_PROBE_CACHE_RESULT_WORD                  290u
 #define SDF_PROBE_RELIGHT_MOVED_WORD                 329u
+#define SDF_PROBE_RELIGHT_HISTORY_SHIFT              4u
+#define SDF_PROBE_RELIGHT_DRAW_SHIFT                 8u
 #define SDF_PROBE_CONVERGED_SHARE                    0.02
 #define SDF_PROBE_CONVERGED_FLOOR                    0.001
 #define SDF_PROBE_RELIGHT_RESULT_WORDS               330u
