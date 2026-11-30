@@ -24,6 +24,7 @@
 // arcadeCabinet, televisionSet and lounge), and their colours and the screens' luminance look.puck's.
 
 import "../../standard/architecture"
+import "../../standard/displays"
 import "../../standard/occlusion"
 import "../../standard/machines"
 import "layout"
@@ -167,6 +168,7 @@ template galleryToybox(frame, home = "") {
         round: 0
         source: machine(instance: s.machine, output: "video")
         luminance: lookCabinetLuminance
+        adaptation: displayAdaptation
         material: crt
         route: deckRoute
       }

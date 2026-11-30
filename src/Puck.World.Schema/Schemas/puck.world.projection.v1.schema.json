@@ -1504,6 +1504,14 @@
               "null"
             ],
             "default": null
+          },
+          "adaptation": {
+            "description": "The share, in [0, 1], of the viewing eye\u0027s adaptation the display\u0027s picture follows: zero shows a white picture at Luminance under every exposure, so a dark scene\u0027s exposure blows it out as a camera does; one shows it at display white whatever the exposure, so the display reads the same by day and by night. The light the picture casts follows the same share, so it keeps its proportion to the picture. Absent is zero. A screen whose source is a window onto another world ignores it. Omitted from the wire when null.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [
@@ -6306,6 +6314,14 @@
                       "description": "Whether the slot\u0027s shapes cast shadows (null = true). A shape whose every slot says false casts none (CastsNoShadow): a body that stands between the surfaces and its own light, a star\u0027s ball or a lamp\u0027s bulb, lights them instead of shadowing them.",
                       "type": [
                         "boolean",
+                        "null"
+                      ],
+                      "default": null
+                    },
+                    "emissiveAdaptation": {
+                      "description": "The share, in [0, 1], of the viewing eye\u0027s adaptation the slot\u0027s emission follows as it is seen (null = 0, a lamp\u0027s emission): one shows the colour at display white under every exposure, as a display\u0027s face reads the same by day and by night. The light the slot casts follows the same share (see EmissiveAdaptation).",
+                      "type": [
+                        "number",
                         "null"
                       ],
                       "default": null

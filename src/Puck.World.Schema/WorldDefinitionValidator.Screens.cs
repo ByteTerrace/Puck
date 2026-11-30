@@ -88,6 +88,9 @@ public static partial class WorldDefinitionValidator {
             if ((screen.Luminance is { } luminance) && (!float.IsFinite(f: luminance) || (luminance <= 0f) || (luminance > SdfScreenEmission.MaxLuminance))) {
                 errors.Add(item: $"{path}.luminance {luminance} is not a display's peak luminance; a screen shows a white picture at a luminance in (0, {SdfScreenEmission.MaxLuminance}] nits.");
             }
+            if ((screen.Adaptation is { } adaptation) && (!float.IsFinite(f: adaptation) || (adaptation < 0f) || (adaptation > 1f))) {
+                errors.Add(item: $"{path}.adaptation {adaptation} is not a share of the eye's adaptation; a display follows a share in [0, 1].");
+            }
 
             // The declared source and each magazine entry cross the same source gate (a magazine entry could
             // otherwise name an undeclared camera).

@@ -19,7 +19,10 @@ The ambient occlusion quality switch gates the profile from
 The standard authors the profile in `worlds/standard/quality.puck`.
 `render.screenStandby` supplies the screen face's display-linear colour and
 key-light share while the source is missing. The standard's value is in
-`worlds/standard/panel.puck`.
+`worlds/standard/panel.puck`. A display's adaptation (`screens[].adaptation`,
+a palette slot's `emissiveAdaptation`) is the share of the view's exposure
+its picture follows toward display white; the standard's displays take
+`displayAdaptation` from `worlds/standard/displays.puck`.
 
 ## Camera bloom
 
@@ -764,6 +767,7 @@ add the row you found.
 
 | You need to | Existing mechanism | Home |
 |---|---|---|
+| Keep a display surface's look the same under every exposure (a screen's picture, a console's or table's glowing glass) | One gain, `sdfEmissionAdaptationGain` in `shade/sdf-light.hlsli`, applied to a screen's picture (`SdfScreenBrightness.Adaptation`, the mapping record's display row) and to an emissive material (`SdfMaterial.EmissiveAdaptation`, row 22.y) before the shade and a program's compose read it, and to the light the face casts (`sdfFaceLight`, the range `PackScreenReaches` sizes by `SdfPhotometry.AdaptedLuminance`, an emitting patch's volume light at the brightest exposure). The standard's value is `displayAdaptation` | `src/Puck.SdfVm`, `worlds/standard/displays.puck` |
 | Draw text in the world: lettering that is relief, a display's own text, or words on a surface that follow state | `SdfProgramBuilder.Text` (marchable `Glyph` shapes, a creation's `textRuns`), a screen's glyph decal (`SdfWorldTables.SetScreenDecal`, `WorldScreenTextDecal`), and a text paint's surface text (`SdfPaint.Text`, `SdfWorldTables.SetSurfaceText`, `WorldSurfaceTexts`); both shade-time tiers sample through `shade/sdf-glyph-ink.hlsli` | `src/Puck.SignedDistance`, `src/Puck.SdfVm`, `src/Puck.World.Client`; [text and glyphs](../../../../docs/rendering/sdf/reference/text-and-glyphs.md) |
 | Show a formula on a surface (fractions, roots, norms, scripts), or the engine's own primitive and blend maths as a person reads it | A math text paint (`math: true`): `Puck.Text.MathMarkup` and `MathLayout` set the lines through the surface text tier (a rule is a stretched glyph cell, so no shader of its own), and `WorldMathText`'s `@formula` brings in `SdfFormulaTypesetting`, a lowering of the same `SdfFieldFormulas` tree every reader runs, listed through the catalogues' generated `FormulaUses`; never hand-type a formula a screen shows. `world.formula` prints one, `world.texts` reads back a laid-out math text | `src/Puck.Text`, `src/Puck.SignedDistance/Typesetting`, `src/Puck.World.Client/WorldMathText.cs`; [math text](../../../../docs/rendering/sdf/reference/text-and-glyphs.md#math-text), [the learn panel](../../../../docs/authoring/learn-panel.md) |
 | Compute or check a lane the builder derives from others (a scale's correction, a repeat's reciprocal, a noise relief's normalization), or ask how the program door classes a lane | `SdfDerivedLanes` (the one function per derived lane, called by the builder and the door), `SdfNoiseDisplacement` (the decoded noise relief), `SdfProgram.LaneContractOf` | `src/Puck.SignedDistance`; [Lipschitz reference](../../../../docs/rendering/sdf/reference/lipschitz-and-field-correctness.md#procedural-detail) |

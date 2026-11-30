@@ -143,6 +143,20 @@ public static class SdfPhotometry {
 
         return (((held > 0f) && (MathF.Abs(x: (stops - MathF.Log2(x: held))) <= StoredLightBand)) ? held : MathF.ScaleB(x: 1f, n: ((int)MathF.Round(x: stops))));
     }
+    /// <summary>Returns the luminance an emission shows at, and a display face casts at, under an exposure when it follows
+    /// a share of the eye's adaptation: <c>L · (L · E)^-a</c>, its own luminance at a share of zero and the luminance the
+    /// exposure maps to display white at one. For a share below one the exposed value <c>L_a · E</c> grows with the
+    /// exposure, so the value at a world's brightest exposure bounds it at every other. KEEP IN SYNC with
+    /// <c>sdfEmissionAdaptationGain</c> in <c>frame/sdf-lights.hlsli</c>.</summary>
+    /// <param name="luminance">The emission's own luminance, in nits.</param>
+    /// <param name="exposure">The exposure multiplier it is seen at (<see cref="ExposureOf"/>).</param>
+    /// <param name="adaptation">The share of the eye's adaptation it follows, held to [0, 1].</param>
+    /// <returns>The adapted luminance, in nits; <paramref name="luminance"/> itself where the share is not positive or
+    /// the luminance is not.</returns>
+    public static float AdaptedLuminance(float luminance, float exposure, float adaptation) =>
+        (((adaptation > 0f) && (luminance > 0f))
+            ? (luminance * MathF.Pow(x: MathF.Max(x: (luminance * exposure), y: 1e-12f), y: -MathF.Min(x: adaptation, y: 1f)))
+            : luminance);
     /// <summary>Returns the <c>EV100</c> a reflected-light meter reads for an average scene luminance.</summary>
     /// <param name="luminance">The average luminance, in nits; at least a millionth of a nit is read.</param>
     /// <returns>The exposure value at ISO 100.</returns>

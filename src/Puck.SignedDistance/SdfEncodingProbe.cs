@@ -221,7 +221,8 @@ public static class SdfEncodingProbe {
                         Seed: ((uint)v[117]),
                         Lane: ((int)v[118]),
                         Frame: SdfFlowFrame.World
-                    )
+                    ),
+                    EmissiveAdaptation: v[127]
                 )),
                 radius: 0.5f
             ),
@@ -237,7 +238,7 @@ public static class SdfEncodingProbe {
                 2f, 0.004f, 1.5f, 0.41f, 0.12f, 0.31f, 0.42f, 0.53f, 1.25f, 10f, 0.6f, 0.11f,
                 0.21f, 0.32f, 0.03f, 0.75f, 0.7f, 2.03f, 0.4f, 0.1f, 0.2f, 0.3f, 0.9f,
                 0.4f, -0.2f, 1.1f, 1.5f, 3f, 2.5f, 0.3f, 0.45f, 0.2f, 0.9f, 0.95f, 0.97f, 0.1f, 0.6f, 77f, 1f,
-                0.35f, 0.65f, 0.72f, 0.8f, 0.25f, 0.55f, 0.4f, 0.85f,
+                0.35f, 0.65f, 0.72f, 0.8f, 0.25f, 0.55f, 0.4f, 0.85f, 0.62f,
             ],
             name: "material"
         );

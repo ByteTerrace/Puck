@@ -79,6 +79,7 @@ public sealed partial class SdfProgramBuilder {
         );
         RequireNonNegative(value: (material.Bleed ?? Vector3.One), paramName: nameof(material), subject: "A material bleed tint");
         RequireNonNegative(value: material.Receive, paramName: nameof(material), subject: "A material indirect receive gain");
+        RequireUnitRange(value: material.EmissiveAdaptation, paramName: nameof(material), subject: "A material emissive adaptation");
         if (!SdfLanes.IsLane(lane: material.EmissiveLane)) {
             throw new ArgumentOutOfRangeException(
                 nameof(material),

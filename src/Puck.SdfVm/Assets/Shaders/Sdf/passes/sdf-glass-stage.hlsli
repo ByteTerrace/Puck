@@ -568,6 +568,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                     sdfGlassContact(material, (opaque - t)), materialId, material, revealed);
                 if (boundShade) { sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed); }
             }
+            // The emission as this view shows it (sdfEmissionAdaptationGain), which the bound program's inputs below take.
+            material.emissive *= sdfEmissionAdaptationGain(material.emissive, passGroup.exposure, sdfMaterialEmissiveAdaptation(materialId));
 
             float3 absorbed = (last ? depthLeft : min((material.absorption * share), depthLeft));
             float3 medium;
@@ -680,7 +682,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
 
             received *= localGain;
 
-            float3 emitted = ((material.albedo * material.emissive) * localGain);
+            // The emission follows the local gain only by the share its emissive adaptation leaves (sdf-light-stage.hlsli).
+            float3 emitted = ((material.albedo * material.emissive) * pow(localGain, (1.0 - saturate(sdfMaterialEmissiveAdaptation(materialId)))));
             float3 shown = ((((((environment * fresnel) + highlights + rim) * localGain) + (((1.0 - fresnel) * medium) * received)) * attenuation) + emitted) * air;
             float3 passed = ((1.0 - fresnel) * transmittance);
             float3 revealedAlbedo = max((material.albedo - baseAlbedo * (1.0 - revealed)) / max(revealed, 1.0e-6), 0.0);
