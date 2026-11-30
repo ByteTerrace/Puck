@@ -142,7 +142,7 @@ public sealed class RestScene {
         for (var slot = 0; (slot < file.Length); slot++) {
             state[slot] = WorldBodyStateReads.Presented(kind: file[slot].Kind, raw: WorldActionStateLane.InitialRaw(definition: in file[slot]));
         }
-        for (var look = 0; ((look < looks.Count) && (look <= byte.MaxValue)); look++) {
+        for (var look = 0; ((look < looks.Count) && (look < WorldDefinitionRows.MaxLookRows)); look++) {
             if (looks[look].Source is not WorldLookSource.Creation) { continue; }
             entries.Add(item: new EntitySnapshot(
                 Active: true,
@@ -151,7 +151,7 @@ public sealed class RestScene {
                 Generation: 1,
                 Index: entries.Count,
                 Kit: 0,
-                Look: ((byte)look),
+                Look: ((ushort)look),
                 Orientation: Quaternion.Identity,
                 Position: new Vector3(x: (entries.Count * BodySpacing), y: 0f, z: 0f),
                 State: state

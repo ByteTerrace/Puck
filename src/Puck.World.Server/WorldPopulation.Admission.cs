@@ -749,11 +749,11 @@ public sealed partial class WorldPopulation {
         definition: definition,
         placement: placement
     ) is { } kitName)
-        ? ResolveRowIndex(
+        ? KitRowIndex(row: ResolveRowIndex(
             name: kitName,
             nameOf: KitRowName,
             rows: definition.Kits
-        )
+        ))
         : null);
     // The census a literal-count inhabit facet asks for.
     private int LiteralInhabitants(WorldPlacementInhabit inhabit) => Math.Clamp(

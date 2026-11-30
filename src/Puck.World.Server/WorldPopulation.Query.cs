@@ -689,8 +689,8 @@ public sealed partial class WorldPopulation {
     /// the row its inhabit facet or the look assignment's sequence gives it.</summary>
     /// <param name="index">The 0-based population index.</param>
     /// <returns>The slot's look row index.</returns>
-    public byte LookIndex(int index) => ((m_entries[index].SelectedLook >= 0)
-        ? (byte)m_entries[index].SelectedLook
+    public ushort LookIndex(int index) => ((m_entries[index].SelectedLook >= 0)
+        ? (ushort)m_entries[index].SelectedLook
         : m_entries[index].LookIndex
     );
     /// <summary>The most recent <c>body.motion</c> switch refusal for a body, or <see cref="string.Empty"/> when its
