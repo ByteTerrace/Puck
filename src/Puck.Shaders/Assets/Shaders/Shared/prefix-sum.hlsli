@@ -4,8 +4,7 @@
 // `groupSize` invocations in groupshared scratch and synchronize before returning so a loop can scan chunk after chunk.
 // A group scan is Hillis-Steele over two buffers of `groupSize` words it alternates between, so each doubling step reads
 // one and writes the other behind one barrier, where a scan in place needs two: eight barriers a scan of 64 lanes, not 14.
-// Two non-negative counts whose group totals stay below 65536 may share one scan word (puckPackScanPair): neither the
-// Hillis-Steele additions nor the exclusive subtraction carries across bit 16.
+// A list whose order its reader restores (one it sorts) appends instead (PUCK_DEFINE_GROUP_APPEND): no barrier at all.
 #ifndef PUCK_PREFIX_SUM_HLSLI
 #define PUCK_PREFIX_SUM_HLSLI
 
@@ -18,16 +17,6 @@ uint puckWaveCompactCount(bool keep) {
 uint puckWaveExclusiveScan(uint value, out uint total) {
     total = WaveActiveSum(value);
     return WavePrefixSum(value);
-}
-
-uint puckPackScanPair(uint low, uint high) {
-    return ((low & 0xFFFFu) | (high << 16u));
-}
-uint puckUnpackScanLow(uint packed) {
-    return (packed & 0xFFFFu);
-}
-uint puckUnpackScanHigh(uint packed) {
-    return (packed >> 16u);
 }
 
 // Defines `scanFn` over the 2 * `groupSize` words of an existing groupshared uint array from `base`, for a kernel that
@@ -48,6 +37,20 @@ uint puckUnpackScanHigh(uint packed) {
         total = scratchName[(from + (groupSize)) - 1u]; \
         GroupMemoryBarrierWithGroupSync(); \
         return (inclusive - value); \
+    }
+// Defines `appendFn(counter, keep)`, an append to a list whose count is the groupshared word `counters[counter]`: the
+// slot a lane's kept entry takes, the count before its wave's entries plus its rank among them, with one atomic a wave
+// and no barrier, where a group scan takes eight. Waves take their runs in no fixed order, so the list holds its entries
+// in no fixed order, and the count counts every kept entry, those past the list's room included. Every active lane of a
+// wave calls it together; the caller orders the count's reset before the appends and its read after them by a barrier.
+#define PUCK_DEFINE_GROUP_APPEND(appendFn, counters) \
+    uint appendFn(uint counter, bool keep) { \
+        uint kept = puckWaveCompactCount(keep); \
+        uint before = 0u; \
+        if (WaveIsFirstLane() && (kept != 0u)) { \
+            InterlockedAdd(counters[counter], kept, before); \
+        } \
+        return (WaveReadLaneFirst(before) + puckWaveCompactRank(keep)); \
     }
 // Declares a scan's own scratch and defines `scanFn` over it.
 #define PUCK_DECLARE_GROUP_SCAN(scanFn, scratchName, groupSize) \

@@ -8,7 +8,7 @@
 // - the filter (sdfViewsFilter): the window its 4x4 taps read, the group's pixels with two before and one after,
 //   as positions with occlusion, normals, and K and tint words;
 // - the light lists (sdfViewsTileLights): the near and far cluster lists, which an unsplit kernel's light walk reads to
-//   the end, and the light stage's scans past them.
+//   the end.
 //
 // Every phase that writes the array ends at a group barrier after its last read, so the next phase may write at once;
 // only those phases name the array.
@@ -41,9 +41,8 @@
 #define SDF_VIEWS_FILTER_SHADOW_BASE (8u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
 #define SDF_VIEWS_FILTER_PHASE_WORDS (10u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
 
-// The light lists: the near list, then the far list, then the scans' two buffers.
-#define SDF_VIEWS_LIGHT_SCAN_BASE (2u * SDF_MAX_CLUSTER_LIGHTS)
-#define SDF_VIEWS_LIGHT_PHASE_WORDS (SDF_VIEWS_LIGHT_SCAN_BASE + (2u * SDF_VIEWS_TILE_LANES))
+// The light lists: the near list, then the far list.
+#define SDF_VIEWS_LIGHT_PHASE_WORDS (2u * SDF_MAX_CLUSTER_LIGHTS)
 
 #define SDF_VIEWS_TILE_MAX(a, b) (((a) > (b)) ? (a) : (b))
 #define SDF_VIEWS_TILE_WORDS SDF_VIEWS_TILE_MAX(SDF_VIEWS_EDGE_PHASE_WORDS, SDF_VIEWS_TILE_MAX(SDF_VIEWS_FILTER_PHASE_WORDS, SDF_VIEWS_LIGHT_PHASE_WORDS))

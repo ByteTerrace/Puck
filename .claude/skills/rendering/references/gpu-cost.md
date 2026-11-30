@@ -657,7 +657,11 @@ Vulkan fence or timeline signal rides its `vkQueueSubmit`, so Vulkan's
   their own would lower the registers while the group memory keeps the same
   groups resident, and would add a dispatch that reads the visibility records
   again. Read the driver's register and shared memory counts before splitting
-  them.
+  them. A tile's lists (views' and glass's) append each chunk's kept lights with
+  one atomic a wave (`PUCK_DEFINE_GROUP_APPEND`, `prefix-sum.hlsli`) and sort
+  once built, where a group scan held eight barriers a chunk; past
+  `SDF_MAX_CLUSTER_LIGHTS` in one box, which lights a list keeps follows the
+  waves' order.
 - **No pixel poses a vertex.** A skinned or displaced draw's vertices are posed
   once an upload (`sdf-mesh-pose.comp`), and every vertex stage and per-pixel
   reader fetches the posed corners (`sdfMeshWorldVertexOf`); a rigid draw's
