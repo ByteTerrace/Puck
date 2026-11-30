@@ -59,18 +59,7 @@ public static partial class RuleCompiler {
             reads.Add(checkpoint);
         }
         var work = ResolveSolverOutput(context, assignment.Work, "assignment", "work", 0, solve.Budget, reads, writes, ruleName);
-        // The cheapest and dearest total any legal assignment can cost.
-        long cheapest = 0, dearest = 0;
-        for (var i = 0; i < sources.Length; i++) {
-            long low = long.MaxValue, high = long.MinValue;
-            for (var candidates = domains[i]; candidates != 0; candidates &= candidates - 1) {
-                var cost = matrix[i, BitOperations.TrailingZeroCount(candidates)];
-                low = Math.Min(low, cost);
-                high = Math.Max(high, cost);
-            }
-            cheapest += low;
-            dearest += high;
-        }
+        var (cheapest, dearest) = EligibleTotals(domains, (source, target) => matrix[source, target]);
         var optimum = ResolveSolverOutput(context, assignment.Optimum, "assignment", "optimum", cheapest, dearest, reads, writes, ruleName);
         var refusal = ResolveSolverRefusal(context, solve, "assignment", reads, writes, ruleName);
         if (assignment.CheckOnly && optimum >= 0) {
@@ -80,11 +69,8 @@ public static partial class RuleCompiler {
             sources, InternKey(context: context, name: StateRow.SlotKey.Value), solve.Budget, assignment.CheckOnly, optimum, refusal);
     }
 
-    private static RuleWork AssignmentWork(RuleCompileContext context, ArenaTransform.SolveAssignment solve) {
-        if (solve.CheckOnly) { return RuleWork.Known(units: 64L + (12L * solve.Sources.Count)) + SolverExtraWrites(context: context, solve.Refusal); }
-        // Heap operations are logarithmic in a frontier bounded by the fixed candidate graph.
-        var work = RuleWork.Known(units: 12_288L + (24L * solve.Budget));
-        foreach (var row in solve.Sources) { work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row); }
-        return work + SolverExtraWrites(context: context, solve.WorkRow, solve.Optimum, solve.Refusal);
-    }
+    // Heap operations are logarithmic in a frontier bounded by the fixed candidate graph.
+    private static RuleWork AssignmentWork(RuleCompileContext context, ArenaTransform.SolveAssignment solve) => solve.CheckOnly
+        ? RuleWork.Known(units: 64L + (12L * solve.Sources.Count)) + SolverWrites(context: context, [], solve.Refusal)
+        : RuleWork.Known(units: 12_288L + (24L * solve.Budget)) + SolverWrites(context: context, solve.Sources, solve.WorkRow, solve.Optimum, solve.Refusal);
 }

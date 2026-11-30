@@ -52,18 +52,7 @@ public static partial class RuleCompiler {
             weights[i] = weight.ToArray();
             values[i] = value.ToArray();
         }
-        // The least and greatest total value any choice of one eligible item a group can reach.
-        long least = 0, greatest = 0;
-        for (var i = 0; i < count; i++) {
-            long low = long.MaxValue, high = long.MinValue;
-            for (var candidates = domains[i]; candidates != 0; candidates &= candidates - 1) {
-                var item = values[i][BitOperations.TrailingZeroCount(candidates)];
-                low = Math.Min(low, item);
-                high = Math.Max(high, item);
-            }
-            least += low;
-            greatest += high;
-        }
+        var (least, greatest) = EligibleTotals(domains, (group, item) => values[group][item]);
         var optimum = ResolveSolverOutput(context, model.Optimum, "knapsack", "optimum", least, greatest, reads, writes, ruleName);
         var ties = ResolveSolverOutput(context, model.Ties, "knapsack", "ties", 1, long.MaxValue, reads, writes, ruleName);
         if (model.CheckOnly && (optimum >= 0 || ties >= 0)) {
@@ -74,10 +63,7 @@ public static partial class RuleCompiler {
             groups, InternKey(context: context, name: StateRow.SlotKey.Value), solve.Budget, model.CheckOnly, optimum, refusal, ties, variant);
     }
 
-    private static RuleWork KnapsackWork(RuleCompileContext context, ArenaTransform.SolveKnapsack solve) {
-        if (solve.CheckOnly) { return RuleWork.Known(units: 64L + (16L * solve.Groups.Count)) + SolverExtraWrites(context: context, solve.Refusal); }
-        var work = RuleWork.Known(units: 2048L + (16L * solve.Budget));
-        foreach (var row in solve.Groups) { work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row); }
-        return work + SolverExtraWrites(context: context, solve.Optimum, solve.Ties, solve.Refusal);
-    }
+    private static RuleWork KnapsackWork(RuleCompileContext context, ArenaTransform.SolveKnapsack solve) => solve.CheckOnly
+        ? RuleWork.Known(units: 64L + (16L * solve.Groups.Count)) + SolverWrites(context: context, [], solve.Refusal)
+        : RuleWork.Known(units: 2048L + (16L * solve.Budget)) + SolverWrites(context: context, solve.Groups, solve.Optimum, solve.Ties, solve.Refusal);
 }

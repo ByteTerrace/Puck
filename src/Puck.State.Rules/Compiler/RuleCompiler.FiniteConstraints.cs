@@ -33,6 +33,21 @@ public static partial class RuleCompiler {
         writes.Add(ordinal);
         return ordinal;
     }
+    // The least and greatest total of choosing one eligible entry per row: the closed range any legal answer's total lies in.
+    private static (long Least, long Greatest) EligibleTotals(ReadOnlySpan<ulong> domains, Func<int, int, long> entry) {
+        long least = 0, greatest = 0;
+        for (var row = 0; row < domains.Length; row++) {
+            long low = long.MaxValue, high = long.MinValue;
+            for (var candidates = domains[row]; candidates != 0; candidates &= candidates - 1) {
+                var value = entry(row, BitOperations.TrailingZeroCount(candidates));
+                low = Math.Min(low, value);
+                high = Math.Max(high, value);
+            }
+            least += low;
+            greatest += high;
+        }
+        return (least, greatest);
+    }
     // The verdict slot's values: answered, infeasible, unknown (ArenaTransforms.SolverAnswered, SolverInfeasible, SolverUnknown).
     private static int ResolveSolverRefusal(RuleCompileContext context, StateTransform.SolveFinite solve, string model,
         List<int> reads, List<int> writes, string ruleName) =>
@@ -114,18 +129,15 @@ public static partial class RuleCompiler {
 
     private static RuleWork FiniteSolveWork(RuleCompileContext context, ArenaTransform.SolveFinite solve) {
         // A work unit includes either one search-node copy/scan or one support-mask scan and its queue updates.
-        var work = RuleWork.Known(units: solve.Plan.FixedWork + ((long)solve.Budget * solve.Plan.WorkUnitCost));
-        foreach (var row in solve.Outputs) {
-            work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row);
-        }
-
-        return work + SolverExtraWrites(context: context, solve.Refusal) + (solve.Inputs.Count * TransformWork.Door);
+        return RuleWork.Known(units: solve.Plan.FixedWork + ((long)solve.Budget * solve.Plan.WorkUnitCost)) +
+            SolverWrites(context: context, solve.Outputs, solve.Refusal) + (solve.Inputs.Count * TransformWork.Door);
     }
-    // The live writes of the optional slots a solve names beside its answer, each read back once; a slot it does not
-    // name is -1 and costs nothing.
-    private static RuleWork SolverExtraWrites(RuleCompileContext context, params ReadOnlySpan<int> rows) {
+    // The live writes of a solve's answer slots and of the optional slots it names beside them, each read back once; a
+    // slot it does not name is -1 and costs nothing.
+    private static RuleWork SolverWrites(RuleCompileContext context, IReadOnlyList<int> answers, params ReadOnlySpan<int> extras) {
         var work = RuleWork.Known(units: 0L);
-        foreach (var row in rows) {
+        foreach (var row in answers) { work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row); }
+        foreach (var row in extras) {
             if (row >= 0) { work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row); }
         }
         return work;
