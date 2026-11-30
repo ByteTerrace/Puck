@@ -4,7 +4,7 @@
 // seat and visitor, in the frame the building stands in; building.puck expands it on a floor that enables
 // `timePuzzles`, which needs the toybox's decks, the rentals' cartridges and the nets (the button parts one).
 //
-// The solo puzzle, the field's tutorial, in bay 4 of the south gallery: a round brass button on the floor against the wall
+// The solo puzzle, the field's tutorial, in bay 4 of the south gallery: one of the floor's own tiles against the wall
 // sinks a few centimetres under a body standing on it, and the bay's net (shell.puck's `south-4`) parts while it is held.
 // Released, the button rises over `timeButtonWindow` local seconds and the net closes once it has risen, too soon for any
 // sprint to reach it (layout.puck's arithmetic). A field cast over the button slows its rise, and its caster runs through.
@@ -29,15 +29,18 @@ import "../../standard/reach"
 import "../../standard/time-field"
 import "layout"
 import "look"
+import "shell"
 import "../../standard/frame"
 
 
-// The button's palette: a brass cap in a dark rim, and a tile's: a stone disc whose inlay glows while it is held.
-let timePlateRim = 0
-let timePlateCap = 1
+// The button tile wears its floor's tile (look.puck's lookLevels, as shell.puck's floor does); a group tile is a stone
+// disc whose inlay glows while it is held.
 let timeButtonPalette = [
-  { color: "#3A3530", roughness: 0.55, specular: 0.1 }
-  { color: "#C9A24A", roughness: 0.3, specular: 0.5 }
+  shellBrushed(
+    { color: lookLevels[toyboxLevel].tile, roughness: lookFloorRoughness, specular: lookFloorSpecular },
+    lookBrushFloor,
+    lookBrushFloorScale
+  )
 ]
 function timeTilePalette(glow) = [
   { color: "#5C5A66", roughness: 0.7, specular: 0.05 }
@@ -76,6 +79,11 @@ template galleryTimePuzzles(frame) {
         kind: "Fixed"
         value: "0"
       }
+      row {
+        name: "timeButtonPressed"
+        kind: "Fixed"
+        value: "0"
+      }
       slot timeNetOpen = 0
       table timeTileHeld capacity(timeTileCount) {
         for t in timeTiles {
@@ -97,30 +105,17 @@ template galleryTimePuzzles(frame) {
   }
 
   prototypes {
-    // The button's rim: a low ring on the floor the cap sits in.
-    prototype "time-button-rim" {
-      document {
-        name: "time-button-rim"
-        schema: "puck.creation.v2"
-        palette: timeButtonPalette
-        shape Cylinder "rim" {
-          material: timePlateRim
-          position [0, 0.01, 0]
-          scale [(timeButtonRadius + 0.06), 0.01, (timeButtonRadius + 0.06)]
-        }
-      }
-    }
-    // The cap, which shifts down by `timeButtonCap` as it is held and back up as it rises.
+    // The button tile in its hole, its top flush with the floor and its edges a joint's width in from the hole's, so the
+    // floor's joint runs round it. It shifts down by `timeButtonCap` as it is held and back up as it rises.
     prototype "time-button-cap" {
       document {
         name: "time-button-cap"
         schema: "puck.creation.v2"
         palette: timeButtonPalette
-        shape Cylinder "cap" {
-          material: timePlateCap
-          position [0, 0.02, 0]
-          scale [timeButtonRadius, 0.02, timeButtonRadius]
-          rounding: 0.008
+        shape Box "tile" {
+          material: 0
+          position [0, (0 - (timeButtonThickness / 2)), 0]
+          scale [(timeButtonHalf - (lookTileJoint / 2)), (timeButtonThickness / 2), (timeButtonHalf - (lookTileJoint / 2))]
         }
       }
     }
@@ -146,12 +141,6 @@ template galleryTimePuzzles(frame) {
   }
 
   placements {
-    placement "time-button-rim" {
-      prototype: "time-button-rim"
-      parent: "gallery"
-      position: timeButtonAt
-      solid
-    }
     placement "time-button-cap" {
       prototype: "time-button-cap"
       parent: "gallery"
@@ -161,14 +150,14 @@ template galleryTimePuzzles(frame) {
       }
       solid
     }
-    // The button's reach: the cylinder over the cap, as a box a body's root stands in, under the building's root.
+    // The button's reach: the box over the tile a body's root stands in, under the building's root.
     reach(id: "time-button-reach", capacity: 4, parent: "gallery", box: {
-      x0: (timeButtonAt[0] - timeButtonRadius)
-      x1: (timeButtonAt[0] + timeButtonRadius)
+      x0: timeButtonWell.x0
+      x1: timeButtonWell.x1
       y0: (timeButtonAt[1] - 0.2)
       y1: (timeButtonAt[1] + 0.6)
-      z0: (timeButtonAt[2] - timeButtonRadius)
-      z1: (timeButtonAt[2] + timeButtonRadius)
+      z0: timeButtonWell.z0
+      z1: timeButtonWell.z1
     })
     for t in timeTiles {
       let at = t.at
@@ -203,6 +192,9 @@ template galleryTimePuzzles(frame) {
     if on == 0 {
       timeButtonDue = now + timeButtonWindow
     }
+    if on == 1 {
+      timeButtonPressed = now
+    }
     timeButtonHeld = on
   }
   // The net is told to open while the button is held or still rising.
@@ -212,12 +204,17 @@ template galleryTimePuzzles(frame) {
     mode: Level
     timeNetOpen = open
   }
-  // The cap sinks while held and rises evenly over the window, in the button's local time, never sunk past its depth.
+  // The tile eases down over the net's opening time while held (`timeButtonSink`, a smoothstep, so it starts and settles
+  // softly) and rises evenly over the window once let go, in the button's local time, never sunk past its depth.
   rule "time-button-sink" {
-    local left = (timeButtonDue - timeLocalOf("time-button"))
+    local now = timeLocalOf("time-button")
+    local pressed = ((now - timeButtonPressed) / timeButtonSink)
+    local sunk = ((pressed >= 1) ? 1 : pressed)
+    local sinking = (timeButtonDepth * sunk * sunk * (3 - (2 * sunk)))
+    local left = (timeButtonDue - now)
     local rising = ((left > 0) ? (left * timeButtonRise) : 0)
     local offset = (
-      0 - ((timeButtonHeld == 1) ? timeButtonDepth : ((rising > timeButtonDepth) ? timeButtonDepth : rising))
+      0 - ((timeButtonHeld == 1) ? sinking : ((rising > timeButtonDepth) ? timeButtonDepth : rising))
     )
     when timeButtonCap != offset
     mode: Level

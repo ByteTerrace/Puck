@@ -655,7 +655,8 @@ let toyLatticeNetBay = 9
 // The play floor's time puzzles (time-puzzles.puck, gallery.md "The time puzzles"), in bay 4, which the toybox leaves
 // clear on both galleries: the solo puzzle on the south gallery, the group puzzle on the north.
 //
-// The solo puzzle: a floor button against the south wall that opens the bay's net (shell.puck's lattice panel `south-4`)
+// The solo puzzle: a floor tile against the south wall that sinks under a body standing on it and opens the bay's net
+// (shell.puck's lattice panel `south-4`)
 // while a body stands on it. Released, it rises over `timeButtonWindow` local seconds, and the net closes over its
 // `closeSeconds` once it has risen. The button's middle stands 6.8 m from the net (tileZ(0) to the net at the balcony
 // edge, 7.72 m), so a body leaving its edge runs 6.35 m. The Moth runs at 5 m/s and sprints at twice that
@@ -667,8 +668,21 @@ let toyLatticeNetBay = 9
 // button and runs makes it with time to spare.
 let timeButtonBay = 4
 let timeButtonAt = [bayX(timeButtonBay), galleryFloor[toyboxLevel], tileZ(wallRowSouth)]
-let timeButtonRadius = 0.45
-let timeButtonDepth = 0.03
+// The button is the floor tile on that spot: the slab is holed by that one tile (`timeButtonWell`, shell.puck), and the
+// tile stands in the hole as its own creation `timeButtonThickness` thick, its top flush with the floor, over a plug that
+// fills the slab below to `timeButtonPocket` under the floor's top, deep enough for the tile to sink `timeButtonDepth`.
+let timeButtonHalf = (galleryTile / 2)
+let timeButtonWell = {
+  x0: (timeButtonAt[0] - timeButtonHalf)
+  x1: (timeButtonAt[0] + timeButtonHalf)
+  z0: (timeButtonAt[2] - timeButtonHalf)
+  z1: (timeButtonAt[2] + timeButtonHalf)
+}
+let timeButtonDepth = 0.06
+let timeButtonThickness = 0.05
+let timeButtonPocket = (timeButtonThickness + timeButtonDepth)
+// How long the tile takes to sink under a foot, local seconds: the net's opening time, so the two move together.
+let timeButtonSink = timeNetOpening.openSeconds
 let timeButtonWindow = 0.25
 // How fast the cap rises, metres a local second.
 let timeButtonRise = (timeButtonDepth / timeButtonWindow)

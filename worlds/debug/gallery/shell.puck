@@ -372,7 +372,9 @@ function flawOpenings(level, flaw) = map(filter(flawCrossings, c => (flaw and ((
   z0: (c.point[2] - lookFlawCollarCut)
   z1: (c.point[2] + lookFlawCollarCut)
 })
-function shellFloorPieces(level, flaw) = boundsCutAll(
+// The time puzzle's button tile (layout.puck's `timeButtonWell`) holes the floor it stands in, when that floor has it.
+function shellButtonWells(has, level) = ((has.timePuzzles and (level == toyboxLevel)) ? [timeButtonWell] : [])
+function shellFloorPieces(level, flaw, wells = []) = boundsCutAll(
   concat(
     [
       { id: "north", x0: galleryWestIn, x1: galleryEast, z0: naveNorth, z1: galleryNorth }
@@ -382,7 +384,7 @@ function shellFloorPieces(level, flaw) = boundsCutAll(
     ],
     ((level >= wingLevel) ? [{ id: "wing", x0: wingWest, x1: galleryWidth, z0: wingSouth, z1: galleryWall }] : [])
   ),
-  concat(galleryStairWells, flawOpenings(level, flaw))
+  concat(galleryStairWells, flawOpenings(level, flaw), wells)
 )
 // The roof: the same plan without the wells and the terrace, the nave closed over between three skylights, each
 // 2.5 m in from the balcony edges. West of the wing the roof starts at the terrace's wall, which stands a wall's
@@ -1315,7 +1317,7 @@ template shellPrototypes(frame, has) {
         name: $"gallery-floor-{k}"
         schema: "puck.creation.v2"
         palette: shellPalette(frame, shellPadDisplays(has, k), k, (k - 1))
-        for piece in shellFloorPieces(k, has.flaw) {
+        for piece in shellFloorPieces(k, has.flaw, shellButtonWells(has, k)) {
           shellSlab(
             label: $"slab-{piece.id}",
             x0: piece.x0,
@@ -1325,6 +1327,18 @@ template shellPrototypes(frame, has) {
             z0: piece.z0,
             z1: piece.z1,
             top: ((piece.z0 >= naveMid) ? shellFloorNorth : shellFloor)
+          )
+        }
+        // The plug under the button tile's hole: the slab again, up to the pocket the tile sinks into.
+        for well in shellButtonWells(has, k) {
+          shellSlab(
+            label: "slab-button-pocket",
+            x0: well.x0,
+            x1: well.x1,
+            y0: ((galleryStorey * k) - 0.25),
+            y1: (galleryFloor[k] - timeButtonPocket),
+            z0: well.z0,
+            z1: well.z1
           )
         }
         boundsBox(
