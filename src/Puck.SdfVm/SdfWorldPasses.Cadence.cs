@@ -30,7 +30,7 @@ public sealed partial class SdfWorldPasses {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Forced);
             return null;
         }
-        UpdateSurfaceInputs(entry: entry, instance: instance, tables: tables, view: view);
+        UpdateSurfaceInputs(entry: entry, instance: instance, tables: tables, view: view, displayHertz: context.DisplayHertz);
         if (entry.CadenceFrame != m_frame) {
             entry.CadenceFrame = m_frame;
             // The upload has run, so the scope's poses are the ones this frame's tables hold: the history continues
@@ -51,7 +51,11 @@ public sealed partial class SdfWorldPasses {
         return hash.Value;
     }
 
-    private void UpdateSurfaceInputs(Entry entry, string instance, SdfWorldView view, SdfWorldTables tables) {
+    // Classifies what changed of the inputs the view's pixels are rendered from since the last frame that asked, for its
+    // temporal history: a moved change (draws the view shows, or what the world's shadow layers hold) settles over
+    // SdfTemporalHistory.MovedRenders and recurs under its window; any other over a period. The shadow layers' content is
+    // read after the views signature, whose inputs decide the frame's shadow upload (SdfWorldTables.InputsOf).
+    private void UpdateSurfaceInputs(Entry entry, string instance, SdfWorldView view, SdfWorldTables tables, int displayHertz) {
         var frame = view.Residency.Frame!;
         var signature = tables.PassSignature(
             frame: frame,
@@ -61,16 +65,19 @@ public sealed partial class SdfWorldPasses {
             view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)),
             motionless: out var motionless
         );
+        var shadows = tables.ShadowContentRevision;
         var rescaled = (entry.RenderedScale != entry.CurrentScale);
 
-        if ((entry.SurfaceSignature != signature) || rescaled) {
+        if ((entry.SurfaceSignature != signature) || (entry.SurfaceShadows != shadows) || rescaled) {
             // A change the motion scope's revision alone carries moved draws the view shows and nothing else, which the
-            // history reprojects pixel by pixel.
+            // history reprojects pixel by pixel; a shadow a caster moved, in view or out of it, changes the pixels it
+            // crosses as a moved draw does, which the resolve's phase restart takes back from the old shadow.
             var moved = (!rescaled && (entry.SurfaceSignature is not null) && (entry.SurfaceMotionless == motionless));
 
             entry.SurfaceSignature = signature;
             entry.SurfaceMotionless = motionless;
-            entry.Temporal.Changed(moved: moved, frame: m_frame);
+            entry.SurfaceShadows = shadows;
+            entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz);
         }
     }
 
@@ -81,6 +88,8 @@ public sealed partial class SdfWorldPasses {
         public ulong? SurfaceSignature { get; set; }
         // The views pass's signature without its motion scope's revision, as of SurfaceSignature.
         public ulong SurfaceMotionless { get; set; }
+        // What the world's shadow layers held as of SurfaceSignature (SdfWorldTables.ShadowContentRevision).
+        public long SurfaceShadows { get; set; }
         public long CadenceFrame { get; set; } = -1;
         public long SampleRevision { get; set; }
         // The plan a binned view's passes share (ShadePlanOf).

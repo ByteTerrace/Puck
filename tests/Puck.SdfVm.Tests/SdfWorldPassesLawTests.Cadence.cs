@@ -170,6 +170,49 @@ public sealed partial class SdfWorldPassesLawTests {
         rig.Produce();
         Assert.True(condition: rig.Stood());
     }
+    // A caster moving outside the view redraws the world's shadow layers and nothing the views signature reads, so a shadow
+    // sweeping the floor changes the view's pixels with no change of its own: the view owes the moved settle, its renders
+    // with the resolve's phase restart armed, and stands again within it rather than a period on. The caster stands beside
+    // the view's frustum, inside its near cascade. The rig's indirect light is off: a static caster that moves also relights
+    // the irradiance volume, a change of the view's lighting that owes a period of its own.
+    [Fact]
+    public void AShadowCastFromOutsideTheViewSettlesAsAMovedDraw() {
+        using var rig = new TemporalRig(views: 1, cadence: true, temporal: true);
+
+        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8f)], IndirectSources = SdfIndirectSources.None };
+        Assert.True(condition: StandsAgain(), userMessage: $"the caster's view never stood: {rig.Selected.Tables!.DescribeShadows()}");
+        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8.5f)] };
+        var moved = false;
+        var renders = 0;
+
+        // The cascades may draw the move over more than one upload, and a shadow that changes again within the recurring
+        // window keeps the view rendering through it, so the law reads every render until the view stands for good.
+        for (var frame = 0; (frame < (SdfTemporalHistory.RecurringFrames + (2 * SdfWorldPackage.ConvergedRenders))); frame++) {
+            rig.Produce();
+            if (!rig.Stood()) {
+                renders++;
+                moved = (moved || rig.TemporalMoved());
+            }
+        }
+        Assert.True(condition: (renders > 0), userMessage: "the shadow change rendered the view");
+        Assert.True(condition: moved, userMessage: $"the shadow change armed no phase restart over {renders} renders: {rig.Selected.Tables!.DescribeShadows()}");
+        Assert.True(condition: StandsAgain(), userMessage: "the view stood again once the shadow stood");
+
+        // Whether the view stands for a converged period of frames in a row, within a bound.
+        bool StandsAgain() {
+            var standing = 0;
+
+            for (var frame = 0; ((frame < (SdfTemporalHistory.RecurringFrames + (8 * SdfWorldPackage.ConvergedRenders))) && (standing < SdfWorldPackage.ConvergedRenders)); frame++) {
+                rig.Produce();
+                standing = (rig.Stood() ? (standing + 1) : 0);
+            }
+            return (standing >= SdfWorldPackage.ConvergedRenders);
+        }
+
+        // A quad standing up out of the floor, a unit high, at an x the camera on the z axis does not see.
+        static SdfMeshDraw Caster(float x) => new(identity: "caster", material: 0, objectToWorld: Matrix4x4.CreateTranslation(xPosition: x, yPosition: 0f, zPosition: 0f),
+            mesh: new SdfMesh(indices: new uint[] { 0, 1, 2, 0, 2, 3 }, positions: new Vector3[] { Vector3.Zero, Vector3.UnitY, (Vector3.UnitY + Vector3.UnitZ), Vector3.UnitZ }));
+    }
     [Fact]
     public void CadenceCanBeDisabledAndDoesNotAllocateOnAStillView() {
         using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true);
