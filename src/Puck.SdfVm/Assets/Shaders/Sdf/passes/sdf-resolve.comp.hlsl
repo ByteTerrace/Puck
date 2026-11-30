@@ -24,7 +24,8 @@
 // each pixel is its render sample copied whole, and its transport word carries that sample's ray distance, which the
 // composite turns into transport with a native view's own arithmetic. The sky never enters the history: the sky and
 // composite passes follow this one. In a temporal view the history color this pass writes is what the pixel shows, and the
-// composite reads it as the view's lit image, so no image of the output extent holds the picture twice.
+// composite reads it as the view's lit image unless this view has glass. The glass image contains several receivers
+// with different motion, so those pixels use current samples in the lit output. Only opaque colour enters history.
 #define SDF_DYNAMIC_TRANSFORMS
 #include "../isa/sdf-resolve.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
@@ -32,6 +33,7 @@
 #include "../frame/sdf-reprojection.hlsli"
 #include "../frame/sdf-history-surface.hlsli"
 #include "../frame/sdf-glass-tiles.hlsli"
+#include "../frame/sdf-glass-sky-filter.hlsli"
 #include "../frame/sdf-work.hlsli"
 #include "../shade/sdf-transport.hlsli"
 #include "Shared/reconstruction.hlsli"
@@ -142,6 +144,9 @@ struct SdfResolveSample {
 static const int SdfResolveTileEdge = 12;
 static const uint SdfResolveTileSamples = (uint)(SdfResolveTileEdge * SdfResolveTileEdge);
 groupshared uint2 sdfResolveTileColor[SdfResolveTileSamples];
+// A slot plus one for a sample with glass image data, with the high bit set for a shaded interface or medium.
+static const uint SdfResolveGlassCovered = 0x80000000u;
+groupshared uint sdfResolveTileGlass[SdfResolveTileSamples];
 groupshared float4 sdfResolveTilePlane[SdfResolveTileSamples];
 // A sample's identity, zero with no surface, and its ray distance's bits.
 groupshared uint2 sdfResolveTileSurface[SdfResolveTileSamples];
@@ -155,10 +160,7 @@ SdfResolveSample sdfResolveSampleLoad(int2 position, uint2 render) {
     SdfVisibility visibility = sdfLoadVisibility(record);
     SdfResolveSample sample;
 
-    // The glass image where the glass tiles show the sample's tile, the color views wrote everywhere else.
-    uint slot;
-
-    sample.color = (sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot) ? sdfGlassImageColor(sdfGlassImage, slot, pixel) : currentColor.Load(int3(pixel, 0)));
+    sample.color = currentColor.Load(int3(pixel, 0));
     sample.reactive = reactivity[sdfReactivityIndex(pixel, 0u, render)];
     sample.hit = sdfVisibilityHit(visibility);
     sample.identity = (sample.hit ? visibility.identity : 0u);
@@ -184,6 +186,14 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render) {
         SdfResolveSample sample = sdfResolveSampleLoad(at, render);
 
         sdfResolveTileColor[entry] = puckPackHalf4(sample.color);
+        uint2 pixel = sdfResolveClamp(at, render);
+        uint slot;
+        uint glass = 0u;
+        if (sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot)) {
+            uint filter = sdfGlassImage[sdfGlassImageFilterWord(slot, sdfGlassTilePlace(pixel))];
+            glass = (slot + 1u) | (((filter & SdfGlassSkyFilterWritten) != 0u) ? SdfResolveGlassCovered : 0u);
+        }
+        sdfResolveTileGlass[entry] = glass;
         sdfResolveTilePlane[entry] = sample.plane;
         sdfResolveTileSurface[entry] = uint2(sample.identity, asuint(sample.t));
         sdfResolveTileReactive[entry] = sample.reactive;
@@ -267,21 +277,21 @@ float3 sdfResolveAirDirection(uint2 pixel, uint2 extent) {
 // nearest surface among its central four taps, per unit of coverage; or, where the output has the grid's extent and no
 // jitter, the render pixel itself, whose transport word is its sample's ray distance (sdfTransportSampleWord), read from
 // the record exactly where a native view's composite reads it.
-void sdfResolveSpatial(uint2 pixel, float2 position, bool exact, uint2 render, out float4 color, out float4 air, out bool copied, out uint2 word) {
-    uint4 current = uint4(0u, 0u, render);
-
+void sdfResolveSpatial(uint2 pixel, float2 position, bool exact, bool glass, float sharpness, uint2 render, out float4 color, out float4 air, out bool copied, out uint2 word) {
     air = float4(0.0, 0.0, 0.0, 0.0);
     copied = exact;
     word = uint2(0u, 0u);
     if (exact) {
         SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, render));
 
-        color = puckReconstructionTapWithin(currentColor, int2(pixel), render, uint2(0, 0), current);
+        uint slot;
+        color = ((glass && sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot))
+            ? sdfGlassImageColor(sdfGlassImage, slot, pixel) : currentColor.Load(int3(pixel, 0)));
         word = sdfTransportSampleWord(sdfVisibilityHit(visibility) ? visibility.t : 0.0);
         return;
     }
 
-    PuckReconstructionFootprint footprint = puckReconstructionFootprintAt(position, render, passGroup.upscaleSharpness);
+    PuckReconstructionFootprint footprint = puckReconstructionFootprintAt(position, render, sharpness);
     PuckReconstructionSum colors = puckReconstructionSumStart();
     float nearest = 3.402823e+38;
     int2 nearestAt = int2(0, 0);
@@ -292,11 +302,13 @@ void sdfResolveSpatial(uint2 pixel, float2 position, bool exact, uint2 render, o
 
         if (puckReconstructionReads(footprint, tap)) {
             int2 at = (footprint.origin + puckReconstructionTapOffset(tap));
-            uint2 surface = sdfResolveTileSurface[sdfResolveTileEntry(at)];
+            uint entry = sdfResolveTileEntry(at);
+            uint2 surface = sdfResolveTileSurface[entry];
             uint2 cell = uint2((tap & 3u), (tap >> 2u));
+            uint slot = (glass ? (sdfResolveTileGlass[entry] & ~SdfResolveGlassCovered) : 0u);
 
             // The whole grid is current, so the tap's color is its clamped sample's (puckReconstructionTapWithin).
-            tapColor = sdfResolveTileColorAt(at);
+            tapColor = ((slot > 0u) ? sdfGlassImageColor(sdfGlassImage, (slot - 1u), sdfResolveClamp(at, render)) : puckUnpackHalf4(sdfResolveTileColor[entry]));
             if (all(cell >= 1u) && all(cell <= 2u) && (surface.x != 0u) && (asfloat(surface.y) < nearest)) {
                 nearest = asfloat(surface.y);
                 nearestAt = at;
@@ -309,6 +321,19 @@ void sdfResolveSpatial(uint2 pixel, float2 position, bool exact, uint2 render, o
     if (seen) {
         air = sdfResolveAirAt(nearestAt, render);
     }
+}
+
+// The four taps of the current output footprint. A pixel sharing any glass coverage cannot be reprojected by the
+// opaque receiver's motion. Check actual coverage so opaque pixels sharing only a storage tile keep their history.
+bool sdfResolveGlassFootprint(float2 position, uint2 render) {
+    PuckReconstructionFootprint footprint = puckReconstructionFootprintAt(position, render, 0.0);
+    int2 at = footprint.origin;
+    uint a = sdfResolveTileGlass[sdfResolveTileEntry(at)];
+    uint b = (footprint.f.x > 0.0) ? sdfResolveTileGlass[sdfResolveTileEntry(at + int2(1, 0))] : 0u;
+    uint c = (footprint.f.y > 0.0) ? sdfResolveTileGlass[sdfResolveTileEntry(at + int2(0, 1))] : 0u;
+    uint d = all(footprint.f > 0.0) ? sdfResolveTileGlass[sdfResolveTileEntry(at + int2(1, 1))] : 0u;
+
+    return (((a | b | c | d) & SdfResolveGlassCovered) != 0u);
 }
 
 // What the temporal path resolves for one output pixel.
@@ -685,6 +710,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     // this frame resolves over it: a debug view that does not preserve the scene shows the spatial path alone.
     bool keeps = (passGroup.temporal != 0u);
     bool temporal = (keeps && sdfDebugPreservesScene(passGroup.debugMode));
+    bool glassOutput = (passGroup.resolveGlassOutput != 0u);
 
     // Every pixel but an exact copy of its own sample reads its footprint's samples from the group's tile; the choice is
     // the dispatch's, so the whole group reaches the tile's barrier.
@@ -694,6 +720,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     if (all(id.xy < extent)) {
         // The spatial path at this frame's sample grid: the sample of render pixel i lies at i + 0.5 + jitter.
         bool unjittered = (!temporal || all(jitter == 0.0));
+        float2 position = ((((float2(id.xy) + 0.5) * float2(render)) / float2(extent)) - 0.5);
         float3 airDirection = sdfResolveAirDirection(id.xy, extent);
         SdfResolveTemporalResult history;
 
@@ -734,8 +761,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
             if (!history.gathered || (history.reactive > 0.0)) {
                 float4 spatialAir;
 
-                sdfResolveSpatial(id.xy, (((((float2(id.xy) + 0.5) * float2(render)) / float2(extent)) - 0.5) - (still ? float2(0.0, 0.0) : jitter)),
-                    (still && all(render == extent)), render, spatial, spatialAir, copied, copyWord);
+                sdfResolveSpatial(id.xy, (position - (still ? float2(0.0, 0.0) : jitter)),
+                    (still && all(render == extent)), !keeps, passGroup.upscaleSharpness, render, spatial, spatialAir, copied, copyWord);
                 if (!aired) {
                     air = spatialAir;
                 }
@@ -745,20 +772,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
             copied = (copied && (shown <= 0.0));
         }
 
-        // The transport: the shown coverage times the air of the surface the footprint sees, or an exact copy's sample
-        // word, which the composite turns into transport as a native view's composite does. A picture that is not finite
-        // carries none.
         bool shows = all(isfinite(resolved));
-        uint2 transportWord = (copied ? copyWord : (shows ? sdfPackTransport(resolved.a * air) : uint2(0u, 0u)));
-
-        transportRW[((id.y * extent.x) + id.x)] = transportWord;
-        sdfWorkTexels = 1u;
-        if (!keeps) {
-            output[id.xy] = resolved;
-        } else {
-            // What this pixel shows is what the composite reads now and the next frame reprojects; a picture that is not
-            // finite shows nothing and gathers no weight, so one bright transient cannot poison later frames.
-            uint pixelIndex = ((id.y * extent.x) + id.x);
+        uint pixelIndex = ((id.y * extent.x) + id.x);
+        if (keeps) {
+            // This colour and its receiver always come from the same opaque image, for both reprojection and SSR.
             bool reusable = (temporal && history.reusable && shows);
 
             historyColorRW[id.xy] = (shows ? clamp(resolved, -65504.0, 65504.0) : float4(0.0, 0.0, 0.0, 0.0));
@@ -769,6 +786,21 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
                 historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryPhasesWord, extent)] = (reusable ? history.phases : 0u);
             }
         }
+        if (glassOutput) {
+            float2 at = (position - (unjittered ? float2(0.0, 0.0) : jitter));
+            if (!temporal || sdfResolveGlassFootprint(at, render)) {
+                // Use a positive filter for the current multilayer image at its actual jittered positions.
+                sdfResolveSpatial(id.xy, at, (unjittered && all(render == extent)), true, 0.0, render, resolved, air, copied, copyWord);
+                shows = all(isfinite(resolved));
+            }
+        }
+        if (!keeps || glassOutput) {
+            output[id.xy] = (shows ? clamp(resolved, -65504.0, 65504.0) : 0.0);
+        }
+
+        // The transport follows the colour shown, from the same current footprint when it contains glass.
+        transportRW[pixelIndex] = (copied ? copyWord : (shows ? sdfPackTransport(resolved.a * air) : uint2(0u, 0u)));
+        sdfWorkTexels = 1u;
     }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
 }
