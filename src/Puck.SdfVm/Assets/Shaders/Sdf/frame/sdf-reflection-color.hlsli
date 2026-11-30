@@ -29,8 +29,19 @@ float4 sdfReflectColorTexel(uint base, uint2 dims, uint level, uint2 texel) {
 
     return sdfReflectColorUnpack(uint2(sdfReflectionColorRW[word], sdfReflectionColorRW[word + 1u]));
 }
-// One level's bilinear sample at `uv` over the history's extent `dims`: level zero is the history itself, filtered by
-// the sampler; a level above it filters its four texels about the position, each clamped into the level's extent.
+// The uniform cubic B-spline's four weights at a fraction `f` past the second of four texels, which sum to one.
+float4 sdfReflectSplineWeights(float f) {
+    float f2 = (f * f);
+    float f3 = (f2 * f);
+    float g = (1.0 - f);
+
+    return (float4((g * g * g), (((3.0 * f3) - (6.0 * f2)) + 4.0), ((((-3.0 * f3) + (3.0 * f2)) + (3.0 * f)) + 1.0), f3) / 6.0);
+}
+// One level's sample at `uv` over the history's extent `dims`: level zero is the history itself, filtered by the
+// sampler; a level above it is reconstructed by the cubic B-spline over its 4 by 4 texels about the position, each
+// clamped into the level's extent. A level's texel is a box mean of many history pixels, and a bilinear read of box means
+// shows their lattice wherever what they hold changes (a reflected window's edge as a grid of soft rectangles); the
+// spline's read is smooth across texels, so a rough surface's blur has no lattice whatever the level.
 float4 sdfReflectColorLevel(SdfReflectDepthBases bases, float2 uv, uint2 dims, uint level) {
     if (level == 0u) {
         return sdfReflectionHistory.SampleLevel(samplers[SDF_FILTER_LINEAR], uv, 0.0);
@@ -40,13 +51,24 @@ float4 sdfReflectColorLevel(SdfReflectDepthBases bases, float2 uv, uint2 dims, u
     int2 last = (int2(sdfMeshPyramidExtent(dims, level)) - 1);
     float2 position = (((uv * float2(dims)) / float(1u << level)) - 0.5);
     float2 corner = floor(position);
-    float2 f = (position - corner);
-    int2 low = clamp(int2(corner), int2(0, 0), last);
-    int2 high = clamp((int2(corner) + 1), int2(0, 0), last);
-    float4 top = lerp(sdfReflectColorTexel(base, dims, level, uint2(low)), sdfReflectColorTexel(base, dims, level, uint2(high.x, low.y)), f.x);
-    float4 bottom = lerp(sdfReflectColorTexel(base, dims, level, uint2(low.x, high.y)), sdfReflectColorTexel(base, dims, level, uint2(high)), f.x);
+    float4 wx = sdfReflectSplineWeights(position.x - corner.x);
+    float4 wy = sdfReflectSplineWeights(position.y - corner.y);
+    float4 color = float4(0.0, 0.0, 0.0, 0.0);
 
-    return lerp(top, bottom, f.y);
+    [unroll]
+    for (uint row = 0u; (row < 4u); row++) {
+        float4 rowSum = float4(0.0, 0.0, 0.0, 0.0);
+        int y = clamp(((int)corner.y + ((int)row - 1)), 0, last.y);
+
+        [unroll]
+        for (uint column = 0u; (column < 4u); column++) {
+            int x = clamp(((int)corner.x + ((int)column - 1)), 0, last.x);
+
+            rowSum += (sdfComponent(wx, column) * sdfReflectColorTexel(base, dims, level, uint2(int2(x, y))));
+        }
+        color += (sdfComponent(wy, row) * rowSum);
+    }
+    return color;
 }
 // The history colour about `uv` averaged over a footprint of `radius` history pixels: the levels whose texels span the
 // radius, blended between the two either side of it, so the read widens smoothly as the footprint grows and a footprint

@@ -144,8 +144,7 @@ internal static class SdfMeshStoreDecoder {
         var center = cursor.ReadVector();
         var half = cursor.ReadVector();
 
-        if (!float.IsFinite(f: (center.LengthSquared() + half.LengthSquared())) || (Vector3.Min(value1: half, value2: Vector3.Zero) != Vector3.Zero)) { throw new InvalidDataException(message: "Invalid vertex grid."); }
-        var grid = new SdfMeshVertexGrid(Center: center, Half: half);
+        if (!SdfMeshVertexGrid.TryOf(center: center, grid: out var grid, half: half)) { throw new InvalidDataException(message: "Invalid vertex grid."); }
         var x = ReadPlaneBytes(cursor: ref cursor);
         var y = ReadPlaneBytes(cursor: ref cursor);
         var z = ReadPlaneBytes(cursor: ref cursor);
