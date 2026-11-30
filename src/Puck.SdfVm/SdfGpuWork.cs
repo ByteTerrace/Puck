@@ -511,6 +511,9 @@ public sealed class SdfGpuWork : IDisposable {
     /// (<see cref="SdfGpuWorkBudget.OwedFrameSeconds"/>), which a client that cuts such jobs ahead of their take sizes them
     /// to. Safe to read from any thread.</summary>
     public double OwedAllowanceSeconds => m_budget.OwedFrameSeconds;
+    /// <summary>Gets the frames the presentation has passed (<see cref="SdfGpuWorkBudget.FramesPassed"/>), by which a
+    /// client counts the frames a job's round trip spans. Safe to read from any thread.</summary>
+    public long FramesPassed => m_budget.FramesPassed;
 
     /// <summary>Weighs the service's draw on the presentation's budget by its residency's share of the display's pixels
     /// (<see cref="SdfGpuWorkBudget.Weigh"/>): two services that both have work divide the budget by their weights.</summary>
