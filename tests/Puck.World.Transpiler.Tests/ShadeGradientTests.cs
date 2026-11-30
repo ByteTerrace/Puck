@@ -63,11 +63,9 @@ public sealed class ShadeGradientTests {
         var program = Compile(body: "roughness = shadeCellBorder(surface.position * 3, uint(5), 0.06)\n albedo = gradient(surface.position, q => shadeCellBorder(q * 3, uint(5), 0.06))");
         var surface = program.Straight.Phases[0];
 
-        // The border's value reads the F2 - F1 channel's gradient op, so the program runs one search.
-        Assert.Single(collection: surface, predicate: static i => (i.Op == SdfShadeOp.CellsGradient));
-        Assert.Equal(expected: 1u, actual: surface.Single(predicate: static i => (i.Op == SdfShadeOp.CellsGradient)).Immediate);
-        Assert.DoesNotContain(collection: surface, filter: static i => (i.Op == SdfShadeOp.Cells));
-        Assert.DoesNotContain(collection: surface, filter: static i => (i.Op == SdfShadeOp.Lattice));
+        // The border's value reads its gradient op's value lane, so the program runs one search.
+        Assert.Single(collection: surface, predicate: static i => (i.Op == SdfShadeOp.CellBorderGradient));
+        Assert.DoesNotContain(collection: surface, filter: static i => (i.Op is SdfShadeOp.CellBorder or SdfShadeOp.Cells or SdfShadeOp.CellsGradient or SdfShadeOp.Lattice));
     }
 
     [Fact]
