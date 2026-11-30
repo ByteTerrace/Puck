@@ -2347,8 +2347,15 @@ holds only because an upload's fence answers from a hand-over of its own
 signal makes the frame thread wait for the frame it just submitted, and the
 CPU and GPU take turns (`produce-fence` near the GPU's frame time, interval
 near CPU plus GPU). `host.frames` does not name the waiting site; a stack
-sample taken inside `GpuBatchedSubmissionFence`'s wait does. `begin` is the
-presenter's own wait for the previous frame. The `produce-work
+sample taken inside `GpuBatchedSubmissionFence`'s wait does. `begin` holds the
+process account's memory service (`DeviceMemoryReadings.Refresh`, printed beside
+it in the worst iterations as `memory read … reserve … owners … trim …`, the
+device reading, the device reservation, the sampled owners and a pressure trim)
+and the presenter's own wait for the previous frames: begin less the memory
+parts is that wait, GPU back-pressure. Direct3D 12's reservation
+(`SetVideoMemoryReservation`) is passed in whole granules
+(`DirectXVideoMemory.ReservationGranuleBytes`), so a draw-record growth moves
+nothing. The `produce-work
 parts` are `HostFrameWorkPart`s: `capture` is the residency's scene capture
 (`SdfWorldResidency.Capture`: the composition's pose and transform pack, the
 creations' drivers and effector surface probes, and the mesh dresser), never a
