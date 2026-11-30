@@ -4484,25 +4484,22 @@ retirement.
 - [medium] `Puck.Launcher.Setup.exe` carries no Authenticode signature (seen on the 2060's clean
   install). The channel's own signature covers the release; an OS-level signature is the
   distributor's choice and needs a certificate the owner provides.
-- [high] **The D3D12 mesh bake identity differs between machines.** For the same
-  commit, CI computed one directx identity and the lead machine another, while
-  the Vulkan identities agreed (the commit and both values are in this item's
-  commit message). The identity hashes the
-  bake's code and its kernel bytecode, so DXIL from CI's DXC and the local DXC
-  differ (a compiler version, the container hash or signing). An identity must be
-  machine-independent: pin and verify the DXC both use, or hash the shader source
-  and the compiler's identity instead of the emitted container.
-- [high] **A player downloads about 5.8 GB of baked meshes up front.** The
-  first complete player folder produced 2.9 GB sets per backend: 11,612 and
-  11,533 meshes, none byte-identical across the two backends. The sets are now
-  content-addressed objects in the channel's own store
+- [high] **The D3D12 mesh bake identity differs between machines.** For one
+  commit, CI and the lead machine computed different Direct3D 12 identities
+  while their Vulkan identities agreed. The identity hashes the bake's code and
+  its kernel bytecode, so the DXIL from CI's DXC and the local DXC differ (a
+  compiler version, the container hash or signing). An identity must be
+  machine-independent: pin and verify the DXC both use, or hash the shader
+  source and the compiler's identity instead of the emitted container.
+- [high] **A first player install downloads several gigabytes of baked
+  meshes,** both backends' sets of the debug world's whole ladder, none
+  byte-identical across backends. The sets are content-addressed in the
+  channel's own store
   ([the decision](../decisions/runtime-and-delivery.md#the-player-channel)), so
-  a release uploads and an install downloads only the meshes whose bytes
-  changed, but a first install still pays the whole debug world's ladder, both
-  backends' sets included. Next: a set sized to what each target asks rather
-  than the full ladder, and an install that takes only its own backend's set.
-  Weigh both against Puck's own premise: a mesh is a cache of a document a
-  player could derive.
+  later releases move only changed meshes. Next: a set sized to what each
+  target asks rather than the full ladder, and an install that takes only its
+  own backend's set. Weigh both against Puck's own premise: a mesh is a cache
+  of a document a player could derive.
 - [high] **The producing account cannot yet write the channel's store.**
   `puck world caches produce --host azure` from the lead machine signs in as
   the owner's Azure CLI account, which holds no data role on the
@@ -4510,32 +4507,26 @@ retirement.
   Next: the owner grants it once
   ([CI](../development/ci.md#the-player-channel) has the command); a GPU runner
   in CI would write under the publishing identity, which already can.
-- [high, M1] **The release after the first replace deploy.** The first
-  replace deploy succeeded
-  ([the decision](../decisions/runtime-and-delivery.md#releases)). Next: a
-  release from `main` runs what has not yet run on Azure: the platform
-  reconcile's skip of unchanged inputs, the one-Run-Command worker probe, the
-  side-by-side qualification pairs, and the silo's `azure.monitor` telemetry
-  sink, whose records must reach the containers Application Insights (its
-  `traces` table) from a worker that is then deleted.
-- [medium] **Release time.** The skip of an unchanged platform reconcile, the
-  one-round-trip worker probe and the side-by-side qualification pairs
-  ([CI](../development/ci.md#azure-production-deployment)) are unmeasured
-  until the next release. Left: weigh whether a bootstrap needs both of its
-  qualification pairs, which for one image are two determinism checks (two
+- [high, M1] **The next release from `main`.** No release has passed its
+  public probe, and no player build has reached the RTX 2060 through the
+  hosted channel. [The release](#the-release) holds the steps
+  ([the decision](../decisions/runtime-and-delivery.md#releases)). The release
+  runs, for the first time on Azure, the platform reconcile's skip of
+  unchanged inputs, the one-Run-Command worker probe, the side-by-side
+  qualification pairs and the silo's `azure.monitor` telemetry sink, whose
+  records must reach the containers Application Insights (its `traces` table)
+  from a worker that is then deleted. On the deployed worker afterwards, check
+  that a Spot eviction recovers (`az vm simulate-eviction`, then the release's
+  health), and that a worker rebooted in place comes back guarded: the
+  `puck-world.service` unit runs no release guard on a reboot.
+- [medium] **Release time.** The reconcile skip, the worker probe and the
+  qualification pairs ([CI](../development/ci.md#azure-production-deployment))
+  are unmeasured until that release. Weigh whether a bootstrap needs both of
+  its qualification pairs, which for one image are two determinism checks (two
   imports of the seed, then two imports of the state the first continuation
-  wrote); and measure whether reusing the worker VM (stop the container, rerun
+  wrote), and measure whether reusing the worker VM (stop the container, rerun
   the extension) beats a fresh one, which costs a delete and a create on every
   deploy.
-
-- [high] No release has passed its public probe, and no player build has
-  reached the RTX 2060 through the hosted channel: its one run was a local
-  prerelease. [The release](#the-release) holds the steps. On the deployed
-  worker afterwards, check that a Spot eviction recovers
-  (`az vm simulate-eviction`, then the release's health), and that a worker
-  rebooted in place comes back guarded: the `puck-world.service` unit runs no
-  release guard on a reboot. An unfinished upgrade no longer holds the next
-  deploy; that deploy supersedes it.
 - [medium] A host that refuses a release's admission gives no reason
   (`WorldSiloHost.PublishManagedReleaseAdmissionAsync`), so a failed deploy
   names the step and not the cause. Carry the refusal's reason to the
@@ -4566,13 +4557,12 @@ retirement.
   the candidate found, young and from one author, and it needs a custom
   `xcaddy` build in place of the pinned official image.
 - [medium] Composite ReadyToRun puts the framework and Puck in one image of
-  about 291 MB (`Puck.World.r2r.dll`), so every engine change re-downloads it
-  whole through a channel built to ship only the files that changed. Read
-  whether the SDK can compile the framework's composite apart from Puck's
-  while keeping the precompiled generic instantiations that cut JIT-compiled
-  methods at `world.status` from 33,330 to about 4,100; if it cannot, weigh
-  each release's download against that saving. Whether a split keeps the
-  saving is unverified.
+  a few hundred megabytes (`Puck.World.r2r.dll`), so every engine change
+  re-downloads it whole through a channel built to ship only the files that
+  changed. Read whether the SDK can compile the framework's composite apart
+  from Puck's while keeping the precompiled generic instantiations that cut a
+  boot's JIT-compiled methods ([boot](#edit-to-running-hot-reload-and-boot));
+  if it cannot, weigh each release's download against that saving.
 - [medium] A world whose checkpoint saved a running machine's image cannot
   activate when the new host cannot prepare that machine
   (`CheckpointRestore.Validate` refuses the whole restore by name). That
@@ -4658,40 +4648,25 @@ what a shading edit still allocates and a reboot for an edit outside
 `PuckHotReload`.
 
 The loop is an author's and a developer's, so it is built and timed on the
-lead machine; the RTX 2060 machine never builds or compiles
-([delivery](#delivery-launcher-and-ci)), and what a player's boot costs is
-the player build's question below. Timings wait for the lead's quiet window,
-never a shared machine.
+lead machine in the lead's quiet window. A player install never builds the
+World (AGENTS.md, "The bars"), and what a player's boot costs is the player
+build's question under Boot below.
 
 The edit loop:
 
-- [low] Staging unchanged source bytes invalidates a pending World build:
-  `WorldArtifactKey` hashes `CheckoutContent.Change.Entry`, including Git's
-  index/worktree status. An easy-b2 headless start was refused after its
-  build-lease wait with "sources changed while waiting" when only `git add`
-  changed that status. Key the effective source content independently of
-  staging, preserving additions, deletions and paths. Check that staging and
-  unstaging identical bytes retain the key and a queued build, while changing
-  a source byte still invalidates it.
-
-- [high] A fresh landscape World artifact builds for minutes before boot,
-  against the 30-second bar. A live compiler stack sat in ILLink's data-flow
-  analysis and in `StaleCaptureAnalyzer.CompilationState.Collect`; every
-  compilation builds the analyzer's call graph with no fast path when it has
-  no replaceable types. Profile per-project, analyzer, restore and copy costs
-  before naming a cause; the artifact builder's separate output directory is
-  a lead, not proof of lost incremental reuse.
-- [high] An edit still costs work in proportion to the whole debug world in
-  several places. [The authoring loop](iteration/authoring-loop.md#what-was-measured)
-  took the profile, and its [build order](iteration/authoring-loop.md#build-order)
-  is the work. Steps 1 and 2 have landed, and step 3 in part. A value
-  edit recompiles one source and recomposes only the root members it writes,
-  and a reload is a keyed delta between two source revisions, merged over the
-  live document and installed by the root members it changes, so a one-colour
-  edit is one presentation install with no rule compile. What still scales
-  with the document: the session emits no delta between revisions, so the
-  World parses and diffs whole documents. The candidate is validated whole
-  (step 5). The memo's step texts hold each check.
+- [high] A fresh World artifact builds for minutes before boot, against the
+  half-minute figure for an engine edit. A live compiler stack sat in ILLink's
+  data-flow analysis and in `StaleCaptureAnalyzer.CompilationState.Collect`;
+  every compilation builds the analyzer's call graph with no fast path when
+  it has no replaceable types. Profile per-project, analyzer, restore and copy
+  costs before naming a cause; the artifact builder's separate output
+  directory is a lead, not proof of lost incremental reuse.
+- [high] An edit still costs work in proportion to the whole document in
+  several places. [The authoring loop's build order](iteration/authoring-loop.md#build-order)
+  is the work and holds each step's status and check: the session does not
+  yet emit the delta between revisions (step 3's remainder), so the World
+  parses and diffs whole documents, and the candidate is validated whole
+  (step 5).
 - [high] Only two kinds of edit install narrowly. A reload names its install
   from a fixed list (`WorldDocument.ReloadInstallKindOf`): state rows' values,
   or creations in what shading reads with the shade programs. Every other
@@ -4703,12 +4678,11 @@ The edit loop:
   `world.iteration` after a one-colour sky edit reads no full install.
 - [medium] `puck decompile` writes a source the compiler refuses when the
   document holds a shading program: a palette's `shade` prints as its table
-  key (`shade: "program/<hash>"`), which is PUCK126, and
+  key (`shade: "program/<hash>"`), which is PUCK126, though
   [the CLI reference](../reference/cli.md#the-puck-dsl-verbs) says the verb
   never writes such a source. `world.save` prints rows through the same
-  `WorldDecompiler`, so a whole-row rewrite of a palette fails its proof.
-  Print the program as the phase block the grammar accepts
-  ([the authoring loop](iteration/authoring-loop.md#saving-an-edit-to-source)).
+  `WorldDecompiler`, so a whole-row rewrite of a palette fails its proof. The
+  fix is [the authoring loop's](iteration/authoring-loop.md#build-order) step 8.
 - [high] A full install still costs the adopting tick in proportion to the
   world. A value install now loads only the rows it replaced
   (`WorldServer.SyncArenaValues`) and keeps the compiled rules, and the
@@ -4720,10 +4694,8 @@ The edit loop:
   every rigid body the install reaches. Settle and load only the rows whose
   declarations moved, and wake only the bodies whose colliders moved. The
   preparation's whole-document parse and diff allocates gigabytes on the pool
-  while it runs (an earlier trace read about fifty young collections over a
-  95 MB document); step 4's delta from the session is what removes it. The
-  hundreds of milliseconds the earlier trace read on the adopting tick
-  predate the keyed delta and need a new reading.
+  while it runs; the delta emitted by the session (step 3's remainder) removes
+  it. The adopting tick's cost needs a new reading since the keyed delta.
 - A shading edit validates its one creation (`WorldDefinitionValidator.TryValidateChange`)
   but still canonicalizes and digests the edited creation twice, and reload's
   sender serializes and diffs whole trees, in proportion to the document, not
@@ -4852,46 +4824,49 @@ each as one change that gives its lifecycle an explicit state.
   peak.
 - [high] The CLI is built and installed in several places that drift: the
   global tool, each lane's private copy, the MCP hook's build and the Azure
-  extension. A lease protocol bump strands every stale copy.
-  [The authoring loop](iteration/authoring-loop.md#build-order)'s step 9, one
-  built CLI in the build store with the stub as `puck`, replaces the
-  reinstall and lane-copy procedures. Beside it, a worktree reuses the central
-  build's outputs, so a lane's compile check builds only what it touched.
+  extension, so a lease protocol bump strands every stale copy. The fix is
+  [the authoring loop's](iteration/authoring-loop.md#build-order) step 9.
+  Beside it, a worktree reuses the central build's outputs, so a lane's
+  compile check builds only what it touched.
 - [medium] The generated shader interface files conflict on every merge of
   two lanes that touch a kernel. They are derived products (AGENTS.md), so
   generate them in the build and stop committing them, with
   `puck shaders generate --check` kept only where a build does not run.
-- [medium] The cold-bake measurement does not run: a `puck measure` request
-  for it is refused at its `--metric` pointer and the harness fails on its
-  first "before" boot. Fix it before the next quiet window asks for the
-  figure.
-
 - [low] `puck bench frames --window` still names "each physical row's owners
   and residual" absent, "supplied by step 2", though step 2 has landed; wire
   `host.memory`'s owner rows into the window or correct the text.
 - [medium] `puck integrate`: the lead's integration steps as one verb under
   one report: the build, each generator's `--check`, `puck docs links`, a
-  headless boot of the debug world, windowed Direct3D 12 and Vulkan boots, and
-  named laws. Reuse `GatePlan`, `WorldLaunch` and `puck lease`.
-- [medium] `puck_world_start` discards a build when any file under the
-  checkout changes mid-build, documentation and `worlds/` edits included. Key
-  the source state on what the World's build reads.
+  headless boot, windowed Direct3D 12 and Vulkan boots (of a gallery root
+  while the debug world is not validated, AGENTS.md), and named laws. Reuse `GatePlan`, `WorldLaunch` and `puck lease`.
+- [medium] A World build's source key is wider than what the build reads.
+  `puck_world_start` discards a build when any file under the checkout
+  changes mid-build, documentation and `worlds/` edits included, and
+  `WorldArtifactKey` hashes `CheckoutContent.Change.Entry`, which includes
+  Git's index and worktree status, so a `git add` of unchanged bytes refuses
+  a queued start with "sources changed while waiting". Key the effective
+  content of what the World's build reads, independent of staging and keeping
+  additions, deletions and paths. Check: staging and unstaging identical
+  bytes keeps the key and a queued build, a documentation edit keeps it, and
+  a changed source byte invalidates it.
 - [low] A cancelled or expired `puck_world_start` abandons its isolated build
   rather than stopping it (`src/Puck.Cli.Release/Mcp/McpCommand.cs`,
   `StartWorldAsync`: `Task.Run` uses `CancellationToken.None`, and cancellation
-  only arranges disposal of a future result). A headless start's deadline
-  returned refusal and left no pending start or owned World, while its
-  adapter-owned `dotnet build` and compiler children still ran and needed
-  manual termination. Give the build an explicit lifetime: cancel and reap it
+  only arranges disposal of a future result), so a refused start leaves its
+  `dotnet build` and compiler children running with no owner. Give the build
+  an explicit lifetime: cancel and reap it
   when its last requester leaves, while preserving another requester's live
   shared build. Check by cancelling during compilation and inspecting both
   adapter jobs and child processes, including two callers sharing one build.
-- [medium] `puck measure` cannot time `bench world` across builds whose
-  in-process types differ: the bench loads the frozen build's assemblies
-  under the requesting checkout's CLI. Run each side's bench from that side's
-  own frozen CLI, as `bench startup` and `bench frames` do. No recorded-tick
-  bench row exists either.
 - [medium] Measurement and lease defects:
+  - the cold-bake measurement does not run: a `puck measure` request for it is
+    refused at its `--metric` pointer, and the harness fails on its first
+    "before" boot; fix it before a quiet window asks for the figure;
+  - `puck measure` cannot time `bench world` across builds whose in-process
+    types differ, since the bench loads the frozen build's assemblies under
+    the requesting checkout's CLI; run each side's bench from that side's own
+    frozen CLI, as `bench startup` and `bench frames` do (no recorded-tick
+    bench row exists either);
   - a `puck measure request` filed under the caller's own quiet lease queues
     its frozen-tree build behind the build lease that holder owns; a request
     from a process whose ancestor holds the lease nests or refuses at once;
@@ -5055,34 +5030,27 @@ that stops compiling.
   may hide real regressions among stale tests
   (`gh run view --log-failed` on the latest `main` run).
 - Red at the last reading of each suite, each to update to the behaviour it
-  now meets or delete. The next bulk window's merged run replaces this list:
-  - Server: the transfer and authority-store lanes read it on different heads.
-    One run left only `WarmBoardReadsAndPathQueriesAllocateNothing` (a minimum
-    of 486,400 allocated bytes); the other failed 46 cases, Windows
-    confinement errors and an allocation assertion among them. The five the
-    suite triage left (`WorldFieldLatticeLawTests` twice, `BodySleepLawTests`,
-    `AddonPrepareGateLawTests` twice) are unconfirmed on the merged head.
-  - Schema: the three creation-schema completeness laws at the suite triage's
-    reading; the creation schema has since been typed, so recheck them.
-  - Rendering: the SdfVm suite's last ten failures were fixed after it moved
-    to a frame-stepped device clock; nothing has re-listed it since.
+  now meets or delete; the next bulk window's merged run replaces this list,
+  and none is confirmed on the current head:
+  - Server: `WarmBoardReadsAndPathQueriesAllocateNothing`,
+    `WorldFieldLatticeLawTests`, `BodySleepLawTests`,
+    `AddonPrepareGateLawTests`, and Windows confinement errors.
+  - Schema: the three creation-schema completeness laws, read before the
+    creation schema was typed.
   - Tooling: `McpInteropTests` placement counts,
     `RemoteMcpTests.StateVectorWrite_GrantedPrincipalSucceedsAndUngrantedIsRefused`
     (a client timeout), `LanesCommandLawTests`, the `docs links` symbol
-    control, `FormatProjectionLawTests` (six `worlds/` sources differ from
+    control, `FormatProjectionLawTests` (`worlds/` sources that differ from
     the printer), `ShippedSourceLintLawTests`
     (`worlds/standard/hydrology.puck` trips PUCK_LINT_003), the
     `SweepEvidenceLawTests` index.
-  - Analyzers: the suite read wholly red after its door-analyzer fixture
-    stopped compiling against `Puck.Maths`; a fixture that no longer compiles
-    is deleted or rebuilt, not repaired around.
-  - Render graph: two laws over reconfiguration and readback slots disagreed
-    with the runtime's counts, and five shader build and dispatch laws were
-    red at the same reading; unconfirmed on the head.
-  - Unconfirmed whether they predate the change that found them:
-    `MeshCommandTests` (`AnOfflineBakeAuditsAGroupWithNoDeviceAndNoStore`,
+  - Analyzers: the whole suite, after its door-analyzer fixture stopped
+    compiling against `Puck.Maths`; such a fixture is deleted or rebuilt.
+  - Render graph: two laws over reconfiguration and readback slots, and five
+    shader build and dispatch laws.
+  - `MeshCommandTests`: `AnOfflineBakeAuditsAGroupWithNoDeviceAndNoStore`,
     `TheIdentityVerbPrintsABuildsIdentityItsPartsAndWhatDiffers`,
-    `AStoredDummyADamagedEntryAndAMissingMeshAreReportedAsSuch`).
+    `AStoredDummyADamagedEntryAndAMissingMeshAreReportedAsSuch`.
 - The keep-list the owner approves: exact results and determinism
   (`Puck.Maths.Tests`' laws; World.Server
   `CrossingReplayLawTests`, `ReplayForkLawTests`,
@@ -5120,13 +5088,12 @@ runs.
   bake's intermediates are bounded apart from the meshes (`SdfMeshStore`), so
   whether the crossing still re-bakes needs a new reading
   ([memory](#memory-on-the-deck-tier)).
-- [low] A windowed `world.debug-view report colliders --json` on the debug
-  world has not been read since the report moved to a deferred worker: a
-  headless reading completes with no exception (463664 witnesses tested,
-  complete coverage), but the earlier `DivideByZeroException` was seen on a
-  windowed World, which adds the rendered-mesh comparisons. Read it once in a
-  windowed window; if it still throws, the answer's text carries no stack, so
-  catch it in `WorldDiagnostics` with the exception's `ToString()`.
+- [low] A windowed `world.debug-view report colliders --json` once threw a
+  `DivideByZeroException` in the rendered-mesh comparisons that only a
+  windowed World adds; a headless reading completes. Read it once windowed
+  since the report moved to a deferred worker; if it still throws, the
+  answer's text carries no stack, so catch it in `WorldDiagnostics` with the
+  exception's `ToString()`.
 - [medium] The full windowed sweep records companion overlaps between bodies 0
   and 42 after a clean initial reading. Find which walking or pose transitions
   let the companion touch her and fix its separation
@@ -5174,32 +5141,23 @@ authority, which M1's verdict needs
 ([a hosted world on a client](#a-hosted-world-on-a-client) closes the
 federation defects below), and a four-seat route, which M2's needs
 ([a multi-seat client](#a-multi-seat-client)); then the owner's windowed watch
-of `puck benchmark --route debug --loops 2` on both backends, then stage 4's
-remainder (a route played by `puck test`, the per-tick accepted-input and state
-hash sequence, waypoint coverage, the seat-started bindable run, a recorded
-walkthrough reduced to goals) on the goal chapters and seat program built
-([the route is places](benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)),
-beside the lead's windowed reading of `puck benchmark` on both backends
-([the build order](benchmark.md#the-build-order)'s stage 3).
+of `puck benchmark --route debug --loops 2` on both backends, then the
+remainders of stages 3 and 4 in [the build order](benchmark.md#the-build-order).
 
-The owner's words: "it's slow as shit and mostly just static shots that miss
-all of the issues we see while on the move". The memo owns the design and
-the stages; this packet holds what a stage does not.
+The tour this replaces was, in the owner's words, "slow as shit and mostly
+just static shots that miss all of the issues we see while on the move". The
+memo owns the design and the stages; this packet holds what a stage does not.
 
-- [high] The lift chapter's steps are the route's slowest frames: at 2560 by
-  1440 a dozen steps take 0.6 to 0.8 s each on both backends, and the
-  headless chapter still has isolated simulate spikes around
-  door swaps. The rendering plan's `frame` lane owns the fix
-  ([first wave](rendering-research.md#the-first-wave)). A thread trace showed rigid surface probes and full replica frame
-  serialization (`WorldSessionSink.DeliverState`, `WorldDeliveryCursor.FrameMoved`).
-  The partial navigation bake now runs on a worker, and response swaps keep the
-  attached door's sampled pose so its new collider does not wake remote rigid
-  bodies. Profile the remaining spikes with `puck benchmark --headless --route
-  debug --chapter "the lift"` using its `frameThread` report. The frame digest
-  now reuses unchanged placement rows, and analytic contact installs reuse
-  compiled variants of the changed doors. Isolate cold rigid contact work
-  from the remaining delivery hitches. The replica wire still encodes the
-  whole definition when an observable frame changes.
+- [high] The lift chapter's steps are the route's slowest frames on both
+  backends, and the headless chapter still has isolated simulate spikes
+  around door swaps. The rendering plan's `frame` lane owns the fix
+  ([first wave](rendering-research.md#the-first-wave)). A thread trace showed
+  rigid surface probes and full replica frame serialization
+  (`WorldSessionSink.DeliverState`, `WorldDeliveryCursor.FrameMoved`); the
+  replica wire still encodes the whole definition when an observable frame
+  changes. Profile the remaining spikes with `puck benchmark --headless
+  --route debug --chapter "the lift"` and its `frameThread` report, and
+  isolate cold rigid contact work from the delivery hitches.
 - [low] A route chapter's control-line refusals are counted when the chapter
   ends (`WorldSeatDriver.Refused`), so a line still settling then is not
   counted; count each line's verdict as it arrives.
@@ -5213,19 +5171,14 @@ the stages; this packet holds what a stage does not.
 - [medium] `host.frames` reads the host loop's interval and never the time a
   frame was displayed, so judder that an even interval hides is not read
   (`HostFrameTimeline`). Stage 8 adds the displayed interval.
-- [low] An observer whose wire falls a full queue behind is no longer detached:
-  it is sent nothing while its wire drains, and the next delivery cuts its
-  stream to a new generation and sends the whole projection and a primer behind
-  the cut (`WorldFederationProjectionSink.ResumeDeliveryLimit`). The catch-up
-  rides a delivery, so on a paused authority, which makes none, a drained
-  observer keeps what it held and is caught up by the first tick after the
-  authority resumes
-  (`WorldProjectionBackpressureLawTests.ASlowObserverOfAPausedAuthorityCatchesUpWhenItResumes`).
-  Two parts are left. An observer that fell behind just before a long pause
-  shows the world as it stood some ticks before the pause for as long as the
-  pause lasts; priming it when its wire drains needs the authority to compose
-  a delivery outside a tick. And the receiver's side of a catch-up has been
-  read only as records on the wire. Check:
+- [low] An observer whose wire falls a full queue behind is caught up by the
+  next delivery after its wire drains
+  (`WorldFederationProjectionSink.ResumeDeliveryLimit`), so on a paused
+  authority, which makes no delivery, it shows the world as it stood some
+  ticks before the pause for as long as the pause lasts. Priming it when its
+  wire drains needs the authority to compose a delivery outside a tick. The
+  receiver's side of a catch-up has been read only as records on the wire.
+  Check:
   `puck benchmark --route debug --remote local --jitter-ms <n>` at a jitter
   that fills the queue arrives in every chapter with no
   `world.observation.backpressure` line, and a paused authority's observer
@@ -5243,10 +5196,9 @@ the stages; this packet holds what a stage does not.
   Resolve a basis's references beside the basis (`WorldDefinitionFileSource`'s
   basis composition), as its file fields already are.
 - [high] `world.wait bakes` and `world.wait residency` never settle while the
-  device budget presses with the detail bias short of its most: on the debug
-  world at 2560 by 1440 on the RTX 4070 (Direct3D 12), both released after 60
-  and 30 s with the detail held ("the budget presses (over=1 spares=0
-  bias=14/16)") and the bias did not move between them. The bake's hold
+  device budget presses with the detail bias short of its most: both time out
+  with the detail held ("the budget presses (over=1 spares=0 bias=14/16)")
+  and the bias never moves. The bake's hold
   (`SdfMeshPathBake`'s tier decision) counts a bias below
   `SdfMeshTier.MaxBias` as something the budget can still coarsen, while the
   selector (`SdfResidencySelector.Decide`) raises the bias only when no
@@ -5271,34 +5223,26 @@ the stages; this packet holds what a stage does not.
   opens on an ordinary tick. Arm a fresh run's first chapter after the boot
   settles, or report the settling as its own span, so a chapter's statistics
   read the route.
-- [medium] `puck benchmark --uncapped` boots with the immediate present mode and
-  does not lift the presentation target: `PresentPacingPolicy.Resolve` caps an
-  explicit `world.target` at the display's ceiling (a variable-refresh range's
-  maximum, or the signal), and only an unknown signal resolves unbounded. Add a
+- [medium] `puck benchmark --uncapped` does not lift the presentation target
+  (stage 3): `PresentPacingPolicy.Resolve` caps an explicit `world.target` at
+  the display's ceiling, and only an unknown signal resolves unbounded. Add a
   way to ask for no target (a `world.target` form, the lever and the policy's
-  `Unbounded` basis) and show a windowed uncapped run presents past the
-  display's rate.
-- [low] The comparer reads the adapter, the table, the window, the topology and
-  the overlay among a run's conditions, beside the operating system and the
-  logical processors; it does not read the driver's version or the display's
+  `Unbounded` basis).
+- [low] The comparer's conditions omit the driver's version and the display's
   refresh. Add both to `run.json` when a platform probe names them.
-- [medium] The four-seat route plays on `worlds/minimal` and not yet on the
-  debug world ([a multi-seat client](#a-multi-seat-client) holds why). A run
-  on several seats gives each seat after the route's own a driver of its own
-  (`world.benchmark run <route> seats <n>`), every seat walks the route in one
-  world, and a chapter ends when every seat's driver has; the report reads
-  the route's seat and lists the others' arrivals. The standing set's
-  four-seat leg plays against a listening World on this machine.
+- [medium] The four-seat route (`world.benchmark run <route> seats <n>`)
+  plays on `worlds/minimal` and not yet on the debug world
+  ([a multi-seat client](#a-multi-seat-client) holds why).
 - [low] Each windowed World prepares its navigation before its first route
-  (about 40 s on the debug world on a shared machine, outside its frames), so
-  the standing set pays it once per leg. Bake the navigation once into the mesh
+  (tens of seconds on the debug world, outside its frames), so the standing
+  set pays it once per leg. Bake the navigation once into the mesh
   store's kind of cache, keyed by its inputs, so a warm World prepares nothing.
 - [low] A chapter's GPU maximum is the largest of the rolling window means
   sampled every 30 ticks (`SampleTicks`), not the longest single pass: the
   timestamps keep a window mean and no per-submission series.
 - [low] The sweep's windowed open items
   ([sweep and visual checks](#sweep-and-visual-checks)) that concern the
-  tour's stills, its 2% threshold and its paired tour close when stage 6
+  tour's stills, its 2% threshold and its paired tour close when stage 10
   deletes the tour; the memory peak at the garden crossing stays, read by
   the painting chapter.
 
@@ -5382,14 +5326,6 @@ validation that makes the skill suites believable.
   that worktree's `.claude/agents` and unscoped skills. Log one `Monitor`
   PreToolUse payload; if it carries `tool_input.command`, widen the
   agent-policy hook's matcher to `Bash|PowerShell|Monitor`.
-- Give Antigravity a fair coding trial before deciding its role (the owner's
-  direction): one bounded fix in its own worktree with a mechanical check, the
-  Superellipsoid's far field and small-radius disagreement
-  ([certified field contact](#certified-field-contact)), shown by running
-  both interpreters on the failing inputs. Score it beside comparable lanes:
-  does it build and pass what it claims, findings from two reviews, brief
-  adherence, report honesty, and whether its runs finish headless. Record the
-  verdict in the orchestration skill's routing table.
 
 ### Refactoring campaign
 
@@ -5703,9 +5639,8 @@ Looks and rules of play held in engine code:
   (`WorldGaitDrivers.WeightBlend`, `WeightSeconds`) with no authored time, and
   `ProbeBackoff` is 5 cm whatever the body's scale (`WorldEffectorSolver`).
 - [low] The gait drivers' `moving` gate is a fixed rendered speed
-  (`WorldGaitDrivers.MovingSpeed`), and mirrored avatars advance gait phase by
-  a fixed cadence and travel clamp (`WorldMirroredAvatarBand.GaitCadence`,
-  `MaxGaitTravelPerFrame`). One design pass on creation-driver authoring
+  (`WorldGaitDrivers.MovingSpeed`), and an integrating driver's travel per
+  frame is a fixed clamp (`WorldGaitDrivers.MaxTravelPerFrame`). One design pass on creation-driver authoring
   decides whether each is a driver or rig field (`CreationDriverDocument`).
 - [low] The tabletop framing clamps an authored engage pitch to
   `MaximumPitchRadians` (`WorldTabletopFraming`). Confirm the validator's
@@ -5799,13 +5734,14 @@ the windowed look at the game station's holodeck chess, Klondike and FreeCell, c
 
 The owner's direction (docs/decisions/play.md, "Tabletop"): the game station is the table and its board a holodeck that
 materializes a shown game's tokens as real bodies, judges the game from where they settle and releases them when the
-game changes or ends; the old physical chess table is retired (done), and the single-purpose game displays retire as
-the owner migrates them. Everything is modular: rules, physical reading, geometry, the holodeck pool and the station
+game changes or ends, and the single-purpose game displays retire as the owner migrates them. Everything is modular: rules, physical reading, geometry, the holodeck pool and the station
 shell, each usable alone, each named for what it does.
 
 - [high] Physical cards on the holodeck. The station's 52 cards are a holodeck pool (patience-station.puck
   `patienceStationPool`, materialized while a patience game is shown and released otherwise), but they are still
-  kinematic `cardSlab` bodies posed exactly into the slot graph, and a move is the door over the piles. The next step
+  kinematic `cardSlab` bodies posed exactly into the slot graph: the rules' door judges each move over the piles and
+  the table follows, and a hand lifting a card with `body.carry` would be a second input path beside the cursor. The
+  next step
   makes them rigid card bodies that stack, are picked up, flipped, set down and knocked, read through the same tabletop
   primitive: each settled card's slot read from the `patienceSlots` graph and its face from its attitude (a card-sized
   `fromCreation` collider and a `cellOf` over a graph topology, which today resolves only a `Grid`), a reading that
@@ -5815,10 +5751,12 @@ shell, each usable alone, each named for what it does.
 - [high] The debug world's cards stand always (`patienceStationCards(holodeck: false)` in
   worlds/debug/game-station-deck.puck): its bodies below the deck are numbered from it (go-tests, alchemy-tests and
   the other tables' literal body indices, the companion, fuzzer and traversal lets in shapes.puck), so a pool deck would
-  renumber them. Moving those readers onto placement keys lets the debug world's deck be a pool too.
-- [medium] A scoped replay exhibit. The debug world's chess table carried the live example of a scoped replay (its idle
-  demonstration, `replay.scope chess-demo`, and the sweep's `chess-scope` signal), retired with the table. A replay
-  scope over holodeck bodies needs a continuation boundary that carries a count-driven inhabitant's admission and
+  renumber them. Moving those readers onto placement keys lets the debug world's deck be a pool too. It matters because
+  card bodies cost every body sweep: each deck is 54 bodies, and rules sweeping `$bodies` price per body
+  (`fall-recovery` sweeps a region under the valley instead), so a deck that stands only while its game is shown bounds
+  that cost.
+- [medium] A scoped replay exhibit. No live example of a scoped replay stands since the physical chess table (with its
+  `replay.scope chess-demo` and the sweep's `chess-scope` signal) retired. A replay scope over holodeck bodies needs a continuation boundary that carries a count-driven inhabitant's admission and
   release; until then an exhibit stands on fixed-count bodies elsewhere in the debug world.
 - [medium] The computer's reply lands by a pose and a short drop (chess-station.puck's `chess-station-<id>-place`); a
   carried move along an arc (`timedMove`'s `toward` and `arc`) for a rigid piece would show the move travelling.
@@ -5841,7 +5779,7 @@ shell, each usable alone, each named for what it does.
     change opens.
   - The realistic tick's change share is the dearest single line's answer, not a cascade: a change that wakes several
     lines in one pass is priced as its dearest line, and the rest spreads at run time.
-  - The debug world adds Go (about 6 ms on the RTX 2060), the quest share (`lanternTrail-share`, a firing at each of
+  - The debug world adds Go (its dearest table), the quest share (`lanternTrail-share`, a firing at each of
     twelve recipients) and the granary's influence lines, which read moving facts. Go's board transforms run on the
     board's value planes and its scoring is one `Reach` firing; what remains is per-stone sweeps (`go-sync-mark`,
     `go-sync-keep`, `go-read-stones`, each priced at 361 bindings), the group and liberty floods of the play doors,
@@ -5854,19 +5792,14 @@ shell, each usable alone, each named for what it does.
   firing reads only its own binding's member (`ArenaTransforms`' disclosure walk, `ArenaTransformBinding.Each`).
   Conservative, so nothing leaks, but per-seat hidden hands as one rule over a family (poker, shedding at several
   tables) wait on it. The fix judges a member read by the binding's own key against the same binding's members only.
-- [medium] Card bodies cost every body sweep: each station's deck is 54 bodies, and rules sweeping `$bodies` price
-  per body (`fall-recovery` sweeps a region under the valley instead). A holodeck deck stands only while a patience game
-  is shown, which bounds it; the debug world's deck stands always (above).
-- [medium] A search judge that pulls in a clock-reading rule restarts every tick and never lands (the retired debug
-  chess table's demo rules did, until they were gated `search(ply) == 0`). `world.search` shows
+- [medium] A search judge that pulls in a clock-reading rule restarts every tick and never lands. `world.search` shows
   `lastRestart=clock`, but nothing warns at compile time; `WorldSearch` `JudgeRules` should name the rule.
 - [medium] The computer's search runs on the tick thread, bounded per step and only while `aiEnabled` (its side's turn,
   the game shown). Running it off the tick, over a copy of the job's rows, keeps a step from ever landing in a frame.
 - [low] A `rules "" when … { }` group drops a template call in its body without a word (the chess templates vanished
   when wrapped); it should refuse what it cannot carry.
 - [low] A library function shadows a polymorphic arm of the same name: `star(item: any())` in a pattern called the
-  standard's `star` sky function once a world imported skies; the patience games now spell their patterns with the
-  `pattern` statement.
+  standard's `star` sky function once a world imported skies (the `pattern` statement avoids it).
 - [low] A grid of more than `TopologyCompilation.MaxCells` cells reached the arena layout as "the section does not
   declare" the topology; the validator should name the cell ceiling.
 - [medium] The standard's deck departs from the true-size ruling:
@@ -5917,9 +5850,6 @@ shell, each usable alone, each named for what it does.
   few thousand units where one between piles a live zone table picks costs
   about 140,000, so every deal, gather and move is a rule pinned on its
   literal piles, and the table reads one pile a tick (`kSync.scan`).
-- The cards are posed bodies, not rigid ones: the rules' door judges each
-  request over the piles and the table follows. A hand lifting a card with
-  `body.carry` would be a second input path beside the cursor.
 
 ### Debug tools
 
@@ -5930,8 +5860,7 @@ annotate, the `probes` and `exposure` views) are
 
 - [medium, D2 live probe] Loading a saved debug-world snapshot through
   `world.load` exceeds the 16 MiB cap `WorldFrameCodec.MaxPayloadBytes` sets
-  for a `Rebuild` submission: the camera probe's
-  canonical payload was 21,832,203 bytes and was refused before submission.
+  for a `Rebuild` submission, so it is refused before submission.
   Make whole-world replacement scale through the existing content-addressed
   document transport; do not raise an arbitrary cap or exempt local callers.
   Direct boot of the same snapshot does not use the rebuild envelope.
@@ -6034,13 +5963,11 @@ reversal brake, then a sitting.
   press reaches the rig a tick late; and no motion operation turns a body
   through an angle or moves it along an eased path over a duration
   (`BodyMotionOp`, `WorldEffect.PlanarImpulse`).
-  [Pose clips, body parts and reach](instrument-play/pose-clips.md) designs
-  the first three, and its steps are the build lane's order; steps 1 to 8 (the
-  compiled rig, its reads, the caps, parts as sets, adding clips, masks and
-  replacing, reach and influence, and the guess) are built, so step 9, the
-  Moth's hand, is next. Step 8's guess is a pose layer the guessing seat's own
-  view alone reads; its windowed reading (the press drawn early in that view and
-  in no other view, camera screen or session window) waits on the lead's batch.
+  [Pose clips, body parts and reach](instrument-play/pose-clips.md#steps-each-with-its-check)
+  designs the first three; its steps are the build lane's order and hold
+  each one's status (step 9, the Moth's hand, is next). Step 8's windowed
+  reading (the press drawn early in the guessing seat's own view and in no
+  other view, camera screen or session window) waits on the lead's batch.
 
 - [medium] A camera program whose subject is a placement frames that
   placement where it rests: the rig compiler resolves it through the
@@ -6168,13 +6095,8 @@ the model.
 - The press ([design](../game/press.md), `worlds/debug/press.puck`) is the first
   typing place, and what it does not do yet is listed there: the stick does
   not fill with set words, and one seat plays. The lamp loop
-  (`LampLegendDriver`) has not been run against a lamp array.
-- Text paints ([surface text](../rendering/sdf/reference/text-and-glyphs.md#surface-text))
-  are the world's, not a body's: a template takes no `$body` placeholder, so a
-  nameplate over each body cannot be one paint. A world shown through a screen
-  or a portal draws none of its text paints (`WorldSessionSceneEmitter`
-  supplies no `SurfaceTexts`, as it emits no creation text run). The slots are
-  a fixed band of the decal buffer (`SdfSurfaceTextLayout.MaxTexts`).
+  (`LampLegendDriver`) has not been run against a lamp array. The text paints'
+  gaps are under [debug world content](#debug-world-content).
 - Chat typed in the world: a HUD prompt that enters a text-focus mode and
   submits through `chat.whisper` and `chat.log` (`ChatCommandModule`). The
   standard's terminal console (`worlds/standard/contexts/terminal-console.puck`)
@@ -6244,10 +6166,10 @@ wiring, dormancy and cost.
   with a cycle order under which serial and parallel agree.
 - Scheduling: independent machines in parallel through the job system, off
   the frame thread.
-- [medium] A machine's screen judders when a frame spans several ticks. On
-  the RTX 2060 at about 7 FPS, with three ticks to a presented frame, a
-  deck's ball advanced vertically only on every other presented frame while
-  it advanced horizontally on each. Every deck kept real time, so this is in
+- [medium] A machine's screen judders when a frame spans several ticks: at
+  three ticks to a presented frame, a deck's ball advanced vertically only on
+  every other presented frame while it advanced horizontally on each. Every
+  deck kept real time, so this is in
   how a frame picks among the native frames queued since the last one
   (`MachineVideoSourceUpload`). Read it again once the frame holds its bar,
   since a frame per tick may hide it.
@@ -6276,14 +6198,13 @@ built and wired into the debug world (`worlds/debug/targeting.puck`).
   at run time cannot widen them; a `group:<id>` reader or a rule that writes a
   `readersFrom` row from membership closes it.
 - [medium] Edges over a moving input (`lock-press`, `ping-press`, `mark-press`)
-  are priced as every binding firing every tick, so the debug world's sheet
-  sits within about sixteen thousand units of the unit ceiling the time budget replaced.
-  A sweep of the step's input events (`inputEvents(…)`) binds only presses.
+  are priced as every binding firing every tick, which inflates the debug
+  world's rules sheet. A sweep of the step's input events (`inputEvents(…)`) binds only presses.
 - [medium] `marks-<s>` reads its seat's character records every tick
   (`$record:` is unversioned); an identity record revision the rule host
   versions would let it rest.
-- [low] The gallery's lab wing has no portal yet; lock-on and marks have no lab
-  of their own (`worlds/debug/labs/`).
+- [low] Lock-on and marks have no lab of their own (`worlds/debug/labs/`) and
+  so no door in the gallery's lab wing (`worlds/debug/lab-wing.puck`).
 
 ### Time dilation fields
 
@@ -6398,11 +6319,8 @@ Owner: media lane · ordinary · Next: shrink the glow readback.
   scaler serves only the CPU route. That route is a Vulkan host's HDR display
   and a render device that refuses the shared targets; the HDR conversion on
   Vulkan waits on its external-image layout being proven.
-- [medium] `CaptureSink` is constructed nowhere in `src`: an unreached capture
-  capability to wire, not delete (AGENTS.md).
 - [medium] The score is the listener's alone, and the authority keeps only
-  the clock. Two gaps follow, reported by the lane that made it so and not
-  yet reproduced: a listener that joins late is not primed with the score's
+  the clock. Two gaps follow, reported and not yet reproduced: a listener that joins late is not primed with the score's
   state, so its music starts from the top; and a layer's tune joins on its
   authored beat or bar but is not phase-locked to the layers already playing
   (`WorldAudioDirector.PresentDeliveredCues`). At scale every seat of a
@@ -6462,7 +6380,7 @@ content on the owner's call.
   (`world.view.camera`: `boom=0.35/4.2 clearance=shortened cutaway=false`,
   eye 0.24 m behind and 1.8 m above the feet), and the near plane sits
   inside the Moth. The frame shows the rim's tops over two flat taupe bands,
-  with no body and no deck. Seen on the RTX 2060 (0.1.198, Vulkan, 1920x1080).
+  with no body and no deck.
   Unconfirmed: whether the bands are the deck's own slab seen from inside the
   body, or the parapet. Find what the clearance probe hits behind the body on
   an open deck, and whether the spawn should face into the caldera as the
@@ -6470,10 +6388,13 @@ content on the owner's call.
   `world.view.pick <x> <y>` answered only `pending` for every point and never
   logged an answer, which needs checking too. Check: the overlook capture
   shows the Moth on the deck with the valley floor below.
-- [medium] Text paints, which draw state-bound lettering on a creation's
-  surface with no bake, have gaps the press and the chess screens meet
+- [medium] Text paints
+  ([surface text](../rendering/sdf/reference/text-and-glyphs.md#surface-text)),
+  which draw state-bound lettering on a creation's surface with no bake, have
+  gaps the press and the chess screens meet
   ([the press](../game/press.md#what-it-does-not-do-yet) lists its own): a
-  world shown through a session draws no text paints; a glyph decal maps its
+  world shown through a screen, portal or session draws no text paints
+  (`WorldSessionSceneEmitter` supplies no `SurfaceTexts`); a glyph decal maps its
   tight rectangle across the whole cell, so the chess text screens' glyphs
   stretch (`sdfSampleGlyphDecal`); the camera's eye is wrong while a seat is
   being framed onto the bench (`world.view.camera`); and what a text paint
@@ -6602,11 +6523,10 @@ reviews it and says so (the owner's ruling).
   at runtime by a player's action as an authored rule, aim at a surface
   rendered at astronomical distance, and a crossing between worlds with
   different gravity. Whether the moon admits a visitor's portal is the moon's
-  own grant. The owner has since ruled that players place doors in play, and
+  own grant. Players placing doors in play is the owner's ruling, and
   [portals in play](portals-in-play.md#4-a-door-onto-another-world-opened-in-play)
   designs the mechanism: the moon offers sockets and grants a visitor's offer.
-  The moon door itself, as debug-world content, still waits for the owner's
-  word.
+  The moon door itself, as debug-world content, waits for the owner's word.
 - **A maths room** in the gallery: a 2D grid board and a 3D floating lattice
   whose cells `Puck.Maths` computes in the simulation. Audience, animation,
   interactivity and which maths leads are the owner's questions.
