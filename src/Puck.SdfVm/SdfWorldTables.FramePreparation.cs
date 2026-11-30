@@ -167,6 +167,24 @@ public sealed partial class SdfWorldTables {
     }
 
     // SdfVolume.VectorsPerEntry float4 rows, paired with shade-volumes.hlsli's sdfLoadVolume. Unused trailing slots carry zero bounds.
+    // The volume table as the frame before packed it, which names the bounded media that moved (SdfCadenceMoves).
+    private byte[] m_ledgerVolumes = [];
+
+    // Names each bounded medium whose packed entry differs from the frame before's.
+    private void NoteVolumeMoves(int count) {
+        if (m_ledgerVolumes.Length == m_volumeScratch.Length) {
+            for (var index = 0; (index < count); index++) {
+                var entry = (index * VolumeByteLength);
+
+                if (!m_volumeScratch.AsSpan(start: entry, length: VolumeByteLength).SequenceEqual(other: m_ledgerVolumes.AsSpan(start: entry, length: VolumeByteLength))) {
+                    SdfCadenceMoves.Note(input: $"volume[{index}]");
+                }
+            }
+        } else {
+            m_ledgerVolumes = new byte[m_volumeScratch.Length];
+        }
+        m_volumeScratch.CopyTo(array: m_ledgerVolumes, index: 0);
+    }
     private void PackVolumes(SdfFrame frame) {
         Array.Clear(array: m_volumeScratch);
 
@@ -339,6 +357,7 @@ public sealed partial class SdfWorldTables {
         // SetScreenSurface patches it, and SetScreenDecal/ClearScreenDecal patch the decal table.
         PackLightsAndSky(frame: frame);
         PackVolumes(frame: frame);
+        NoteVolumeMoves(count: frame.Volumes.Count);
         _ = m_volumeRegion.Write(
             bytes: m_volumeScratch,
             offset: 0
