@@ -337,7 +337,6 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PROBE_RELIGHT_PARTIAL_SKY_WORD", value: SdfMeshProbeRelight.PartialSkyWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_PARTIAL_CORRECTION_WORD", value: SdfMeshProbeRelight.PartialCorrectionWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_CORRECTION_WORD", value: SdfMeshProbeRelight.CorrectionWord);
-        declarations.Count(name: "SDF_PROBE_RELIGHT_HISTORY_LIMIT", value: SdfMeshProbeRelight.HistoryLimit);
         declarations.Count(name: "SDF_PROBE_RELIGHT_SKY_OUTPUT_WORD", value: SdfMeshProbeRelight.SkyOutputWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_SKY_ROW", value: SdfMeshProbeRelight.SkyRow);
         declarations.Count(name: "SDF_PROBE_RELIGHT_EPOCH_ROW", value: SdfMeshProbeRelight.EpochRow);

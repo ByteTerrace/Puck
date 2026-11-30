@@ -93,6 +93,7 @@ public sealed partial class SdfMeshIrradiance {
     private long m_nextLightCheck;
     private long m_listingLightCheck;
     private bool OwesRelight(in ProbeData probe, InputChange change, in Snapshot snapshot, bool drain, bool interleave, int level, float age, float bound, int phase, long now, ref bool deferred) {
+        if (m_fillList && Young(probe: in probe)) { return true; }
         if (!InputsDue(in probe, change, in snapshot, drain, age, bound, phase, now)) { return false; }
         if (drain || !interleave || SdfMeshProbeRelight.RelightDue(m_selectionSweep, phase, SdfMeshProbeRelight.InterleaveOf(level), age, bound)) { return true; }
         deferred = true;
