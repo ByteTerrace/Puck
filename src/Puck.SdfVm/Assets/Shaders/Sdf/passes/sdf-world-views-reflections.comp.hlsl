@@ -7,7 +7,8 @@
 // (sdfViewsScreenReflection). A glossy representative's mirror ray, about its record's normal, is projected onto the
 // screen, clipped to the screen and the near plane, and marched through the reflection pyramid
 // (frame/sdf-reflection-depth.hlsli): its inverse depth is linear along the projection, so a cell of any level the ray
-// crosses in front of the nearest surface it holds is skipped whole and the march climbs a level, and a cell it reaches
+// crosses in front of the nearest surface it holds, or in front of the one plane its block lies on, is skipped whole and
+// the march climbs a level, and a cell it reaches
 // is entered a level finer, down to the mesh target's own pixels, where the ray meets a pixel's surface only by crossing
 // its sample's tangent plane from the front inside the pixel, never a face turned from it (sdfReflectMarch). The hit is
 // that crossing (sdfReflectCrossing), below the pixel. What the ray reaches is read from the preceding frame's
@@ -165,6 +166,27 @@ float sdfReflectMarch(ViewportData view, uint viewIndex, float2 start, float2 de
 
         sdfWorkSteps++;
         taken++;
+        if ((level > 0u) && (cellInverse > 0.0)) {
+            // A block on one plane the ray stays in front of from where it enters to where it leaves: its gap to the plane
+            // is linear across it, so it meets nothing there and leaves whole, though the block's nearest depth (a floor's
+            // near edge, under a ray rising off that floor) lies in front of it. The clearance holds the plane's own
+            // tolerance and its children's.
+            SdfReflectPlane plane = sdfReflectPlaneOf(dims, level, texel);
+
+            if (plane.centre > 0.0) {
+                float2 centre = sdfReflectTexelCentre(level, texel);
+                float exits = min(leave, 1.0);
+                float clearance = (3.0 * SdfReflectPlaneTolerance * plane.centre);
+
+                if (((rayInverse - sdfReflectPlaneAt(plane, centre, (start + (delta * share)))) > clearance) &&
+                    (((ray.startInverse + (ray.rate * exits)) - sdfReflectPlaneAt(plane, centre, (start + (delta * exits)))) > clearance)) {
+                    behindFrom = -1.0;
+                    share = leave;
+                    level = min((level + 1u), SDF_REFLECTION_DEPTH_LEVELS);
+                    continue;
+                }
+            }
+        }
         if ((level == 0u) && (cellInverse > 0.0)) {
             // A covered render pixel: the ray's side of its sample's tangent plane where it enters the pixel and where it
             // leaves it decides.
