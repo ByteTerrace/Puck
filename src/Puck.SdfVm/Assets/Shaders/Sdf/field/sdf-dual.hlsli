@@ -30,8 +30,6 @@ SdfDual sdfdLift(SdfDual v) { return v; }
 SdfDual2 sdfdLift(SdfDual2 v) { return v; }
 SdfDual3 sdfdLift(SdfDual3 v) { return v; }
 static const float3x3 SDF_DUAL_IDENTITY = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
-// A point that is its own variable: the world sample a gradient walk starts from.
-SdfDual3 sdfdSeed(float3 v) { return sdfdMake(v, SDF_DUAL_IDENTITY); }
 
 // Each row of a derivative scaled by its own component.
 float2x3 sdfdRows(float2x3 m, float2 s) { return float2x3(m[0] * s.x, m[1] * s.y); }
@@ -189,8 +187,6 @@ float3x3 sdfdRotateJacobian(float3x3 jacobian, float4 q) {
 SdfDual3 sdfdRotateInverse(SdfDual3 p, float4 q) {
     return sdfdMake(rotatePointByInverseQuaternion(p.v, q), sdfdRotateJacobian(p.d, q));
 }
-// A gradient in a frame rotated by q, back in the frame the point came from.
-float3 sdfdRotateGradient(float3 gradient, float4 q) { return rotatePointByQuaternion(gradient, q); }
 
 // === Escapes =========================================================================================================
 SdfDual sdfEllipse2D(SdfDual2 p, float2 ab) {

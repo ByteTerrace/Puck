@@ -211,12 +211,17 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                         }
                     }
                 }
+#ifndef SDF_FIELD_DUAL
+                // The gradient walk takes neither the compiled part nor the rigid plan below: each inlines its own
+                // copy of the shape dispatch, and three copies of the dual one do not fit the register file. Their
+                // segments' instructions answer the same field through the walk's one shape site.
                 if (partReady) {
                     sdfComposePartProgram(result, worldPosition, part, dataOffset, (int)pendingInstance, trackMaterial, dynamicRoot);
                     sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex,
                         maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
                     continue;
                 }
+#endif
             }
             segmentInstance = (int)pendingInstance;
             segment = instanceSegment++;
@@ -263,8 +268,10 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 
         // Host-compiled rigid leaves: arbitrary Reset-delimited Translate/Rotate/TransformDynamic/Shape chains have
         // already been reduced to direct local poses. The authored instruction stream remains intact for every
-        // non-rigid segment and the CPU SdfFieldEvaluator, but the walk pays no opcode loop/switch/PHI lattice for
-        // common articulated geometry. One dynamic slot is shared by the run, so a multi-primitive bone loads once.
+        // segment and the CPU SdfFieldEvaluator, and answers a plan the walk cannot take (the gradient walk's, or a
+        // dynamic one without the transform buffer), but the walk pays no opcode loop/switch/PHI lattice for common
+        // articulated geometry. One dynamic slot is shared by the run, so a multi-primitive bone loads once.
+#ifndef SDF_FIELD_DUAL
         [branch]
         if ((segmentMeta.x & SDF_SEGMENT_RIGID_PLAN) != 0u) {
             if (!sdfProgramRange(rigidPlanOffset, segmentCount, 1u)) { return sdfIsaErrorHit(); }
@@ -316,32 +323,6 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     }
 
                     uint4 shapeHeader = sdfProgramWord(SDF_PROGRAM_HEADER_VECTORS + shapeIndex);
-
-
-#ifdef SDF_FIELD_DUAL
-                    // The leaf's chain runs from its base point as its own variable; the slot's rotation, the base
-                    // point's Jacobian over the world point, applies once to the shape's gradient (the chain rule).
-                    SdfDual3 rigidPoint = sdfdSeed(rigidBasePosition);
-
-                    if (folded) {
-                        rigidPoint = sdfRigidFoldPoint(rigidPoint, (leafOffset + 3u), dataOffset);
-                    }
-
-                    rigidPoint = sdfdSubtract(rigidPoint, asfloat(packedPose.xyz));
-
-                    if ((packedShape & SDF_RIGID_LEAF_IDENTITY_ROTATION) == 0u) {
-                        rigidPoint = sdfdRotateInverse(rigidPoint, asfloat(sdfProgramWord(leafOffset + 1u)));
-                    }
-
-                    float4 shapeData0 = sdfFieldData(dataOffset, shapeIndex, 0u);
-                    float4 shapeData1 = sdfFieldData(dataOffset, shapeIndex, 1u);
-                    SdfDual candidate = evaluateShape(SDF_INSTRUCTION_SHAPE(shapeHeader), rigidPoint, shapeData0, shapeData1);
-#ifdef SDF_DYNAMIC_TRANSFORMS
-                    if (rigidSlot != SDF_TRANSFORM_SLOT_NONE) {
-                        candidate.d = sdfdRotateGradient(candidate.d, sdfDynamicTransformRow(3u * (uint)rigidSlot + 1u));
-                    }
-#endif
-#else
                     float3 leafBasePosition = rigidBasePosition;
 
                     if (folded) {
@@ -357,7 +338,6 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     float4 shapeData0 = sdfFieldData(dataOffset, shapeIndex, 0u);
                     float4 shapeData1 = sdfFieldData(dataOffset, shapeIndex, 1u);
                     float candidate = evaluateShape(SDF_INSTRUCTION_SHAPE(shapeHeader), rigidPosition, shapeData0, shapeData1);
-#endif
                     int material = (trackMaterial ? (int)SDF_INSTRUCTION_MATERIAL(shapeHeader) : 0);
 
                     sdfComposeCandidate(result, candidate, SDF_INSTRUCTION_BLEND(shapeHeader), material, segmentInstance, rigidSlot, shapeData1.x, 0.0, trackMaterial);
@@ -366,6 +346,7 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                 continue;
             }
         }
+#endif
 
         [loop]
         for (uint index = segmentMeta.z; index < min(segmentMeta.w, sdfProgramLayout.instructionCount); index++) {

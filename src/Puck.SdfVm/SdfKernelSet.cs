@@ -202,6 +202,17 @@ public sealed class SdfKernelSet {
             SdfKernel.SkyEnvironment or SdfKernel.SkyEnvironmentReduce or SdfKernel.ScreenEmission => SdfWorldInterfaces.EnvironmentParameters.Layout,
             _ => SdfWorldInterfaces.WorldLayout,
         };
+    /// <summary>Returns the compute pipeline a kernel is created as: its interface's layout (<see cref="LayoutOf"/>),
+    /// named by its stem.</summary>
+    /// <param name="kernel">The kernel.</param>
+    /// <returns>The pipeline description.</returns>
+    public static GpuComputePipelineDescription PipelineOf(SdfKernel kernel) =>
+        new(
+            Bindings: [],
+            Layout: LayoutOf(kernel: kernel).PipelineLayout(stages: GpuShaderStage.Compute),
+            Name: StemOf(kernel: kernel),
+            PushConstantBinding: null
+        );
     /// <summary>Returns why a kernel's compiled bytecode reads something other than this host's interface, or
     /// <see langword="null"/> when it reads that interface: <see cref="ShaderInterfaceLayout.Mismatch"/> against
     /// <see cref="LayoutOf"/>, which refuses a kernel whose pass block carries another instruction set's stamp or none, and

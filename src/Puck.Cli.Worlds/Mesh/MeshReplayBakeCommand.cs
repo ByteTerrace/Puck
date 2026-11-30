@@ -1,11 +1,8 @@
 using System.CommandLine;
 using System.Globalization;
 using System.Runtime.InteropServices;
-using Microsoft.Extensions.DependencyInjection;
 using Puck.Abstractions.Gpu;
-using Puck.Memory;
 using Puck.SdfVm;
-using Puck.Vulkan;
 using Puck.Vulkan.Presentation;
 
 namespace Puck.Cli.Mesh;
@@ -83,17 +80,10 @@ public static class MeshReplayBakeCommand {
             return 2;
         }
 
-        var provider = new ServiceCollection()
-            .AddPuckAllocator()
-            .AddVulkanNativeApis()
-            .AddVulkanFactories()
-            .AddSingleton(implementationInstance: new VulkanRendererOptions { ApplicationName = "puck mesh replay-bake", NameObjects = validation, Validation = (validation ? GpuValidation.Basic : GpuValidation.Off) })
-            .AddSingleton(implementationInstance: new VulkanQueueSubmitter())
-            .BuildServiceProvider();
         VulkanHeadlessDevice device;
 
         try {
-            device = VulkanHeadlessDevice.Create(applicationName: "puck mesh replay-bake", provider: provider, validation: (validation ? GpuValidation.Basic : GpuValidation.Off));
+            device = HeadlessVulkan.Create(applicationName: "puck mesh replay-bake", nameObjects: validation, validation: validation);
         } catch (GpuDeviceUnavailableException exception) {
             Console.Error.WriteLine(value: $"{Verb}: no Vulkan device: {exception.Message}");
             return 2;

@@ -46,11 +46,11 @@ public sealed partial class ShaderCompiler {
 
         // Both targets pin the capability floor, an explicit optimization level and 16-bit types. SPIR-V renames the entry
         // point to main; the vk:: attributes are SPIR-V's alone, so DXIL suppresses the warning that it ignores them.
-        // SPIR-V compiles at -O0, which still legalizes, until the field walk's dual state fits the register file at -O3:
-        // there the mesh bake's gradient kernel, with its three inlined shape evaluations (the instruction walk's, the
-        // rigid leaves' and the part programs'), still spills on RADV, and ACO's scheduler can miscompile a spilling
-        // kernel (wrong, run-to-run varying samples; ACO_DEBUG=nosched makes it right), a Mesa defect reproduced by puck
-        // mesh replay-bake on a world.shaders.bake-capture of the moth lab's group -211.
+        // SPIR-V compiles at -O0, which still legalizes: every SDF kernel fits the same register file at -O3, but RADV
+        // allocates the mesh bake's kernels 256 VGPRs from the optimized module against 168 from this one, four waves per
+        // SIMD instead of six (puck kernel-statistics). A kernel that spills on RADV meets an ACO scheduler defect that
+        // miscompiles spilling code (wrong, run-to-run varying samples; ACO_DEBUG=nosched makes it right), reproduced by
+        // puck mesh replay-bake on a world.shaders.bake-capture of the moth lab's group -211.
         return [
             new ShaderCompileStep(
                 Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", "-O0", "-T", profile, "-E", entryPoint, .. defines],

@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-optics' (sha256/5981b49df125ffa78444a237a11d6aa499052f5e20d4923fa2944297c0d915e7). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-optics' (sha256/90c1788baf8a9a36d3d39279d06f5d1aab2b3eb01c9c758cf5ec5155c3ecf73e). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_OPTICS
 #define PUCK_SHADER_INTERFACE_SDF_OPTICS
 
@@ -32,8 +32,8 @@ struct SdfOpticsPass {
     [[vk::offset(68)]] uint workCounterRow;
     [[vk::offset(72)]] uint workCounterRowDetail;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfOpticsPass> passGroupIsa32E8FB30 : register(b0, space3);
-#define passGroup passGroupIsa32E8FB30
+[[vk::binding(0, 3)]] ConstantBuffer<SdfOpticsPass> passGroupIsaD19FB75E : register(b0, space3);
+#define passGroup passGroupIsaD19FB75E
 [[vk::binding(1, 3)]] Texture2D<float4> bloomSource : register(t1, space3);
 [[vk::binding(2, 3)]] Texture2D<float4> bloomFine : register(t2, space3);
 [[vk::binding(3, 3)]] SamplerState bloomSampler : register(s3, space3);
