@@ -94,7 +94,10 @@ public sealed partial class ShaderPipelineRenderNode {
     /// never in the frame that started it, paused or running.</summary>
     public bool IsBuildingCandidate => (m_build.IsPending && !m_build.IsCompleted);
 
-    // Every version name mapped to the declaration of the storage that holds it, which fixes its kind, format and extent.
+    // Every version name mapped to the declaration of the storage that holds it, which fixes its kind, format and extent,
+    // under the version's own name: a package pass's port names the version its pass bound
+    // (RenderGraphPackageRecorderContext.Inputs and Outputs), never the storage's first version, whose name another pass
+    // gave it.
     private static Dictionary<string, ShaderPipelineResource> VersionSpecs(ShaderPipelinePlan plan) {
         var specs = new Dictionary<string, ShaderPipelineResource>(comparer: StringComparer.Ordinal);
 
@@ -102,7 +105,9 @@ public sealed partial class ShaderPipelineRenderNode {
             foreach (var version in storage.Versions) {
                 specs.Add(
                     key: version,
-                    value: storage.Declaration
+                    value: (string.Equals(a: version, b: storage.Declaration.Name, comparisonType: StringComparison.Ordinal)
+                        ? storage.Declaration
+                        : (storage.Declaration with { Name = version }))
                 );
             }
         }

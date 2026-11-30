@@ -62,7 +62,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
         var outputs = LocalNames(pass: context.Pass, part: SdfWorldPackage.Parts.GlassShade, ports: context.Outputs);
 
-        // The shaded tiles are a version of the clear's storage, so the compiled port may carry any of its names.
+        // The shaded tiles, one of the versions of the clear's storage.
         m_tilesOutput = Array.FindIndex(array: outputs, match: SdfGlassTilesRecorder.IsTilesVersion);
         if (m_tilesOutput < 0) {
             throw new InvalidOperationException(message: $"The glass shading pass of '{context.Instance}' declares no glass tiles output (outputs: {string.Join(separator: ", ", values: outputs)}).");

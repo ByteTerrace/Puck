@@ -233,10 +233,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_reflectionCell = ReflectionCellOf(names: m_inputs, ports: context.Inputs) ?? ReflectionCellOf(names: m_outputs, ports: context.Outputs) ?? 0u;
         m_writesReflectionDepth = m_outputs.Contains(value: SdfWorldPackage.Parts.ReflectionDepth);
         m_history = new SdfHistoryPorts(inputs: m_inputs, outputs: m_outputs, slots: context.InFlightFrames);
+        RefuseUnboundPorts(context: context);
 
         m_resolved = m_outputs.Contains(value: SdfWorldPackage.CurrentColor);
         m_binned = SdfWorldPasses.ShadesInBins(context: context);
-
 
         var slots = context.InFlightFrames;
         var tables = (view.Residency.Tables ?? throw new InvalidOperationException(message: $"Residency '{view.Residency.Name}' has no tables for pass '{context.Pass}'."));
@@ -1147,6 +1147,33 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // (RenderGraphFragmentPass.CountsKernelWork), so its node always hands it a row.
     private GpuKernelCounterRow WorkCountersOf(in RenderGraphPackageRecording recording) =>
         (recording.WorkCounters ?? throw new InvalidOperationException(message: $"Pass '{m_context.Pass}' counts its kernels' work, but its recording carries no work counters."));
+    // Refuses, as the graph builds, a buffer port its pass would leave at the tables' filler: BindPorts writes the filler at
+    // every scratch member first and the ports over it, so a port whose name reaches no member (ReadMemberOf,
+    // WrittenMemberOf) would leave the kernel reading the filler in place of a storage its pass declares. The ports other
+    // doors bind are the history (SdfHistoryPorts), the environment's buffers the graph orders the views after, which
+    // the World set binds, and the glass raster's sums and tiles (RecordMesh, WriteMeshAccumulation).
+    private void RefuseUnboundPorts(RenderGraphPackageRecorderContext context) {
+        for (var port = 0; (port < m_inputs.Length); port++) {
+            var name = m_inputs[port];
+
+            if ((context.Inputs[port].Kind == ShaderPipelineResourceKind.Buffer) && !SdfHistoryPorts.IsHistory(version: name) &&
+                (name is not (SdfSkyEnvironmentGraph.Input or SdfSkyEnvironmentGraph.MapInput or SdfSkyEnvironmentGraph.ScreensInput)) &&
+                (ReadMemberOf(version: name) is null)) {
+                throw new InvalidOperationException(message: $"Pass '{context.Pass}' reads the buffer '{name}' through no member of its interface, so its kernel would read the tables' filler in its place.");
+            }
+        }
+        if (IsGlass) {
+            return;
+        }
+        for (var port = 0; (port < m_outputs.Length); port++) {
+            var name = m_outputs[port];
+
+            if ((context.Outputs[port].Kind == ShaderPipelineResourceKind.Buffer) && !SdfHistoryPorts.IsHistory(version: name) &&
+                (WrittenMemberOf(version: name) is null)) {
+                throw new InvalidOperationException(message: $"Pass '{context.Pass}' writes the buffer '{name}' through no member of its interface, so its kernel would write the tables' filler in its place.");
+            }
+        }
+    }
     // The member a pass reads a fragment buffer through, or null for one it reads through no member.
     private static string? ReadMemberOf(string version) => version switch {
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecords,
