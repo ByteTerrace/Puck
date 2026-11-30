@@ -41,15 +41,40 @@ public sealed partial class SdfWorldTables {
     private uint m_posedVertices;
     private int m_poseSets = 1;
     private bool m_posedOwed = true;
-    // The pose table's region, and each ring slot's posed vertices and the pose kernel's set that writes them.
+    // The pose table's region, the posed vertices' buffers and the pose kernel's set of each ring slot. The buffers are
+    // shared while the posed vertices stand: the ring decides which holds which inputs and which each slot reads, and the
+    // second is allocated at the first change and released once they have stood for PoseSharedFrames.
     private readonly GpuRegion m_poseTableRegion;
     private readonly GpuFittedBuffer[] m_posed = new GpuFittedBuffer[FrameRingSize];
+    private readonly GpuStandingRing<SdfPoseStanding> m_posedRing = new(slots: FrameRingSize);
     private readonly nint[] m_poseKernelSets = new nint[FrameRingSize];
-    // What each ring slot's posed vertices were last posed from, as a published upload left it (m_poseStood), and what the
-    // open upload's posing read (m_poseRecorded), which PublishUpload keeps once the upload has reached the queue.
-    private readonly SdfPoseStanding[] m_poseStood = new SdfPoseStanding[FrameRingSize];
-    private readonly SdfPoseStanding[] m_poseRecorded = new SdfPoseStanding[FrameRingSize];
+    // The unique value a stamp takes while a mesh landing is in flight, so none equals another.
+    private long m_poseLandingSerial;
     private readonly IGpuBuffer?[][] m_poseKernelBound =[.. Enumerable.Range(start: 0, count: FrameRingSize).Select(selector: static _ => new IGpuBuffer?[MeshSetBuffers])];
+
+    /// <summary>Gets the frames the posed vertices stand for before the second buffer is released: about a second at 60 Hz,
+    /// longer than a held-rate pose step, so a body stepping at a reduced rate does not allocate and release at each
+    /// step.</summary>
+    public const int PoseSharedFrames = 60;
+
+    // The buffer a ring slot's views and the pose kernel read: the posed vertices the ring bound the slot to.
+    private IGpuBuffer PosedBufferOf(int slot) => m_posed[m_posedRing.PhysicalOf(slot: slot)].Buffer!;
+
+    // The inputs the pose kernel reads now, which a buffer holds the vertices of or does not. A mesh landing in flight
+    // writes words no record names yet, so it takes a value no other stamp holds.
+    private SdfPoseStanding PoseInputs(IGpuComputePipeline? pipeline) => new(
+        Draws: ((uint)m_posedDraws),
+        Landing: ((m_meshStore.LandingCount > 0) ? Interlocked.Increment(location: ref m_poseLandingSerial) : 0L),
+        Placement: m_meshStore.Version,
+        Pipeline: (pipeline?.Handle ?? 0),
+        Program: m_programRevision,
+        Records: m_poseRecordRevision,
+        Sampled: m_displacementRevision,
+        Sets: m_poseSets,
+        Store: m_meshStore.Buffer,
+        Table: m_poseTableRegion.ContentRevision,
+        Transforms: m_poseSlotRevision
+    );
 
     /// <summary>Gets the most pose sets a frame's views may read: the shared rows' and one a distinct pose overlay, each
     /// named by the bits of the pose kernel's pushed index above the draws (<see cref="SdfKernelInterfaces.MeshLevelShift"/>).</summary>
@@ -197,9 +222,33 @@ public sealed partial class SdfWorldTables {
 
         var posedBytes = PosedBytes(sets: sets, vertices: m_posedVertices);
 
-        if (m_posed[0].NeedsFit(bytes: posedBytes)) {
+        // Every allocated buffer holds every set; one the layout outgrew is replaced and holds nothing until posed.
+        for (var physical = 0; (physical < m_posed.Length); physical++) {
+            if (!m_posedRing.IsAllocated(physical: physical) || !m_posed[physical].NeedsFit(bytes: posedBytes)) { continue; }
             m_retired.Reserve(count: FrameRingSize);
-            foreach (var posed in m_posed) { _ = posed.Fit(bytes: posedBytes); }
+            _ = m_posed[physical].Fit(bytes: posedBytes);
+            m_posedRing.Invalidate(physical: physical);
+            m_bindingRevision++;
+        }
+        PlacePosedBuffers(posedBytes: posedBytes);
+    }
+
+    // The second buffer is allocated when the posed vertices are due to be written and every buffer is read, so the write
+    // lands where no frame in flight reads; it is released once they have stood for PoseSharedFrames and no slot reads it.
+    private void PlacePosedBuffers(ulong posedBytes) {
+        var inputs = PoseInputs(pipeline: (m_pipelines.IsBuilt(kernel: SdfKernel.MeshPose) ? Pipeline(kernel: SdfKernel.MeshPose) : null));
+
+        m_posedRing.Frame(inputs: inputs);
+        if (m_posedVertices == 0u) { return; }
+        if (m_posedRing.SpareWanted(inputs: inputs) is (>= 0 and var wanted)) {
+            m_retired.Reserve(count: FrameRingSize);
+            _ = m_posed[wanted].Fit(bytes: posedBytes);
+            m_posedRing.Allocated(physical: wanted);
+            m_bindingRevision++;
+        } else if (m_posedRing.SpareDue(frames: PoseSharedFrames) is (>= 0 and var spare)) {
+            m_retired.Reserve(count: FrameRingSize);
+            m_posed[spare].Release();
+            m_posedRing.Released(physical: spare);
             m_bindingRevision++;
         }
     }
@@ -209,39 +258,31 @@ public sealed partial class SdfWorldTables {
     // stages read the result. Every earlier reader of the slot's buffer finished before the upload opened (OpenUpload
     // waited its fence), so the first barrier orders nothing but the kernel's writes after them.
     private void RecordPosing(nint commandBuffer, int slot) {
-        m_poseRecorded[slot] = default;
+        m_posedRing.Abandon(slot: slot);
         if ((m_posedVertices == 0u) || !m_pipelines.IsBuilt(kernel: SdfKernel.MeshPose)) {
             m_work.SkipPass(pass: PosePass);
             return;
         }
 
         var pipeline = Pipeline(kernel: SdfKernel.MeshPose);
-        var posed = m_posed[slot].Buffer!;
-        var reads = new SdfPoseStanding(
-            Draws: ((uint)m_posedDraws),
-            Placement: m_meshStore.Version,
-            Pipeline: pipeline.Handle,
-            Posed: posed,
-            Program: m_programRevision,
-            Records: m_poseRecordRevision,
-            Sampled: m_displacementRevision,
-            Sets: m_poseSets,
-            Store: m_meshStore.Buffer,
-            Table: m_poseTableRegion.ContentRevision,
-            Transforms: m_poseSlotRevision
-        );
+        var reads = PoseInputs(pipeline: pipeline);
+        var hadContent = m_posedRing.TryContentOf(physical: m_posedRing.PhysicalOf(slot: slot), inputs: out var held);
+        var plan = m_posedRing.Plan(slot: slot, inputs: reads);
 
-        // A landing in flight writes mesh words no record names yet, so nothing stands until the store is quiet.
-        m_poseRecorded[slot] = ((m_meshStore.LandingCount == 0) ? reads : default);
-        if (reads.Stands(posed: m_poseStood[slot]) && (m_meshStore.LandingCount == 0)) {
+        // A slot that reads another buffer than it did binds it in its sets.
+        if (plan.Rebound) { m_bindingRevision++; }
+        if (!plan.Dispatch) {
             m_work.SkipPass(pass: PosePass);
             SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseStood, amount: m_poseSets);
             return;
         }
         m_work.EnterPass(pass: PosePass);
         SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseDispatches, amount: m_poseSets);
-        if (m_meshStore.LandingCount > 0) { SdfCadenceMoves.Note(input: "pose.landing"); } else { reads.NoteMoves(posed: m_poseStood[slot]); }
+        if (reads.Landing != 0L) { SdfCadenceMoves.Note(input: "pose.landing"); }
+        else if (hadContent) { reads.NoteMoves(held: in held); }
+        else { SdfCadenceMoves.Note(input: "pose.first"); }
 
+        var posed = PosedBufferOf(slot: slot);
         var recorder = m_gpu.Recorder;
         var set = PoseKernelSet(pipeline: pipeline, slot: slot);
         var rows = (uint)m_poseJobs.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupsPerRow);
@@ -283,7 +324,7 @@ public sealed partial class SdfWorldTables {
         return set;
     }
 
-    // The posed vertices' bytes, every ring slot's.
+    // The posed vertices' bytes, every allocated buffer's.
     private ulong PosedBufferBytes {
         get {
             var bytes = 0UL;
@@ -294,9 +335,10 @@ public sealed partial class SdfWorldTables {
     }
 
     /// <summary>Describes the posed vertices for <c>world.residency</c>: the posed draws, the vertices one pose set holds,
-    /// the sets the latest frame's views read, the pose kernel's jobs, and the bytes every ring slot's buffer
-    /// holds.</summary>
+    /// the sets the latest frame's views read, the pose kernel's jobs, the bytes the allocated buffers hold, how many are
+    /// allocated (one while every slot shares the posed vertices, two from a change until they have stood for
+    /// <see cref="PoseSharedFrames"/>), and the frames they have stood.</summary>
     /// <returns>One line of <c>key=value</c> pairs.</returns>
     public string DescribePosedVertices() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"posed draws={m_posedRows.Count} vertices={m_posedVertices} sets={m_poseSets} jobs={m_poseJobs} bytes={PosedBufferBytes} (each ring slot's {SdfMeshPosed.VertexWords * sizeof(uint)} bytes a vertex a set)");
+        handler: $"posed draws={m_posedRows.Count} vertices={m_posedVertices} sets={m_poseSets} jobs={m_poseJobs} bytes={PosedBufferBytes} buffers={m_posedRing.AllocatedCount} standing={m_posedRing.Standing} ({SdfMeshPosed.VertexWords * sizeof(uint)} bytes a vertex a set)");
 }
