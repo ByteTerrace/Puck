@@ -36,6 +36,7 @@ import "../standard/visitors"
 // A ship that climbs over the moon through the seam above it is a ship here: the craft register and the selectors that
 // read it.
 import "craft-form"
+import "ship-rows"
 
 // The sun draws no HUD panels; controls.puck supplies its cursor.
 hud {

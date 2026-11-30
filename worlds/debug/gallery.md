@@ -143,6 +143,22 @@ of headroom over every tread.
 [shapes.md](shapes.md) lists the displays and what each exhibit shows,
 [paintings.md](paintings.md) the wing, and the tables' own pages their games.
 
+## Benchmark routes
+
+The full-size [gallery root](gallery-root.puck) plays two walks with the
+standard walker. The [route source](gallery-route.puck) takes its waypoints
+from the building plan and uses the lift buttons to move between storeys.
+
+| Route | Walk |
+|---|---|
+| `gallery` | Start outside the entrance. Walk the lab aisle, ground-floor displays and paintings, then ride up to the toybox, both rows of board-game tables, and the upper painting galleries and terrace. |
+| `gallery-quick` | Start each chapter at a bookmark. Walk past the live lab doors, the tree's barrier on the north balcony, the south row of tables, and the arcade cabinets at night. |
+
+Both walks finish with a stationary view. Read the end stamp in the report
+before using the figures. The
+[benchmark plan](../../docs/plans/benchmark.md#the-instrument) gives the
+commands and report layout.
+
 ## The lab wing
 
 Level 0's north aisle holds a freestanding door for each lab, the small
@@ -157,9 +173,10 @@ no bench or planter behind a door. Walk into a door's glass to stand in its
 lab, and walk back into the lab's `arrival` frame to come out of the door.
 [layout.puck](gallery/layout.puck)'s `labWingPlan` holds one row a lab, and
 [the lab book](labs/README.md) lists them. Each door is the standard portal
-module (below, [the portals](#the-portals)) standing free in the labs' teal,
-wired by the debug world to its lab ([destinations.puck](destinations.puck));
-a lab that has not opened stands its door unconnected, a mirror.
+module (below, [the portals](#the-portals)) standing free in the labs' teal.
+The gallery and debug roots both import the door wiring from
+[lab-wing.puck](lab-wing.puck). An unopened lab stands as a mirror.
+The lab arrival frames link back to the debug root.
 
 ## The portals
 
@@ -182,8 +199,9 @@ wing's canvases hang it on a wall ([paintings.md](paintings.md)), and the lab
 wing's doors stand it free.
 
 Each of the twelve is a mirror: its glass shows the gallery reflected, and
-walking in steps you back out of the same portal, turned about. The gallery
-booted alone ([gallery-root.puck](gallery-root.puck)) starts no other world.
+walking in steps you back out of the same portal, turned about. These upper
+mirrors share the gallery's world. The ground-floor lab doors and paintings
+have their own destinations.
 To wire one, add an entry to [portal-library.puck](portal-library.puck)'s
 `galleryPortalLibrary` (a `portalEntry`: the destination's name, its world
 document, the face a traveller steps out of there, a title and a note) and name
