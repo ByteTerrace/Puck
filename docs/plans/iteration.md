@@ -244,9 +244,12 @@ not reach.
    settled scene replaces a stale one at once; one GPU budget is shared across
    residencies by their share of the display, and fills one allowance a frame
    rather than one a round trip through the queue; probe jobs are priced at
-   their mean; and a seen volume's first light takes the allowance an arriving
-   bake takes
+   their mean; and a seen volume's arrival, from its first scene to its first
+   convergence, takes the allowance an arriving bake takes (the GPU the frame
+   leaves idle) for all its work, not only the cells at its views' cameras
    ([the settle research's fixes](illumination/research-settle-time.md#the-ranked-fixes)).
+   The boot's `world.iteration` line splits its wait for `lit` by the settling
+   term that held (`lit-waits`), which names what the next cut is.
    Left: light reused across boots, so a boot over an unchanged scene starts
    from the last settled light instead of no bounce (the volume's traced hits
    live on the device, so this needs a read-back of the hits and the relit

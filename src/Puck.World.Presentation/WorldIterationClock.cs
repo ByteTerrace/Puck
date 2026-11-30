@@ -24,7 +24,10 @@ namespace Puck.World;
 /// at the detail their demand asks and resident in the mesh region (<see cref="IWorldBakeReadiness.IsResidentSince"/>),
 /// counted from the frame the edit reached. <c>lit</c>: the world residency's irradiance volume has converged
 /// (<see cref="SdfMeshIrradiance.Converged"/>: no tracing or relighting left, or under a lighting that changes every
-/// frame, its geometry settled and its relight keeping up), the settled frame.
+/// frame, its geometry settled and its relight keeping up), the settled frame. The line splits the wait from
+/// <c>frame</c> to <c>lit</c> by what kept the volume settling (<c>lit-waits</c>, <see cref="SdfMeshIrradiance.SettlingNow"/>),
+/// and the boot's line names where the time before its first frame went (<c>phases</c>, the process's marks,
+/// <see cref="Puck.Abstractions.ProcessClock.Mark"/>, in seconds from its start).
 /// A loop settles at <c>lit</c> and prints its line on stderr as <c>[world.iteration] …</c>, so a lane or a batch reads
 /// every loop from the World's log; <c>world.iteration</c> reads them all, and <c>world.wait iteration</c> waits for the
 /// latest. The stages are presentation facts read on the host pump after each produced frame; nothing here touches
@@ -52,6 +55,10 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         WorldBootWork.CompileStampReads,
     ];
 
+    // The irradiance settling terms a loop's lit wait is split over: one per bit SdfMeshSettling names.
+    private static readonly SdfMeshSettling[] Settlings = [.. Enum.GetValues<SdfMeshSettling>().Where(predicate: static term => (term != SdfMeshSettling.None))];
+    private static readonly int SettlingTerms = (System.Numerics.BitOperations.Log2(value: (uint)Settlings.Max()) + 1);
+
     private readonly List<Loop> m_loops = [];
 
     private Loop? m_boot;
@@ -60,8 +67,15 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     private IWorldBakeReadiness? m_bakes;
     private Func<SdfWorldResidency?>? m_presented;
 
+    private readonly TaskCompletionSource m_firstFrame = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Gets a task that completes when the boot's first frame is produced, so work the first frame does not
+    /// need (a background warm-up) waits behind it rather than contending with the start. Never completes on a host
+    /// that produces no frame.</summary>
+    public Task FirstFrame => m_firstFrame.Task;
+
     /// <inheritdoc/>
-    public long Loops => ((Latest ?? m_boot)?.Number ?? m_count);
+    public long Loops =>((Latest ?? m_boot)?.Number ?? m_count);
 
     // One loop: when it began, what its edit must move past, and the timestamp each stage first held.
     private sealed class Loop(long number, string name, long started, WorldDocumentVersion after, long shaderInstalls, bool named) {
@@ -94,6 +108,10 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         // measures from.
         public long LightingMark { get; set; }
         public int CaptureMark { get; set; }
+        // The stopwatch ticks the lit stage waited on each irradiance settling term (SdfMeshSettling's bits, lowest first)
+        // from the frame stage until the lit stage held; null before the frame stage. Frames on which several terms held
+        // count toward each.
+        public long[]? LitWaits { get; set; }
         public long PresentedAtStart { get; set; } = -1;
         public long Presented { get; set; }
         public long BuildsAtStart { get; set; } = -1;
@@ -256,7 +274,10 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
             m_code = code;
             _ = BeginAt(code: code, live: false, name: "hot-reload", named: false, shaderRequest: 0L, started: Puck.Abstractions.CodeRevision.AppliedAt);
         }
-        if (m_boot is { Open: true } boot) { Advance(bakes: bakes, loop: boot, now: now, previous: previous, probe: probe); }
+        if (m_boot is { Open: true } boot) {
+            Advance(bakes: bakes, loop: boot, now: now, previous: previous, probe: probe);
+            if (previous == 0L) { _ = m_firstFrame.TrySetResult(); }
+        }
         if (Latest is { Open: true } latest) {
             Advance(bakes: bakes, loop: latest, now: now, previous: previous, probe: probe);
             // Until the latest reaches its frame it may still end with no edit and give the latest back, so each loop it
@@ -300,6 +321,12 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
             loop.ContentMark = bakes.Frames;
             loop.LightingMark = residency.MeshIrradiance.LightingMatches;
             loop.CaptureMark = residency.MeshIrradiance.LightingCaptures;
+            loop.LitWaits = new long[SettlingTerms];
+        } else if ((loop.Lit is null) && (loop.LitWaits is { } waits)) {
+            var settling = (uint)residency.MeshIrradiance.SettlingNow;
+            var waited = (now - Math.Max(val1: previous, val2: loop.Frame.Value));
+
+            for (; (settling != 0U); settling &= (settling - 1U)) { waits[System.Numerics.BitOperations.TrailingZeroCount(value: settling)] += waited; }
         }
         // The edit's look: every shading program the frame runs draws with its own kernel, not as a material with no
         // program while the specialization that holds it compiles.
@@ -397,6 +424,26 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
 
         for (var index = 0; (index < Work.Length); index++) {
             _ = text.Append(culture, $" {Work[index].Name["world.boot.".Length..]}={work[index] - loop.WorkAtStart[index]}");
+        }
+        // What the lit stage waited on, by settling term, and for the boot where its time went before the first frame.
+        if (loop.LitWaits is { } waits) {
+            var named = false;
+
+            foreach (var term in Settlings) {
+                var ticks = waits[System.Numerics.BitOperations.Log2(value: (uint)term)];
+
+                if (ticks == 0L) { continue; }
+                _ = text.Append(value: named ? ", " : " lit-waits=(").Append(culture, $"{term.ToString().ToLowerInvariant()} {Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: ticks).TotalSeconds:0.000}s");
+                named = true;
+            }
+            if (named) { _ = text.Append(value: ')'); }
+        }
+        if (ReferenceEquals(objA: loop, objB: m_boot) && (Puck.Abstractions.ProcessClock.Marks() is { Length: > 0 } marks)) {
+            _ = text.Append(value: " phases=(");
+            for (var index = 0; (index < marks.Length); index++) {
+                _ = text.Append(value: (index == 0) ? string.Empty : ", ").Append(culture, $"{marks[index].Name} {Puck.Abstractions.ProcessClock.SecondsAt(timestamp: marks[index].Timestamp):0.000}s");
+            }
+            _ = text.Append(value: ')');
         }
         if (loop.Ended is { } ended) { _ = text.Append(culture, $" ended=({ended})"); }
         return text.ToString();

@@ -829,7 +829,8 @@ simulation first when measuring a guest's first write separately from whole-engi
 step count. In a paced run the pump can drain a released command between steps of the current iteration, while
 `host.frames` reads only completed iterations: an echo immediately before the reading need not belong to that row.
 Use the unpaced recipe for individual ticks; its machine-queue backpressure still contributes to simulate time.
-Rendered phases are zero.
+Rendered phases are zero. Each slow iteration's line ends with `parts=(…)`, the produce and tick parts
+(`HostFrameWorkPart`) that took at least half a millisecond in it, so a boot's first frames name their work.
 
 **Test a feature in its lab.** Boot the lab that holds the feature (`worlds/debug/labs/<lab>.puck`, also reached through the gallery's lab wing; [the lab book](../../../worlds/debug/labs/README.md) says what each tests and how to boot it), not the whole debug world (AGENTS.md, the labs ruling). A lab bakes in minutes and settles. Judge a look only once the bake's `[sdf.mesh-bake] done` line has printed, `world.residency` reads `all-landed`, `world.shaders.tier` shows no program `compiling`, and the lighting counters hold steady across two reads. Mark any earlier capture partial. Boot `worlds/debug` for composition, seams and the benchmark route.
 
@@ -967,7 +968,11 @@ check the flag: the owner may be holding the pad.
   drawing its own geometry (`shown`), the bakes settled and resident
   (`meshes`) and the lighting converged (`lit`), then the compiles,
   compositions, root members merged, documents read and validations the edit
-  cost; a settled loop also prints
+  cost. `lit-waits=(…)` splits the wait from `frame` to `lit` by the
+  irradiance settling term that held (`SdfMeshIrradiance.SettlingNow`: worker,
+  build, owed, refill and the rest), and the boot's line adds `phases=(…)`, the
+  process's start marks (`ProcessClock.Mark`) in seconds from its start, so a
+  slow start names its phase. A settled loop also prints
   `[world.iteration] …` on stderr. `world.wait iteration <seconds>` waits for
   the latest loop. A change that slows a loop says so with these lines
   ([the iteration plan](../../../docs/plans/iteration.md)).
