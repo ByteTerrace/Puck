@@ -84,6 +84,13 @@ public sealed class HostFrameTimeline {
     private long m_lastControl;
     private HostFrameRecording? m_recording;
     private HostTickWindow? m_tickWindow;
+    // The period the host paces presented iterations to (NotePeriod), in milliseconds; zero while none is known.
+    private double m_periodMilliseconds;
+
+    /// <summary>The share of the period past it an interval may run before it counts as over (<see cref="Describe"/>): a
+    /// tenth, above a vsync-paced interval's jitter around the display's measured period and well under the half period
+    /// past which an interval is no longer one refresh.</summary>
+    public const double IntervalTolerance = 0.1;
 
     /// <summary>Creates a timeline over the given clock.</summary>
     /// <param name="time">The host loop's clock.</param>
@@ -377,6 +384,14 @@ public sealed class HostFrameTimeline {
     // An iteration's work, in milliseconds: its interval less the pacer's wait. Every reading judges an iteration over
     // its budget by this, so a vsync-paced interval a few hundredths past the period is not counted as a slow frame.
     private double WorkOf(int slot) => (Milliseconds(ticks: m_intervals[slot]) - Milliseconds(ticks: m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))]));
+    /// <summary>Notes the period the host paces presented iterations to: the display's measured refresh period times the
+    /// refreshes each present waits for, or the timer's target period, which <see cref="Describe"/> judges intervals
+    /// against when no budget is given.</summary>
+    /// <param name="milliseconds">The period, in milliseconds; zero or less when none is known.</param>
+    public void NotePeriod(double milliseconds) => Volatile.Write(location: ref m_periodMilliseconds, value: ((double.IsFinite(d: milliseconds) && (milliseconds > 0.0)) ? milliseconds : 0.0));
+    /// <summary>Gets the period the host paces presented iterations to (<see cref="NotePeriod"/>), in milliseconds; zero
+    /// while none is known.</summary>
+    public double PeriodMilliseconds => Volatile.Read(location: ref m_periodMilliseconds);
     /// <summary>Forgets every recorded iteration.</summary>
     public void Reset() {
         m_count = 0L;
@@ -384,14 +399,21 @@ public sealed class HostFrameTimeline {
         m_lastControl = 0L;
         Interlocked.Exchange(location1: ref m_tickCount, value: 0L);
     }
-    /// <summary>Describes the latest iterations: the interval's distribution, the count whose work is over a budget, the
-    /// most work an iteration did, the pacer's greatest lateness, the collections, and the slowest iterations with their
-    /// phases, followed by the busiest one when they do not hold it. Work is judged as <see cref="Scan"/> judges it.</summary>
+    /// <summary>Describes the latest iterations: the interval's distribution; the intervals over the period by more than
+    /// <see cref="IntervalTolerance"/> of it, the count whose work is over it, and the missed refreshes, the intervals of
+    /// two or more periods; the most work an iteration did, the pacer's greatest lateness, the collections, and the
+    /// slowest iterations with their phases, followed by the busiest one when they do not hold it. Work is judged as
+    /// <see cref="Scan"/> judges it.</summary>
     /// <param name="frames">The iterations to read, at most <see cref="Capacity"/>.</param>
-    /// <param name="budgetMilliseconds">The work, in milliseconds, past which an iteration counts as over.</param>
+    /// <param name="budgetMilliseconds">The period, in milliseconds, intervals and work are judged against; or
+    /// <see langword="null"/> for the period the host paces to (<see cref="NotePeriod"/>), and one 60 Hz period while none
+    /// is known.</param>
     /// <param name="worst">The slowest iterations to list.</param>
     /// <returns>The description, one line per listed iteration after the summary.</returns>
-    public string Describe(int frames, double budgetMilliseconds, int worst) {
+    public string Describe(int frames, double? budgetMilliseconds, int worst) {
+        var period = (budgetMilliseconds ?? ((PeriodMilliseconds > 0.0) ? PeriodMilliseconds : (1000.0 / 60.0)));
+        var tolerance = (IntervalTolerance * period);
+
         var available = ((int)Math.Min(
             val1: m_count,
             val2: Capacity
@@ -420,10 +442,12 @@ public sealed class HostFrameTimeline {
 
         Array.Sort(array: sorted);
 
-        // Iterations whose work ran past the budget, and iterations whose interval did: a missed refresh is the latter
-        // with little work (the wait), a frame-thread overrun the former.
+        // Iterations whose work ran past the period, iterations whose interval ran past it by more than the tolerance (a
+        // late frame, the latter with little work being a late present, a frame-thread overrun the former), and the
+        // intervals that spanned two periods or more: each a refresh the display showed no new frame on.
         var over = 0;
         var intervalsOver = 0;
+        var missed = 0;
         var total = 0.0;
         var busiest = 0.0;
         var busiestAt = 0;
@@ -449,11 +473,14 @@ public sealed class HostFrameTimeline {
                 val2: Milliseconds(ticks: m_late[slot])
             );
 
-            if (work > budgetMilliseconds) {
+            if (work > period) {
                 over++;
             }
-            if (intervals[i] > budgetMilliseconds) {
+            if (intervals[i] > (period + tolerance)) {
                 intervalsOver++;
+            }
+            if (intervals[i] >= ((2.0 * period) - tolerance)) {
+                missed++;
             }
         }
 
@@ -467,7 +494,7 @@ public sealed class HostFrameTimeline {
 
         builder.Append(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[host.frames: {count} iterations | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {budgetMilliseconds:0.0} ms: {intervalsOver} intervals, {over} of work | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
+            handler: $"[host.frames: {count} iterations | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {period:0.00} ms: {intervalsOver} intervals past {(period + tolerance):0.00} ms, {over} of work, {missed} missed refreshes (intervals of two or more periods) | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
         );
 
         // The frame thread's own work per iteration: produce and simulate, the two phases a frame's cost lives in.

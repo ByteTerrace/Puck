@@ -224,15 +224,22 @@ jobs in flight across every call it has begun and not finished
 (`SdfMeshProbeGpuWork.Begin`, `Finish`), sizing each as it is submitted, so a
 call of many jobs, or several waiting relight batches of one job each, wait
 about one round trip through the frame queue per slot-count of jobs. The service
-log's `trace-jobs=[kind:jobs/units/latency(take:…/…f,flight:…/…f,gpu:…)]` (in
-`world.residency`) shows a volume's jobs, their mean size and their mean latency
-from submission to answer, split into the wait to be taken (in milliseconds and
-frames passed) and the flight from the take to the answer, beside the GPU time
-within it; `world.counters` carries the same as
-`sdf.mesh-gi.gpu-job-take-nanoseconds.<kind>`, `gpu-job-flight-nanoseconds`,
-`gpu-job-take-frames` and `gpu-job-flight-frames`. A take that waits names
-admission (the budget's allowance, a pump-only host); a flight many frames past
-its GPU time names the queue's depth behind the frames. A batch cut by probe count
+log's `trace-jobs=[kind:jobs/units/latency(take:…/…f,flight:…/…f,gpu:…,price:…)]`
+(in `world.residency`) shows a volume's jobs, their mean size and their mean
+latency from submission to answer, split into the wait to be taken (in
+milliseconds and frames passed) and the flight from the take to the answer,
+beside the GPU time within it and the price the take charged; `world.counters`
+carries the same as `sdf.mesh-gi.gpu-job-take-nanoseconds.<kind>`,
+`gpu-job-flight-nanoseconds`, `gpu-job-take-frames`, `gpu-job-flight-frames` and
+`gpu-job-price-nanoseconds`. `take-refusals=[reason:count,…]` follows, the
+`allowance` reason with the mean price it refused and the room left. A take that
+waits names admission (the budget's allowance, a pump-only host). A flight's
+frames count the frames that passed (`SdfGpuWork.FramesPassed`), so a job taken
+at a pump, inside the frame, reads one frame however short its flight in
+milliseconds; a flight many frames past its GPU time names the queue's depth
+behind the frames. The probe kinds that follow the mean (trace, relight,
+selection, and the bake's lattices) price a job as a fixed part plus a part a
+unit (`SdfGpuWorkRate`), since their jobs range from a few units to millions. A batch cut by probe count
 alone (384 fresh probes beside the stage, 78 point lights in range of each) ran
 one dispatch past the device timeout. The walk's step bound bounds one ray, never
 a dispatch. A slow job prints `[sdf.gpu-work] slow`, a device loss lists the

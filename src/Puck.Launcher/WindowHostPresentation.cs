@@ -157,6 +157,10 @@ public sealed class WindowHostPresentation {
         );
         var grid = PresentPacingPolicy.GridHertz(decision: decision, timing: displayTiming);
 
+        // host.frames judges intervals against the period presented iterations are paced to: the target's own, not the
+        // timer's slight lead over a variable-refresh display's.
+        m_timeline.NotePeriod(milliseconds: ((decision.TargetHertz > 0.0) ? (1000.0 / decision.TargetHertz) : 0.0));
+
         if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
             m_logger.LogInformation(
                 "Display pacing: signal {Signal}; VRR {Support}, range {Range}, source {Source}; target {Target:0.###} Hz ({Basis}); swap chain refreshes per present {Refreshes} (0 paces by timer); timer bounds the swap chain {TimerBounds}; rated updates hold by {Grid}.",
