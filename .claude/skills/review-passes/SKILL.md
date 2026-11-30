@@ -19,18 +19,17 @@ AGENTS.md rule 2 ranks it below the current instruction.
 - Two kinds of pass exist
   ([orchestration](../orchestration/SKILL.md#spend-verification-not-writing)):
   - **Area fix pass**, the default: a reader from another family takes an area
-    as it is now, not a lane's diff, and fixes what is local and clear. On the
-    lead machine, where Codex is unavailable (AGENTS.md), Antigravity (Neon by
-    default, Carbon for security) passes over Claude-written areas and a Claude
-    `specialist` over Antigravity-written ones; where Codex is available it
-    passes over Claude-written areas too. Security, large-context and UI areas
-    are Antigravity's strongest fit. A design memo's review can take a second
-    family as an independent critic. During the CPU, GPU and memory foundation
-    no standing cross-family pass runs; a single review where one pays (a
-    hazards class, a large invariant change) still runs, by Antigravity on the
-    lead machine, never a review of every change (AGENTS.md, "Structural
-    change is the aim"). The passes below are for when standing passes run
-    again.
+    as it is now, not a lane's diff, and fixes what is local and clear.
+    Antigravity (Neon by default, Carbon for security) or Codex Sol passes over
+    Claude-written areas, and a Claude `specialist` over the others.
+    Determinism, maths and renderer areas get a `specialist`, Neon, Carbon or
+    Sol; security, large-context and UI areas are Antigravity's strongest fit.
+    A design memo's review can take a second family as an independent critic.
+    During the CPU, GPU and memory foundation no standing cross-family pass
+    runs; a single review where one pays (a hazards class, a large invariant
+    change) still runs, by Antigravity on the lead machine (AGENTS.md,
+    "Structural change is the aim"). Standing area fix passes resume when the
+    owner's ruling lifts.
   - **Adversarial review** of a change, required only when the change falls in
     a review-only class of
     [hazards](../../../docs/development/hazards.md#silent-invariants). The
@@ -56,8 +55,7 @@ AGENTS.md rule 2 ranks it below the current instruction.
     packet's owner.
   - **Review-and-fix**, the mode of every area fix pass, also fixes what is
     local and clear, in a worktree of its own: the `specialist` agent, an
-    Antigravity lane, or, where Codex is available, Sol (`gpt-6.2-sol`) with
-    write access (or Astra, `gpt-6.2-astra`, where the factors favour it). The
+    Antigravity lane, or Codex Sol (`gpt-6.2-sol`) with write access. The
     installed Codex plugin's result-handling guidance not to auto-apply a
     review's fixes does not apply to this mode in this repository.
 - An explicit owner request starts a review with the owner's named model and
@@ -111,9 +109,8 @@ copies, the lead's GPU legs and heavy-work leases.
   names, passing both `--model` and `--effort` on every launch: without them
   the job runs the local Codex configuration's default model and effort.
   `--effort` takes `none`, `minimal`, `low`, `medium`, `high` or `xhigh`, but
-  Astra and Sol refuse `none` (and Sol `minimal`), so pass `low` through
-  `xhigh`. `max` is reachable only through `codex exec -c
-  model_reasoning_effort='"max"'`.
+  Sol refuses `none` and `minimal`, so pass `low` through `xhigh`
+  ([Codex models](../orchestration/SKILL.md#codex-models)).
   Pass the brief with `--prompt-file <path>`, an absolute path because it
   resolves against `--cwd`, never as command-line prompt text. `task` has no
   `--help`: `task --help` is sent to the model as a prompt.
@@ -152,9 +149,8 @@ copies, the lead's GPU legs and heavy-work leases.
   app-server broker for that working directory before removing the worktree;
   the broker can outlive the job and hold the worktree open.
 - Write the brief to a lane-named file (`<worktree>/.claude/scratch/<lane>-review.md`) so the
-  verifier can reuse it.
-- Use lane-named scratch as [lane work](../orchestration/references/lane-work.md#delegated-work)
-  describes, including its worktree-removal caveat.
+  verifier can reuse it, minding the worktree-removal caveat
+  [lane work](../orchestration/references/lane-work.md#delegated-work) describes.
 
 ## The brief
 
@@ -274,18 +270,14 @@ These are the reviewer's own rules, whichever family runs the pass.
   that cannot help, and unbounded retention. Where a `puck scan` analyzer
   covers one, run it over the touched paths. A finding of a new shape is also
   a proposal for that page.
-- Deliver the findings where the brief's tree part says. A pass whose file
-  outlives it (a `reviewer` in the lead's checkout, a Codex lane with write
-  access, an Antigravity lane in a worktree the lead created) writes them to
-  the path the brief names; without the Write tool, use PowerShell
+- Deliver the findings where the brief's tree part says
+  ([lane work](../orchestration/references/lane-work.md#delegated-work) holds
+  which launches can write a file that outlives them). A pass that writes a
+  findings file without the Write tool uses PowerShell
   `Set-Content -LiteralPath <path> -Value @'...'@` (a single-quoted here-string
-  expands nothing). Its hand-back repeats them in short and never replaces the
-  file, because a read-only lane makes no commit and its hand-back alone can be
-  lost. A Claude pass given a worktree of its own, or a Codex pass launched
-  read-only, cannot write such a file (the harness removes that worktree when
-  the pass ends, and the read-only sandbox writes nothing), so it puts its
-  findings in full in its hand-back or final message and writes no findings
-  file ([lane work](../orchestration/references/lane-work.md#delegated-work)).
+  expands nothing), and its hand-back repeats the findings in short without
+  replacing the file. A pass that cannot write such a file puts its findings
+  in full in its hand-back or final message.
 - A review-and-fix pass reports every finding with its severity and
   `file:line`, fixes what is local and clear in its own tree, and leaves the
   rest open in its end list, as its instructions block says.
