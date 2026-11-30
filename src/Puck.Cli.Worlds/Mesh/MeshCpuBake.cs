@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Collections.Concurrent;
 
 using Puck.SdfVm;
@@ -134,7 +133,6 @@ public static class MeshCpuBake {
 
         foreach (var lattice in batch.Lattices) {
             var start = first;
-            var request = lattice;
 
             first += lattice.OutputBytes;
             if (!fields.TryGetValue(key: lattice.Selector, value: out var program)) {
@@ -145,9 +143,8 @@ public static class MeshCpuBake {
             }
             if (evaluations is not null) { evaluations[lattice.Selector] = (evaluations.GetValueOrDefault(key: lattice.Selector) + lattice.Taps); }
 
-            var spacing = SdfMeshCpuField.TapSpacing(requested: lattice.TapSpacing);
-
             if ((taps is not null) && lattice.Gradients) {
+                var spacing = SdfMeshCpuField.TapSpacing(requested: lattice.TapSpacing);
                 var tally = taps.GetValueOrDefault(key: lattice.Selector, defaultValue: MeshCpuTaps.None);
 
                 taps[lattice.Selector] = new MeshCpuTaps(
@@ -157,21 +154,7 @@ public static class MeshCpuBake {
                 );
             }
 
-            _ = Parallel.For(
-                fromInclusive: 0,
-                toExclusive: lattice.Samples,
-                localInit: () => SdfMeshCpuField.Tapped(field: new SdfFieldEvaluator(program: program, reading: SdfFieldReading.Render)),
-                body: (local, state, tapped) => {
-                    var position = request.SampleAt(local: local);
-                    var value = SdfMeshCpuField.Sample(field: tapped.Field, material: out var material, point: position);
-                    var gradient = request.Gradients && !request.Points.IsEmpty
-                        ? SdfMeshBakeTaps.Gradient(field: tapped.Read, point: position, spacing: spacing) : Vector3.Zero;
-                    request.WriteSample(bytes.AsSpan(start, request.OutputBytes), local, value, material, gradient);
-
-                    return tapped;
-                },
-                localFinally: static _ => { }
-            );
+            SdfMeshCpuField.Answer(field: program, lattice: lattice, output: bytes, offset: start);
         }
 
         return bytes;

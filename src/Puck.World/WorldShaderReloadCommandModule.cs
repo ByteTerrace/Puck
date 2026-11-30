@@ -39,6 +39,39 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
+            name: "world.shaders.bake-capture",
+            description: "Captures the world residency's next mesh bake batch that asks for gradients into a file, for puck shaders replay-bake to run the gradient kernel again on the same inputs with any SPIR-V and compare every sample with the CPU: <path> arms it, <path> miss arms it to pass over every batch whose device samples match the CPU's in distance with no error sample (a distance of +0 with a zero gradient) and take the first that misses, lattice <selector> takes only a batch holding a lattice of that group, status reports the latest. The bake is deterministic, so a cold-store boot of the same document captures the same inputs for the same selector on any machine: a capture is reproduced by its document and selector, never shipped (the Moth lab's group -211 is one the RADV spill miscompiles at -O3). The file holds the pass block, the program's words, the dynamic transforms, the sampled table, the point table and the instance masks the kernel read, the samples the device wrote, and the CPU's answer to each lattice with gradients (the field of its group, sampled and tapped as puck mesh audit --cpu does). A capture is taken only while the bake has gradient batches to take: arm it before a cold bake (world.residency shows the bake's progress).",
+            handler: (_, args) => {
+                if (renderProbe.Residency is not { } residency) { return CommandResult.Error(output: "[world.shaders.bake-capture: renderer not ready]"); }
+                if ((args.Count == 1) && args.Is(index: 0, value: "status")) {
+                    return new CommandResult(Output: $"[world.shaders.bake-capture: armed={(residency.BakeCapture.Armed ? "yes" : "no")} skipped={residency.BakeCapture.Skipped} latest={(residency.BakeCapture.Latest ?? "none")}]");
+                }
+                const string Usage = "[world.shaders.bake-capture: <path> [miss] [lattice <selector>]|status]";
+
+                if (args.Count < 1) { return CommandResult.Error(output: Usage); }
+
+                var untilMiss = false;
+                int? selector = null;
+
+                for (var index = 1; (index < args.Count); index++) {
+                    if (args.Is(index: index, value: "miss")) {
+                        untilMiss = true;
+                    } else if (args.Is(index: index, value: "lattice") && ((index + 1) < args.Count) && int.TryParse(s: args[index + 1].ToString(), style: System.Globalization.NumberStyles.AllowLeadingSign, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var parsed)) {
+                        selector = parsed;
+                        index++;
+                    } else {
+                        return CommandResult.Error(output: Usage);
+                    }
+                }
+
+                var path = Path.GetFullPath(path: args[0].ToString());
+
+                residency.BakeCapture.Arm(note: $"document={source.SourcePath ?? "unknown"} residency={residency.Name}", path: path, selector: selector, untilMiss: untilMiss);
+                return new CommandResult(Output: $"[world.shaders.bake-capture: armed path={path} until-miss={(untilMiss ? "yes" : "no")} lattice={(selector?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "any")}]");
+            });
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Unbindable,
             name: "world.shaders.tier",
             description: "Selects which tier shades authored programs: [automatic|interpreted]. automatic uses each program's published kernels as they arrive and interprets pending programs; interpreted forces the interpreter. A glass pixel whose interfaces use different programs remains interpreted. Changing the tier re-renders shading; specialization continues in either mode.",
             handler: (_, args) => {

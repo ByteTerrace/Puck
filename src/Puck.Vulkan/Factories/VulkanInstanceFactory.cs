@@ -39,6 +39,8 @@ public sealed class VulkanInstanceFactory : IVulkanInstanceFactory {
     // level its VK_EXT_layer_settings declares the layer settings that turn on NVIDIA's best practices.
     private IReadOnlyList<string> BuildExtensionNames(NativeDisplayKind displayKind, GpuValidation validation) {
         string[] surfaceExtensions = displayKind switch {
+            // A headless instance presents nothing, so it asks for no surface extension.
+            NativeDisplayKind.Headless => [],
             NativeDisplayKind.Vi => [.. CommonExtensions, "VK_NN_vi_surface",],
             NativeDisplayKind.Wayland => [.. CommonExtensions, "VK_KHR_wayland_surface",],
             NativeDisplayKind.Win32 => [.. CommonExtensions, "VK_KHR_win32_surface",],

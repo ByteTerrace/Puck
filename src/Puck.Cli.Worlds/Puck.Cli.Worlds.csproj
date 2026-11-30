@@ -19,6 +19,9 @@
         <ProjectReference Include="../Puck.Embeddings/Puck.Embeddings.csproj" />
         <ProjectReference Include="../Puck.HumbleGamingBrick.Forge/Puck.HumbleGamingBrick.Forge.csproj" />
         <ProjectReference Include="../Puck.HumbleGamingDeck.Forge/Puck.HumbleGamingDeck.Forge.csproj" />
+        <!-- mesh replay-bake runs a bake kernel on a headless Vulkan device. -->
+        <ProjectReference Include="../Puck.Platform/Puck.Platform.csproj" />
+        <ProjectReference Include="../Puck.Vulkan.Presentation/Puck.Vulkan.Presentation.csproj" />
         <ProjectReference Include="../Puck.World.Client/Puck.World.Client.csproj" />
         <ProjectReference Include="../Puck.World.Machines/Puck.World.Machines.csproj" />
         <ProjectReference Include="../Puck.World.Server/Puck.World.Server.csproj" />

@@ -34,13 +34,15 @@ public static class MeshCommand {
     // The member poses a group whose operands --pose moved takes: none, since a group that reads an operand has no skin.
     private static readonly IReadOnlyDictionary<int, Puck.SignedDistance.DynamicTransform> NoPoses = new Dictionary<int, Puck.SignedDistance.DynamicTransform>();
 
-    /// <summary>Creates the <c>mesh</c> verb and its <c>audit</c>, <c>preview</c>, <c>scene</c> and <c>identity</c> subverbs.</summary>
+    /// <summary>Creates the <c>mesh</c> verb and its <c>audit</c>, <c>preview</c>, <c>scene</c>, <c>identity</c> and
+    /// <c>replay-bake</c> subverbs.</summary>
     /// <returns>The verb.</returns>
     public static Command Create() => new(description: "Inspect the meshes the baked-mesh path stores.", name: "mesh") {
         AuditCommand(),
         MeshPreviewCommand.Create(),
         MeshSceneCommand.Create(),
         MeshIdentityCommand.Create(),
+        MeshReplayBakeCommand.Create(),
     };
 
     private static Command AuditCommand() {
