@@ -17,7 +17,9 @@ public enum HostFramePhase {
     Commands,
     /// <summary>The fixed-step simulation's whole steps.</summary>
     Simulate,
-    /// <summary>The presenter's frame start: its wait for the previous frame's GPU work.</summary>
+    /// <summary>The frame's start: the process account's memory service (<see cref="DeviceMemoryReadings.Refresh"/>,
+    /// charged apart by <see cref="HostFrameTimeline.NoteMemoryService"/>) and the presenter's wait for the previous
+    /// frames' GPU work.</summary>
     Begin,
     /// <summary>The render root's frame.</summary>
     Produce,
@@ -50,6 +52,8 @@ public sealed class HostFrameTimeline {
     private readonly long[] m_allocated = new long[Capacity];
     private readonly long[] m_threadAllocated = new long[Capacity];
     private readonly long[] m_produceBlocked = new long[Capacity];
+    // The memory service's parts each iteration's start ran (NoteMemoryService), in the timeline's ticks.
+    private readonly DeviceMemoryService[] m_memory = new DeviceMemoryService[Capacity];
     private readonly HostFrameWorkTimes[] m_workParts = new HostFrameWorkTimes[Capacity];
     private readonly long[] m_open = new long[PhaseCount];
     private readonly long[] m_tickCosts = new long[Capacity];
@@ -72,6 +76,7 @@ public sealed class HostFrameTimeline {
     private long m_threadAllocatedStart;
     private long m_blockedAtMark;
     private long m_openProduceBlocked;
+    private DeviceMemoryService m_openMemory;
     private int m_openSteps;
     private long m_openLate;
     private long m_openControlGap;
@@ -168,6 +173,7 @@ public sealed class HostFrameTimeline {
             m_allocated[slot] = (allocated - m_allocatedStart);
             m_threadAllocated[slot] = (threadAllocated - m_threadAllocatedStart);
             m_produceBlocked[slot] = m_openProduceBlocked;
+            m_memory[slot] = m_openMemory;
             m_workParts[slot] = FrameWork.Times;
             m_steps[slot] = m_openSteps;
             m_late[slot] = m_openLate;
@@ -218,6 +224,7 @@ public sealed class HostFrameTimeline {
         m_openControlGap = 0L;
         m_openBesideStep = false;
         m_openProduceBlocked = 0L;
+        m_openMemory = default;
         m_iterationStart = now;
         m_phaseStart = now;
         m_pauseStart = pause;
@@ -242,6 +249,20 @@ public sealed class HostFrameTimeline {
         }
         m_phaseStart = now;
         m_blockedAtMark = blocked;
+    }
+    /// <summary>Records the parts of the process account's memory service the iteration's start ran
+    /// (<see cref="DeviceMemoryReadings.Refresh"/>), which <see cref="HostFramePhase.Begin"/> holds beside the presenter's
+    /// wait for the frame queue, so a long start names which it was. Moves no phase.</summary>
+    /// <param name="service">The service's parts, in <see cref="Stopwatch"/> timestamp ticks.</param>
+    public void NoteMemoryService(DeviceMemoryService service) {
+        var scale = ((double)m_frequency / Stopwatch.Frequency);
+
+        m_openMemory = new DeviceMemoryService(
+            Owners: (m_openMemory.Owners + ((long)(service.Owners * scale))),
+            Read: (m_openMemory.Read + ((long)(service.Read * scale))),
+            Reserve: (m_openMemory.Reserve + ((long)(service.Reserve * scale))),
+            Trim: (m_openMemory.Trim + ((long)(service.Trim * scale)))
+        );
     }
     /// <summary>Records one control phase (a console drain): the gap since the previous one is charged to the iteration
     /// it ends in, which keeps its longest. The control gap bounds how late a console line, an MCP call or an input
@@ -479,7 +500,7 @@ public sealed class HostFrameTimeline {
             builder.Append(value: '\n');
             builder.Append(
                 provider: CultureInfo.InvariantCulture,
-                handler: $"  #{indices[i]} {intervals[i]:0.00} ms{((i == busiestAt) ? " (busiest)" : "")}: input={Milliseconds(ticks: m_phases[phases]):0.00} commands={Milliseconds(ticks: m_phases[(phases + 1)]):0.00} simulate={Milliseconds(ticks: m_phases[(phases + 2)]):0.00} ({m_steps[slot]} steps) begin={Milliseconds(ticks: m_phases[(phases + 3)]):0.00} produce={Milliseconds(ticks: m_phases[(phases + 4)]):0.00} (fence {Milliseconds(ticks: m_produceBlocked[slot]):0.00}) present={Milliseconds(ticks: m_phases[(phases + 5)]):0.00} wait={Milliseconds(ticks: m_phases[(phases + 6)]):0.00} (late {Milliseconds(ticks: m_late[slot]):0.00}) gc={m_collections[(slot * 3)]}/{m_collections[((slot * 3) + 1)]}/{m_collections[((slot * 3) + 2)]} pause={TimeSpan.FromTicks(value: m_pauses[slot]).TotalMilliseconds:0.00} allocated={m_allocated[slot]} thread-allocated={m_threadAllocated[slot]}"
+                handler: $"  #{indices[i]} {intervals[i]:0.00} ms{((i == busiestAt) ? " (busiest)" : "")}: input={Milliseconds(ticks: m_phases[phases]):0.00} commands={Milliseconds(ticks: m_phases[(phases + 1)]):0.00} simulate={Milliseconds(ticks: m_phases[(phases + 2)]):0.00} ({m_steps[slot]} steps) begin={Milliseconds(ticks: m_phases[(phases + 3)]):0.00} (memory read {Milliseconds(ticks: m_memory[slot].Read):0.00} reserve {Milliseconds(ticks: m_memory[slot].Reserve):0.00} owners {Milliseconds(ticks: m_memory[slot].Owners):0.00} trim {Milliseconds(ticks: m_memory[slot].Trim):0.00}) produce={Milliseconds(ticks: m_phases[(phases + 4)]):0.00} (fence {Milliseconds(ticks: m_produceBlocked[slot]):0.00}) present={Milliseconds(ticks: m_phases[(phases + 5)]):0.00} wait={Milliseconds(ticks: m_phases[(phases + 6)]):0.00} (late {Milliseconds(ticks: m_late[slot]):0.00}) gc={m_collections[(slot * 3)]}/{m_collections[((slot * 3) + 1)]}/{m_collections[((slot * 3) + 2)]} pause={TimeSpan.FromTicks(value: m_pauses[slot]).TotalMilliseconds:0.00} allocated={m_allocated[slot]} thread-allocated={m_threadAllocated[slot]}"
             );
         }
 
