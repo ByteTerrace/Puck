@@ -21,9 +21,9 @@ data costs.
 | Which loop costs the frame? | `dotnet-trace collect -p <pid> --profile dotnet-sampled-thread-time` | Sampled frame-thread stacks; charge `Thread.PollGC` samples to the caller's loop ([review discipline](../SKILL.md#review-discipline)). |
 | Is it cache misses or stalls? | `AMDuProfPcm -m ipc,l1,l2,cache_miss -c core=<n> -C -- <program>` on an AMD CPU (`<AMDuProf install>/bin`; metric names from its `-h`) | Per-core IPC and miss counts for a pinned harness. |
 
-Take counts first and timings beside them on a quiet machine, as the
-[skill](../SKILL.md) says. A pause time on a loaded machine is an observation,
-not a verdict.
+Take counts first; a timing beside them is the lead's, in its quiet window, as
+the [skill](../SKILL.md) says. A pause time on a loaded machine is an
+observation, not a verdict.
 
 Read allocation ticks and GC suspension/restart events from the raw `.nettrace`
 (for example with TraceEvent's `TraceLog`); a speedscope conversion is a CPU
@@ -135,8 +135,8 @@ the order it reads them, and what it never reads lives elsewhere.
   bounds and centroids in separate arrays (`m_lows`, `m_highs`, `m_centroids` in `SdfMeshIrradianceScene.Hierarchy`); `SdfMesh` keeps positions, normals, indices and materials apart
   ([`SdfMesh.Held`](../../../../src/Puck.SdfVm/SdfMesh.Restore.cs): `Positions`, `Normals`, `Indices`), so the trace
   copies only the traced level's positions and indices, the vertices that level reaches,
-  and the mesh's own planes go once read (a resident copy of the debug world's meshes
-  is about 0.9 GB).
+  and the mesh's own planes go once read (a large world's resident meshes run to
+  most of a gigabyte).
 - **Keep cold state off the hot path.** A step captures a 46-field
   [`WorldBodyIntegrationResidue`](../../../../src/Puck.World.Server/WorldBodyIntegrationResidue.cs) plus transfer state for every body every step
   ([`WorldBody.CaptureMotion`](../../../../src/Puck.World.Server/WorldBody.SweepRefusal.cs)),
@@ -165,7 +165,8 @@ by value, captured into a snapshot or copied out of a collection repeats it.
   ([gpu-cost](../../rendering/references/gpu-cost.md#coalesce-memory-access)).
 - **Read in place.** Pass a large struct by `in` or `ref readonly`, keep it
   `readonly` so the compiler makes no defensive copy, and iterate with
-  `ref readonly var x = ref array[i]` as the scene walk does (`:307`).
+  `ref readonly var x = ref array[i]` as the scene walk does
+  (`SdfMeshIrradianceScene.Walk`).
 
 Sources: Microsoft's design guidelines advise a struct only under 16 bytes
 ([MS-STRUCT]), while its performance guidance keeps larger structs and avoids
@@ -230,8 +231,8 @@ way.
 
 ## Touch the bytes once
 
-Memory bandwidth bounds a loop that streams more than the caches hold: the
-debug world's mesh region runs to gigabytes; its published bake payloads use native
+Memory bandwidth bounds a loop that streams more than the caches hold: a large
+world's mesh region runs to gigabytes; its published bake payloads use native
 storage through the host's `IAllocator`.
 
 - **In Puck.** A layout that moves placed meshes when one lands rewrites the
