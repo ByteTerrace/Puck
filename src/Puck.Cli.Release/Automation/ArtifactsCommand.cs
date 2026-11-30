@@ -376,7 +376,7 @@ public static class ArtifactsCommand {
             .ToArray();
 
         if (reports.Length == 0) { throw new InvalidDataException(message: $"No coverage reports under {results}."); }
-        var hardwareOnly = CoverageReport.ParseHardwareOnly(text: File.ReadAllText(path: Path.Combine(path1: root, path2: CoverageReport.HardwareOnlyList)));
+        var hardwareOnly = CliText.PathList(text:File.ReadAllText(path: Path.Combine(path1: root, path2: CoverageReport.HardwareOnlyList)));
         var projects = System.Xml.Linq.XDocument.Load(uri: Path.Combine(path1: root, path2: "Puck.slnx"))
             .Descendants(name: "Project")
             .Select(selector: static project => (((string?)project.Attribute(name: "Path")) ?? ""))

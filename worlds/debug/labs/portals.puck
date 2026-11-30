@@ -6,8 +6,9 @@
 // stands twelve of the same portal (../gallery/portals.puck).
 //
 // Boot it with `--world worlds/debug/labs/portals.puck`; the gallery's lab wing reaches it through its door
-// `lab-portals`, and the `arrival` frame behind the seat leads back there. Its small library is a few showcase worlds and
-// two labs, each a document named from this lab's own directory.
+// `lab-portals`, and the `arrival` frame behind the seat leads back there. Its small library is five of the other labs,
+// each a document named from this lab's own directory, and a world that does not exist. It names none of the debug
+// world's showcase worlds, whose ways back lead into the debug world (build/HeldWorlds.txt).
 
 schema: "puck.world.definition.v1"
 basis: "../stage"
@@ -35,9 +36,9 @@ labText()
 // this directory. The last entry names a world that does not exist, so choosing it shows the fallback: the portal
 // cannot reach it, and stands a mirror instead, for its glass and its crossing alike.
 let labLibrary = [
-  portalEntry(destination: "garden", document: "../garden", fallback: "#FF9A4D", title: "THE GARDEN", note: "A sunset plot beyond the glass. Walk or jump in; the frame behind you leads back.")
-  portalEntry(destination: "night", document: "../night", fallback: "#070B16", title: "THE NIGHT FIELD", note: "A snowfield under the stars. Step in; turn round to come back.")
-  portalEntry(destination: "city", document: "../city", fallback: "#E8C48A", title: "THE CITY", note: "A town on a river bend, its market, terraces, works and quay.")
+  portalEntry(destination: "lab-surface", document: "surface", fallback: "#8C8A86", title: "SURFACE LAB", note: "Relief panels near, middle and far down a long fogged sight line toward a low sun.")
+  portalEntry(destination: "lab-climbing", document: "climbing", fallback: "#8C8A86", title: "CLIMBING LAB", note: "Holdable faces, the gallery's rope net and its climbing wall as far up as a ledge.")
+  portalEntry(destination: "lab-seating", document: "seating", fallback: "#8C8A86", title: "COMPATIBILITY LAB", note: "Six dinner guests and three tables under pairwise rules.")
   portalEntry(destination: "lab-shapes", document: "shapes", fallback: "#8C8A86", title: "SHAPE LAB", note: "One display station holding the whole catalog.")
   portalEntry(destination: "lab-light", document: "light", fallback: "#8C8A86", title: "LIGHT LAB", note: "A room a subject: occluders, a dark room of bulbs, stained glass, the magic barrier, haze.")
   portalEntry(destination: "nowhere", document: "nowhere", title: "NOWHERE", note: "A world that does not exist: the portal cannot reach it and falls back to the mirror.")

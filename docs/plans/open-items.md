@@ -560,13 +560,6 @@ instance of an item below, so each fix also closes that item:
     region, sweep search) or analytically (ellipse, cell noise), so CPU and GPU
     gradients still differ near creases on those: give the fixed-point dual
     the same local-tap rule, or exact duals;
-  - the gallery's portal and sky sessions to debug-world places (sun, city,
-    globe, night, the moon's sky) are still refused, now on
-    `seatModes[1].states[1].possess` holding text where the schema takes a
-    list. The structural defect is that nothing validates a destination a
-    gallery root reaches: `puck compile --validate` on a root should validate
-    every document its portals, screens and adjacencies resolve to, so drift in
-    `debug.puck` fails where the gallery is checked, not at runtime;
   - a cold `gallery-quick` run reached only 217 iterations in its 600 s limit
     and left every chapter unmeasured. The machine was busy, so it is no
     verdict, but a fresh World that cannot finish a one-minute route in ten
@@ -3802,15 +3795,19 @@ door frames. Nothing of the plan is built.
 - [high] The way home travels with the traveller (the owner's rulings,
   [decision](../decisions/play.md#portals-and-their-panels), "Designed, not
   built"). Today a destination's `arrival` frame names one counterpart in one
-  document (the garden's leads to `painting-garden` in `debug`), so a traveller
-  who reached the garden through the portal lab comes home to the debug world's
-  painting wing. Build the carried origin record (a bounded stack on the
+  document (a lab's leads to its door `lab-<id>` in `gallery-root`), so a
+  traveller who reached a lab through the portal lab comes home to the gallery's
+  lab wing, and one who reached it from the debug world's lab wing comes home to
+  the gallery root. The same limit keeps the debug world's showcase paintings
+  out of the gallery root: each showcase world's way back names `debug`, which
+  no gallery root reaches while `build/HeldWorlds.txt` holds it. Build the
+  carried origin record (a bounded stack on the
   mobility identity, in custody and checkpoints), a `$origin` route and a
   `portal.return [all]` verb beside `$self`, a transfer to an existing named
   instance with no destinations row, and a fallback to the home world's arrival
   when the origin is gone; then make the destination worlds' and labs' way-back
   frames origin routes, so no destination names its caller. Check: a crossing
-  from the portal lab into the garden and back lands before the lab's portal, in
+  from the portal lab into the shape lab and back lands before the lab's portal, in
   the lab's instance; with the lab stopped, it lands at the traveller's home
   arrival.
 - [medium] A federated portal group as a library entry (the owner's rulings,

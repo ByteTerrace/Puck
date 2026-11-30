@@ -15,18 +15,6 @@ public static class CoverageReport {
     /// <summary>The repository-relative path of the hardware-only list.</summary>
     public const string HardwareOnlyList = "build/CoverageHardwareOnly.txt";
 
-    /// <summary>Reads the hardware-only list: one repository-relative file or directory prefix per line, with <c>#</c>
-    /// starting a comment.</summary>
-    /// <param name="text">The list's text.</param>
-    /// <returns>The prefixes, with forward slashes.</returns>
-    public static IReadOnlyList<string> ParseHardwareOnly(string text) => [.. text
-        .Split(separator: '\n')
-        .Select(selector: static line => {
-            var comment = line.IndexOf(value: '#');
-
-            return Puck.Abstractions.PuckPaths.Slashed(path: ((comment < 0) ? line : line[..comment]).Trim());
-        })
-        .Where(predicate: static line => (line.Length != 0))];
     /// <summary>Returns whether a repository-relative <c>src/</c> path lies in a verification harness: a project whose
     /// name ends <c>.Post</c> (the emulator batteries and their shared scaffold). A harness is test infrastructure that
     /// the suites run, not engine code, so its lines are neither measured nor required.</summary>
@@ -138,7 +126,7 @@ public static class CoverageReport {
     /// grouped into ranges by file, and every live project directory no run loaded a line of.</summary>
     /// <param name="files">The merged coverage (<see cref="Merge"/>).</param>
     /// <param name="projects">The live <c>src/</c> project directories, repository-relative.</param>
-    /// <param name="hardwareOnly">The hardware-only prefixes (<see cref="ParseHardwareOnly"/>).</param>
+    /// <param name="hardwareOnly">The hardware-only prefixes (<see cref="CliText.PathList"/> over <see cref="HardwareOnlyList"/>).</param>
     /// <param name="writer">The report's destination.</param>
     /// <returns><see langword="true"/> when every measured line outside the hardware-only list is covered and every project
     /// outside it was loaded.</returns>

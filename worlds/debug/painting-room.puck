@@ -1,0 +1,234 @@
+// The painting wing's room: the south aisle of the gallery's level 0 from x 30 to the east wall, in the building's frame
+// (gallery/layout.puck, gallery.md), open to the nave through the arcade, with the paintings that lead within the world
+// that stands it. Every root that stands the wing imports this document: the gallery booted alone (gallery-root.puck),
+// and the debug world through its showcase paintings (paintings.puck), which hang the paintings onto other worlds on
+// the same walls. paintings.md beside it says how to get in, what each painting does and how to get out.
+//
+// Two fins stand out from the south wall and make the wing two courts:
+//
+//   east fin, east face         one of two paintings facing each other: step into either and step out of the other
+//   east wall                   the other of the facing pair
+//   floor and ceiling           the endless fall, at layout.puck's `fallPlan`: a painting in the floor under its twin
+//                               in the ceiling, so a body that steps onto the floor glass drops out of the ceiling glass
+//                               still falling, and falls through the floor again, forever; level 1's floor is holed
+//                               over the ceiling twin and railed (gallery/shell.puck)
+//
+// Every painting stands under the building's root placement. A wall painting hangs on its wall's face and its canvas
+// reaches the floor, so a body's feet cross the glass. The wall behind the glass holds nothing back while the body
+// stands in the opening (Puck.World.Server.WorldPortalHoleContactField). Each painting here leads to the destination
+// `self`, which the importing root references as its own document, so the transfer resolves to the running World
+// rather than a second copy of it.
+
+import "../standard/bounds"
+import "../standard/portal"
+import "gallery/layout"
+import "painting-frames"
+
+// The two faces of the pair that leads across the room, each into the other in this world itself.
+function selfRoute(counterpart) = {
+  destination: "self"
+  counterpart: counterpart
+  fallback: portalFallbackSelf
+  title: "ACROSS THE ROOM"
+  note: "Step in and you step out of its twin on the far wall, facing out."
+}
+
+let linkPortals = paintingPortals([
+  { name: "link-west", x: (courtFins[1] + galleryWall), z: 2.4, yaw: 270, look: brass, to: selfRoute("painting-link-east/glass") }
+  { name: "link-east", x: courtFins[2], z: 2.4, yaw: 90, look: brass, to: selfRoute("painting-link-west/glass") }
+])
+
+// The floor and ceiling paintings of the endless fall (layout.puck's `fallPlan`) stand over the same point; the ceiling
+// one hangs under the slab, in the hole level 1's floor leaves over it, and a balustrade rings that hole
+// (gallery/shell.puck). Each is a canvas lying flat rather than hung, so each is a creation of its own here, wearing
+// the module's face.
+let fallHalf = 1.12
+let canvasRim = portalCanvasRim
+// Shape rotations, as authored quaternions [x, y, z, w]: a quarter turn about +X lays a canvas (its +Z face) flat. The
+// floor turns it to face up and the ceiling to face down; the ceiling placement's half turn about up then lines its right
+// and up axes with the floor's, so a crossing keeps the traveller's heading.
+let faceUp = [0.707107, 0, 0, 0.707107]
+let faceDown = [-0.707107, 0, 0, 0.707107]
+// The fall paintings' palette slots.
+let paintGilt = 0
+let paintLip = 1
+let paintBlack = 2
+let paintBoard = 3
+let paintInk = 4
+let fallPalette = [portalGiltRow, portalLipRow, portalBlackRow, portalBoardRow, portalInkRow]
+
+// The fins' palette: a warm stone a shade under the hall's cream, so the wing reads as its own room and still carries its
+// fixtures' light (gallery/gallery.puck's wingDownlights and wingWashes) about each canvas, and a dark skirting. Every
+// piece is a box rather than a subtraction, so a body beside a fin meets analytic boxes rather than a carve's field solve.
+let wingWall = 0
+let wingTrim = 1
+let wingPalette = [
+  { color: "#D8D2C6", roughness: 0.85, specular: 0.04 }
+  { color: "#1B1F25", roughness: 0.6, specular: 0.15 }
+]
+
+// The world itself, which the pair across the room and the endless fall lead into: the importing root names the
+// reference `self` to its own document.
+destinations [{ durability: persisted, name: "self", reference: "self", scope: global }]
+
+state {
+  world {
+    portalState(portals: linkPortals)
+  }
+}
+
+prototypes {
+  // The wing's three fins, each a wall standing out from the south wall to the slab above.
+  prototype "wing-fins" {
+    document {
+      name: "wing-fins"
+      schema: "puck.creation.v2"
+      palette: wingPalette
+      for (x, n) in courtFins {
+        boundsBox(
+          label: $"fin-{n}",
+          x0: x,
+          x1: (x + galleryWall),
+          y0: wingFloor,
+          y1: wingTop,
+          z0: galleryWall,
+          z1: (galleryWall + courtFinLength),
+          slot: wingWall
+        )
+        boundsBox(
+          label: $"fin-skirting-{n}",
+          x0: (x - 0.02),
+          x1: ((x + galleryWall) + 0.02),
+          y0: wingFloor,
+          y1: 0.2,
+          z0: galleryWall,
+          z1: ((galleryWall + courtFinLength) + 0.02),
+          slot: wingTrim
+        )
+      }
+    }
+  }
+
+  portalPrototypes(portals: linkPortals)
+
+  // The floor painting of the endless fall: a gilt square lying flat, its canvas a hand proud of the floor, with a
+  // plaque lying on the floor before it, read from the south.
+  prototype "painting-fall-floor" {
+    document {
+      behavior {
+        faces [{ name: "glass", shapeId: 0 }]
+      }
+      name: "painting-fall-floor"
+      schema: "puck.creation.v2"
+      palette: fallPalette
+      shape Box "rim" {
+        material: paintBlack
+        position [0, 0, 0]
+        rotation: compose(faceUp, rotate([0, 1, 0], 180))
+        scale [fallHalf, fallHalf, 0.04]
+      }
+      shape Box "opening" {
+        blend: Subtraction
+        material: paintBlack
+        position [0, 0, 0]
+        rotation: faceUp
+        scale [(fallHalf - canvasRim), (fallHalf - canvasRim), 0.3]
+      }
+      flatRing(label: "lip", ix: fallHalf, w: 0.05, y0: 0, y1: 0.05, slot: paintLip)
+      flatRing(label: "border", ix: (fallHalf + 0.05), w: 0.22, y0: 0, y1: 0.07, slot: paintGilt)
+      boundsBox(label: "plaque", x0: -0.5, x1: 0.5, y0: 0, y1: 0.02, z0: -2.15, z1: -1.55, slot: paintBoard)
+      textRuns [
+        {
+          text: "THE ENDLESS FALL"
+          position [0, 0.02, -1.98]
+          rotation: compose(faceUp, rotate([0, 1, 0], 180))
+          emHeight: 0.07
+          depth: 0.004
+          mode: "emboss"
+          material: paintInk
+          align: "center"
+          maxWidth: 0.94
+        }
+        {
+          text: "Step onto the glass and you fall, out of the ceiling and through the floor again. Backspace or L3 gets you out."
+          position [0, 0.02, -1.86]
+          rotation: compose(faceUp, rotate([0, 1, 0], 180))
+          emHeight: 0.03
+          depth: 0.003
+          mode: "emboss"
+          material: paintInk
+          align: "center"
+          maxWidth: 0.94
+          lineSpacing: 1.15
+        }
+      ]
+    }
+  }
+
+  // The ceiling painting of the endless fall: the floor's twin hung face down under the slab.
+  prototype "painting-fall-ceiling" {
+    document {
+      behavior {
+        faces [{ name: "glass", shapeId: 0 }]
+      }
+      name: "painting-fall-ceiling"
+      schema: "puck.creation.v2"
+      palette: fallPalette
+      shape Box "rim" {
+        material: paintBlack
+        position [0, 0, 0]
+        rotation: compose(faceDown, rotate([0, 1, 0], 180))
+        scale [fallHalf, fallHalf, 0.04]
+      }
+      shape Box "opening" {
+        blend: Subtraction
+        material: paintBlack
+        position [0, 0, 0]
+        rotation: faceDown
+        scale [(fallHalf - canvasRim), (fallHalf - canvasRim), 0.3]
+      }
+      flatRing(label: "lip", ix: fallHalf, w: 0.05, y0: -0.05, y1: 0, slot: paintLip)
+      flatRing(label: "border", ix: (fallHalf + 0.05), w: 0.22, y0: -0.07, y1: 0, slot: paintGilt)
+    }
+  }
+}
+
+placements {
+  placement "wing-fins" {
+    prototype: "wing-fins"
+    parent: "gallery"
+    position [0, 0, 0]
+    solid
+  }
+
+  portalPlacements(portals: linkPortals)
+
+  placement "painting-fall-floor" {
+    prototype: "painting-fall-floor"
+    parent: "gallery"
+    position [fallPlan[0], wingFloor, fallPlan[1]]
+    portalFace(destination: "self", counterpart: "painting-fall-ceiling/glass", fallback: portalFallbackSelf)
+  }
+
+  placement "painting-fall-ceiling" {
+    prototype: "painting-fall-ceiling"
+    parent: "gallery"
+    position [fallPlan[0], (wingTop - 0.03), fallPlan[1]]
+    yawDegrees: 180
+    portalFace(destination: "self", counterpart: "painting-fall-floor/glass", fallback: portalFallbackSelf)
+  }
+}
+
+// A spawn point where the lobby meets the wing, looking east along the south wall, one before the pair across the room
+// and one beside the endless fall, each in the building's frame. The chase camera keeps its place behind the body (4 m
+// back along its heading).
+spawnPoints [
+  { id: "painting-room", parent: gallery, position [(courtWest + 1.5), wingFloor, 6.8], yawDegrees: 300 }
+  {
+    id: "portal-link"
+    parent: gallery
+    position [((courtFins[1] + galleryWall) + 3.2), wingFloor, 2.4]
+    yawDegrees: 90
+  }
+  { id: "portal-fall", parent: gallery, position [fallPlan[0], wingFloor, (fallPlan[1] + 3.2)], yawDegrees: 0 }
+]

@@ -1312,7 +1312,7 @@ the check. Picks must identify the witness or its carried surface, not an
 unrelated wall; aim the pick from the inspected geometry if the center ray
 misses the narrow keel.
 
-The west painting's wall is `wingX0` plus `canvasProud` in `paintings.puck`,
+The west painting's wall is `wingX0` plus `canvasProud` in `painting-frames.puck`,
 with counterpart on the east wall. The source and carried half must meet their
 respective glass without a lost part, and withdrawal must leave the whole body
 with no carried remnant. Inspect both sides' presented series for holes, pops

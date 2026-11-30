@@ -1,10 +1,19 @@
 # Painting wing
 
-[paintings.puck](paintings.puck) hangs its paintings in the gallery's painting
-wing, on level 0: framed canvases that are doors, as in Mario 64. Walk or jump
-into a canvas and you pass through it; until you do, its glass shows where it
-leads. Each canvas ripples like an event horizon (see
-[the ripple](#the-ripple)).
+The gallery's painting wing, on level 0, hangs framed canvases that are doors,
+as in Mario 64. Walk or jump into a canvas and you pass through it; until you
+do, its glass shows where it leads. Each canvas ripples like an event horizon
+(see [the ripple](#the-ripple)).
+
+[painting-room.puck](painting-room.puck) stands the wing's room: its fins, the
+pair across the room and the endless fall, which lead within the world that
+stands the wing; the full-size gallery root imports it, and the debug world
+through [paintings.puck](paintings.puck). That file adds the showcase paintings
+onto the debug world set's other worlds, and only the debug world imports it: each showcase world's way back leads into the debug
+world, which no gallery root reaches
+([build/HeldWorlds.txt](../../build/HeldWorlds.txt)). The frames and the rule
+that hangs a row as a portal are [painting-frames.puck](painting-frames.puck)'s,
+which both share.
 
 | Where | Painting | What it does |
 |---|---|---|
@@ -21,9 +30,9 @@ leads. Each canvas ripples like an event horizon (see
 Every painting is the standard's portal module
 ([portal.puck](../standard/portal.puck)) hung on a wall, as level 3's portals
 and the lab wing's doors are the same module standing free
-([gallery.md](gallery.md#the-portals)): a row of paintings.puck's
-`wallPaintings` names where it hangs, its frame (the look's rings round the
-canvas) and where it leads, an entry of the debug world's destinations
+([gallery.md](gallery.md#the-portals)): a row that painting-frames.puck's
+`paintingPortals` reads names where it hangs, its frame (the look's rings round
+the canvas) and where it leads, an entry of the debug world's destinations
 ([destinations.puck](destinations.puck)) or, for the pair across the room,
 this world itself. A painting leads to one world for good, so it stands no
 panel. The floor and ceiling paintings lie flat, so each is a creation of its

@@ -88,9 +88,14 @@ public static class WorldSemanticValidator {
     /// <param name="diagnostics">The bag the refusals are reported into.</param>
     /// <param name="machines">The deployment's machine vocabulary.</param>
     /// <param name="catalogFingerprint">The stable metadata fingerprint for composition under <paramref name="machines"/>.</param>
+    /// <param name="held">The full paths of documents held out of every validation but their own: a reference that
+    /// reaches one is refused as PUCK030, naming the document that holds the reference, its key and the chain of
+    /// documents from the root, and the walk does not follow the held document's own references. A held document that
+    /// is itself the root, or one <paramref name="known"/> names, is not refused. <see langword="null"/> holds none.</param>
+    /// <param name="heldBy">What holds the <paramref name="held"/> documents, named in each refusal.</param>
     /// <exception cref="ArgumentNullException"><paramref name="composedRoot"/>, <paramref name="known"/> or
     /// <paramref name="diagnostics"/> is <see langword="null"/>.</exception>
-    public static void ValidateReachedDocuments(JsonObject composedRoot, string sourcePath, IEnumerable<string> known, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines = null, string catalogFingerprint = "") {
+    public static void ValidateReachedDocuments(JsonObject composedRoot, string sourcePath, IEnumerable<string> known, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", IReadOnlyCollection<string>? held = null, string heldBy = "") {
         ArgumentNullException.ThrowIfNull(composedRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentNullException.ThrowIfNull(known);
@@ -98,11 +103,18 @@ public static class WorldSemanticValidator {
 
         var span = (((sourceMap is not null) && sourceMap.TryGetSpan(jsonPointer: "/references", span: out var references)) ? references : SourceSpan.None);
         var rootPath = Path.GetFullPath(path: sourcePath);
-        var admitted = new HashSet<string>(comparer: Puck.Abstractions.PuckPaths.Comparer) { Puck.Abstractions.PuckPaths.Normalize(path: rootPath) };
+        var rootDirectory = (Path.GetDirectoryName(path: rootPath) ?? rootPath);
+        // Every set is keyed by the document a path carries, so a reference's document file and the root's source name
+        // one document.
+        var admitted = new HashSet<string>(comparer: Puck.Abstractions.PuckPaths.Comparer) { Document(path: rootPath) };
+        var holds = new HashSet<string>(collection: (held ?? []).Select(selector: Document), comparer: Puck.Abstractions.PuckPaths.Comparer);
+        // The document each admitted one was first reached from, so a refusal names the chain that reaches it.
+        var reachedFrom = new Dictionary<string, string>(comparer: Puck.Abstractions.PuckPaths.Comparer);
+        var refused = new HashSet<(string Referrer, string Held)>();
         var pending = new Queue<(string Referrer, string? DocumentId, IEnumerable<string> Keys)>();
 
         foreach (var name in known) {
-            _ = admitted.Add(item: Puck.Abstractions.PuckPaths.Normalize(path: WorldReference.DocumentPath(neighbourKey: name, sourceDocumentId: null, sourcePath: rootPath)));
+            _ = admitted.Add(item: Document(path: WorldReference.DocumentPath(neighbourKey: name, sourceDocumentId: null, sourcePath: rootPath)));
         }
         pending.Enqueue(item: (rootPath, composedRoot["documentId"]?.GetValue<string>(), ((composedRoot["references"] as JsonArray) ?? [])
             .Select(selector: static row => (row?["document"] as JsonValue)?.GetValue<string>()).OfType<string>().ToArray()));
@@ -110,12 +122,21 @@ public static class WorldSemanticValidator {
         while (pending.TryDequeue(result: out var next)) {
             foreach (var key in next.Keys) {
                 var path = WorldReference.DocumentPath(neighbourKey: key, sourceDocumentId: next.DocumentId, sourcePath: next.Referrer);
+                var document = Document(path: path);
+
+                if (holds.Contains(item: document) && !admitted.Contains(item: document)) {
+                    if (refused.Add(item: (Document(path: next.Referrer), document))) {
+                        diagnostics.ReportError(code: PuckDiagnosticCodes.SemanticValidation, message: $"the world reaches '{Shown(path: path)}', which {heldBy} holds out of validation, through {Shown(path: next.Referrer)}'s reference '{key}' ({Chain(referrer: next.Referrer)} -> {Shown(path: path)})", span: span);
+                    }
+                    continue;
+                }
 
                 // A document that does not exist is a destination an author may name on purpose: a portal that cannot
                 // reach it falls back to its mirror. One that exists and refuses is the drift this walk exists to find.
-                if (!admitted.Add(item: Puck.Abstractions.PuckPaths.Normalize(path: path)) || !WorldDefinitionFileSource.DocumentFileExists(path: path)) {
+                if (!admitted.Add(item: document) || !WorldDefinitionFileSource.DocumentFileExists(path: path)) {
                     continue;
                 }
+                reachedFrom[document] = next.Referrer;
 
                 var neighbours = new WorldFileNeighbourResolver(baseDirectory: () => WorldDocumentPaths.DirectoryOf(documentPath: path), catalog: machines, catalogFingerprint: catalogFingerprint);
 
@@ -126,6 +147,30 @@ public static class WorldSemanticValidator {
                 }
                 pending.Enqueue(item: (path, admission.Definition.DocumentId, (admission.Definition.References ?? []).Select(selector: static row => row.Document).OfType<string>().ToArray()));
             }
+        }
+
+        // The document a path carries: its full path without the source's or the document file's suffix.
+        static string Document(string path) {
+            var full = Puck.Abstractions.PuckPaths.Normalize(path: path);
+
+            return ((WorldDocumentName.IsSourceFile(path: full) || WorldDocumentName.IsDocumentFile(path: full)) ? WorldDocumentName.OfCarrierFile(path: full) : full);
+        }
+        // A document as a refusal names it: its source where one exists, else the file the path names, from the root's
+        // directory.
+        string Shown(string path) {
+            var source = WorldDocumentName.SourceFile(name: Document(path: path));
+
+            return Puck.Abstractions.PuckPaths.Relative(path: (File.Exists(path: source) ? source : path), relativeTo: rootDirectory);
+        }
+        string Chain(string referrer) {
+            var links = new List<string> { Shown(path: referrer) };
+
+            for (var at = referrer; reachedFrom.TryGetValue(key: Document(path: at), value: out var from); at = from) {
+                links.Add(item: Shown(path: from));
+            }
+            links.Reverse();
+
+            return string.Join(separator: " -> ", values: links);
         }
     }
     /// <summary>Returns a value indicating whether <paramref name="loweredJson"/> is a ROOT — a whole world that

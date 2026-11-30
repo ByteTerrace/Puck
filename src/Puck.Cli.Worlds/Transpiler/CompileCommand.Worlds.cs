@@ -10,6 +10,24 @@ using Puck.World;
 namespace Puck.Cli.Transpiler;
 
 public static partial class CompileCommand {
+    /// <summary>The repository-relative path of the held-worlds list: the world documents a checkout holds out of every
+    /// validation but their own, one repository-relative source path per line with <c>#</c> starting a comment. A
+    /// validated root whose references reach one is refused, naming the reference
+    /// (<see cref="WorldSemanticValidator.ValidateReachedDocuments"/>).</summary>
+    public const string HeldWorldsList = "build/HeldWorlds.txt";
+
+    // The documents the checkout holding `sourcePath` holds out of validation, as full paths: none outside a checkout, or
+    // in one without the list.
+    private static IReadOnlyCollection<string> HeldWorlds(string sourcePath) {
+        if (RepositoryPaths.FindRootAbove(start: (Path.GetDirectoryName(path: Path.GetFullPath(path: sourcePath)) ?? sourcePath)) is not { } root) {
+            return [];
+        }
+        var list = Path.Combine(path1: root, path2: HeldWorldsList);
+
+        return (File.Exists(path: list)
+            ? [.. CliText.PathList(text: File.ReadAllText(path: list)).Select(selector: entry => Path.GetFullPath(path: Path.Combine(path1: root, path2: entry)))]
+            : []);
+    }
     // The rule price sheet of a composed, validated world, as `world.budget.rules` reads it from a running one: the tick's
     // total against the ceiling, the share of each module instance (a line's name before its generated joiner) and of
     // the world's own lines, then the costliest `lines` lines.
@@ -88,9 +106,10 @@ public static partial class CompileCommand {
                     if (validate && (validated is not null) && !diagnostics.HasErrors) {
                         WorldSemanticValidator.ValidateTestRules(composedRoot: validated, diagnostics: diagnostics, loweredRoot: output.Json, tests: output.TestWorlds);
                         // What the root's portals, screens, sky layers, adjacencies and followed rows start, it admits
-                        // at run time; a destination that would refuse is refused here instead.
+                        // at run time; a destination that would refuse is refused here instead, as is one the checkout
+                        // holds out of validation.
                         WorldSemanticValidator.ValidateReachedDocuments(catalogFingerprint: fingerprint, composedRoot: validated, diagnostics: diagnostics, known: outputs.Select(selector: static named => named.Name),
-                            machines: machines, sourceMap: output.SourceMap, sourcePath: sourcePath);
+                            machines: machines, sourceMap: output.SourceMap, sourcePath: sourcePath, held: HeldWorlds(sourcePath: sourcePath), heldBy: HeldWorldsList);
                     }
 
                     // A world refused for its work alone is the one whose sheet matters most, so a composed world is priced

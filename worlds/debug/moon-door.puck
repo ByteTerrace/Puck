@@ -17,7 +17,7 @@ import "../standard/portal"
 import "../standard/place"
 import "../standard/reach"
 
-// The painting hangs on the wing's south wall, its canvas facing +Z (paintings.puck's `wallPaintings`); the
+// The painting hangs on the wing's south wall, its canvas facing +Z (paintings.puck's showcase row); the
 // step is the floor before it, and the curtain hangs a hand in front of the canvas.
 let moonDoorX = 58.5
 let moonDoorWall = 12.3

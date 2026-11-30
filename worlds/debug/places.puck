@@ -3,7 +3,8 @@
 // the feature beside her rather than behind her; `debug.go <place>` poses a body there and hands the view back to that
 // camera, so one line reaches any feature from anywhere. The debug world imports this file whole, and
 // debug.md beside it lists the places. The painting wing's own places (painting-room, portals, portal-garden,
-// portal-night, portal-city, portal-link, portal-fall) are authored beside the paintings (paintings.puck), and
+// portal-night, portal-city, portal-link, portal-fall) are authored beside the paintings (paintings.puck and
+// painting-room.puck), and
 // the valley's (overlook, glacier, valley-<sector>) beside the valley (valley.puck).
 //
 // `debug.go` is an authored command: a `commands` row composing existing verbs, which the console answers beside the

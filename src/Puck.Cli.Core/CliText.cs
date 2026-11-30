@@ -26,6 +26,17 @@ public static class CliText {
         foreach (var line in EnumerateLines(text: text.AsSpan(), emptyIsLine: emptyIsLine)) { lines.Add(item: line.ToString()); }
         return [.. lines];
     }
+    /// <summary>Reads a repository path list (the lists under <c>build/</c>): one repository-relative path or path prefix
+    /// per line, with <c>#</c> starting a comment and blank lines skipped.</summary>
+    /// <param name="text">The list's text.</param>
+    /// <returns>The paths in order, with forward slashes.</returns>
+    public static IReadOnlyList<string> PathList(string text) => [.. AllLines(text: text)
+        .Select(selector: static line => {
+            var comment = line.IndexOf(value: '#');
+
+            return Puck.Abstractions.PuckPaths.Slashed(path: ((comment < 0) ? line : line[..comment]).Trim());
+        })
+        .Where(predicate: static line => (line.Length != 0))];
     /// <summary>Enumerates the same lines without materializing strings, for count-only source searches.</summary>
     public static LineEnumerator EnumerateLines(ReadOnlySpan<char> text, bool emptyIsLine = false) => new(emptyIsLine: emptyIsLine, text: text);
 

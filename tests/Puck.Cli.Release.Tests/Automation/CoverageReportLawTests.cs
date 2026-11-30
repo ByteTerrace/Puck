@@ -75,7 +75,7 @@ public sealed class CoverageReportLawTests {
             Report(directory: directory, fileName: "src/Puck.A/A.cs", lines: [(1, 1)], name: "0.cobertura.xml"),
             Report(directory: directory, fileName: "/_/src/Puck.A/Gpu/B.cs", lines: [(1, 0)], name: "1.cobertura.xml"),
         ]);
-        var hardwareOnly = CoverageReport.ParseHardwareOnly(text: "# GPU only\r\nsrc/Puck.A/Gpu/ # the device path\n\nsrc\\Puck.B/\n");
+        var hardwareOnly = CliText.PathList(text:"# GPU only\r\nsrc/Puck.A/Gpu/ # the device path\n\nsrc\\Puck.B/\n");
         using var writer = new StringWriter();
 
         Assert.Equal(expected: ["src/Puck.A/Gpu/", "src/Puck.B/"], actual: hardwareOnly);

@@ -37,8 +37,8 @@ a headless remote authority this way.
 
 **One live world.** The debug world, the package `worlds/debug/` (entry
 `debug.puck`, basis `stage`), is the only live world. Its painting wing
-(`paintings.puck`, in the gallery hall) opens portals onto the garden
-(`garden.puck`) and the night field (`night.puck`); `debug.md` and
+(`paintings.puck` over `painting-room.puck`, in the gallery hall) opens portals
+onto the garden (`garden.puck`) and the night field (`night.puck`); `debug.md` and
 `paintings.md` describe the portal demo and its inspection verbs. Every other
 world (the island `puck.world.json`, its districts, the games) and their
 canary, parity and verdict fixtures are quarantined under `experimental/`: do
@@ -55,8 +55,15 @@ variant roots (`gallery-shell.puck`, `gallery-half.puck`,
 on those. A new rule or feature is authored in the debug world package, in the
 place that uses it, and proved in its lab or a gallery root. A new test fixture
 takes the smallest basis its subject needs: the bare `stage`, a lab, or a
-gallery root. This file calls the fixtures and tools that need the debug world
-"held"; they wait for the ruling to lift. A held fixture keeps
+gallery root. The boundary is enforced: `build/HeldWorlds.txt` lists
+`debug.puck`, and `puck compile --validate` refuses any root other than the
+debug world itself whose references reach it, directly or through a document it
+reaches, naming the reference and the chain
+(`WorldSemanticValidator.ValidateReachedDocuments`). So the gallery roots and
+labs reference none of the debug world's showcase places (each one's way back
+is the debug world), and a lab's way back is `gallery-root.puck`. This file
+calls the fixtures and tools that need the debug world "held"; they wait for
+the ruling to lift. A held fixture keeps
 `documentId: "debug"` when it expects the debug world's same-world portals to
 stay in its boot instance: another identity can open a second `debug` instance
 through a return portal, whose machines the fixture's overrides do not stop.

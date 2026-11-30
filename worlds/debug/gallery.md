@@ -10,7 +10,13 @@ yaw and a uniform scale) places the whole building ([the modules](#the-modules))
 [`gallery-shell.puck`](gallery-shell.puck) its shell and theme with no module,
 and [`gallery-half.puck`](gallery-half.puck) and
 [`gallery-double.puck`](gallery-double.puck) the building at half and twice its
-size.
+size. No gallery root reaches the debug world's own document, which
+[build/HeldWorlds.txt](../../build/HeldWorlds.txt) holds out of validation:
+`puck compile --validate` refuses a root that reaches it and names the
+reference. So the gallery booted alone stands the painting wing's room
+([painting-room.puck](painting-room.puck): the pair across the room and the
+endless fall) without the debug world's showcase paintings, whose worlds lead
+back into the debug world, and a lab's way back leads into the gallery root.
 
 ## The owner's rulings on the plan
 
@@ -176,7 +182,8 @@ lab, and walk back into the lab's `arrival` frame to come out of the door.
 module (below, [the portals](#the-portals)) standing free in the labs' teal.
 The gallery and debug roots both import the door wiring from
 [lab-wing.puck](lab-wing.puck). An unopened lab stands as a mirror.
-The lab arrival frames link back to the debug root.
+Each lab's arrival frame leads back to its door in the gallery root
+([labs/lab-kit.puck](labs/lab-kit.puck)'s `labWayBack`).
 
 ## The portals
 
@@ -1285,7 +1292,7 @@ ways back:
 | `tree` | Vector | Level 0, 6.5 m east of the tree's trunk on the nave's axis, facing it: where a visitor coming down the trunk's walkway steps off |
 | `lobby` | Skylark | Level 0, in the west hall beside the way in from the entrance, facing it |
 | `north` | Bulwark | Level 0, the north aisle in the tree's bay, under the toybox's north gallery, facing the nave |
-| `wing` | Forge | Level 0, the painting wing, against its south wall between its first two paintings and facing the aisle, clear of the way along it: before a small visitor walks into a painting |
+| `wing` | Forge | Level 0, the painting wing, against its south wall in the west court (between the debug world's garden and night paintings) and facing the aisle, clear of the way along it: before a small visitor walks into a painting |
 
 None stands on level 1's floor: there the stairs and the lifts already give a
 body its size back as it leaves, and the toybox's games stay a pass holder's.

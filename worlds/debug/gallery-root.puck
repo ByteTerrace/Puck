@@ -1,9 +1,11 @@
 // The gallery on its own: the whole building (gallery/building.puck) with every module the owner laid out on its floors
 // (gallery/layout.puck's `galleryFloorsAll`, the board game room's twelve stations included), at full size, under the
-// debug world's day (day-alone.puck, the day with the clocks it reads). The ground-floor paintings and lab doors
-// bring their destinations into view as the walks in gallery-route.puck pass them. gallery-shell.puck boots the shell and its theme alone, and gallery-half.puck and
-// gallery-double.puck the whole building at half and twice its size. Boot it with
-// `--world worlds/debug/gallery-root.puck`.
+// debug world's day (day-alone.puck, the day with the clocks it reads). The lab doors bring their labs into view as the
+// walks in gallery-route.puck pass them, and the painting wing's room (painting-room.puck) stands its paintings within
+// this world: the debug world's showcase paintings (paintings.puck) are not hung here, since each showcase world's way
+// back leads into the debug world, which no gallery root reaches (build/HeldWorlds.txt). gallery-shell.puck boots the
+// shell and its theme alone, and gallery-half.puck and gallery-double.puck the whole building at half and twice its
+// size. Boot it with `--world worlds/debug/gallery-root.puck`.
 
 schema: "puck.world.definition.v1"
 basis: "stage"
@@ -25,7 +27,7 @@ import "gallery/layout"
 import "gallery/root"
 import "gallery/regions"
 import "lab-wing"
-import "paintings"
+import "painting-room"
 import "gallery-route"
 
 metadata {
@@ -36,7 +38,8 @@ metadata {
 galleryRoot(frame: galleryFrame, floors: galleryFloorsAll)
 galleryRegions(places: galleryStoreyPlaces)
 
-// The paintings across the room and the endless fall both lead back into this instance.
+// The paintings across the room and the endless fall lead back into this instance, and a lab's way back into its door
+// here (labs/lab-kit.puck).
 references [{ document: "gallery-root", name: "self" }]
 
 // The board game room's chess vocabularies (game-stations.puck's header), which the stations' rules fold.

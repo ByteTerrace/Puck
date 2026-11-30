@@ -5,7 +5,7 @@
 // A lab's `arrival` frame is the counterpart of its door in the wing (../lab-wing.puck, `lab-<id>`): a body that walks
 // into the door comes out of the frame walking out of its front, and one that walks back into the frame comes out of
 // the door into the aisle. The frame's glass is dark (a `none` source) rather than a window onto the gallery, so a lab
-// booted alone never starts the debug world beside it: the debug world starts only when a body crosses back.
+// booted alone never starts the gallery beside it: the gallery starts only when a body crosses back.
 
 import "../../standard/portal"
 import "../../standard/visitors"
@@ -32,8 +32,9 @@ function goCommand(help, home = "hero") = {
   ]
 }
 
-// The way back: a reference to the debug world (this package's entry, beside this directory) as the destination
-// `gallery`, and the `arrival` frame at `at`, turned `yaw`, whose glass leads to the wing's door `lab-<id>`. The window
+// The way back: a reference to the gallery booted alone (../gallery-root.puck, which stands the lab wing) as the
+// destination `gallery`, and the `arrival` frame at `at`, turned `yaw`, whose glass leads to the wing's door `lab-<id>`.
+// No lab reaches the debug world (build/HeldWorlds.txt), which stands the same wing. The window
 // a wing's door shows observes the lab whole as a session, and a body that walks in arrives as a visitor with the
 // standard visitor row. The lab steps while its door is at least glimpsed or someone stands in it.
 template labWayBack(id, at, yaw = 0) {
@@ -66,7 +67,7 @@ template labWayBack(id, at, yaw = 0) {
 
   references [
     {
-      document: "../debug"
+      document: "../gallery-root"
       name: "gallery"
     }
   ]

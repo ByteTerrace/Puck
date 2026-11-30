@@ -4546,8 +4546,10 @@ under `<root>` recursively, in ordinal path order; a cartridge source is
 selected by its schema, never by its folder or suffix. A world source given
 `--validate` without `--output` is validated and writes nothing (its `test` blocks' expectations are compiled over the
 composed world too, as installing each test world compiles them, so an expectation the install would refuse is
-refused here); a world source
-has no committed document beside it. With source paths, it
+refused here, and every document its references reach, transitively, is admitted as a running World would admit
+it, so a destination that would refuse is refused here; a reached document that `build/HeldWorlds.txt` lists, other
+than the root itself, is refused by the reference that reaches it and the chain of documents from the root); a world
+source has no committed document beside it. With source paths, it
 may report elapsed time, peak process working set, managed allocation and live
 managed bytes with `--measure`, then the five sources that charged the most evaluation work units (the
 `DocumentEvaluationBudget` count that PUCK047 refuses past its 16 million limit), each with its share of that limit;
