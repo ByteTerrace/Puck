@@ -5884,6 +5884,10 @@ their lane order; this packet keeps the single duplicates and leads.
 - `WorldAssetRowLoader.TryReadBytes` reads an asset row's source through
   `File` where the compile's inputs door would let the browser resolve
   `hash: auto`.
+- [low] `SdfGpuWorkRate.Fit` holds a decayed least-squares line fit (a cost's
+  fixed part and its part a unit) privately; `Puck.Maths` has no streaming
+  regression or exponentially weighted statistics primitive. Move it there,
+  with its law, once a second caller needs one.
 - [low] What a scene reads is listed twice: `WorldSceneInputs`' rows omit the
   look lanes and the poses, which a second list holds. One shared list of a
   scene's reads, by the lane's report.
