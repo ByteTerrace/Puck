@@ -15,7 +15,7 @@
 //   climb        a short holdable face over a block to stand on; the climbing lab owns the big wall
 //   flight       four tall pylons with decks at 10, 20 and 30 m for the jetpack: lift, hover, thrust and landing
 //   camera       a tight corridor, a low ceiling and pillars, for the chase camera's clearance, fade and cutaway
-//   suits        three pads, one for each form she owns (her body, the mech suit, the scout suit), a ledge to try each
+//   suits        four pads, one for each form she owns (her body, the mech, scout and bell suits), a ledge to try each
 //                form's mantle on and a board of what each grants; `moth.suit` or the suit press switches her
 //
 // Her player and her abilities are the stage's (../stage.puck: the standard player module wearing the Moth, whose
@@ -66,49 +66,49 @@ render {
 // Where each station starts: the point its course runs north from, and its spawn point. The terrain's four framings each
 // stand her beside the group they show.
 let mothStations = [
-  { id: "look-stage", at: [0, 0, 0] }
-  { id: "locomotion", at: [-30, 0, 48] }
-  { id: "slalom", at: [-44, 0, 30] }
-  { id: "terrain", at: [36, 0, -8] }
-  { id: "terrain-steps", at: [19, 0, -9.5] }
-  { id: "terrain-ramps-low", at: [40.6, 0, -10] }
-  { id: "terrain-ramps-steep", at: [50.5, 0, -10] }
-  { id: "terrain-stairs", at: [67.4, 0, -9] }
-  { id: "jump", at: [84, 0, -8] }
-  { id: "climb", at: [114, 0, -8] }
-  { id: "flight", at: [130, 0, -8] }
-  { id: "camera", at: [148, 0, -8] }
-  { id: "camera-pillar", at: [148, 0, -49] }
-  { id: "suits", at: [20, 0, 40] }
+  { id: "look-stage", at [0, 0, 0] }
+  { id: "locomotion", at [-30, 0, 48] }
+  { id: "slalom", at [-44, 0, 30] }
+  { id: "terrain", at [36, 0, -8] }
+  { id: "terrain-steps", at [19, 0, -9.5] }
+  { id: "terrain-ramps-low", at [40.6, 0, -10] }
+  { id: "terrain-ramps-steep", at [50.5, 0, -10] }
+  { id: "terrain-stairs", at [67.4, 0, -9] }
+  { id: "jump", at [84, 0, -8] }
+  { id: "climb", at [114, 0, -8] }
+  { id: "flight", at [130, 0, -8] }
+  { id: "camera", at [148, 0, -8] }
+  { id: "camera-pillar", at [148, 0, -49] }
+  { id: "suits", at [20, 0, 40] }
 ]
 
 // The fixed overview camera of each station that has one: `eye` looking at `target`, `fov` radians tall. The terrain's
 // four are 14 to 20 m from the boards they read, at a height that looks down on the floor lettering, with its group's
 // banner at the top of the frame and her in the foreground corner.
 let mothFrames = [
-  { id: "locomotion", eye: [-26, 4, 56], target: [-30, 1.2, 30], fov: 0.9 }
-  { id: "slalom", eye: [-38, 5, 38], target: [-44, 1, 14], fov: 0.9 }
-  { id: "terrain-steps", eye: [25.5, 4.8, 0.5], target: [25.5, 1.4, -15], fov: 0.9 }
-  { id: "terrain-ramps-low", eye: [44.5, 5.4, 1], target: [44.5, 1.8, -15.5], fov: 0.9 }
-  { id: "terrain-ramps-steep", eye: [56.5, 6.5, 1], target: [56.5, 2.3, -15.5], fov: 0.9 }
-  { id: "terrain-stairs", eye: [70, 5.6, 0], target: [70, 2.2, -16], fov: 0.75 }
-  { id: "jump", eye: [84, 10, 8], target: [86, 1, -30], fov: 1.1 }
-  { id: "climb", eye: [118, 3, 2], target: [114, 1.8, -14], fov: 0.9 }
-  { id: "flight", eye: [130, 16, 40], target: [130, 16, -14], fov: 0.9 }
-  { id: "camera", eye: [153, 4, 4], target: [148, 1.5, -20], fov: 1 }
-  { id: "suits", eye: [27, 4.5, 47], target: [20, 1.2, 32], fov: 0.9 }
+  { id: "locomotion", eye [-26, 4, 56], target [-30, 1.2, 30], fov: 0.9 }
+  { id: "slalom", eye [-38, 5, 38], target [-44, 1, 14], fov: 0.9 }
+  { id: "terrain-steps", eye [25.5, 4.8, 0.5], target [25.5, 1.4, -15], fov: 0.9 }
+  { id: "terrain-ramps-low", eye [44.5, 5.4, 1], target [44.5, 1.8, -15.5], fov: 0.9 }
+  { id: "terrain-ramps-steep", eye [56.5, 6.5, 1], target [56.5, 2.3, -15.5], fov: 0.9 }
+  { id: "terrain-stairs", eye [70, 5.6, 0], target [70, 2.2, -16], fov: 0.75 }
+  { id: "jump", eye [84, 10, 8], target [86, 1, -30], fov: 1.1 }
+  { id: "climb", eye [118, 3, 2], target [114, 1.8, -14], fov: 0.9 }
+  { id: "flight", eye [130, 16, 40], target [130, 16, -14], fov: 0.9 }
+  { id: "camera", eye [153, 4, 4], target [148, 1.5, -20], fov: 1 }
+  { id: "suits", eye [27, 4.5, 47], target [20, 1.2, 32], fov: 0.9 }
 ]
 
-spawnPoints: map(concat([{ id: "hero", at: [0, 0, 0] }], mothStations), s => { id: s.id, position: s.at, yawDegrees: 0 })
+spawnPoints: map(concat([{ id: "hero", at [0, 0, 0] }], mothStations), s => { id: s.id, position: s.at, yawDegrees: 0 })
 
 // The look stage's cameras, each 3.9 m from her on the turntable's axis, at her chest height and looking at her middle: her
 // 2.06 m fills four fifths of a frame at 0.65 radians tall. The front is -Z (the way she faces), the three-quarter and the
 // side her right (+X), the back +Z; the close one is the basis's own `head` camera.
 let mothStageCameras = [
-  { id: "front", eye: [0, 1.5, -3.9] }
-  { id: "three-quarter", eye: [2, 1.6, -3.35] }
-  { id: "side", eye: [3.9, 1.5, 0] }
-  { id: "back", eye: [-2, 1.6, 3.35] }
+  { id: "front", eye [0, 1.5, -3.9] }
+  { id: "three-quarter", eye [2, 1.6, -3.35] }
+  { id: "side", eye [3.9, 1.5, 0] }
+  { id: "back", eye [-2, 1.6, 3.35] }
 ]
 let mothStageTarget = [0, 1.03, 0]
 
@@ -158,7 +158,7 @@ commands [
   )
   {
     name: "moth.suit"
-    help: "Steps the Moth to the next form she owns, as the suit press does: from the mech suit to the scout suit, then her own body, then the mech suit again. She must be standing."
+    help: "Steps the Moth to the next form she owns, as the suit press does: from the mech suit to the scout suit, then the bell suit, then her own body, then the mech suit again. A suit comes apart plate by plate as she sheds it and goes together as she puts the next on. She must be standing."
     lines [
       "body.press suit 1 0.2"
     ]
@@ -354,8 +354,8 @@ template mothBoards(boards) {
   }
   textRuns: map(boards, b => {
     text: b.text
-    position: [b.x, ((b.y + (((b.lines - 1) * 0.625) * b.em)) - (0.35 * b.em)), (b.z + 0.03)]
-    rotation: [0, 0, 0, 1]
+    position [b.x, ((b.y + (((b.lines - 1) * 0.625) * b.em)) - (0.35 * b.em)), (b.z + 0.03)]
+    rotation [0, 0, 0, 1]
     emHeight: b.em
     depth: 0.006
     mode: "emboss"
@@ -368,39 +368,39 @@ template mothBoards(boards) {
 
 let mothSigns = [
   {
-    id: "lab", at: [-9, 0, -13.5], yaw: 225, title: "MOTH LAB"
+    id: "lab", at [-9, 0, -13.5], yaw: 225, title: "MOTH LAB"
     note: "West: the running lane and slalom. East: steps, slopes, gaps, ledges, a climb, flight and a tight corridor. The grey room is through the gap in its wall."
   }
   {
-    id: "look-stage", at: [-6.4, 0, -11.5], yaw: 225, title: "LOOK STAGE"
+    id: "look-stage", at [-6.4, 0, -11.5], yaw: 225, title: "LOOK STAGE"
     note: "A closed grey room: a key, a fill and two back lights. Type moth.look front, side or back; moth.turntable 0.03 turns her slowly."
   }
   {
-    id: "locomotion", at: [-27.5, 0, 45.5], yaw: 0, title: "RUNNING LANE"
+    id: "locomotion", at [-27.5, 0, 45.5], yaw: 0, title: "RUNNING LANE"
     note: "A mark every metre, a long one every 5 and 10 m. Walk, run, turn on the spot, stop and start."
   }
   {
-    id: "slalom", at: [-41.5, 0, 27.5], yaw: 0, title: "SLALOM"
+    id: "slalom", at [-41.5, 0, 27.5], yaw: 0, title: "SLALOM"
     note: "Posts to weave between: wide at first, then tight."
   }
   {
-    id: "terrain", at: [36, 0, -10.5], yaw: 0, title: "STEPS AND SLOPES"
+    id: "terrain", at [36, 0, -10.5], yaw: 0, title: "STEPS AND SLOPES"
     note: "Low steps, then ramps from gentle to too steep, then stairs. She steps up 0.3 m and walks to 60 degrees."
   }
   {
-    id: "jump", at: [86.5, 0, -10.5], yaw: 0, title: "GAPS AND LEDGES"
+    id: "jump", at [86.5, 0, -10.5], yaw: 0, title: "GAPS AND LEDGES"
     note: "Climb the stairs and run the platforms: jump, jump again, dash. The ledges beside them are for pulling up."
   }
   {
-    id: "climb", at: [116.5, 0, -10.5], yaw: 0, title: "CLIMB"
+    id: "climb", at [116.5, 0, -10.5], yaw: 0, title: "CLIMB"
     note: "A short face to scale and stand on. The big wall is in the climbing lab."
   }
   {
-    id: "flight", at: [132.5, 0, -10.5], yaw: 0, title: "FLIGHT"
+    id: "flight", at [132.5, 0, -10.5], yaw: 0, title: "FLIGHT"
     note: "Press F to switch her jetpack on, then rise, hover and land on the decks at 10, 20 and 30 m."
   }
   {
-    id: "camera", at: [150.5, 0, -10.5], yaw: 0, title: "CAMERA"
+    id: "camera", at [150.5, 0, -10.5], yaw: 0, title: "CAMERA"
     note: "A narrow corridor, a low ceiling and pillars. Walk through and look at how the camera copes."
   }
 ]
@@ -421,15 +421,16 @@ let mothRoomScreen = { radius: 8.6, halfWidth: 2.9 }
 // left side, catch light the key and the fill do not reach. No lamp is in any of the stage's frames: the key and fill
 // stand behind the front and three-quarter cameras and the rims high behind her.
 let mothStageLamps = [
-  { id: "key", at: [3, 5, -5.6], aim: [0, 1, 0], lux: 24000, cone: 20, core: 11 }
-  { id: "fill", at: [-3.4, 2.4, -5.4], aim: [0, 1, 0], lux: 6000, cone: 24, core: 14 }
-  { id: "rim-left", at: [-3.2, 5.6, 5], aim: [0.2, 1.5, 0], lux: 30000, cone: 18, core: 9 }
-  { id: "rim-right", at: [3.2, 5.6, 5], aim: [-0.2, 1.5, 0], lux: 20000, cone: 18, core: 9 }
+  { id: "key", at [3, 5, -5.6], aim [0, 1, 0], lux: 24000, cone: 20, core: 11 }
+  { id: "fill", at [-3.4, 2.4, -5.4], aim [0, 1, 0], lux: 6000, cone: 24, core: 14 }
+  { id: "rim-left", at [-3.2, 5.6, 5], aim [0.2, 1.5, 0], lux: 30000, cone: 18, core: 9 }
+  { id: "rim-right", at [3.2, 5.6, 5], aim [-0.2, 1.5, 0], lux: 20000, cone: 18, core: 9 }
 ]
 
 function stageToward(from, to) = let d = (to - from) in (d * (1 / sqrt(dot(d, d))))
 
-function stageSpot(lamp) = let toward = stageToward(lamp.at, lamp.aim) in spot(
+function stageSpot(lamp) = let toward = stageToward(lamp.at, lamp.aim) in
+spot(
   name: lamp.id,
   position: (lamp.at + (toward * 0.35)),
   direction: toward,
@@ -442,7 +443,8 @@ function stageSpot(lamp) = let toward = stageToward(lamp.at, lamp.aim) in spot(
 // Six washers hang at the roof's middle, each aimed 22.7 degrees down toward the wall at azimuth `60 k + 30`, in a 45 degree
 // cone: a cone's lower edge meets the floor 3 m out, so they light the wall and the floor beyond the turntable and never
 // the figure on it, and two neighbours overlap round each wall's azimuth. Each lays about 7,000 lux on the wall.
-function stageWash(k) = let a = ((60 * k) + 30) in spot(
+function stageWash(k) = let a = ((60 * k) + 30) in
+spot(
   name: $"wash-{k}",
   position: [0, 7.7, 0],
   direction: [(0.9225 * cosine(mothRadians(a))), -0.386, (0.9225 * sine(mothRadians(a)))],
@@ -624,7 +626,10 @@ prototypes {
         name: "moth-lane-labels",
         line: [0, 0.0075, mothLaneFrom],
         half: mothLaneHalf,
-        runs: map(range(0, 11), k => floorText($"{(k * 10)} m", [(0 - (mothLaneHalf + 2.4)), 0.012, (mothLaneFrom - (k * 10))], 0.9, 3.2))
+        runs: map(
+          range(0, 11),
+          k => floorText($"{(k * 10)} m", [(0 - (mothLaneHalf + 2.4)), 0.012, (mothLaneFrom - (k * 10))], 0.9, 3.2)
+        )
       )
     }
   }
@@ -721,7 +726,11 @@ prototypes {
         // The slab's top face passes through the row's foot line and climbs north at `a` degrees; its low end sinks into the floor.
         shape Box $"slope-{a}" {
           material: ((a < 60) ? mothTeal : mothOrange)
-          position [(4 + (3 * k)), (((mothSlopeLength / 2) * rise) - ((mothSlopeThickness / 2) * run)), (0 - (((mothSlopeLength / 2) * run) + ((mothSlopeThickness / 2) * rise)))]
+          position [
+            (4 + (3 * k)),
+            (((mothSlopeLength / 2) * rise) - ((mothSlopeThickness / 2) * run)),
+            (0 - (((mothSlopeLength / 2) * run) + ((mothSlopeThickness / 2) * rise)))
+          ]
           rotation: rotate([1, 0, 0], a)
           scale [1.2, (mothSlopeThickness / 2), (mothSlopeLength / 2)]
         }
@@ -770,7 +779,8 @@ prototypes {
 // above the tallest.
 function mothSlopeTop(a) = (mothSlopeLength * sine(mothRadians(a)))
 function mothSlopeRun(a) = (mothSlopeLength * cosine(mothRadians(a)))
-function mothSlopeBoard(k) = let a = mothSlopeAngles[k] in mothBoard(
+function mothSlopeBoard(k) = let a = mothSlopeAngles[k] in
+mothBoard(
   $"{a} deg",
   (4 + (3 * k)),
   (0 - (mothSlopeRun(a) + 0.6)),
@@ -804,7 +814,19 @@ let mothTerrainGroups = [
   {
     id: "stairs"
     boards: concat(
-      map(mothStairs, (flight, f) => mothBoard($"{flight.riser} m\nrisers", flight.x, -6, ((flight.riser * mothTreads) + 1.15), 2.2, 1.1, 0.4, 2)),
+      map(
+        mothStairs,
+        (flight, f) => mothBoard(
+          $"{flight.riser} m\nrisers",
+          flight.x,
+          -6,
+          ((flight.riser * mothTreads) + 1.15),
+          2.2,
+          1.1,
+          0.4,
+          2
+        )
+      ),
       [mothBoard("STAIRS\nA STEP OF 0.25 M OR 0.35 M", 34, -6.8, 6.3, 7, 1.6, 0.5, 2)]
     )
   }
@@ -856,7 +878,10 @@ let mothPlatformLength = 4
 let mothRunUp = 6
 let mothLedgeHeights = [0.6, 1, 1.4, 1.8, 2.2, 2.6]
 // Where platform `i` (0 the run-up) begins, in metres north of the origin; the stairs take the first 3.2 m.
-function mothPlatformStart(i) = ((i == 0) ? (mothTreadDepth * mothTreads) : ((((mothTreadDepth * mothTreads) + mothRunUp) + scan(mothGapWidths)[i]) + (mothPlatformLength * (i - 1))))
+function mothPlatformStart(i) = ((i == 0) ? (mothTreadDepth * mothTreads) : ((((mothTreadDepth * mothTreads) +
+  mothRunUp) +
+  scan(mothGapWidths)[i]) +
+  (mothPlatformLength * (i - 1))))
 function mothPlatformSpan(i) = (((i == 0) or (i == length(mothGapWidths))) ? mothRunUp : mothPlatformLength)
 
 prototypes {
@@ -1168,7 +1193,7 @@ placements {
   }
 }
 
-// ---- Suits: her three forms side by side ----
+// ---- Suits: her four forms side by side ----
 
 // The station's origin is its spawn point. Three pads 4 m north of it, 4 m apart, one for each form she owns, each with
 // a board of what it grants; behind them two plain ledges, 1.4 m and 2 m high, none holdable: her own body mantles the
@@ -1179,6 +1204,7 @@ let mothSuitForms = [
   { label: "HER BODY\nmantle 1.5 m\nclimb, swim", x: -4, material: mothStone }
   { label: "MECH SUIT\nmantle 1.9 m, air jump\ndash, jetpack", x: 0, material: mothOrange }
   { label: "SCOUT SUIT\nmantle 2.2 m, 6 m/s jump\ndash, quick climb", x: 4, material: mothTeal }
+  { label: "BELL SUIT\nmantle 1.9 m, air jump\ndash, central jetpack", x: 8, material: mothOrange }
 ]
 let mothSuitLedges = [1.4, 2]
 
