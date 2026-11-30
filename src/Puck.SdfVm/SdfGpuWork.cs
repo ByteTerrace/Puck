@@ -996,6 +996,7 @@ public sealed class SdfGpuWork : IDisposable {
             var begun = ((start * timestamps.NanosecondsPerTick) * 1e-9);
 
             m_budget.Ran(endSeconds: (begun + seconds), startSeconds: begun);
+            if (slot.Client is { } client) { SdfGpuJobLog.Record(kind: client.Category, startMilliseconds: (begun * 1000.0), endMilliseconds: ((begun + measured) * 1000.0)); }
         }
         m_gpuSeconds += seconds;
         return seconds;

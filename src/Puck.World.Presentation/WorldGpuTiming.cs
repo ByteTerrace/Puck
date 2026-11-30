@@ -112,6 +112,8 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                         ["pass"] = timing.Pass,
                         ["milliseconds"] = timing.Milliseconds,
                         ["perFrameMs"] = timing.PerFrameMs,
+                        ["maxMilliseconds"] = timing.MaxMilliseconds,
+                        ["maxFrame"] = timing.MaxFrame,
                         ["samples"] = timing.Samples,
                         ["lastSubmission"] = timing.LastSubmission,
                         ["stale"] = timing.Stale,
@@ -338,11 +340,95 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                 if (timings.IsEmpty) { text.Append(value: $"\n{name}: awaiting completed timestamps"); }
                 foreach (var timing in timings) {
                     var state = timing.Stale ? "stale" : timing.Samples == 0 ? "unmeasured" : "present";
-                    text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: {timing.Milliseconds:0.000} ms perFrameMs={timing.PerFrameMs:0.000} samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state}");
+                    text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: {timing.Milliseconds:0.000} ms perFrameMs={timing.PerFrameMs:0.000} samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state} maxMs={timing.MaxMilliseconds:0.000} maxFrame={timing.MaxFrame}");
                 }
             }
+            DescribeFrames(runtime: runtime, text: text);
         }
         return text.Append(value: ']').ToString();
+    }
+
+    // One frame of the render graph as the queue ran it: the nodes' submissions of the frame joined, with the host's clock
+    // when the first was handed over.
+    private readonly record struct GraphFrame(long Frame, double Start, double End, double Busy, long SubmittedAt, string Nodes);
+
+    // Says which frame of the window was longest on the GPU and why: every frame's busy time, its span from the first pass
+    // to the last, and the idle before it began, so a frame long in itself (busy and span large) reads apart from one the
+    // queue began late (a large gap, the CPU or a background job holding it up). The longest frame names its passes, the
+    // gap between the host's hand-over of it and of the frame before it, the host's interval between the two frames and
+    // the background jobs the queue ran from the previous frame's end to its own.
+    private void DescribeFrames(RenderGraphRuntime runtime, StringBuilder text) {
+        if (runtime.Latest is not { } latest) { return; }
+
+        var nodes = new List<(string Name, ShaderPipelineRenderNode Node)>();
+        var byFrame = new SortedDictionary<long, (double Start, double End, double Busy, long SubmittedAt, StringBuilder Nodes)>();
+
+        for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
+            if (runtime.Producer(instance: index) is not null) { continue; }
+            var node = runtime.Node(instance: index);
+
+            if (node.TimingRefusal is not null) { continue; }
+            nodes.Add(item: (runtime.Instances.Instances[index].Name, node));
+            foreach (var record in node.FrameTimingsAt(frame: latest.Frame)) {
+                var sample = (byFrame.TryGetValue(key: record.Frame, value: out var held)
+                    ? (Start: Math.Min(val1: held.Start, val2: record.StartMilliseconds), End: Math.Max(val1: held.End, val2: record.EndMilliseconds), Busy: (held.Busy + record.PassMilliseconds), SubmittedAt: Math.Min(val1: held.SubmittedAt, val2: record.SubmittedAt), Nodes: held.Nodes)
+                    : (Start: record.StartMilliseconds, End: record.EndMilliseconds, Busy: record.PassMilliseconds, SubmittedAt: record.SubmittedAt, Nodes: new StringBuilder()));
+
+                _ = sample.Nodes.Append(provider: CultureInfo.InvariantCulture, handler: $"{((sample.Nodes.Length > 0) ? " " : "")}{runtime.Instances.Instances[index].Name}={record.PassMilliseconds:0.00}");
+                byFrame[record.Frame] = sample;
+            }
+        }
+        if (byFrame.Count == 0) { return; }
+
+        var frames = new List<GraphFrame>();
+
+        foreach (var (frame, sample) in byFrame) { frames.Add(item: new GraphFrame(frame, sample.Start, sample.End, sample.Busy, sample.SubmittedAt, sample.Nodes.ToString())); }
+
+        var slowest = frames[0];
+        var gaps = new Dictionary<long, double>();
+
+        text.Append(value: "\nframes (frame:busy/span/gap ms; busy is the passes' time, span first pass to last, gap the queue idle before it began):");
+        for (var index = 0; (index < frames.Count); index++) {
+            var frame = frames[index];
+            var gap = ((index > 0) && (frames[index - 1].Frame == (frame.Frame - 1L))) ? (frame.Start - frames[index - 1].End) : double.NaN;
+
+            gaps[frame.Frame] = gap;
+            if ((frame.End - frame.Start) > (slowest.End - slowest.Start)) { slowest = frame; }
+            text.Append(provider: CultureInfo.InvariantCulture, handler: $" {frame.Frame}:{frame.Busy:0.0}/{(frame.End - frame.Start):0.0}/{(double.IsNaN(gap) ? "-" : gap.ToString(format: "0.0", provider: CultureInfo.InvariantCulture))}");
+        }
+
+        var previous = frames.Find(match: frame => (frame.Frame == (slowest.Frame - 1L)));
+        var hostInterval = HostIntervalMilliseconds(frame: slowest.Frame);
+        var submitGap = ((previous.Nodes is not null) ? ((slowest.SubmittedAt - previous.SubmittedAt) * 1000d / Stopwatch.Frequency) : double.NaN);
+
+        text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nslowest-frame: frame={slowest.Frame} busy={slowest.Busy:0.000} ms span={(slowest.End - slowest.Start):0.000} ms start-gap={Show(gaps[slowest.Frame])} ms end-to-end={Show((previous.Nodes is not null) ? (slowest.End - previous.End) : double.NaN)} ms submit-gap={Show(submitGap)} ms host-interval={Show(hostInterval)} ms nodes: {slowest.Nodes}");
+
+        foreach (var (name, node) in nodes) {
+            var passes = node.PassMillisecondsAt(renderedFrame: slowest.Frame);
+            var timings = node.TimingsAt(frame: latest.Frame);
+
+            for (var pass = 0; ((pass < passes.Length) && (pass < timings.Length)); pass++) {
+                if (passes[pass] >= 0.05) { text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {name}/{timings[pass].Pass}: {passes[pass]:0.000} ms (window mean {timings[pass].Milliseconds:0.000}, max {timings[pass].MaxMilliseconds:0.000} in frame {timings[pass].MaxFrame})"); }
+            }
+        }
+
+        var from = (previous.Nodes is not null) ? previous.End : slowest.Start;
+
+        foreach (var job in SdfVm.SdfGpuJobLog.Between(fromMilliseconds: from, toMilliseconds: slowest.End)) {
+            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  background {job.Kind}: {(job.EndMilliseconds - job.StartMilliseconds):0.000} ms at {(job.StartMilliseconds - slowest.Start):+0.000;-0.000} ms from the frame's start");
+        }
+        return;
+
+        static string Show(double value) => (double.IsNaN(value) ? "-" : value.ToString(format: "0.000", provider: CultureInfo.InvariantCulture));
+    }
+    // The host's interval from the frame before to this one, as Tick first saw them, or NaN when either was not stamped.
+    private double HostIntervalMilliseconds(long frame) {
+        var now = m_stamps[(int)(frame & (StampRing - 1))];
+        var before = m_stamps[(int)((frame - 1L) & (StampRing - 1))];
+
+        return (((now.Frame == frame) && (before.Frame == (frame - 1L)) && (now.Stamp != 0L) && (before.Stamp != 0L))
+            ? ((now.Stamp - before.Stamp) * 1000d / Stopwatch.Frequency)
+            : double.NaN);
     }
     /// <summary>Describes each node's share of the frame: the sum of its passes' milliseconds per frame over its
     /// completed submission window, the nodes ordered by that sum, with the frames of the window it rendered in and a
