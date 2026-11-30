@@ -21,8 +21,10 @@
 //
 // Past every record lies the tint plane, one word a pixel in the records' order (sdfVisibilityTintWord): the key light's
 // transmitted colour beside K's primary visibility (sdfPackShadowTint), white where no coloured glass stands between the
-// pixel and the light. A plane keeps each record on its own 32-byte sector; the storage is SDF_VISIBILITY_PIXEL_WORDS a
-// pixel (SdfWorldPackage.VisibilityPixelByteLength).
+// pixel and the light. Past the tint plane lies the barycentric plane (sdfVisibilityBarycentricWord): a hit's weights of
+// its posed triangle's second and third corners as two UNORM16 (sdfVisibilityPackBarycentric), which a skin's layer frame
+// interpolates its corners' frames by, so views never poses the triangle again. A plane keeps each record on its own
+// 32-byte sector; the storage is SDF_VISIBILITY_PIXEL_WORDS a pixel (SdfWorldPackage.VisibilityPixelByteLength).
 //
 // The identity names what the pixel sees: its kind (SDF_VISIBILITY_KIND_*) above SDF_VISIBILITY_KIND_SHIFT and its
 // source in SDF_VISIBILITY_SOURCE_MASK, both generated from SdfVisibility, which a pick decodes with. A background pixel
@@ -158,6 +160,37 @@ uint sdfVisibilityTintWord(uint record) {
 float3 sdfLoadVisibilityTint(uint record) {
     return sdfUnpackShadowTint(sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)]);
 }
+// The barycentric plane's word of the pixel whose record starts at `record`, one plane past the tint plane.
+uint sdfVisibilityBarycentricWord(uint record) {
+    uint plane = sdfVisibilityTintPlane();
+
+    return ((plane + (plane / SdfVisibilityWords)) + (record / SdfVisibilityWords));
+}
+// The word of a hit whose triangle has no area, or no hit: no weights.
+static const uint SdfVisibilityNoBarycentric = 0xFFFFFFFFu;
+// A hit's barycentric weights (sdfMeshSurfaceNormal's `barycentric`) as one word: the second and third corners' weights
+// as UNORM16, the first one less both; a weight past 0..1 is clamped to it. Accurate to 2^-17 of each weight.
+uint sdfVisibilityPackBarycentric(float4 barycentric) {
+    if (barycentric.w <= 0.0) {
+        return SdfVisibilityNoBarycentric;
+    }
+
+    uint2 code = (uint2)round(saturate(barycentric.yz) * 65535.0);
+
+    return (code.x | (code.y << 16u));
+}
+// The weights a pixel's record carries, in sdfMeshSurfaceNormal's form: w zero where it carries none.
+float4 sdfLoadVisibilityBarycentric(uint record) {
+    uint word = sdfVisibilityRecordBuffer[sdfVisibilityBarycentricWord(record)];
+
+    if (word == SdfVisibilityNoBarycentric) {
+        return float4((1.0 / 3.0), (1.0 / 3.0), (1.0 / 3.0), 0.0);
+    }
+
+    float2 weights = (float2((word & 0xFFFFu), (word >> 16u)) / 65535.0);
+
+    return float4(((1.0 - weights.x) - weights.y), weights.x, weights.y, 1.0);
+}
 
 // The surface sample the shading stages read: a pixel's whole record, decoded.
 struct SdfSurfaceSample {
@@ -209,6 +242,8 @@ struct SdfVisibilityRecordValue {
     float4 shadows;
     // The key light's transmitted colour, the tint plane's word.
     float3 shadowTint;
+    // The hit's barycentric weights (sdfMeshSurfaceNormal), the barycentric plane's word; w zero for none.
+    float4 barycentric;
 };
 void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
     sdfVisibilityRecordBuffer[record + SdfVisibilityTWord] = asuint(value.visibility.t);
@@ -222,6 +257,7 @@ void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
         ((f32tof16(clamp(value.curvature, -SdfVisibilityHalfMax, SdfVisibilityHalfMax)) & 0xFFFFu) | ((f32tof16(value.ambient) & 0xFFFFu) << 16u));
     sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] = sdfPackShadowVisibility(value.shadows);
     sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)] = sdfPackShadowTint(value.shadowTint);
+    sdfVisibilityRecordBuffer[sdfVisibilityBarycentricWord(record)] = sdfVisibilityPackBarycentric(value.barycentric);
     sdfWorkTexels = 1u;
 }
 #endif

@@ -137,7 +137,11 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             float3 layerRay;
             float4 frameRotation;
             float4 lanes;
-            sdfLayerFrame(meshHit, s.frameSlot, surfacePoint, normal, p.rayDirection, layerPoint, layerNormal, layerRay, frameRotation, lanes);
+            // A skin's layer frame interpolates by the weights the surface pass took of the posed triangle, so this pass
+            // never poses the triangle's corners again.
+            float4 barycentric = (((sdfMeshRecordWord(meshHit.record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u)
+                ? sdfLoadVisibilityBarycentric(worldVisibilityRecord(p.pixel, p.viewIndex)) : float4(0.0, 0.0, 0.0, 0.0));
+            sdfLayerFrame(meshHit, s.frameSlot, surfacePoint, normal, p.rayDirection, barycentric, layerPoint, layerNormal, layerRay, frameRotation, lanes);
             // The paints draw on the albedo before the rest of the material is loaded, so none of it is live across their
             // shape dispatch.
             uint paintFirst;

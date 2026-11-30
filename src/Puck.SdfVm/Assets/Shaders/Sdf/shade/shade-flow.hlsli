@@ -22,8 +22,10 @@ float4 sdfLayerSkinRotation(uint slot, float4 reference) {
 }
 // Material coordinates on a skin interpolate the baked point and each vertex's two parent frames. Inside a rigid
 // member the live inverse gives the same result. Across a seam the rest point and lanes use the same weights on both
-// sides of every shared edge, independently of the nearest vertex.
-bool sdfLayerSkinFrame(SdfMeshHit hit, float3 surfacePoint, out float3 restPoint, out float4 rotation, out float4 lanes) {
+// sides of every shared edge, independently of the nearest vertex. The weights are the point's on the posed triangle
+// (sdfMeshSurfaceNormal's `barycentric`, w zero where the triangle has no area), which the caller holds already, so the
+// corners are never posed again here.
+bool sdfLayerSkinFrame(SdfMeshHit hit, float4 barycentric, out float3 restPoint, out float4 rotation, out float4 lanes) {
     uint record = hit.record;
     uint first = 3u * hit.triangleIndex;
     SdfMeshSkinSlots a = sdfMeshSkinSlotsOf(record, sdfMeshIndexAt(record, first));
@@ -33,10 +35,9 @@ bool sdfLayerSkinFrame(SdfMeshHit hit, float3 surfacePoint, out float3 restPoint
     lanes = 0.0;
     rotation = 0.0;
     if (a.w == 0.0 && b.w == 0.0 && c.w == 0.0 && a.first == b.first && a.first == c.first) return false;
+    if (barycentric.w <= 0.0) return false;
 
-    float3 weights;
-    if (!sdfMeshBarycentric(sdfMeshWorldPosition(record, first), sdfMeshWorldPosition(record, first + 1u),
-        sdfMeshWorldPosition(record, first + 2u), surfacePoint, weights)) return false;
+    float3 weights = barycentric.xyz;
 
     // Any participating owner can fix the hemisphere for an admitted two-owner seam.
     float4 reference = sdfDynamicTransforms[3u * a.s0 + 1u];
@@ -61,7 +62,8 @@ bool sdfLayerSkinFrame(SdfMeshHit hit, float3 surfacePoint, out float3 restPoint
     return true;
 }
 // The material frame is shared by opaque and glass shading. World-space materials bypass the instance frame.
-void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 normal, float3 rayDirection,
+// `barycentric` is the point's on its posed triangle (sdfMeshSurfaceNormal), which a skin's frame interpolates by.
+void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 normal, float3 rayDirection, float4 barycentric,
     out float3 layerPoint, out float3 layerNormal, out float3 layerRay, out float4 layerRotation, out float4 lanes) {
     layerPoint = surfacePoint;
     layerNormal = normal;
@@ -72,7 +74,7 @@ void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 no
         float3 restPoint;
         float4 skinRotation, skinLanes;
         if ((sdfMeshRecordWord(hit.record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u &&
-            sdfLayerSkinFrame(hit, surfacePoint, restPoint, skinRotation, skinLanes)) {
+            sdfLayerSkinFrame(hit, barycentric, restPoint, skinRotation, skinLanes)) {
             layerPoint = restPoint;
             layerRotation = skinRotation;
             lanes = skinLanes;
