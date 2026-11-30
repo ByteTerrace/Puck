@@ -990,8 +990,11 @@ Every lane and the lead follow these rules, so that a failure costs one retry an
   machine or its attention. A parked problem is picked up again with fresh eyes. Whenever no feature
   lane is running, the next free slot goes to a feature inside the current focus, chosen for the
   systems it stresses, not to another cleanup wave (AGENTS.md, "Fundamentals, driven by features").
-- A defect the owner can see (a walkthrough, a still, a capture) ranks at the top of Next and gets a
-  lane at once, aimed at the root cause.
+- A defect the owner can see (a walkthrough, a still, a capture) ranks at the top of Next, aimed at
+  the root cause. During a pair walkthrough the lead launches no lane per comment (the owner's
+  ruling): it reads the world for each finding (readings, picks, captures, the code a cause points
+  at) and adds it to the walk's list, and the owner and the lead decide the lanes together once the
+  walk is over, so related findings share one fix.
 - **What the lead owes is open work it carries until it is closed** (the owner's ruling): the readings
   and verifications a landing left owed, findings not yet routed or fixed, regressions the lead's own
   process caused, and anything promised to the owner. The lead pays them continuously and never winds
