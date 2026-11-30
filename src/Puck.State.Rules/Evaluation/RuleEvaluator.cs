@@ -709,6 +709,17 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         for (var position = 0; (position < m_eachKeyScratch.Count); position++) {
             var key = m_eachKeyScratch[position];
             var member = ((position < m_eachMemberScratch.Count) ? m_eachMemberScratch[position] : -1);
+
+            if (((position == 0) || (member != MemberAt(position: (position - 1)))) &&
+                ((rule.MaxFirings <= 0) || (firings < rule.MaxFirings)) && !Carries(rule: rule) &&
+                (RunEnd(position: position, member: member) is var runEnd) &&
+                ClosesRun(latch: latch, member: member, rule: rule, length: (runEnd - position))) {
+                bindings.Spent.Evaluations += (runEnd - position);
+                m_evaluations.Add(amount: (runEnd - position));
+                position = (runEnd - 1);
+                continue;
+            }
+
             var eachBinding = SweepLatchKey(key: key, member: member, rule: rule);
 
             // A sweep that has spent its firings leaves its remaining bindings as they stand, so an open edge waits for
@@ -786,7 +797,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // read set, the versions a verdict captures and the latch bookkeeping are those of a judged closed verdict. A guard
     // that faults or reads open leaves the binding to its gate, which reports the fault as it always does.
     private bool GuardCloses(CompiledRule rule) {
-        if (rule.EvaluatesOnce || (rule.Zones is { References.Count: > 0 }) || JudgesLocals(rule: rule) || (rule.Gate.SweepGuard() is not { } guard)) {
+        if (!TakesGuard(rule: rule, guard: out var guard)) {
             return false;
         }
 
@@ -821,16 +832,74 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         }
 
         return m_guardClosed;
+    }
 
-        static bool JudgesLocals(CompiledRule rule) {
-            for (var ordinal = 0; (ordinal < (rule.Locals?.Length ?? 0)); ordinal++) {
-                if (!rule.IsDeferred(ordinal: ordinal)) {
-                    return true;
-                }
-            }
+    // The member a sweep position binds, or -1 outside a family sweep.
+    private int MemberAt(int position) => ((position < m_eachMemberScratch.Count) ? m_eachMemberScratch[position] : -1);
+    // The position after a member's run of keys, which EachKeys lays out contiguously.
+    private int RunEnd(int position, int member) {
+        var end = (position + 1);
 
+        while ((end < m_eachKeyScratch.Count) && (MemberAt(position: end) == member)) {
+            end++;
+        }
+
+        return end;
+    }
+
+    // Whether one member's whole run of a sweep closes without visiting its bindings. This is the one place that
+    // holds the member-run invariant: a run closed here records exactly what each of its bindings' closed verdicts
+    // would record (the latch Touch, the edge-bit change, CaptureVersions), which is nothing exactly when the latch
+    // keeps no edge bit (RuleLatch.Fresh) and the evaluator keeps no schedule (SchedulingEnabled off), as a search
+    // judge's are: a closed verdict over a fresh latch opens no scope, and a schedule cache nothing captures leaves
+    // EndSweep only scheduler entries to forget. Over any other latch the run is judged binding by binding, where
+    // GuardCloses still spares the gate. The guard is read once with $member bound and no $each, and a run of one
+    // key judges its own gate instead.
+    private bool ClosesRun(CompiledRule rule, RuleLatch latch, int member, int length) {
+        if ((length < 2) || !latch.Fresh || SchedulingEnabled || !TakesGuard(rule: rule, guard: out var guard)) {
             return false;
         }
+
+        m_host.BoundEachKey = default;
+        m_host.BoundMemberKey = MemberKey(member: member);
+        m_host.BeginRuleEvaluation();
+
+        Verdict verdict;
+
+        try {
+            var frame = new EvaluationFrame(reader: m_host);
+
+            verdict = RuleEvaluation.Decide(frame: ref frame, gate: guard);
+        } finally {
+            m_host.EndRuleEvaluation();
+        }
+
+        // A judged binding over a schedule-less evaluation asks to be judged again (EvaluateOnceCore's m_rerun).
+        m_anyRerun = true;
+
+        return (verdict switch {
+            Verdict.Closed => true,
+            Verdict.Open or Verdict.Faulted => false,
+            _ => throw new System.Diagnostics.UnreachableException(),
+        });
+    }
+    // Whether a rule's gate lowers to a sweep guard a binding may stand on: its gate runs first, so no local or live
+    // row is judged before it.
+    private static bool TakesGuard(CompiledRule rule, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out CompiledGate? guard) {
+        guard = null;
+
+        if (rule.EvaluatesOnce || (rule.Zones is { References.Count: > 0 })) {
+            return false;
+        }
+        for (var ordinal = 0; (ordinal < (rule.Locals?.Length ?? 0)); ordinal++) {
+            if (!rule.IsDeferred(ordinal: ordinal)) {
+                return false;
+            }
+        }
+
+        guard = rule.Gate.SweepGuard();
+
+        return (guard is not null);
     }
 
     // What judging one binding decided: the gate's verdict, or that its bindings could not evaluate, and whether a fault
