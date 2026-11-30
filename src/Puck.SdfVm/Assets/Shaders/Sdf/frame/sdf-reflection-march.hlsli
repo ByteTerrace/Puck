@@ -174,6 +174,49 @@ int sdfReflectEnteredFace(float4 rows[6], ViewportData view, uint viewIndex, Sdf
     }
     return ((t > (reach + tolerance)) ? 0 : -1);
 }
+// The render pixel a march reads at a share of its segment.
+uint2 sdfReflectMarchPixel(float2 start, float2 delta, float share, uint2 dims) {
+    return (uint2)clamp((start + (delta * share)), float2(0.0, 0.0), (float2(dims) - 1.0));
+}
+// The chain of pyramid cells a march descended out of and still lies under: a bit a level in `levels`, each cell the
+// ancestor of `texel` at the lowest level, `low`. A march that leaves a cell inside a refused one stays at its level
+// rather than climbing to read the refused cell again, which across a block whose surface lies on no one plane (a wall's
+// foot on a floor) would cost a read a child and refuse it each time. Descending is always safe, so a cell the ray could
+// now pass whole costs only the finer reads.
+struct SdfReflectRefused {
+    uint levels;
+    uint low;
+    uint2 texel;
+};
+
+// Notes that the march descends out of `texel` of `level`: the chain keeps the levels above it whose cell holds it.
+void sdfReflectRefuse(inout SdfReflectRefused refused, uint level, uint2 texel) {
+    uint2 apart = ((texel << level) ^ (refused.texel << refused.low));
+    uint differs = (apart.x | apart.y);
+    // Two render pixels share their ancestors above the highest bit their coordinates differ in.
+    uint kept = ((differs != 0u) ? ~((2u << firstbithigh(differs)) - 1u) : 0xFFFFFFFFu);
+
+    refused.levels = (((refused.levels & kept) & ~((1u << level) - 1u)) | (1u << level));
+    refused.low = level;
+    refused.texel = texel;
+}
+// The level a march climbs to after leaving a cell of `level` for render pixel `pixel`: two coarser, which halves the
+// reads a long ray spends climbing over open floor, but never to or past a cell it refused, which every coarser cell holds.
+uint sdfReflectClimb(SdfReflectRefused refused, uint level, uint2 pixel) {
+    uint climbed = level;
+
+    [unroll]
+    for (uint by = 1u; (by <= 2u); by++) {
+        uint above = min((level + by), SDF_REFLECTION_DEPTH_LEVELS);
+        bool held = (((refused.levels >> above) & 1u) != 0u);
+
+        if (held && all((pixel >> above) == (refused.texel >> (above - min(refused.low, above))))) {
+            break;
+        }
+        climbed = above;
+    }
+    return climbed;
+}
 // Marches a ray's projected segment, from `start` along `delta` in render pixels, from where it leaves its own pixel,
 // for at most `budget` reads of the pyramid, and returns the share of the segment at which it meets a surface, or -1 for
 // none. `open` says whether the march passed in front of everything to the segment's end, and `walked` how many render
@@ -194,13 +237,14 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
     // Where the ray last went behind an occluder, as a share; negative while it is in front.
     float behindFrom = -1.0;
     uint level = 0u;
+    SdfReflectRefused refused = { 0u, 0u, uint2(0u, 0u) };
 
     open = false;
     walked = 0.0;
 
     [loop]
     for (uint step = 0u; ((step < budget) && (share < 1.0)); step++) {
-        uint2 pixel = (uint2)clamp((start + (delta * share)), float2(0.0, 0.0), (float2(dims) - 1.0));
+        uint2 pixel = sdfReflectMarchPixel(start, delta, share, dims);
         uint2 texel = (pixel >> level);
         float cellInverse = ((level == 0u)
             ? sdfReflectDepthPixel(pixel)
@@ -227,7 +271,7 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
                 if ((enters > clearance) && (leaves > clearance)) {
                     behindFrom = -1.0;
                     share = leave;
-                    level = min((level + 1u), SDF_REFLECTION_DEPTH_LEVELS);
+                    level = sdfReflectClimb(refused, level, sdfReflectMarchPixel(start, delta, share, dims));
                     continue;
                 }
                 if ((level > 1u) && (enters > clearance)) {
@@ -237,6 +281,7 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
                     float crossing = (share + ((exits - share) * ((enters - clearance) / max((enters - leaves), 1.0e-12))));
 
                     share = max(share, (crossing - (1.0 / max(span, 1.0))));
+                    sdfReflectRefuse(refused, level, texel);
                     level = 0u;
                     continue;
                 }
@@ -257,7 +302,7 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
                     return share;
                 }
                 share = leave;
-                level = 1u;
+                level = sdfReflectClimb(refused, 0u, sdfReflectMarchPixel(start, delta, share, dims));
                 continue;
             }
 
@@ -293,12 +338,14 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
 
             if ((level > 0u) && (meets < leave) && (meets <= 1.0)) {
                 share = max(share, meets);
+                sdfReflectRefuse(refused, level, texel);
                 level--;
             } else {
                 share = leave;
-                level = min((level + 1u), SDF_REFLECTION_DEPTH_LEVELS);
+                level = sdfReflectClimb(refused, level, sdfReflectMarchPixel(start, delta, share, dims));
             }
         } else if (level > 0u) {
+            sdfReflectRefuse(refused, level, texel);
             level--;
         } else {
             share = leave;
