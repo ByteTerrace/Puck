@@ -22,6 +22,8 @@ internal static partial class Oracles {
             ? new(Numerator: -left.Numerator, Denominator: (left.Denominator * -right))
             : new(Numerator: left.Numerator, Denominator: (left.Denominator * right)));
 
+        /// <summary>Orders two fractions by cross multiplication.</summary>
+        public int CompareTo(ExactFraction other) => (Numerator * other.Denominator).CompareTo(other: (other.Numerator * Denominator));
         /// <summary>Tests the fraction against a numerator and denominator by cross multiplication.</summary>
         public bool Equals(BigInteger numerator, BigInteger denominator) => ((Numerator * denominator) == (numerator * Denominator));
         /// <summary>Returns the greatest integer no larger than the fraction.</summary>
@@ -79,7 +81,7 @@ internal static partial class Oracles {
                 var from = Max(left: (ExactFraction.Of(value: turn) + starts[index]), right: lo);
                 var to = Min(left: (ExactFraction.Of(value: turn) + (((index + 1) < starts.Count) ? starts[(index + 1)] : ExactFraction.Of(value: BigInteger.One))), right: hi);
 
-                if (Compare(left: from, right: to) >= 0) { continue; }
+                if (from.CompareTo(other: to) >= 0) { continue; }
 
                 total += PolynomialIntegral(coefficients: pieces[index], from: (from - ExactFraction.Of(value: turn)), to: (to - ExactFraction.Of(value: turn)));
             }
@@ -87,8 +89,7 @@ internal static partial class Oracles {
 
         return (negative ? (zero - total) : total);
 
-        static int Compare(ExactFraction left, ExactFraction right) => (left.Numerator * right.Denominator).CompareTo(other: (right.Numerator * left.Denominator));
-        static ExactFraction Max(ExactFraction left, ExactFraction right) => ((Compare(left: left, right: right) >= 0) ? left : right);
-        static ExactFraction Min(ExactFraction left, ExactFraction right) => ((Compare(left: left, right: right) <= 0) ? left : right);
+        static ExactFraction Max(ExactFraction left, ExactFraction right) => ((left.CompareTo(other: right) >= 0) ? left : right);
+        static ExactFraction Min(ExactFraction left, ExactFraction right) => ((left.CompareTo(other: right) <= 0) ? left : right);
     }
 }

@@ -803,6 +803,7 @@ internal static partial class LawRegistry {
         .. ContinuedFractionLensCases(),
         .. FixedVectorCases(),
         .. RayPlaneCases(),
+        .. AabbCases(),
         .. FixedPositionCases(),
         .. FixedRigidTransformCases(),
         .. RateAccumulatorCases(),

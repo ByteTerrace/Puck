@@ -282,8 +282,12 @@ public sealed class FixedStaticContactSolverTests {
         var start = Vector(x: 0d, y: 1d, z: 0d);
         var position = Vector(x: 1000d, y: 1d, z: 0d);
         var velocity = Vector(x: 30000d, y: 0d, z: 0d);
-        FixedStaticCollider[] colliders = [FixedStaticCollider.AxisAlignedBox(center: Vector(x: 500d, y: 1d, z: 0d),
-            halfExtents: Vector(x: 0.05d, y: 2d, z: 2d))];
+        // The body rests on a long floor the whole way, so every slice is within contact reach and must be solved, and
+        // the solve budget runs out long before the wall.
+        FixedStaticCollider[] colliders = [
+            FixedStaticCollider.AxisAlignedBox(center: Vector(x: 500d, y: 1d, z: 0d), halfExtents: Vector(x: 0.05d, y: 2d, z: 2d)),
+            FixedStaticCollider.AxisAlignedBox(center: Vector(x: 500d, y: 0.25d, z: 0d), halfExtents: Vector(x: 600d, y: 0.5d, z: 2d)),
+        ];
         FixedBodyColliderVolume[] volumes = [UnitSphere() with { Radius = FixedQ4816.FromDouble(value: 0.25d) }];
         var result = Solver().ResolveSweep(colliders: new(colliders: colliders), dynamicColliders: FixedStaticColliderSet.Empty, previousPosition: start,
             position: ref position, velocity: ref velocity, orientation: FixedQuaternion.Identity, volumes: volumes, up: FixedVector3.UnitY);

@@ -153,29 +153,45 @@ public readonly record struct FixedAabb(FixedVector3 Minimum, FixedVector3 Maxim
         (FixedQ4816.Max(x: Minimum.Y, y: other.Minimum.Y) <= FixedQ4816.Min(x: Maximum.Y, y: other.Maximum.Y)) &&
         (FixedQ4816.Max(x: Minimum.Z, y: other.Minimum.Z) <= FixedQ4816.Min(x: Maximum.Z, y: other.Maximum.Z)));
 
-    /// <summary>The largest coordinate gap or displacement component, in raws, <see cref="ClearFraction"/> evaluates;
-    /// past it the squared gaps could leave the carrier, so the fraction is zero.</summary>
+    /// <summary>The largest displacement component, and the largest gap the margin bound reads, in raws, that
+    /// <see cref="ClearFraction"/> evaluates: a move past it proves nothing (the fraction is zero), and a gap past it is
+    /// read as the limit, which only lowers the bound.</summary>
     public const long ClearFractionRawLimit = (1L << 36);
 
     /// <summary>Returns the fraction of a straight move a box may travel while staying farther than a margin from
-    /// another box: the exact time of contact of two translating boxes, bounded from below by their separation's own
-    /// closing speed rather than by the move's length.</summary>
+    /// another box: at zero margin the exact time the translating boxes first touch, rounded down, and at a positive
+    /// margin a bound from below on the time their Euclidean distance first falls to the margin, set by their
+    /// separation's own closing speed rather than by the move's length.</summary>
     /// <param name="moving">The box that translates by <c>fraction · displacement</c>.</param>
     /// <param name="target">The box that stays.</param>
     /// <param name="displacement">The whole move, each component below <see cref="ClearFractionRawLimit"/> raws.</param>
-    /// <param name="margin">The clearance, in metres, to keep; at least zero.</param>
-    /// <returns>A fraction in <c>[0, 1]</c>: zero when the boxes are within the margin already (or the move or a gap is
-    /// past <see cref="ClearFractionRawLimit"/>), one when the move never brings them within it, and otherwise a value
-    /// the Euclidean distance between the boxes provably stays above <paramref name="margin"/> up to.</returns>
-    /// <remarks>The boxes' distance along the move is <c>D(t) = √Σ(gₖ − cₖt)²</c> over the axes on which they are apart
-    /// (gap <c>gₖ</c>, closing speed <c>cₖ</c>), the distance from a point to a box, and is convex in <c>t</c>; a
-    /// convex function lies on or above its tangent, so <c>D(t) &gt; margin</c> for every <c>t</c> below
-    /// <c>(D(0) − margin) / −D′(0)</c>. One <see cref="FixedJet2"/> evaluation gives <c>D</c> and <c>D′</c> (and the
-    /// curvature <c>D″</c>, which the bound does not use: it is nonnegative here, never a lower bound on the later
-    /// curvature). Conservative advancement by the Lipschitz bound advances by <c>(D − margin) / |displacement|</c>
-    /// instead, which a move that grazes past the target, or runs along it, takes many more steps to cover. The result
-    /// is rounded down, from <c>D(0)</c> lowered and <c>−D′(0)</c> raised by the rounding of the jet, and a gap past
-    /// the limit is clamped down to it, which only lowers the bound.</remarks>
+    /// <param name="margin">The clearance, in metres, to keep; a margin below zero is read as zero.</param>
+    /// <returns>A fraction <c>f</c> in <c>[0, 1]</c> such that, for every <c>t</c> in <c>[0, f]</c>, the boxes moved
+    /// by <c>t · displacement</c> lie farther apart than <paramref name="margin"/>. Zero proves nothing: it is the
+    /// answer when the boxes are within the margin already, when a move component is past
+    /// <see cref="ClearFractionRawLimit"/>, or when the first contact comes within one raw of the start. One means the
+    /// whole move stays clear; either box empty answers one.</returns>
+    /// <remarks>
+    /// <para>Every quantity is an integer in raws, formed in <see cref="Int128"/> without rounding, and the one division
+    /// rounds down to the largest raw strictly before the bounded time, so the result never reaches the true first
+    /// contact.</para>
+    /// <para><b>Zero margin.</b> On each axis the moving box overlaps the target over the closed interval of times
+    /// <c>t</c> with <c>targetLow − moveHigh ≤ s·t ≤ targetHigh − moveLow</c> (<c>s</c> the axis's displacement); the
+    /// boxes touch where all three intervals meet, so the first contact is the latest entry time, provided it is no
+    /// later than the earliest exit time. The times are compared as exact fractions, and the result is within one raw
+    /// below the true contact.</para>
+    /// <para><b>Positive margin.</b> The boxes' distance along the move, <c>D(t)</c>, is at least
+    /// <c>√Σ max(0, gₖ − cₖt)²</c> over the axes on which they are apart at the start (gap <c>gₖ</c>, the signed
+    /// closing speed <c>cₖ</c>), a convex function of <c>t</c> that lies on or above its tangent at the start, so
+    /// <c>D(t) &gt; margin</c> for every <c>t</c> below
+    /// <c>(D₀ − margin) · D₀ / C = (S − margin · D₀) / C</c>, where <c>S = Σ gₖ²</c>, <c>D₀ = √S</c> and
+    /// <c>C = Σ gₖcₖ</c>. <c>S</c> and <c>C</c> are exact integer sums (no gap is squared on the fixed-point grid, so a
+    /// millimetre gap keeps all its bits) and <c>D₀</c> is raised to <c>⌈√S⌉</c>, which only lowers the bound. A
+    /// separation that does not close (<c>C ≤ 0</c>) never falls, and answers one. The bound is exact on a single
+    /// separated axis and conservative on a diagonal, where the distance curves above its tangent. Conservative
+    /// advancement by the Lipschitz bound advances by <c>(D − margin) / |displacement|</c> instead, which a move that
+    /// grazes past the target, or runs along it, takes many more steps to cover.</para>
+    /// </remarks>
     public static FixedQ4816 ClearFraction(in FixedAabb moving, in FixedAabb target, FixedVector3 displacement, FixedQ4816 margin) {
         if (moving.IsEmpty || target.IsEmpty) {
             return FixedQ4816.One;
@@ -187,49 +203,103 @@ public readonly record struct FixedAabb(FixedVector3 Minimum, FixedVector3 Maxim
             return FixedQ4816.Zero;
         }
 
-        var squared = FixedJet2.AdditiveIdentity;
+        return ((margin.Value <= 0L)
+            ? ContactFraction(moving: in moving, target: in target, displacement: displacement)
+            : ClearanceFraction(moving: in moving, target: in target, displacement: displacement, margin: margin.Value));
+    }
 
-        squared += AxisGapSquared(moveHigh: moving.Maximum.X.Value, moveLow: moving.Minimum.X.Value, speed: displacement.X.Value, targetHigh: target.Maximum.X.Value, targetLow: target.Minimum.X.Value);
-        squared += AxisGapSquared(moveHigh: moving.Maximum.Y.Value, moveLow: moving.Minimum.Y.Value, speed: displacement.Y.Value, targetHigh: target.Maximum.Y.Value, targetLow: target.Minimum.Y.Value);
-        squared += AxisGapSquared(moveHigh: moving.Maximum.Z.Value, moveLow: moving.Minimum.Z.Value, speed: displacement.Z.Value, targetHigh: target.Maximum.Z.Value, targetLow: target.Minimum.Z.Value);
+    // The zero-margin answer: the exact first contact of the slab test. The running entry starts at zero and the exit
+    // at one, so the boxes meet within the move exactly when entry ≤ exit, and an entry still at zero then means they
+    // overlap at the start. Numerators are differences of two raws (below 2^65) and denominators below the raw limit,
+    // so every cross product stays below 2^102.
+    private static FixedQ4816 ContactFraction(in FixedAabb moving, in FixedAabb target, FixedVector3 displacement) {
+        Int128 entryNumerator = 0, entryDenominator = 1, exitNumerator = 1, exitDenominator = 1;
 
-        var distance = FixedJet2.Sqrt(value: squared);
-        var clearance = (((Int128)distance.Real.Value) - Math.Max(val1: margin.Value, val2: 0L) - 1L);
+        if (!NarrowContact(moveLow: moving.Minimum.X.Value, moveHigh: moving.Maximum.X.Value, targetLow: target.Minimum.X.Value, targetHigh: target.Maximum.X.Value, speed: displacement.X.Value,
+                entryNumerator: ref entryNumerator, entryDenominator: ref entryDenominator, exitNumerator: ref exitNumerator, exitDenominator: ref exitDenominator) ||
+            !NarrowContact(moveLow: moving.Minimum.Y.Value, moveHigh: moving.Maximum.Y.Value, targetLow: target.Minimum.Y.Value, targetHigh: target.Maximum.Y.Value, speed: displacement.Y.Value,
+                entryNumerator: ref entryNumerator, entryDenominator: ref entryDenominator, exitNumerator: ref exitNumerator, exitDenominator: ref exitDenominator) ||
+            !NarrowContact(moveLow: moving.Minimum.Z.Value, moveHigh: moving.Maximum.Z.Value, targetLow: target.Minimum.Z.Value, targetHigh: target.Maximum.Z.Value, speed: displacement.Z.Value,
+                entryNumerator: ref entryNumerator, entryDenominator: ref entryDenominator, exitNumerator: ref exitNumerator, exitDenominator: ref exitDenominator) ||
+            ((entryNumerator * exitDenominator) > (exitNumerator * entryDenominator))) {
+            return FixedQ4816.One;
+        }
 
-        if (clearance <= Int128.Zero) {
+        if (entryNumerator <= Int128.Zero) {
             return FixedQ4816.Zero;
         }
 
-        var closing = (-((Int128)distance.First.Value));
+        // The largest raw r with r / 2^16 < entry; the entry is at most one, so r stays below One.
+        return FixedQ4816.FromRawBits(value: ((long)(((entryNumerator << FixedQ4816.FractionBitCount) - 1) / entryDenominator)));
+    }
+    // One axis of the slab test: narrows the running entry up and exit down to this axis's overlap interval, both kept
+    // as fractions over a positive denominator. False when the axis never overlaps (a still axis that is apart).
+    private static bool NarrowContact(long moveLow, long moveHigh, long targetLow, long targetHigh, long speed,
+        ref Int128 entryNumerator, ref Int128 entryDenominator, ref Int128 exitNumerator, ref Int128 exitDenominator) {
+        var low = (((Int128)targetLow) - moveHigh);
+        var high = (((Int128)targetHigh) - moveLow);
 
+        if (speed == 0L) {
+            return ((low <= Int128.Zero) && (high >= Int128.Zero));
+        }
+
+        // low ≤ s·t ≤ high: over a positive speed the entry is low / s and the exit high / s; a negative speed swaps
+        // them and both signs.
+        var (entry, exit, denominator) = ((speed > 0L) ? (low, high, (Int128)speed) : (-high, -low, -(Int128)speed));
+
+        if ((entry * entryDenominator) > (entryNumerator * denominator)) {
+            entryNumerator = entry;
+            entryDenominator = denominator;
+        }
+        if ((exit * exitDenominator) < (exitNumerator * denominator)) {
+            exitNumerator = exit;
+            exitDenominator = denominator;
+        }
+
+        return true;
+    }
+    // The positive-margin answer: the tangent bound (S − margin·⌈√S⌉) / C over exact integer sums. Gaps are read up to
+    // the raw limit and speeds lie below it, so S stays below 2^74, C below 2^74 in magnitude, and margin·⌈√S⌉ below
+    // 2^101.
+    private static FixedQ4816 ClearanceFraction(in FixedAabb moving, in FixedAabb target, FixedVector3 displacement, long margin) {
+        Int128 squared = 0, closing = 0;
+
+        AccumulateGap(moveLow: moving.Minimum.X.Value, moveHigh: moving.Maximum.X.Value, targetLow: target.Minimum.X.Value, targetHigh: target.Maximum.X.Value, speed: displacement.X.Value, squared: ref squared, closing: ref closing);
+        AccumulateGap(moveLow: moving.Minimum.Y.Value, moveHigh: moving.Maximum.Y.Value, targetLow: target.Minimum.Y.Value, targetHigh: target.Maximum.Y.Value, speed: displacement.Y.Value, squared: ref squared, closing: ref closing);
+        AccumulateGap(moveLow: moving.Minimum.Z.Value, moveHigh: moving.Maximum.Z.Value, targetLow: target.Minimum.Z.Value, targetHigh: target.Maximum.Z.Value, speed: displacement.Z.Value, squared: ref squared, closing: ref closing);
+
+        if (squared <= (((Int128)margin) * margin)) {
+            return FixedQ4816.Zero;
+        }
         if (closing <= Int128.Zero) {
             return FixedQ4816.One;
         }
 
-        var fraction = ((clearance << FixedQ4816.FractionBitCount) / (closing + 2L));
+        var room = (squared - (((Int128)margin) * ((Int128)FusedArithmetic.CeilingSquareRoot(radicand: (UInt128)squared))));
+
+        if (room <= Int128.Zero) {
+            return FixedQ4816.Zero;
+        }
+
+        // The largest raw r with r / 2^16 < room / C.
+        var fraction = (((room << FixedQ4816.FractionBitCount) - 1) / closing);
 
         return FixedQ4816.FromRawBits(value: ((long)Int128.Min(x: fraction, y: FixedQ4816.One.Value)));
     }
-
-    // One axis of the box distance as a jet in the move's fraction: (gap − closing·t)², the gap clamped to the limit
-    // and the closing speed zero where the boxes overlap on the axis or move apart on it.
-    private static FixedJet2 AxisGapSquared(long moveLow, long moveHigh, long targetLow, long targetHigh, long speed) {
+    // One axis of the margin bound: on an axis where the boxes are apart, adds the gap's square to S and the gap times
+    // its signed closing speed (positive while the gap shrinks) to C. The gap is read up to the raw limit.
+    private static void AccumulateGap(long moveLow, long moveHigh, long targetLow, long targetHigh, long speed, ref Int128 squared, ref Int128 closing) {
         var above = (((Int128)targetLow) - moveHigh);
         var below = (((Int128)moveLow) - targetHigh);
-        var gap = Int128.Max(x: above, y: below);
+        var (gap, rate) = ((above > Int128.Zero) ? (above, (Int128)speed) : (below, -(Int128)speed));
 
         if (gap <= Int128.Zero) {
-            return FixedJet2.AdditiveIdentity;
+            return;
         }
 
-        var closing = ((above >= below) ? Int128.Max(x: ((Int128)speed), y: Int128.Zero) : Int128.Max(x: -((Int128)speed), y: Int128.Zero));
-        var axis = new FixedJet2(
-            Real: FixedQ4816.FromRawBits(value: ((long)Int128.Min(x: gap, y: ClearFractionRawLimit))),
-            First: FixedQ4816.FromRawBits(value: ((long)(-closing))),
-            Second: FixedQ4816.Zero
-        );
-
-        return FixedJet2.Square(value: axis);
+        gap = Int128.Min(x: gap, y: ClearFractionRawLimit);
+        squared += (gap * gap);
+        closing += (gap * rate);
     }
 
     // The floor average (low & high) + ((low ^ high) >> 1) cannot overflow; an odd sum's half rounds to the even

@@ -1,0 +1,23 @@
+[
+  {
+    "Id": "aabb.clear-fraction-bounds-contact",
+    "Tier": "Default",
+    "Members": [
+      {
+        "Type": "Puck.Maths.FixedAabb",
+        "Name": "ClearFraction"
+      }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "FixedAabb.ClearFraction over millimetre boxes (a still box of 5 raws and a moving box of 3 raws on each axis): one axis apart by 1 to 65536 raws on either side with every closing and receding speed from 0 to 300000 raws and four lateral placements (inside, touching both faces, sliding off either face), rotated through all three axes; and every three-axis product of five placements (two gaps below, two above, inside) and six speeds, so two and three separated axes meet on diagonals. Margins 0, 1, 13, 100, 200 and 65536 raws on the first family, 0, 1, 100 and 200 on the second",
+        "Against": "Oracles.LeastSquaredBoxDistance: the least exact squared Euclidean distance over [0, upper] in BigInteger fractions, cutting the interval wherever an axis gap reaches zero and taking each piece's quadratic at its ends and vertex; it shares neither the subject's slab test nor its tangent bound. Each returned fraction f must leave that least value above margin squared over [0, f], and where the subject's bound is exact (zero margin; a positive margin with one axis apart and the others still) the least value over [0, f + 1 raw] must reach margin squared, so f lies within one raw below the true first contact. ENVELOPE: gaps and moves stay far below ClearFractionRawLimit, so the gap clamp and the move refusal are not reached; on diagonals at a positive margin only the safe side is pinned, since the tangent bound is conservative there by design",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  }
+]
