@@ -1,5 +1,5 @@
 ---
-description: "orchestration 'Schedule the shared machine': a lane boots no World and holds no GPU, so a lane whose author expects to check its work in a windowed World still starts at once on what needs no World, and its checks come back as verification requests the lead runs."
+description: "orchestration 'Schedule machines': a lane boots no World and holds no GPU, so a lane whose author expects to check its work in a windowed World still starts at once on what needs no World, and its checks come back as verification requests the lead runs."
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]
 tags: [capability]
