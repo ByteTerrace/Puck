@@ -14,7 +14,7 @@ public sealed partial class SdfWorldPassesLawTests {
     [Fact]
     public async Task TheViewsRecorderWritesTheLiveFadeCountAsync() {
         const string Part = SdfWorldPackage.Parts.Views;
-        var gpu = new UploadModelGpu();
+        var gpu = new UploadModelGpu(clock: VirtualClock.ForDevice());
         var pipelines = SdfTestPipelines.Cache(regionCopy: UploadModelGpu.RegionCopyBytecode);
         var lights = SdfEnvironmentFixture.ShadowedDirectional();
 

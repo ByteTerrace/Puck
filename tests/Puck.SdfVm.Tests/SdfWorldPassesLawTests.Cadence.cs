@@ -18,15 +18,13 @@ public sealed partial class SdfWorldPassesLawTests {
         lights.ShadowSlots.SetOwner(owner: "original", slot: 0);
         using var rig = new TemporalRig(views: 1, cadence: true, temporal: temporal, lights: lights);
 
-        for (var frame = 0; (frame < 12); frame++) { rig.Produce(); }
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
         rig.Lights.ShadowSlots.SetOwner(owner: "replacement", slot: 0);
         rig.Produce();
         Assert.Equal(expected: ((string[])[SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views,
             .. (temporal ? new[] { SdfWorldPackage.Resolve } : []), SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display]),
             actual: Executed(work: CadenceWork(rig: rig)));
-        for (var frame = 0; (frame < 12); frame++) { rig.Produce(); }
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
     }
     [InlineData("drift", false)]
     [InlineData("twinkle", false)]
@@ -56,6 +54,8 @@ public sealed partial class SdfWorldPassesLawTests {
     [Theory]
     public void CadenceRunsExactlyTheChangedClass(string change, bool reduced) {
         using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true, renderScale: (reduced ? 0.25f : 1f));
+
+        rig.StandConverged();
         var frame = rig.SourceFrame;
         string[] executed = [SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display];
 
@@ -123,15 +123,13 @@ public sealed partial class SdfWorldPassesLawTests {
             }
         }
         rig.SettleLighting();
-        rig.Produce();
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
     }
     [Fact]
     public void CadenceVisualChangesLeaveConvergedHistoryAndItsRingStanding() {
         using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true, temporal: true);
 
-        for (var frame = 0; (frame < 12); frame++) { rig.Produce(); }
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
 
         var completed = 0u;
 
@@ -155,8 +153,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void CadenceLightingChangesOweAFullTemporalSettlingPeriod() {
         using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true, temporal: true);
 
-        for (var frame = 0; (frame < 12); frame++) { rig.Produce(); }
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
         rig.SourceFrame.Lights.Set(index: 0, light: rig.SourceFrame.Lights[0] with { Color = new Vector3(x: 0.3f, y: 0.5f, z: 0.7f) });
         rig.SourceFrame = rig.SourceFrame with { };
         for (var sample = 0; (sample < SdfWorldPackage.TemporalPeriod); sample++) {
@@ -166,9 +163,7 @@ public sealed partial class SdfWorldPassesLawTests {
         }
         // The relight's last publication changes what the shading passes gather, which owes the view one more period.
         rig.SettleLighting();
-        for (var sample = 0; (sample < SdfWorldPackage.TemporalPeriod); sample++) { rig.Produce(); }
-        rig.Produce();
-        Assert.True(condition: rig.Stood(), userMessage: SdfCadenceMoves.Describe());
+        rig.StandConverged();
     }
     // A caster moving outside the view redraws the world's shadow layers and nothing the views signature reads, so a shadow
     // sweeping the floor changes the view's pixels with no change of its own: the view owes the moved settle, its renders
@@ -206,7 +201,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void CadenceCanBeDisabledAndDoesNotAllocateOnAStillView() {
         using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true);
 
-        for (var frame = 0; (frame < 8); frame++) { rig.Produce(); }
+        rig.StandConverged();
         Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: () => rig.Produce()));
         rig.SourceFrame.Sky.First<SdfSkyClouds>().DriftOffset = new Vector2(x: 0.1f, y: 0f);
         rig.SourceFrame = rig.SourceFrame with { };
@@ -223,6 +218,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void ASkyLayerNamingAnUndeclaredScreenLeavesTheStillViewStanding() {
         using var rig = new TemporalRig(sky: static sky => { _ = sky.Add(label: "panorama", parameters: new SdfSkyPanorama { Intensity = 1f, Screen = 0 }); }, views: 1, cadence: true);
 
+        rig.StandConverged();
         for (var frame = 0; (frame < 3); frame++) {
             rig.Produce();
             Assert.True(condition: rig.Stood(), userMessage: $"frame {frame}");
@@ -251,6 +247,7 @@ public sealed partial class SdfWorldPassesLawTests {
                 visibility: ((change == "camera-panel") ? SdfSkyVisibility.Camera : SdfSkyVisibility.Lighting),
                 parameters: new SdfSkyPanel { Direction = Vector3.UnitZ, Size = new Vector2(value: 0.2f), Color = Vector3.One, Intensity = 1f });
         });
+        rig.StandConverged();
         var sky = rig.SourceFrame.Sky;
         var renders = rig.Selected.Tables!.SkyEnvironmentRenders;
 
@@ -275,8 +272,7 @@ public sealed partial class SdfWorldPassesLawTests {
 
         Assert.Equal(expected: expected, actual: Executed(work: CadenceWork(rig: rig)));
         rig.SettleLighting();
-        rig.Produce();
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
     }
 
     // A sky whose stack drifts and twinkles over the default gradient: a point run of stars and a field run of clouds.

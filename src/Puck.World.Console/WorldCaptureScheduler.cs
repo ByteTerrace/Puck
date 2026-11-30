@@ -47,6 +47,8 @@ public enum WorldCaptureRefusal : byte {
 /// landed.</param>
 /// <param name="SourceVerdict">The exact verdict of a landed capture of a source instance whose source states the image
 /// it shows, or <see langword="null"/> for any other capture.</param>
+/// <param name="Settled">The host's settled-state stamp (<see cref="MeasurementState.Stamp"/>) when the capture was
+/// taken, or <see langword="null"/> when refused or unrecorded.</param>
 public sealed record WorldCaptureManifestEntry(
     string Station,
     ulong Tick,
@@ -56,7 +58,8 @@ public sealed record WorldCaptureManifestEntry(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, long>? Census,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldCaptureRefusal? Refusal,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Detail,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldCaptureSourceVerdict? SourceVerdict = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldCaptureSourceVerdict? SourceVerdict = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Settled = null
 );
 /// <summary>The exact verdict a landed capture of a source instance gets against the image its source states it shows
 /// (<see cref="ImageSourceVerdict"/>): whether every pixel matched, and the verdict or the reason none could be
@@ -142,6 +145,7 @@ public sealed class WorldCaptureScheduler {
     private readonly IWorldEngineReadiness? m_readiness;
     private readonly IWorldCaptureSources? m_sources;
     private readonly Func<int>? m_stillSamples;
+    private readonly IMeasurementState? m_measurement;
     private readonly string m_worldFile;
 
     private readonly WorkCounterSet m_work = new(
@@ -177,9 +181,10 @@ public sealed class WorldCaptureScheduler {
     /// <param name="stillSamples">The temporal samples an ordinary settled still armed outside the schedule converges
     /// over (<see cref="FrameCaptureRequest.ConvergeOver"/>), read as it arms: positive under lockstep presentation, zero
     /// to observe the next normal sample; <see langword="null"/> is always zero.</param>
+    /// <param name="measurement">The host's settled-state answer stamped on every capture, or <see langword="null"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="server"/>, <paramref name="directory"/>,
     /// <paramref name="backend"/>, or <paramref name="worldFile"/> is <see langword="null"/>.</exception>
-    public WorldCaptureScheduler(WorldServer server, string directory, string backend, string worldFile, Func<string?, ICaptureRequestTarget?>? captureTarget, IWorldEngineReadiness? readiness = null, IWorldCaptureSources? sources = null, Func<int>? stillSamples = null) {
+    public WorldCaptureScheduler(WorldServer server, string directory, string backend, string worldFile, Func<string?, ICaptureRequestTarget?>? captureTarget, IWorldEngineReadiness? readiness = null, IWorldCaptureSources? sources = null, Func<int>? stillSamples = null, IMeasurementState? measurement = null) {
         ArgumentNullException.ThrowIfNull(argument: server);
         ArgumentNullException.ThrowIfNull(argument: directory);
         ArgumentNullException.ThrowIfNull(argument: backend);
@@ -193,6 +198,7 @@ public sealed class WorldCaptureScheduler {
         m_readiness = readiness;
         m_sources = sources;
         m_stillSamples = stillSamples;
+        m_measurement = measurement;
         m_state = new WorldStateMirror(view: new WorldDocumentStateView(definition: () => server.Definition));
 
         if (server.Definition.Captures is not { Rows: { } rows }) {
@@ -273,6 +279,7 @@ public sealed class WorldCaptureScheduler {
             request.ConvergeOver(samples: samples);
         }
 
+        request.Measurement ??= m_measurement;
         target.RequestCapture(request: request);
         m_unscheduled = new Unscheduled(
             Request: request,
@@ -306,9 +313,11 @@ public sealed class WorldCaptureScheduler {
                 var result = completed.Result;
 
                 if (result.Succeeded) {
+                    var settled = (result.MeasurementStamp ?? MeasurementState.Unknown);
+
                     Console.Error.WriteLine(value: string.Create(
                         provider: CultureInfo.InvariantCulture,
-                        handler: $"[still] {result.Path} {stamp} shown={TickText(tick: result.Tick)}{((result.Tick == tick) ? string.Empty : " (the frame shows another tick)")}"
+                        handler: $"[still] {result.Path} {stamp} shown={TickText(tick: result.Tick)} {settled}{((result.Tick == tick) ? string.Empty : " (the frame shows another tick)")}"
                     ));
                 }
             },
@@ -539,7 +548,9 @@ public sealed class WorldCaptureScheduler {
             path1: m_directory,
             path2: frameName
         );
-        var request = new FrameCaptureRequest(path: path, converge: row.Converge);
+        var request = new FrameCaptureRequest(path: path, converge: row.Converge) {
+            Measurement = m_measurement,
+        };
 
         try {
             target.RequestCapture(request: request);
@@ -867,6 +878,7 @@ public sealed class WorldCaptureScheduler {
             Frame: pending.FrameName,
             RegionTick: result.Tick,
             Refusal: null,
+            Settled: (result.MeasurementStamp ?? MeasurementState.Stamp(state: m_measurement)),
             SourceVerdict: verdict,
             StateHash: pending.StateHash.ToString(format: "x16", provider: CultureInfo.InvariantCulture),
             Station: pending.Station.Value,

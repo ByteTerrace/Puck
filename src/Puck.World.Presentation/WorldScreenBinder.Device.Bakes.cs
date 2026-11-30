@@ -83,6 +83,39 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
     public bool IsResidentSince(long mark) => IsSettledSince(mark) && PendingMeshResidency is null;
     /// <inheritdoc/>
     public string? PendingResidencyReasonSince(long mark) => PendingReasonSince(mark) ?? PendingMeshResidency;
+    // Concise bake status for measurement stamping, checking the same conditions as IsSettledSince(0) less engine readiness.
+    internal string? PendingBakeSummary() {
+        if ((ViewHost is not { } world) || (Presenter is not { } presenter)) {
+            return "no program";
+        }
+        if (presenter.Composed.Building) {
+            return "program building";
+        }
+        if (presenter.Composed.Frames < SdfMeshTier.SettleFrames) {
+            return "measuring demand";
+        }
+        if (!ReferenceEquals(objA: world.MeshPathBake.Program, objB: presenter.Composed.Program)) {
+            return "bake behind program";
+        }
+        if (world.MeshPathBake.StillPending) {
+            return ((world.MeshPathBake.DescribeUnsettled() is { Length: > 0 } reasons) ? reasons : "baking");
+        }
+        if (!world.MeshPathBake.DetailSettled) {
+            return ((world.MeshPathBake.DescribeUnsettled() is { Length: > 0 } reasons) ? reasons : "detail moving");
+        }
+        foreach (var residency in m_routedResidencies.Values) {
+            if (Bakes(bake: residency.MeshPathBake)) { return $"{residency.Name} baking"; }
+        }
+        foreach (var view in m_viewResidencies.Values) {
+            if (Bakes(bake: view.Residency.MeshPathBake)) { return $"{view.Residency.Name} baking"; }
+        }
+        foreach (var entry in InfinityEntries()) {
+            if ((entry.Residency is { } residency) && Bakes(bake: residency.MeshPathBake)) { return $"{residency.Name} baking"; }
+        }
+        return null;
+    }
+    internal string? PendingMeshResidencyReason => PendingMeshResidency;
+    internal IEnumerable<SdfWorldResidency> AllResidencies() => Residencies();
     private string? PendingMeshResidency => (ViewHost is not { } host)
         ? "the world has no residency"
         : (host.MeshResidencyPending is { } pending)

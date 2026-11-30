@@ -56,12 +56,16 @@ public sealed class SdfPoseStandingLawTests {
         using var store = gpu.Services.BufferFactory.CreateDeviceLocal(sizeBytes: 16, usage: GpuBufferUsage.Storage, name: default);
         var stood = Of(store: store);
 
-        (stood with { Transforms = 10, Sampled = 4 }).NoteMoves(held: stood);
+        var moves = new SdfCadenceMoves();
+        var other = new SdfCadenceMoves();
 
-        var moved = SdfCadenceMoves.Describe();
+        (stood with { Transforms = 10, Sampled = 4 }).NoteMoves(held: stood, moves: moves);
+
+        var moved = moves.Describe();
 
         Assert.Contains(expectedSubstring: "pose.slots", actualString: moved);
         Assert.Contains(expectedSubstring: "pose.displacements", actualString: moved);
+        Assert.DoesNotContain(expectedSubstring: "pose.slots", actualString: other.Describe());
     }
 
     [Fact]

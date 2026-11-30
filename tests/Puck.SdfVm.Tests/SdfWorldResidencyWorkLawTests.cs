@@ -80,22 +80,26 @@ public sealed class SdfWorldResidencyWorkLawTests {
         }
         // A steady frame is one the residency owes nothing: its bake's samples, landing and contour and its lighting's
         // first light run across frames and allocate while they do, which is the work's, not the counting's.
-        TestLiveness.Until(
-            reason: () => $"The residency kept owing its preparation: {rig.Node.MeshResidencyPending}",
+        // Frame-counted on the rig's VirtualClock so wall time never decides when they land.
+        TestLiveness.Within(
+            frames: 200_000,
             step: () => {
                 Frame();
                 return !rig.Node.OwesPreparation;
-            }
+            },
+            building: () => (rig.Node.MeshIrradiance.Settling && rig.Node.MeshIrradiance.HostWorking),
+            reason: () => $"The residency kept owing its preparation: {rig.Node.MeshResidencyPending} {rig.Node.MeshIrradiance.Describe()}"
         );
 
         Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: Frame));
     }
 
     private sealed class Rig : IDisposable {
+        private readonly VirtualClock m_clock = VirtualClock.ForDevice();
         private readonly FrameContext m_context;
 
         public Rig() {
-            var gpu = new FakeGpuDevice();
+            var gpu = new FakeGpuDevice(clock: m_clock);
             var builder = new SdfProgramBuilder();
 
             builder.Sphere(
@@ -154,7 +158,13 @@ public sealed class SdfWorldResidencyWorkLawTests {
         public SdfWorldResidency Node { get; }
 
         public void Dispose() => Node.Dispose();
-        public void Produce() => Node.ProduceFrame(context: in m_context);
-        public void ProduceFirst() => Node.ProduceFirstFrame(context: in m_context);
+        public void Produce() {
+            m_clock.Advance(by: VirtualClock.Frame);
+            Node.ProduceFrame(context: in m_context);
+        }
+        public void ProduceFirst() {
+            m_clock.Advance(by: VirtualClock.Frame);
+            Node.ProduceFirstFrame(context: in m_context);
+        }
     }
 }

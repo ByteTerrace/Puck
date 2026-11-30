@@ -173,20 +173,23 @@ public static class PresentedFrameReport {
     /// <summary>Formats the report.</summary>
     /// <param name="frames">The frames, in order.</param>
     /// <param name="region">The region the differences measure, or <see langword="null"/> for the whole frame.</param>
+    /// <param name="measurementStamp">The host's settled-state stamp (<see cref="Counting.MeasurementState.Stamp"/>)
+    /// when the capture was taken, or <see langword="null"/> when none was recorded.</param>
     /// <returns>The report, lines separated by <c>\n</c>.</returns>
-    public static string Format(IReadOnlyList<PresentedFrame> frames, FrameCaptureRegion? region) {
+    public static string Format(IReadOnlyList<PresentedFrame> frames, FrameCaptureRegion? region, string? measurementStamp = null) {
         ArgumentNullException.ThrowIfNull(argument: frames);
 
         var text = new StringBuilder();
         var culture = CultureInfo.InvariantCulture;
+        var stampSuffix = (string.IsNullOrEmpty(value: measurementStamp) ? string.Empty : $", {measurementStamp}");
 
         if (frames.Count == 0) {
-            return "[capture: presented 0 frames]";
+            return $"[capture: presented 0 frames{stampSuffix}]";
         }
 
         var first = frames[0];
 
-        _ = text.Append(culture, $"[capture: presented {frames.Count} frame{((frames.Count == 1) ? "" : "s")} {first.Width}x{first.Height}, differences over {((region is null) ? "the whole frame" : $"region {region} ({DescribePixels(region: region, frame: first)})")}]");
+        _ = text.Append(culture, $"[capture: presented {frames.Count} frame{((frames.Count == 1) ? "" : "s")} {first.Width}x{first.Height}{stampSuffix}, differences over {((region is null) ? "the whole frame" : $"region {region} ({DescribePixels(region: region, frame: first)})")}]");
 
         var gaps = 0L;
         var repeats = 0;

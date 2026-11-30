@@ -43,17 +43,19 @@ public readonly record struct SdfPoseStanding(
     uint Draws,
     long Landing = 0L
 ) {
-    /// <summary>Names each input that differs from <paramref name="held"/> in <see cref="SdfCadenceMoves"/> as
+    /// <summary>Names each input that differs from <paramref name="held"/> in <paramref name="moves"/> as
     /// <c>pose.&lt;input&gt;</c>, so <c>world.cadence status</c> says what made a dispatch run.</summary>
     /// <param name="held">The inputs a buffer holds the vertices of.</param>
-    public void NoteMoves(in SdfPoseStanding held) {
-        if (Program != held.Program) { SdfCadenceMoves.Note(input: "pose.program"); }
-        if (Transforms != held.Transforms) { SdfCadenceMoves.Note(input: "pose.slots"); }
-        if (Sampled != held.Sampled) { SdfCadenceMoves.Note(input: "pose.displacements"); }
-        if (Records != held.Records) { SdfCadenceMoves.Note(input: "pose.records"); }
-        if (Table != held.Table) { SdfCadenceMoves.Note(input: "pose.table"); }
-        if (Placement != held.Placement) { SdfCadenceMoves.Note(input: "pose.placement"); }
-        if (!ReferenceEquals(objA: Store, objB: held.Store) || (Pipeline != held.Pipeline)) { SdfCadenceMoves.Note(input: "pose.buffers"); }
-        if ((Sets != held.Sets) || (Draws != held.Draws)) { SdfCadenceMoves.Note(input: "pose.layout"); }
+    /// <param name="moves">The residency's change ledger.</param>
+    public void NoteMoves(in SdfPoseStanding held, SdfCadenceMoves moves) {
+        ArgumentNullException.ThrowIfNull(argument: moves);
+        if (Program != held.Program) { moves.Note(input: "pose.program"); }
+        if (Transforms != held.Transforms) { moves.Note(input: "pose.slots"); }
+        if (Sampled != held.Sampled) { moves.Note(input: "pose.displacements"); }
+        if (Records != held.Records) { moves.Note(input: "pose.records"); }
+        if (Table != held.Table) { moves.Note(input: "pose.table"); }
+        if (Placement != held.Placement) { moves.Note(input: "pose.placement"); }
+        if (!ReferenceEquals(objA: Store, objB: held.Store) || (Pipeline != held.Pipeline)) { moves.Note(input: "pose.buffers"); }
+        if ((Sets != held.Sets) || (Draws != held.Draws)) { moves.Note(input: "pose.layout"); }
     }
 }

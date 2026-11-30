@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting.Telemetry;
 using Puck.Shaders;
@@ -20,7 +21,9 @@ namespace Puck.World;
 /// <param name="probe">The optional live render root.</param>
 /// <param name="deviceProfile">The optional device profile, whose adapter name selects the adapter to read.</param>
 /// <param name="settings">The optional render settings, which state the render scale in force.</param>
-public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDeviceProfileState? deviceProfile = null, WorldRenderSettings? settings = null) : IDisposable {
+/// <param name="measurement">The source of the World's settled measurement state, asked when printing or capturing;
+/// <see langword="null"/> prints <see cref="MeasurementState.Unknown"/>.</param>
+public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDeviceProfileState? deviceProfile = null, WorldRenderSettings? settings = null, Func<IMeasurementState?>? measurement = null) : IDisposable {
     /// <summary>The time between adapter readings; short enough that a window of a few dozen frames holds some.</summary>
     public static readonly TimeSpan AdapterSampleInterval = TimeSpan.FromMilliseconds(milliseconds: 100);
 
@@ -94,6 +97,17 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         ((Volatile.Read(location: ref m_adapter) is { } adapter) && (adapter.Latest?.GraphicsClockMhz is { } clock and > 0.0) && (adapter.Info.MaxGraphicsClockMhz is { } ceiling and > 0.0))
             ? Math.Min(val1: 1.0, val2: (clock / ceiling))
             : null;
+    /// <summary>Names when the adapter's latest measured graphics clock sits below
+    /// <see cref="AdapterTelemetrySummary.HeldClockFraction"/> of its ceiling, or <see langword="null"/> when at speed
+    /// or no clock reading is available.</summary>
+    /// <returns>The low-clock reason, or <see langword="null"/>.</returns>
+    public string? LowClockReason() =>
+        ((Volatile.Read(location: ref m_adapter) is { } adapter) &&
+            (adapter.Latest?.GraphicsClockMhz is { } clock and > 0.0) &&
+            (adapter.Info.MaxGraphicsClockMhz is { } ceiling and > 0.0) &&
+            ((clock / ceiling) < AdapterTelemetrySummary.HeldClockFraction))
+            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"gpu-clock {clock:0}/{ceiling:0} MHz ({(clock / ceiling):P0})")
+            : null;
 
     /// <summary>Copies each node's closing submission window, including the overlay pass, into a report.</summary>
     /// <returns>A detached report with explicit availability.</returns>
@@ -110,9 +124,9 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                     measured |= (timing.Samples > 0);
                     passes.Add(new JsonObject {
                         ["pass"] = timing.Pass,
-                        ["milliseconds"] = timing.Milliseconds,
-                        ["perFrameMs"] = timing.PerFrameMs,
-                        ["maxMilliseconds"] = timing.MaxMilliseconds,
+                        ["perSubmissionMs"] = timing.Milliseconds,
+                        ["perPresentedFrameMs"] = timing.PerFrameMs,
+                        ["maxSubmissionMs"] = timing.MaxMilliseconds,
                         ["maxFrame"] = timing.MaxFrame,
                         ["samples"] = timing.Samples,
                         ["lastSubmission"] = timing.LastSubmission,
@@ -131,6 +145,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         }
         return new JsonObject {
             ["state"] = !Available ? "absent" : measured ? "present" : "unmeasured",
+            ["settled"] = MeasurementState.Stamp(state: measurement?.Invoke()),
             ["coverage"] = "the render graph's latest frames, a frame a pass did not render counting as zero",
             ["window"] = Puck.Shaders.ShaderPipelineRenderNode.TimingWindow,
             ["nodes"] = nodes,
@@ -273,7 +288,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <summary>Describes the latest completed queue spans.</summary>
     /// <returns>The diagnostic readout.</returns>
     public string DescribeTimeline() {
-        var text = new StringBuilder(value: $"[world.gpu-timing timeline: {DemandState}");
+        var text = new StringBuilder(value: $"[world.gpu-timing timeline: {DemandState} {MeasurementState.Stamp(state: measurement?.Invoke())}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var spans = new List<(string Name, double Start, double End, double Sum)>();
@@ -292,7 +307,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var previousEnd = origin;
 
             foreach (var (name, start, end, sum) in spans) {
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{(start - origin),10:0.000} +{(end - start),8:0.000} ms passes={sum:0.000} gap={(start - previousEnd),8:0.000} {name}");
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{(start - origin),10:0.000} +{(end - start),8:0.000} ms (per-submission) passes={sum:0.000} ms gap={(start - previousEnd),8:0.000} ms {name}");
                 previousEnd = Math.Max(val1: previousEnd, val2: end);
             }
         }
@@ -323,7 +338,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <summary>Describes each pass's rolling timestamp window.</summary>
     /// <returns>The diagnostic readout.</returns>
     public string Describe() {
-        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow}");
+        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: WindowFrames(runtime: runtime)));
@@ -340,7 +355,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                 if (timings.IsEmpty) { text.Append(value: $"\n{name}: awaiting completed timestamps"); }
                 foreach (var timing in timings) {
                     var state = timing.Stale ? "stale" : timing.Samples == 0 ? "unmeasured" : "present";
-                    text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: {timing.Milliseconds:0.000} ms perFrameMs={timing.PerFrameMs:0.000} samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state} maxMs={timing.MaxMilliseconds:0.000} maxFrame={timing.MaxFrame}");
+                    text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: per-submission={timing.Milliseconds:0.000} ms per-presented-frame={timing.PerFrameMs:0.000} ms samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state} max-submission={timing.MaxMilliseconds:0.000} ms maxFrame={timing.MaxFrame}");
                 }
             }
             DescribeFrames(runtime: runtime, text: text);
@@ -408,7 +423,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var timings = node.TimingsAt(frame: latest.Frame);
 
             for (var pass = 0; ((pass < passes.Length) && (pass < timings.Length)); pass++) {
-                if (passes[pass] >= 0.05) { text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {name}/{timings[pass].Pass}: {passes[pass]:0.000} ms (window mean {timings[pass].Milliseconds:0.000}, max {timings[pass].MaxMilliseconds:0.000} in frame {timings[pass].MaxFrame})"); }
+                if (passes[pass] >= 0.05) { text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {name}/{timings[pass].Pass}: {passes[pass]:0.000} ms (per-submission mean {timings[pass].Milliseconds:0.000} ms, per-presented-frame {timings[pass].PerFrameMs:0.000} ms, max-submission {timings[pass].MaxMilliseconds:0.000} ms in frame {timings[pass].MaxFrame})"); }
             }
         }
 
@@ -435,7 +450,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// total. A node whose passes measured nothing in the window is counted, not listed.</summary>
     /// <returns>The diagnostic readout.</returns>
     public string DescribeSummary() {
-        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow}");
+        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var rows = new List<(string Name, double PerFrameMs, int Passes, int Samples, int Frames)>();
@@ -467,9 +482,9 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                 rows.Add(item: (runtime.Instances.Instances[index].Name, perFrameMs, passes, samples, node.TimingWindowFrames));
             }
             rows.Sort(comparison: static (a, b) => b.PerFrameMs.CompareTo(value: a.PerFrameMs));
-            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\ntotal: perFrameMs={total:0.000} nodes={rows.Count} idle={idle}");
+            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\ntotal: per-presented-frame={total:0.000} ms nodes={rows.Count} idle={idle}");
             foreach (var row in rows) {
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{row.Name}: perFrameMs={row.PerFrameMs:0.000} passes={row.Passes} rendered={row.Samples}/{row.Frames}");
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{row.Name}: per-presented-frame={row.PerFrameMs:0.000} ms passes={row.Passes} rendered={row.Samples}/{row.Frames}");
             }
         }
         return text.Append(value: ']').ToString();

@@ -180,7 +180,7 @@ public sealed partial class SdfWorldTables {
                 var entry = (index * VolumeByteLength);
 
                 if (!m_volumeScratch.AsSpan(start: entry, length: VolumeByteLength).SequenceEqual(other: m_ledgerVolumes.AsSpan(start: entry, length: VolumeByteLength))) {
-                    SdfCadenceMoves.Note(input: $"volume[{index}]");
+                    m_cadenceMoves.Note(input: $"volume[{index}]");
                 }
             }
         } else {

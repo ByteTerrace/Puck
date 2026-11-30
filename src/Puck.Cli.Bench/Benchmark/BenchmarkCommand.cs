@@ -562,7 +562,9 @@ public static partial class BenchmarkCommand {
                 var resident = live.Run($"world.wait residency {settle}", settle + 10);
                 var shot = live.Run($"world.screenshot {CommandEcho.Quote(path)} presented 1", 30);
                 var written = live.Run("world.wait captures 30", 40);
-                var settled = (bakes.Ok && resident.Ok);
+                var stateAnswer = live.Run("world.benchmark settled", 30);
+                var stamp = ParseSettledStamp(answer: stateAnswer);
+                var settled = string.Equals(a: stamp, b: Puck.Abstractions.Counting.MeasurementState.Settled, comparisonType: StringComparison.Ordinal);
 
                 captures.Add(item: new JsonObject {
                     ["name"] = name,
@@ -571,7 +573,8 @@ public static partial class BenchmarkCommand {
                     ["path"] = ((aim.Ok && shot.Ok && written.Ok && File.Exists(path)) ? path : null),
                     ["refused"] = (aim.Ok ? (shot.Ok ? (written.Ok ? null : written.Output) : shot.Output) : aim.Output),
                     ["partial"] = !settled,
-                    ["settle"] = $"{bakes.Output.Trim()} {resident.Output.Trim()}",
+                    ["settled"] = stamp,
+                    ["settle"] = (settled ? stamp : $"{stamp}; {bakes.Output.Trim()} {resident.Output.Trim()}".Trim()),
                 });
             }
             print($"{Verb}: captured {place} from {CaptureYaws.Length} sides\n");
@@ -579,6 +582,18 @@ public static partial class BenchmarkCommand {
         _ = live.Run("view.override camera auto", 30);
 
         return captures;
+    }
+
+    // Reads the World's one settled-state stamp from "[world.benchmark: <stamp>]".
+    private static string ParseSettledStamp(SweepAnswer answer) {
+        const string Prefix = "[world.benchmark: ";
+
+        if (!answer.Ok) { return Puck.Abstractions.Counting.MeasurementState.Unknown; }
+        var text = answer.Output.Trim();
+
+        return ((text.StartsWith(value: Prefix, comparisonType: StringComparison.Ordinal) && text.EndsWith(value: ']'))
+            ? text[Prefix.Length..^1]
+            : Puck.Abstractions.Counting.MeasurementState.Unknown);
     }
 
     // How long a windowed World may take to build its pipelines and produce its first frame, and the round each wait

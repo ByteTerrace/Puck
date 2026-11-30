@@ -136,12 +136,12 @@ public sealed class MeasureLawTests {
 
     [Fact]
     public void GpuMetricsRequireAFullCompletedWindowForEverySelectedPass() {
-        const string Pending = "[world.gpu-timing: on window=32\nworld/glass: 0.500 ms perFrameMs=0.125 samples=8 frames=31 submission=42 lastSubmission=40 present]";
+        const string Pending = "[world.gpu-timing: on window=32 settled\nworld/glass: per-submission=0.500 ms per-presented-frame=0.125 ms samples=8 frames=31 submission=42 lastSubmission=40 present max-submission=0.600 ms maxFrame=40]";
         Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending, ["world/glass"]));
-        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending.Replace("31", "32", StringComparison.Ordinal), ["world/missing"]));
-        var measured = Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending.Replace("31", "32", StringComparison.Ordinal), ["world/glass"]);
+        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending.Replace("frames=31", "frames=32", StringComparison.Ordinal), ["world/missing"]));
+        var measured = Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending.Replace("frames=31", "frames=32", StringComparison.Ordinal), ["world/glass"]);
         Assert.Equal(0.125, measured!["world/glass"]);
-        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu("[world.gpu-timing: on window=32\nworld: refused timestamps unavailable]", ["world/glass"]));
+        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu("[world.gpu-timing: on window=32 settled\nworld: refused timestamps unavailable]", ["world/glass"]));
     }
 
     [Fact]

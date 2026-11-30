@@ -117,7 +117,7 @@ public sealed class ControlPresentedCaptureLawTests {
         var response = await operation;
 
         Assert.Equal(expected: "completed", actual: response.Status);
-        Assert.Equal(expected: "Settled still held at tick=40 hash=00 pose=00; the frame shows tick 40.", actual: response.Output);
+        Assert.Equal(expected: "Settled still (settled=unknown) held at tick=40 hash=00 pose=00; the frame shows tick 40.", actual: response.Output);
 
         // A pin the world had passed when the still armed is withdrawn rather than answered as the pin.
         armed = null;

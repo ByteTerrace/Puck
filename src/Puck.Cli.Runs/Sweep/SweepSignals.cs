@@ -127,6 +127,7 @@ public static partial class SweepSignals {
 
         if (header.Success) {
             metrics["iterations"] = header.Groups["iterations"].Value;
+            if (header.Groups["settled"].Success) { metrics["settled"] = header.Groups["settled"].Value; }
             metrics["avg"] = header.Groups["avg"].Value;
             metrics["p50"] = header.Groups["p50"].Value;
             metrics["p99"] = header.Groups["p99"].Value;
@@ -211,7 +212,7 @@ public static partial class SweepSignals {
     private static partial Regex CounterPattern();
     [GeneratedRegex(pattern: @"(?<![\w.-])(?<key>[A-Za-z][\w.-]*)[=:](?<value>-?\d+(\.\d+)?)(?![\w.])", options: RegexOptions.CultureInvariant)]
     private static partial Regex PairPattern();
-    [GeneratedRegex(pattern: @"(?<iterations>\d+) iterations \| avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms \| over [\d.]+ ms: (?<over>\d+)(?: intervals past [\d.]+ ms, \d+ of work, (?<missed>\d+) missed refreshes)?", options: RegexOptions.CultureInvariant)]
+    [GeneratedRegex(pattern: @"(?<iterations>\d+) iterations(?:, (?<settled>[^|]+?))? \| avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms \| over [\d.]+ ms: (?<over>\d+)(?: intervals past [\d.]+ ms, \d+ of work, (?<missed>\d+) missed refreshes)?", options: RegexOptions.CultureInvariant)]
     private static partial Regex FramesHeaderPattern();
     [GeneratedRegex(pattern: @"^\s+(?<phase>[a-z+-]+): avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms", options: RegexOptions.CultureInvariant)]
     private static partial Regex FramesPhasePattern();

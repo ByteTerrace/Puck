@@ -278,9 +278,9 @@ public sealed partial class SdfWorldTables {
         }
         m_work.EnterPass(pass: PosePass);
         SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseDispatches, amount: m_poseSets);
-        if (reads.Landing != 0L) { SdfCadenceMoves.Note(input: "pose.landing"); }
-        else if (hadContent) { reads.NoteMoves(held: in held); }
-        else { SdfCadenceMoves.Note(input: "pose.first"); }
+        if (reads.Landing != 0L) { m_cadenceMoves.Note(input: "pose.landing"); }
+        else if (hadContent) { reads.NoteMoves(held: in held, moves: m_cadenceMoves); }
+        else { m_cadenceMoves.Note(input: "pose.first"); }
 
         var posed = PosedBufferOf(slot: slot);
         var recorder = m_gpu.Recorder;

@@ -218,6 +218,6 @@ public static partial class FrameBenchmarks {
     [GeneratedRegex(@"^\[world\.gpu-timing: on window=(?<window>[0-9]+)", RegexOptions.CultureInvariant)]
     private static partial Regex GpuWindowPattern();
 
-    [GeneratedRegex(@"(?m)^(?<name>[^\r\n]+): [0-9.]+ ms perFrameMs=(?<ms>[0-9.]+) samples=[0-9]+ frames=(?<frames>[0-9]+) submission=[0-9]+ lastSubmission=[0-9]+ (?:present|stale)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?m)^(?<name>[^\r\n]+): per-submission=[0-9.]+ ms per-presented-frame=(?<ms>[0-9.]+) ms samples=[0-9]+ frames=(?<frames>[0-9]+) submission=[0-9]+ lastSubmission=[0-9]+ (?:present|stale)\b", RegexOptions.CultureInvariant)]
     private static partial Regex GpuPattern();
 }

@@ -260,9 +260,10 @@ across windows or across settled states: a before-and-after pair comes from one
 window, both settled. A deterministic, load-independent count may be compared
 across builds and runs when both sides were taken at the same settled state
 with the same endpoints; that is how the counter comparisons below work.
-The World's one `settled` answer, which will stamp every reading for you, is
-open work ([open items](../../../docs/plans/open-items.md#next)); until it
-lands, read each condition yourself and write it beside the reading.
+The World's one `settled` answer (`WorldMeasurementState`, implementing
+`IMeasurementState`) computes those five conditions and stamps `host.frames`,
+`world.gpu-timing`, `world.probe`, captures and `world.benchmark` readings
+`settled` or `partial(<what is still moving>)`.
 
 A comparison also holds everything else fixed: the same document, camera,
 resolution, quality settings

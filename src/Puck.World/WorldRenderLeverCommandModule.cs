@@ -1,4 +1,5 @@
 using System.Globalization;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Presentation;
 using Puck.Commands;
 using Puck.SdfVm;
@@ -27,7 +28,8 @@ namespace Puck.World;
 /// <param name="server">The authority whose live definition and grants the commands inspect.</param>
 /// <param name="link">The existing submission path for authoritative session levers.</param>
 /// <param name="renderProbe">The presentation owner's live renderer.</param>
-public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings settings, WorldServer server, IServerLink link, WorldRenderProbe renderProbe) : ICommandModule, IWorldQualityPresets {
+/// <param name="measurement">Optional world measurement state used to stamp probe readouts.</param>
+public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings settings, WorldServer server, IServerLink link, WorldRenderProbe renderProbe, IMeasurementState? measurement = null) : ICommandModule, IWorldQualityPresets {
     private static readonly CommandForms WorldSkyLayerForms = CommandForms.Of(verb: "world.sky-layer", "[solo <index>|solo off|mute <index> on|off]");
     private static readonly CommandForms WorldShadowsForms = CommandForms.Of(verb: "world.shadows", "[off|low|medium|high]");
     private static readonly CommandForms WorldAoForms = CommandForms.Of(verb: "world.ao", "[on|off]");
@@ -47,7 +49,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
     private static readonly CommandForms WorldIndirectForms = CommandForms.Of(verb: "world.indirect", "[off|medium|high]");
     private static readonly CommandForms WorldExposureForms = CommandForms.Of(verb: "world.exposure", "[pin [<ev100>|off]]");
     private static readonly CommandForms WorldResidencyForms = CommandForms.Of(verb: "world.residency", "[radius]");
-    private static readonly CommandForms WorldProbeForms = CommandForms.Of(verb: "world.probe", "<x> <y> <z> [<nx> <ny> <nz>]");
+    private static readonly CommandForms WorldProbeForms = CommandForms.Of(verb: "world.probe", "<x> <y> <z> [<nx> <ny> <nz>]", "pick <x> <y> <z> [<nx> <ny> <nz>]");
     private static readonly CommandForms WorldSkyFieldScaleForms = WorldSessionLevers.SkyFieldScaleForms;
 
     // The world.quality echo: the current individual settings the preset (or a later override) left in place.
@@ -596,7 +598,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     value: "status"
                 )
                 ) {
-                    return new CommandResult(Output: $"{CadenceEcho(settings: settings)}\n{SdfCadenceMoves.Describe()}");
+                    var moved = (renderProbe?.Residency is { } node
+                        ? node.CadenceMoves.Describe()
+                        : "[world.cadence moved: renderer not built yet]");
+
+                    return new CommandResult(Output: $"{CadenceEcho(settings: settings)}\n{moved}");
                 }
 
                 if (ParseOnOff(token: args[0]) is not { } state) {
@@ -850,14 +856,18 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.probe",
-            description: $"Reads the settled irradiance probes about a point: {WorldProbeForms.Spelling}. A changing trace or pending publication is marked unsettled with the published GPU and live CPU windows. Otherwise echoes spacing, window, answering corners and total weight for a receiver facing the normal (up by default), then each corner's cell, relocated position, offset, back-face share, validity, sweeps, measured cubes' mean sky and luminance, and weight terms: trilinear share, positive normal cosine, octahedral depth visibility and final weight. reference-clear is the exact static-mesh segment check for diagnosing sampling; it never changes the gather.",
+            description: $"Reads the settled irradiance probes about a receiver: {WorldProbeForms.Spelling}. A changing trace or pending publication is marked unsettled with the published GPU and live CPU windows. Otherwise echoes spacing, window, answering corners, total weight, the highest-weight picked probe and settled stamp for a receiver facing the normal (up by default), then each corner ordered by descending weight (with level, cell, relocated position, offset, back-face share, validity, sweeps, measured cubes' mean sky and luminance, and weight terms: trilinear share, positive normal cosine, octahedral depth visibility and final weight). 'pick' prints only the highest-weight probe at the named receiver together with its six cube faces (+X/-X/+Y/-Y/+Z/-Z). reference-clear is the exact static-mesh segment check for diagnosing sampling; it never changes the gather.",
             forms: WorldProbeForms,
             handler: (context, args) => {
-                if (((args.Count != 3) && (args.Count != 6)) || !args.TryFloats(count: args.Count, start: 0, values: out var values) || values.Any(predicate: static value => !float.IsFinite(f: value))) {
+                var pickedOnly = ((args.Count > 0) && args.Is(index: 0, value: "pick"));
+                var start = (pickedOnly ? 1 : 0);
+                var coords = (args.Count - start);
+
+                if (((coords != 3) && (coords != 6)) || !args.TryFloats(count: coords, start: start, values: out var values) || values.Any(predicate: static value => !float.IsFinite(f: value))) {
                     return WorldProbeForms.Refuse();
                 }
 
-                var normal = ((args.Count == 6) ? new System.Numerics.Vector3(x: values[3], y: values[4], z: values[5]) : System.Numerics.Vector3.UnitY);
+                var normal = ((coords == 6) ? new System.Numerics.Vector3(x: values[3], y: values[4], z: values[5]) : System.Numerics.Vector3.UnitY);
 
                 if (normal.LengthSquared() <= 0f) {
                     return CommandResult.Error(output: "[world.probe: the normal must not be zero]");
@@ -867,7 +877,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                 }
 
                 return new CommandResult(Output: string.Join(separator: Environment.NewLine,
-                    values: node.MeshIrradiance.DescribeProbes(normal: System.Numerics.Vector3.Normalize(value: normal), point: new System.Numerics.Vector3(x: values[0], y: values[1], z: values[2]))));
+                    values: node.MeshIrradiance.DescribeProbes(
+                        measurementStamp: MeasurementState.Stamp(state: measurement),
+                        normal: System.Numerics.Vector3.Normalize(value: normal),
+                        pickedOnly: pickedOnly,
+                        point: new System.Numerics.Vector3(x: values[0], y: values[1], z: values[2]))));
             }
         );
         yield return CommandDefinition.WithWireArgs(

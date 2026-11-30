@@ -86,11 +86,11 @@ A reload refusal shows its file and location first, relative to the world's
 document directory.
 
 `world.gpu-timing on|off` enables optional observational per-pass timestamps;
-bare reports the mean per recording and the mean per frame over each node's
-last 32 completed submissions. A skipped pass contributes zero to its per-frame
+bare reports the mean per submission (`per-submission`) and the mean per presented frame (`per-presented-frame`) over each node's
+last 32 completed submissions, plus the longest submission (`max-submission`). A skipped pass contributes zero to its per-presented-frame
 mean. Rows show the sample count and the last submission that timed the pass.
 A row is stale once all its samples have left the window. Each readout (bare, `timeline` and `summary`)
-opens with two lines: `gpu-clock:` gives the adapter's graphics clock over the span of the window it covers (its
+carries the World's settled-state stamp (`settled` or `partial(...)`) in its header and opens with two lines: `gpu-clock:` gives the adapter's graphics clock over the span of the window it covers (its
 median and range, its share of the adapter's highest clock, and the adapter's utilization, read every 100 ms by
 `AdapterTelemetryRecorder`, which starts when `world.gpu-timing on` (or a benchmark recording) asks and stops when it
 ends, so the first readout after turning timing on may say it has too few readings), and `render-scale:` gives the world view's mode, grid

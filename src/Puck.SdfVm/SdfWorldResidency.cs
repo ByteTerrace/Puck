@@ -84,6 +84,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the kernels the residency records with: those it was created with, or the last set a kernel reload
     /// installed. Read on the frame thread.</summary>
     public SdfKernelSet Kernels => m_kernels;
+    /// <summary>Gets this residency's per-residency change ledger (<see cref="SdfCadenceMoves"/>), isolated from every
+    /// other residency in the process.</summary>
+    public SdfCadenceMoves CadenceMoves { get; } = new();
     private IGpuDeviceContext? m_deviceContext;
     private SdfWorldTables? m_tables;
     // The latest captured frame, which every view of the residency renders, and whether this frame captured or packed
@@ -162,6 +165,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_dynamicTransformCapacity = dynamicTransformCapacity;
         m_film = film;
         m_frameSource = frameSource;
+        if (frameSource is SdfCompositionFrameSource composition) { composition.CadenceMoves = CadenceMoves; }
         m_height = height;
         m_instanceCapacity = instanceCapacity;
         m_kernels = kernels;
@@ -1595,6 +1599,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     }
     private SdfWorldTablesOptions TablesOptions(SdfFrame frame) =>
         new(
+            CadenceMoves: CadenceMoves,
             DynamicTransformCapacity: Math.Max(
                 val1: Math.Max(
                     val1: 1,

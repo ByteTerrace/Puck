@@ -37,6 +37,7 @@ public sealed partial class SdfWorldResidency {
     private HashSet<string> m_shadeActiveIdentities = new(StringComparer.Ordinal);
     private bool m_shadeComplete;
     private SdfShadeStatus[] m_shadeStatus = [];
+    private string? m_shadePendingSummary;
     private SdfShadePipelines[] m_shadeSelection = [];
     private volatile bool m_interpretShade;
     private volatile bool m_binShade = true;
@@ -54,6 +55,9 @@ public sealed partial class SdfWorldResidency {
     public bool ShadesInBins => m_shadesInBins;
     /// <summary>Gets a thread-safe snapshot of individual build states.</summary>
     public IReadOnlyList<SdfShadeStatus> ShadeStatus => Volatile.Read(ref m_shadeStatus);
+    /// <summary>Names any shading-program specialization builds still compiling or queued, even while the interpreter
+    /// lever is active, or <see langword="null"/> when none are. Safe to read from any thread.</summary>
+    public string? ShadePendingSummary => Volatile.Read(ref m_shadePendingSummary);
     /// <summary>Gets whether every active program has its kernels, or the interpreter was explicitly selected.</summary>
     public bool ShadesWhole => m_shadesWhole;
 
@@ -145,9 +149,28 @@ public sealed partial class SdfWorldResidency {
         if (entry.Ready is { } ready) { m_shadeRetired.Add(ready); }
     }
 
-    private void PublishShadeStatus() => Volatile.Write(ref m_shadeStatus, [.. m_shadeBuilds.Values.Select(e =>
-        new SdfShadeStatus(e.Request.Programs[0].Identity, e.Request.Programs[0].Name,
-            m_interpretShade ? "interpreted" : e.Ready is not null ? "specialized" : e.Build.IsPending ? "compiling" : e.Error is not null ? "failed" : "queued", e.Error))]);
+    private void PublishShadeStatus() {
+        Volatile.Write(ref m_shadeStatus, [.. m_shadeBuilds.Values.Select(e =>
+            new SdfShadeStatus(e.Request.Programs[0].Identity, e.Request.Programs[0].Name,
+                m_interpretShade ? "interpreted" : e.Ready is not null ? "specialized" : e.Build.IsPending ? "compiling" : e.Error is not null ? "failed" : "queued", e.Error))]);
+
+        var compiling = 0;
+        var queued = 0;
+
+        foreach (var entry in m_shadeBuilds.Values) {
+            if (entry.Ready is not null) { continue; }
+            if (entry.Build.IsPending) { compiling++; } else if (entry.Error is null) { queued++; }
+        }
+
+        var summary = (compiling, queued) switch {
+            (> 0, > 0) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{compiling} compiling, {queued} queued"),
+            (> 0, 0) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{compiling} compiling"),
+            (0, > 0) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{queued} queued"),
+            _ => (string?)null,
+        };
+
+        Volatile.Write(ref m_shadePendingSummary, summary);
+    }
 
     internal SdfShadePipelines[] ShadeSelection => m_shadeSelection;
     internal SdfShadeTier ShadeTier => m_shadeTier;
@@ -169,6 +192,7 @@ public sealed partial class SdfWorldResidency {
         m_shadeActive = [];
         m_shadeActiveIdentities.Clear();
         m_shadeComplete = false;
+        Volatile.Write(ref m_shadePendingSummary, null);
         m_shadeSelection = [];
         m_shadeTier = SdfShadeTier.Neutral;
         m_shadesInBins = false;

@@ -20,7 +20,7 @@ public sealed partial class SdfWorldPassesLawTests {
     [InlineData(1f)]
     [Theory]
     public void ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation(float ceiling) {
-        var gpu = new UploadModelGpu();
+        var gpu = new UploadModelGpu(clock: VirtualClock.ForDevice());
         var pipelines = SdfTestPipelines.Cache(regionCopy: UploadModelGpu.RegionCopyBytecode);
         var current = Frame();
 
@@ -34,10 +34,11 @@ public sealed partial class SdfWorldPassesLawTests {
         var node = view.Runtime.Node(instance: 0);
         var reconstructs = (ceiling < 1f);
 
-        // The irradiance volume's first lighting, which creates its GPU work's objects as it starts and lands in wall time,
-        // settles before the dip is measured.
-        TestLiveness.Until(step: () => (view.Produce(context: in context) && (Reconstructs(plan: node.Plan!) == reconstructs) && !node.IsBuildingCandidate &&
-            !view.Residency.MeshIrradiance.Settling), reason: () => node.LastSwapError?.ToString(), wait: view.Residency.WaitPipelineBuilds);
+        TestLiveness.Until(step: () => (view.Produce(context: in context) && (Reconstructs(plan: node.Plan!) == reconstructs) && !node.IsBuildingCandidate),
+            reason: () => node.LastSwapError?.ToString(), wait: view.Residency.WaitPipelineBuilds);
+        // The irradiance volume's first lighting and history fill settle by frame count on the virtual clock before the
+        // dip counts buffers and pools.
+        view.SettleLighting(context: in context);
         _ = view.Produce(context: in context);
         var buffers = gpu.BufferBytes;
         var pools = gpu.PoolsCreated.Count;
@@ -74,7 +75,7 @@ public sealed partial class SdfWorldPassesLawTests {
     }
     [Fact]
     public void AReducedViewBuildsItsDeployedResolveKernelWithoutReflectingIt() {
-        var gpu = new UploadModelGpu();
+        var gpu = new UploadModelGpu(clock: VirtualClock.ForDevice());
         var pipelines = SdfTestPipelines.Cache(regionCopy: UploadModelGpu.RegionCopyBytecode);
         var current = Frame();
         // A deployed Direct3D 12 kernel's container, which only dxcompiler could reflect: the build must not ask it to.
