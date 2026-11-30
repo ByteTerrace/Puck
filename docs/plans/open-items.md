@@ -3302,7 +3302,9 @@ Owner: rendering (on a RADV machine) · medium · Next: the field pass's walk
 and the bake's per-frame GPU budget, below. Two Linux foundations are built:
 every Puck thread starts in one scheduling class that both OSes honour
 (`HostThreadClass`, `HostThreads`), and SPIR-V compiles at `-O0`
-(`ShaderCompiler.StepsOf`), so no `mapCore` kernel spills on RADV.
+(`ShaderCompiler.StepsOf`), so the gradient bake kernel no longer spills on
+RADV. Whether every other `mapCore` kernel stays under the register file at
+`-O0` is unverified until its ACO output is checked.
 
 - [medium] **RADV's ACO miscompiles a kernel that spills.** At `-O3` the
   `sdf-mesh-bake-gradient` kernel spilled past the 256-VGPR ceiling, and a
@@ -3826,9 +3828,12 @@ over the bed driving colour, a flow following the river's course
 re-carves, by which the glacier retreats as a cut instead of scaling about its
 head ([moving blends' gap 8](moving-blends.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts)).
 Then [the plan](water.md#the-lanes)'s lanes A3 to A5 (A2 is built, awaiting
-its look critic; A4 adds the caustics on the submerged stones), then R3 and P1
-last. The plan owns the feature end to end; these are the defects it does not.
+its look critic), then R3 and P1 last. The plan owns the feature end to end;
+these are the defects it does not.
 
+- [high] Add caustics on the submerged stones and read them through the glass
+  pass. The plan's gap G4 asks for the caustic light and assigns it to A4, but
+  A4's outcome does not name it yet.
 - [high] Small stones and grooves in a wall sector bake at the sector's coarse
   cell, so the north-west wall's trough floor and moraine ridges
   (`worlds/debug/glacier-site.puck`) read as hard facets from the valley
@@ -4582,10 +4587,11 @@ lane's.
   gives the population, which the scratch population lacks (unverified), so
   they are checked only after the install, and a refusal there still leaves the
   reconfiguration installed.
-- [low] `WorldPersistence.TryCaptureCheckpoint`'s summary still says it
-  refuses when the server "has ever pumped an addon", but
-  `AnyUncapturableStateEverLatched` latches only on a stepped machine, as the
-  refusal message now says.
+- [low] Two summaries in `WorldPersistence` still say a pumped addon blocks a
+  checkpoint: `TryCaptureCheckpoint`'s ("has ever pumped an addon") and
+  `AnyUncapturableStateEverLatched`'s ("a pumped addon or machine"). The
+  method latches only on a pumped machine whose host lacks checkpoint support,
+  as the refusal message now says.
 - [low] `RuleGroupState.Flatten` emits dictionary insertion order, while
   `RuleGroupState.AppendStateHash` reads compiled group order. The checkpoint
   copies that flattened order in `WorldPersistence.TryCaptureCheckpoint`, so group
