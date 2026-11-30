@@ -10,22 +10,25 @@ adversarially and reports what breaks; in review-and-fix mode it also fixes
 what is local and clear. This skill owns the brief that starts it, the finding
 format, and the protocol that turns a pass's uncommitted fixes into a verified
 follow-up branch. It does not choose the model, effort or
-concurrency; the lead's brief names those. The user's current instruction
-outranks this skill; a rule here that argues against a requested change is
-stale and is corrected in the same change. What the owner says in a session
-overrides this skill and is written into it in that session.
+concurrency; the lead's brief names those
+([orchestration](../orchestration/SKILL.md#select-models-and-route-findings)).
+AGENTS.md rule 2 ranks it below the current instruction.
 
 ## When a lane gets a review
 
 - Two kinds of pass exist
   ([orchestration](../orchestration/SKILL.md#spend-verification-not-writing)):
   - **Area fix pass**, the default: a reader from another family takes an area
-    as it is now, not a lane's diff, and fixes what is local and clear. Codex
-    passes over Claude-written areas, a Claude `specialist` over Codex-written
-    ones, and Antigravity (Neon by default, Carbon for security) reviews
-    either family's areas, with security, large-context and UI areas its
-    strongest fit. A design memo's review can
-    take a second family as an independent critic.
+    as it is now, not a lane's diff, and fixes what is local and clear. On the
+    lead machine, where Codex is unavailable (AGENTS.md), Antigravity (Neon by
+    default, Carbon for security) passes over Claude-written areas and a Claude
+    `specialist` over Antigravity-written ones; where Codex is available it
+    passes over Claude-written areas too. Security, large-context and UI areas
+    are Antigravity's strongest fit. A design memo's review can take a second
+    family as an independent critic. While the CPU, GPU and memory foundation
+    is the only focus, AGENTS.md runs no cross-family review passes; the one
+    review that still runs is the hazard review below, which Antigravity takes
+    where it pays.
   - **Adversarial review** of a change, required only when the change falls in
     a review-only class of
     [hazards](../../../docs/development/hazards.md#silent-invariants). The
@@ -44,16 +47,17 @@ overrides this skill and is written into it in that session.
   the author's branch.
 - The brief chooses one of two modes, and a pass never turns into the other:
   - **Findings-only** reads the named revisions and reports, changing no
-    source, merging nothing and committing nothing: the `reviewer` agent, or a
-    `codex exec` lane with `--sandbox read-only`. Use it for design and memo
+    source, merging nothing and committing nothing: the `reviewer` agent, an
+    Antigravity lane, or a `codex exec` lane with `--sandbox read-only`. Use it for design and memo
     reviews, invariant reviews of a change, and whenever the owner asks for a
     read-only review. Its highs go to the lane that wrote the code or to their
     packet's owner.
   - **Review-and-fix**, the mode of every area fix pass, also fixes what is
-    local and clear, in a worktree of its own: the `specialist` agent, or Codex Sol (`gpt-6.2-sol`) with write access
-    (or Astra, `gpt-6.2-astra`, where the factors in AGENTS.md favour it). The installed Codex
-    plugin's result-handling guidance not to auto-apply a review's fixes does
-    not apply to this mode in this repository.
+    local and clear, in a worktree of its own: the `specialist` agent, an
+    Antigravity lane, or, where Codex is available, Sol (`gpt-6.2-sol`) with
+    write access (or Astra, `gpt-6.2-astra`, where the factors favour it). The
+    installed Codex plugin's result-handling guidance not to auto-apply a
+    review's fixes does not apply to this mode in this repository.
 - An explicit owner request starts a review with the owner's named model and
   effort, including a same-family reviewer.
 - There is no second round. The lead reads the pass's fix diff and rules on
@@ -91,7 +95,10 @@ copies, granted GPU legs and heavy-work leases.
 - Launch a findings-only Codex pass as native `codex exec --sandbox read-only`,
   which sees no `puck` World tools
   ([launch capabilities](../orchestration/SKILL.md#launch-capabilities)).
-- Launch a review-and-fix Codex pass as the companion's `task --write`. The subcommand takes
+- A Codex coding lane is always native `codex exec`
+  ([orchestration](../orchestration/SKILL.md#codex-lanes)). A review-and-fix
+  Codex pass may instead run as the companion's `task --write`, whose sandbox
+  cannot write Git, because the lead commits its WIP (step 2 below). The subcommand takes
   `--write`, `--model`, `--effort`, `--cwd`, `--prompt-file`, `--background`
   and `--resume-last` (with `--resume` and `--fresh`).
   Set `--cwd` to the review worktree and use the model and effort the lead
@@ -154,7 +161,9 @@ Write the parts in this order. Each is short; the hunt list is the longest.
    lane.
 2. **Tree.** For findings-only, "Change nothing" and where the findings go:
    the findings file's absolute path outside the repository for a `reviewer`
-   in the lead's checkout or a Codex lane with write access, or "your findings
+   in the lead's checkout or a Codex lane with write access, a
+   workspace-relative path in its own worktree for an Antigravity lane
+   ([orchestration](../orchestration/SKILL.md#antigravity-lanes)), or "your findings
    in full in your final message" for a Claude lane with a worktree of its own
    or a read-only Codex lane, which cannot write a file that outlives them.
    For review-and-fix, the worktree's absolute
@@ -219,7 +228,7 @@ Write the parts in this order. Each is short; the hunt list is the longest.
    Review-and-fix:
 
    ```text
-   Hunt for problems that break the contract; landing proceeds independently of this review. For each give file:line, why it's wrong, a concrete failing scenario and a severity (high, medium or low). Fix it in the tree when the fix is local and clear; add a test only where running cannot show the fix and the test will outlive the next rewrite. Otherwise describe it. Compile every project you changed (dotnet build <project> -c Release -nodeReuse:false) and leave nothing that fails to compile. Don't run tests unless a finding can't be settled any other way, one heavy command at a time. Never run GPU work (no puck canary, puck parity, or Puck.World runs). Follow the Tree paragraph's launch-specific commit instruction. End with a list, one line per finding: <id> file:line severity - fixed (files) | open (why) | dismissed (why). If you find nothing, say so plainly.
+   Hunt for problems that break the contract; landing proceeds independently of this review. For each give file:line, why it's wrong, a concrete failing scenario and a severity (high, medium or low). Fix it in the tree when the fix is local and clear; add a test only where running cannot show the fix and the test will outlive the next rewrite. Otherwise describe it. Compile every project you changed (dotnet build <project> -c Release -nodeReuse:false) and leave nothing that fails to compile. Don't run tests unless a finding can't be settled any other way, one heavy command at a time. Boot no World and run no GPU work (no puck test, puck canary, puck parity, or Puck.World runs); name what the lead should run. Follow the Tree paragraph's launch-specific commit instruction. End with a list, one line per finding: <id> file:line severity - fixed (files) | open (why) | dismissed (why). If you find nothing, say so plainly.
    ```
 
    For a documentation-only review-and-fix pass, append: "Edit only Markdown, eval case files,
@@ -259,10 +268,10 @@ These are the reviewer's own rules, whichever family runs the pass.
   that cannot help, and unbounded retention. Where a `puck scan` analyzer
   covers one, run it over the touched paths. A finding of a new shape is also
   a proposal for that page.
-- Deliver the findings where the brief's tree part says. A pass that can
-  write outside any removable worktree (a `reviewer` in the lead's checkout, a
-  Codex lane with write access) writes them to the path the brief names,
-  outside the repository; without the Write tool, use PowerShell
+- Deliver the findings where the brief's tree part says. A pass whose file
+  outlives it (a `reviewer` in the lead's checkout, a Codex lane with write
+  access, an Antigravity lane in a worktree the lead created) writes them to
+  the path the brief names; without the Write tool, use PowerShell
   `Set-Content -LiteralPath <path> -Value @'...'@` (a single-quoted here-string
   expands nothing). Its hand-back repeats them in short and never replaces the
   file, because a read-only lane makes no commit and its hand-back alone can be
