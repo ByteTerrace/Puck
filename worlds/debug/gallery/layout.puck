@@ -401,85 +401,14 @@ let eastBays = concat(
 
 // The painting wing: level 0's south aisle from x 30 to the east wall. Three fins stand out from
 // the south wall, each 4.2 m long: at x 30, at x 44.3, and against the west side of the south-east stair's well, which
-// fills the wing's last bay, so the east court ends at that fin; the fall's well is at (52.5, 6.2), under a hole in
-// level 1's floor.
+// fills the wing's last bay, so the east court ends at that fin.
 let courtWest = 30
 let courtFin = 44.3
 let courtStairFin = (galleryStair("south-east").well.x0 - galleryWall)
 let courtFinLength = 4.2
-let fallPlan = [52.5, 6.2]
 // The paintings that hang on the painting wing's south wall, as the centre of each along it (paintings.puck hangs them;
 // the floor's furniture keeps clear of their doors).
 let courtWallDoors = [34.4, 38, 41.6, 48.5, 52.5]
-let fallHole = 1
-// Whether level 1's floor opens over the fall, railed round: tabled by the owner until the fall is revisited, so the
-// floor is whole over it and the wing's fall paintings below stand as they are.
-let fallOpen = false
-
-// The lab wing (../lab-wing.puck, labs/README.md): level 0's north aisle, where a door stands for each lab, a small world
-// that tests one behaviour or a set of behaviours together and boots alone in minutes. Each row is one lab: `id` names
-// its door (`lab-<id>`), its spawn point before the door and its destination; `bay` is the arcade bay the door stands
-// in (a half bay stands on the pier between two), on the aisle's tile row `row`, its glass facing the nave; `document` is
-// the lab's world document, named as the debug world's entry names it; `title` and `note` are its plaque. `open` says
-// whether the door leads anywhere: a closed door's glass reads OPENING SOON and its plaque still stands, so a lab whose
-// document lands later opens by setting `open` alone. Adding a lab is one row. The doors keep clear of the corner stairs
-// (bays 0 and 12), and the tree's bay (6) stays open across the aisle, so the wing is a court either side of it. A door's
-// plaque stands at its right, so each bay holds one door on the wall row `labWingRow`; once every bay is taken, a door
-// stands on the pier between two bays, `labWingRowStagger` tiles nearer the nave, clear of its neighbours' plaques.
-let labWingRow = (wallRowNorth - 1)
-let labWingRowStagger = 2
-let labWingPlan = [
-  {
-    id: "seating", bay: 1, row: labWingRow, open: true, document: "labs/seating"
-    title: "COMPATIBILITY LAB", note: "Six dinner guests and three tables under pairwise rules: pins, closed tables, refusals by proof and by budget."
-  }
-  {
-    id: "climbing", bay: 2, row: labWingRow, open: true, document: "labs/climbing"
-    title: "CLIMBING LAB", note: "The Moth's climb on holdable faces, the gallery's rope net, and its climbing wall as far up as a ledge to pull onto."
-  }
-  {
-    id: "light", bay: 3, row: labWingRow, open: true, document: "labs/light"
-    title: "LIGHT LAB", note: "A room a subject: occluders, a dark room of bulbs, a screen and a glowing console, stained glass, the magic barrier, haze."
-  }
-  {
-    id: "lights", bay: 3.5, row: (labWingRow - labWingRowStagger), open: true, document: "labs/lights"
-    title: "LIGHTS LAB", note: "Five hundred and twelve lamps along one avenue in colour bands, binned into the world light grid and walked per cluster."
-  }
-  {
-    id: "surface", bay: 4, row: labWingRow, open: true, document: "labs/surface"
-    title: "SURFACE LAB", note: "Relief panels near, middle and far, each filtered beside unfiltered, down a long fogged sight line toward a low sun."
-  }
-  {
-    id: "moth", bay: 5, row: labWingRow, open: true, document: "labs/moth"
-    title: "MOTH LAB", note: "The Moth on a grey stage, then her run, turns, steps, slopes, jumps, dash, climb and flight, and a tight corridor for her camera."
-  }
-  {
-    id: "loadout", bay: 7, row: labWingRow, open: true, document: "labs/loadout"
-    title: "KNAPSACK LAB", note: "Four gear groups share one carrying capacity: the best kit at every weight, ties, a required pack, and refusals."
-  }
-  {
-    id: "formation", bay: 4.5, row: (labWingRow - labWingRowStagger), open: true, document: "labs/formation"
-    title: "ASSIGNMENT LAB", note: "Six squads take six of eight positions at the least cost, repaired in place when one position closes."
-  }
-  {
-    id: "shapes", bay: 8, row: labWingRow, open: true, document: "labs/shapes"
-    title: "SHAPE LAB", note: "One display station holding the whole catalog: every exhibit, the blends and the cubic blends among them, a tap away."
-  }
-  {
-    id: "tree", bay: 9, row: labWingRow, open: false, document: "labs/tree"
-    title: "TREE LAB", note: "The gallery's tree on its own, its treads and branches to walk."
-  }
-  {
-    id: "board-games", bay: 10, row: labWingRow, open: true, document: "labs/board-games"
-    title: "BOARD GAME LAB", note: "The physical chess table beside a game station playing chess, Klondike and FreeCell, on one floor."
-  }
-  {
-    id: "portals", bay: 11, row: labWingRow, open: true, document: "labs/portals"
-    title: "PORTAL LAB", note: "One portal and the panel that points it: walk in, step back out, and repoint it at another world."
-  }
-]
-// Whether level 0's north wall keeps its bench or planter at plan x `x`: none stands behind a lab's door.
-function labWingClear(x) = (count(labWingPlan, lab => ((lab.row == labWingRow) and (bayX(lab.bay) == x))) == 0)
 
 // The flaw's route (flaw.puck): the corners of one closed polyline in the building's frame, metres, which the flaw
 // follows with each corner rounded (look.puck's `lookFlaw.bend`). It is one loop that rises through the building and
@@ -577,7 +506,7 @@ let displayExhibitLift = 0.3
 // each north station stands across the void from its south twin. Along each gallery, in bays 2, 3, 5, 6, 7 and 8, a
 // living-room television set and a two-player arcade cabinet alternate. The plan keeps clear of the corner bays and the
 // walls beside them (0 and 12: the corner stairs, the lifts' landings and the handhelds' corners to come), bay 4, and
-// the endless fall's well (bay 11). A cabinet
+// bay 11, which stays empty. A cabinet
 // stands on a gallery's second tile row in from its wall, as a television set's stand does, so a set's rug and
 // beanbags reach no nearer than 2.8 m to the balcony edge; each faces the nave, a south one +z (yaw 180), a north one -z
 // (yaw 0). `look` is the colourway a station wears (look.puck's lookCabinets and lookTelevisions) and `cartridge` the

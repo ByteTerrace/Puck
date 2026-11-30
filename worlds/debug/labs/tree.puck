@@ -4,7 +4,7 @@
 // in a fraction of the debug world's time, so the tree is built, walked and judged here (AGENTS.md, the labs ruling);
 // `tree-walk-tests.puck` plays the walkway's route in it. Boot it with `--world worlds/debug/labs/tree.puck`.
 //
-// Its document id, `lab-tree`, is the address the gallery's lab wing reaches it by: a plaque's portal names it.
+// Its document id is `lab-tree`.
 
 schema: "puck.world.definition.v1"
 basis: "../stage"

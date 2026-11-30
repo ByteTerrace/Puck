@@ -169,7 +169,7 @@ read still matches, give the crossing frame a budget, and never advance the
 destination's simulation or commit a body transfer during prediction.
 
 Read the prototype on three controlled walks — cross and look back at once,
-approach and turn away, and drop through the endless fall repeatedly — each
+approach and turn away, and drop through the endless fall repeatedly once it returns — each
 run twice with the arrival minimum enabled in both and prediction enabled in
 one. The arrival minimum alone can leave the destination ready, and then
 switching prediction off shows nothing, so the deciding walk is controlled:

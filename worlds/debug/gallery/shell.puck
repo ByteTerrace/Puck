@@ -364,15 +364,8 @@ template shellSlab(label, x0, x1, y0, y1, z0, z1, top = shellFloor) {
 }
 
 // An upper level's floor as the boxes of its plan: the north gallery, the bridge west of the nave, the south gallery
-// and, on the wing's levels, the floor of the projection, holed by a well over each stair, on level 1 by one over the
-// endless fall's ceiling painting, and by a small square wherever the flaw passes through (layout.puck's
-// `flawCrossings`), which the flaw's collar (flaw.puck) fills and rounds.
-let fallWell = {
-  x0: (fallPlan[0] - fallHole)
-  x1: (fallPlan[0] + fallHole)
-  z0: (fallPlan[1] - fallHole)
-  z1: (fallPlan[1] + fallHole)
-}
+// and, on the wing's levels, the floor of the projection, holed by a well over each stair and by a small square wherever
+// the flaw passes through (layout.puck's `flawCrossings`), which the flaw's collar (flaw.puck) fills and rounds.
 function flawOpenings(level, flaw) = map(filter(flawCrossings, c => (flaw and ((c.height + 1) == level))), c => {
   x0: (c.point[0] - lookFlawCollarCut)
   x1: (c.point[0] + lookFlawCollarCut)
@@ -389,7 +382,7 @@ function shellFloorPieces(level, flaw) = boundsCutAll(
     ],
     ((level >= wingLevel) ? [{ id: "wing", x0: wingWest, x1: galleryWidth, z0: wingSouth, z1: galleryWall }] : [])
   ),
-  concat(galleryStairWells, (((level == 1) and fallOpen) ? [fallWell] : []), flawOpenings(level, flaw))
+  concat(galleryStairWells, flawOpenings(level, flaw))
 )
 // The roof: the same plan without the wells and the terrace, the nave closed over between three skylights, each
 // 2.5 m in from the balcony edges. West of the wing the roof starts at the terrace's wall, which stands a wall's
@@ -1121,27 +1114,6 @@ function shellRails(has) = concat(
     filter(galleryStairs, stair => (stair.form == "spiral")),
     stair => flatMap(range(1, 4), k => shellWellRuns(stair, k))
   ),
-  (fallOpen ? map(
-    [
-      { id: "south", from [-1, -1], to [1, -1] }
-      { id: "east", from [1, -1], to [1, 1] }
-      { id: "north", from [1, 1], to [-1, 1] }
-      { id: "west", from [-1, 1], to [-1, -1] }
-    ],
-    edge => shellRailRun(
-      $"rail-fall-{edge.id}",
-      [
-        (fallPlan[0] + (edge.from[0] * (fallHole + balconyInset))),
-        (fallPlan[1] + (edge.from[1] * (fallHole + balconyInset)))
-      ],
-      [
-        (fallPlan[0] + (edge.to[0] * (fallHole + balconyInset))),
-        (fallPlan[1] + (edge.to[1] * (fallHole + balconyInset)))
-      ],
-      galleryFloor[1],
-      [1, 0]
-    )
-  ) : []),
   [
     shellRailRun(
       "rail-terrace-south",
@@ -1246,7 +1218,7 @@ function shellPlanterClear(x) = (count(
 let shellPlanters = filter(
   concat(
     map(filter(shellPlanterBays, x => shellPlanterClear(x)), x => { x: x, y: 0, z: tileZ(wallRowSouth), yaw: 0 }),
-    map(filter(shellPlanterBays, x => labWingClear(x)), x => { x: x, y: 0, z: tileZ(wallRowNorth), yaw: 0 }),
+    map(shellPlanterBays, x => { x: x, y: 0, z: tileZ(wallRowNorth), yaw: 0 }),
     flatMap(range(1, 4), k => [
       { x: (naveWest - (galleryTile * 1.5)), y: k, z: (naveMid - (galleryTile * 3)), yaw: 90 }
       { x: (naveWest - (galleryTile * 1.5)), y: k, z: (naveMid + (galleryTile * 3)), yaw: 90 }
@@ -1272,7 +1244,7 @@ function shellBenchClear(x) = (count(shellBenchBlocked, span => overlaps([(x - g
 let shellBenches = filter(
   concat(
     map(filter(shellBenchBays, x => shellBenchClear(x)), x => { x: x, y: 0, z: tileZ(wallRowSouth), yaw: 0 }),
-    map(filter(shellBenchBays, x => labWingClear(x)), x => { x: x, y: 0, z: tileZ(wallRowNorth), yaw: 0 }),
+    map(shellBenchBays, x => { x: x, y: 0, z: tileZ(wallRowNorth), yaw: 0 }),
     [
       { x: 6, y: 1, z: 5, yaw: 0 }, { x: 6, y: 1, z: naveMid, yaw: 90 }
       { x: 6, y: 2, z: 5, yaw: 0 }, { x: 6, y: 2, z: naveMid, yaw: 90 }

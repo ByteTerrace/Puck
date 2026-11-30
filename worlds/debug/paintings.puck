@@ -1,5 +1,5 @@
-// The painting wing as the debug world hangs it: the wing's room (painting-room.puck: its fins, the pair across the room
-// and the endless fall) and the showcase paintings, each a framed canvas that is a door onto another world of the debug
+// The painting wing as the debug world hangs it: the wing's room (painting-room.puck: its fins) and the showcase
+// paintings, each a framed canvas that is a door onto another world of the debug
 // world set. Walk or jump into the canvas and you pass through it, as into a Mario 64 painting; its glass shows where it
 // leads while you stand outside. The debug world imports this file whole, and paintings.md beside it says how to get
 // in, what each painting does and how to get out. The gallery booted alone stands the room without these paintings
@@ -41,7 +41,8 @@ let showcasePortals = paintingPortals([
 ])
 let hungPortals = filter(showcasePortals, portal => (portal.id != "painting-moon"))
 
-// The showcase worlds the paintings open, and the debug world itself, which the room's paintings lead into.
+// The showcase worlds the paintings open, and the debug world itself, which Wonderland's paintings lead into
+// (wonderland.puck).
 references: concat([{ document: "debug", name: "self" }], portalReferences(debugShowcase))
 destinations: portalDestinations(debugShowcase)
 

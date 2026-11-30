@@ -9,7 +9,7 @@
 // crosses.
 //
 // The walk is the owner's: from the stage into the gallery and its lobby, up the nave and into the painting wing,
-// through the looping pair, back to the lobby, into Wonderland through the big painting to the machines and out
+// and back to the lobby, into Wonderland through the big painting to the machines and out
 // through the mouse hole. Then the seams: the valley into the hall's west entrance and back, the garden painting, the
 // city painting, and the north lift ridden by its buttons. Places are places.puck's regions (`place-*`); headings are yaws (0 faces -Z, 90 faces
 // -X, 180 faces +Z, 270 faces +X); points are on the floor. A point in the hall is given in the building's frame and
@@ -121,15 +121,10 @@ routes [
           ]
         }
         {
-          name: "the nave and the looping pair"
+          name: "the nave and the painting wing"
           steps [
             go("place-nave", "run")
             go("place-painting-room", "run")
-            go("place-loop-portal-east", "walk")
-            goTo(galleryWorld((courtStairFin - 1.3), floor0, 2.4), "walk", 0.1)
-            face(270, 0.5)
-            { $type: "cross", headingDegrees: 270, until: "place-loop-portal-west", pace: "walk", metres: 6 }
-            stand(1)
             { $type: "rest", seconds: 2, lookAt: galleryWorld(courtWallDoors[0], 1.5, galleryWall) }
             go("place-nave", "run")
             go("place-lobby", "run")

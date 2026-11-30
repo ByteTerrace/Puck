@@ -18,8 +18,8 @@
 // grants the seat Drive over bodies by those absolute indices, and stands at the gallery's level-2 coordinates. Standing
 // either here would stand the gallery beside it until they become stations' games.
 //
-// The portal hook is the id `board-games`. The gallery's lab wing connects it with one painting row named `board-games`
-// whose destination is the reference `board-games` (this document), and a crossing arrives at the spawn point
+// The portal hook is the id `board-games`. A world that hangs one painting row named `board-games` connects it, with
+// the reference `board-games` (this document) as its destination, and a crossing arrives at the spawn point
 // `board-games`, beside the station and facing it.
 //
 // `board-games-stress.puck` beside this file is twelve stations, each playing chess against itself.
@@ -47,7 +47,7 @@ spawnPoints [
   { id: "board-games", position [-2, 0, -3], yawDegrees: 180 }
 ]
 
-labWayBack(id: "board-games", at: [-3, 0, -7.5], yaw: 180)
+labWayBack(at: [-3, 0, -7.5], yaw: 180)
 
 state {
   // The chess game's vocabularies (../game-stations.puck's header).

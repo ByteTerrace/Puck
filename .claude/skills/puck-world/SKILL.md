@@ -821,7 +821,7 @@ Everything in this section boots a World, so it is the lead's work; a lane
 names the run in a verification request ([who boots a World](#the-live-world-and-where-proof-runs)).
 
 **Test a feature in its lab.** Boot the lab that holds the feature
-(`worlds/debug/labs/<lab>.puck`, also reached through the gallery's lab wing;
+(`worlds/debug/labs/<lab>.puck`, to be reached through the gallery's level-3 portals;
 [the lab book](../../../worlds/debug/labs/README.md) says what each tests and
 how to boot it). A lab imports only what its subject needs, so it bakes in
 minutes and settles. Composition and seams run on

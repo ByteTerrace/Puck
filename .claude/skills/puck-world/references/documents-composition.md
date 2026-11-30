@@ -98,9 +98,8 @@ subject names them:
   same way: the mirrors' interpolation endpoints, `IWorldStampSource.Carries`
   for the stamp pool's followers, gait drivers and effectors and for the
   catalog avatars, while the chase boom is translation-invariant and turns
-  through `CrossView` for a turning pair. The debug world's endless fall
-  (`worlds/debug/paintings.puck`: a painting in the floor under its twin in the
-  ceiling) and its pair of paintings facing each other are the live examples.
+  through `CrossView` for a turning pair. The debug world's Wonderland
+  paintings (`worlds/debug/wonderland.puck`) are the live example.
   A window's session source may author `ripple: true` (refused off
   `projection: window`): the opening shimmers and rings from every body that
   touches or passes through it, presentation only (`WorldOpeningRipples`

@@ -8,56 +8,30 @@ costs a long cold bake that may never settle on the lesser machines; a lab is
 the place to judge that feature instead (AGENTS.md, the labs ruling). The whole
 debug world is still booted for composition, seams and the benchmark route.
 
-Every lab is also a room players reach. The gallery's lab wing, in level 0's
-north aisle, stands a door for each lab ([lab-wing.puck](../lab-wing.puck)):
-walk into a door's glass and you come out of the lab's `arrival` frame; turn
-round and walk into the frame and you come back out of the same door. So each
-lab also proves the cross-world crossing it is reached by.
+Every lab is also meant to be a room players reach through a portal, so each
+proves the cross-world crossing it is reached by. The gallery hangs no door onto
+a lab at present: the gallery is an isolated world while it tests composition,
+and level 3's twelve portals are mirrors. A lab is booted alone, and the next
+architecture pass routes those portals to the labs through their panels.
 
-## The wing
+## The way back
 
-[gallery/layout.puck](../gallery/layout.puck)'s `labWingPlan` holds one row a
-lab: its id, the arcade bay its door stands in, its document, its plaque and
-whether it is open. Adding a lab is one row there and a document here that
-expands [lab-kit.puck](lab-kit.puck)'s `labWayBack` with the same id. A row
-whose `open` is false keeps its door and plaque, its glass reading OPENING
-SOON, and names no destination, so it costs nothing until its lab lands.
-
-The doors stand on the aisle's second tile row in from the north wall, glass
-toward the nave, in a court either side of the tree's bay. A door's plaque
-stands at its right, so a bay holds one door; once every bay but the tree's
-(and the corner stairs') is taken, a door stands on the pier between two bays,
-`labWingRowStagger` tile rows nearer the nave, clear of its neighbours' plaques
-(a plan row's `bay` is then a half number and its `row` is that nearer row):
-
-| Door | Bay | Lab | Open |
-|---|---|---|---|
-| `lab-seating` | 1 | [seating.puck](seating.puck) | yes |
-| `lab-climbing` | 2 | [climbing.puck](climbing.puck) | yes |
-| `lab-light` | 3 | [light.puck](light.puck) | yes |
-| `lab-lights` | 3.5, staggered | [lights.puck](lights.puck) | yes |
-| `lab-surface` | 4 | [surface.puck](surface.puck) | yes |
-| `lab-formation` | 4.5, staggered | [formation.puck](formation.puck) | yes |
-| `lab-moth` | 5 | [moth.puck](moth.puck) | yes |
-| `lab-loadout` | 7 | [loadout.puck](loadout.puck) | yes |
-| `lab-shapes` | 8 | [shapes.puck](shapes.puck) | yes |
-| `lab-tree` | 9 | [tree.puck](tree.puck) | no |
-| `lab-board-games` | 10 | [board-games.puck](board-games.puck) | yes |
-| `lab-portals` | 11 | [portals.puck](portals.puck) | yes |
-
-In the debug world, `debug.go lab-wing` stands a body at the aisle's west end
-looking down the doors, and `debug.go lab-<id>` before each door, facing it.
-
-A door is the standard portal module ([portal.puck](../../standard/portal.puck))
-standing free, wired to its lab ([destinations.puck](../destinations.puck)),
-and its glass is the module's portal face (`portalFace`): it shows the lab live
-while you stand outside and ripples when a body touches it. A lab's way back
-leads to the gallery booted alone ([gallery-root.puck](../gallery-root.puck)),
+A lab's `arrival` frame ([lab-kit.puck](lab-kit.puck)'s `labWayBack`) is the
+counterpart of any door onto the lab: a body that walks into a door comes out of
+the frame walking out of its front, and one that walks back into the frame comes
+out of the gallery booted alone ([gallery-root.puck](../gallery-root.puck)),
 never the debug world, which no lab reaches while it is held
-([build/HeldWorlds.txt](../../../build/HeldWorlds.txt)). Its `arrival` frame is
-dark glass (a `none` source): a window back onto the gallery would start the
-whole gallery beside a lab booted alone, which is what a lab exists to avoid.
-The gallery starts only when a body crosses back.
+([build/HeldWorlds.txt](../../../build/HeldWorlds.txt)). It comes out of
+`labReturnPortal`, the glass of the gallery's first level-3 portal, standing
+before it; a destination's way back is one face in one document until a traveller
+carries its origin ([the decision](../../../docs/decisions/play.md#portals-and-their-panels)),
+so every lab returns to the same portal. The frame is dark glass (a `none`
+source): a window back onto the gallery would start the whole gallery beside a
+lab booted alone, which is what a lab exists to avoid. The gallery starts only
+when a body crosses back.
+
+Adding a lab is a document here that expands `labWayBack` at its own `arrival`
+place.
 
 ## Booting a lab
 
@@ -298,7 +272,7 @@ station playing chess, Klondike and FreeCell; its header says what it holds and
 why the Go and Reversi tables are not there yet. Its `arrival` frame stands
 behind the `board-games` spawn point, its front toward the station.
 [board-games-stress.puck](board-games-stress.puck) is its stress root, not a
-lab with a door.
+lab with a way back.
 
 ### Portals
 
@@ -318,8 +292,8 @@ Places: `hero` and `portal-panel` at the panel, `portal` 3.2 m before the
 portal's glass; `debug.go <place>` poses a body there. `world.portals` names the
 door's route (`route=<n>/6`; 6 is the mirror), and `world.state.cell.set
 panelChoice portal <n>` points it from the console as a tap does. The way back
-from a lab it leads to is that lab's own frame, which leads to the gallery's lab
-door rather than back here, until the way home travels
+from a lab it leads to is that lab's own frame, which leads to the gallery's
+level-3 portal rather than back here, until the way home travels
 with the traveller ([the decision](../../../docs/decisions/play.md#portals-and-their-panels)).
 
 ### Tunnel
@@ -352,7 +326,6 @@ reads the false wall's state; `world.state.cell.set sizeTunnel-gallery due
 
 Three labs, each on the stage under a held midday, exercise one model of the
 `solveFinite` transform with authored console verbs and a text readout row.
-Each stands a door in the wing (`lab-formation`, `lab-loadout`, `lab-seating`).
 Each solve names a `refusal` slot, which records whether the solver answered,
 proved there is no answer or ran out of budget, so one rule branches on it
 instead of a second rule behind the same gate.

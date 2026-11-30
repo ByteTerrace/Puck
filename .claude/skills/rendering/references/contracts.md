@@ -2495,7 +2495,7 @@ counts in `sdf.transforms`, never in `records.posed`.
   means a change no box bounds (`MovedEverywhere`) redraws it whole. The measured `tri` counts each phase a caster draws
   in (entry and exit layers), about twice the selection marks' triangles. The selection marks (`world.residency`'s selection line) name each drawing.
 - **A window whose extent swings rebuilds on a backoff.** A window a moving
-  camera crosses (the endless fall's floor and ceiling paintings) requests a new
+  camera crosses requests a new
   extent every few frames; a resize build the request outran is discarded, and
   each discard doubles the advances the node waits before the next resize build
   (at most 32), cleared by an install (`ShaderPipelineRenderNode.Build.cs`,

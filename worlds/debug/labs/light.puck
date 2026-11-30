@@ -12,8 +12,8 @@
 //   barrier     an open-fronted bay holding the gallery's magic barrier, its films glowing and cycling
 //   haze        a hall 30 m long, closed but for its doorway and lit by bulbs, for the thin air's haze indoors
 //
-// Boot it with `--world worlds/debug/labs/light.puck`; the gallery's lab wing reaches it through its door `lab-light`,
-// and the `arrival` frame on the plaza leads back there.
+// Boot it with `--world worlds/debug/labs/light.puck`; the `arrival` frame on the plaza leads back to
+// the gallery (lab-kit.puck).
 
 schema: "puck.world.definition.v1"
 basis: "../stage"
@@ -118,7 +118,7 @@ commands [
 ]
 
 labFloor(halfX: 40, halfZ: 40)
-labWayBack(id: "light", at: [0, 0, 10], yaw: 0)
+labWayBack(at: [0, 0, 10], yaw: 0)
 citizenLooks(coats: ["#7A4E8C"], hats: ["#2F2A26"])
 
 // A room's shell in world bounds: the walls round its inside, the south wall holed by its doorway (or left out), the

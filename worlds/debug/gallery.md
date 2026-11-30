@@ -14,9 +14,11 @@ size. No gallery root reaches the debug world's own document, which
 [build/HeldWorlds.txt](../../build/HeldWorlds.txt) holds out of validation:
 `puck compile --validate` refuses a root that reaches it and names the
 reference. So the gallery booted alone stands the painting wing's room
-([painting-room.puck](painting-room.puck): the pair across the room and the
-endless fall) without the debug world's showcase paintings, whose worlds lead
-back into the debug world, and a lab's way back leads into the gallery root.
+([painting-room.puck](painting-room.puck): its fins) without the debug world's
+showcase paintings, whose worlds lead back into the debug world, and a lab's way
+back leads into the gallery root. The gallery is an isolated world while it
+tests composition: it starts no other world, so `world.instance.status` lists
+only the boot instance ([what was taken out](#what-was-taken-out)).
 
 ## The owner's rulings on the plan
 
@@ -141,7 +143,7 @@ of headroom over every tread.
 
 | Level | South of the nave | The nave | North of the nave |
 |---|---|---|---|
-| 0 | The south-west stair; the west hall and its lobby inside the entrance (in the debug world, the desktop and the typesetter's bench); the painting wing from x 30; the south-east stair and the south lift's landing | The showcase: twelve displays, a pair across the nave in each odd arcade bay, the central tree at its centre, and the climbing wall on the east wall between the lifts | The north aisle between the north-west and north-east stairs, holding the lab wing ([the labs](labs/README.md)): a door onto each lab, either side of the tree's bay; the north lift's landing |
+| 0 | The south-west stair; the west hall and its lobby inside the entrance (in the debug world, the desktop and the typesetter's bench); the painting wing from x 30; the south-east stair and the south lift's landing | The showcase: twelve displays, a pair across the nave in each odd arcade bay, the central tree at its centre, and the climbing wall on the east wall between the lifts | The north aisle between the north-west and north-east stairs, with a bench or planter in each bay of its north wall; the north lift's landing |
 | 1 | The toybox: a lounge beside the south-west stair; its game stations; the south-east rental stall; the south lift's landing | void | The toybox's other game stations, facing the south ones across the void; the north lift's landing |
 | 2 | The board game room, the south gallery from x 12.8 and the projecting wing, its stations in two rows | void | the north lift's landing (every display is on level 0) |
 | 3 | The terrace, with the south-west stair's head; the south gallery, its outer wall the six south portals' ([the portals](#the-portals)) | void | The north gallery, open, its outer wall the six north portals' |
@@ -157,33 +159,41 @@ from the building plan and uses the lift buttons to move between storeys.
 
 | Route | Walk |
 |---|---|
-| `gallery` | Start outside the entrance. Walk the lab aisle, ground-floor displays and paintings, then ride up to the toybox, both rows of board-game tables, and the upper painting galleries and terrace. |
-| `gallery-quick` | Start each chapter at a bookmark. Walk past the live lab doors, the tree's barrier on the north balcony, the south row of tables, and the arcade cabinets at night. |
+| `gallery` | Start outside the entrance. Walk the north aisle, ground-floor displays and paintings, then ride up to the toybox, both rows of board-game tables, and the upper painting galleries and terrace. |
+| `gallery-quick` | Start each chapter at a bookmark: before the first level-3 portal, the tree's barrier on the north balcony, the south row of tables, and the arcade cabinets at night. |
 
 Both walks finish with a stationary view. Read the end stamp in the report
 before using the figures. The
 [benchmark plan](../../docs/plans/benchmark.md#the-instrument) gives the
 commands and report layout.
 
-## The lab wing
+## What was taken out
 
-Level 0's north aisle holds a freestanding door for each lab, the small
-worlds under [labs/](labs/README.md) that each test one behaviour on its own
-([lab-wing.puck](lab-wing.puck)). The doors stand on the aisle's second tile
-row in from the north wall, their glass toward the nave and their plaques at
-their right, in arcade bays 1 to 5 and 7 to 11, so the tree's bay stays open
-across the aisle and the corner stairs stay clear. A bay holds one door, so
-when none is left a door stands on the pier between two bays, two tile rows
-nearer the nave (the assignment lab's, at bay 4.5). Level 0's north wall keeps
-no bench or planter behind a door. Walk into a door's glass to stand in its
-lab, and walk back into the lab's `arrival` frame to come out of the door.
-[layout.puck](gallery/layout.puck)'s `labWingPlan` holds one row a lab, and
-[the lab book](labs/README.md) lists them. Each door is the standard portal
-module (below, [the portals](#the-portals)) standing free in the labs' teal.
-The gallery and debug roots both import the door wiring from
-[lab-wing.puck](lab-wing.puck). An unopened lab stands as a mirror.
-Each lab's arrival frame leads back to its door in the gallery root
-([labs/lab-kit.puck](labs/lab-kit.puck)'s `labWayBack`).
+The gallery is an isolated world while it tests composition alone, so three
+things that started or reached another world are out of the building, each to
+come back in a later architecture pass:
+
+- **The lab doors.** Level 0's north aisle stood a freestanding portal for each
+  lab under [labs/](labs/README.md). The aisle's north wall keeps a bench or
+  planter in every bay again. The labs are to be reached through level 3's
+  portals, each lab a library entry its panel lists ([the portals](#the-portals)).
+  A lab's `arrival` frame leads back out of the first level-3 portal
+  (`labReturnPortal` in [labs/lab-kit.puck](labs/lab-kit.puck)): the carried
+  origin record that would return a traveller to the portal they entered by is
+  designed and not built
+  ([decision](../../docs/decisions/play.md#portals-and-their-panels)).
+- **The endless fall.** A painting in the wing's floor under its twin in the
+  ceiling, so a body that stepped onto the floor glass dropped out of the
+  ceiling glass still falling. Level 1's floor hole over it had stayed closed
+  since it was tabled, and its rail code went with it.
+- **The linked pair.** Two brass-framed paintings on the wing's middle and
+  east fins, each leading out of the other, in the same world.
+
+Both of the last two led into the gallery's own instance, through a `self`
+reference the building declared, which is gone too. Nothing else in the gallery
+roots starts or admits another world: with no entry in
+[portal-library.puck](portal-library.puck)'s `galleryPortalLibrary`, a portal is
+a mirror onto its own world.
 
 ## The portals
 
@@ -202,13 +212,12 @@ north ones against the north wall, each `portalStandOff` in from its wall. A
 portal is the standard's portal module
 ([worlds/standard/portal.puck](../standard/portal.puck)) in a teal frame over
 a brass lip. Every portal of the building is the same module: the painting
-wing's canvases hang it on a wall ([paintings.md](paintings.md)), and the lab
-wing's doors stand it free.
+wing's canvases hang it on a wall ([paintings.md](paintings.md)), and these stand
+it free.
 
 Each of the twelve is a mirror: its glass shows the gallery reflected, and
 walking in steps you back out of the same portal, turned about. These upper
-mirrors share the gallery's world. The ground-floor lab doors and paintings
-have their own destinations.
+mirrors share the gallery's world.
 To wire one, add an entry to [portal-library.puck](portal-library.puck)'s
 `galleryPortalLibrary` (a `portalEntry`: the destination's name, its world
 document, the face a traveller steps out of there, a title and a note) and name
@@ -358,7 +367,7 @@ the deck on the stand's shelf with a pad cabled to each of its two ports lying
 on a rug, and two beanbags behind the pads
 ([architecture.puck](../standard/architecture.puck)). The plan leaves the
 corner bays and the walls beside them clear (the corner stairs and the lifts'
-landings), bay 4, and the endless fall (bay 11).
+landings), bay 4, and bay 11.
 
 The ball bounces on its own with no one playing, so the screens move with the
 floor empty. A deck runs while someone stands within 40 m of its screen on the
@@ -481,10 +490,7 @@ contracts). Levels 2 and 3 meet their branches through doorways
 (architecture.puck's `edgeDoorway`).
 
 The other ways in, checked: the window bays and skylights are solid glass;
-the endless fall's hole in level 1's floor is covered from below by its
-ceiling painting, a portal back to the floor painting, so a body flying up the
-well crosses to the floor rather than into level 1; the bridge is level 1's
-own floor, inside the lattice. The corner stairs and the lifts are the ways in,
+the bridge is level 1's own floor, inside the lattice. The corner stairs and the lifts are the ways in,
 and the tree's two level-1 branches for a body holding a wonder pass.
 
 ### The time puzzles
@@ -1259,10 +1265,6 @@ The author's shortcuts:
 To keep a retuned size, edit `lookWonderSize` in `gallery/look.puck` and let
 the watch reload it.
 
-Other ways off level 1, checked: a body falling into the endless fall's well
-leaves through its floor painting at the size it had, so it can leave level 1
-small that way.
-
 ## Ways back to normal size
 
 The owner's ruling: a visitor who leaves the toybox small has several ways
@@ -1271,8 +1273,7 @@ small doors lead to exploration, puzzles and rewards, and anyone in the gallery
 who is asked helps. A body leaves level 1 small by stepping off one of the
 tree's level-1 branches onto the toybox's balcony and back (outside every zone
 it keeps the size it took there, too small for the treads above, so its way is
-down the trunk to the nave), and through the endless fall when it is open. The
-ways back:
+down the trunk to the nave). The ways back:
 
 - **The stairs and the lifts.** Level 1's size field gives a body its full size
   as it climbs or rides out ([The size of level 1](#the-size-of-level-1)).

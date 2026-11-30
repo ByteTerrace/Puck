@@ -17,8 +17,8 @@
 // calls it, and the companion changes to it; the arrows' left and right turn to the quests, marks and notes pages.
 // `menu.hand.right` moves the worn screen to her right forearm, `menu.hand.left` back.
 //
-// The portal hook is the id `menu`. The gallery's lab wing connects it with one painting row named `menu` whose
-// destination is the reference `menu` (this document), and a crossing arrives at the spawn point `menu`, a few steps
+// The portal hook is the id `menu`. A world that hangs one painting row named `menu` connects it, with the
+// reference `menu` (this document) as its destination, and a crossing arrives at the spawn point `menu`, a few steps
 // from the stage facing it.
 
 schema: "puck.world.definition.v1"

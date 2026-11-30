@@ -5,8 +5,8 @@
 // showing it at once, for everyone, since the panel's choice is the world state the door reads. The gallery's level 3
 // stands twelve of the same portal (../gallery/portals.puck).
 //
-// Boot it with `--world worlds/debug/labs/portals.puck`; the gallery's lab wing reaches it through its door
-// `lab-portals`, and the `arrival` frame behind the seat leads back there. Its small library is five of the other labs,
+// Boot it with `--world worlds/debug/labs/portals.puck`; the `arrival` frame behind the seat leads back to
+// the gallery (lab-kit.puck). Its small library is five of the other labs,
 // each a document named from this lab's own directory, and a world that does not exist. It names none of the debug
 // world's showcase worlds, whose ways back lead into the debug world (build/HeldWorlds.txt).
 
@@ -28,7 +28,7 @@ metadata {
 }
 
 // The way back stands 8 m before the portal, facing it, so a body walks out of it toward the portal.
-labWayBack(id: "portals", at: [0, 0, 8], yaw: 0)
+labWayBack(at: [0, 0, 8], yaw: 0)
 labFloor(halfX: 12, halfZ: 12)
 labText()
 

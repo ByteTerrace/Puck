@@ -11,7 +11,7 @@
 // The lab stands the tunnel in its own frame, as the gallery stands it in the building's: every point below is in the
 // frame `labTunnelFrame`, whose root is the placement `tunnel`.
 //
-// Its document id, `lab-tunnel`, is the address the gallery's lab wing would reach it by.
+// Its document id is `lab-tunnel`.
 
 schema: "puck.world.definition.v1"
 basis: "../stage"

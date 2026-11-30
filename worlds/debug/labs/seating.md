@@ -8,9 +8,8 @@ propagation, then searches in a fixed order within a counted budget, and returns
 the first assignment it finds. It does not optimize. The game around it is a
 dinner's seating: six guests, three tables.
 
-The lab boots on the stage like the others. The gallery's lab wing reaches it
-through its door `lab-seating`, and the `arrival` frame behind the seat leads
-back there.
+The lab boots on the stage like the others. Its `arrival` frame behind the seat leads
+back to the gallery.
 
 ## The rules of the table
 

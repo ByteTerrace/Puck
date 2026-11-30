@@ -12,8 +12,7 @@
 // `world.state formationManualText` and `world.state formationTwinReport` read the other two. `help formation` lists the
 // verbs.
 //
-// The gallery's lab wing reaches this lab through its door `lab-formation`, and the `arrival` frame 8 m behind where the
-// seat boots leads back there.
+// The `arrival` frame 8 m behind where the seat boots leads back to the gallery (lab-kit.puck).
 
 schema: "puck.world.definition.v1"
 basis: "../stage"
@@ -28,7 +27,7 @@ metadata {
   description: "Weighted assignment of six squads to eight positions: repair when a position closes, manual checks, refusals."
 }
 
-labWayBack(id: "formation", at: [0, 0, 8], yaw: 0)
+labWayBack(at: [0, 0, 8], yaw: 0)
 
 // The positions: where each stands, how much cover it gives (0 to 3) and the largest squad it holds comfortably.
 let positions = [

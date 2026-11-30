@@ -5,8 +5,8 @@
 import "../standard/kits"
 import "gallery/layout"
 
-// Its home: in the painting wing, 3.2 m out from the west of the two linked paintings (paintings.puck's `link-west`, on
-// the court's fin) and 2 m off their line, so it stands beside the pair and clear of both.
+// Its home: in the painting wing, 3.2 m out from the court's middle fin and 2 m off the line the linked pair of paintings
+// crossed (that pair is not hung at present), so it stands where a pair's rows witness belongs.
 let witnessHome = galleryWorld(((courtFin + galleryWall) + 3.2), galleryFloor[0], (2.4 + 2))
 
 prototypes {

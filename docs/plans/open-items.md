@@ -620,7 +620,7 @@ instance of an item below, so each fix also closes that item:
 request). Each one carries forward the work the debug world started, so that
 work continues without the quarantined debug world. Each is a focused lab in
 `worlds/debug/labs/` that imports the standard and only what its subject needs,
-and is reached through a portal in the gallery's lab wing:
+and is reached through a portal on level 3 of the gallery:
 - **The water feature** stresses world interactions through one cycle:
   glacial melt, a waterfall, evaporation, then rain or snow. It stands outside
   the gallery so visitors see its high peak and waterfall: from the climbing
@@ -776,8 +776,6 @@ each engine piece is proven in the lab before the exhibit uses it.
 15. [high] **The rules engine, rock solid and fast** (it runs in every world;
     [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the ruling). The
     consumer-class partner session has it, in this order:
-    - The lab wing has no free bay for another door, so another lab needs a
-      second row or a wider wing.
     - **Admission and pricing:** an honest price, stable admission under load,
       and a `dotnet-trace` of the stress lab with what it shows fixed at the
       cause.
@@ -1998,11 +1996,12 @@ Stalls and hitches to attribute:
   retired chess demo's, `[replay.scope: chess-demo RECORDED …]`): iterations run
   with no pacer wait, simulate and produce rising without a tick. Trace it
   across the next scope exhibit's restore.
-- [medium] The endless fall's first visit produces in pieces (the window
+- [medium] A window's first visit produces in pieces (the window
   feeds' first binding, `WriteOwedMeshes`, `PackDynamicTransforms`, the camera
   sample's trace), and frames block in `Present` with the GPU busy, since each
   painting draws the world. Measure GPU time per view and render each
-  painting view at the resolution its projected glass demands.
+  painting view at the resolution its projected glass demands. The endless
+  fall, where it was seen, is not hung at present.
 - [medium] A window's glass resize allocates managed memory, so a long
   approach to a painting resizes many times and a gen2 collection pauses the
   frame. Make the resize allocation-free or step the extent with hysteresis.
@@ -3595,9 +3594,6 @@ intent is in its guide.
   interface picture, then releases before the terminal's painted product
   draws. Once the bake settles, the terminal reads correctly. Find which
   product the release accepts that carries no paints.
-- [medium] The endless fall's opening in level 1's floor is tabled (the owner,
-  live): `fallOpen` (layout.puck) closes the hole and its rails while the wing's
-  fall paintings below stand. Revisit the fall as a whole before turning it on.
 - [high] The caldera water fails its reference
   ([caldera pack](../game/art/caldera-water-pack/README.md), intent in
   `worlds/debug/debug.md#water`). The glacier (`glacierMass`) is rebuilt as
@@ -3789,16 +3785,26 @@ Owner: a specialist a step, the design reviewed · ordinary, and ahead of
 cross doors · Next: [the plan](portals-in-play.md#build-order)'s step 1, live
 door frames. Nothing of the plan is built.
 
+- [medium] Next architecture pass: route level 3's portals to the labs through
+  their panels, and bring back the endless fall and the linked portal pair
+  ([what was taken out](../../worlds/debug/gallery.md#what-was-taken-out)). The
+  gallery is an isolated world meanwhile, its twelve portals mirrors. Routing is
+  a library of the labs in `galleryPortalLibrary`
+  (`worlds/debug/portal-library.puck`), one `portalEntry` a lab, with each lab's
+  `labReturnPortal` returning to the first portal until the carried origin is
+  built (the next item). The fall and the pair were two paintings each in
+  `worlds/debug/painting-room.puck`, led back into the gallery through a `self`
+  reference, and held the row-clipping sweep stops (`portal-rows-*`) that
+  `worlds/debug/portal-rows.puck` still stands a witness for.
 - [medium] A door on a row whose position reads a state cell fires where the
   row first stood: the face catalog caches its frame (`WorldFaceCatalog`).
   Step 1 fixes it, and its lane first writes the scenario that fails today.
 - [high] The way home travels with the traveller (the owner's rulings,
   [decision](../decisions/play.md#portals-and-their-panels), "Designed, not
   built"). Today a destination's `arrival` frame names one counterpart in one
-  document (a lab's leads to its door `lab-<id>` in `gallery-root`), so a
-  traveller who reached a lab through the portal lab comes home to the gallery's
-  lab wing, and one who reached it from the debug world's lab wing comes home to
-  the gallery root. The same limit keeps the debug world's showcase paintings
+  document (a lab's leads to the first level-3 portal in `gallery-root`,
+  `labReturnPortal`), so a traveller who reached a lab through the portal lab
+  comes home to the gallery root, not to the portal lab. The same limit keeps the debug world's showcase paintings
   out of the gallery root: each showcase world's way back names `debug`, which
   no gallery root reaches while `build/HeldWorlds.txt` holds it. Build the
   carried origin record (a bounded stack on the
@@ -6402,7 +6408,7 @@ built and wired into the debug world (`worlds/debug/targeting.puck`).
   (`$record:` is unversioned); an identity record revision the rule host
   versions would let it rest.
 - [low] Lock-on and marks have no lab of their own (`worlds/debug/labs/`) and
-  so no door in the gallery's lab wing (`worlds/debug/lab-wing.puck`).
+  so no entry in the gallery's portal library.
 
 ### Time dilation fields
 

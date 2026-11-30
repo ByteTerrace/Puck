@@ -12,6 +12,7 @@ let southTables = tileZ(1)
 let northTables = tileZ((wallRowNorth - 1))
 let liftAisle = (northAisle - naveNorth)
 let paintingTurn = (courtFin + galleryWall + galleryTile)
+let eastCourtMid = 3.075
 let cabinetBays = map(filter(toyboxPlan, station => (station.kind == "cabinet")), station => station.bay)
 let arcadeStart = bayX(cabinetBays[0])
 let arcadeEnd = bayX(cabinetBays[(length(cabinetBays) - 1)])
@@ -55,7 +56,7 @@ routes [
     program: "walker"
     chapters [
       {
-        name: "entrance, labs and painting wing"
+        name: "entrance, north aisle and painting wing"
         steps [
           { $type: "pose", spawn: gallery }
           firstPerson
@@ -71,9 +72,9 @@ routes [
           walkTo(bayX(3), 0, southAisle)
           walkTo(paintingTurn, 0, southAisle)
           face(0, 2)
-          // Go round the fall's floor canvas on its south side, then back across the nave.
-          walkTo(paintingTurn, 0, (fallPlan[1] - (2.5 * galleryTile)))
-          walkTo(eastAisle, 0, (fallPlan[1] - (2.5 * galleryTile)))
+          // Cross the east court along its middle, then back across the nave.
+          walkTo(paintingTurn, 0, eastCourtMid)
+          walkTo(eastAisle, 0, eastCourtMid)
           walkTo(eastAisle, 0, northAisle)
         ]
       }
@@ -130,11 +131,9 @@ routes [
     name: "gallery-quick"
     program: "walker"
     chapters [
-      quickStop("lab portals", "lab-wing", [
+      quickStop("level 3 portals", "portal-south-5", [
         { $type: "line", text: "world.state.cell.set day $value 0.5" }
-        walkTo(westBridge, 0, northAisle)
-        walkTo(bayX(7), 0, northAisle)
-        face(180, 2)
+        stand(3)
       ])
       quickStop("tree barrier glass", "gallery-barrier", [
         walkTo(barrierX, toyboxLevel, northAisle, "run", 0.15)

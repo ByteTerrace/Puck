@@ -304,8 +304,7 @@ travels with them across worlds.
 **A painting portal is one module (the owner's rulings).** A portal is a module
 an artist places, as the game stations and gaming devices are: one portal is a
 row, and twelve, or any number, is a world placing it from its layout. Every
-portal of the debug world set (the painting wing's canvases, the lab wing's
-doors, level 3's twelve) is the standard's portal module
+portal of the debug world set (the painting wing's canvases, level 3's twelve) is the standard's portal module
 (`worlds/standard/portal.puck`), which shares everything it can: the canvas,
 the frame's rings, the plaque, the rippling window face and the library's
 references.
@@ -364,7 +363,7 @@ list of `portalEntry` rows, whose references and destinations the module
 derives) and each portal's starting entry, or none for a mirror. A world starts
 no destination its library does not name. The gallery wires nothing, so its
 portals are mirrors and the gallery booted alone starts only itself; the debug
-world wires its showcase worlds and labs as a consumer of the module
+world wires its showcase worlds as a consumer of the module
 (`worlds/debug/destinations.puck`), not as something the gallery bakes in.
 
 **A library is one list (the owner's ruling).** The owner asked: "Why two lists?

@@ -11,9 +11,7 @@ of how Puck scales with content ([the city](../../docs/plans/city.md)). The
 garden holds a frame of its own onto a further land, the hearth
 ([hearth.puck](hearth.puck)), a warm room round a glowing ember that no painting
 here shows: from this world it stands behind two windows, so it bakes only while
-the hidden windows on the way to it keep rendering. Two paintings face each other
-across the room, and the last is the endless fall, a painting in the floor under
-its twin in the ceiling. A canvas shows where it leads as a window and ripples
+the hidden windows on the way to it keep rendering. A canvas shows where it leads as a window and ripples
 like an event horizon, and walking through it crosses there with no load. The
 garden holds two frames of its own that lead back, and the far one stands in view
 through the garden painting, so the wing shows a portal seen through a portal.
@@ -165,7 +163,7 @@ It uses the same platform pose and hidden-overlay commands.
 
 [paintings.puck](paintings.puck) hangs the paintings in the gallery's level 0,
 east of the entrance lobby. [paintings.md](paintings.md) lists them, says how to get in, what
-to watch, how to get out of the endless fall and what the ripple does.
+to watch and what the ripple does.
 
 ## Rate range
 
@@ -269,10 +267,6 @@ case, `stage` when omitted:
 | `painting-room` | Where the gallery's lobby meets the painting wing | East, along the wing's south wall and its paintings |
 | `portals` | Before the west court's south wall | A little east of -Z: the garden, night and city paintings ahead of her |
 | `portal-garden`, `portal-night` | Before the garden and night paintings | -Z; walk ahead to cross |
-| `portal-link` | Before the west painting of the linked pair, on the east fin | -X; walk ahead to come out of the east one |
-| `portal-fall` | North of the floor painting | -Z; walk ahead to drop in |
-| `lab-wing` | At the west end of the lab wing in the gallery's north aisle ([labs/README.md](labs/README.md)) | East, along the doors |
-| `lab-climbing`, `lab-light`, `lab-surface`, `lab-shapes`, `lab-tree`, `lab-board-games` | Before each lab's door in the north aisle | +Z; walk ahead to cross into the lab |
 | `gallery` | On the west forecourt, outside the gallery's entrance ([gallery.md](gallery.md#the-entrance)) | +X, through the doorway and down the nave |
 | `lift`, `stairs` | In the north lift's car (call it with `gallery.lift 0`) and on the south-west stair's first half landing | +Z out of the car; -X across the landing to the second flight |
 | `climbing-wall` | On the nave's floor before the climbing wall's pad, on the nave's axis ([gallery.md](gallery.md#the-climbing-wall)) | +X, toward the wall; walk ahead to take the face |
@@ -335,8 +329,6 @@ world adds.
 | Night field, `arrival` at (0, 0, -6), facing -Z | The frame you came out of | Walk +Z into it: you come back out of the night painting. |
 | Debug world, `painting-city` at (60, 0.05, 12.6), facing +Z on the wing's south wall | The ornate painting, glass showing the city | Walk -Z into it: you arrive in the city at its `arrival` frame, walking -Z onto the avenue. |
 | City, `arrival` at (0, 0, -6), facing -Z | The teal frame you came out of | Turn round and walk +Z into it: you come back out of the city painting, walking +Z into the wing. |
-| Debug world, `painting-link-west` at (54.425, 0.05, 14.975) and `painting-link-east` at (67.325, 0.05, 14.975) | Two brass-framed paintings facing each other | Walk into either: you come out of the other, in place, walking on across the room. |
-| Debug world, `painting-fall-floor` and `painting-fall-ceiling` at (62.325, 18.775) | A painting in the floor and one in the ceiling | Step onto the floor glass: you fall forever ([paintings.md](paintings.md#the-endless-fall)). |
 | Garden, `obelisk` at (9, 0, -30) | The landmark | |
 
 The far frame stands on the line the garden painting's window looks along, so
@@ -369,9 +361,7 @@ so the crossing arrives at z -8.1 in the garden, just past the garden's
 back. The traveller is placed where it would have been had the glass been a
 plain opening, so the view through the glass and the view after the crossing
 agree. While a traveller stands in an opening, the world's own geometry behind
-the glass holds nothing back, so a canvas hung on a wall can be walked into and a
-door laid on the floor ([paintings.md](paintings.md#the-endless-fall)) drops a
-body that walks onto it.
+the glass holds nothing back, so a canvas hung on a wall can be walked into.
 
 The landing never re-fires a door. The counterpart fires only for an origin
 passing in through its front, and the landing is in front of it walking away.
@@ -410,9 +400,7 @@ blocking in the driver at worst ([open item](../../docs/plans/rendering.md#gpu-s
   (`body.pose 3 - -12 180 0 0`, `body.fly -1 0 0 0 0 0 2`): you come back out of
   the garden painting walking -Z, into the wing.
 - Walk into the night painting (`debug.go portal-night`) for the night field,
-  the city painting (`debug.go portal-city`) for the city,
-  across the room (`debug.go portal-link`) for the linked pair, and onto the
-  floor painting (`debug.go portal-fall`) for the endless fall.
+  and the city painting (`debug.go portal-city`) for the city.
 - Run `world.row.set views nestingDepth 1`: the depth changes live, with no
   boot, `world.nesting` names no level two deep, and the garden's frames show
   their fallback magenta. `world.row.set views nestingDepth 2` restores it; a

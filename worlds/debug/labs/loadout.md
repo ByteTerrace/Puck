@@ -6,9 +6,8 @@ exactly one item comes from each group, their weights must fit one shared
 capacity, and the total value is the greatest possible. Ties go to the lowest
 item numbers. The game around it is a traveller's kit with four gear groups.
 
-The lab boots on the stage like the others. The gallery's lab wing reaches it
-through its door `lab-loadout`, and the `arrival` frame behind the seat leads
-back there.
+The lab boots on the stage like the others. Its `arrival` frame behind the seat leads
+back to the gallery.
 
 ## The kit
 

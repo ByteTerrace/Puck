@@ -2,7 +2,7 @@
 // world's showcase paintings (paintings.puck) share. A module library: it hands its importers lets and emits no document.
 //
 // Every wall painting is the standard's portal module (../standard/portal.puck) hung on a wall, as level 3's routed
-// portals (gallery/portals.puck) and the lab wing's doors (lab-wing.puck) are the same module standing free: a row names
+// portals (gallery/portals.puck) are the same module standing free: a row names
 // where it hangs, its frame and where it leads, and `paintingPortals` makes each row a portal of the module, whose canvas,
 // frame, plaque and face it builds.
 

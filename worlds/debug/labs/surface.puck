@@ -12,8 +12,8 @@
 // The day holds at half past eight with the sun 28 degrees up, 35 degrees round from +X toward +Z (surface-sky.puck):
 // it lights the panels' faces at a grazing angle that picks out their relief, and a view east down the sight line
 // looks 35 degrees off it into the glow. `surface.look near|middle|far|sight` frames a row or the sight line the same
-// way every time. Boot it with `--world worlds/debug/labs/surface.puck`; the gallery's lab wing reaches it through its
-// door `lab-surface`, and the `arrival` frame behind the seat leads back there.
+// way every time. Boot it with `--world worlds/debug/labs/surface.puck`; the `arrival` frame behind the
+// seat leads back to the gallery (lab-kit.puck).
 
 schema: "puck.world.definition.v1"
 basis: "../stage"
@@ -130,7 +130,7 @@ commands: concat(
 )
 
 labFloor(halfX: 90, halfZ: 50, color: "#9E9A92")
-labWayBack(id: "surface", at: [0, 0, 10], yaw: 0)
+labWayBack(at: [0, 0, 10], yaw: 0)
 
 // A relief panel facing -Z, in palette row 0.
 template surfacePanel() {
