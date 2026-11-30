@@ -1849,19 +1849,6 @@ The frame thread's CPU work, largest first:
   evicted claims, which frees native payloads, under its own gate
   (`SdfMeshLibrary`'s `Retain`), the gate the frame thread takes in `Restart`
   through `TryTake`.
-- [high] The tick runs on the frame thread, so a frame that steps carries a
-  whole tick; moving it off is [the CPU frame](#the-cpu-frame)'s item 1
-  ([runtime plan](runtime-and-delivery.md#the-presentation-view)). Beside it,
-  two per-tick costs do not yet follow what changed. The collision-event pass
-  (`WorldEventFeed.Collect`) still searches from every event body each tick,
-  awake and stationary alike: which bodies search decides which candidates
-  the authored budgets admit, so a pass that skips stationary bodies needs a
-  moved-this-tick set that the population's checkpoint carries, as it carries
-  its event bodies; a cache of what the feed last saw, which no checkpoint
-  holds, would make a restored run admit other pairs than the live run. The
-  body support queries over relieved ground (`FixedStepUp.TrySnap` and
-  `BodySupportMemo.Query` into `FixedFieldColliderContact.Solve`, whose
-  `SdfBoundsCache` keys exact boxes) remain the main per-moving-body cost.
 - [medium] A composition of an audience's disclosed definition still
   serializes about 12 MB in the debug world (`world.counters
   world.disclosure`: 11 compositions and 140 MB of definition bytes over a
@@ -1947,6 +1934,22 @@ The frame thread's CPU work, largest first:
   first call always takes the move, the second never sees one. Read both on
   a body whose scale eases (Wonderland's doorway), and have one caller take
   the move and the other read its result.
+
+The authority's tick runs on the host's step thread, not the frame thread
+([the CPU frame](#the-cpu-frame)'s item 1, which holds the readings still
+owed; [runtime plan](runtime-and-delivery.md#the-presentation-view)). Its
+per-tick costs that do not yet follow what changed:
+
+- [high] The collision-event pass (`WorldEventFeed.Collect`) still searches
+  from every event body each tick, awake and stationary alike. Which bodies
+  search decides which candidates the authored budgets admit, so a pass that
+  skips stationary bodies needs a moved-this-tick set that the population's
+  checkpoint carries, as it carries its event bodies; a cache of what the feed
+  last saw, which no checkpoint holds, would make a restored run admit other
+  pairs than the live run.
+- [high] The body support queries over relieved ground (`FixedStepUp.TrySnap`
+  and `BodySupportMemo.Query` into `FixedFieldColliderContact.Solve`, whose
+  `SdfBoundsCache` keys exact boxes) remain the main per-moving-body cost.
 - [medium] The portal crossing scan visits every population slot for every
   portal face each tick, with an occupancy dictionary write per pair
   (`WorldInstanceHost.Adjacency.cs`). A body-major loop with a bounds test
