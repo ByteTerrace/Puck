@@ -62,8 +62,6 @@ static const uint SdfWindowAirWord = SDF_TEMPORAL_PERIOD;
 static const float SdfResolveFilterFalloff = 4.08;
 // The most, in output pixels, a pixel's history may have moved and still count as standing on its own pixel.
 static const float SdfResolveStillTravel = 0.05;
-// Every phase present in a phases word: a nonzero nibble in each of SDF_TEMPORAL_PERIOD.
-static const uint SdfWindowPhaseBits = 0x11111111u;
 
 uint2 sdfResolveClamp(int2 pixel, uint2 dims) {
     return (uint2)clamp(pixel, int2(0, 0), (int2(dims) - 1));
@@ -74,48 +72,19 @@ uint2 sdfResolveClamp(int2 pixel, uint2 dims) {
 uint sdfHistoryWindowWord(uint3 id, uint word, uint2 extent) {
     return sdfHistoryWord(((id.y * extent.x) + id.x), word, extent);
 }
-// Whether a phases word holds every phase.
-bool sdfWindowComplete(uint phases) {
-    uint present = ((phases | (phases >> 1u)) | ((phases >> 2u) | (phases >> 3u)));
-
-    return ((present & SdfWindowPhaseBits) == SdfWindowPhaseBits);
-}
-// The sum of a phases word's coverage codes over every present phase, in SDF_HISTORY_COVERAGE_STEPS steps a phase.
-uint sdfWindowCoverageSteps(uint phases) {
-    uint steps = 0u;
-
-    [unroll] for (uint phase = 0u; phase < SDF_TEMPORAL_PERIOD; phase++) {
-        uint code = sdfHistoryPhaseCode(phases, phase);
-
-        steps += ((code != 0u) ? (code - 1u) : 0u);
-    }
-    return steps;
-}
-// The window's air word: a surface's in-scatter weights and its inverse distance per unit of coverage, as the sample air
-// holds them (sdfPackSampleAir): its scaled inverse distance's log2 over SDF_TRANSPORT_INVERSE_DISTANCE_SCALE's range in
-// ten bits, then the fog's weight in eight, the haze's in seven and the medium's in seven. Zero is no surface. It is read
-// only where the footprint sees no surface this phase, so its rounding never reaches a pixel whose own samples hit one.
-static const float SdfWindowAirDistanceLow = -4.0;
-static const float SdfWindowAirDistanceOctaves = 20.0;
+// The window's air word: a surface's in-scatter weights and its scaled inverse distance per unit of coverage, as the
+// sample air holds them (sdfPackSampleAir): the inverse distance in twelve bits (Shared/half-code.hlsli, a relative 2^-7),
+// then the fog's weight in eight, the haze's in six and the medium's in six. A zero inverse distance is no surface. It is
+// read only where the footprint sees no surface this phase, so its rounding never reaches a pixel whose own samples hit
+// one.
+static const uint SdfWindowAirDistanceBits = 12u;
 uint sdfPackWindowAir(float4 air) {
-    if (!(air.y > 0.0)) {
-        return 0u;
-    }
-
-    uint distance = (uint)clamp(round(((log2(air.y) - SdfWindowAirDistanceLow) / SdfWindowAirDistanceOctaves) * 1022.0), 0.0, 1022.0) + 1u;
-
-    return (distance | ((uint)round(saturate(air.x) * 255.0) << 10u) | ((uint)round(saturate(air.z) * 127.0) << 18u) |
-        ((uint)round(saturate(air.w) * 127.0) << 25u));
+    return (puckHalfCode(air.y, SdfWindowAirDistanceBits) | ((uint)round(saturate(air.x) * 255.0) << 12u) |
+        ((uint)round(saturate(air.z) * 63.0) << 20u) | ((uint)round(saturate(air.w) * 63.0) << 26u));
 }
 float4 sdfUnpackWindowAir(uint packed) {
-    uint distance = (packed & 0x3FFu);
-
-    if (distance == 0u) {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-    return float4((float((packed >> 10u) & 0xFFu) / 255.0),
-        exp2(SdfWindowAirDistanceLow + ((float(distance - 1u) / 1022.0) * SdfWindowAirDistanceOctaves)),
-        (float((packed >> 18u) & 0x7Fu) / 127.0), (float(packed >> 25u) / 127.0));
+    return float4((float((packed >> 12u) & 0xFFu) / 255.0), puckHalfDecode((packed & 0xFFFu), SdfWindowAirDistanceBits),
+        (float((packed >> 20u) & 0x3Fu) / 63.0), (float(packed >> 26u) / 63.0));
 }
 
 float3 sdfToYCoCg(float3 color) {
@@ -594,13 +563,13 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         //   Every group of pixels sums its windows in full once a period, on its own frame of the period, so that rounding
         //   never gathers past a period. The turn is the group's, never the pixel's: a wave runs both paths when its lanes
         //   differ, and a turn that differed by pixel would put a summing lane in nearly every wave.
-        result.complete = sdfWindowComplete(result.phases);
+        result.complete = sdfHistoryPhasesComplete(result.phases);
         if (result.complete) {
             uint2 group = (id.xy / 8u);
             bool turn = ((((passGroup.historyFrames + group.x) + (3u * group.y)) % SDF_TEMPORAL_PERIOD) == 0u);
-            float coverage = (float(sdfWindowCoverageSteps(result.phases)) / float(SDF_TEMPORAL_PERIOD * SDF_HISTORY_COVERAGE_STEPS));
+            float coverage = (float(sdfHistoryCoverageSteps(result.phases)) / float(SDF_TEMPORAL_PERIOD * SDF_HISTORY_COVERAGE_STEPS));
 
-            [branch] if (sdfWindowComplete(storedPhases) && !turn) {
+            [branch] if (sdfHistoryPhasesComplete(storedPhases) && !turn) {
                 float3 term = (sdfHistoryPhaseCoverage(code) * puckUnpackSharedExponent(packed));
                 float3 storedTerm = (sdfHistoryPhaseCoverage(storedCode) * puckUnpackSharedExponent(storedColor));
 

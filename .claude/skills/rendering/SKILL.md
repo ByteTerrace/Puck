@@ -854,6 +854,7 @@ add the row you found.
 | Size a bake lattice over a box at a cell, or find a sample's point | `SdfMeshLattice` (`Dims`, `Over`, `PointOf`) | `src/Puck.SdfVm` |
 | Read a slot's pose the way the bake does (unset orientation is the identity), or carry a part's or group's box through one | `SdfMeshGeometryBuilder.PoseOf`, `SdfMeshBox.OfPart` (a part in its group's frame) and `SdfMeshBox.Carried` (a slot-frame box to world); never an inline `Orientation == default` test | `src/Puck.SdfVm` |
 | Pack or unpack an octahedral normal as signed-normalized N-bit fields | `SdfOctahedral.PackSigned`/`UnpackSigned`/`SignedScale` | `src/Puck.SignedDistance/Illumination` |
+| Hold a colour of light in one word, or a non-negative value (a distance, an inverse distance) in a field narrower than a half float | `puckPackSharedExponent` (`Shared/shared-exponent.hlsli`), `puckHalfCode`/`puckHalfDecode` (`Shared/half-code.hlsli`, a half's top bits, order-preserving) | `src/Puck.Shaders/Assets/Shaders/Shared` |
 | Divide by a fixed divisor, mix or hash packed keys, or compare keys, inside bake or presentation code | not rendering: the `Puck.Maths` primitives, which `maths-usage`'s Choose table lists | [`maths-usage`](../maths-usage/SKILL.md#choose); `puck scan --only duplicates --against <base>` before landing |
 
 ## Which dispatch owns the code

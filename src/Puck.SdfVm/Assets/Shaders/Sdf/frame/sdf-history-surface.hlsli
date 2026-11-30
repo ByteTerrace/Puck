@@ -1,13 +1,14 @@
 #ifndef FRAME_SDF_HISTORY_SURFACE_HLSLI
 #define FRAME_SDF_HISTORY_SURFACE_HLSLI
 #include "../isa/sdf-render.hlsli"
+#include "Shared/half-code.hlsli"
 
 // The history surface (SdfWorldPackage.HistorySurface): SDF_HISTORY_SURFACE_WORDS words an output pixel, in planes, so a
 // wave's lanes read or write one word of adjacent pixels in one coalesced transaction. This file is the one place its
 // layout is spelled; every reader and writer goes through the functions below.
 // - Word 0 (SdfHistoryIdentityWord): the receiver's visibility identity, zero for none.
-// - Word 1 (SdfHistoryReceiverWord): the receiver's tangent-plane distance along the output ray, as a half float less its
-//   sign and lowest bit (a relative 2^-9, far inside SdfHistoryDepthTolerance), in bits 0 to 13; the gathered weight in
+// - Word 1 (SdfHistoryReceiverWord): the receiver's tangent-plane distance along the output ray in fourteen bits
+//   (Shared/half-code.hlsli, a relative 2^-9, far inside SdfHistoryDepthTolerance), in bits 0 to 13; the gathered weight in
 //   sixty-thirds of SDF_HISTORY_WEIGHT_CAP in bits 14 to 19; the generation tag of the draw word 0 names in bits 20 to 29
 //   (0 for none, else the draw's generation % 1023 + 1); and two smooth-direction bits in 30 and 31 (x then y).
 // - Word 2 (SdfHistoryPhasesWord): the stationary window's phases, a nibble a jitter phase from the low bit: zero where
@@ -21,6 +22,7 @@ static const uint SdfHistoryWeightMask = 0x3Fu;
 static const uint SdfHistoryGenShift = 20u;
 static const uint SdfHistoryGenMask = 0x3FFu;
 static const uint SdfHistoryRateShift = 30u;
+static const uint SdfHistoryDistanceBits = 14u;
 
 // The address of history surface word `word` of output pixel `pixel` (its row-major index) in an output of `extent`: the
 // one place the surface's planar layout is spelled.
@@ -30,7 +32,7 @@ uint sdfHistoryWord(uint pixel, uint word, uint2 extent) {
 
 // The receiver word's fields.
 float sdfHistoryDistanceOf(uint receiver) {
-    return f16tof32((receiver & 0x3FFFu) << 1u);
+    return puckHalfDecode((receiver & ((1u << SdfHistoryDistanceBits) - 1u)), SdfHistoryDistanceBits);
 }
 float sdfHistoryWeightOf(uint receiver) {
     return (float((receiver >> SdfHistoryWeightShift) & SdfHistoryWeightMask) * (SDF_HISTORY_WEIGHT_CAP / float(SdfHistoryWeightMask)));
@@ -44,7 +46,7 @@ uint sdfHistoryRateOf(uint receiver) {
 // The receiver word of a receiver at `distance` along the output ray with `weight` gathered (held to
 // SDF_HISTORY_WEIGHT_CAP), the generation tag of its draw and its smooth-direction bits.
 uint sdfHistoryPackReceiver(float distance, float weight, uint generation, uint rate) {
-    uint held = ((f32tof16(clamp(distance, 0.0, 65504.0)) & 0x7FFFu) >> 1u);
+    uint held = puckHalfCode(distance, SdfHistoryDistanceBits);
     uint weighed = (uint)round(saturate(weight / SDF_HISTORY_WEIGHT_CAP) * float(SdfHistoryWeightMask));
 
     return (held | (weighed << SdfHistoryWeightShift) | ((generation & SdfHistoryGenMask) << SdfHistoryGenShift) | ((rate & 3u) << SdfHistoryRateShift));
@@ -62,5 +64,26 @@ float sdfHistoryPhaseCoverage(uint code) {
 uint sdfHistoryCoverageCode(float coverage) {
     return ((uint)round(saturate(coverage) * float(SDF_HISTORY_COVERAGE_STEPS)) + 1u);
 }
+// Whether a phases word holds every phase: each nibble's bits folded onto its lowest, which every phase must hold.
+bool sdfHistoryPhasesComplete(uint phases) {
+    uint present = ((phases | (phases >> 1u)) | ((phases >> 2u) | (phases >> 3u)));
+
+    return ((present & 0x11111111u) == 0x11111111u);
+}
+// The coverage codes of a phases word's present phases summed, in SDF_HISTORY_COVERAGE_STEPS steps a phase: its window's
+// coverage over SDF_TEMPORAL_PERIOD such steps, exact.
+uint sdfHistoryCoverageSteps(uint phases) {
+    uint steps = 0u;
+
+    [unroll] for (uint phase = 0u; phase < SDF_TEMPORAL_PERIOD; phase++) {
+        uint code = sdfHistoryPhaseCode(phases, phase);
+
+        steps += ((code != 0u) ? (code - 1u) : 0u);
+    }
+    return steps;
+}
+#if SDF_TEMPORAL_PERIOD != 8
+#error A phases word holds a nibble for each of eight phases.
+#endif
 
 #endif
