@@ -200,9 +200,9 @@ executed opaque phase. Only a program with a drawn glass that casts
 (`SdfProgram.HasGlassShadows`) gives the world's shadow entries an optical
 buffer (`SdfWorldShadows`' `Optical`, under the shadows' reservation), and only
 one whose glass casts colour (`HasColoredGlassShadows`) gives it the colour
-plane (`SdfWorldPackage.ShadowOpticalBytes`). Each texel holds three words (the
-red, or grey, signed depth and the nearest entry), then the dirty-tile bitmap,
-then the plane's green and blue sums; every kernel finds the plane by the bound
+plane (`SdfWorldPackage.ShadowOpticalBytes`). Each texel holds two words (the
+red, or grey, sum and the nearest entry), then the dirty-tile bitmap, then the
+plane's green and blue sums; every kernel finds the plane by the bound
 buffer's length (`sdfShadowOpticalHoldsColor`), so the allocation is the one
 place the layout is decided. A buffer without the plane casts its red sum grey.
 `pipeline.inspect world` (or a session node named by `world.counters gpu`)
@@ -216,7 +216,11 @@ so no vertex stage can); opaque vertices export only position and clip
 distance. The extinction (density and colour) has its own cadence signature,
 shared by cascades and surface, including palette-only uploads.
 The cascade's optical-depth buffer integrates to its first opaque depth with
-the shared `frame/sdf-optical-depth.hlsli` accumulator, one sum a channel.
+the shared `frame/sdf-optical-depth.hlsli` terms, one wrapping 32-bit sum a
+channel at the cascade's own scales (`sdfShadowOpticalAccumulate`,
+`SdfWorldPackage.ShadowOpticalDistanceScale`): the terms wrap modulo 2^32, so
+paired faces still cancel exactly, and a texel reads right while its true
+optical depth is within ±8192 (the camera's sums keep 64 bits).
 Surface shadow taps read extinction and nearest glass entry beside the opaque
 depths; the filter accumulates its lit and known shares per channel, the
 role's visibility is the brightest channel, and the primary role's colour
@@ -632,7 +636,7 @@ records the options weighed.
   shares; the authored far period and distant `frames` are minimums. A standing entry's redraw of several shares borrows
   a pair from the spares (`Lend`, at most two pairs) and swaps it in on its last share (`Submitted`); a redraw of one share
   lands in the upload that draws it, so it draws over the entry's own pair as an unseen entry does. Spares no redraw used
-  for `AnchorKeptUploads` uploads are given back, and the spares with the pairs lent never pass two (`KeepSpares`). A redraw that loses its
+  for `SpareKeptUploads` uploads are given back, and the spares with the pairs lent never pass two (`KeepSpares`). A redraw that loses its
   texels or allocation ends and returns its pair (`EndRedraw`). Every drawing of one entry (shares, rectangles, glass)
   selects into one `SdfMeshOcclusion.Storage`, which is safe only because an upload records each drawing's stage, select
   and draw before the next stages.
@@ -679,7 +683,9 @@ records the options weighed.
   in `sdfMeshShadowGap`) changes `sdfMeshShadowClass`'s bounds in the same change. `SDF_SURFACE_OMIT_SHADOW_CLASSES`
   compiles the classes out for a reload, which must leave a paused still unchanged.
 - **Memory.** Every layer, block-bounds and extinction buffer is held under one fixed `MemoryAccount` reservation
-  (`Hold`, `TryHold`), counted in `SdfWorldTables.TableBytes`; a trim request gives back the anchors no view reads.
+  (`Hold`, `TryHold`), counted in `SdfWorldTables.TableBytes`. An anchor no view has read for `AnchorKeptUploads`
+  uploads (past the slowest view rate) gives its layers back in `Assign`, the one place that rule lives, whatever room
+  the pool shows: a device allocation is charged to the process's commit, so device room is no reason to hold it.
 - **Descriptors.** The tables reserve the descriptor pools of the distant entry and the first anchor at construction
   (`SdfWorldShadows.ReservedEntries`, listed in `SdfWorldTables.DescriptorPools` beside the mesh store's own,
   `SdfMeshRegionStore.DescriptorPools`), so the first shadow takes no descriptor range a later frame could be refused;
@@ -853,7 +859,8 @@ add the row you found.
 | Read a presented surface back to CPU pixels in a backend's presenter | `PresentationCapture` | `src/Puck.Shaders` |
 | Size a bake lattice over a box at a cell, or find a sample's point | `SdfMeshLattice` (`Dims`, `Over`, `PointOf`) | `src/Puck.SdfVm` |
 | Read a slot's pose the way the bake does (unset orientation is the identity), or carry a part's or group's box through one | `SdfMeshGeometryBuilder.PoseOf`, `SdfMeshBox.OfPart` (a part in its group's frame) and `SdfMeshBox.Carried` (a slot-frame box to world); never an inline `Orientation == default` test | `src/Puck.SdfVm` |
-| Pack or unpack an octahedral normal as signed-normalized N-bit fields | `SdfOctahedral.PackSigned`/`UnpackSigned`/`SignedScale` | `src/Puck.SignedDistance/Illumination` |
+| Pack or unpack an octahedral normal as signed-normalized N-bit fields | `SdfOctahedral.PackSigned`/`UnpackSigned`/`SignedScale`; in HLSL the 16:16 word's one decoder `sdfOctUnpackSigned16` (`field/sdf-octahedral.hlsli`), which the visibility record and a mesh vertex share | `src/Puck.SignedDistance/Illumination` |
+| Code or decode a mesh vertex (its position on its mesh's grid, its normal), or write a vertex section | `SdfMeshVertexGrid` (`SdfMesh.VertexGrid`, `Conform`, `WriteVertex`, `WriteHeader`); in HLSL `sdfMeshVertexPosition` and `sdfMeshVertexNormal` (`frame/sdf-mesh-words.hlsli`); never read a vertex's words by hand | `src/Puck.SdfVm.Model`, `src/Puck.SdfVm` |
 | Divide by a fixed divisor, mix or hash packed keys, or compare keys, inside bake or presentation code | not rendering: the `Puck.Maths` primitives, which `maths-usage`'s Choose table lists | [`maths-usage`](../maths-usage/SKILL.md#choose); `puck scan --only duplicates --against <base>` before landing |
 
 ## Which dispatch owns the code
@@ -1746,8 +1753,10 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   region unmaps every chunk no live allocation touches (`SdfMeshProbeScenes.Cover`). `world.residency`'s mesh-store line
   ends with the `probe-scenes` reading (`live-bytes`, `geometries-shared`, `unmapped-bytes`).
 - **Mesh words go through one door.** `frame/sdf-mesh-words.hlsli` reads a draw's record through
-  `sdfMeshRecordWord` and a mesh's own words (vertices, triangle materials, indices, level table, members) through
-  `sdfMeshWord`, and then makes `sdfMeshRegion` an undeclared name, so a read around it does not compile.
+  `sdfMeshRecordWord` and a mesh's own words (triangle materials, indices, level table, members) through
+  `sdfMeshWord`, and a vertex of a vertex section through `sdfMeshVertexPosition` and `sdfMeshVertexNormal`, the one
+  decoder of `SdfMeshVertexGrid`'s layout, and then makes `sdfMeshRegion` an undeclared name, so a read around it does
+  not compile.
   Both reads use the one region binding. The retired slab-index prototype is recorded with its revision in
   [step 7](../../../docs/plans/streaming-and-memory.md#the-prototype-as-built).
 - **Check screen eligibility before reading a screen table.** A material is
