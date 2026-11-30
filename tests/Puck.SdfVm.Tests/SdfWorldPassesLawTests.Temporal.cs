@@ -737,10 +737,16 @@ public sealed partial class SdfWorldPassesLawTests {
             m_environment?.Dispose();
             Selected?.Dispose();
             Second?.Dispose();
-            // A released residency's tables wait in the device's retirement, and their background service stays registered on
-            // the thread, which pins them, until the host's teardown drains it, as the windowed host's does.
-            m_gpu?.Services.Retirement.Drain();
+            // A released residency's tables wait in the device's retirement until the host's teardown drains it, as the
+            // windowed host's does.
+            if (DrainsOnDispose) { m_gpu?.Services.Retirement.Drain(); }
         }
+        // Whether disposing the rig also drains the device's retirement, which a law reading what a release leaves there turns
+        // off.
+        public bool DrainsOnDispose { get; set; } = true;
+        public void Drain() => m_gpu.Services.Retirement.Drain();
+        // Moves the device's clock on without producing a frame.
+        public void Advance(TimeSpan by) => m_clock.Advance(by: by);
 
         // The composite's latest block. Its temporal values match the world passes, but its sky interface has different
         // offsets, so read the layout that the production sky recorder actually wrote.
