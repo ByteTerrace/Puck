@@ -119,16 +119,19 @@ public sealed unsafe class DirectXGpuAccelerationStructures(DirectXDeviceContext
             Flags = D3D12_RAYTRACING_GEOMETRY_FLAGS.D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE,
             Type = D3D12_RAYTRACING_GEOMETRY_TYPE.D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
         };
+        // R16G16B16A16_SNORM is a tier 1.0 vertex format, its fourth component ignored; Transform3x4 is the 16-byte aligned
+        // row-major transform the format's [-1, 1] values pass through into the geometry's frame.
         geometry->Anonymous.Triangles = new D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
             IndexBuffer = (source + inputs.IndexOffsetBytes),
             IndexCount = checked(inputs.Count * 3U),
             IndexFormat = DXGI_FORMAT.DXGI_FORMAT_R32_UINT,
+            Transform3x4 = (source + inputs.TransformOffsetBytes),
             VertexBuffer = new D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE {
                 StartAddress = (source + inputs.VertexOffsetBytes),
                 StrideInBytes = inputs.VertexStrideBytes,
             },
             VertexCount = inputs.VertexCount,
-            VertexFormat = DXGI_FORMAT.DXGI_FORMAT_R32G32B32_FLOAT,
+            VertexFormat = DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_SNORM,
         };
         description.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE.D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
         description.Flags = (D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS.D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |

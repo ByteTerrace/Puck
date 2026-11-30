@@ -230,12 +230,15 @@ internal sealed partial class SdfMeshProbeGpuWork {
                 for (var index = 0; (index < build.Count); index++) {
                     var (bottom, mesh) = build[index];
                     var placement = placements[mesh];
+                    // The vertex section's header is the vertices' transform and each vertex's first two words their
+                    // high halves as the ray hardware reads them (SdfMeshVertexGrid).
                     var inputs = GpuAccelerationStructureInputs.Triangles(
                         indexOffsetBytes: (ulong)(placement.IndexWord + (3 * bottom.Geometry.FirstTriangle)) * sizeof(uint),
                         source: meshes,
+                        transformOffsetBytes: (ulong)placement.VertexWord * sizeof(uint),
                         triangleCount: (uint)bottom.Geometry.Count,
                         vertexCount: (uint)bottom.Geometry.Mesh.VertexCount,
-                        vertexOffsetBytes: (ulong)placement.VertexWord * sizeof(uint),
+                        vertexOffsetBytes: (ulong)(placement.VertexWord + SdfMeshVertexGrid.HeaderWords) * sizeof(uint),
                         vertexStrideBytes: (uint)SdfMeshRecord.VertexWords * sizeof(uint)
                     );
 

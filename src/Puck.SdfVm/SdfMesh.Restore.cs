@@ -323,9 +323,9 @@ public sealed partial record SdfMesh {
         // open: while the state is Restoring nothing reads the blocks (readers need Resident) and nothing frees them (Free
         // needs Resident), and a claim on each owning payload keeps its blocks from being disposed. The decode skips every
         // plane the storage did not let go (the members, vertex members and influences) and checks the entry's counts
-        // against the blocks' before it writes any (Refill). The store answers what it answered at publication
-        // (SdfMeshLibrary.Store publishes what the entry answers, SdfMeshStoreCodec.Conform), so the words a region writes
-        // again are the words it wrote first. Any failure, an allocation's included, ends the storage Lost, which bakes its
+        // against the blocks' before it writes any (Refill). The store answers what it answered at publication (the
+        // published mesh and its entry both hold what its vertex grid decodes, SdfMeshVertexGrid), so the words a region
+        // writes again are the words it wrote first. Any failure, an allocation's included, ends the storage Lost, which bakes its
         // groups again; nothing escapes to the worker.
         private void RunClaimed() {
             var owners = new List<Payload>();

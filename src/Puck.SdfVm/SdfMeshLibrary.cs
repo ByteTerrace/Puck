@@ -313,18 +313,18 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> or <paramref name="materials"/> is
     /// <see langword="null"/>.</exception>
     /// <returns>An owned mesh claim. The caller releases it after its last borrowed view ends.</returns>
-    /// <remarks>A library with a native allocator and a store publishes the mesh the store's entry answers (positions on
-    /// the entry's grid, normals through its octahedral words), so a mesh baked in this run draws what a later run loads,
-    /// and its normals and coarser levels can be let go and restored from the entry (<see cref="SdfMesh.DescribeRestores"/>);
-    /// the answer is written from the baked mesh and the entry is not read back. A write the store refuses publishes the
-    /// baked mesh, which keeps them.</remarks>
+    /// <remarks>Every published mesh holds what its vertex grid decodes (positions coded on the grid, normals through
+    /// their octahedral words, <see cref="SdfMeshVertexGrid"/>), which is what the store's entry holds and the mesh region
+    /// draws, so a mesh baked in this run draws what a later run loads. A library with a native allocator and a store
+    /// can let a written mesh's normals and coarser levels go and restore them from the entry
+    /// (<see cref="SdfMesh.DescribeRestores"/>); the entry is written from the baked mesh and not read back. A mesh whose
+    /// write the store refuses keeps them.</remarks>
     public SdfMesh Store(SdfMeshGeometry geometry, SdfMesh mesh, int[] materials, UInt128 identity = default, UInt128? form = null) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
         ArgumentNullException.ThrowIfNull(argument: materials);
 
-        SdfMeshStoreCodec.Positions? stored = null;
         var written = ((Allocator is not null) && (Disk is { } disk) && !HoldsAny(geometry: geometry, identity: identity) &&
-            disk.Write(geometry: geometry, identity: identity, materials: materials, mesh: mesh, stored: out stored));
+            disk.Write(geometry: geometry, identity: identity, materials: materials, mesh: mesh));
 
         // A published mesh restores its parts from its identity's set, which this process pins (a lease the store could not
         // open leaves a restore that misses to bake the group again).
@@ -335,15 +335,9 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             if ((form is { } shapes) && (FormGeometry(form: shapes) != geometry)) { _ = Disk.Write(geometry: FormGeometry(form: shapes), identity: identity, materials: materials, mesh: mesh); }
         }
 
-        SdfMesh owned;
-
-        try {
-            owned = (written
-                ? mesh.NativeCopy(Allocator, Account, restore: (this, identity, geometry, materials), stored: stored)
-                : CopyUnstored(mesh));
-        } finally {
-            stored?.Dispose();
-        }
+        var owned = (written
+            ? mesh.NativeCopy(Allocator, Account, restore: (this, identity, geometry, materials))
+            : CopyUnstored(mesh));
 
         try {
             if (Hold(form: form, geometry: geometry, identity: identity, materials: materials, mesh: owned) && !written) {
@@ -754,7 +748,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             levels[level] = new SdfMeshLevel(Error: mesh.Levels[level].Error, Indices: held.LevelIndices(level: (level + 1)), TriangleMaterials: Renumbered(source: held.LevelMaterials(level: (level + 1)).Span, map: map));
         }
 
-        return new SdfMesh(indices: held.Indices, members: mesh.Members, normals: held.Normals, positions: held.Positions, triangleMaterials: Renumbered(source: held.TriangleMaterials.Span, map: map), vertexMembers: mesh.VertexMembers, influences: mesh.Influences) { BakeCell = mesh.BakeCell, Clusters = mesh.Clusters, Levels = levels };
+        return new SdfMesh(indices: held.Indices, members: mesh.Members, normals: held.Normals, positions: held.Positions, triangleMaterials: Renumbered(source: held.TriangleMaterials.Span, map: map), vertexMembers: mesh.VertexMembers, influences: mesh.Influences) { BakeCell = mesh.BakeCell, Clusters = mesh.Clusters, Levels = levels, VertexGrid = mesh.VertexGrid };
     }
     private static uint[] Renumbered(ReadOnlySpan<uint> source, SdfMeshMaterials.Remap map) {
         var renumbered = new uint[source.Length];

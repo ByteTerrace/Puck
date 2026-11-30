@@ -449,6 +449,10 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_AUDIENCE_SHIFT", value: SdfMeshRecord.AudienceShift);
         declarations.Count(name: "SDF_MESH_AUDIENCE_CONTROL_SHIFT", value: SdfMeshAudience.ControlShift);
         declarations.Count(name: "SDF_MESH_VERTEX_WORDS", value: SdfMeshRecord.VertexWords);
+        declarations.Count(name: "SDF_MESH_VERTEX_HEADER_WORDS", value: SdfMeshVertexGrid.HeaderWords);
+        declarations.Count(name: "SDF_MESH_VERTEX_FINE_BITS", value: SdfMeshVertexGrid.FineBits);
+        declarations.Real(name: "SDF_MESH_VERTEX_CODE_SCALE", value: SdfMeshVertexGrid.CodeScale);
+        declarations.Real(name: "SDF_MESH_VERTEX_NORMAL_SCALE", value: SdfOctahedral.SignedScale(bits: SdfMeshVertexGrid.NormalBits));
         declarations.Count(name: "SDF_MESH_MEMBER_WORDS", value: SdfMeshRecord.MemberWords);
         declarations.Bits(name: "SDF_MESH_NORMALS_FLAG", value: SdfMeshRecord.NormalsFlag);
         declarations.Bits(name: "SDF_MESH_MATERIALS_FLAG", value: SdfMeshRecord.MaterialsFlag);

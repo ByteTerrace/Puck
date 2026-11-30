@@ -53,7 +53,8 @@ public struct VkAccelerationStructureGeometryKhr {
     [FieldOffset(68)] public uint IndexType;
     /// <summary>Triangles: the first index's device address.</summary>
     [FieldOffset(72)] public ulong IndexData;
-    /// <summary>Triangles: zero, no transform.</summary>
+    /// <summary>Triangles: the device address of the 3x4 row-major transform that places the vertices, 16-byte aligned,
+    /// or zero for none.</summary>
     [FieldOffset(80)] public ulong TransformData;
     /// <summary>The <c>VkGeometryFlagsKHR</c>.</summary>
     [FieldOffset(88)] public uint Flags;
