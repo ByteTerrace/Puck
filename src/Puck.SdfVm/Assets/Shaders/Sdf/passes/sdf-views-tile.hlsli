@@ -27,6 +27,11 @@
 #define SDF_VIEWS_EDGE_MASK_BASE (SDF_VIEWS_EDGE_ENTRY_WORDS * SDF_VIEWS_EDGE_TILE_ENTRIES)
 #define SDF_VIEWS_EDGE_SEEDED_WORD (SDF_VIEWS_EDGE_MASK_BASE + SDF_VIEWS_EDGE_MASKS)
 #define SDF_VIEWS_EDGE_PHASE_WORDS (SDF_VIEWS_EDGE_SEEDED_WORD + 1u)
+// The seeding gives each lane a run of one column's entries, the tile's columns across the group's lanes.
+#define SDF_VIEWS_EDGE_SEED_ROWS (SDF_VIEWS_EDGE_TILE_ENTRIES / SDF_VIEWS_TILE_LANES)
+#if ((SDF_VIEWS_TILE_LANES % SDF_VIEWS_EDGE_TILE_EDGE) != 0) || ((SDF_VIEWS_EDGE_TILE_ENTRIES % SDF_VIEWS_TILE_LANES) != 0)
+#error The edge search's seeding gives each lane a whole run of one column's entries.
+#endif
 
 // The filter's window: a position and occlusion (four words) and a normal (four words) an entry, then its K and tint
 // words side by side.

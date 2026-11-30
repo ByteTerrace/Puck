@@ -1308,7 +1308,13 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   jump (occlusion by signed tangent-plane crossing clearance
   `sdfViewsEdgeClearance` with convex silhouette cap `cosine / curvature`,
   crease, edge key, material) and live as bit masks a tile row and column in
-  group memory. The search, the filter's window and the light lists take the
+  group memory. Each lane seeds a run of one column (`SDF_VIEWS_EDGE_SEED_ROWS`),
+  reading every entry it holds once (`sdfViewsEdgeEntryAt`: its normal decoded
+  and its ray built once), so a pair's clearance and crease test reuse them.
+  No tile-wide bound skips the clearance exactly: it is at most
+  `(Δt + t_far·|Δray|) / (footprint·t_near)`, whose second term is about one
+  footprint, so the bound proves no occlusion only on surfaces nearly facing
+  the camera. The search, the filter's window and the light lists take the
   tile's one group memory in turn (`passes/sdf-views-tile.hlsli`), each phase
   ending at a barrier after its last read, so a group holds the largest
   phase's words. Group memory bounds how many filter groups an SM keeps

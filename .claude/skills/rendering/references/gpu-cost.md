@@ -650,13 +650,27 @@ Vulkan fence or timeline signal rides its `vkQueueSubmit`, so Vulkan's
 - **The views and glass kernels spill on Vulkan.** Their shared memory past the
   declared ([local memory](#local-memory-index-arrays-by-constants)) is register
   spill, so their live state, not their arrays, is what to cut.
+- **The views filter's light lists set its registers, its edge search its
+  group memory.** In the DXIL estimate the light-list phase holds the kernel's
+  live peak and the edge search's tile is the largest phase of the shared tile
+  memory (`passes/sdf-views-tile.hlsli`), so moving the lists into a pass of
+  their own would lower the registers while the group memory keeps the same
+  groups resident, and would add a dispatch that reads the visibility records
+  again. Read the driver's register and shared memory counts before splitting
+  them.
 - **No pixel poses a vertex.** A skinned or displaced draw's vertices are posed
   once an upload (`sdf-mesh-pose.comp`), and every vertex stage and per-pixel
   reader fetches the posed corners (`sdfMeshWorldVertexOf`); a rigid draw's
   corners cost a pose and a carry inline. Skinning three corners was the
   surface pass's live-state peak and most of the glass kernels' code, so a new
   per-pixel reader of a mesh vertex goes through that door rather than
-  posing.
+  posing. Read its gain where posed draws exist (`world.residency`'s
+  `posed draws=`): the Moth lab has none, since the Moth's parts are rigid
+  dynamic draws (`skinned-rows=0`). The climbing lab's rope net panel
+  (`worlds/debug/labs/climbing.puck`, the net a displaced sheet) and the
+  gallery's net panels hold displaced draws; the skinned creation the moving
+  blends plan proves on is the swallow (`worlds/debug/birds.puck`, a head
+  blended into its body), which no lab or gallery root imports.
 - **Probe arrays leave registers.** The gather's arrays (`SdfMeshProbes`'
   sixteen weights, a stage's eight in `SdfMeshProbeCage`) live in memory rather
   than registers: shared memory on NVIDIA's Vulkan driver (`Shared Memory Size`
