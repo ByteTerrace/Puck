@@ -12,10 +12,9 @@ Every lab is also meant to be a room players reach through a portal, so each
 proves the cross-world crossing it is reached by. Nothing links to or from a lab
 at present: the gallery is an isolated world while it tests composition, its
 level 3's twelve portals are mirrors, and a lab has no way back to the gallery.
-A lab is booted alone and references no other world (the portal lab, below,
-is the one exception, since linking is its subject). The next architecture pass
-routes the gallery's portals to the labs through their panels and gives each lab
-its way back.
+A lab is booted alone and references no other world. The next architecture pass
+routes the gallery's portals to the labs through their panels, gives each lab
+its way back and gives the portal lab its library of labs.
 
 ## Booting a lab
 
@@ -260,22 +259,19 @@ lab.
 [portals.puck](portals.puck): one portal of the standard's portal module
 ([portal.puck](../../standard/portal.puck)) and its control panel
 ([panel.puck](../../standard/panel.puck)) on a studio floor under the held
-midday, with a small library of its own: five of the other labs and NOWHERE, a
-world with no document. Walk into the portal's glass to cross; work
-the panel at its right (the context button, then a tap on a world) and the
-portal leads there instead, its glass showing it at once. MIRROR, the list's
-last row, leaves the portal unconnected: its glass reflects the lab and walking
-in steps you back out, turned about. NOWHERE cannot be reached, so the portal
-falls back to the mirror for it. The gallery's level 3 stands twelve of the
-same portal ([gallery.md](../gallery.md#the-portals)).
+midday, with a library of one entry, NOWHERE, a world with no document. It
+links to no other world, so it shows the mirror and the fallback. Work the panel
+at its right (the context button, then a tap on a row) and the portal leads
+there instead, its glass showing it at once. MIRROR, the list's last row, leaves
+the portal unconnected: its glass reflects the lab and walking in steps you
+back out, turned about. NOWHERE cannot be reached, so the portal falls back to
+the mirror for it. The gallery's level 3 stands twelve of the same portal
+([gallery.md](../gallery.md#the-portals)).
 
 Places: `hero` and `portal-panel` at the panel, `portal` 3.2 m before the
 portal's glass; `debug.go <place>` poses a body there. `world.portals` names the
-door's route (`route=<n>/6`; 6 is the mirror), and `world.state.cell.set
-panelChoice portal <n>` points it from the console as a tap does. The labs it
-lists have no landing frame and no way back, so a crossing into one finds no
-face to land out of (the way home travels with the traveller,
-[the decision](../../../docs/decisions/play.md#portals-and-their-panels)).
+door's route (`route=<n>/1`; 1 is the mirror), and `world.state.cell.set
+panelChoice portal <n>` points it from the console as a tap does.
 
 ### Tunnel
 

@@ -1,13 +1,12 @@
 // The portal lab (README.md): one portal of the standard's portal module (../../standard/portal.puck) and the panel that
 // points it (../../standard/panel.puck), on a bare floor, booted alone so a change to either bakes and boots without the
-// building. Walk into the portal's glass to cross to the world it shows; walk up to the panel at its right, press the
-// context button (E, or the pad's RB) and tap another world on its list, and the portal leads there instead, its glass
-// showing it at once, for everyone, since the panel's choice is the world state the door reads. The gallery's level 3
+// building. Walk up to the panel at its right, press the context button (E, or the pad's RB) and tap a row on its list,
+// and the portal leads there instead, its glass showing it at once, for everyone, since the panel's choice is the world
+// state the door reads. The gallery's level 3
 // stands twelve of the same portal (../gallery/portals.puck).
 //
-// Boot it with `--world worlds/debug/labs/portals.puck`. Its small library is five of the other labs,
-// each a document named from this lab's own directory, and a world that does not exist. It names none of the debug
-// world's showcase worlds, whose ways back lead into the debug world (build/HeldWorlds.txt).
+// Boot it with `--world worlds/debug/labs/portals.puck`. Its library is one world that does not exist, so the lab
+// links to no other world and shows the mirror and the fallback alone.
 
 schema: "puck.world.definition.v1"
 basis: "../stage"
@@ -23,21 +22,16 @@ import "lab-kit"
 
 metadata {
   title: "Portal lab"
-  description: "One portal and the panel that points it at any world of a small library, on a bare floor."
+  description: "One portal and the panel that points it at a mirror or at a world that does not exist, on a bare floor."
 }
 
 labFloor(halfX: 12, halfZ: 12)
 labText()
 
-// The library: where the portal may lead, each a `portalEntry` (../../standard/portal.puck) whose document is named from
-// this directory. The last entry names a world that does not exist, so choosing it shows the fallback: the portal
-// cannot reach it, and stands a mirror instead, for its glass and its crossing alike.
+// The library: where the portal may lead, each a `portalEntry` (../../standard/portal.puck). Its one entry names a world
+// that does not exist, so choosing it shows the fallback: the portal cannot reach it, and stands a mirror instead, for
+// its glass and its crossing alike. The panel lists it, then MIRROR.
 let labLibrary = [
-  portalEntry(destination: "lab-surface", document: "surface", fallback: "#8C8A86", title: "SURFACE LAB", note: "Relief panels near, middle and far down a long fogged sight line toward a low sun.")
-  portalEntry(destination: "lab-climbing", document: "climbing", fallback: "#8C8A86", title: "CLIMBING LAB", note: "Holdable faces, the gallery's rope net and its climbing wall as far up as a ledge.")
-  portalEntry(destination: "lab-seating", document: "seating", fallback: "#8C8A86", title: "COMPATIBILITY LAB", note: "Six dinner guests and three tables under pairwise rules.")
-  portalEntry(destination: "lab-shapes", document: "shapes", fallback: "#8C8A86", title: "SHAPE LAB", note: "One display station holding the whole catalog.")
-  portalEntry(destination: "lab-light", document: "light", fallback: "#8C8A86", title: "LIGHT LAB", note: "A room a subject: occluders, a dark room of bulbs, stained glass, the magic barrier, haze.")
   portalEntry(destination: "nowhere", document: "nowhere", title: "NOWHERE", note: "A world that does not exist: the portal cannot reach it and falls back to the mirror.")
 ]
 
@@ -49,8 +43,7 @@ let labPortals = [
     z: -2,
     yaw: 180,
     look: portalStanding(color: labFrameColor, roughness: 0.4, specular: 0.3, post: labFramePost),
-    library: labLibrary,
-    route: 0
+    library: labLibrary
   )
 ]
 let labPanels = panelSet(portalPanels(labPortals))

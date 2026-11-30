@@ -3786,16 +3786,17 @@ cross doors · Next: [the plan](portals-in-play.md#build-order)'s step 1, live
 door frames. Nothing of the plan is built.
 
 - [medium] Next architecture pass: route level 3's portals to the labs through
-  their panels, give the labs their way back, and bring back the endless fall
-  and the linked portal pair
+  their panels, give the labs their way back, restore the portal lab's library of
+  labs, and bring back the endless fall and the linked portal pair
   ([what was taken out](../../worlds/debug/gallery.md#what-was-taken-out)). The
   gallery is an isolated world meanwhile, its twelve portals mirrors and its
   labs standalone. Routing is a library of the labs in `galleryPortalLibrary`
   (`worlds/debug/portal-library.puck`), one `portalEntry` a lab. The way back
   was an `arrival` frame in each lab, a face whose counterpart named one gallery
   portal (the first on level 3), until the carried origin is built (the next
-  item); the portal lab's library of labs lands out of those frames, so
-  `labs/portals.puck` crosses nowhere until they return. The fall and the pair were two paintings each in
+  item). The portal lab's library of labs
+  (`labs/portals.puck`, five labs beside NOWHERE) comes back with them, since
+  it lands out of those frames. The fall and the pair were two paintings each in
   `worlds/debug/painting-room.puck`, led back into the gallery through a `self`
   reference, and held the row-clipping sweep stops (`portal-rows-*`) that
   `worlds/debug/portal-rows.puck` still stands a witness for.
