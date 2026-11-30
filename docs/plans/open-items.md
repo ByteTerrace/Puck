@@ -135,6 +135,15 @@ Steam Machine, RADV, 2560×1440:
    - `gpu-timing` says which figure is per submission and which per frame.
    - The rule goes into the verification skill: a reading names its window
      and settled state.
+
+   Started, and pushed as `wip/tidy-18` (not merged):
+   - `host.frames` now takes its service overrun per iteration, so a reset
+     clears it.
+   - `IMeasurementState` and `MeasurementState.Stamp` exist in
+     `Puck.Abstractions.Counting`, but the World doesn't register an
+     implementation yet, so the stamp prints `settled=unknown`.
+
+   Merge that branch and carry on from there.
 2. **The gallery benchmark routes**, on the existing route machinery
    (`world.benchmark`, `puck benchmark --route`, the standard's `walker`
    seat program, `worlds/debug/benchmark-route.puck` as the model). The
@@ -173,23 +182,24 @@ Steam Machine, RADV, 2560×1440:
    deadline. The probe commit and trace now record a fixed number of
    dispatches. If the overrun label then names `structure-bottoms`, bound
    bottoms per job by host cost (`SdfMeshProbeGpuWork.Rays.cs`).
-10. **Idle media:** a lane gain of 0 scales emission and extinction both, so
-    an idle jetpack plume is absent and its words stand.
-11. **Lighting laws:** 26 `SdfMeshIrradianceLawTests` failures. The RTX 2060
+10. **Lighting laws:** 26 `SdfMeshIrradianceLawTests` failures. The RTX 2060
     session was partway through splitting them:
     - Reflection breaks: `WindowLow`'s arity, `Layout.Of`, `RefreshLighting`.
     - A stale budget law: the 8192 arrival batch against 1–500.
     - Its own relight changes: the `Trace` helper waits on `!Settling`,
       which no longer waits on the history fill.
-12. **The light lab's corner leak at medium:** first, a probe strictly behind
+11. **The light lab's corner leak at medium:** first, a probe strictly behind
     the receiver's offset tangent plane weighs zero when any probe in front
     carries weight; then probe classification. Check at the corner pin and
     at a pillar silhouette, at both qualities.
-13. **On the Steam Machine**, in order:
-    - Linux thread priorities through one priority enum in the platform
-      layer (lower background work; raise nothing past what needs no
-      privilege).
-    - A bounded `world.slice.live` field dispatch.
+12. **On the Steam Machine**, in order. Thread classes (`HostThreadClass`)
+    have landed: Linux threads lower themselves, and the station walk went
+    from a 218 ms p99 to 25–41 ms. Next:
+    - A bounded `world.slice.live` field dispatch (in progress there).
+    - A per-frame budget for the bake's GPU work: a rebake after a window
+      resize holds the GPU about 30 ms a frame.
+    - Classes for the thread creators still at Normal (recording, audio,
+      the camera and gamepad threads, the console writer).
     - Its device profile.
     - The instance-level field walk.
 
@@ -204,6 +214,10 @@ Steam Machine, RADV, 2560×1440:
   ticks agree.
 - **Moth lab:** one `tables.meshIrradiance` move when the history fill ends.
 - **An off-view caster's shadow sweeping the floor** leaves no ghost.
+- **The Moth idle:** no dark plume at the jetpack nozzles or heels, and
+  `volume[n]` standing in `world.cadence status`.
+- **Host thread classes on Windows:** bake workers now run at BelowNormal.
+  Check that boot bake time hasn't regressed in the Moth lab's `world.iteration`.
 
 **Open owner calls:**
 - Whether to restart the paused Antigravity crease lane (its work is in
