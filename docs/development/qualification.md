@@ -10,7 +10,11 @@ work beside it, like `puck parity` and the GPU canaries.
 While the debug world is the one live world, the release profile qualifies it
 alone: its stability matrix boots the debug world, and its functional list is
 empty, because every canary is quarantined under `experimental/`
-([quarantined gates](../plans/open-items.md#quarantined-gates)).
+([quarantined gates](../plans/open-items.md#quarantined-gates)). Qualification
+runs only when the owner calls for it, and while the debug world is not
+validated (AGENTS.md, "Puck's purpose") no agent runs `puck qualify` against
+this profile at all; `--list`, which boots nothing, still checks a package and
+the matrix.
 
 ## Running it
 
@@ -39,9 +43,7 @@ run directory and qualifies that copy. It runs in two halves:
 
 1. **The functional canaries** the profile names, run on the copy's World
    through `puck canary --world-artifact`, each checked on both backends. The
-   profile names none while every canary is quarantined; the quarantined
-   profile named every `pipeline-*` canary, `no-device-compile` and the other
-   offscreen GPU proofs.
+   profile names none while every canary is quarantined.
 2. **The stability matrix**: every workload at every resolution on every
    backend, offscreen. Each cell boots from a fresh state root; its pipelines
    come from the device cache root, which every boot shares. It boots an overlay document written beside the
@@ -120,8 +122,8 @@ from readiness rather than from boot.
 
 The `debug` workload boots the debug world, the one live world. A workload may
 also churn a pipeline (`pipeline`: reloads, resizes, loads and unloads of a
-`views.graphs` row, each settled over counted submissions); the quarantined
-`ink-pipeline` workload did, and the debug world has none. The
+`views.graphs` row, each settled over counted submissions); the debug world has
+none. The
 [forcing world](../plans/state-and-language.md#the-forcing-world) is a
 planned world, and no workload boots it. Every length is ticks of the world's
 simulation clock or frames the pipeline submits, never time. A workload's `timeoutSeconds` is only the
@@ -181,9 +183,8 @@ a tenth added and rounded up to a whole MiB, since the peak is a pacing count
 The values live in `tests/Puck.Qualification/release.profile.json` and are not
 retyped here; a cell whose device has no recorded reading sets none. A pipeline
 workload also sets peak owned
-pipeline bytes, a planned count that is the same on every device: the
-quarantined `ink-pipeline` workload's was the `ink` graph's planned replacement
-peak, 96 bytes a pixel. The `debug` workload churns no pipeline, so its cells
+pipeline bytes, a planned count that is the same on every device: its graph's
+planned replacement peak. The `debug` workload churns no pipeline, so its cells
 carry none.
 
 The profile defers two checks, and a run prints each with its reason:
