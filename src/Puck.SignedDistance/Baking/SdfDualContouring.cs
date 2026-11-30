@@ -153,8 +153,9 @@ internal static class SdfDualContouring {
     private const int PlaneStride = 6;
     // Frobenius regularization and bounds for fitting a curved crease face as a quadratic Monge height patch.
     private const double CurvatureBias = 1.0e-4;
+    private const double CurvedResidual = 0.02;
     private const double MaxPatchCurvature = 0.5;
-    private const double MaxSlopeResidual = 0.12;
+    private const double MaxSlopeResidual = 0.16;
 
     // The twelve edges of a cell as corner-offset pairs, each offset packed as x | y << 1 | z << 2.
     private static readonly (int A, int B)[] CellEdges = [
@@ -947,6 +948,7 @@ internal static class SdfDualContouring {
         var origin = grid.World(x: 0.0, y: 0.0, z: 0.0);
         var (unitX, unitY, unitZ) = grid.World(x: 1.0, y: 1.0, z: 1.0);
         var unit = (X: (unitX - origin.X), Y: (unitY - origin.Y), Z: (unitZ - origin.Z));
+        HashSet<int>? concaveUnheld = null;
 
         foreach (var (vertex, x, y, z) in handoffs.GetSpan()) {
             mergedHandoffs.Add(item: (remap[vertex], x, y, z));
@@ -987,7 +989,11 @@ internal static class SdfDualContouring {
                 } else if (!hasTarget && targetInside && (besideCrease >= 0) && (reachPast <= grid.FeatureReach)) {
                     feature = (bx, by, bz);
                 } else if ((inside is { } concaveInside) && (besideCrease > 0)) {
-                    (x, y, z) = concaveInside;
+                    feature = concaveInside;
+                    mergedBesides.Span[index] = besideCrease;
+                    if ((unheld is null) && (piece.Count > 1)) {
+                        (concaveUnheld ??= []).Add(item: piece.Root);
+                    }
                 }
             }
             (x, y, z) = (feature ?? (x, y, z));
@@ -1066,7 +1072,7 @@ internal static class SdfDualContouring {
         using var settled = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
 
         Settle(anchors: mergedAnchors.GetSpan(), axes: mergedAxes.Span, besides: mergedBesides.Span, features: mergedFeatures.Span, patches: mergedPatches.GetSpan(), positions: mergedPositions.GetSpan(), quads: mergedQuads.Span, returned: settled, solveds: mergedSolved.Span);
-        returned = null;
+        returned = concaveUnheld;
         foreach (var vertex in settled.GetSpan()) {
             if (pieces[vertex].Count > 1) { (returned ??= []).Add(item: pieces[vertex].Root); }
         }
@@ -1675,7 +1681,7 @@ internal static class SdfDualContouring {
                 patchA: out var patchA,
                 patchB: out var patchB,
                 rms: false,
-                tolerance: FeatureResidual
+                tolerance: CurvedResidual
             )) {
                 if ((curvedPast <= 0.0) || (curvedPast <= FeatureResidual)) {
                     result = curved;
@@ -2238,7 +2244,9 @@ internal static class SdfDualContouring {
         var seedNormA = (X: saX, Y: saY, Z: saZ);
         var seedNormB = (X: sbX, Y: sbY, Z: sbZ);
         var kinkFaceTolerance = (2.0 * tolerance);
-        const double KinkReach = 0.15;
+        var tapStep = Math.Max(val1: (scale / 64.0), val2: (1.0 / 8192.0));
+        var halfTurnCosine = Math.Sqrt(d: Math.Max(val1: 0.0, val2: (0.5 * (1.0 + turn))));
+        var kinkReach = Math.Clamp(value: (((2.0 * 1.7320508075688772 * tapStep * halfTurnCosine) / scale) + kinkFaceTolerance), min: 0.12, max: 0.35);
         var fitted = false;
 
         static bool OnKink(in MongePatch a, in MongePatch b, (double X, double Y, double Z) r, double onFace, double reach) {
@@ -2266,7 +2274,7 @@ internal static class SdfDualContouring {
                     var at = (PlaneStride * i);
                     var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
 
-                    if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
+                    if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: kinkReach)) {
                         validKink = false;
                         break;
                     }
@@ -2283,7 +2291,7 @@ internal static class SdfDualContouring {
                         var at = (PlaneStride * i);
                         var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
 
-                        if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
+                        if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: kinkReach)) {
                             coneSide[i] = side[i];
                         } else {
                             anyKeptZero = true;
@@ -2310,7 +2318,7 @@ internal static class SdfDualContouring {
             var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
 
             if (side[i] == 0) {
-                if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
+                if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: kinkReach)) {
                     return false;
                 }
                 continue;

@@ -2825,10 +2825,13 @@ public sealed partial class SdfMeshPathBake {
                 group.CreaseSpacing = lattice.ContourCell;
                 group.CreaseSlope = lattice.SurfaceSlope();
                 group.Points.Resize(creases.Length, clear: false, preserve: false);
+                group.CreaseTolerances.Resize(creases.Length, clear: false, preserve: false);
                 for (var index = 0; (index < creases.Length); index++) {
                     var vertex = creases.Span[index];
+                    var position = new Vector3(x: contour.Positions.Span[(3 * vertex)], y: contour.Positions.Span[((3 * vertex) + 1)], z: contour.Positions.Span[((3 * vertex) + 2)]);
 
-                    group.Points[index] = new Vector4(x: contour.Positions.Span[(3 * vertex)], y: contour.Positions.Span[((3 * vertex) + 1)], z: contour.Positions.Span[((3 * vertex) + 2)], w: 1f);
+                    group.Points[index] = new Vector4(value: position, w: 1f);
+                    group.CreaseTolerances[index] = (CreaseTolerance * lattice.CellAt(point: position));
                 }
             }
         }
@@ -2892,11 +2895,14 @@ public sealed partial class SdfMeshPathBake {
     // triangle reverses its original facing; an incomplete projection keeps its original crease and shading normal.
     private void AnswerCreases(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, ReadOnlySpan<float> gradients) {
         var contour = group.Contour!;
-        var tolerance = (CreaseTolerance * MathF.Min(x: group.CreaseSpacing.X, y: MathF.Min(x: group.CreaseSpacing.Y, y: group.CreaseSpacing.Z)));
+        var fallbackTolerance = (CreaseTolerance * MathF.Min(x: group.CreaseSpacing.X, y: MathF.Min(x: group.CreaseSpacing.Y, y: group.CreaseSpacing.Z)));
+        var tolerances = group.CreaseTolerances.GetSpan();
         var softened = 0;
 
         for (var index = 0; (index < request.Samples); index++) {
-            var vertex = group.Creases!.Value.Span[(group.PointsAnswered + index)];
+            var at = (group.PointsAnswered + index);
+            var vertex = group.Creases!.Value.Span[at];
+            var tolerance = ((at < tolerances.Length) ? tolerances[at] : fallbackTolerance);
             var gradient = new Vector3(x: gradients[(3 * index)], y: gradients[((3 * index) + 1)], z: gradients[((3 * index) + 2)]);
 
             softened += (ProjectCrease(contour: contour, gradient: gradient, projection: group.Projection!, slope: group.CreaseSlope, tolerance: tolerance, value: values[index], vertex: vertex) ? 1 : 0);
@@ -2910,6 +2916,7 @@ public sealed partial class SdfMeshPathBake {
             group.Projection?.Dispose();
             group.Projection = null;
             group.Points.Resize(0);
+            group.CreaseTolerances.Resize(0);
         }
         using (EnterGate(site: BakeGate.Creases)) {
             group.InFlight = false;
@@ -3779,6 +3786,10 @@ public sealed partial class SdfMeshPathBake {
 
         public OwnedBuffer<Vector4> Points => m_points ??= new(allocator: Allocator, observer: Memory);
 
+        private OwnedBuffer<float>? m_creaseTolerances;
+
+        public OwnedBuffer<float> CreaseTolerances => m_creaseTolerances ??= new(allocator: Allocator, observer: Memory);
+
         private OwnedBuffer<int>? m_pointMaterials;
 
         public OwnedBuffer<int> PointMaterials => m_pointMaterials ??= new(allocator: Allocator, observer: Memory);
@@ -3936,6 +3947,7 @@ public sealed partial class SdfMeshPathBake {
                     m_workspaceReleased = true;
                     Final?.Dispose(); Final = null;
                     m_points?.Dispose();
+                    m_creaseTolerances?.Dispose();
                     m_pointMaterials?.Dispose();
                     m_pointDecided?.Dispose();
                     Contour = null; Cut = null; Creases = null; Projection?.Dispose(); Projection = null;
