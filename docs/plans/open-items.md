@@ -3373,6 +3373,16 @@ filing the ACO defect upstream, with a capture as its repro.
     still owed: `gpu.capture` under `--capture-tool renderdoc` on Vulkan
     writes frames holding two queue submits and no dispatch, not the World's
     frame, so the capture path itself needs fixing first.
+- [high] **Thread priorities do nothing on Linux.** `ThreadPriority` is not
+  applied by .NET on Linux, so every Puck thread runs at nice 0: the frame
+  thread (the launcher's window host, `Highest` on Windows), the job pool's
+  workers (`JobPool.WorkerPriority`), the twelve mesh bake workers
+  (`SdfMeshPathBake.StartWorkers`) and the emulator cores' pools. While the
+  gallery root bakes on twelve cores, the frame thread misses about a third of
+  its frames at the primitives station, standing still. The Linux platform has
+  to carry each priority to the host (a per-thread nice or `SCHED_BATCH`/
+  `SCHED_IDLE` for background work), lowering background work rather than
+  raising the frame thread, which needs privileges.
 - [high] **The field pass's cost grows with the objects near its plane.**
   `world.slice.live camera mode both` in a settled gallery root loses the
   device on RADV: one field dispatch outlives the kernel's graphics-ring
