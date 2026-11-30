@@ -12,7 +12,10 @@ namespace Puck.SdfVm;
 /// <param name="ChangedPipelines">Active pipelines replaced by this request.</param>
 /// <param name="Directory">Resolved bytecode directory, or null before a request.</param>
 /// <param name="Error">Failure reason, or null.</param>
-public sealed record SdfShaderReloadStatus(long RequestId, long Generation, string State, int ChangedPipelines, string? Directory, string? Error);
+/// <param name="Shared">The include directory the request's kernel sources resolve their shared headers through
+/// (<see cref="ShaderIncludeDirectories.Of"/>): the tree's own checkout-shaped or deployed headers, or the running
+/// application's; null before a request.</param>
+public sealed record SdfShaderReloadStatus(long RequestId, long Generation, string State, int ChangedPipelines, string? Directory, string? Error, string? Shared = null);
 public sealed partial class SdfWorldResidency {
     private readonly Lock m_shaderReloadGate = new();
     private SdfShaderReloadStatus m_shaderReloadStatus = new(
@@ -72,7 +75,8 @@ public sealed partial class SdfWorldResidency {
                 State: "pending",
                 ChangedPipelines: 0,
                 Directory: resolved,
-                Error: null
+                Error: null,
+                Shared: ShaderIncludeDirectories.Of(sourcePath: Path.Combine(path1: resolved, path2: "kernel.comp.hlsl"))[0]
             );
 
             Volatile.Write(
@@ -248,7 +252,7 @@ public sealed partial class SdfWorldResidency {
                 value: result
             );
         }
-        Console.Error.WriteLine(value: $"[shaders.reload: request={result.RequestId} {result.State} generation={result.Generation} pipelines={result.ChangedPipelines}{((result.Error is { } error)
+        Console.Error.WriteLine(value: $"[shaders.reload: request={result.RequestId} {result.State} generation={result.Generation} pipelines={result.ChangedPipelines} shared={result.Shared}{((result.Error is { } error)
             ? $" error={error}"
             : "")}]");
     }
