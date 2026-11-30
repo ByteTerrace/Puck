@@ -2048,10 +2048,9 @@ The frame's GPU side:
   that a programless frame records the plain kernels; the plain kernel still
   spills to local memory on Vulkan and the gather's weights on Direct3D 12;
   `world.indirect off` still removes a third of views on Vulkan as the
-  gather's work; the views filter tile is 11 words wide, so an 8x4-lane warp
-  reading `sdfViewsFilterShadows` and `sdfViewsFilterNormals` puts rows 0 and
-  3 on the same banks (read GPU Trace's bank conflicts, then try a row stride
-  that clears it).
+  gather's work; the views filter's window is 11 entries wide, so a half-warp
+  reading its K and tint pairs puts two rows on the same banks (read GPU
+  Trace's bank conflicts, then try a row stride that clears it).
 - [high] A shadow entry's whole redraw still draws every caster in its light box:
   on the seams route the far entry's measured whole is about 30M triangles over
   its entry and exit phases (`world.residency`'s `shadow.far ... tri`), the
@@ -3437,6 +3436,19 @@ Owner: integration rendering follow-up · medium · Next: the still-view burst
 on Vulkan and at 2560 by 1440 ([verification debts](#verification-debts),
 item 1).
 
+- [medium] A one-output-pixel bright vertical line inside a floor
+  reflection, tied to the scene: the light lab mirror room's grazing view
+  (`view.override camera look -46 0.75 -10.5 -36 0.75 -12.5 60`, EV 12.5),
+  inside the window's reflection near its right edge. With reflections off
+  it is gone; the march (8–15 reads, none exhausted), the records (share 1.0,
+  luminance within 0.5 % of the cell two to the left), the views read and
+  the floor's surface all measure uniform across it, and reading history
+  level zero keeps it. Being narrower than a reflection cell, it points at
+  the temporal upscale or the resolve clamping one output column. Next: the
+  four-cell blend's tent and plane weights across the jitter phases, then
+  the resolve's clamp at that column. Beside it at the same view, red and
+  blue single-pixel dots along the output's bottom row (y about 1075 of
+  1080), faint on the default build.
 - [medium] The still shimmer on an 8-frame cycle did not reproduce on
   Direct3D 12. Over 25 presented frames of a still part of the hall at 1280
   by 900, no pixel's luma ranged past two levels of 255 at render scale 1,

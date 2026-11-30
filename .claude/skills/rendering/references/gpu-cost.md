@@ -230,6 +230,18 @@ warps ≤ min(48, 4 × ⌊16,384 ÷ roundUp(32 × registers, 256)⌋)
 | 129 to 168 | 12 | 25 % |
 | 169 to 255 | 8 | 17 % |
 
+**Group memory caps resident groups too.** An Ada SM gives group memory at
+most 100 KB, reserves 1 KB of it for each resident group and holds at most 24
+groups ([NV-ADA], [NV-CCAP]), so a 64-thread kernel keeps
+`min(24, ⌊102,400 ÷ (bytes + 1,024)⌋)` groups, two warps each, whatever its
+registers allow; Turing gives 64 KB and at most 16 groups. Read a kernel's
+group memory from its DXIL (`dxc -Fc`, every `addrspace(3) global`): the views
+filter kernel held 16,556 bytes, five groups (10 warps) against the 36 its 54
+registers allow, until its phases shared one array
+([`sdf-views-tile.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-tile.hlsli)),
+5,036 bytes and 16 groups. The driver picks the SM's split between group
+memory and L1 for each kernel, so a kernel holding less also leaves more L1.
+
 Cutting registers helps only when the count crosses a row's lower edge: 140 and
 168 both leave 12 warps, and 108 and 128 both leave 16. A block size that does
 not divide the warps rounds them down further. The table is derived from the
@@ -319,9 +331,9 @@ growth without a GPU, in seconds, and is the instrument for this rule.
 A wave runs both sides of a branch its lanes disagree on, with the inactive
 lanes masked. Control flow that ends at a barrier must be reached by every lane.
 
-- **Done right.** The views gather runs on every lane of the group, a lane past
-  the render extent included, because it ends at the group's barrier
-  (`sdfViewsGatherFilter` in [`sdf-views-filter.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-filter.hlsli)).
+- **Done right.** The views edge search and filter run on every lane of the
+  group, a lane past the render extent included, because each holds the group's
+  barriers (`sdfViewsSearchEdges` and `sdfViewsFilter` in [`sdf-views-filter.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-filter.hlsli)).
   The bake maps adjacent threads to adjacent lattice samples
   (the lattice search in [`sdf-mesh-bake-stage.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-stage.hlsli)),
   so a wave's instance masks and `mapCore` walks agree where the field is
@@ -365,16 +377,16 @@ coalesced 256-byte blocks a wave).
 Groupshared memory is banked in 4-byte words; lanes of one access that hit
 different words of one bank serialize.
 
-- **Done right.** The views filter tile stores each field in its own array
-  (`float4` positions, `uint` shadows, `uint` normals,
-  `sdfViewsFilterTile`, `sdfViewsFilterShadows` and `sdfViewsFilterNormals` in [`sdf-views-filter.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-filter.hlsli)),
-  so no array is a struct of fields a lane reads one of.
-- **Not conflict-free.** The tile is 11 words wide and an 8×8 group's warp is
-  eight lanes by four rows, so a `uint` read at `(lane.y + y) * 11 + lane.x + x`
-  puts row 0 (words 1 to 7) and row 3 (words 33 to 39) on the same banks: a
-  2-way conflict on `sdfViewsFilterShadows` and `sdfViewsFilterNormals`, 32 reads
-  a pixel (the filter's reads). The `float4` array reads a quarter-warp at a time, one tile
-  row of eight consecutive entries. Unmeasured.
+- **Done right.** The views filter's window stores each field in its own
+  region of the tile's group memory (positions, normals, then K and tint pairs,
+  `SDF_VIEWS_FILTER_NORMAL_BASE` and `SDF_VIEWS_FILTER_SHADOW_BASE` in
+  [`sdf-views-tile.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-tile.hlsli)),
+  so no region is a struct of fields a lane reads one of, and a four-word entry
+  reads a quarter-warp at a time, one window row of eight consecutive entries.
+- **Not conflict-free.** The window is 11 entries wide and an 8×8 group's warp
+  is eight lanes by four rows, so the K and tint pair a tap reads at
+  `2 * ((lane.y + y) * 11 + lane.x + x)` puts rows 0 and 1 of a half-warp on
+  banks 0 to 5 together: a 2-way conflict on 16 pair reads a pixel. Unmeasured.
 - **Wrong today.** The sky environment reduction stores `[28][64]` floats and
   then has each of 28 lanes read its row at the same column
   (`sdfSkyReduce` in [`sdf-sky-environment-reduce.comp.hlsl`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-sky-environment-reduce.comp.hlsl)):
