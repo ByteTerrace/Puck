@@ -504,7 +504,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
                 if (!hasNearDirection) {
                     nearRecord = hit.record;
-                    nearDrawDirection = shadeStamp.drawDirection;
+                    nearDrawDirection = sdfShadeStampDrawDirection(shadeStamp);
                     hasNearDirection = true;
                 }
             }
