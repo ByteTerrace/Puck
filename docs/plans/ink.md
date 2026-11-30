@@ -22,7 +22,7 @@ the mechanism as it stands; this is the list a later step builds on.
   the crease's cosine and the occlusion's clearance (`edge.depth`,
   `edge.crease`, `edge.object`, `edge.material`, `edge.creaseCosine`,
   `edge.depthGap`), from seeds between neighbouring pixels, in the views
-  filter's group (`sdfViewsGatherFilter`, `sdfViewsEdgesWord`); the edge key on
+  filter's group (`sdfViewsSearchEdges`, `sdfViewsEdgesWord`); the edge key on
   every draw (`SdfMeshDraw.EdgeKey`, `SdfMeshRecord.EdgeKeyWord`, carried in
   `SdfVisibility`); and the clip flag that keeps a portal's cut unlined.
 - **The standard's ink.** `worlds/standard/ink.puck` (`ink`, `inkHatched`,
@@ -93,7 +93,7 @@ program in the standard package.
 |---|---|---|---|
 | What identity marks an object boundary? | The survey compares the visibility record's identity word. The GPU and field memos both say that word is the wrong key | The identity's source is the draw (`sdfVisibilitySource`). `SdfMeshDresser` gives a chunked group one draw per chunk, and a static creation bakes as one group whatever its shape count (`SdfInstanceRange.BakesWithPrevious`). A comparison of draws inks chunk seams and misses every part | An object key the dresser gives every draw of one group or copy, and a part the bake carries per triangle ([below](#what-the-bake-carries)) |
 | Who draws the outline of a rounded form and the terminator: arithmetic at the pixel, or the neighbour pass? | The field memo draws both from scalars. The GPU memo brackets both between neighbours | Both lines are level lines of a cosine the stamp already holds. The field memo's template is admitted today at about a third of `cel`'s static cost | Arithmetic at the pixel, with the neighbour pass kept for what has no slope: sharp silhouettes and faceted forms. On a rounded form the engine reports the nearer of the two estimates as one distance |
-| How is the distance to an edge found? | The GPU memo proposes sub-pixel seeds joined into segments, tile lists by indirect dispatch, and a radius-limited flood for wide strokes. The current code samples two rings | The views filter already loads each tile with an apron into group memory (`sdfViewsGatherFilter`), and its record already travels to the shading bins | A bounded search over seeds in that group's memory, with no flood, no tile list and no extra dispatch. Segments and a wide path are later steps a capture has to ask for |
+| How is the distance to an edge found? | The GPU memo proposes sub-pixel seeds joined into segments, tile lists by indirect dispatch, and a radius-limited flood for wide strokes. The current code samples two rings | The views filter already loads each tile with an apron into group memory (`sdfViewsSearchEdges`), and its record already travels to the shading bins | A bounded search over seeds in that group's memory, with no flood, no tile list and no extra dispatch. Segments and a wide path are later steps a capture has to ask for |
 | Where does curvature along a direction come from? | The field memo writes the view's curvature in the record and re-reads the triangle in the views pass for each light's | The surface pass already forms the change of the normal across the triangle for the mean (`sdfMeshMeanCurvature`). Views would re-read three vertices a pixel, and more for a skinned mesh | The surface pass writes the curvature's two remaining components once, and any direction is arithmetic from them ([below](#per-pixel-scalars)) |
 | Which side of a boundary draws? | The survey asks for an authored priority between neighbouring materials. The GPU memo asks for priority, placement inside or outside, and a stable tie-break | A pixel runs its own material's program and can read no other material's rows | Each side draws its own half of a line, from its own program. A material that wants no line at a boundary draws none there. A stroke painted onto another surface's pixels is [not in this design](#what-this-design-does-not-do) |
 | Is `surface.curvature` enough for creases? | The survey offers it for ridges and valleys | A sharp crease is split into two vertices with each face's normal (`SdfContour.SplitAtCreases`), so both of its sides read zero | Curvature draws lines on smooth forms only. Sharp creases are the neighbour pass's |
@@ -403,8 +403,8 @@ What enforces it:
   anything the engine did not hand it. The members are defined in metres and
   display pixels, so every program inherits the property.
 - *The comparison cannot see a draw.* The search's tile holds each entry's
-  point, normal, material and object key (`sdfViewsFilterKeys`) and no draw
-  index, so a chunk seam has nothing to differ by.
+  depth, normal, curvature, material and object key (`sdfViewsEdgeKeys`) and no
+  draw index, so a chunk seam has nothing to differ by.
 - *One search.* `sdf-views-filter.hlsli` seeds and measures, and the filter
   pass and the unsplit views kernel are its two callers. The stamp's `edge.*`
   members are filled only from its record word (`sdfViewsEdgesUnpack`), which
@@ -464,7 +464,7 @@ scale asks of it.
 
 | Capability | Existing mechanism | Verdict |
 |---|---|---|
-| A tile with an apron in group memory | `sdfViewsGatherFilter`, the binned filter pass and its record | Extended: the edge search runs in the same group and writes the same record |
+| A tile with an apron in group memory | `sdfViewsSearchEdges`, the binned filter pass and its record | Extended: the edge search runs in the same group and writes the same record |
 | An outline from depth and normal jumps | `sdfToonOutline` and `sdfToonEdge` (`shade/sdf-toon-outline.hlsli`), up to sixteen taps a styled pixel inside the views kernel | Replaced and deleted: its two tests are the search's occlusion and crease seeds |
 | Whole-tile classification and bounded jobs | The shade bins and `SdfShadeDispatch` | Used as they are. Ink adds no bin, since a pixel that inks already has a program |
 | A cost only readers pay | `SdfShadeReads` and `SdfAppearance.ResolveShadeReads` | Extended with `SdfShadeReads.Edges`, which is a view's ink demand |
