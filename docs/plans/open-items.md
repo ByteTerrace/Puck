@@ -5728,6 +5728,15 @@ proves itself with `puck compile` lowering to the same document.
 [Code size](code-size.md) holds the measured map, the generator families and
 their lane order; this packet keeps the single duplicates and leads.
 
+- A code identity walks its whole closure again after an edit to any assembly it reads (`CodeClosure.Walk`,
+  `src/Puck.Assets/CodeClosure.cs`). Remembering each method's hash and the members it reaches by its assembly's module
+  version and token would re-read only the edited assembly, but a method's hashed text and its callees also read names
+  resolved through the assemblies it references (`Walk.Token`, `Walk.Resolve`, `Module.FullName`), so such a record is
+  exact only beside each referenced assembly's reference surface: a hash of the public and protected type, member and
+  signature names other assemblies can reach (`InternalsVisibleTo` is forbidden), with callees recorded by name and
+  signature and resolved again at replay. The walks before a boot's definition line reach `Puck.World.Schema`,
+  `Puck.World.Transpiler` and the libraries below them, so an edit higher in the graph (`Puck.SdfVm`, `Puck.World`)
+  walks none of them; the bake's closures walk on an edit to `Puck.SdfVm`.
 - Two rule vocabularies spell an engine enum the same way: `WorldKinematicsVocabulary` and `WorldNetVocabulary`
   (`Puck.World.Schema`) each keep a name array in enum order with `All`, `TryResolve` by `Array.IndexOf` and `KindOf`. One
   generic name table over the enum (names, resolve, kind) serves both and the next reading a rule takes.

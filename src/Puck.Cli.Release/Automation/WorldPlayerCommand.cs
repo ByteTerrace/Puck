@@ -337,7 +337,7 @@ public static class WorldPlayerCommand {
 
         Console.WriteLine(value: $"{Verb}: publishing Puck.World (Release, SPIR-V included, composite ReadyToRun) self-contained for {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}.");
         _ = CliProcess.RunCheckedAsync(
-            arguments: ["publish", CliOptions.NoNodeReuse, "-m:2", "--disable-build-servers", project, "-c", "Release", "--nologo",
+            arguments: [.. CliProjectBuild.Arguments(project: project, publish: true),
                 "-p:PuckSelfContained=true", "-p:PublishReadyToRunComposite=true", "-p:PuckShaderSpirvEnabled=true", "-o", output],
             fileName: "dotnet",
             timeout: BuildTimeout,
@@ -431,7 +431,7 @@ public static class WorldPlayerCommand {
         foreach (var project in new[] { "src/Puck.Launcher.Setup/Puck.Launcher.Setup.csproj", "src/Puck.Launcher.Stub/Puck.Launcher.Stub.csproj" }) {
             Console.WriteLine(value: $"{verb}: publishing {Path.GetFileNameWithoutExtension(path: project)} self-contained into {LauncherName}/.");
             _ = CliProcess.RunCheckedAsync(
-                arguments: ["publish", CliOptions.NoNodeReuse, "-m:2", "--disable-build-servers", Path.Combine(path1: repository, path2: project), "-c", "Release", "--nologo",
+                arguments: [.. CliProjectBuild.Arguments(project: Path.Combine(path1: repository, path2: project), publish: true),
                     "-p:PuckSelfContained=true", "-p:DebugType=none", "-p:PublishDocumentationFile=false", "-p:PublishReferencesDocumentationFiles=false", "-o", Path.Combine(path1: output, path2: LauncherName)],
                 fileName: "dotnet",
                 timeout: BuildTimeout,
