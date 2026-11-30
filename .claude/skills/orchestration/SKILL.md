@@ -951,7 +951,9 @@ in those two launches lists none of them, though the project registration is
 enabled (`codex mcp list`), the launcher runs (it installs the worktree's
 `.claude/mcp-install`) and other servers stay visible. A read-only review lane therefore reads sources and cannot drive a World.
 
-An Antigravity lane runs `agy -p "$(cat <brief>)" --model <slug> --effort <level> --output-format stream-json` from
+An Antigravity lane runs `agy -p "$(cat <brief>)" --model <slug> --effort <level> --settings '{"enableTerminalSandbox":false}' --output-format stream-json` from
+a worktree outside `.claude/` (the lead uses `.tmp/wt/<lane>`; `git worktree move` refused while a session held the old path) and, with the terminal sandbox off
+([contributing](../../../docs/development/contributing.md#antigravity-user-settings): with it on no lane can build),
 its worktree ([the models](#select-models-and-route-findings)), without `--mode`, writing to the lane log: one NDJSON line per step keeps the log growing, so
 `puck lanes` sees progress through a long read phase (with `text` the log stays empty until the end and a
 working lane reads as a stall), and the final `result` event's `response` is the hand-back

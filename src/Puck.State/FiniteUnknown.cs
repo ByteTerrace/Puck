@@ -25,12 +25,14 @@ public sealed record FiniteRelation(int Left, int Right, IReadOnlyList<long> All
 /// <param name="Checkpoint">An optional rule-owned text slot for the authoritative matching certificate.</param>
 /// <param name="CheckOnly">Check the chosen slots for legality without changing them.</param>
 /// <param name="Work">An optional integer slot recording successful solver work, excluding verification.</param>
+/// <param name="Optimum">An optional integer slot receiving the minimum total cost of a successful solve.</param>
 public sealed record AssignmentModel(
     IReadOnlyList<IReadOnlyList<int>> Costs,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Read)] StateChannelRef OpenTargets,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Checkpoint = null,
     bool CheckOnly = false,
-    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Work = null
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Work = null,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Optimum = null
 );
 
 /// <summary>Chooses one item per group under a shared nonnegative capacity and additive integer value (the
@@ -39,9 +41,17 @@ public sealed record AssignmentModel(
 /// <param name="Values">Per-group values in the same order.</param>
 /// <param name="Capacity">The current integer capacity slot.</param>
 /// <param name="CheckOnly">Validate the saved choices without changing them.</param>
+/// <param name="Optimum">An optional integer slot receiving the maximum total value of a successful solve.</param>
+/// <param name="Ties">An optional integer slot receiving how many different choices reach that maximum (clamped at the
+/// largest integer), so an author learns whether the answer is the only best one.</param>
+/// <param name="Variant">An optional integer slot read to pick among the equally good choices: choice <c>n</c> in item
+/// order, counted from 0 (the default, and the lowest item numbers), taken modulo the tie count, so any draw selects one.</param>
 public sealed record KnapsackModel(
     IReadOnlyList<IReadOnlyList<int>> Weights,
     IReadOnlyList<IReadOnlyList<int>> Values,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Read)] StateChannelRef Capacity,
-    bool CheckOnly = false
+    bool CheckOnly = false,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Optimum = null,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Ties = null,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Read)] StateChannelRef? Variant = null
 );

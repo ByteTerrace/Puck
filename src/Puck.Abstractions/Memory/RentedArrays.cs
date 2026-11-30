@@ -7,12 +7,17 @@ namespace Puck.Abstractions.Memory;
 
 /// <summary>
 /// Workspace arrays for a caller that needs an array: an element that holds references, or an interface that takes an
-/// array. Arrays up to 1 MiB of payload come from the shared pool's buckets; a larger one is allocated for the rental and
-/// left to the collector when it is returned. Large scratch of reference-free elements belongs in native storage
-/// (<see cref="OwnedBuffer{T}"/>, <see cref="RentedScope.Buffer{T}"/>), which never reaches the large object heap.
+/// array. Arrays up to <see cref="MaxPooledBytes"/> of payload come from the shared pool's buckets; a larger one is
+/// allocated for the rental and left to the collector when it is returned. Large scratch of reference-free elements
+/// belongs in native storage (<see cref="OwnedBuffer{T}"/>, <see cref="RentedScope.Buffer{T}"/>), which never reaches the
+/// large object heap.
 /// </summary>
 public static class RentedArrays {
-    private const int MaxPooledBytes = (1 << 20);
+    /// <summary>The most payload bytes an array the shared pool keeps holds: 64 KiB, below the runtime's large-object
+    /// threshold (85,000 bytes with the array's header), so no pooled array lives on the large object heap. The pool keeps
+    /// up to a few arrays a bucket for every core and thread for the life of the process, and a pooled large array would hold
+    /// the gaps beside it open on a heap the collector does not compact.</summary>
+    public const int MaxPooledBytes = (1 << 16);
 
     private static int PooledLengthLimit<T>() {
         // The shared pool rounds requests to a power-of-two bucket with at least 16 elements. Count the bucket's

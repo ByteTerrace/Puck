@@ -275,7 +275,7 @@ public sealed partial class PlacementDealLawTests {
             );
             Assert.Equal(
                 expected: 1f,
-                actual: child.Scale
+                actual: child.Scale.Value
             );
             Assert.Equal(
                 expected: new WorldSolid(Margin: 0f),

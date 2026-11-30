@@ -457,25 +457,12 @@ public sealed class SdfMeshStore {
     /// <exception cref="ArgumentNullException"><paramref name="materials"/> is
     /// <see langword="null"/>.</exception>
     public bool Write(UInt128 identity, SdfMeshGeometry geometry, SdfMesh? mesh, int[] materials) {
-        var written = Write(identity, geometry, mesh, materials, out var stored);
-
-        stored?.Dispose();
-
-        return written;
-    }
-
-    // As the public Write, also answering the position planes the entry stored (SdfMeshStoreCodec.Encode), which a
-    // written mesh's native copy conforms to; null when the encode never ran.
-    internal bool Write(UInt128 identity, SdfMeshGeometry geometry, SdfMesh? mesh, int[] materials, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshStoreCodec.Positions? stored) {
         ArgumentNullException.ThrowIfNull(argument: materials);
         if ((mesh is null) && (materials.Length != 0)) { throw new ArgumentException(message: "An empty bake carries no materials.", paramName: nameof(materials)); }
 
         var key = KeyOf(geometry: geometry, identity: identity);
         var path = PathOf(identity: identity, key: key);
-
-        stored = null;
-
-        var written = WriteEntry(path, new MeshPayload(key, mesh, materials, ref stored, m_allocator), static (output, entry) => entry.Stored = SdfMeshStoreCodec.Encode(output, entry.Key, entry.Mesh, entry.Materials, entry.Allocator), queued: false);
+        var written = WriteEntry(path, new MeshPayload(key, mesh, materials, m_allocator), static (output, entry) => SdfMeshStoreCodec.Encode(output, entry.Key, entry.Mesh, entry.Materials, entry.Allocator), queued: false);
 
         KeepIfWritten(written, identity, Extension, key);
 
@@ -1037,21 +1024,12 @@ public sealed class SdfMeshStore {
         public UInt128 Key { get; } = key;
         public ReadOnlySpan<byte> Samples { get; } = samples;
     }
-    // A mesh entry's inputs, and where the encode answers the position planes it stored.
-    private readonly ref struct MeshPayload {
-        public MeshPayload(UInt128 key, SdfMesh? mesh, int[] materials, ref SdfMeshStoreCodec.Positions? stored, IAllocator? allocator) {
-            Key = key;
-            Mesh = mesh;
-            Materials = materials;
-            Stored = ref stored;
-            Allocator = allocator;
-        }
-
-        public IAllocator? Allocator { get; }
-        public UInt128 Key { get; }
-        public SdfMesh? Mesh { get; }
-        public int[] Materials { get; }
-        public readonly ref SdfMeshStoreCodec.Positions? Stored;
+    // A mesh entry's inputs.
+    private readonly ref struct MeshPayload(UInt128 key, SdfMesh? mesh, int[] materials, IAllocator? allocator) {
+        public IAllocator? Allocator { get; } = allocator;
+        public UInt128 Key { get; } = key;
+        public SdfMesh? Mesh { get; } = mesh;
+        public int[] Materials { get; } = materials;
     }
     // Deletes a file the store owns, leaving one another World holds open for a later trim or refusal to remove.
     private static void Delete(string path) => _ = Quietly(action: () => File.Delete(path: path));

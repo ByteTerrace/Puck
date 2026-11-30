@@ -378,7 +378,7 @@ To keep evidence distinct from inference, every source is marked **opened** (rea
 - `src/Puck.World.Silo/WorldSiloHost.Checkpoints.cs:5-300`.
 - `src/Puck.Machines/IStateTransfer.cs:14-41`, `StateSaveTransfer.cs:5-33`, `StateLoadTransfer.cs:5-33`.
 - `src/Puck.Maths/FixedPoint/FixedQ4816.cs:14-250`, `FixedQuaternion.cs:20-250`.
-- `src/Puck.World.Schema/WorldObserverDisclosure.cs:8-55`, `src/Puck.State/Expressions/ExpressionProgram.cs:6-75`, `src/Puck.SdfVm/SdfMeshStoreCodec.cs:13-287`, `src/Puck.Analyzers/SdfFieldCatalogueGenerator.cs:11-215`, `src/Puck.World.Browser/Puck.World.Browser.csproj:1-115`, `src/Puck.World.Client/WorldSeatInput.cs:9-120`.
+- `src/Puck.World.Schema/WorldObserverDisclosure.cs:8-55`, `src/Puck.State/Expressions/ExpressionProgram.cs:6-75`, `src/Puck.SdfVm/SdfMeshStoreCodec.cs:15-220`, `src/Puck.Analyzers/SdfFieldCatalogueGenerator.cs:11-215`, `src/Puck.World.Browser/Puck.World.Browser.csproj:1-115`, `src/Puck.World.Client/WorldSeatInput.cs:9-120`.
 - `docs/plans/code-size.md`, `docs/plans/disclosure.md`, `docs/plans/state-of-the-art/audit.md`, `docs/plans/open-items.md`, `docs/plans/mmo-foundations/synthesis.md`, `docs/architecture/worlds.md`, `docs/decisions/worlds-and-federation.md`, `docs/decisions/runtime-and-delivery.md`.
 - Local `.NET 11.0.100` SDK reference assembly `System.IO.Compression.dll` (inspected directly for exported `Zstandard*` types).
 

@@ -11,16 +11,18 @@ public enum GpuAccelerationStructureLevel {
 /// <summary>
 /// What one acceleration-structure build reads, as both backends describe it to their drivers: one opaque triangle
 /// geometry for a bottom level, or an array of instance records for a top level. Every bottom level Puck builds holds
-/// one geometry of 32-bit float positions and 32-bit indices, read in place from buffers created with
-/// <see cref="GpuBufferUsage.AccelerationStructureInput"/>, and is built for fast tracing and compaction, since a baked
-/// geometry never changes. A top level is built for fast tracing from instance records
+/// one geometry of signed-normalized 16-bit positions (<c>R16G16B16A16_SNORM</c>, four components a vertex, the fourth
+/// ignored), placed in the geometry's frame by a 3x4 row-major float transform, and 32-bit indices, all read in place from
+/// a buffer created with <see cref="GpuBufferUsage.AccelerationStructureInput"/>; it is built for fast tracing and
+/// compaction, since a baked geometry never changes. Both formats are ones every ray-tracing device must take as
+/// acceleration-structure vertices on both backends. A top level is built for fast tracing from instance records
 /// <see cref="GpuAccelerationStructureInstance.Write"/> wrote, rebuilt whole when its scene changes.
 /// </summary>
 /// <param name="Level">The level built.</param>
-/// <param name="Source">The buffer the build reads: the vertices and indices of a bottom level, the instance records of
-/// a top level.</param>
+/// <param name="Source">The buffer the build reads: the vertices, indices and transform of a bottom level, the instance
+/// records of a top level.</param>
 /// <param name="VertexOffsetBytes">The byte offset of a bottom level's first vertex in <paramref name="Source"/>; each
-/// vertex starts with three 32-bit floats.</param>
+/// vertex starts with four signed-normalized 16-bit components, the fourth ignored.</param>
 /// <param name="VertexStrideBytes">The bytes from one vertex to the next; a multiple of four.</param>
 /// <param name="VertexCount">The vertices an index may name.</param>
 /// <param name="IndexOffsetBytes">The byte offset of a bottom level's first 32-bit index in <paramref name="Source"/>,
@@ -28,6 +30,8 @@ public enum GpuAccelerationStructureLevel {
 /// <param name="Count">The triangles of a bottom level, or the instances of a top level.</param>
 /// <param name="InstanceOffsetBytes">The byte offset of a top level's first instance record in
 /// <paramref name="Source"/>, a multiple of 16.</param>
+/// <param name="TransformOffsetBytes">The byte offset in <paramref name="Source"/> of the 3x4 row-major float transform
+/// that places a bottom level's vertices in its geometry's frame, a multiple of 16.</param>
 public readonly record struct GpuAccelerationStructureInputs(
     GpuAccelerationStructureLevel Level,
     IGpuBuffer Source,
@@ -36,19 +40,32 @@ public readonly record struct GpuAccelerationStructureInputs(
     uint VertexStrideBytes = 0U,
     uint VertexCount = 0U,
     ulong IndexOffsetBytes = 0UL,
-    ulong InstanceOffsetBytes = 0UL
+    ulong InstanceOffsetBytes = 0UL,
+    ulong TransformOffsetBytes = 0UL
 ) {
+    /// <summary>The byte alignment a bottom level's transform needs on both backends.</summary>
+    public const ulong TransformAlignmentBytes = 16UL;
+
     /// <summary>Returns a bottom level's inputs over one triangle geometry.</summary>
-    /// <param name="source">The buffer holding the vertices and indices.</param>
+    /// <param name="source">The buffer holding the vertices, indices and transform.</param>
     /// <param name="vertexOffsetBytes">The byte offset of the first vertex.</param>
     /// <param name="vertexStrideBytes">The bytes from one vertex to the next.</param>
     /// <param name="vertexCount">The vertices an index may name.</param>
     /// <param name="indexOffsetBytes">The byte offset of the first index.</param>
     /// <param name="triangleCount">The triangles, three indices each.</param>
+    /// <param name="transformOffsetBytes">The byte offset of the vertices' 3x4 transform, a multiple of
+    /// <see cref="TransformAlignmentBytes"/>.</param>
     /// <returns>The inputs.</returns>
-    public static GpuAccelerationStructureInputs Triangles(IGpuBuffer source, ulong vertexOffsetBytes, uint vertexStrideBytes, uint vertexCount, ulong indexOffsetBytes, uint triangleCount) =>
-        new(Count: triangleCount, IndexOffsetBytes: indexOffsetBytes, Level: GpuAccelerationStructureLevel.Bottom, Source: source,
-            VertexCount: vertexCount, VertexOffsetBytes: vertexOffsetBytes, VertexStrideBytes: vertexStrideBytes);
+    /// <exception cref="ArgumentException"><paramref name="transformOffsetBytes"/> is not a multiple of
+    /// <see cref="TransformAlignmentBytes"/>.</exception>
+    public static GpuAccelerationStructureInputs Triangles(IGpuBuffer source, ulong vertexOffsetBytes, uint vertexStrideBytes, uint vertexCount, ulong indexOffsetBytes, uint triangleCount, ulong transformOffsetBytes) {
+        if ((transformOffsetBytes % TransformAlignmentBytes) != 0UL) {
+            throw new ArgumentException(message: $"A bottom level's transform lies at a multiple of {TransformAlignmentBytes} bytes; {transformOffsetBytes} is not one.", paramName: nameof(transformOffsetBytes));
+        }
+
+        return new(Count: triangleCount, IndexOffsetBytes: indexOffsetBytes, Level: GpuAccelerationStructureLevel.Bottom, Source: source,
+            TransformOffsetBytes: transformOffsetBytes, VertexCount: vertexCount, VertexOffsetBytes: vertexOffsetBytes, VertexStrideBytes: vertexStrideBytes);
+    }
     /// <summary>Returns a top level's inputs over an array of instance records.</summary>
     /// <param name="source">The buffer holding the records.</param>
     /// <param name="instanceOffsetBytes">The byte offset of the first record.</param>

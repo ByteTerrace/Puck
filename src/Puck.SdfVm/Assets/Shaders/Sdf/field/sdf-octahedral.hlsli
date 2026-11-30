@@ -23,6 +23,14 @@ float3 sdfOctDecode(float2 p) {
 
     return normalize(n);
 }
+// The direction a word of two 16-bit signed octahedral coordinates names, x in the low half, each its coordinate times
+// `scale` (SdfOctahedral.PackSigned with 16 bits, whose scale is 32767): the one decoder of the visibility record's normal
+// and a mesh vertex's.
+float3 sdfOctUnpackSigned16(uint packed, float scale) {
+    int2 q = int2((((int)(packed << 16u)) >> 16), (((int)packed) >> 16));
+
+    return sdfOctDecode(float2(q) / scale);
+}
 
 // Maps a bilinear tap at most one texel past an edge back across the octahedron's identified edge.
 // KEEP IN SYNC with SdfOctahedral.BorderSource (whose input includes a one-texel border).

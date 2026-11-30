@@ -104,6 +104,11 @@ public sealed partial class MimallocAllocator : IAllocator, IAllocatorStatistics
     /// <inheritdoc/>
     public void Collect() => Loader.mi_collect(force: true);
     /// <inheritdoc/>
+    /// <remarks>An unforced <c>mi_collect</c> on the calling thread: mimalloc frees the thread's emptied pages to its
+    /// arenas, which only the owning thread can do, and the owner thread's periodic collection decommits them once their
+    /// purge delay passes.</remarks>
+    public void ReturnThreadPages() => Loader.mi_collect(force: false);
+    /// <inheritdoc/>
     /// <remarks>mimalloc answers for an address inside one of its pages; an arena's own header at its base reads
     /// false.</remarks>
     public unsafe bool Owns(nint address) => mi_is_in_heap_region(p: ((void*)address));

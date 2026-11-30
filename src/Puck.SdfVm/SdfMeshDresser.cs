@@ -22,6 +22,9 @@ public sealed class SdfMeshDresser : IDisposable {
         public SdfMesh? Trace;
         // The floor the group keeps beside its drawn mesh, which its band rows draw (SdfMeshBand), or null.
         public SdfMesh? Floor;
+        // The material words the drawn mesh's rows and the floor's carry (SdfMeshPathBake.FrameAccess.MaterialOf).
+        public int Material;
+        public int FloorMaterial;
         public bool Seen;
     }
 
@@ -287,7 +290,10 @@ public sealed class SdfMeshDresser : IDisposable {
         var count = RowsOf(copies: copies, floor: floor, mesh: mesh);
         var tier = access.TierOf(group: group);
         var trace = access.TraceOf(group: group);
+        var material = access.MaterialOf(group: group);
+        var floorMaterial = ((floor is null) ? 0 : access.FloorMaterialOf(group: group));
         var changed = (!ReferenceEquals(objA: mesh, objB: state.Mesh) || !ReferenceEquals(objA: floor, objB: state.Floor) || (state.Run.Count != count) || (state.Tier != tier) ||
+            (state.Material != material) || (state.FloorMaterial != floorMaterial) ||
             !ReferenceEquals(objA: trace, objB: state.Trace) || ((m_layout != access.CopyLayoutRevision) && !state.Copies.SequenceEqual(second: (copies ?? Array.Empty<int>()))));
 
         if (!changed) { return; }
@@ -299,6 +305,8 @@ public sealed class SdfMeshDresser : IDisposable {
         state.Floor = floor;
         state.Tier = tier;
         state.Trace = trace;
+        state.Material = material;
+        state.FloorMaterial = floorMaterial;
         state.Copies = (copies?.ToArray() ?? []);
 
         BindingsOf(access: in access, copies: copies, floor: floor, group: group, into: m_groupBindings, mesh: mesh, pooled: true, run: state.Run, tier: tier, trace: trace);
@@ -330,6 +338,8 @@ public sealed class SdfMeshDresser : IDisposable {
             low: Vector3.Min(value1: mesh.PositionLow, value2: floor.PositionLow)
         ));
         var floorTier = ((floor is null) ? tier : access.FloorTierOf(group: group));
+        var material = access.MaterialOf(group: group);
+        var floorMaterial = ((floor is null) ? 0 : access.FloorMaterialOf(group: group));
 
         for (var placement = 0; (placement < placements); placement++) {
             var copy = ((copies is null) ? -1 : copies[placement]);
@@ -338,17 +348,17 @@ public sealed class SdfMeshDresser : IDisposable {
             for (var piece = 0; (piece < pieces); piece++) {
                 var fine = ((floor is null) ? band : (band with { FloorRow = (run.Start + first + pieces), FloorRows = floorPieces, Role = SdfMeshBandRole.Fine }));
 
-                into.Add(item: ((first + piece), Make(band: fine, chunked: chunked, copyIndex: copy, mesh: mesh.Piece(index: piece), piece: piece, tier: tier, trace: trace)));
+                into.Add(item: ((first + piece), Make(band: fine, chunked: chunked, copyIndex: copy, material: material, mesh: mesh.Piece(index: piece), piece: piece, tier: tier, trace: trace)));
             }
             for (var piece = 0; (piece < floorPieces); piece++) {
                 into.Add(item: ((first + pieces + piece), Make(band: (band with { Role = SdfMeshBandRole.Floor }), chunked: (chunked && (floor!.Chunks.Count > 0)), copyIndex: copy,
-                    mesh: floor!.Piece(index: piece), piece: piece, tier: floorTier, trace: null)));
+                    material: floorMaterial, mesh: floor!.Piece(index: piece), piece: piece, tier: floorTier, trace: null)));
             }
         }
 
-        DrawBinding Make(SdfMesh mesh, int copyIndex, bool chunked, int tier, SdfMesh? trace, int piece, SdfMeshBand band) => (pooled
-            ? Binding(band: band, chunked: chunked, copyIndex: copyIndex, group: group, mesh: mesh, piece: piece, tier: tier, trace: trace)
-            : new DrawBinding(band: band, chunked: chunked, copyIndex: copyIndex, group: group, mesh: mesh, piece: piece, tier: tier, trace: trace));
+        DrawBinding Make(SdfMesh mesh, int copyIndex, bool chunked, int tier, SdfMesh? trace, int piece, SdfMeshBand band, int material) => (pooled
+            ? Binding(band: band, chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace)
+            : new DrawBinding(band: band, chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace));
     }
     // The bindings a group dress binds, kept across dresses so it allocates no list.
     private readonly List<(int Offset, DrawBinding Binding)> m_groupBindings = [];
@@ -398,10 +408,10 @@ public sealed class SdfMeshDresser : IDisposable {
     // The bindings rows let go of, which only this stack holds once removed: the next bind takes one and resets it.
     private readonly Stack<DrawBinding> m_releasedBindings = new();
 
-    private DrawBinding Binding(SdfMesh mesh, SdfMeshBakeGroup? group, int copyIndex, bool chunked = false, int tier = -1, SdfMesh? trace = null, int piece = 0, SdfMeshBand band = default) =>
+    private DrawBinding Binding(SdfMesh mesh, SdfMeshBakeGroup? group, int copyIndex, bool chunked = false, int tier = -1, SdfMesh? trace = null, int piece = 0, SdfMeshBand band = default, int material = 0) =>
         (m_releasedBindings.TryPop(result: out var released)
-            ? released.Reset(chunked: chunked, copyIndex: copyIndex, group: group, mesh: mesh, piece: piece, tier: tier, trace: trace, band: band)
-            : new DrawBinding(chunked: chunked, copyIndex: copyIndex, group: group, mesh: mesh, piece: piece, tier: tier, trace: trace, band: band));
+            ? released.Reset(chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace, band: band)
+            : new DrawBinding(chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace, band: band));
     private void Bind(SdfMeshRows.Run run, int offset, DrawBinding binding, SdfFrame frame, ref int matrices) {
         var row = (run.Start + offset);
 
@@ -483,13 +493,16 @@ public sealed class SdfMeshDresser : IDisposable {
         private int m_piece;
         // The detail band the row's draw stands in (SdfMeshBand).
         private SdfMeshBand m_band;
+        // The material word a group's row carries: the offset that takes its mesh's triangle ids onto the group's own
+        // (SdfMeshPathBake.FrameAccess.MaterialOf), read under the gate when the row is bound.
+        private int m_material;
 
-        public DrawBinding(SdfMesh mesh, SdfMeshBakeGroup? group, int copyIndex, bool chunked = false, int tier = -1, SdfMesh? trace = null, int piece = 0, SdfMeshBand band = default) =>
-            Reset(band: band, chunked: chunked, copyIndex: copyIndex, group: group, mesh: mesh, piece: piece, tier: tier, trace: trace);
+        public DrawBinding(SdfMesh mesh, SdfMeshBakeGroup? group, int copyIndex, bool chunked = false, int tier = -1, SdfMesh? trace = null, int piece = 0, SdfMeshBand band = default, int material = 0) =>
+            Reset(band: band, chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace);
 
         // Makes this binding the one the constructor would make of the same arguments.
-        public DrawBinding Reset(SdfMesh mesh, SdfMeshBakeGroup? group, int copyIndex, bool chunked = false, int tier = -1, SdfMesh? trace = null, int piece = 0, SdfMeshBand band = default) {
-            (m_mesh, m_group, m_copyIndex, m_chunked, m_tier, m_trace, m_piece, m_band) = (mesh, group, copyIndex, chunked, tier, trace, piece, band);
+        public DrawBinding Reset(SdfMesh mesh, SdfMeshBakeGroup? group, int copyIndex, bool chunked = false, int tier = -1, SdfMesh? trace = null, int piece = 0, SdfMeshBand band = default, int material = 0) {
+            (m_mesh, m_group, m_copyIndex, m_chunked, m_tier, m_trace, m_piece, m_band, m_material) = (mesh, group, copyIndex, chunked, tier, trace, piece, band, material);
             (m_motionSource, m_motionIdentity, m_copy, m_copyRevision, m_pickIdentity, m_draw, m_posed, m_scale, Run) = (null, null, null, 0L, null, default, false, 1f, default);
             return this;
         }
@@ -540,7 +553,7 @@ public sealed class SdfMeshDresser : IDisposable {
                     m_motionIdentity = ((source, (((object?)m_group?.Selector) ?? "mesh")));
                 }
                 matrices++;
-                m_draw = new SdfMeshDraw(identity: m_pickIdentity, material: ((m_group is null) ? copy.Material : 0),
+                m_draw = new SdfMeshDraw(identity: m_pickIdentity, material: ((m_group is null) ? copy.Material : m_material),
                     mesh: ((m_group is null) ? copy.Mesh! : m_mesh), objectToWorld: copy.Matrix) {
                     Audience = copy.Audience,
                     MaterialIndices = m_group?.MaterialOrder,
@@ -569,7 +582,7 @@ public sealed class SdfMeshDresser : IDisposable {
             m_posed = true;
             if (m_group.Dynamic) { matrices++; }
 
-            m_draw = new SdfMeshDraw(identity: (m_chunked ? m_mesh : m_group), material: 0, mesh: m_mesh,
+            m_draw = new SdfMeshDraw(identity: (m_chunked ? m_mesh : m_group), material: m_material, mesh: m_mesh,
                 objectToWorld: (m_group.Dynamic ? Matrix4x4.CreateScale(scale: scale) : Matrix4x4.Identity)) {
                 MaterialIndices = m_group.MaterialOrder,
                 FrameSlot = (m_group.Dynamic ? m_group.Slot : null),

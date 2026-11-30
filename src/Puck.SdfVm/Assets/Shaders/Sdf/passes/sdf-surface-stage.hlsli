@@ -200,19 +200,19 @@ bool sdfMeshShadowSampleOptical(uint optical, uint cascade, SdfMeshCascade c, ui
     int last = (int(side) - 1);
     uint2 cell = uint2(clamp(texel, int2(0, 0), int2(last, last)));
     uint word = sdfShadowOpticalWord(side, cell);
-    uint entry = sdfMeshShadowOpticalWord(cascade, word + 2u);
+    uint entry = sdfMeshShadowOpticalWord(cascade, sdfShadowOpticalEntryWord(word));
 
     if (entry == 0u) {
         return false;
     }
 
-    float3 depths = sdfOpticalDepthOf(sdfMeshShadowOpticalWord(cascade, word), sdfMeshShadowOpticalWord(cascade, word + 1u)).xxx;
+    float3 depths = sdfShadowOpticalDepthOf(sdfMeshShadowOpticalWord(cascade, word)).xxx;
 
     if (optical == SdfShadowOpticalColor) {
         uint color = sdfShadowOpticalColorWord(side, cell);
 
-        depths.y = sdfOpticalDepthOf(sdfMeshShadowOpticalWord(cascade, color), sdfMeshShadowOpticalWord(cascade, color + 1u));
-        depths.z = sdfOpticalDepthOf(sdfMeshShadowOpticalWord(cascade, color + 2u), sdfMeshShadowOpticalWord(cascade, color + 3u));
+        depths.y = sdfShadowOpticalDepthOf(sdfMeshShadowOpticalWord(cascade, color));
+        depths.z = sdfShadowOpticalDepthOf(sdfMeshShadowOpticalWord(cascade, color + 1u));
     }
     depths = max(depths, 0.0);
     if (!any(depths > 0.0)) {

@@ -170,8 +170,10 @@ public static class SdfMeshChunks {
     /// (<see cref="SdfMesh.StorageBytes"/>, <see cref="SdfMesh.Held.Indices"/>).</summary>
     /// <param name="chunks">The nonempty list of chunks, none of them skinned.</param>
     /// <param name="products">The transient result's owner, or null for a managed result.</param>
+    /// <param name="grid">The vertex grid the chunks were coded on, the whole mesh's, which the mesh and every view
+    /// carry; or <see langword="null"/> for chunks not yet coded, whose joined mesh takes its own box.</param>
     /// <returns>The whole-group mesh.</returns>
-    public static SdfMesh Join(IReadOnlyList<SdfMesh> chunks, RentedScope? products = null) {
+    public static SdfMesh Join(IReadOnlyList<SdfMesh> chunks, RentedScope? products = null, SdfMeshVertexGrid? grid = null) {
         ArgumentNullException.ThrowIfNull(chunks);
         if (chunks.Count == 0) { throw new ArgumentException(message: "A chunked mesh needs chunks.", paramName: nameof(chunks)); }
         var vertices = chunks.Sum(selector: static chunk => chunk.VertexCount);
@@ -214,11 +216,14 @@ public static class SdfMeshChunks {
                 BakeCell = chunk.BakeCell,
                 Clusters = chunk.Clusters,
                 Levels = chunk.Levels,
+                VertexGrid = (grid ?? chunk.VertexGrid),
             };
             vertex += chunk.VertexCount;
             triangle += chunk.TriangleCount;
         }
 
-        return new SdfMesh(positions: positions, indices: indices, normals: normals, triangleMaterials: materials) { Products = products, BakeCell = chunks[0].BakeCell, Chunks = views };
+        var joined = new SdfMesh(positions: positions, indices: indices, normals: normals, triangleMaterials: materials) { Products = products, BakeCell = chunks[0].BakeCell, Chunks = views };
+
+        return ((grid is { } coded) ? (joined with { VertexGrid = coded }) : joined);
     }
 }

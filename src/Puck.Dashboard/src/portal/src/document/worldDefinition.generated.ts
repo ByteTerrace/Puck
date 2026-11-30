@@ -922,6 +922,10 @@ export type AssignmentModel = {
    * An optional integer slot recording successful solver work, excluding verification.
    */
   work?: StateChannelRefNonNullable;
+  /**
+   * An optional integer slot receiving the minimum total cost of a successful solve.
+   */
+  optimum?: StateChannelRefNonNullable;
 };
 
 export type BindableAngle = number | string | ShapeNonNullable5;
@@ -2318,6 +2322,18 @@ export type KnapsackModel = {
    * Validate the saved choices without changing them.
    */
   checkOnly?: boolean;
+  /**
+   * An optional integer slot receiving the maximum total value of a successful solve.
+   */
+  optimum?: StateChannelRefNonNullable;
+  /**
+   * An optional integer slot receiving how many different choices reach that maximum (clamped at the largest integer), so an author learns whether the answer is the only best one.
+   */
+  ties?: StateChannelRefNonNullable;
+  /**
+   * An optional integer slot read to pick among the equally good choices: choice n in item order, counted from 0 (the default, and the lowest item numbers), taken modulo the tie count, so any draw selects one.
+   */
+  variant?: StateChannelRefNonNullable;
 };
 
 export type LatticeTopology = LatticeTopologyGrid | LatticeTopologyRing | LatticeTopologyHex | LatticeTopologyBox | LatticeTopologyGraph | LatticeTopologyTiling | WorldFieldTopology | null;
@@ -5853,6 +5869,10 @@ export type StateTransformSolveFinite = {
    * Optional shared-capacity model. It cannot be combined with an assignment or binary relations.
    */
   knapsack?: KnapsackModel | null;
+  /**
+   * Optional integer slot that records a verdict instead of refusing the firing: 0 when the solver answered, 1 when it proved no legal answer exists (or a checked choice is illegal), 2 when its budget ran out first. A refusal that is not a verdict about the problem, such as an absent input, still refuses.
+   */
+  refusal?: StateChannelRefNonNullable;
 };
 
 /**

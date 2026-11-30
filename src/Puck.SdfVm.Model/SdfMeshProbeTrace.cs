@@ -27,7 +27,8 @@ public static class SdfMeshProbeTrace {
     public const int InstanceWords = 32;
     /// <summary>First word of the instance's winding-aware normal matrix.</summary>
     public const int NormalWord = 16;
-    /// <summary>First word of the instance's mesh index, vertex, material and base fields.</summary>
+    /// <summary>First word of the instance's mesh index, vertex section (<see cref="SdfMeshVertexGrid"/>), material and
+    /// base fields.</summary>
     public const int GeometryWord = 25;
     /// <summary>Whether the instance's transform is exactly identity.</summary>
     public const int IdentityWord = 29;

@@ -48,6 +48,12 @@ public readonly record struct SdfInstanceRange(
     /// bake into. Its draws carry one object key, so a view reads no edge or overlap between them. It shapes no field and no
     /// bake.</summary>
     public bool JoinsPreviousObject { get; init; }
+    /// <summary>Gets what the instance is, as its emitter names it across programs: its object's key
+    /// (<see cref="SdfProgramBuilder.BeginObject(ulong)"/>) mixed with its place among that object's instances, so the
+    /// same part of the same placed creation keeps its key whatever the programs before and around it hold. Zero for an
+    /// instance of an object its emitter keyed nothing, or of none. It shapes no field and no bake: the mesh bake pairs a
+    /// group of a new program with the group its part held before by it.</summary>
+    public ulong Part { get; init; }
     /// <summary>Gets whether a dynamic bound's offset is expressed in its slot's rotating local frame.</summary>
     public bool BoundInSlotFrame { get; init; }
     /// <summary>Gets a static instance's world-axis box, where its emitter knows one tighter than its bound sphere's cube:

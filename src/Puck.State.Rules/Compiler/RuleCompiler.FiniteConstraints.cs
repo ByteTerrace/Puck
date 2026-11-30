@@ -14,6 +14,45 @@ public static partial class RuleCompiler {
         }
         return (ResolveRowOrdinal(context, name), row);
     }
+    // An optional integer slot a solve writes beside its answer (the work count, the optimum, the verdict): -1 when the
+    // solve names none. It is an ordinary slot no other part of the solve names, and it admits the whole closed range
+    // [low, high] the solver can store, so a slot policy never clamps a verified value.
+    private static int ResolveSolverOutput(RuleCompileContext context, StateChannelRef? reference, string model, string role,
+        long low, long high, List<int> reads, List<int> writes, string ruleName) {
+        if (reference is null) { return -1; }
+        var (ordinal, row) = ResolveConstraintSlot(context, reference, CellKind.Int, model, ruleName);
+        if (writes.Contains(ordinal) || reads.Contains(ordinal)) {
+            throw new RuleException(detail: $"{model} repeats or aliases its {role} slot '{row.Name}'",
+                refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
+        }
+        var (admittedLow, admittedHigh) = row.AdmittedRange(symbols: null);
+        if (admittedLow > low || admittedHigh < high) {
+            throw new RuleException(detail: $"{model} {role} slot '{row.Name}' must admit {low} through {high}",
+                refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
+        }
+        writes.Add(ordinal);
+        return ordinal;
+    }
+    // The least and greatest total of choosing one eligible entry per row: the closed range any legal answer's total lies in.
+    private static (long Least, long Greatest) EligibleTotals(ReadOnlySpan<ulong> domains, Func<int, int, long> entry) {
+        long least = 0, greatest = 0;
+        for (var row = 0; row < domains.Length; row++) {
+            long low = long.MaxValue, high = long.MinValue;
+            for (var candidates = domains[row]; candidates != 0; candidates &= candidates - 1) {
+                var value = entry(row, BitOperations.TrailingZeroCount(candidates));
+                low = Math.Min(low, value);
+                high = Math.Max(high, value);
+            }
+            least += low;
+            greatest += high;
+        }
+        return (least, greatest);
+    }
+    // The verdict slot's values: answered, infeasible, unknown (ArenaTransforms.SolverAnswered, SolverInfeasible, SolverUnknown).
+    private static int ResolveSolverRefusal(RuleCompileContext context, StateTransform.SolveFinite solve, string model,
+        List<int> reads, List<int> writes, string ruleName) =>
+        ResolveSolverOutput(context, solve.Refusal, model, "refusal", ArenaTransforms.SolverAnswered, ArenaTransforms.SolverUnknown, reads, writes, ruleName);
+
     private static ArenaTransform.SolveFinite ResolveFiniteSolve(RuleCompileContext context, StateTransform.SolveFinite solve,
         List<int> reads, List<int> writes, string ruleName) {
         RuleException Invalid(string detail) => new(detail: detail, refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
@@ -66,6 +105,7 @@ public static partial class RuleCompiler {
             throw Invalid(detail: "solveFinite cannot also write one of its live mask inputs");
         }
 
+        var refusal = ResolveSolverRefusal(context, solve, "solveFinite", reads, writes, ruleName);
         var relations = new FiniteConstraintRelation[solve.Relations.Count];
         for (var i = 0; i < relations.Length; i++) {
             var relation = solve.Relations[i];
@@ -83,16 +123,23 @@ public static partial class RuleCompiler {
         }
 
         return new ArenaTransform.SolveFinite(Plan: new FiniteConstraintPlan(domains: domains, relations: relations),
-            Inputs: inputs, Outputs: outputs, Slot: InternKey(context: context, name: StateRow.SlotKey.Value), Budget: solve.Budget);
+            Inputs: inputs, Outputs: outputs, Slot: InternKey(context: context, name: StateRow.SlotKey.Value), Budget: solve.Budget,
+            Refusal: refusal);
     }
 
     private static RuleWork FiniteSolveWork(RuleCompileContext context, ArenaTransform.SolveFinite solve) {
         // A work unit includes either one search-node copy/scan or one support-mask scan and its queue updates.
-        var work = RuleWork.Known(units: solve.Plan.FixedWork + ((long)solve.Budget * solve.Plan.WorkUnitCost));
-        foreach (var row in solve.Outputs) {
-            work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row);
+        return RuleWork.Known(units: solve.Plan.FixedWork + ((long)solve.Budget * solve.Plan.WorkUnitCost)) +
+            SolverWrites(context: context, solve.Outputs, solve.Refusal) + (solve.Inputs.Count * TransformWork.Door);
+    }
+    // The live writes of a solve's answer slots and of the optional slots it names beside them, each read back once; a
+    // slot it does not name is -1 and costs nothing.
+    private static RuleWork SolverWrites(RuleCompileContext context, IReadOnlyList<int> answers, params ReadOnlySpan<int> extras) {
+        var work = RuleWork.Known(units: 0L);
+        foreach (var row in answers) { work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row); }
+        foreach (var row in extras) {
+            if (row >= 0) { work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row); }
         }
-
-        return work + (solve.Inputs.Count * TransformWork.Door);
+        return work;
     }
 }

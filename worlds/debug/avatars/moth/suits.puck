@@ -1,8 +1,10 @@
 // The Moth's modular suits: assembled from swappable component libraries under suits/
-// (head, chest, legs, jetpack) riding one canonical chassis (suits/chassis.puck).
-// Adding Suit A, B, or D components plugs directly into suitPrototype by component id
-// while sharing the exact same rig, bake groups, 32-slot palette map, IK effectors,
-// worn screens, and formPieces break-away animation.
+// (head, chest, legs, jetpack) riding one canonical chassis (suits/chassis.puck) and the body
+// every suit wears (suits/frame.puck). A part is named by its suit's letter: C is the mech suit
+// (swept moth-wing pods), B the bell suit (one central bell pack). Adding Suit A or D components
+// plugs directly into suitPrototype by component id while sharing the exact same rig, bake
+// groups, 32-slot palette map, IK effectors, worn screens, and the armour pieces every part
+// declares, which a form change sheds layer by layer and a body's armour damage takes off one by one.
 //
 // A document of prototypes and nothing else: no kit, rule, light, air or floor.
 schema: "puck.world.definition.v1"
@@ -13,38 +15,25 @@ import "suits/head-c"
 import "suits/chest-c"
 import "suits/legs-c"
 import "suits/jetpack-c"
+import "suits/head-b"
+import "suits/chest-b"
+import "suits/legs-b"
+import "suits/jetpack-b"
 
 // What an importer binds: the creations its looks wear.
 exports {
   reads [moth, $"moth-scout", $"moth-bell"]
 }
 
-// Merges per-component paint tables into the single 32-slot suit palette map.
-function mergeSuitPaints(headP, chestP, legsP, jetpackP) = {
-  ivory: concat(headP.ivory, legsP.ivory)
-  lavender: concat(headP.lavender, chestP.lavender, legsP.lavender)
-  pauldronLeft: chestP.pauldronLeft
-  pauldronRight: chestP.pauldronRight
-  podLeft: jetpackP.podLeft
-  podRight: jetpackP.podRight
-  chest: chestP.chest
-  plainIvory: concat(headP.plainIvory, legsP.plainIvory)
-  greave: legsP.greave
-  gunmetal: legsP.gunmetal
-  gauntletLeft: chestP.gauntletLeft
-  gauntletRight: chestP.gauntletRight
-  accent: legsP.accent
-}
-
-let noJetpackPaints = { podLeft [], podRight [] }
-
 // Modular suit assembler: composes any head, chest, legs, and jetpack component into one prototype.
 template suitPrototype(id, colors = suitColorsDefault, head = "C", chest = "C", legs = "C", jetpack = "C") {
   let hasJetpack = jetpack != "none"
-  let headP = headCPaints(colors)
-  let chestP = chestCPaints(colors)
-  let legsP = legsCPaints(colors)
-  let jetpackP = hasJetpack ? jetpackCPaints(colors) : noJetpackPaints
+  let headP = (head == "B") ? headBPaints(colors) : headCPaints(colors)
+  let chestP = (chest == "B") ? chestBPaints(colors) : chestCPaints(colors)
+  let legsP = (legs == "B") ? legsBPaints(colors) : legsCPaints(colors)
+  let jetpackP = hasJetpack ? ((jetpack == "B") ? jetpackBPaints(colors) : jetpackCPaints(colors)) : suitNoPaints
+  let packExhaust = hasJetpack ? ((jetpack == "B") ? jetpackBExhaust : jetpackCExhaust) : []
+  let heelPlumes = hasJetpack ? ((legs == "B") ? legsBHeelPlumes : legsCHeelPlumes) : []
 
   prototypes {
     allow PUCK133 "her wall toes solve after her ground feet on the same legs: on a face the ground feet have let go, and at a wall's foot the toes are meant to win"
@@ -56,24 +45,39 @@ template suitPrototype(id, colors = suitColorsDefault, head = "C", chest = "C", 
         behavior {
           restRate: 10
         }
-        frames [mothBlinkFrame(headCAt, headCScale)]
-        palette: buildSuitPalette(colors, headCScale, mergeSuitPaints(headP, chestP, legsP, jetpackP))
+        frames [mothBlinkFrame(suitHeadAt, suitHeadScale)]
+        palette: buildSuitPalette(colors, suitHeadScale, mergeSuitPaints(headP, chestP, legsP, jetpackP))
 
         // Topological emission order:
         // 1. Pelvis root + Legs
-        legsCShapes(hasHeelJets: hasJetpack)
+        if legs == "B" {
+          legsBShapes(hasHeelJets: hasJetpack)
+        } else {
+          legsCShapes(hasHeelJets: hasJetpack)
+        }
         // 2. Torso + Chest + Arms (parented to pelvis)
-        chestCShapes()
-        // 3. Head + Helmet + Braid (parented to torso)
-        headCShapes()
+        if chest == "B" {
+          chestBShapes()
+        } else {
+          chestCShapes()
+        }
+        // 3. Head + Helmet (parented to torso)
+        if head == "B" {
+          headBShapes()
+        } else {
+          headCShapes()
+        }
         // 4. Jetpack (parented to torso; omitted for unmounted / scout forms)
         if hasJetpack {
-          jetpackCShapes()
+          if jetpack == "B" {
+            jetpackBShapes()
+          } else {
+            jetpackCShapes()
+          }
         }
 
         drivers: suitDrivers
-        volumes: hasJetpack ? concat(jetpackCExhaust, [legsCHeelExhaust("left", 53), legsCHeelExhaust("right", 59)]) :
-          []
+        volumes: concat(packExhaust, heelPlumes)
         effectors: suitEffectors
       }
     }
@@ -95,6 +99,6 @@ let scoutColors = {
 }
 suitPrototype(id: "moth-scout", colors: scoutColors, head: "C", chest: "C", legs: "C", jetpack: "none")
 
-// The bell form's slot, standing on the Suit C parts until the bell suit (Suit B: the central bell jetpack, its yoke and
-// collar, and its armour-piece layers) is ported into the modules as its own head, chest, legs and jetpack.
-suitPrototype(id: "moth-bell", colors: suitColorsDefault, head: "C", chest: "C", legs: "C", jetpack: "C")
+// The bell suit: Suit B throughout (round helmet with ear cups and lit cheek guards, stepped chest plates, lavender thigh
+// plates, round heel nozzles) under its one central bell jetpack.
+suitPrototype(id: "moth-bell", colors: suitColorsDefault, head: "B", chest: "B", legs: "B", jetpack: "B")

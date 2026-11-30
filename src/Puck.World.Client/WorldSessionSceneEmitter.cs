@@ -765,9 +765,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
         m_census.Refresh(m_source);
         var stamps = (m_onlyPrototypes is null) ? m_census.Stamps : [];
-        m_census.ObserveArticulation(stamps);
         m_pool.Rigid.ReconcileStatic(definition, definition.Placements, riding: true);
-        m_pool.Reconcile(definition.PlacementFrames, definition.Placements, definition.Creations, definition.Dynamics, stamps, definition.Looks);
+        m_pool.Reconcile(definition.PlacementFrames, definition.Placements, definition.Creations, definition.Dynamics, stamps, definition.Looks, definition.LookAssignment);
         m_pool.Rigid.PresentHoldings(placements: definition.Placements);
     }
 
@@ -787,7 +786,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <summary>Writes each rebuild revision independently so opposing moves cannot mask a change.</summary>
     public void WriteRevision(Span<int> destination) {
         destination[0] = m_mirror.ComposingRevision;
-        destination[1] = m_census.ArticulatedRevision;
+        // What the pool's body forms emit, which a switch between forms the pool keeps leaves standing.
+        destination[1] = m_pool.EmissionRevision;
 
         if (BakedColors().TryTakeMove()) {
             m_bakedColorRevision++;

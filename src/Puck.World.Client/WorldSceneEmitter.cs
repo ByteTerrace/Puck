@@ -253,7 +253,6 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
                 m_presentedStamps.Add(item: stamp);
             }
         }
-        m_census.ObserveArticulation(m_presentedStamps);
         m_animator.Rigid.ReconcileStatic(definition, definition.Placements, riding: true, overlays: m_overlays.Length == 0 ? m_overlays : Array.ConvertAll(m_overlays, overlay => overlay with { Definition = m_client.PresentationFrames.Of(overlay.Definition) }));
         m_animator.Reconcile(
             placementFrames: definition.PlacementFrames,
@@ -261,7 +260,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             placements: definition.Placements,
             creations: definition.Creations,
             dynamics: definition.Dynamics,
-            bodyStamps: m_presentedStamps
+            bodyStamps: m_presentedStamps,
+            lookAssignment: definition.LookAssignment
         );
     }
 
@@ -314,7 +314,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     /// <param name="destination">The exactly-<see cref="RevisionComponentCount"/>-long span to fill.</param>
     public void WriteRevision(Span<int> destination) {
         m_client.WriteRevision(destination[..WorldClient.RevisionComponentCount]);
-        destination[0] = m_census.ArticulatedRevision;
+        // What the pool's body forms emit, which a switch between forms the pool keeps leaves standing.
+        destination[0] = m_animator.EmissionRevision;
         destination[1] = m_continuum.Revision;
 
         if (m_bakedColors.TryTakeMove()) {

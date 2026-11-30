@@ -1608,14 +1608,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private static bool Fits(int low, int high, int dims) => ((high - low) < (dims - (2 * MarginOf(dims: dims))));
 
     /// <summary>Samples the volume at a camera, as one probe there: the light the probes about the camera see along each
-    /// of their six axes, as last relit, the light the surfaces about it reflect and emit under every traced light and the
-    /// sky through the openings it sees, blended by the camera's place among the visible probes. When no visible lattice
-    /// probe answers, reads a camera sample's hits, traced once per cell and geometry and relit when the lighting changes.
-    /// Reuse within a cell requires visibility from the sample's origin. On a device the sample is its camera sample's latest
-    /// answer, and until the device first answers, the camera's own trace on the built scene. An anchored light and the
-    /// screens are no part of the sample. The views read it for a surface no probe answers and for the sky the air about the camera sees; the
-    /// exposure meters the view's image, never this sample.</summary>
+    /// of their six axes, as last relit under any lighting epoch (as the views read them), the light the surfaces about it
+    /// reflect and emit under every traced light and the sky through the openings it sees, blended by the camera's place
+    /// among the visible probes. When no visible lattice probe answers, reads a camera sample's hits, traced once per cell
+    /// and geometry and relit when the lighting changes. Reuse within a cell requires visibility from the sample's origin.
+    /// On a device the sample is its camera sample's latest answer for the view's current cut. The camera's own trace on
+    /// the built scene stands in for it only for a reader holding no sample, or before the device first answers: a reader
+    /// that holds one keeps it until the device answers its cut, so a cut never shows a frame-thread estimate the device's
+    /// answer then replaces. An anchored light and the screens are no part of the sample. The views read it for a surface
+    /// no probe answers and for the sky the air about the camera sees; the exposure meters the view's image, never this
+    /// sample.</summary>
     /// <param name="position">The camera's position, in world units.</param>
+    /// <param name="holding">Whether the reader holds a sample of its own it keeps showing while this returns
+    /// <see langword="false"/> (<see cref="SdfViewExposures"/> holds a view's last sample).</param>
     /// <param name="skyVisibility">The share of the sky the probes about the camera see open, alike in every direction,
     /// in [0, 1], when the method returns <see langword="true"/>: one on open ground, whose probes see the sky over the
     /// upper half of their directions, near zero in a closed room.</param>
@@ -1627,7 +1632,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// receives along each of its six axes (+X, -X, +Y, -Y, +Z, -Z), RGB in nits: the radiance and sky-light cubes summed,
     /// as one probe's indirect light. At least six long when not empty.</param>
     /// <returns><see langword="false"/> while no scene is available or the camera lies inside opaque geometry.</returns>
-    public bool TrySampleCamera(Vector3 position, out float skyVisibility, out SdfCameraSampleSource source, bool fresh = false, Span<Vector3> light = default) {
+    public bool TrySampleCamera(Vector3 position, bool holding, out float skyVisibility, out SdfCameraSampleSource source, bool fresh = false, Span<Vector3> light = default) {
         skyVisibility = 1f;
         source = SdfCameraSampleSource.None;
         Counters.Count(kind: CameraSamples);
@@ -1635,9 +1640,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         lock (m_gate) {
             if (GpuTrace is { } gpu) {
                 if (TryGpuCameraSample(light: light, position: position, skyVisibility: out skyVisibility, source: out source)) { return true; }
-                // Seed a new shot from its own position while the device measures it. Within a shot the last
-                // sample already describes this camera and can stand until another reading arrives.
-                if (!fresh && (m_gpuCameraSample is { } answered) && ReferenceEquals(objA: answered.Client, objB: gpu)) { return false; }
+                // Once the device answers, only the device replaces a sample a reader holds, a cut's included: the frame
+                // thread's trace reads none of the device's bounce, so it is another estimate of the light, never a step
+                // toward the device's. A reader with nothing to hold is seeded from its own position.
+                if ((holding || !fresh) && (m_gpuCameraSample is { } answered) && ReferenceEquals(objA: answered.Client, objB: gpu)) { return false; }
                 if ((m_lighting is not { } early) || !m_windowValid) { return false; }
                 return TryTraceCamera(fresh: fresh, light: light, lighting: early, position: position, skyVisibility: out skyVisibility, source: out source);
             }
@@ -1659,7 +1665,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 var offset = new Vector3(x: corner & 1, y: (corner >> 1) & 1, z: (corner >> 2) & 1);
                 var cell = (((int)(floor.X + offset.X)), ((int)(floor.Y + offset.Y)), ((int)(floor.Z + offset.Z)));
 
-                if (!cache.TryGetValue(key: cell, value: out var probe, hold: in hold) || probe.Invalid || !Current(probe: in probe, epoch: lighting.Epoch)) {
+                // Every written probe, as the views read them (sdfMeshIrradianceWritten in the device's camera sample).
+                if (!cache.TryGetValue(key: cell, value: out var probe, hold: in hold) || probe.Invalid) {
                     continue;
                 }
 

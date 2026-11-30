@@ -86,7 +86,7 @@ public sealed partial class SdfMeshPathBake {
     /// thread under the gate, once the frame's copies are indexed. A plan made on a build's thread passes
     /// <see langword="false"/> and measures every group by its planned box, and the restart that adopts it plans again
     /// each group whose tier the frame's demand moves; such a plan can also read a frame's demand points mid-update.</param>
-    /// <param name="arrives">Whether a planned group arrives with nothing of its own to draw (<see cref="PlansFloor"/>),
+    /// <param name="arrives">Whether a planned group arrives with nothing of its own to draw (<see cref="HeldTiers.PlansFloor"/>),
     /// which plans its floor first; <see langword="null"/> plans every group at its demanded tier.</param>
     /// <returns>The function a plan asks each group's tier of.</returns>
     private Func<SdfMeshBakeGroup, int> Tiers(IReadOnlyList<DynamicTransform> transforms, bool copies = true, Func<SdfMeshBakeGroup, bool>? arrives = null) {
@@ -116,50 +116,10 @@ public sealed partial class SdfMeshPathBake {
     // are wider than the group's parts, which a finer rung, at the latest its floor, resolves.
     private static bool MeshedNothingPastFloor(Group group) =>
         (group.Done && !group.Failed && (group.Mesh is null) && (group.Replaces is null) && (group.Tier > group.FloorTier));
-    // Whether a selector arrives with nothing to draw, given the group the bake held at it: none, or one still bringing its
-    // floor with nothing shown yet. Such a group plans its floor first (Tiers).
+    // Whether a group the bake held has nothing to draw: none, or one still bringing its floor with nothing shown yet. A
+    // planned group whose shape only such groups held plans its floor first (Tiers, HeldTiers.PlansFloor).
     private static bool Arrives(Group? old) => ((old is null) || ((old.Shown is null) && old.AtFloor));
-    // Whether a planned group arrives with nothing of its own to draw: its selector does (above), or no group the bake
-    // held has its shape, so an edit made it (a shape moved, resized or added) and whatever its selector draws is the
-    // shape before the edit. Its floor lands first and shows the edit at once; the detail follows. A group whose
-    // selector alone moved (another placement came or went before it) has a shape the bake held, and takes its mesh
-    // from the library at its demanded tier. A static group whose geometry reads a slot's pose takes another shape
-    // whenever that slot moves, which is no edit, so it is judged by its selector alone.
-    private static bool PlansFloor(Group? old, SdfMeshBakeGroup planned, HashSet<UInt128> shapes) => (Arrives(old: old) || NewShape(planned: planned, shapes: shapes));
-    private static bool NewShape(SdfMeshBakeGroup planned, HashSet<UInt128> shapes) => ((planned.Dynamic || !planned.Geometry.ReadsSlots) && !shapes.Contains(item: planned.Shape));
 
-    // What a group the bake holds at a selector stands at, for a plan of a new program: its shape, the tier it stands at
-    // (a ladder's rung being filled stands in for the group it replaces, whose tier that is), and whether it still owes
-    // its first detail; null for a group that arrives (Arrives), which plans as an arrival does.
-    private readonly record struct HeldTier(UInt128 Shape, int Tier, bool FirstDetailOwed);
-
-    private static HeldTiers HeldTiersOf(IEnumerable<Group> groups) {
-        var held = new HeldTiers();
-
-        foreach (var old in groups) {
-            if (old.Failed || Arrives(old: old)) { continue; }
-
-            var standing = ((old.Fill && (old.Replaces is { } replaced)) ? replaced : old);
-
-            held.Add(held: new HeldTier(FirstDetailOwed: standing.FirstDetailOwed, Shape: old.Shape, Tier: standing.Tier), selector: old.Selector);
-        }
-        return held;
-    }
-    // The tiers the groups a bake holds stand at, for a plan of a new program: by selector, and by shape for a group whose
-    // selector moved (a static group's selector is its first instance, which every instance a program gains or loses
-    // before it moves).
-    private sealed class HeldTiers {
-        private readonly Dictionary<int, HeldTier> m_bySelector = [];
-        private readonly Dictionary<UInt128, HeldTier> m_byShape = [];
-
-        public void Add(int selector, HeldTier held) {
-            m_bySelector[selector] = held;
-            // Of several groups of one shape, the finest tier answers: the detail some view of that shape already shows.
-            if (!m_byShape.TryGetValue(key: held.Shape, value: out var other) || (held.Tier < other.Tier)) { m_byShape[held.Shape] = held; }
-        }
-        public HeldTier? Of(SdfMeshBakeGroup group) =>
-            ((m_bySelector.TryGetValue(key: group.Selector, value: out var held) && (held.Shape == group.Shape)) || m_byShape.TryGetValue(key: group.Shape, value: out held)) ? held : null;
-    }
     // The tier a plan of a new program asks of each group: the tier a group the bake held with the planned group's shape
     // stands at, and otherwise what `demanded` asks. A new program moves no demand, so a restart keeps every tier and
     // leaves each move of detail to the tier decisions (Retier, StartFirsts), which keep a finer tier the demand no

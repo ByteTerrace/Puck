@@ -14,15 +14,12 @@
 float3 sdfProbeVector(uint word) {
     return asfloat(uint3(sdfProbeScene[word], sdfProbeScene[word + 1], sdfProbeScene[word + 2]));
 }
-float3 sdfProbeVertex(uint word) {
-    return asfloat(sdfMeshWords3(word));
-}
 void sdfProbeTriangle(uint instance, uint primitive, out float3 v0, out float3 e1, out float3 e2) {
     uint index = sdfProbeScene[instance + SDF_PROBE_GEOMETRY_WORD] + 3 * primitive;
-    uint vertex = sdfProbeScene[instance + SDF_PROBE_GEOMETRY_WORD + 1];
-    v0 = sdfProbeVertex(vertex + SDF_MESH_VERTEX_WORDS * sdfMeshWord(index));
-    e1 = sdfProbeVertex(vertex + SDF_MESH_VERTEX_WORDS * sdfMeshWord(index + 1)) - v0;
-    e2 = sdfProbeVertex(vertex + SDF_MESH_VERTEX_WORDS * sdfMeshWord(index + 2)) - v0;
+    uint section = sdfProbeScene[instance + SDF_PROBE_GEOMETRY_WORD + 1];
+    v0 = sdfMeshVertexPosition(section, sdfMeshWord(index));
+    e1 = sdfMeshVertexPosition(section, sdfMeshWord(index + 1)) - v0;
+    e2 = sdfMeshVertexPosition(section, sdfMeshWord(index + 2)) - v0;
 }
 // A hit's identity, world normal (the triangle's winding through the instance's normal matrix) and program material,
 // from the hit instance's record and its mesh's words.

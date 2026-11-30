@@ -135,7 +135,7 @@ of headroom over every tread.
 
 | Level | South of the nave | The nave | North of the nave |
 |---|---|---|---|
-| 0 | The south-west stair; the west hall and its lobby inside the entrance (in the debug world, the desktop and the typesetter's bench); the painting wing from x 30; the south-east stair and the south lift's landing | The showcase: twelve displays, a pair across the nave in each odd arcade bay, the central tree at its centre, and the climbing wall on the east wall between the lifts | The north aisle between the north-west and north-east stairs, holding the lab wing ([the labs](labs/README.md)): a door onto each lab, three either side of the tree's bay; the north lift's landing |
+| 0 | The south-west stair; the west hall and its lobby inside the entrance (in the debug world, the desktop and the typesetter's bench); the painting wing from x 30; the south-east stair and the south lift's landing | The showcase: twelve displays, a pair across the nave in each odd arcade bay, the central tree at its centre, and the climbing wall on the east wall between the lifts | The north aisle between the north-west and north-east stairs, holding the lab wing ([the labs](labs/README.md)): a door onto each lab, either side of the tree's bay; the north lift's landing |
 | 1 | The toybox: a lounge beside the south-west stair; its game stations; the south-east rental stall; the south lift's landing | void | The toybox's other game stations, facing the south ones across the void; the north lift's landing |
 | 2 | The board game room, the south gallery from x 12.8 and the projecting wing, its stations in two rows | void | the north lift's landing (every display is on level 0) |
 | 3 | The terrace, with the south-west stair's head; the south gallery, its outer wall the six south portals' ([the portals](#the-portals)) | void, and the east walkway along the east wall | The north gallery, open, its outer wall the six north portals' |
@@ -149,8 +149,10 @@ Level 0's north aisle holds a freestanding door for each lab, the small
 worlds under [labs/](labs/README.md) that each test one behaviour on its own
 ([lab-wing.puck](lab-wing.puck)). The doors stand on the aisle's second tile
 row in from the north wall, their glass toward the nave and their plaques at
-their right, in arcade bays 2 to 4 and 8 to 10, so the tree's bay stays open
-across the aisle and the corner stairs stay clear. Level 0's north wall keeps
+their right, in arcade bays 1 to 5 and 7 to 11, so the tree's bay stays open
+across the aisle and the corner stairs stay clear. A bay holds one door, so
+when none is left a door stands on the pier between two bays, two tile rows
+nearer the nave (the assignment lab's, at bay 4.5). Level 0's north wall keeps
 no bench or planter behind a door. Walk into a door's glass to stand in its
 lab, and walk back into the lab's `arrival` frame to come out of the door.
 [layout.puck](gallery/layout.puck)'s `labWingPlan` holds one row a lab, and
