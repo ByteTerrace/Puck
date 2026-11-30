@@ -1675,7 +1675,7 @@ as [ordinary work](engine-job-system.md#what-the-job-system-leaves-to-ordinary-w
     still leased via `RentedScope.Rent` rather than `Buffer`/`RentList`. Contour
     extraction (`Extract`, `ExtractRefined`, `fineCells` and `blocks`),
     `ContourProjection`, collapse (`m_rejected`, `m_lines` and `Partition`'s
-    cluster order), planar merge, chunk binning (`SdfMeshChunks.Subdivide`), the
+    cluster order), planar merge, chunk binning (`SdfMeshChunks.Bake`), the
     weld's and crease split's lists, and `SdfMeshStoreCodec`'s payload stream
     and plane buffers now take the native allocator (`OwnedBuffer`,
     `OwnedLongMap`, `RentedMemoryStream`), so in a World they never reach the
