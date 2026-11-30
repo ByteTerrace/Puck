@@ -84,6 +84,11 @@ template galleryTimePuzzles(frame) {
         kind: "Fixed"
         value: "0"
       }
+      row {
+        name: "timeButtonFrom"
+        kind: "Fixed"
+        value: "0"
+      }
       slot timeNetOpen = 0
       table timeTileHeld capacity(timeTileCount) {
         for t in timeTiles {
@@ -191,6 +196,7 @@ template galleryTimePuzzles(frame) {
     mode: Level
     if on == 0 {
       timeButtonDue = now + timeButtonWindow
+      timeButtonFrom = 0 - timeButtonCap
     }
     if on == 1 {
       timeButtonPressed = now
@@ -204,17 +210,17 @@ template galleryTimePuzzles(frame) {
     mode: Level
     timeNetOpen = open
   }
-  // The tile eases down over the net's opening time while held (`timeButtonSink`, a smoothstep, so it starts and settles
-  // softly) and rises evenly over the window once let go, in the button's local time, never sunk past its depth.
+  // The tile gives under a foot at once and settles down over the net's opening time while held (`timeButtonSink`, easing
+  // out), and once let go rises evenly from wherever it had sunk to (`timeButtonFrom`), in the button's local time.
   rule "time-button-sink" {
     local now = timeLocalOf("time-button")
     local pressed = ((now - timeButtonPressed) / timeButtonSink)
     local sunk = ((pressed >= 1) ? 1 : pressed)
-    local sinking = (timeButtonDepth * sunk * sunk * (3 - (2 * sunk)))
+    local sinking = (timeButtonDepth * (1 - ((1 - sunk) * (1 - sunk))))
     local left = (timeButtonDue - now)
     local rising = ((left > 0) ? (left * timeButtonRise) : 0)
     local offset = (
-      0 - ((timeButtonHeld == 1) ? sinking : ((rising > timeButtonDepth) ? timeButtonDepth : rising))
+      0 - ((timeButtonHeld == 1) ? sinking : ((rising > timeButtonFrom) ? timeButtonFrom : rising))
     )
     when timeButtonCap != offset
     mode: Level
