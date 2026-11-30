@@ -58,6 +58,15 @@ public sealed partial class WorldCreationInstances {
 
         return false;
     }
+    private static bool AnyBorrows(CreationMotionPlan motion, int groupId, int fromIndex, int shapeCount) {
+        for (var member = fromIndex; (member < shapeCount); member++) {
+            if (motion.Borrows(renderGroup: groupId, shape: member, slot: out _)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     // Geometry keeps its authored transform slots; the bound may ride a member shared by the group's motion.
     // Groups with independent motion or followers retain the conservative creation-root bound. The group's instance
     // declares a part a shown member (PartOf).
@@ -67,7 +76,7 @@ public sealed partial class WorldCreationInstances {
             fromIndex: fromIndex,
             groupId: groupId,
             shapes: shapes
-        ) || Enumerable.Range(start: fromIndex, count: (shapes.Count - fromIndex)).Any(predicate: member => motion.Borrows(renderGroup: groupId, shape: member, slot: out _)));
+        ) || AnyBorrows(motion: motion, groupId: groupId, fromIndex: fromIndex, shapeCount: shapes.Count));
 
         if (ownInstance) {
             // Each shown member declares its own part, so the group bakes on a union's final lattice as a static copy's run
@@ -297,7 +306,7 @@ public sealed partial class WorldCreationInstances {
 
         // Pass 2 — one instance per blend group. A group sharing one rigid animation delta can use a member's
         // tight traveling bound. Independent motion and followers retain the creation-root envelope.
-        Span<int> emittedGroups = new int[shapes.Count];
+        var emittedGroups = ((shapes.Count <= 64) ? stackalloc int[shapes.Count] : new int[shapes.Count]);
         var emittedCount = 0;
 
         for (var index = 0; (index < shapes.Count); index++) {

@@ -136,6 +136,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private readonly WorldEnvironmentResolve m_environment;
     private readonly Func<WorldShadowSettings>? m_shadowSettings;
 
+    /// <inheritdoc/>
+    public float FarDistance => WorldRenderFarDistance.Resolve(defaults: m_mirror.Definition.Render);
     /// <summary>The presentation's session-only layer audition.</summary>
     public WorldSkyAudition? SkyLayers { get; set; }
 

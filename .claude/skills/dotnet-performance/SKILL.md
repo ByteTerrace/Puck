@@ -26,7 +26,7 @@ wrapper hides the member or input that needs fixing.
 |---|---|
 | Cross-domain mental model, pattern changes, API shortlist, folklore | [references/core-guidance.md](references/core-guidance.md) |
 | Landing a speed change: what keeps it, counters versus A/B timing, proving the changed path ran, PGO in the World, techniques and the hazards review finds | [references/measured-changes.md](references/measured-changes.md) |
-| What the data costs: steady-state allocation, gen0 pauses and old-to-young references, LOH, layout and hot/cold splitting, struct copies, zero-fill and `stackalloc`, scans, bandwidth, false sharing, branches; measuring them here | [references/data-and-memory.md](references/data-and-memory.md) |
+| What the data costs: steady-state allocation, gen0 pauses and old-to-young references, LOH, collector settings (`ConserveMemory`, background GC, regions, `GCgen0size`), layout and hot/cold splitting, struct copies, zero-fill and `stackalloc`, scans, bandwidth, false sharing, branches; measuring them here | [references/data-and-memory.md](references/data-and-memory.md) |
 | JIT, codegen, allocation, inlining, bounds checks, ISA | [references/jit-and-codegen.md](references/jit-and-codegen.md) |
 | Collections, LINQ, Frozen/Immutable, `CollectionsMarshal` | [references/collections-and-linq.md](references/collections-and-linq.md) |
 | Strings, spans, search, regex, UTF-8, encoding | [references/strings-text-search.md](references/strings-text-search.md) |
@@ -76,6 +76,17 @@ Code the post makes worth revisiting is filed in the
   feature. Until a project sets it and its allocation counts are compared, the
   compiler's state machines are what runs
   ([runtime async](references/runtime-aot-reflection-diagnostics.md#runtime-async-net-11-opt-in)).
+- **The World runs workstation GC with background collections, default 64-bit
+  regions, and `ConserveMemory` unset (`0`).** `src/Puck.World/Puck.World.csproj`
+  sets `ServerGarbageCollection=false` and `ConcurrentGarbageCollection=true`.
+  Server GC (and DATAS, which is server-GC-only) adds per-core collector threads
+  and longer stop-the-world pauses, and `System.GC.ConserveMemory` shrinks
+  ephemeral budgets and forces blocking full/LOH compactions now that burst
+  workspaces live in native `MimallocAllocator`; explicit LOH compaction stays on
+  demand (`host.memory collect`). Never tune `DOTNET_GCgen0size` (parsed as
+  hexadecimal bytes) to hide steady-frame allocations; decide any warmup or
+  cold-bake collector knob from a `gc-verbose` trace
+  ([collector settings](references/data-and-memory.md#collector-settings-in-the-world)).
 - **Test hosts shape allocation evidence.** Test projects run blocking server GC
   (no background GC) so `GC.GetAllocatedBytesForCurrentThread` stays exact, and
   several suites set `System.Runtime.TieredCompilation` to `false` so allocation
