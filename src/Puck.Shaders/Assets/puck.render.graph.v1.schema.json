@@ -168,7 +168,8 @@
                       "RenderExtent",
                       "ExtentTiles",
                       "RenderExtentTiles",
-                      "GlassTiles"
+                      "GlassTiles",
+                      "ShadeLightPool"
                     ],
                     "title": "ShaderPipelineCountBasis",
                     "x-enumDescriptions": {
@@ -181,7 +182,8 @@
                       "RenderExtent": "Per pixel of the package\u0027s allocated render extent.",
                       "ExtentTiles": "Per tile of the frame extent: TileEdge pixels a side, each axis rounded up.",
                       "RenderExtentTiles": "Per tile of the package\u0027s allocated render extent, as ExtentTiles counts them.",
-                      "GlassTiles": "Per slot of the glass pool: the tiles of the render grid the view\u0027s glass draws can cover, as the host bounds them and holds headroom over the bound, never more than RenderExtentTiles."
+                      "GlassTiles": "Per slot of the glass pool: the tiles of the render grid the view\u0027s glass draws can cover, as the host bounds them and holds headroom over the bound, never more than RenderExtentTiles.",
+                      "ShadeLightPool": "Per word of one viewport\u0027s light-index pool in a binned view\u0027s shade bins, as the host fits it to the words the pool\u0027s tiles last asked for."
                     }
                   }
                 },

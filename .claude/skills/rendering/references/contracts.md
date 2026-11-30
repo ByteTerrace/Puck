@@ -791,6 +791,7 @@ add the row you found.
 | Darken what stands about a creation, or shadow a lamp, a tube, a screen or an emitter face by it, wherever it is on screen | The analytic occluders: `SdfOccluder` records (a sphere, capsule or box: a body's kit collider where one solid stands for it, `WorldCreationOccluders.BodyLocalOf`, else `SdfOccluder.Fit` from a creation's rest box, which counts a warped or swept shape by its cull sphere; `WorldCreationOccluders` posing one for each placement and body showing a creation with an `occlusion`), the frame's `SdfOccluders` table, culled into each view's and 8×8 opaque or glass tile's occluder mask beside the light list (`SdfLightSelection.SelectOccluders`, `sdfViewsTileLights`, `sdfGlassTileLights`, `sdfClusterNarrowOccluders`), read only by `sdfOccludersAmbient` and `sdfOccludersShadow`; `world.occluders` lists what the residency last packed and who cast each | `src/Puck.SignedDistance/SdfOccluder.cs`, `frame/sdf-occluders.hlsli`; [the handbook](../../../../docs/rendering/sdf/handbook/lighting-and-shading.md#analytic-occlusion-proxy-spheres-capsules-and-boxes) |
 | Compute irradiance, and check it on the CPU | `SdfMeshIrradiance`, whose CPU reference shares one probe lookup with the relight and the views shader | `src/Puck.SdfVm`; [mesh GI](mesh-gi.md) |
 | Meter a view's picture for its exposure (histogram, percentiles, dead band, cut snap) | the composite's histogram (`passes/sdf-composite.comp.hlsl`), read back by `SdfSkyRecorder`, reduced by `SdfExposure.Meter`, followed by `SdfViewExposures` | `src/Puck.SdfVm`, `src/Puck.SignedDistance`; [the decision](../../../../docs/decisions/rendering.md#lights-screens-and-the-camera-are-photometric) |
+| Size a view's GPU storage to what its passes need, growing and shrinking it without a stall | A count basis the view's counter fills (`ShaderPipelineStorageCounts`) and a preferred revision that rebuilds the graph beside the installed one: `SdfGlassPool` (bounded on the host from the glass draws' boxes), `SdfShadeLightPool` (fitted to a word its pass reads back, `SdfShadeLightPool.DemandReadback`), both moving by `GpuCapacityHysteresis`. A recorder reads a range of its pass's output back each frame through `RenderGraphSlotReadback` (`SdfFieldBands` sizes its band by one) | `src/Puck.SdfVm`, `src/Puck.Shaders/Graph`, `src/Puck.Abstractions/Gpu/Residency`, `src/Puck.Shaders.Model/Pipeline` |
 | Convert an image source's color or encode a display output | `ImageSourceConversion` and the display encode, each paired with its HLSL | `src/Puck.Abstractions/Sources`; [sync pairs](sync-pairs.md#image-sources) |
 | Encode or decode the sRGB curve, or turn an authored hex colour into light | `SrgbTransfer` (extended, the twin of `Shared/transfer.hlsli`); `HexColor` parses to a `DisplayColor`, whose `ToScene` makes the `SceneColor` shading reads | `src/Puck.Maths` |
 | Convert a view's scene light for the display (sharpen, bloom, tone curve, encode) | `SdfWorldPackage.WithDisplay`, its `display` pass (`passes/sdf-display.comp.hlsl`, `Shared/display-transform.hlsli`) and `SdfOpticsRecorder` | `src/Puck.Shaders.Model/Graph`, `src/Puck.SdfVm` |
@@ -1166,7 +1167,11 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   lookup resolves every listed occluded light's share in one walk over the
   corners (`sdfViewsProbesStoreSlot`), not a corner walk a light. A binned
   view's tile words hold two depth clusters' offsets, counts and occluder masks plus the mid-depth split (`SdfWorldPackage.ShadeTileClusterWords`,
-  nine) and a shared pool of `SdfWorldPackage.ShadeTileLightPoolWords` words per tile for packed light indices (`sdfShadeLightPoolBase`). The probes' half rests on one rule the light
+  nine) and a shared pool of packed light indices (`sdfShadeLightPoolBase`) whose words the host fits to what
+  the filter pass's tiles last asked for (`SdfShadeLightPool`, read back from the pool's cursor). A tile stores both
+  its lists or neither: one the pool has no room for marks its counts `SdfShadeTileUnpooled`, and its binned pixels
+  walk the view's whole light table, so a pool too small for the frame slows tiles (the filter's `tiles-unpooled`
+  row) and never drops their lights. The probes' half rests on one rule the light
   phase's door enforces: a traced light whose probe share is zero adds nothing,
   whatever the program (`SdfLightInputs.none` in the generated
   `sdfShadeLightPhase`, which also answers for a ranged light
@@ -1787,7 +1792,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   of unchanged size that only the view's graph reads
   (`ShaderPipelineRenderNode.CarriedStoragesOf`) and allocates the pool's
   storages anew, the glass lookup's history among them, which the next render
-  gathers afresh. A grid change still costs every view's probe lookup its
+  gathers afresh. The shade bins' light pool (`SdfShadeLightPool`) moves the same
+  way: its storage is cleared and filled every frame, so a rebuild for a grown or
+  shrunk pool carries the view's history whole. A grid change still costs every view's probe lookup its
   history (`sdfProbeHistoryReads` needs the preceding render's grid), so each cell
   gathers afresh that frame.
 - **A settled capture cannot show what changes between frames.** Flicker

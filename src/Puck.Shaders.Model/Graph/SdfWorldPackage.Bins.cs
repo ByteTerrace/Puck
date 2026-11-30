@@ -13,9 +13,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The shade bins as the binned views pass reads them: per view a header of <see cref="ShadeTileHeaderWords"/>
     /// words (each bin's tile count, its first entry in the tile list, the scatter's cursor, and the view's light-pool
     /// cursor), each tile's bin, the tile list sorted by bin, each tile's two depth-cluster headers and occluder mask
-    /// (<see cref="ShadeTileClusterWords"/> words a tile), each tile's traced-light shares
-    /// (<see cref="ShadeTileShareWords"/> words a tile), and the view's light-index pool
-    /// (<see cref="ShadeTileLightPoolWords"/> words a tile; <c>sdf-views-filter.hlsli</c> owns the layout).</summary>
+    /// (<see cref="ShadeTileClusterWords"/> words a tile) and each tile's traced-light shares
+    /// (<see cref="ShadeTileShareWords"/> words a tile); then each view's light-index pool, as many words as the host fits
+    /// it to (<see cref="ShaderPipelineCountBasis.ShadeLightPool"/>; <c>sdf-views-filter.hlsli</c> owns the
+    /// layout).</summary>
     public const string ShadeTiles = "sdfShadeTiles";
     /// <summary>The shade bins as the filter pass (tile bins, counts and cluster light lists) and the bins pass (offsets
     /// and the tile list) write them.</summary>
@@ -32,17 +33,22 @@ public static partial class SdfWorldPackage {
     /// bin one the frame's shading selection over every other tile. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_SHADE_BINS</c>.</summary>
     public const uint ShadeBins = 2;
+    /// <summary>The word of a view's shade-bins header that holds its light-index pool cursor, after each bin's tile count,
+    /// its offset in the tile list and its scatter cursor: once the views filter pass has run, the words every tile of the
+    /// view asked the pool for, those it found no room for included. <c>SdfIsaHlsl</c> generates it as
+    /// <c>SDF_SHADE_LIGHT_POOL_CURSOR_WORD</c>.</summary>
+    public const uint ShadeLightPoolCursorWord = (3 * ShadeBins);
     /// <summary>The words of a view's shade-bins header: each bin's tile count, its offset in the tile list, its scatter
-    /// cursor, and the view's light-index pool cursor. <c>SdfIsaHlsl</c> generates it as
-    /// <c>SDF_SHADE_TILE_HEADER_WORDS</c>.</summary>
-    public const uint ShadeTileHeaderWords = ((3 * ShadeBins) + 1);
+    /// cursor, and the view's light-index pool cursor (<see cref="ShadeLightPoolCursorWord"/>). <c>SdfIsaHlsl</c> generates
+    /// it as <c>SDF_SHADE_TILE_HEADER_WORDS</c>.</summary>
+    public const uint ShadeTileHeaderWords = (ShadeLightPoolCursorWord + 1);
+    /// <summary>The most lights one depth cluster of a views or glass tile lists in its group memory; the cluster's lights
+    /// past them are dropped and counted. <c>SdfIsaHlsl</c> generates it as <c>SDF_MAX_CLUSTER_LIGHTS</c>.</summary>
+    public const uint ClusterLights = 256;
     /// <summary>The words of one tile's depth-cluster headers and occluder mask in the shade bins: <c>(offset, count)</c>
     /// for the near cluster, <c>(offset, count)</c> for the far cluster, the depth split float bits, then four words of
     /// the analytic occluder mask. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_CLUSTER_WORDS</c>.</summary>
     public const uint ShadeTileClusterWords = 9;
-    /// <summary>The words reserved per tile in a view's shared cluster light-index pool, after every tile's traced-light
-    /// shares. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_LIGHT_POOL_WORDS</c>.</summary>
-    public const uint ShadeTileLightPoolWords = 32;
     /// <summary>The words of one tile's traced-light shares in the shade bins, after every tile's cluster headers: four
     /// words of up to <see cref="ShadeTileSharedLights"/> packed 16-bit <c>(lightIndex + 1)</c> identifiers, then for each
     /// cell of the four by four the tile's pixels blend, two UNORM16 shares a word for each of those lights in list order.
@@ -55,6 +61,16 @@ public static partial class SdfWorldPackage {
     /// <summary>The words of one pixel's views filter record. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_VIEWS_FILTER_WORDS</c>.</summary>
     public const uint ViewsFilterWords = 4;
+
+    /// <summary>Returns the words of one view's block of the shade bins at a render extent: its header and every tile's
+    /// words, the light pools past every view's block aside. The pools are written before they are read (a tile reads only
+    /// the words its own cluster header names), so the filter pass's recorder clears the blocks alone. KEEP IN SYNC with
+    /// <c>sdfShadeViewWords</c> in <c>passes/sdf-views-filter.hlsli</c>.</summary>
+    /// <param name="width">The render width, in pixels.</param>
+    /// <param name="height">The render height, in pixels.</param>
+    /// <returns>The words.</returns>
+    public static ulong ShadeBinsViewWords(uint width, uint height) =>
+        (ShadeTileHeaderWords + (((2UL + ShadeTileClusterWords) + ShadeTileShareWords) * ShaderPipelineStorageCounts.Tiles(width: width, height: height)));
 
     /// <summary>Returns a fragment whose views pass shades in bins, for a view whose frame runs authored programs: the
     /// views filter's tile gather moves into <see cref="Parts.ViewsFilter"/>, which writes each pixel's filtered
@@ -81,8 +97,13 @@ public static partial class SdfWorldPackage {
         // Every storage follows the visibility record's extent basis, the render extent's in a reduced or temporal view.
         var visibility = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Visibility));
         var pixels = visibility.Count!;
-        // Each tile's bin, its entry in the tile list, its cluster headers, its traced-light shares and its share of the light pool.
-        var tiles = PerTile(pixels: pixels, elements: (((2 + ShadeTileClusterWords) + ShadeTileShareWords) + ShadeTileLightPoolWords));
+        // Each tile's bin, its entry in the tile list, its cluster headers and its traced-light shares, then each view's
+        // light pool.
+        ShaderPipelineCountTerm[] bins = [
+            Term(ShadeTileHeaderWords, ShaderPipelineCountBasis.Viewports),
+            .. PerTile(pixels: pixels, elements: ((2 + ShadeTileClusterWords) + ShadeTileShareWords)),
+            Term(1, ShaderPipelineCountBasis.Viewports, ShaderPipelineCountBasis.ShadeLightPool),
+        ];
         var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 2));
 
         foreach (var pass in fragment.Passes) {
@@ -105,9 +126,9 @@ public static partial class SdfWorldPackage {
             Resources = [
                 .. fragment.Resources,
                 visibility with { Name = Parts.Filter, StrideBytes = sizeof(uint), Count = [.. pixels.Select(selector: static term => term with { Elements = ViewsFilterWords })] },
-                visibility with { Name = Parts.ShadeTiles, StrideBytes = sizeof(uint), Count = [Term(ShadeTileHeaderWords, ShaderPipelineCountBasis.Viewports), .. tiles] },
+                visibility with { Name = Parts.ShadeTiles, StrideBytes = sizeof(uint), Count = bins },
                 new ShaderPipelineResource(
-                    Count: [Term(ShadeTileHeaderWords, ShaderPipelineCountBasis.Viewports), .. tiles],
+                    Count: bins,
                     From: Parts.ShadeTiles,
                     Kind: ShaderPipelineResourceKind.Buffer,
                     Name: Parts.ShadeBinned,

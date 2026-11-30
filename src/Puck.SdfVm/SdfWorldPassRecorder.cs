@@ -43,7 +43,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         "history-no-camera-grid", "history-geometry", "history-reach", "history-plane", "history-facing",
         "history-window", "history-empty", "history-projection", "glass-bounds",
     ];
-    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights"];
+    // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the two after it).
+    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled"];
     private static readonly string[] BinDetails = ["no-program", "program"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.
     private static readonly string[] ScratchMembers = [
@@ -197,6 +198,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private readonly SdfWorldPickReadback? m_diagnosticPick;
     // The field pass's band of tiles a frame, sized by its evaluations read back.
     private readonly SdfFieldBands? m_fieldBands;
+    // The views filter pass's light-pool cursor, read back to fit the pool it allocates from.
+    private readonly RenderGraphSlotReadback<(uint Width, uint Height)>? m_lightDemand;
 
     private SdfShadeDispatch? m_shadePlan;
 
@@ -259,6 +262,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             }
             if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.Field, comparisonType: StringComparison.Ordinal)) {
                 m_fieldBands = new SdfFieldBands(context: context, view: view.Residency.FieldView);
+            }
+            if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.ViewsFilter, comparisonType: StringComparison.Ordinal)) {
+                m_lightDemand = owner.LightPoolOf(instance: context.Instance).DemandReadback(context: context);
             }
 
             return;
@@ -438,6 +444,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_pick?.Dispose();
         m_diagnosticPick?.Dispose();
         m_fieldBands?.Dispose();
+        m_lightDemand?.Dispose();
         foreach (var framebuffer in m_framebuffers) {
             framebuffer.Dispose();
         }
@@ -636,20 +643,24 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         }
     }
     public bool TryReadback(int slot, int index, out RenderGraphBufferReadback readback) {
-        // Each index takes the next prepared copy: the pick's, then the diagnostic pick's, or the field band's count.
+        // Each index takes the next prepared copy: the pick's, then the diagnostic pick's, or the field band's count, or
+        // the views filter's light-pool cursor.
         readback = default;
         return ((m_pick is not null)
             ? (m_pick.Take(readback: out readback, slot: slot) || m_diagnosticPick!.Take(readback: out readback, slot: slot))
-            : ((m_fieldBands is not null) && m_fieldBands.TakeReadback(readback: out readback, slot: slot)));
+            : (((m_fieldBands is not null) && m_fieldBands.TakeReadback(readback: out readback, slot: slot))
+                || ((m_lightDemand is not null) && m_lightDemand.Take(readback: out readback, slot: slot))));
     }
 
-    public ulong ReadbackBytes => ((m_pick?.ReadbackBytes ?? 0UL) + (m_diagnosticPick?.ReadbackBytes ?? 0UL) + (m_fieldBands?.ReadbackBytes ?? 0UL));
+    public ulong ReadbackBytes => ((m_pick?.ReadbackBytes ?? 0UL) + (m_diagnosticPick?.ReadbackBytes ?? 0UL) + (m_fieldBands?.ReadbackBytes ?? 0UL)
+        + (m_lightDemand?.ReadbackBytes ?? 0UL));
 
     public void Submitted(int slot) {
         m_shade.Submitted(slot: slot);
         m_pick?.Submitted(slot: slot);
         m_diagnosticPick?.Submitted(slot: slot);
         m_fieldBands?.Submitted(slot: slot);
+        m_lightDemand?.Submitted(slot: slot);
         m_occlusion?.Submitted(slot: slot);
     }
     public void Completed(int slot) {
@@ -657,6 +668,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_pick?.Completed(slot: slot);
         m_diagnosticPick?.Completed(slot: slot);
         m_fieldBands?.Completed(slot: slot);
+        m_lightDemand?.Completed(slot: slot);
         m_occlusion?.Completed(slot: slot);
     }
     public void Abandoned(int slot) {
@@ -665,6 +677,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_pick?.Abandoned(slot: slot);
         m_diagnosticPick?.Abandoned(slot: slot);
         m_fieldBands?.Abandoned(slot: slot);
+        m_lightDemand?.Abandoned(slot: slot);
         m_occlusion?.Abandoned(slot: slot);
     }
 
@@ -716,6 +729,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     // The filter runs no program: one job of views' groups, whose pushed ordinal its entry remaps as views'
                     // does.
                     m_shadePlan = SdfShadeDispatch.ForEngine(previous: m_shadePlan, width: recording.Width, height: recording.Height);
+                    m_lightDemand!.Prepare(slot: recording.Slot, sourceOffsetBytes: SdfShadeLightPool.CursorOffsetBytes,
+                        state: (recording.Width, recording.Height), version: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Version);
                     break;
                 }
             case SdfWorldPackage.Parts.Field: {
@@ -792,14 +807,17 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsFilter: {
-                    // The bins' counts start from zero before any group adds to them.
+                    // The bins' counts start from zero before any group adds to them. The view's block is cleared, the
+                    // light pool past it never: its words are written before they are read. The residency counts one
+                    // viewport a view (SdfWorldResidency.CountsFor).
                     var bins = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Buffer!;
                     var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsFilter);
+                    var cleared = Math.Min(val1: bins.SizeBytes, val2: (SdfWorldPackage.ShadeBinsViewWords(height: recording.Height, width: recording.Width) * sizeof(uint)));
 
                     recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle,
                         sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                         destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
-                    recorder.ClearStorageBuffer(commandBuffer, bins.BufferHandle, bins.SizeBytes);
+                    recorder.ClearStorageBuffer(commandBuffer, bins.BufferHandle, cleared);
                     recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle,
                         sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
                         destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
