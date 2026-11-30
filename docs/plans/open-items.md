@@ -3446,6 +3446,19 @@ Owner: integration rendering follow-up · medium · Next: the still-view burst
 on Vulkan and at 2560 by 1440 ([verification debts](#verification-debts),
 item 1).
 
+- [medium] A one-output-pixel bright vertical line inside a floor
+  reflection, tied to the scene: the light lab mirror room's grazing view
+  (`view.override camera look -46 0.75 -10.5 -36 0.75 -12.5 60`, EV 12.5),
+  inside the window's reflection near its right edge. With reflections off
+  it is gone; the march (8–15 reads, none exhausted), the records (share 1.0,
+  luminance within 0.5 % of the cell two to the left), the views read and
+  the floor's surface all measure uniform across it, and reading history
+  level zero keeps it. Being narrower than a reflection cell, it points at
+  the temporal upscale or the resolve clamping one output column. Next: the
+  four-cell blend's tent and plane weights across the jitter phases, then
+  the resolve's clamp at that column. Beside it at the same view, red and
+  blue single-pixel dots along the output's bottom row (y about 1075 of
+  1080), faint on the default build.
 - [medium] The still shimmer on an 8-frame cycle did not reproduce on
   Direct3D 12. Over 25 presented frames of a still part of the hall at 1280
   by 900, no pixel's luma ranged past two levels of 255 at render scale 1,
