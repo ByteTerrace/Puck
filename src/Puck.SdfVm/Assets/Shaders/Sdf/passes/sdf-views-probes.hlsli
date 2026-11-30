@@ -213,10 +213,10 @@ SdfViewsProbeSlot sdfViewsProbePoolSlot(uint entry) {
 
 #if defined(SDF_VIEWS_PROBES_PASS)
 uint sdfViewsListedIdAt(uint4 ids0, uint4 ids1, uint4 ids2, uint rank) {
-    return ((rank < 4u) ? sdfComponent(ids0, rank) : ((rank < 8u) ? sdfComponent(ids1, (rank - 4u)) : sdfComponent(ids2, (rank - 8u))));
+    return ((rank < 4u) ? puckComponent(ids0, rank) : ((rank < 8u) ? puckComponent(ids1, (rank - 4u)) : puckComponent(ids2, (rank - 8u))));
 }
 float sdfViewsListedOccAt(float4 occ0, float4 occ1, float4 occ2, uint rank) {
-    return ((rank < 4u) ? sdfComponent(occ0, rank) : ((rank < 8u) ? sdfComponent(occ1, (rank - 4u)) : sdfComponent(occ2, (rank - 8u))));
+    return ((rank < 4u) ? puckComponent(occ0, rank) : ((rank < 8u) ? puckComponent(occ1, (rank - 4u)) : puckComponent(occ2, (rank - 8u))));
 }
 void sdfViewsListedAdd(inout uint4 ids0, inout uint4 ids1, inout uint4 ids2, inout float4 occ0, inout float4 occ1, inout float4 occ2, uint targetRank, uint id, float addWeight) {
     [unroll] for (uint r = 0u; (r < 4u); r++) {
@@ -442,8 +442,8 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
 
     if (total > 0.0) {
         uint answering = ((weights.x > 0.0) ? 0u : ((weights.y > 0.0) ? 1u : ((weights.z > 0.0) ? 2u : 3u)));
-        uint answeringSlot = sdfComponent(slots, answering);
-        uint answeringCell = sdfComponent(cells, answering);
+        uint answeringSlot = puckComponent(slots, answering);
+        uint answeringCell = puckComponent(cells, answering);
 
         probes.share = 1.0;
         probes.slots = uint4(((weights.x > 0.0) ? slots.x : answeringSlot), ((weights.y > 0.0) ? slots.y : answeringSlot),
@@ -500,7 +500,7 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex) {
         uint matchedRank = SDF_SHADE_TILE_SHARED_LIGHTS;
 
         [unroll] for (uint pair = 0u; (pair < 4u); pair++) {
-            uint packed = sdfComponent(probes.tileTraced, pair);
+            uint packed = puckComponent(probes.tileTraced, pair);
 
             if ((packed & 0xFFFFu) == target) { matchedRank = (2u * pair); }
             if ((packed >> 16u) == target) { matchedRank = ((2u * pair) + 1u); }
@@ -519,7 +519,7 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex) {
     // The slot's search loops, so the SPIR-V compiler keeps this loop rolled: its components are chosen, never indexed,
     // or the vectors go to function memory, which NVIDIA's Vulkan driver places in the group's shared memory.
     [unroll] for (uint slot = 0u; (slot < 4u); slot++) {
-        share += (sdfComponent(probes.slotWeights, slot) * sdfViewsSlotLightVisibility((sdfComponent(probes.slots, slot) - 1u), probes.slotStride, lightIndex));
+        share += (puckComponent(probes.slotWeights, slot) * sdfViewsSlotLightVisibility((puckComponent(probes.slots, slot) - 1u), probes.slotStride, lightIndex));
     }
     return share;
 }

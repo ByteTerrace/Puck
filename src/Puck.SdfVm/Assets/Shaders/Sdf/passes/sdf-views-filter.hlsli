@@ -600,7 +600,7 @@ uint sdfShadeTileOf(uint2 pixel) {
 }
 // A bin's job width in tiles (SdfShadeDispatch), zero for a bin the frame records no job of.
 uint sdfShadeBinWidth(uint bin) {
-    return sdfComponent(passGroup.shadeBinWidths, bin);
+    return puckComponent(passGroup.shadeBinWidths, bin);
 }
 // The first word of a bin's job's indirect arguments (SdfWorldPackage.ShadeArgumentsWritten): three group counts, a
 // record for every tile of the view a bin, since a bin's jobs are at least one tile wide.

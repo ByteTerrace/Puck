@@ -299,21 +299,36 @@ Read local memory on each backend separately. A runtime index into a vector,
 a constant-buffer one included (`passGroup.occluderMask[i >> 5]`, a float4 of
 slot visibilities), makes DXC copy the vector into a local array on every
 evaluation: inside the views light walk that was PIX's 21 million local-memory
-sectors a frame. Pick the component with `sdfComponent`
-([`field/sdf-component.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/field/sdf-component.hlsli)).
+sectors a frame. Pick the component with `puckComponent`
+([`Shared/component.hlsli`](../../../../src/Puck.Shaders/Assets/Shaders/Shared/component.hlsli)),
+which shared and SDF kernels alike include.
 
 The SPIR-V path needs this even where the DXIL path does not. DXC's SPIR-V
-front end leaves an `[unroll]` loop rolled when its body holds another loop or
-a `continue`, so a vector its counter indexes becomes a Function-storage
-variable, which NVIDIA's Vulkan driver places in the group's shared memory
-(`Shared Memory Size`), while the DXIL of the same loop unrolls and holds none.
-The traced lights' four-slot blend (`sdfViewsLightVisibility`) indexed its slot
-vectors so: seven inlined copies were most of the binned views kernels' 16,688
-bytes of shared memory and the specialized glass kernel's 25,520, which held
-them to five and three groups an SM. Count such variables without a device:
-compile with `-spirv`, run `spirv-dis`, and count `OpVariable %_ptr_Function_`
-lines; each `OpAccessChain` into one with a non-constant index is a site to
-rewrite with `sdfComponent` or without the branch that kept the loop rolled.
+front end leaves an `[unroll]` loop rolled when its body holds another loop, a
+`continue` or an early `return`, so a vector or array its counter indexes
+becomes a Function-storage variable, which NVIDIA's Vulkan driver places in the
+group's shared memory (`Shared Memory Size`), while the DXIL of the same loop
+unrolls and holds none. The traced lights' four-slot blend
+(`sdfViewsLightVisibility`) indexed its slot vectors so: seven inlined copies
+were most of the binned views kernels' 16,688 bytes of shared memory and the
+specialized glass kernel's 25,520. `puck shaders function-memory` compiles every
+SDF kernel, and a world's specialized kernels with `--world`, to SPIR-V and
+counts these variables, failing on any outside the kernels it allows
+([the verb](../../../../docs/reference/cli.md#puck-shadersshader-compilation)).
+Rewrite a site with `puckComponent`, or without the branch that kept the loop
+rolled.
+
+**Shared memory past the declared is the driver's spill.** With no
+Function-storage variable left, NVIDIA's Vulkan `Shared Memory Size` still
+exceeds the group memory a kernel declares (every `addrspace(3) global` in its
+DXIL) wherever the driver capped its registers: the binned plain views kernel
+read 128 registers and 8,480 bytes against 20 declared, 33 words a thread; the
+plain unsplit views 128 and 10,432 against 5,028, 21 words; glass 255 and 25,440
+against 1,604; glass reflections, at 138 registers, nothing past its 20. The
+cure there is less live state, never the source's arrays. A live-value count of
+the DXIL (`dxc -Zi -Fc`, the scalar values live at once, leaving out predicates
+and the values every lane shares) tracked registers plus spilled words within
+about a tenth for the views kernels and locates the peak by source line.
 
 ## Keep one copy of each heavy call
 
@@ -628,12 +643,13 @@ Vulkan fence or timeline signal rides its `vkQueueSubmit`, so Vulkan's
   and `sdfBakeTap` selects each stencil direction. Read the driver's register,
   local and shared memory counts on the resulting pipeline
   ([field programs](../../../../docs/plans/field-programs.md#build-order)).
-- **Function-storage variables on the SPIR-V path** (the sweep in
-  [local memory](#local-memory-index-arrays-by-constants)) remain in the bloom
-  kernels (the axis taps' `position[i]` and `weight[i]` in the rolled loops of
-  `bloomAreaSample`, `Shared/bloom-filter.hlsli`: over a hundred in
-  `sdf-bloom-down`), `sdf-display`, `sdf-composite`, the sky kernels, the probe
-  camera sample and relight, and the probe lookups below.
+- **Function-storage variables on the SPIR-V path** remain only where
+  `puck shaders function-memory` allows them: the probe gathers' cage arrays
+  (the probe lookups, camera sample and relight, below) and the ray-query
+  kernels' query objects.
+- **The views and glass kernels spill on Vulkan.** Their shared memory past the
+  declared ([local memory](#local-memory-index-arrays-by-constants)) is register
+  spill, so their live state, not their arrays, is what to cut.
 - **Probe arrays leave registers.** The gather's arrays (`SdfMeshProbes`'
   sixteen weights, a stage's eight in `SdfMeshProbeCage`) live in memory rather
   than registers: shared memory on NVIDIA's Vulkan driver (`Shared Memory Size`

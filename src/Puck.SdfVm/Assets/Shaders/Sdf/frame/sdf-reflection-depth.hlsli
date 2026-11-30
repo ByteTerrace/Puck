@@ -21,7 +21,7 @@
 // level follow, SDF_REFLECTION_PLANE_WORDS a texel, written whole: zero at the centre where the block holds no one plane.
 #ifndef FRAME_SDF_REFLECTION_DEPTH_HLSLI
 #define FRAME_SDF_REFLECTION_DEPTH_HLSLI
-#include "../field/sdf-component.hlsli"
+#include "Shared/component.hlsli"
 #include "sdf-mesh-pyramid.hlsli"
 
 #if SDF_REFLECTION_DEPTH_LEVELS > 8
@@ -158,7 +158,7 @@ SdfReflectDepthBases sdfReflectDepthBases(uint2 dims) {
     return bases;
 }
 uint sdfReflectDepthBaseOf(SdfReflectDepthBases bases, uint level) {
-    return sdfComponent(((level <= 4u) ? bases.low : bases.high), ((level - 1u) & 3u));
+    return puckComponent(((level <= 4u) ? bases.low : bases.high), ((level - 1u) & 3u));
 }
 // The word of a level's texel, from the level's base.
 uint sdfReflectDepthWord(uint base, uint2 dims, uint level, uint2 texel) {

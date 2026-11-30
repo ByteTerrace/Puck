@@ -240,7 +240,7 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
     uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
 
     if (lane < SdfShadeTileShareHeaderWords) {
-        sdfShadeTilesRW[first + lane] = sdfComponent(packedIds, lane);
+        sdfShadeTilesRW[first + lane] = puckComponent(packedIds, lane);
     }
 
     uint cellIndex = (lane / 4u);
@@ -253,7 +253,7 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
         uint stride = sdfViewsProbePlane();
 
         if ((sdfViewsProbeRecordBuffer[record + (SdfViewsProbeStateWord * stride)] & 0xFFFFu) != 0u) {
-            uint pairIds = sdfComponent(packedIds, pair);
+            uint pairIds = puckComponent(packedIds, pair);
             uint id0 = (pairIds & 0xFFFFu);
             uint id1 = (pairIds >> 16u);
 

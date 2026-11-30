@@ -8,7 +8,7 @@
 #define SHADE_SDF_MESH_IRRADIANCE_HLSLI
 #include "../isa/sdf-render.hlsli"
 #include "../field/sdf-octahedral.hlsli"
-#include "../field/sdf-component.hlsli"
+#include "Shared/component.hlsli"
 
 // Whether a slot holds a written probe of `cell`, whatever lighting epoch it was relit under: what every reader of the
 // published light takes (the views, the glass and the camera sample's corners), so a lighting jump keeps showing the
@@ -369,7 +369,7 @@ SdfMeshProbeStages sdfMeshProbeStagesOf(SdfMeshProbes probes) {
     stages.remainder = sdfMeshProbeStageOf(probes.remainderCage);
     return stages;
 }
-// A gathered corner's weight at a runtime index, chosen by comparison (field/sdf-component.hlsli): indexing the weights
+// A gathered corner's weight at a runtime index, chosen by comparison (Shared/component.hlsli): indexing the weights
 // with a loop counter would copy all sixteen into local memory on every gather that reads them.
 float sdfMeshProbeWeight(SdfMeshProbes probes, uint corner) {
     float4 quarter = ((corner < 8u)
@@ -378,7 +378,7 @@ float sdfMeshProbeWeight(SdfMeshProbes probes, uint corner) {
         : ((corner < 12u) ? float4(probes.weight[8], probes.weight[9], probes.weight[10], probes.weight[11])
             : float4(probes.weight[12], probes.weight[13], probes.weight[14], probes.weight[15])));
 
-    return sdfComponent(quarter, (corner & 3u));
+    return puckComponent(quarter, (corner & 3u));
 }
 // Whether a gathered corner answers, and its probe's first word where it does: never for a corner of a stage the volume
 // does not hold (SdfMeshProbeStage.held), so no reader of a gather, fresh or carried, reads past the volume.

@@ -66,9 +66,9 @@ float4 sdfReflectColorLevel(SdfReflectDepthBases bases, float2 uv, uint2 dims, u
         for (uint column = 0u; (column < 4u); column++) {
             int x = clamp(((int)corner.x + ((int)column - 1)), 0, last.x);
 
-            rowSum += (sdfComponent(wx, column) * sdfReflectColorTexel(base, dims, level, uint2(int2(x, y))));
+            rowSum += (puckComponent(wx, column) * sdfReflectColorTexel(base, dims, level, uint2(int2(x, y))));
         }
-        color += (sdfComponent(wy, row) * rowSum);
+        color += (puckComponent(wy, row) * rowSum);
     }
     return color;
 }

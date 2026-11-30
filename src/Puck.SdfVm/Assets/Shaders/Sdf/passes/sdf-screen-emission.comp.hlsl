@@ -10,7 +10,7 @@
 #include "../isa/sdf-render.hlsli"
 #include "../frame/sdf-screen-mapping.hlsli"
 #include "../frame/sdf-screen-surface.hlsli"
-#include "../field/sdf-component.hlsli"
+#include "Shared/component.hlsli"
 #include "../field/sdf-hash.hlsli"
 #include "../field/sdf-program.hlsli"
 #include "../field/sdf-point.hlsli"
@@ -56,7 +56,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint cell = lane / 4u;
     ScreenMappingData mapping = worldScreenMapping(screen);
     uint2 extent = uint2(0u, 0u);
-    bool emits = (sdfComponent(passGroup.screenEmissionMask, (screen / 32u)) & (1u << (screen % 32u))) != 0u;
+    bool emits = (puckComponent(passGroup.screenEmissionMask, (screen / 32u)) & (1u << (screen % 32u))) != 0u;
     bool emitter = emits && sdfScreenIsEmitter(mapping);
     bool bound = emits && !emitter && mapping.state.x != 0.0 && mapping.state.z != 0.0 && mapping.imageU.w != 0.0;
     if (bound) { screenSources[screen].GetDimensions(extent.x, extent.y); }

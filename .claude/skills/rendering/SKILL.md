@@ -1230,7 +1230,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   counts `lights-dropped` and `cluster-lights`. Glass, which has no tiles, walks the frame lights that
   reach the box about its wave's active lanes' points (`sdfWaveLightList`,
   compacted into group scratch). Index a vector at run time only
-  through `sdfComponent`. A line (tube) light (`SdfLightKind.Line`, a world's
+  through `puckComponent` (`Shared/component.hlsli`). A line (tube) light (`SdfLightKind.Line`, a world's
   `tube` light) is ranged like a point (`sdfLightRanged`, `SdfLight.IsRanged`):
   its record carries the midpoint in `Direction`, the half segment in
   `SpotAxis` and the radius in `SpotOffset`; it shades by the segment's vector
