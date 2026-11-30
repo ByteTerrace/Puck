@@ -10,6 +10,7 @@ These are the shared homes; callers keep only their domain-specific decisions.
 
 | Capability | Home |
 |---|---|
+| Find the checkout from a repository tool, verification project or file app (walk up from the working directory, then the executable directory, to `Puck.slnx`) | `RepositoryPaths` in `build/RepositoryPaths.cs`: `FindRoot` returns the checkout or null; `RequireRoot` and `Resolve` throw one `DirectoryNotFoundException` naming both starting directories; `Ascend` is the upward marker walk every climbing lookup shares, the CLI's owning-project and solution searches included |
 | Lexical path containment and host path comparison | `PuckPaths.IsWithin`, `PuckPaths.Comparison` in `src/Puck.Abstractions/PuckPaths.cs` |
 | A path's one spelling for a composed or persisted key, where a comparer cannot reach | `PuckPaths.Key` (normalized, upper-cased where the file system folds case); never a hand `ToUpperInvariant` |
 | A path relative to a directory, spelled with `/` | `PuckPaths.Relative`; never `Path.GetRelativePath` plus a separator replace, which leaves a backslash on Linux |

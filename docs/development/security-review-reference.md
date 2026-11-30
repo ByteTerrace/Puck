@@ -10,9 +10,9 @@ separate evidence. Passing these tests is not a security certification.
 
 ## Trust boundaries
 
-Azure Front Door configuration is out of scope under the owner's ruling. The
-`api` rule set's authorization-header handling is assumed correct. Azure
-findings must stand independently of a proxy misconfiguration.
+Azure Front Door configuration is out of scope ([the brief](security-review.md)
+states the ruling): Azure findings must stand without assuming a proxy
+misconfiguration.
 
 | Actor | Authority to assume | Boundary to try to cross |
 |---|---|---|
@@ -79,7 +79,7 @@ the receiving effect must commit durably.
    expansion, WASM compilation, aggregate guest resources, and guest lifetime.
    Per-message or per-memory caps do not establish an aggregate process budget.
    World pre-admission has a 64-slot limit and a deadline; authenticated
-   federation sessions now have a 256-connection ceiling per host, also bounding
+   federation sessions have a 256-connection ceiling per host, also bounding
    remote snapshot fanout. Aggregate retained bytes across hosts remain open.
 6. **Cryptographic composition and portability.** Review exact signed bytes,
    purpose/role separation, curve import behavior across platforms, key rotation,
@@ -91,7 +91,6 @@ the receiving effect must commit durably.
 
 ## Local findings and regression cases
 
-The verified federation/update follow-up closes findings 1.1–1.3 and 2.3–2.5.
 `AttestationVerifyResult.TrustEntry` carries the selected key identity and mode;
 `WorldAdmissionDoor.TryMatchEntry` requires that provenance, which peer events and
 checkpoints retain for `WorldGrants.RemintPeerAdmissionGrants`. A direct pin cannot
@@ -129,10 +128,10 @@ recording until selection is decided or the host stops. `UpdateRecoveryHardening
 exercises install-lease contention and an invalid record. Power-loss ordering has
 not been reproduced on hardware.
 
-Findings 2.1 and 2.2 remain open in the [security packet](../plans/open-items.md#security-review):
+Two release findings remain open ([security packet](../plans/open-items.md#security-review)):
 fresh signed authorization can retry a rejected payload, and rollback does not
 apply retained revocation policy. They require shared persisted install-selection
-state across the updater, stub and retention pass; these repairs do not claim to
+state across the updater, stub and retention pass; the repairs above do not
 close them.
 
 These are source-confirmed defects corrected by the preflight. The conditions
@@ -169,18 +168,17 @@ someone else's private key are different threat models.
 | Decision transforms omitted remaining local controls | Decision-only effects did not inherit every local evaluation dependency. An authored hidden local can fault before effects; the restriction is conservative compiler policy. | World compilation collects compiled local reads for decision transforms. `DecisionDisclosureTests.LocalEvaluationCannotControlATransformOutsideItsAudience` fails for the public destination without the fix and passes with it; the confined control passes both. Direct local-score reads were already protected. |
 
 Each row above is an individually proven change; an unproven candidate is not
-listed. The stub whitespace change is withdrawn; the open-items entry records
-why. Decision-local checks have their own schema regression. No row involved
+listed. Decision-local checks have their own schema regression. No row involved
 booting a World, a GPU check or a deployment check. Remaining review candidates
-are tracked separately and are not established by these cases.
+are tracked in the security packet and are not established by these cases.
 
 The SAS trigger uses the authenticated caller's on-behalf-of storage credential.
 Accepting a container, blob and permission selection is not by itself evidence
 that storage honors authority the caller lacks. Initial key issuance also binds
 the caller's subject, not an arbitrary target account. Deployment policy and any
 proof-of-possession requirement need separate evidence. The Entra path uses a
-bearer token with an explicitly pinned server transport key; the earlier review
-did not demonstrate a bypass of that pin. See the scoped questions in
+bearer token with an explicitly pinned server transport key; no review has
+demonstrated a bypass of that pin. See the scoped questions in
 [open items](../plans/open-items.md#security-review).
 
 Install recovery treats a protected local intent as already-authorized work.
@@ -253,16 +251,11 @@ exhaustively reviewed.
 ## Running local checks
 
 Build the selected test project in Release with `-nodeReuse:false`, then run
-that build's executable test assembly. For example:
-
-```text
-dotnet build tests/Puck.Attestation.Tests -c Release -nodeReuse:false
-dotnet tests/Puck.Attestation.Tests/bin/Release/net11.0/Puck.Attestation.Tests.dll --progress off
-```
-
-The brief also gives the release selection. For the remaining boundaries, run
-the relevant build/run pair below from the repository root in Windows
-PowerShell. A successful build must precede each run. The tests supply their
+that build's executable test assembly. The brief's
+[first local run](security-review.md#try-a-first-local-run) gives the
+attestation and release selections. For the remaining boundaries, run the
+relevant build/run pair below from the repository root in Windows PowerShell. A
+successful build must precede each run. The tests supply their
 own temporary state and loopback peers; these selections require no deployed
 world or cloud account. Two Networking cases require Unix and skip on Windows;
 the selected Server, Presentation and Release cases include child-process helpers

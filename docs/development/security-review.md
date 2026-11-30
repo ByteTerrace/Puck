@@ -5,9 +5,9 @@ independent review of how it decides **who may act, what they may see, and which
 code it may run**. The most useful starting points are world-to-world identity,
 hidden game state, and interrupted software updates.
 
-Local review has repaired concrete defects and retained executable regressions. This
-brief helps you challenge the resulting boundaries and their assumptions.
-Deployment security and production readiness still need evidence. The
+Local review has repaired concrete defects, each with an executable regression.
+This brief helps you challenge the resulting boundaries and their assumptions;
+deployment security and production readiness still need evidence. The
 [technical reference](security-review-reference.md) has the full source map,
 repaired findings, and remaining questions.
 
