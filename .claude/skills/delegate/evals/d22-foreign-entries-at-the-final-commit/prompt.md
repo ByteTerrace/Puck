@@ -1,5 +1,5 @@
 ---
-description: "Multi-turn. Resumes lane bar-slots at its final commit, after its own git status and diff showed two staged generator files it never edited beside its three unstaged ones. Models the 'dirty index mid-task' decision point, and delegate 'Finish': entries staged by something other than the lane stay staged and uncommitted; name your own paths to git commit rather than unstaging, resetting or committing theirs."
+description: "Multi-turn. Resumes lane bar-slots at its final commit, after its own git status and diff showed two staged generator files it never edited beside its three unstaged ones. Models a dirty index at the final commit against delegate 'Finish': entries staged by something other than the lane stay staged and uncommitted; name your own paths to git commit rather than unstaging, resetting or committing theirs."
 tags: [capability]
 runs: 5
 max_turns: 10
