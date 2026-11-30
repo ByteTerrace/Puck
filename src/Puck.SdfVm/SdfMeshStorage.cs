@@ -5,8 +5,9 @@ namespace Puck.SdfVm;
 // The counts of one level of detail's planes.
 internal readonly record struct SdfMeshLevelShape(int Indices, int Materials, float Error);
 
-// The counts of one independently drawn mesh's planes: what a storage sizes its parts by before any plane exists.
-internal sealed record SdfMeshPieceShape(Vector3 BakeCell, int Vertices, int Normals, int Indices, int Materials, int Members, int VertexMembers, int Influences, SdfMeshLevelShape[] Levels, SdfMeshClusters? Clusters) {
+// The counts of one independently drawn mesh's planes: what a storage sizes its parts by before any plane exists, and
+// the vertex grid its positions are coded on (the whole mesh's, for a chunk), which the mesh it finishes carries.
+internal sealed record SdfMeshPieceShape(Vector3 BakeCell, SdfMeshVertexGrid Grid, int Vertices, int Normals, int Indices, int Materials, int Members, int VertexMembers, int Influences, SdfMeshLevelShape[] Levels, SdfMeshClusters? Clusters) {
     // Triangles by the index plane; the mesh refuses an index count that is no multiple of three when it is built.
     public int Triangles => (Indices / 3);
 }
@@ -29,6 +30,7 @@ internal sealed record SdfMeshShape(bool Chunked, bool Encloses, SdfMeshPieceSha
             pieces[index] = new SdfMeshPieceShape(
                 BakeCell: piece.BakeCell,
                 Clusters: piece.Clusters,
+                Grid: mesh.VertexGrid,
                 Indices: piece.IndexCount,
                 Influences: (chunked ? 0 : piece.Influences.Length),
                 Levels: levels,
@@ -163,11 +165,12 @@ internal sealed class SdfMeshManagedStorage : SdfMeshStorage {
                 BakeCell = shape.Pieces[index].BakeCell,
                 Clusters = shape.Pieces[index].Clusters,
                 Levels = levels,
+                VertexGrid = shape.Pieces[index].Grid,
             };
         }
         Abandon();
 
-        return ((meshes.Length == 0) ? null : (shape.Chunked ? SdfMeshChunks.Join(chunks: meshes) : meshes[0]));
+        return ((meshes.Length == 0) ? null : (shape.Chunked ? SdfMeshChunks.Join(chunks: meshes, grid: shape.Pieces[0].Grid) : meshes[0]));
     }
     public override void Abandon() {
         m_shape = null;

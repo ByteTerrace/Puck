@@ -206,6 +206,15 @@ public sealed partial record SdfMesh {
     public Vector3 PositionLow { get; }
     /// <summary>Gets the greatest corner of the box the positions span, object space.</summary>
     public Vector3 PositionHigh { get; }
+    /// <summary>Gets the grid the mesh region codes the mesh's vertices on (<see cref="SdfMeshVertexGrid"/>): the box of
+    /// its whole mesh for a chunk, so the vertices its chunks share code alike, and its own box otherwise. A published
+    /// mesh's positions and normals are what this grid decodes (<see cref="NativeCopy"/>), so the host reads what the
+    /// region draws.</summary>
+    public SdfMeshVertexGrid VertexGrid {
+        get => (m_vertexGrid ?? SdfMeshVertexGrid.Of(low: PositionLow, high: PositionHigh));
+        init => m_vertexGrid = value;
+    }
+    private readonly SdfMeshVertexGrid? m_vertexGrid;
     /// <summary>Gets the triangle count; a chunked mesh's is its chunks' together.</summary>
     public int TriangleCount => m_triangleCount;
     /// <summary>Gets the slots besides its draw's frame slot whose motion carries some of its vertices, or none.</summary>
@@ -680,8 +689,9 @@ public readonly record struct SdfMeshDrawPacking(int PackedWords, bool Selection
 /// <summary>
 /// The raw word layout of the region a frame's mesh draws upload into, read as a structured buffer of uints so every
 /// backend reads the same word offsets: first one record a draw (<see cref="SdfMeshRecord.DrawWords"/> words), then each distinct
-/// <see cref="SdfMesh"/> once, however many draws share it, as its vertices (<see cref="SdfMeshRecord.VertexWords"/> words each:
-/// position and normal), its triangle materials (one word each, for a mesh that has them) and its
+/// <see cref="SdfMesh"/> once, however many draws share it, as its vertex section (its grid's header, then
+/// <see cref="SdfMeshRecord.VertexWords"/> words a vertex, <see cref="SdfMeshVertexGrid"/>), its triangle materials (one word
+/// each, for a mesh that has them) and its
 /// indices (one word each), its own triangles' first and then each of its levels' (<see cref="SdfMesh.Levels"/>), so the
 /// triangles of every level are numbered together and a draw chooses its level by the level it pushes above its index
 /// (<see cref="SdfKernelInterfaces.MeshLevelShift"/>, <see cref="SdfMesh.LevelOf"/>). <see cref="Plan"/> lays the meshes out section by section, all vertices, then all triangle
@@ -691,8 +701,8 @@ public readonly record struct SdfMeshDrawPacking(int PackedWords, bool Selection
 /// <para>
 /// A draw's record is <see cref="SdfMeshRecord"/>'s layout. Its word offsets are counted from the region's start, so a
 /// reader needs nothing but the record to find a draw's triangles: its index <c>k</c> is the word at
-/// <c>indexWord + k</c>, and names the vertex whose six words start at <c>vertexWord + (6 * index)</c>. A vertex without a
-/// normal holds zeros there, and the flags say which a mesh has. A mesh with members (<see cref="SdfMeshRecord.SkinFlag"/>)
+/// <c>indexWord + k</c>, and names the vertex the section at <c>vertexWord</c> decodes (<c>sdfMeshVertexPosition</c>). A
+/// vertex without a normal holds a zero normal word, and the flags say which a mesh has. A mesh with members (<see cref="SdfMeshRecord.SkinFlag"/>)
 /// keeps them past its indices: their count, then <see cref="SdfMeshRecord.MemberWords"/> words a member (its slot
 /// offset, then its position and orientation), then <see cref="SdfMeshRecord.SkinVertexWords"/> per vertex carrying its
 /// owners, share and gradient. A draw riding its frame slot (<see cref="SdfMeshDraw.RidesSlot"/>) holds its scale as its
@@ -838,8 +848,6 @@ public static class SdfMeshRegion {
     public const int MaxDraws = (1 << SdfKernelInterfaces.MeshLevelShift);
     /// <summary>The bytes of one index.</summary>
     public const int IndexBytes = sizeof(uint);
-    /// <summary>The bytes of one vertex (<see cref="SdfMeshRecord.VertexWords"/> words).</summary>
-    public const int VertexBytes = (SdfMeshRecord.VertexWords * sizeof(float));
 
     /// <summary>Counts the region a list of draws needs.</summary>
     /// <param name="draws">The draws.</param>
@@ -890,20 +898,20 @@ public static class SdfMeshRegion {
                     SkinWord: skins
                 )
             )) {
-                vertices = checked((vertices + mesh.VertexCount));
+                vertices = checked((vertices + VertexWordsOf(mesh: mesh)));
                 materials = checked((materials + MaterialWordsOf(mesh: mesh)));
                 indices = checked((indices + IndexWordsOf(mesh: mesh)));
                 skins = checked((skins + SkinWordsOf(mesh: mesh)));
             }
         }
 
-        _ = checked((((((draws.Count * SdfMeshRecord.DrawWords) + (vertices * SdfMeshRecord.VertexWords)) + materials) + indices) + skins));
+        _ = checked((((((draws.Count * SdfMeshRecord.DrawWords) + vertices) + materials) + indices) + skins));
 
         var layout = new SdfMeshRegionLayout(
             DrawCount: draws.Count,
             IndexCount: indices,
             MaterialCount: materials,
-            VertexCount: vertices,
+            VertexWords: vertices,
             SkinCount: skins
         );
 
@@ -915,7 +923,7 @@ public static class SdfMeshRegion {
                 IndexCount: counted.IndexCount,
                 IndexWord: (layout.IndexWordOffset + counted.IndexWord),
                 MaterialWord: (layout.MaterialWordOffset + counted.MaterialWord),
-                VertexWord: (layout.VertexWordOffset + (counted.VertexWord * SdfMeshRecord.VertexWords)),
+                VertexWord: (layout.VertexWordOffset + counted.VertexWord),
                 SkinWord: (mesh.VertexMembers.IsEmpty ? 0 : (layout.SkinWordOffset + counted.SkinWord))
             );
         }
@@ -930,7 +938,17 @@ public static class SdfMeshRegion {
     public static int WordsOf(SdfMesh mesh) {
         ArgumentNullException.ThrowIfNull(mesh);
 
-        return checked(((((mesh.VertexCount * SdfMeshRecord.VertexWords) + MaterialWordsOf(mesh: mesh)) + IndexWordsOf(mesh: mesh)) + SkinWordsOf(mesh: mesh)));
+        return checked((((VertexWordsOf(mesh: mesh) + MaterialWordsOf(mesh: mesh)) + IndexWordsOf(mesh: mesh)) + SkinWordsOf(mesh: mesh)));
+    }
+    /// <summary>The words a mesh's vertex section takes: its grid's header, then <see cref="SdfMeshRecord.VertexWords"/>
+    /// a vertex (<see cref="SdfMeshVertexGrid"/>).</summary>
+    /// <param name="mesh">The mesh.</param>
+    /// <returns>Its vertex section's words.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
+    public static int VertexWordsOf(SdfMesh mesh) {
+        ArgumentNullException.ThrowIfNull(mesh);
+
+        return checked((SdfMeshVertexGrid.HeaderWords + (mesh.VertexCount * SdfMeshRecord.VertexWords)));
     }
     /// <summary>The words the presentation's mesh region places for one mesh (<see cref="SdfMeshRegionStore"/>): every
     /// word of a mesh that owns its geometry (<see cref="WordsOf"/>), and the triangle materials alone of one renumbered
@@ -1301,21 +1319,17 @@ public static class SdfMeshRegion {
 
         var positions = held.Positions.Span;
         var normals = held.Normals.Span;
-        var vertexWords = destination[placement.VertexWord..];
+        var grid = mesh.VertexGrid;
+        var section = destination[placement.VertexWord..];
 
+        grid.WriteHeader(words: section);
+        section = section[SdfMeshVertexGrid.HeaderWords..];
         for (var vertex = 0; (vertex < positions.Length); vertex++) {
-            var words = vertexWords.Slice(
-                length: SdfMeshRecord.VertexWords,
-                start: (vertex * SdfMeshRecord.VertexWords)
+            grid.WriteVertex(
+                normal: (normals.IsEmpty ? 0u : SdfMeshVertexGrid.NormalCode(normal: normals[vertex])),
+                position: positions[vertex],
+                words: section.Slice(length: SdfMeshRecord.VertexWords, start: (vertex * SdfMeshRecord.VertexWords))
             );
-            var normal = (normals.IsEmpty ? Vector3.Zero : normals[vertex]);
-
-            words[0] = BitConverter.SingleToUInt32Bits(value: positions[vertex].X);
-            words[1] = BitConverter.SingleToUInt32Bits(value: positions[vertex].Y);
-            words[2] = BitConverter.SingleToUInt32Bits(value: positions[vertex].Z);
-            words[3] = BitConverter.SingleToUInt32Bits(value: normal.X);
-            words[4] = BitConverter.SingleToUInt32Bits(value: normal.Y);
-            words[5] = BitConverter.SingleToUInt32Bits(value: normal.Z);
         }
 
         var materialWord = placement.MaterialWord;
@@ -1395,7 +1409,7 @@ public static class SdfMeshRegion {
 }
 /// <summary>Where one distinct mesh sits in the mesh region, in the words a draw's record names it by, counted from the
 /// region's start.</summary>
-/// <param name="VertexWord">The word the mesh's first vertex starts at.</param>
+/// <param name="VertexWord">The word the mesh's vertex section starts at: its grid's header, then its vertices.</param>
 /// <param name="MaterialWord">The word the mesh's first triangle material sits at.</param>
 /// <param name="IndexWord">The word the mesh's first index sits at.</param>
 /// <param name="IndexCount">The mesh's index count.</param>
@@ -1403,19 +1417,19 @@ public static class SdfMeshRegion {
 public readonly record struct SdfMeshRegionMesh(int VertexWord, int MaterialWord, int IndexWord, int IndexCount, int SkinWord = 0);
 /// <summary>The sections of one mesh region (<see cref="SdfMeshRegion"/>), in words from the region's start.</summary>
 /// <param name="DrawCount">The draw records, from word zero.</param>
-/// <param name="VertexCount">The vertices, <see cref="SdfMeshRecord.VertexWords"/> words each, from
+/// <param name="VertexWords">The meshes' vertex sections' words (<see cref="SdfMeshRegion.VertexWordsOf"/>), from
 /// <see cref="VertexWordOffset"/>.</param>
 /// <param name="MaterialCount">The triangle materials, one word each, from <see cref="MaterialWordOffset"/>.</param>
 /// <param name="IndexCount">The indices, one word each, from <see cref="IndexWordOffset"/>.</param>
 /// <param name="SkinCount">The meshes' members' words (<see cref="SdfMeshRegion.SkinWordsOf"/>), from
 /// <see cref="SkinWordOffset"/>.</param>
-public readonly record struct SdfMeshRegionLayout(int DrawCount, int VertexCount, int MaterialCount, int IndexCount, int SkinCount = 0) {
+public readonly record struct SdfMeshRegionLayout(int DrawCount, int VertexWords, int MaterialCount, int IndexCount, int SkinCount = 0) {
     /// <summary>Gets the region's size in bytes.</summary>
     public ulong Bytes => (((ulong)Words) * sizeof(uint));
     /// <summary>Gets the word the index section starts at.</summary>
     public int IndexWordOffset => (MaterialWordOffset + MaterialCount);
     /// <summary>Gets the word the triangle-material section starts at, past the vertices.</summary>
-    public int MaterialWordOffset => (VertexWordOffset + (VertexCount * SdfMeshRecord.VertexWords));
+    public int MaterialWordOffset => (VertexWordOffset + VertexWords);
     /// <summary>Gets the word the vertex section starts at, past the draw records.</summary>
     public int VertexWordOffset => (DrawCount * SdfMeshRecord.DrawWords);
     /// <summary>Gets the word the members section starts at, past the indices.</summary>

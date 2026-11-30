@@ -48,10 +48,11 @@ text {
   ]
 }
 
-// Each form's look. Lane 0 is every weathering's default lane, so it stays 0 and the suits' plates keep their pristine
-// floor (the worn screen's glass glows always, under its cover), except on the bell suit, where it carries armour damage
-// (armourDamage, 0 to 5): the plates chip as it rises and its pieces come off at their steps, the waist plates first and
-// the hood last. Lane 1 is the jets: dark out of flight mode, a pilot
+// Each form's look. Lane 0 is every weathering's default lane, and on every suit it carries armour damage (armourDamage,
+// 0 to 5, `moth.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps their parts name
+// (suits/chassis.puck's `suitDamageLane`): the waist plates and belt first, then the pauldrons, the chest and back plates,
+// the gauntlets, the pelvic plates and the ankle collars, then the pack and the thigh and knee plates, and the hood last,
+// with no limb going with them. Her own body keeps lane 0 at 0. Lane 1 is the jets: dark out of flight mode, a pilot
 // flame at a fifth when flight mode is on, full burn as she flies. Lane 2 is flight mode itself, the heel and nozzle
 // glows it lights. Lane 3 is the heel jets' flame under the air jump. The scout suit grants no jetpack and no air jump,
 // so only its dash lights its pods.
@@ -66,7 +67,7 @@ looks [
       replayFrames: false
       secondsPerFrame: 0
       lanes [
-        0
+        armourDamage[$body]
         maximum(bodyState($body, flightFuel) / 1000 * (0.2 + 0.8 * airPose[$body]), dashPose[$body])
         maximum(bodyState($body, flightFuel) / 1000, dashPose[$body])
         bootBoost[$body]
@@ -84,7 +85,7 @@ looks [
     motion {
       replayFrames: false
       secondsPerFrame: 0
-      lanes [0, dashPose[$body], dashPose[$body], 0]
+      lanes [armourDamage[$body], dashPose[$body], dashPose[$body], 0]
       poses {
         blink: "state.blink.$body"
       }
@@ -92,7 +93,7 @@ looks [
     name: "moth-scout"
     scale: 1
     source: creation(prototypeId: `moth-scout`)
-    transition: {
+    transition {
       arrive: formMaterialize()
       leave: formDissolve()
       switches [
@@ -542,6 +543,16 @@ commands [
     ]
     lines [
       "world.state.cell.set mothStyle $value {style}"
+    ]
+  }
+  {
+    name: "moth.damage"
+    help: "Sets the armour damage her suit wears, 0 to 5, and its pieces come off at their steps without a limb going: 1 the waist plates and belt, 2 the pauldrons and the sternum shield, 3 the chest and back plates, the gauntlets, the pelvic plates and the ankle collars, 4 the pack, the thigh and knee plates and the helmet's brow and cheek guards, 5 the hood. Lowering it puts them back. Her own body has no armour."
+    parameters [
+      { name: "step", kind: Integer, default: "0" }
+    ]
+    lines [
+      "world.state.cell.set armourDamage 0 {step}"
     ]
   }
 ]

@@ -17,6 +17,23 @@ namespace Puck.World.Client;
 /// <remarks>Text runs share the same instance and transform as their creation and resolve through the world's packed
 /// font catalog. They count in <see cref="CreationDocument.StampShapeCount"/> like every other emitted shape.</remarks>
 public static partial class WorldPlacementStamper {
+    /// <summary>Returns the key a scene names one emitted object by across the programs it emits
+    /// (<see cref="SdfProgramBuilder.BeginObject(ulong)"/>): what the object is (its kind, the row or body it stands for, the
+    /// creation it wears) and its ordinal among that row's objects, never where it falls in the program, so the same object
+    /// keeps its key whatever comes or goes before it.</summary>
+    /// <param name="kind">The kind of object, which keeps a row's objects apart from a body's.</param>
+    /// <param name="id">The row, placement or creation id it stands for.</param>
+    /// <param name="ordinal">The object's ordinal among that id's objects: a static placement's copy, a body's index.</param>
+    /// <returns>The key, never zero.</returns>
+    public static ulong ObjectKey(string kind, string? id, long ordinal) {
+        var hash = Puck.Maths.Fnv1aHash.Create();
+
+        hash.Add(value: kind);
+        hash.Add(value: id);
+        hash.Add(value: ordinal);
+        return ((hash.Value == 0UL) ? 1UL : hash.Value);
+    }
+
     /// <summary>Retains the static placements the contact evaluator can read. An unsupported placement excludes only
     /// itself, so a render-only fold cannot disable surface probes throughout the world.</summary>
     /// <param name="definition">The world supplying prototypes and placement frames.</param>
@@ -592,8 +609,12 @@ public static partial class WorldPlacementStamper {
         return ((relief <= 0f) ? detail : ((detail <= 0f) ? relief : MathF.Min(x: detail, y: relief)));
     }
     // One static placement's instances: its volumes and mesh draws, then either one tight instance per shape or one
-    // instance holding the whole creation. A struct the lattice walk calls, so a placement allocates no closure.
-    private readonly struct StaticInstanceVisitor(SdfProgramBuilder builder, CreationDocument creation, bool hasText, bool[]? hidden, bool[]? hiddenOpaque, bool[]? glassHidden, SdfMesh? mesh, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, int meshMaterial, int[] paletteIds, bool perShape, WorldPlacement placement, float reach, Quaternion rotation, float scale, bool scoped, PackedFontAtlasCatalog? textCatalog, TextLayoutResult[]? textLayouts, ICollection<SdfVolume>? volumes) : ICreationStampVisitor {
+    // instance holding the whole creation. A struct the lattice walk calls by reference, so a placement allocates no
+    // closure and the walk advances its copy count.
+    private struct StaticInstanceVisitor(SdfProgramBuilder builder, CreationDocument creation, bool hasText, bool[]? hidden, bool[]? hiddenOpaque, bool[]? glassHidden, SdfMesh? mesh, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, int meshMaterial, int[] paletteIds, bool perShape, WorldPlacement placement, float reach, Quaternion rotation, float scale, bool scoped, PackedFontAtlasCatalog? textCatalog, TextLayoutResult[]? textLayouts, ICollection<SdfVolume>? volumes) : ICreationStampVisitor {
+        // The copies of the placement visited so far, which names each copy's object (ObjectKey) by its place in the
+        // placement's lattice rather than by where it stands, so a moved placement keeps its objects.
+        private int m_copies;
         // The creation's glass shapes, one static instance of their own after the opaque shapes and text: their own
         // group, so they never bake with an opaque shape, carve or are carved by one, and draw in the glass pass. They
         // take a field scope of their own only when one of them composes by something other than a union, so a hollow
@@ -692,7 +713,7 @@ public static partial class WorldPlacementStamper {
         // Every instance of one stamped copy is one object (SdfInstanceRange.JoinsPreviousObject), however its shapes, tiles,
         // text and glass bake.
         public void Visit(CreationStampInstance instance) {
-            _ = builder.BeginObject();
+            _ = builder.BeginObject(key: ObjectKey(id: placement.Id, kind: "placement", ordinal: m_copies++));
             Emit(instance: instance);
             _ = builder.EndObject();
         }

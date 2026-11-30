@@ -79,17 +79,24 @@ public static partial class ArenaTransforms {
                 case ArenaTransform.SolveFinite solve:
                     foreach (var input in solve.Inputs) { Read(row: input); }
                     foreach (var output in solve.Outputs) { Write(row: output); }
+                    Write(row: solve.Refusal);
                     break;
                 case ArenaTransform.SolveAssignment assignment:
                     Read(row: assignment.OpenTargets);
                     Write(row: assignment.Checkpoint, read: true);
                     Write(row: assignment.WorkRow);
+                    Write(row: assignment.Optimum);
+                    Write(row: assignment.Refusal);
                     foreach (var source in assignment.Sources) {
                         if (assignment.CheckOnly) { Read(row: source); } else { Write(row: source); }
                     }
                     break;
                 case ArenaTransform.SolveKnapsack knapsack:
                     Read(row: knapsack.Capacity);
+                    Read(row: knapsack.Variant);
+                    Write(row: knapsack.Optimum);
+                    Write(row: knapsack.Ties);
+                    Write(row: knapsack.Refusal);
                     foreach (var group in knapsack.Groups) {
                         if (knapsack.CheckOnly) { Read(row: group); } else { Write(row: group); }
                     }

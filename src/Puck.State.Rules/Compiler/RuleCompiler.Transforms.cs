@@ -1113,8 +1113,7 @@ public static partial class RuleCompiler {
             ),
             ArenaTransform.SolveFinite solve => FiniteSolveWork(context: context, solve: solve),
             ArenaTransform.SolveAssignment solve => AssignmentWork(context: context, solve: solve),
-            ArenaTransform.SolveKnapsack solve =>RuleWork.Known(units: solve.CheckOnly ? 64L + (16L * solve.Groups.Count)
-                : 2048L + (16L * solve.Budget) + solve.Groups.Sum(row => 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row))),
+            ArenaTransform.SolveKnapsack solve => KnapsackWork(context: context, solve: solve),
             // The order lease and its fill, a select and swap a position, the reorder, and the site's stream.
             ArenaTransform.Shuffle shuffle => ShuffleWork(
                 rows: Ends(live: fromRow, own: shuffle.RowOrdinal),

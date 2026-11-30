@@ -105,13 +105,23 @@ public static partial class SdfWorldPackage {
     public const int MeshShadowResolution = 2048;
     /// <summary>The side in texels of an optical-shadow clear tile.</summary>
     public const uint ShadowOpticalTileEdge = 16;
-    /// <summary>The words per optical texel, before the dirty-tile bitmap: the red (or grey) 64-bit optical depth sum, low
-    /// word first, and the nearest glass entry.</summary>
-    public const uint ShadowOpticalTexelWords = 3;
+    /// <summary>The words per optical texel, before the dirty-tile bitmap: the red (or grey) 32-bit optical depth sum, then
+    /// the nearest glass entry.</summary>
+    public const uint ShadowOpticalTexelWords = 2;
     /// <summary>The words per texel of the optical buffer's colour plane, which follows the dirty-tile bitmap where a drawn
-    /// glass casts colour: the green and the blue 64-bit optical depth sums, low word first
-    /// (<c>sdf-shadow-optical.hlsli</c>).</summary>
-    public const uint ShadowOpticalColorTexelWords = 4;
+    /// glass casts colour: the green and the blue 32-bit optical depth sums (<c>sdf-shadow-optical.hlsli</c>).</summary>
+    public const uint ShadowOpticalColorTexelWords = 2;
+    /// <summary>The steps a world unit a cascade glass face's distance to its receiver is quantized to in the cascade's
+    /// optical depth sums: 2^13, about a ninth of a millimetre. A sum is one 32-bit word that wraps, so every face's term
+    /// may pass it: the faces of one glass cancel their distances to the receiver exactly, and a texel's sum reads right
+    /// whenever its true optical depth, times this and <see cref="ShadowOpticalAbsorptionScale"/>, lies within a signed
+    /// word. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADOW_OPTICAL_DISTANCE_SCALE</c>.</summary>
+    public const float ShadowOpticalDistanceScale = 8192f;
+    /// <summary>The steps a unit of extinction (per world unit) is quantized to in the cascade's optical depth sums: 2^5.
+    /// With <see cref="ShadowOpticalDistanceScale"/> a signed word holds an optical depth of ±8192, where a light passes
+    /// e^-8192 of itself, about ten kilometres of the standard's water along one texel's ray; a sum past it wraps and
+    /// reads as another depth. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADOW_OPTICAL_ABSORPTION_SCALE</c>.</summary>
+    public const float ShadowOpticalAbsorptionScale = 32f;
 
     /// <summary>Returns the number of bitmap words following the optical texels for a square cascade.</summary>
     /// <param name="side">The allocated cascade width in texels.</param>

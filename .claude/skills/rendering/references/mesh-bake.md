@@ -607,7 +607,8 @@ laws exercise that boundary.
   never reaches the managed heap, so a bake cannot set off the collections that
   pause the frame thread. Offline (no allocator) the same buffers take the
   process's allocator (`ProcessAllocator.Current`). `RentedArrays` keeps only the
-  shared pool's buckets, up to 1 MiB of payload; a larger rental is a fresh array.
+  shared pool's buckets, up to `RentedArrays.MaxPooledBytes` of payload (below the
+  large-object threshold); a larger rental is a fresh array.
   Tables a stage still leases as arrays (`RentedArrays.Rent(minimumLength, out
   array)`, `RentedScope.Rent`) take that managed path in a World too. Storage
   types are stop types of the bake's code identity (`SdfMeshBakeClosure`), so
@@ -893,8 +894,8 @@ laws exercise that boundary.
   half a pixel there: the demand is past the budget, which is the reading to
   act on, never a raised limit.
 - **A group arrives at its floor and keeps it.** A residency's group that
-  arrives in view with nothing to draw (no group at its selector, or one still
-  bringing its floor, `SdfMeshPathBake.Arrives`; in view is
+  arrives in view with nothing to draw (no group the bake held draws its shape,
+  or only ones still bringing their floor, `SdfMeshPathBake.HeldTiers.PlansFloor`; in view is
   `SdfMeshDemand.Sees`, every box with no demand point) plans its coarsest
   tier first (`SdfMeshPathBake.Tiers`), so a place lands whole and coarse
   before it is sharp. One arriving out of view plans its demanded tier at
@@ -1202,16 +1203,19 @@ laws exercise that boundary.
 
 ## The mesh region
 
-- **The compact store expands to the fastest GPU layout.** `SdfMeshStoreCodec` chooses bounds-relative
-  16/24-bit positions only when every decoded vertex moves by at most `BakeCell.Length()/1024`;
-  otherwise positions remain floats. Every chunk shares its group's grid and width, so shared seam
-  vertices decode bit-identically. Unit normals use signed oct16 pairs; non-unit authored normals
-  retain their magnitudes. Indices use 16 bits through 65,536 vertices and materials use bytes when
-  their values fit. Delta-predicted attribute byte planes are zlib-compressed. Decode reads planes
-  directly from the decompressed payload into the storage the mesh keeps (`SdfMeshStorage`), a host's native
-  blocks or an offline read's arrays, applying the taking group's material ids as the planes are read; a
-  restore takes only the normals and the coarser levels' indices.
-  Both backends draw six floats per vertex and 32-bit indices/materials through `frame/sdf-mesh.hlsli`.
+- **One vertex form, from the store to the region.** A mesh's vertices are coded on its vertex grid
+  (`SdfMeshVertexGrid`, `SdfMesh.VertexGrid`: the whole mesh's box, which every chunk carries, so shared
+  seam vertices code and decode alike): a 21-bit code an axis and a 16:16 octahedral normal word. The
+  region holds a vertex section of the grid's 3x4 transform then three words a vertex (`SdfMeshRegion.VertexWordsOf`,
+  the one decoder `sdfMeshVertexPosition` and `sdfMeshVertexNormal` in `frame/sdf-mesh-words.hlsli`); the probe
+  trace's bottom levels read the first two words as `R16G16B16A16_SNORM` through the header
+  (`GpuAccelerationStructureInputs.TransformOffsetBytes`), the codes' high halves, so a placement starts at a word
+  `SdfMeshVertexGrid.AlignmentWords` allows. The store keeps the same codes (`SdfMeshStoreCodec`, three-byte planes);
+  a checkpoint keeps exact floats. Indices use 16 bits through 65,536 vertices and materials use bytes when their
+  values fit. Delta-predicted attribute byte planes are zlib-compressed. Decode reads planes directly from the
+  decompressed payload into the storage the mesh keeps (`SdfMeshStorage`), a host's native blocks or an offline
+  read's arrays, applying the taking group's material ids as the planes are read; a restore takes only the normals
+  and the coarser levels' indices. Both backends draw 32-bit indices and materials.
   `SdfMeshLibrary.TryLoad` coalesces a set entry's decode across groups and keeps its result with the
   library's bounded meshes. A failed read is removed so a later derivation can be loaded.
   Sound entries can also record that a bake found no surface: a successful store read with a null
@@ -1320,6 +1324,46 @@ laws exercise that boundary.
   until it does. `world.residency` counts the products that took their
   draws (`handed`, with `handed-refused` for the last case) and those
   waiting (`ahead`).
+- **A new program's group succeeds what it is, never what stood at its
+  selector.** A selector is a group's address in one program (a static run's
+  first instance, a dynamic group's slot), which every instance or slot a
+  program gains or loses before it moves. `SdfMeshPathBake.Predecessors` is
+  the one index a restart and a build-thread plan read the previous groups
+  through: a group of the planned group's shape (`SdfMeshBakeGroup.Shape`),
+  its own part's first (`SdfMeshBakeGroup.Part`, the key its emitter names
+  the object by, `SdfProgramBuilder.BeginObject(key)`, mixed with the
+  instance's place in the object), then one at its own binding; failing that,
+  for a group an edit reshaped, the group of its part (or, with no key, at its
+  selector) whose shape no planned group keeps. Reusing the old group object
+  (`Keeps`, `Shifts`, `Renumbers`) needs the same binding
+  (`SdfMeshBakeGroup.SameBinding`), since a running bake samples its selector
+  and the dresser binds its instances; a predecessor of the same geometry bound
+  elsewhere hands the new group its landed product (`Group.TryAdopt`), so no
+  bake or landing follows. The static rung-key memo is the bake's by shape
+  (`RungKeys`), so it outlives a restart. The emitters key their objects by
+  what they are: a placement's copy by the placement and the copy's ordinal
+  in its lattice, a pool registration by its row or by its body and the
+  creation it wears (`WorldPlacementStamper.ObjectKey`).
+- **Every mesh a group draws names its own materials at one offset.** A
+  mesh's triangles carry the material ids of the group whose bake numbered
+  them (`SdfMeshNumbering`: that group's order and whether its field is
+  closed over it, `SdfMeshGeometryBuilder.MaterialsClosed`), and a draw adds
+  its material word to each (`sdfMeshMaterialOf`, and every CPU reader). A
+  group carries the numbering of its product, the mesh it shows while one
+  lands ahead and its kept floor, and the dresser draws each at the offset
+  that numbering shifts onto the group's order (`FrameAccess.MaterialOf`,
+  `FloorMaterialOf`): zero for the same ids, the one difference where every
+  place moved alike (a palette registered before them came or went), never a
+  draw where places moved apart. The doors that take a mesh numbered in
+  another order or move the order under one check it: `Group.TryStandIn` (a
+  predecessor's mesh drawn through the predecessor's own materials until the
+  group's product stands), `TryAdopt`, `TryShift` (a finished group kept with
+  its ids moved alike, no renumbered mesh and no landing) and `Renumber`
+  (whose renumbered mesh takes the draws at once where the old mesh's ids
+  would be misread). A trace numbered apart from the drawn mesh is not traced,
+  since one draw word serves both. The guarantee stops at a palette whose
+  places moved apart (an edit inside one creation's palette): that group's
+  renumbered mesh is out of the frame until it lands.
 - **A body never draws a look whose groups have not all landed.** A body
   that can switch looks (its own body, a suit) rides every form it keeps
   in the program at once, each a stamp-pool registration on slots of its
@@ -1339,8 +1383,17 @@ laws exercise that boundary.
   form leaves the frame (nothing is left to hold), and at a piece the
   region refused, as above. The pool side is
   `WorldCreationInstances.Forms.cs`: a body keeps the form its look wears,
-  every form the bake still draws (`SdfMeshForm.Drawn`), and any form
-  playing its authored leave effect. A view moving nearer a body leaves
+  every other form its look assignment's selectors can choose
+  (`Registration.FormChosen`, for as long as the body stays), every form
+  the bake still draws (`SdfMeshForm.Drawn`), and any form playing its
+  authored leave effect. A switch between kept forms only names another
+  form: no registration comes or goes, so the program is not composed
+  again (`WorldCreationInstances.EmissionRevision`, the emitters' rebuild
+  component, stands) and the bake plans and bakes nothing; the new form
+  takes the draws the next prepared frame its groups stand. Forms that share
+  parts share meshes, since a dynamic group's geometry is its slot's frame
+  with materials by place, so a suit of parts over one chassis holds only
+  what its parts add. A view moving nearer a body leaves
   its geometry program and its set of forms intact. A form whose look plays a leave
   effect lingers past the hand-over (`SdfMeshFormRange.Lingers`, set by
   the pool when the form loses the name while drawn): it is neither
@@ -1562,8 +1615,9 @@ laws exercise that boundary.
   nothing, though they stand off their baked pose (the renumber law in
   `SdfMeshPathBakeLawTests.Rebuild`).
 - **A published mesh is what the store answers.** `SdfMeshLibrary.Store` writes the entry and publishes the baked
-  mesh in the form a decode of that entry gives (`SdfMeshStoreCodec.Conform`: positions on the entry's grid, unit
-  normals through their octahedral words, every other plane exact), without reading the entry back, so a cold bake
+  mesh in the form a decode of that entry gives (`SdfMesh.NativeCopy` through `SdfMeshVertexGrid.Conform`: positions
+  on the vertex grid, normals through their octahedral words, every other plane exact), without reading the entry
+  back, so a cold bake
   draws the mesh a warm boot loads (`AStoredMeshIsWhatItsEntryAnswersWithoutTheEntryBeingRead`), and every store-published mesh's planes
   (positions, indices, normals, triangle materials and every level's) can be let go once nothing has held them for
   `SdfMesh.IdleSeconds` and restored from the entry when a reader holds them again (`SdfMesh.Restore.cs`; the residency's store line reads `mesh-releases`, `mesh-restores`,
@@ -1621,17 +1675,15 @@ laws exercise that boundary.
   power loss leaves. A native checkpoint alone is encoded on its caller into a
   buffer the writer copies out, since its parts may go before the writer runs.
   The finished mesh's write stays on the landing, since a published mesh
-  restores its parts from that entry, and returns the position planes it stored
-  (`SdfMeshStoreCodec.Encode`), which the published native copy conforms to;
-  its bound's enforcement runs on the writer. All products share the store's byte
-  budget. The bake's done line prints hit/miss counts for the three intermediate
-  stages beside its actual GPU dispatch count.
+  restores its parts from that entry (`SdfMeshStoreCodec.Encode`, on the vertex grid the
+  published native copy conforms to); its bound's enforcement runs on the writer. All products
+  share the store's byte budget. The bake's done line prints hit/miss counts for the three
+  intermediate stages beside its actual GPU dispatch count.
 
-  The final codec's quantization (the position grid and octahedral normals)
-  decides what every later run draws. The
-  encoder's fit check, the decode and `Conform` expand quantized positions through `SdfMeshStoreCodec.Expand`,
-  so the encoder's budget holds for what the decode writes and what a cold bake publishes. An edit to what a decode
-  answers for the two lossy planes changes `Conform` in the same change as the decode. The kernels' source
+  The vertex grid (`SdfMeshVertexGrid`, a root of the bake's closure) decides what every later run
+  draws: the encoder, the decode, the native copy's conform and the region's writer all code and
+  decode through it, so what a cold bake publishes is what a warm one loads and what the region
+  draws. The kernels' source
   closure is `passes/sdf-bake-world.hlsli`: their own interface
   (`isa/sdf-mesh-bake.interface.hlsli`, `SdfWorldInterfaces.MeshBakeParameters`:
   a pass block of `SdfWorldPackage.BakeValues` alone, the masks, samples and
@@ -1678,8 +1730,8 @@ laws exercise that boundary.
   they report (`Accounts`): the bake hands it values (a group's selector, counts, outcomes) and never builds or
   writes text itself, so an edit to a line's words, or a new counter, leaves the identity as it was. A new line or
   counter goes in that type. What the bake stores for a line's later use (a group's `Outcome` text) is still
-  its own code. The checkpoint keys also cover their storage format. The final mesh key reads the encoder and its
-  quantization. The store decoder and background GPU scheduler can change independently. An edit to `Puck.Maths` code the contour calls moves the contour
+  its own code. The checkpoint keys also cover their storage format. The final mesh key reads the encoder and the
+  vertex grid it codes on. The store decoder and background GPU scheduler can change independently. An edit to `Puck.Maths` code the contour calls moves the contour
   key and its downstream stages. Comments and checkout paths do not
   change the key, and worktrees of one bake share one set. Appearance is outside the key by construction: the
   closure's program root is `SdfProgram`'s only constructor, the field derivation, which takes no material or screen

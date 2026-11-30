@@ -205,16 +205,25 @@ public sealed partial class SdfMeshPathBake {
     // What a static plan's rung at one tier is keyed by in the store, or that no rung stands there (nothing rides its slot).
     private readonly record struct RungKey(bool Known, bool Exists, SdfMeshGeometry Sealed);
 
-    // A static selector's rung keys at every tier, and the inputs they were planned under: the program, the far distance
-    // and, for a selector whose geometry reads sampled fields, the sampled set. A selector names the same geometry whichever
-    // plan object asks for it, and every retier asks through a freshly planned group, so the memo is the bake's, by selector.
-    private sealed class RungKeys(SdfProgram? program, float far, SdfSampledSet? sampled) {
+    // A static shape's rung keys at every tier, and the inputs they were planned under: the far distance and, for a shape
+    // whose geometry reads sampled fields, the sampled set. A static group's sealed geometry at a tier is its shape (its
+    // geometry before the tier) with that tier appended, whichever program or selector plans it, and every retier asks
+    // through a freshly planned group, so the memo is the bake's, by shape, and outlives a program change that keeps the
+    // shape; Restart forgets the shapes its program no longer plans (ForgetRungKeys).
+    private sealed class RungKeys(float far, SdfSampledSet? sampled) {
         public RungKey[] Keys { get; } = new RungKey[SdfMeshTier.Last + 1];
-        public SdfProgram? Program { get; } = program;
         public float Far { get; } = far;
         public SdfSampledSet? Sampled { get; } = sampled;
     }
-    private readonly Dictionary<int, RungKeys> m_rungKeys = [];
+    private readonly Dictionary<UInt128, RungKeys> m_rungKeys = [];
+
+    // Forgets the rung keys of every shape a new program no longer plans.
+    private void ForgetRungKeys(HashSet<UInt128> shapes) {
+        if (m_rungKeys.Count == 0) { return; }
+        foreach (var shape in m_rungKeys.Keys) {
+            if (!shapes.Contains(item: shape)) { _ = m_rungKeys.Remove(key: shape); }
+        }
+    }
 
     // Whether the store holds a planned group's rung at a tier. A tier decision asks this of every rung it passes over on
     // the way to the one it takes, so a static group answers from its memo of rung keys and plans a rung in full (RungOf)
@@ -230,9 +239,8 @@ public sealed partial class SdfMeshPathBake {
         }
         var readsSampled = (planned.SampledSnapshots.Length > 0);
 
-        if (!m_rungKeys.TryGetValue(key: planned.Selector, value: out var keys) || !ReferenceEquals(objA: keys.Program, objB: m_program) ||
-            (keys.Far != m_farDistance) || (readsSampled && !ReferenceEquals(objA: keys.Sampled, objB: m_sampled))) {
-            m_rungKeys[planned.Selector] = keys = new RungKeys(program: m_program, far: m_farDistance, sampled: (readsSampled ? m_sampled : null));
+        if (!m_rungKeys.TryGetValue(key: planned.Shape, value: out var keys) || (keys.Far != m_farDistance) || (readsSampled && !ReferenceEquals(objA: keys.Sampled, objB: m_sampled))) {
+            m_rungKeys[planned.Shape] = keys = new RungKeys(far: m_farDistance, sampled: (readsSampled ? m_sampled : null));
         }
         ref var key = ref keys.Keys[tier];
         if (!key.Known) {

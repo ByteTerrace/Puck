@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.IO.Hashing;
 using System.Numerics;
-using Puck.SignedDistance.Illumination;
 using Puck.Abstractions.Memory;
 using static Puck.SdfVm.SdfMeshStoreCodec;
 
@@ -141,9 +140,12 @@ internal static class SdfMeshStoreDecoder {
         if (!float.IsFinite(f: cell.LengthSquared()) || (Vector3.Min(value1: cell, value2: Vector3.Zero) != Vector3.Zero)) { throw new InvalidDataException(message: "Invalid contour cell."); }
         var width = cursor.ReadByte();
 
-        if (width is not (2 or 3 or 4)) { throw new InvalidDataException(message: "Invalid position width."); }
-        var low = cursor.ReadVector();
-        var high = cursor.ReadVector();
+        if (width is not (CodeWidth or ExactWidth)) { throw new InvalidDataException(message: "Invalid position width."); }
+        var center = cursor.ReadVector();
+        var half = cursor.ReadVector();
+
+        if (!float.IsFinite(f: (center.LengthSquared() + half.LengthSquared())) || (Vector3.Min(value1: half, value2: Vector3.Zero) != Vector3.Zero)) { throw new InvalidDataException(message: "Invalid vertex grid."); }
+        var grid = new SdfMeshVertexGrid(Center: center, Half: half);
         var x = ReadPlaneBytes(cursor: ref cursor);
         var y = ReadPlaneBytes(cursor: ref cursor);
         var z = ReadPlaneBytes(cursor: ref cursor);
@@ -151,7 +153,7 @@ internal static class SdfMeshStoreDecoder {
         RequireVectorPlanes(width: width, x: x, y: y, z: z);
         var vertices = x.Count;
 
-        if ((storage is not null) && storage.Positions(destination: out var positions, piece: piece)) { DecodeVectors(destination: positions, high: high, low: low, width: width, x: x, y: y, z: z); }
+        if ((storage is not null) && storage.Positions(destination: out var positions, piece: piece)) { DecodePositions(destination: positions, grid: grid, width: width, x: x, y: y, z: z); }
         var normals = 0;
 
         if (cursor.ReadBoolean()) {
@@ -166,7 +168,7 @@ internal static class SdfMeshStoreDecoder {
             z = ReadPlaneBytes(cursor: ref cursor);
             RequireVectorPlanes(width: 4, x: x, y: y, z: z);
             normals = x.Count;
-            if ((storage is not null) && storage.Normals(destination: out var components, piece: piece)) { DecodeVectors(destination: components, high: default, low: default, width: 4, x: x, y: y, z: z); }
+            if ((storage is not null) && storage.Normals(destination: out var components, piece: piece)) { DecodePositions(destination: components, grid: grid, width: ExactWidth, x: x, y: y, z: z); }
         }
         var indices = ReadPlaneBytes(cursor: ref cursor);
 
@@ -207,7 +209,7 @@ internal static class SdfMeshStoreDecoder {
             levels[level] = new SdfMeshLevelShape(Error: error, Indices: levelIndices.Count, Materials: levelMaterials.Count);
         }
 
-        return new SdfMeshPieceShape(BakeCell: cell, Clusters: ReadClusters(cursor: ref cursor, levels: levels, triangles: (indices.Count / 3)), Indices: indices.Count, Influences: blends.Count, Levels: levels, Materials: materials.Count, Members: members, Normals: normals, VertexMembers: vertexMembers, Vertices: vertices);
+        return new SdfMeshPieceShape(BakeCell: cell, Clusters: ReadClusters(cursor: ref cursor, levels: levels, triangles: (indices.Count / 3)), Grid: grid, Indices: indices.Count, Influences: blends.Count, Levels: levels, Materials: materials.Count, Members: members, Normals: normals, VertexMembers: vertexMembers, Vertices: vertices);
     }
     // A piece's clusters, after its levels (SdfMeshStoreCodec.WriteMesh): none for a count of zero; each clustered level's
     // runs must cover that level's triangles exactly.
@@ -250,11 +252,13 @@ internal static class SdfMeshStoreDecoder {
         if (expected != actual) { throw new InvalidDataException(message: "A plane disagrees with the shape its storage was sized by."); }
     }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
-    private static void DecodeVectors(Span<Vector3> destination, int width, Vector3 low, Vector3 high, Plane x, Plane y, Plane z) {
+    // Positions from their planes: a published entry's codes on its grid (SdfMeshVertexGrid.Decode, the decode its native
+    // copy was conformed with), or a checkpoint's exact float bits.
+    private static void DecodePositions(Span<Vector3> destination, int width, SdfMeshVertexGrid grid, Plane x, Plane y, Plane z) {
         RequireLength(expected: x.Count, actual: destination.Length);
         uint px = 0, py = 0, pz = 0;
 
-        if (width == 4) {
+        if (width == ExactWidth) {
             for (var index = 0; (index < destination.Length); index++) {
                 px = Add4(bytes: x.Bytes, count: x.Count, index: index, previous: px);
                 py = Add4(bytes: y.Bytes, count: y.Count, index: index, previous: py);
@@ -262,17 +266,11 @@ internal static class SdfMeshStoreDecoder {
                 destination[index] = new Vector3(x: BitConverter.UInt32BitsToSingle(value: px), y: BitConverter.UInt32BitsToSingle(value: py), z: BitConverter.UInt32BitsToSingle(value: pz));
             }
         } else {
-            var divisor = Steps(width: width);
-            var extentX = (((double)high.X) - low.X);
-            var extentY = (((double)high.Y) - low.Y);
-            var extentZ = (((double)high.Z) - low.Z);
-
             for (var index = 0; (index < destination.Length); index++) {
-                px = ((width == 2) ? Add2(bytes: x.Bytes, count: x.Count, index: index, previous: px) : Add3(bytes: x.Bytes, count: x.Count, index: index, previous: px));
-                py = ((width == 2) ? Add2(bytes: y.Bytes, count: y.Count, index: index, previous: py) : Add3(bytes: y.Bytes, count: y.Count, index: index, previous: py));
-                pz = ((width == 2) ? Add2(bytes: z.Bytes, count: z.Count, index: index, previous: pz) : Add3(bytes: z.Bytes, count: z.Count, index: index, previous: pz));
-                destination[index] = new Vector3(x: Expand(divisor: divisor, extent: extentX, low: low.X, value: px),
-                    y: Expand(divisor: divisor, extent: extentY, low: low.Y, value: py), z: Expand(divisor: divisor, extent: extentZ, low: low.Z, value: pz));
+                px = Add3(bytes: x.Bytes, count: x.Count, index: index, previous: px);
+                py = Add3(bytes: y.Bytes, count: y.Count, index: index, previous: py);
+                pz = Add3(bytes: z.Bytes, count: z.Count, index: index, previous: pz);
+                destination[index] = grid.Decode(x: px, y: py, z: pz);
             }
         }
     }
@@ -283,9 +281,8 @@ internal static class SdfMeshStoreDecoder {
 
         for (var index = 0; (index < plane.Count); index++) {
             var word = previous = Add4(bytes: plane.Bytes, count: plane.Count, index: index, previous: previous);
-            var normal = SdfOctahedral.UnpackSigned(bits: OctahedralBits, word: word);
 
-            destination[index] = new Vector3(x: ((float)normal.X), y: ((float)normal.Y), z: ((float)normal.Z));
+            destination[index] = SdfMeshVertexGrid.DecodeNormal(word: word);
         }
     }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]

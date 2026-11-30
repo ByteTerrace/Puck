@@ -1,7 +1,7 @@
 // The assignment lab (README.md): `solveFinite`'s weighted assignment model, which gives every source one distinct
 // target at the least total cost, repairs its last answer in place when one target closes, and checks a hand-made
 // choice against the same rules. It is booted alone on the stage so the solver and its console verbs iterate without the
-// gallery. The lab will be reached from the gallery's lab wing; the document stands alone until its door is added.
+// gallery.
 //
 // The authored game here is a field commander's: six squads (the sources) take six of eight positions (the targets).
 // A squad's cost for a position is its walk there, plus what poor cover costs a squad of its size, plus a penalty when
@@ -11,6 +11,9 @@
 // Read the answer with `world.state formationReport` (squad letter and position, then work, masks and a status word);
 // `world.state formationManualText` and `world.state formationTwinReport` read the other two. `help formation` lists the
 // verbs.
+//
+// The gallery's lab wing reaches this lab through its door `lab-formation`, and the `arrival` frame 8 m behind where the
+// seat boots leads back there.
 
 schema: "puck.world.definition.v1"
 basis: "../stage"
@@ -18,11 +21,14 @@ documentId: "lab-formation"
 
 import "../still-noon"
 import "lab-standard"
+import "lab-kit"
 
 metadata {
   title: "Assignment lab"
   description: "Weighted assignment of six squads to eight positions: repair when a position closes, manual checks, refusals."
 }
+
+labWayBack(id: "formation", at: [0, 0, 8], yaw: 0)
 
 // The positions: where each stands, how much cover it gives (0 to 3) and the largest squad it holds comfortably.
 let positions = [
@@ -72,6 +78,12 @@ state {
     slot formationOpen = 255
     row { name: "formationSolvedOpen", kind: Int, value: -1, ruleOwned: true }
     row { name: "formationRefusedOpen", kind: Int, value: -1, ruleOwned: true }
+    // What the solver last said: 0 answered, 1 no legal assignment, 2 work budget exhausted (a manual check says 0 legal
+    // or 1 illegal). The solves record it themselves.
+    row { name: "formationVerdict", kind: Int, value: 0, ruleOwned: true }
+    // The least total cost of the standing answer and of the cold comparison, which a solve records when it answers.
+    row { name: "formationCost", kind: Int, value: 0, ruleOwned: true }
+    row { name: "formationColdCost", kind: Int, value: 0, ruleOwned: true }
     // The answer: the position each squad holds, -1 before the first solve.
     for i in range(0, squadCount) {
       row { name: $"formationSquad{i}", kind: Int, value: -1, ruleOwned: true }
@@ -104,6 +116,7 @@ state {
     slot formationTwinOpen = 15
     row { name: "formationTwinSolvedOpen", kind: Int, value: -1, ruleOwned: true }
     row { name: "formationTwinRefusedOpen", kind: Int, value: -1, ruleOwned: true }
+    row { name: "formationTwinVerdict", kind: Int, value: 0, ruleOwned: true }
     for i in range(0, 3) {
       row { name: $"formationTwin{i}", kind: Int, value: -1, ruleOwned: true }
       row { name: $"formationTwinCold{i}", kind: Int, value: -1, ruleOwned: true }
@@ -131,85 +144,77 @@ rule "formation-open-mask" {
 
 // Solves from scratch, repairs after one position closed, or reuses the standing answer, as the certificate allows. It runs
 // on request, and on its own whenever the open mask moves past what the answer was solved for, unless that mask was already
-// refused. A firing the solver refuses rewinds whole, so the previous answer and certificate stand.
+// refused. The solve names a `refusal` slot, so a solver that finds no answer records its verdict there (1 no legal
+// assignment, 2 work budget exhausted) and the firing carries on, with no second rule. The answer, its certificate and
+// its cost stand unless the solve answered. `optimum` records the least total cost of the standing answer.
 rule "formation-solve" {
   when formationRequest == 1 or (formationRequest == 0 and formationOpen != formationSolvedOpen and formationOpen != formationRefusedOpen)
   transform solveFinite(
     budget: 2048,
     variables: squadUnknowns,
     relations: [],
-    assignment: { costs: costs, openTargets: formationOpen, checkpoint: formationCertificate, work: formationWork }
+    assignment: { costs: costs, openTargets: formationOpen, checkpoint: formationCertificate, work: formationWork, optimum: formationCost },
+    refusal: formationVerdict
   )
-  formationSolvedOpen = formationOpen
-  formationRefusedOpen = -1
-  formationStatusText = "SOLVED"
+  if formationVerdict == 0 {
+    formationSolvedOpen = formationOpen
+    formationRefusedOpen = -1
+    formationStatusText = "SOLVED"
+  } else {
+    formationRefusedOpen = formationOpen
+    formationStatusText = "REFUSED NO LEGAL ASSIGNMENT, PREVIOUS ANSWER STANDS"
+  }
   formationEpoch += 1
   formationRequest = 0
 }
 
-// The same gate as the solve. It runs only when the solve was refused: the answer is infeasible for the open positions.
-rule "formation-refused" {
-  when formationRequest == 1 or (formationRequest == 0 and formationOpen != formationSolvedOpen and formationOpen != formationRefusedOpen)
-  formationRefusedOpen = formationOpen
-  formationStatusText = "REFUSED NO LEGAL ASSIGNMENT, PREVIOUS ANSWER STANDS"
-  formationEpoch += 1
-  formationRequest = 0
-}
-
+// A manual check records LEGAL or ILLEGAL through the same slot: 0 for a legal placement, 1 for an illegal one.
 rule "formation-check-manual" {
   when formationRequest == 2
   transform solveFinite(
     variables: manualUnknowns,
     relations: [],
-    assignment: { costs: costs, openTargets: formationOpen, checkOnly: true }
+    assignment: { costs: costs, openTargets: formationOpen, checkOnly: true },
+    refusal: formationVerdict
   )
-  formationManualText = "LEGAL"
+  if formationVerdict == 0 {
+    formationManualText = "LEGAL"
+  } else {
+    formationManualText = "ILLEGAL"
+  }
   formationEpoch += 1
   formationRequest = 0
 }
 
-rule "formation-manual-illegal" {
-  when formationRequest == 2
-  formationManualText = "ILLEGAL"
-  formationEpoch += 1
-  formationRequest = 0
-}
-
+// The cold comparison: the same mask solved into separate rows. A solve that finds nothing leaves its work count at 0.
 rule "formation-cold" {
   when formationRequest == 3
   transform solveFinite(
     budget: 2048,
     variables: coldUnknowns,
     relations: [],
-    assignment: { costs: costs, openTargets: formationOpen, work: formationColdWork }
+    assignment: { costs: costs, openTargets: formationOpen, work: formationColdWork, optimum: formationColdCost },
+    refusal: formationVerdict
   )
+  if formationVerdict != 0 {
+    formationColdWork = 0
+  }
   formationEpoch += 1
   formationRequest = 0
 }
 
-rule "formation-cold-refused" {
-  when formationRequest == 3
-  formationColdWork = 0
-  formationEpoch += 1
-  formationRequest = 0
-}
-
-// A budget of one counted operation cannot finish a solve, so the solver refuses with "unknown" rather than claiming
-// there is no assignment, and the standing answer is untouched. It names no certificate, so it cannot reuse the saved
-// matching and has to solve from scratch.
+// A budget of one counted operation cannot finish a solve, so the solver records "unknown" rather than claiming there is
+// no assignment, and the standing answer is untouched. It names no certificate, so it cannot reuse the saved matching and
+// has to solve from scratch.
 rule "formation-starved" {
   when formationRequest == 4
   transform solveFinite(
     budget: 1,
     variables: squadUnknowns,
     relations: [],
-    assignment: { costs: costs, openTargets: formationOpen }
+    assignment: { costs: costs, openTargets: formationOpen },
+    refusal: formationVerdict
   )
-  formationRequest = 0
-}
-
-rule "formation-starved-refused" {
-  when formationRequest == 4
   formationRefusedOpen = formationOpen
   formationStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS ANSWER STANDS"
   formationEpoch += 1
@@ -243,6 +248,11 @@ rule "formation-report" {
   formationReport += 48 + (formationColdWork / 10) % 10
   formationReport += 48 + formationColdWork % 10
   formationReport += 32
+  formationReport += 107
+  formationReport += 48 + formationCost / 100
+  formationReport += 48 + (formationCost / 10) % 10
+  formationReport += 48 + formationCost % 10
+  formationReport += 32
   formationReport += 111
   for j in range(0, positionCount) {
     formationReport += 48 + (formationOpen / weights[j]) % 2
@@ -267,19 +277,17 @@ rule "formation-twin-solve" {
     budget: 512,
     variables: twinUnknowns,
     relations: [],
-    assignment: { costs: twinCosts, openTargets: formationTwinOpen, checkpoint: formationTwinCertificate, work: formationTwinWork }
+    assignment: { costs: twinCosts, openTargets: formationTwinOpen, checkpoint: formationTwinCertificate, work: formationTwinWork },
+    refusal: formationTwinVerdict
   )
-  formationTwinSolvedOpen = formationTwinOpen
-  formationTwinRefusedOpen = -1
-  formationTwinStatusText = "SOLVED"
-  formationTwinEpoch += 1
-  formationTwinRequest = 0
-}
-
-rule "formation-twin-refused" {
-  when formationTwinRequest == 1 or (formationTwinRequest == 0 and formationTwinOpen != formationTwinSolvedOpen and formationTwinOpen != formationTwinRefusedOpen)
-  formationTwinRefusedOpen = formationTwinOpen
-  formationTwinStatusText = "REFUSED FEWER OPEN POSITIONS THAN TWINS, PREVIOUS ANSWER STANDS"
+  if formationTwinVerdict == 0 {
+    formationTwinSolvedOpen = formationTwinOpen
+    formationTwinRefusedOpen = -1
+    formationTwinStatusText = "SOLVED"
+  } else {
+    formationTwinRefusedOpen = formationTwinOpen
+    formationTwinStatusText = "REFUSED FEWER OPEN POSITIONS THAN TWINS, PREVIOUS ANSWER STANDS"
+  }
   formationTwinEpoch += 1
   formationTwinRequest = 0
 }
@@ -292,14 +300,9 @@ rule "formation-twin-cold" {
     budget: 512,
     variables: twinColdUnknowns,
     relations: [],
-    assignment: { costs: twinCosts, openTargets: formationTwinOpen }
+    assignment: { costs: twinCosts, openTargets: formationTwinOpen },
+    refusal: formationTwinVerdict
   )
-  formationTwinEpoch += 1
-  formationTwinRequest = 0
-}
-
-rule "formation-twin-cold-refused" {
-  when formationTwinRequest == 3
   formationTwinEpoch += 1
   formationTwinRequest = 0
 }

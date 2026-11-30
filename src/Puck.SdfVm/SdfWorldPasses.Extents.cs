@@ -38,17 +38,60 @@ public sealed partial class SdfWorldPasses {
     }
 
     private sealed partial class Entry {
-        private SdfViewSnapshot Snapshot {
-            get {
-                var view = View;
-                var views = view?.Residency.Frame?.Views;
+        private SdfViewSnapshot Snapshot => (TrySnapshot(snapshot: out var snapshot) ? snapshot : default);
+        // The view's snapshot in its residency's frame, false while the instance resolves no view or its residency has
+        // no frame holding one.
+        private bool TrySnapshot(out SdfViewSnapshot snapshot) {
+            var view = View;
+            var views = view?.Residency.Frame?.Views;
 
-                return ((views is { Count: > 0 }) ? views[Math.Min(val1: view!.Value.View, val2: (views.Count - 1))] : default);
+            snapshot = ((views is { Count: > 0 }) ? views[Math.Min(val1: view!.Value.View, val2: (views.Count - 1))] : default);
+            return (views is { Count: > 0 });
+        }
+        // The ceiling the graph's storage is allocated at, which the revision covers with the fragment's choice; the grid
+        // moves inside it (CurrentScale). It follows the ceiling the view asks for (SdfViewSnapshot.RenderCeiling) up at
+        // once and down only once the lower ceiling has stood for AllocationShrinkFrames frames, so a live ceiling sweep
+        // below what the graph holds moves the grid and rebuilds nothing, as the dynamic resolution's grid does, and the
+        // storage a lower ceiling leaves unused goes back in one rebuild once the sweep settles. A view whose fragment
+        // changes with the ceiling (one that does not reconstruct over time leaves its native fragment for the
+        // reconstructing one, SdfWorldPackage.Fragment) takes the asked ceiling at once, since it rebuilds anyway.
+        private double Ceiling {
+            get {
+                var unresolved = !TrySnapshot(snapshot: out var snapshot);
+                var asked = snapshot.RenderCeiling;
+                var temporal = snapshot.Quality.Temporal;
+                var reconstructs = snapshot.Reconstructs;
+
+                lock (m_allocationGate) {
+                    // An instance that resolves no view keeps what it allocated (Revision keeps its counts the same way),
+                    // and one not resolved yet allocates nothing it would hold past its first resolution.
+                    if (unresolved) { return ((m_allocated > 0d) ? m_allocated : asked); }
+                    if ((m_allocated <= 0d) || (temporal != m_allocatedTemporal) || (!temporal && (reconstructs != m_allocatedReconstructs)) || (asked > m_allocated)) {
+                        (m_allocated, m_allocatedTemporal, m_allocatedReconstructs, m_lowerFrames, m_lowerFrame) = (asked, temporal, reconstructs, 0, Frame);
+                    } else if (asked < m_allocated) {
+                        if (m_lowerFrame != Frame) {
+                            m_lowerFrame = Frame;
+                            if (++m_lowerFrames >= AllocationShrinkFrames) { (m_allocated, m_allocatedReconstructs, m_lowerFrames) = (asked, reconstructs, 0); }
+                        }
+                    } else {
+                        m_lowerFrames = 0;
+                    }
+                    return m_allocated;
+                }
             }
         }
-        // Ceiling and temporal reconstruction choose the fragment and its storage. The revision covers both; the resolved
-        // scale moves only the grid inside it (SdfViewSnapshot.RenderGrid).
-        private double Ceiling => Snapshot.RenderCeiling;
+        // The allocation's state (Ceiling): its ceiling (zero before the first), the fragment choice it was made for, and
+        // the frames the asked ceiling has stood below it, counted once a frame.
+        private readonly Lock m_allocationGate = new();
+        private double m_allocated;
+        private bool m_allocatedTemporal;
+        private bool m_allocatedReconstructs;
+        private int m_lowerFrames;
+        private long m_lowerFrame = -1;
+        // The frames a lower ceiling stands before the graph is rebuilt at it.
+        private const int AllocationShrinkFrames = 600;
+        // The allocation ceiling, as the temporal epoch reads it: history restarts only when the graph's storage does.
+        public double AllocatedCeiling => Ceiling;
 
         // Whether the view's graph converts its scene light for the display (SdfWorldPackage.WithDisplay): every view but
         // one published as light for a window (Unexposed) or for a sky layer (GeometryOnly), whose consumer exposes it.
@@ -71,7 +114,9 @@ public sealed partial class SdfWorldPasses {
                     ? BloomQuality.Off : snapshot.BloomQuality);
             }
         }
-        public double CurrentScale => Snapshot.RenderGrid;
+        // The grid inside the allocation: the view's own, which its ceiling bounds, and the allocation bounds too while an
+        // instance that resolves no view keeps the allocation it had.
+        public double CurrentScale => Math.Min(val1: Snapshot.RenderGrid, val2: Ceiling);
         public double RenderedScale { get; set; }
         public float CurrentSharpness => ((RequestsTemporal || Snapshot.Reconstructs) ? Snapshot.UpscaleSharpness : 0f);
         public float RenderedSharpness { get; set; }

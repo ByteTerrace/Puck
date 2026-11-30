@@ -96,7 +96,8 @@ public static class SdfMeshRecord {
     public const int IndexWord = 13;
     /// <summary>The mesh's index count.</summary>
     public const int IndexCountWord = 14;
-    /// <summary>The word the mesh's first vertex sits at.</summary>
+    /// <summary>The word the mesh's vertex section starts at: its grid's header (<see cref="SdfMeshVertexGrid"/>), then
+    /// its vertices.</summary>
     public const int VertexWord = 15;
     /// <summary>The mesh's attribute flags (<see cref="NormalsFlag"/>, <see cref="MaterialsFlag"/>,
     /// <see cref="SkinFlag"/>, <see cref="WorldMaterialFlag"/>, <see cref="ClipFlag"/>) in its low bits, and the draw's
@@ -121,8 +122,9 @@ public static class SdfMeshRecord {
     public const int FrameSlotWord = 18;
     /// <summary>The word the mesh's members sit at.</summary>
     public const int SkinWord = 19;
-    /// <summary>The words of one vertex: its position and its normal, as floats.</summary>
-    public const int VertexWords = 6;
+    /// <summary>The words of one vertex: its position's codes on its mesh's grid and its normal's octahedral word
+    /// (<see cref="SdfMeshVertexGrid"/>).</summary>
+    public const int VertexWords = 3;
     /// <summary>The words of one member in a mesh's members: its slot offset, its position and its orientation.</summary>
     public const int MemberWords = 8;
     /// <summary>The words of one skinned vertex: first member, second member and share, and three half gradients with padding.</summary>

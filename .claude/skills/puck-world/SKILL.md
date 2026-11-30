@@ -51,8 +51,12 @@ what one Moth basis used to hold: `stage.puck` is the set's world settings
 (floor, sun, sky, air, gravity, bodies, spawn points, inspection cameras) and
 imports `player.puck`, which expands the standard player module
 (`worlds/standard/player/player.puck`, `player(avatar)`) with the Moth's
-contract (`avatars/moth/contract.puck`: her body and two suits, each a form with
-its kit tuning, camera offsets and granted actions); her avatar document
+contract (`avatars/moth/contract.puck`: her body and her suits, each a form with
+its kit tuning, camera offsets and granted actions). The stamp pool keeps every
+form a body's look selectors can choose resident beside the one it wears
+(`WorldCreationInstances.Forms.cs`), so a switch composes no program and bakes
+nothing; each selectable look is that much resident geometry, shared where the
+forms share parts. Her avatar document
 (`avatars/moth/moth.puck`) holds her look rows, gait curves, followers and the
 rules that ease her actions' hooks into poses, beside `suits.puck`, `body.puck`
 and `head.puck`, her creations. The player module owns the kits, the `suit`

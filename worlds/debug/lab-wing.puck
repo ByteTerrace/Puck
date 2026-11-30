@@ -19,7 +19,7 @@ let labDoors = map(labWingPlan, lab => portalOf(
   id: $"lab-{lab.id}",
   x: bayX(lab.bay),
   y: galleryFloor[0],
-  z: tileZ(labWingRow),
+  z: tileZ(lab.row),
   yaw: 0,
   site: galleryFrame,
   parent: "gallery",

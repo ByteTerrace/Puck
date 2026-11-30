@@ -247,12 +247,13 @@ public sealed class SdfViewExposures {
             if (m_views[index].MeterEv == m_views[index].HeldEv) { m_views[index].Adapting = false; }
         }
     }
-    // A cut can show its own measured light immediately. When the volume first replaces a traced fallback in
-    // an already presented shot, ease from that shot's light. Hold all seven values together across a missed read.
+    // A view that holds a sample keeps it across a cut until the device answers the cut (TrySampleCamera's holding), then
+    // eases from it, as it does when the volume's probes first replace a camera's own trace in a presented shot; a view
+    // with no sample takes its first at once. All seven values hold together across a missed read.
     private void SampleCamera(int index, SdfMeshIrradiance irradiance, SdfViewSnapshot view, bool cut) {
         Span<Vector3> light = stackalloc Vector3[6];
 
-        var sampled = irradiance.TrySampleCamera(fresh: m_views[index].SampleOwed, light: light, position: view.Camera.Position, skyVisibility: out var airLight, source: out var source);
+        var sampled = irradiance.TrySampleCamera(fresh: m_views[index].SampleOwed, holding: m_views[index].Sampled, light: light, position: view.Camera.Position, skyVisibility: out var airLight, source: out var source);
 
         if (sampled) {
             if (m_views[index].SampleOwed) {

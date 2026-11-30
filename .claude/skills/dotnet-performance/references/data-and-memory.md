@@ -379,7 +379,11 @@ the frees that end a burst stay committed until something else frees.
 `MimallocAllocator`'s owner thread runs an unforced `mi_collect` every
 `MimallocAllocator.PurgePeriod` to carry those purges out off the working
 threads, and sets `page_commit_on_demand` so a size class's page (512 KiB or
-4 MiB) commits as its blocks are used rather than whole. Its option indices
+4 MiB) commits as its blocks are used rather than whole. A thread's emptied pages
+go back to the arenas only on that thread, so a job-pool worker going idle returns
+its own (`MemoryAccount.ReturnThreadMemory`, an unforced collection of the calling
+thread's heap, `IAllocatorStatistics.ReturnThreadPages`), as the bake's workers
+do. Its option indices
 are the 3.3 header's and are set only on that minor version: a new library
 build rereads them (`mi_option_get` by index against the header) before the
 guard moves. Native slack that remains after this is live blocks pinning

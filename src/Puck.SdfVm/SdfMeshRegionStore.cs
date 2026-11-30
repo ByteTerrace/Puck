@@ -435,9 +435,10 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_owed.Sync();
         }
     }
-    // A placement of a mesh's words from a first word: its vertices, triangle materials, indices and skin, in that order.
+    // A placement of a mesh's words from a first word: its vertex section, triangle materials, indices and skin, in that
+    // order.
     private static SdfMeshRegionMesh PlacementAt(SdfMesh mesh, int vertexWord) {
-        var materialWord = (vertexWord + (mesh.VertexCount * SdfMeshRecord.VertexWords));
+        var materialWord = (vertexWord + SdfMeshRegion.VertexWordsOf(mesh: mesh));
         var indexWord = (materialWord + SdfMeshRegion.MaterialWordsOf(mesh: mesh));
         var skinWord = (mesh.VertexMembers.IsEmpty ? 0 : (indexWord + SdfMeshRegion.IndexWordsOf(mesh: mesh)));
 

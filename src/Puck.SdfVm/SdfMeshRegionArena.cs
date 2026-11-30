@@ -494,7 +494,7 @@ public sealed class SdfMeshRegionArena : IDisposable {
                 : ((standing - m_placedWords) <= Math.Max(val1: (PackedShare * NamedWords), val2: m_retainedSlackWords)));
 
             if (done || (moves >= (GpuRegion.MaxMoves - 1)) || ((movedWords + words) > MostCompactionWords)) { break; }
-            if (!m_ranges.TryAllocate(count: ((ulong)words), start: out var start)) {
+            if (!m_ranges.TryAllocate(alignment: SdfMeshVertexGrid.AlignmentWords, count: ((ulong)words), start: out var start)) {
                 highest = Math.Max(val1: highest, val2: (word + words));
                 continue;
             }
@@ -550,10 +550,12 @@ public sealed class SdfMeshRegionArena : IDisposable {
     // that holds one is in neither refusal set (Refused, AheadRefused). A placed mesh leaves both here, whichever name
     // placed it, and a refusal is recorded only after a TryPlace that failed or a Forget.
     private bool TryPlace(SdfMesh mesh, bool product = false) {
-        // A range is at least one word, so a mesh without words still has a place of its own.
+        // A range is at least one word, so a mesh without words still has a place of its own. Every placement starts at a
+        // word the vertex grid's alignment allows, so a vertex section's header (the ray hardware's geometry transform)
+        // lies at a 16-byte address.
         var words = ((ulong)Math.Max(val1: 1, val2: SdfMeshRegion.PlacedWordsOf(mesh: mesh)));
 
-        if (!m_ranges.TryAllocate(count: words, start: out var start)) { return false; }
+        if (!m_ranges.TryAllocate(alignment: SdfMeshVertexGrid.AlignmentWords, count: words, start: out var start)) { return false; }
         // The grant's address and held limits and the diagnostic cap constrain the same lowest-run admission.
         if (((start + words) > ((ulong)LimitWords)) || (product && !FitsHeld(start: start, words: words)) ||
             ((m_admissionBytes is { } cap) && ((start + words) > (cap / sizeof(uint))))) {

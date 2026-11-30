@@ -40,6 +40,22 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// <summary>Gets the program ordinal of the first instance the group holds, or -1 for the world group, which holds
     /// none: the instance a host names the group's draw by.</summary>
     public int FirstInstance => ((m_instances.Count > 0) ? m_instances[0] : -1);
+    /// <summary>Gets what the group is, as its emitter names it across programs: its first instance's part key
+    /// (<see cref="SdfInstanceRange.Part"/>), zero for a group of no keyed object. Unlike <see cref="Selector"/>, which
+    /// addresses the group within its own program, it stays the same when instances or slots before the group come or go.</summary>
+    public ulong Part { get; private set; }
+
+    /// <summary>Returns whether another program's group is bound where this one is: the same selector, kind, slot and
+    /// instances, which a bake still running samples and the dresser binds, so only such a group keeps another's bake.</summary>
+    /// <param name="other">The other group.</param>
+    /// <returns>Whether the bindings agree.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="other"/> is <see langword="null"/>.</exception>
+    public bool SameBinding(SdfMeshBakeGroup other) {
+        ArgumentNullException.ThrowIfNull(argument: other);
+
+        return ((Selector == other.Selector) && (Dynamic == other.Dynamic) && (Slot == other.Slot) && (Instances == other.Instances) &&
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_instances).SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: other.m_instances)));
+    }
     /// <summary>Gets whether the group's shapes all carry glass materials (<see cref="SdfProgram.IsGlassRange"/>): its
     /// mesh draws in the glass pass over the opaque image rather than in the mesh pass, casts its authored shadow and lights no
     /// probe. A glass instance never bakes with an opaque one, so a static group is glass or opaque whole; a dynamic
@@ -316,6 +332,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         var replanned = create(arg1: group.Selector, arg2: false);
 
         replanned.Instances = group.Instances;
+        replanned.Part = group.Part;
         // The planned box: a group the bake has begun has narrowed Low and High to the surface it last sampled, which a
         // moved field can leave.
         replanned.Low = group.PlannedLow;
@@ -438,6 +455,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             staticRun = (instance.IsDynamic ? null : group);
             // A bound past the reach bakes over the reach instead, which the geometry then holds.
             group.Clamped |= (radius != instance.Radius);
+            if (group.m_instances.Count == 0) { group.Part = instance.Part; }
             group.m_instances.Add(item: index);
             group.Geometry.AppendInstance(instance: index, program: program, sampled: sampled, transforms: transforms);
             if (instance.IsDynamic) {

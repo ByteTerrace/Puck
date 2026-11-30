@@ -182,7 +182,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         var ceiling = settings.Ceiling(view: view);
         var enabled = settings.Enabled(view: view);
         var mode = (!enabled ? "off" : ((state.Pin > 0f) ? $"pin {RenderScaleName(scale: state.Pin)}" : "auto"));
-        var grid = ((enabled && (controller.Grid > 0d)) ? controller.Grid : WorldDynamicResolution.GridOf(ceiling: ceiling, scale: ceiling));
+        var grid = settings.Grid(view: view);
         var signal = (enabled ? controller.Signal : WorldDynamicResolutionSignal.Off);
 
         return string.Create(CultureInfo.InvariantCulture,
@@ -875,7 +875,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.render-scale",
             forms: WorldRenderScaleForms,
-            description: $"Controls view resolution: {WorldRenderScaleForms.Spelling}. No argument echoes ceiling, saved quality floor, grid and signal. A pin is session-only and must lie between the floor and ceiling; auto releases it and resumes the policy from its grid. Sweeps inside the same ceiling allocate nothing. Defaults are off; the floor is Quarter unless a view's quality or tier authors another.",
+            description: $"Controls view resolution: {WorldRenderScaleForms.Spelling}. No argument echoes ceiling, saved quality floor, grid and signal. A pin is session-only and must lie between the floor and ceiling; auto releases it and resumes the policy from its grid. A pin or a ceiling at or below what a view's graph holds moves its grid and allocates nothing; a raised ceiling rebuilds the graph once, and a lowered one gives its storage back once it has stood a while. Defaults are off; the floor is Quarter unless a view's quality or tier authors another.",
             handler: (context, args) => {
                 settings.ReadQuality(definition: server.ReadView(context: context).Definition);
                 if (!WorldRenderScaleCommand.TryParse(args: in args, command: out var command, refusal: out var refusal)) {

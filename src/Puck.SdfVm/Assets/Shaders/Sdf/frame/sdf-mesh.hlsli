@@ -186,13 +186,9 @@ int sdfMeshHitFrameSlot(SdfMeshHit hit) {
 uint sdfMeshIndexAt(uint record, uint k) {
     return sdfMeshWord(sdfMeshRecordWord(record + SDF_MESH_INDEX_WORD) + k);
 }
-// The first word of a draw's vertex `vertex`, the vertex an index of its mesh names.
-uint sdfMeshVertexWord(uint record, uint vertex) {
-    return (sdfMeshRecordWord(record + SDF_MESH_VERTEX_WORD) + (SDF_MESH_VERTEX_WORDS * vertex));
-}
-// The first word of the vertex a draw's index `k` names.
-uint sdfMeshVertexAt(uint record, uint k) {
-    return sdfMeshVertexWord(record, sdfMeshIndexAt(record, k));
+// The word a draw's mesh's vertex section starts at (sdfMeshVertexPosition, sdfMeshVertexNormal).
+uint sdfMeshVertexSection(uint record) {
+    return sdfMeshRecordWord(record + SDF_MESH_VERTEX_WORD);
 }
 // The first of a skinned vertex's SDF_MESH_SKIN_VERTEX_WORDS words (SdfMeshRecord.SkinVertexWords): its first member,
 // then its second member and share, its gradient's X and Y, and its gradient's Z (SdfMeshInfluence).
@@ -226,7 +222,7 @@ float3 sdfMeshWorldDirection(uint record, float3 v) {
 }
 // The object position of the vertex a draw's index `k` names.
 float3 sdfMeshObjectPosition(uint record, uint k) {
-    return asfloat(sdfMeshWords3(sdfMeshVertexAt(record, k)));
+    return sdfMeshVertexPosition(sdfMeshVertexSection(record), sdfMeshIndexAt(record, k));
 }
 // A world direction under the draw's carry rotation (SDF_MESH_CARRY_ROTATION_WORD).
 float3 sdfMeshCarryDirection(uint record, float3 v) {
@@ -403,9 +399,9 @@ float3 sdfMeshDisplaced(uint record, float3 p, bool previous, inout float3 norma
 // its normal rows), and its portal carry. The normal is meaningful only for a mesh that carries normals.
 void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out float3 normal) {
     SdfMeshPose pose = sdfMeshPoseOf(record);
-    uint word = sdfMeshVertexWord(record, vertex);
-    normal = asfloat(sdfMeshWords3(word + 3u));
-    float3 object = sdfMeshDisplaced(record, asfloat(sdfMeshWords3(word)), false, normal);
+    uint section = sdfMeshVertexSection(record);
+    normal = sdfMeshVertexNormal(section, vertex);
+    float3 object = sdfMeshDisplaced(record, sdfMeshVertexPosition(section, vertex), false, normal);
     object = sdfMeshSkinCurrent(record, vertex, object, normal, sdfMeshPoseScale(pose));
     position = sdfMeshCarryPoint(record, mul(object, pose.basis) + pose.origin);
     normal = sdfMeshCarryDirection(record, mul(normal, pose.normals));

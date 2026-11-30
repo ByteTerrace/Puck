@@ -156,6 +156,13 @@ the lead machine's own work as well gets a lane at once. Its display is an
 external 2560 by 1440 panel, not the Deck's own, so its readings are judged
 against no device bar until it runs the Deck's native configuration.
 
+On the lead machine, Antigravity is a partner beside Claude's agents (the
+owner's ruling, while Codex is unavailable there; the partner machines have only
+Claude): its coding lanes are used liberally, because it often brings its own
+ideas, and it takes the hazard reviews where a review pays, without a review of
+every change. A wave the lead briefs mostly to Claude is a routing lapse to
+correct at the next launch.
+
 What worked with a partner this round: hand it a pushed branch and a brief with
 the exact checks and conditions, and have it report before and after under the
 same conditions with the clock and render scale recorded. A partner pushes only
@@ -167,16 +174,11 @@ names literally); both are AGENTS.md working rules now.
 The queue, ranked by what limits the bars:
 
 1. **The per-pixel pipeline** (below, and the [frame budget](frame-budget.md)): the gallery's world node is 20 to 27 ms against 16.7 ms whatever content is shown. Measure on a partner with the clock and render scale recorded.
-2. **Continuity across a program restart** (below): the stand-in that draws through its own material table.
+2. **The swap and restart continuity, to verify** (below): a suit swap is a rebinding of resident forms, and a restart pairs groups by what they are and draws stand-ins through their own materials; the lead's runs in the Moth lab decide it.
 3. **Memory** (below): the ranked byte audit, none landed.
-4. **One suit system that keeps both lines of work.** Two efforts built the Moth's suits side by side, and the module system the owner chose holds only the first:
-   - *The modules* (`worlds/debug/avatars/moth/suits/`): a suit composed from parts, `suitPrototype(id, colors, head, chest, legs, jetpack)` over a shared chassis, with Suit C built that way. They replace the prototype suits.
-   - *The bell suit and armour layers*, built in the prototype on the `moth/suit-b` and `moth/armor-pieces` branches: Suit B's central bell jetpack (egg shell and dome on a charcoal yoke of straps, a bulging ivory collar over a steel bell nozzle with a cyan glow, steel fins in cyan side vents, the pack on one slot of its own), its chest, waist, thigh and knee plates, round chrome heel nozzles and oval-panel boots, all tuned so the stride clears the pack; and the armour-piece authoring, `piece { layer, lane, at }` on a shape, which sheds layer by layer (pack and pauldrons first, the hood last), lets a child piece ride its parent off and part in flight, and takes single pieces off by a body lane such as `armourDamage` without taking limbs.
-   - *What main holds:* the modules, with `moth-bell` standing on the Suit C parts; the armour-piece engine (`ShapePieceDocument`, `CreationPieceSlots`, `WorldFormPieces`, `WorldCreationInstances.Detach`, `pieceLayerSeconds`, the `forms-held-on` readout) and the head's eye fix (the eye white and its opening no longer move, so blinks and swaps start no operand bakes), all live. The bell's geometry and the piece declarations themselves live only on those two branches.
-   - *The work:* port Suit B as its own head, chest, legs and jetpack modules, and give every module part its `piece` layer and lane, so each suit sheds in layers and takes damage piece by piece. Keep the rules the bell was built to: no cutter on its own moving slot, one slot per rigid plate, and a warm swap with no operand bakes and no frame-thread allocation storm.
-5. **Constraint solvers follow-ups:** a shared publish helper for the three solver transforms (about 30 duplicated lines), an optional output slot for an optimum's cost, an option to record a refusal without a second rule, wing doors for the formation, loadout and seating labs, and the counting and optimization algebras for "legal, best, another equally good" queries.
-6. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
-7. **Tooling:** `tests/Puck.World.Server.Tests` does not compile (`WorldRuleMixedDocumentTransactionLawTests` passes floats where a newer signature takes another type); `world.gpu-timing` records no clock; `world.reload` reports "source unchanged" after some lab edits.
+4. **Constraint solvers follow-ups:** the knapsack counts its best choices and reads another back; what remains is the [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model), each with the check named there. The lab wing has no free bay left for another door: the assignment lab's stands on a pier between two bays, so another lab needs a second row or a wider wing.
+5. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
+6. **Tooling:** one observed case is the source watch: a World that watches its sources reloads an edit on its own, and an explicit `world.reload` after it answers "source unchanged", which is true but reads as a failure; the answer should name the loop (`world.iteration` #n) that already took the edit. `world.reload` reports "source unchanged" after some lab edits. A probe over the Moth lab's import closure (a numeric edit to each source, with the compile cache directory named as the World names it) found no edit that moved the composed document without moving the content pin `WorldReloadDoor` compares, so the cause is not in the compile or composition proofs (`CompileInputs`, `WorldCompileSession`, `WorldDefinitionFileSource.TryComposeChainBytes`). What it leaves: an edit to a file no compile reads (a comment, an unused `let`, a document the running World never started), a reload that reads another checkout's file than the one edited, or a file the loaded definition reads beside the document (machine content, voice sets) that the pin does not cover. The next occurrence should record the edited file and whether the importer's compile reads it.
 
 ### The gallery frame: where the next push starts
 
@@ -229,47 +231,73 @@ this measures against. A fused views and filter pass measured slower (one heavy
 kernel lost occupancy across the program-specialized jobs); its work is
 preserved on `agy/pixel-views` and is not a design to resume as it stands.
 
-**The suit swap and moving cutters.** The frame thread no longer allocates
-through a swap (the bake memoizes each selector's rung keys, and an operand-cut
-group is planned again only once its cutter settles), so a swap costs one small
-eye bake. Each swap still drops about three frames to 33 ms with the CPU idle:
-GPU bursts (that bake, mesh landing, shadow redraw) at a lowered clock in a
-light scene. A swap is also a whole program change (body, mech and scout are
-separate creations), so owned forms resident ahead of the switch, bake work
-paced into the GPU time a frame leaves, and the clock behaviour above are the
-structural answers. The Moth's eyes are the white intersected with an eye
-opening on its own slot, which makes every eye a moving-cutter group; a cut
-that moves often belongs at render time, not in a re-meshed bake.
+**The suit swap.** A body keeps resident every form its look's selectors can
+choose, beside the one it wears (`WorldCreationInstances.Forms.cs`), so a swap
+only names another kept form: no registration comes or goes, the program is not
+composed again (`WorldCreationInstances.EmissionRevision`) and the bake plans
+and bakes nothing; the new form takes the draws the next prepared frame its
+groups stand. Forms built of shared parts share their meshes, so a suit costs
+what its parts add. The bake work a cold boot still owes runs under the
+background budget the frame leaves (`SdfGpuWorkBudget`), and the head's eyes no
+longer cut on a moving slot. What a swap still does is the hand-over itself:
+two forms' rows restaged, the shadow cascades redrawn for the changed body, and
+the clock behaviour above. To verify in the Moth lab
+(`worlds/debug/labs/moth.puck`, settled, `moth.suit` cycling through every
+form): no `[sdf.mesh-bake] start` line and no program build per swap
+(`world.counters sdf.mesh-cache` `groups-baked` and the composition's build
+count unchanged), `world.residency` `forms-handed` one more per swap, and frame
+times at the bar through the cycle. The cost to read beside it: the dormant
+forms' groups and bytes on `world.residency`'s forms line, and the rest pose
+the dormant forms write while the body moves.
 
-**The Moth's suits are being rebuilt as a module system** (the owner's ruling): a suit is composed from components (chassis, head, chest, legs, jetpack, each its own file under `worlds/debug/avatars/moth/suits/`), and it replaces the prototype suits in `suits.puck` entirely; the old mech and scout carry no weight. The bell suit (Suit B) and the head's eye fix (the eye white and its opening no longer move, so blinks and swaps start no operand bakes) were built in the prototype and are ported into the module system, not dropped, when the module branch merges.
+**Engine flaws seen this round, still open:** the gallery entrance's haze, the
+blocky reflection inside its doorway and a floating black blob seen through
+it; a shimmer around both glass lifts seen from the tree, unnamed: if a
+presented burst from the tree with `world.temporal off` shows it gone, it is
+the resolve's eight-frame window at the lifts' thin glass silhouettes (each
+jitter phase covers other pixels of glass and of what stands behind), and
+otherwise the glass lookup, whose interfaces past the nearest gather afresh at
+each frame's jittered receiver; the views reading the irradiance volume's
+relights before they finish ([illumination](illumination.md#after-the-gpu-trace)
+owes the published table); and a live render-scale change still costs every
+view's probe lookup its history, since `sdfProbeHistoryReads` reads the
+preceding render's entries only at an equal grid, so each cell gathers afresh
+in the frame after any grid change, a likely share of the 70 to 100 ms frame
+(unmeasured) and of the floor's shift. The probe histories are moving to one
+world-space cache a residency, which ends the grid's part.
 
-**Engine flaws seen this round, all open:** a lighting rebuild is shown while
-in progress (the whole ground brightens and turns bluer for two frames on a
-suit swap with the sky unchanged; the live-scale floor shift and the camera-cut
-flash are the same class); the whole scene brightens and fades back over about
-four frames after a camera reframe; the gallery entrance's haze, the blocky
-reflection inside its doorway and a floating black blob seen through it; a
-shimmer around both glass lifts seen from the tree; live scale still drops a
-frame of 70 to 100 ms on each change because indirect light and shadow
-cascades are world-space.
-
-**Continuity across a program restart (open, unmerged work on `codex/restart-continuity`).** A suit swap or a reload is a program change, and the frames after it can draw less than the frame before: on main the Moth lab's look-stage walls vanish for a frame or two about 1.2 s after a swap, when the leaving form retires and the program recomposes. Static groups are keyed by `-(first instance + 1)`, so a change in the worn creation's instance count shifts every later selector, and the restart paired old and new groups by selector. The branch pairs by geometry and holds a stand-in until a tier at least as fine lands. Its first form kept the walls but drew stand-ins through the new group's material table (walls orange, floor teal, skin purple for 3-10 ticks); requiring equal materials and the same surface then left groups with no stand-in at all (bell to mech blanked the walls and the body for 2 frames) while one mis-coloured case remained. Neither form is mergeable. The design the review pointed to: a stand-in keeps drawing the old group's mesh through the old group's own material table until the new group's product lands, so continuity never depends on the new group's table. The review evidence is in the branch's and the partner's reports; a coarse box on the first bake after a reload did not reproduce there.
+**Continuity across a program restart.** A reload or a population change is a program change. A restart pairs each new group with what it is, never with what stood at its selector (`SdfMeshPathBake.Predecessors`: its shape, its emitter's part key, and for a reshaped group its part's predecessor), and every mesh a group draws names its own materials at one offset (`SdfMeshNumbering`), so a stand-in draws the old mesh through the old group's own materials and a group whose palette only moved keeps its meshes with no landing ([the bake reference](../../.claude/skills/rendering/references/mesh-bake.md)). To verify in the Moth lab: the look-stage walls, the floor and the body through `world.reload` of an unchanged document and of an edit to one creation, with captures each frame after the reload; `world.residency`'s `handed` and `ahead` and no hole (`holes` zero) on the floor line. What remains open: a palette whose places move apart inside one creation (an edit reordering its materials) renumbers its groups' meshes, which are out of the frame until their triangle materials land. The fix at that cause is meshes numbered by place with a per-draw material map in the draw records, which changes the mesh library's variants and the store codec, so it goes to the mesh store's owner.
 
 **Memory against the 8 GiB host bar.** A D3D12 device allocation is charged to
 the process's commit, so device bytes come off private bytes one for one
 (gallery: about 8.5 GiB private, of which about 5.6 GiB driver-mapped device
-memory and about 3.2 GiB host memory). The largest savings a code audit found,
-none landed: shadow glass-extinction sums at 64 bits a channel where 32 hold
-(about 450 MB); shadow anchors no view reads kept for 240 uploads
-(`SdfWorldShadows.AnchorKeptUploads`, 0.3 to 0.6 GB); glass sums sized for
-every tile where only glass tiles are written (about 250 MB); mesh vertices at
-24 bytes where the drawn mesh is already on a 16-bit grid with octahedral
-normals, 32-bit indices and a 32-bit material word a triangle (about 0.4 GB
-resident, half of every cold bake's bytes); the 8-phase history window at 100
-bytes a pixel; the array pool keeping arrays to 1 MiB on the large-object heap
-(`RentedArrays.MaxPooledBytes`); the native allocator collecting only its own
-thread (`MimallocAllocator`); and draw records held in several copies
-(`SdfMeshRows`, the irradiance snapshots, the dynamic transforms).
+memory and about 3.2 GiB host memory). Built from a code audit's list, each owing
+`host.memory families 0` and `world.residency` readings before and after: a
+cascade's glass extinction in one wrapping 32-bit word a channel
+(`sdfShadowOpticalAccumulate`; 16 bytes a texel with colour where it held 28); an
+anchor no view reads giving its layers back after `SdfWorldShadows.AnchorKeptUploads`
+(16 uploads) whatever room the pool shows; the mesh region's 12-byte vertex
+(`SdfMeshVertexGrid`, where it held 24); no pooled array on the large-object
+heap (`RentedArrays.MaxPooledBytes`, 64 KiB); and every idle job-pool worker
+returning its thread heap's free pages (`MemoryAccount.ReturnThreadMemory`).
+Still open:
+- Glass sums sized for every tile where only glass tiles are written (about
+  250 MB) and the 8-phase history window at 100 bytes a pixel, both the resolve
+  lane's storage.
+- A triangle's material word is 32 bits in the region at every level, where a
+  palette index fits 16 (8 for most meshes, as the store already keeps them): a
+  third or more of what the vertices still hold, read through `sdfMeshWord` at
+  `SDF_MESH_TRIANGLE_MATERIAL_WORD`.
+- Draw records held in several copies: each `SdfMeshRows` row keeps its base
+  and its staged draw (`Cell.Base`, `Cell.Draw`), the tables keep their staged
+  draws, and the irradiance volume its scene snapshot (`m_snapshotDraws`) and
+  the previous scene's draws (`m_diagnosticDraws`). Size it from a reading of
+  the draw counts before changing it.
+- The probe histories as one world-space cache a residency
+  ([the frame budget's options](frame-budget.md#options-weighed)): at the
+  current four-pixel cell an allocation is 17 words a cell, about 15 MB at 2560
+  by 1440, so a view's two lookups hold about 60 MB in their two allocations
+  each, and a nested view a share of that.
 
 ### The first lanes
 
@@ -641,8 +669,11 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
-**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign; it
-leads the list below until the owner changes it.
+**The current focus** (the owner's ruling, which overrides the order below until the owner changes it): the engine's
+flaws and performance, with the avatar's module work and the state system's solvers, which they are tied to. The visual
+pass waits; no pairing session runs on the RTX 4070 for now.
+
+**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign.
 The owner sequenced it on the next session's start: item 4 runs on the RTX 4070 first, item 2 on the RTX 2060 beside it, then
 item 3 with the board games' performance and memory solved; item 1 starts only after that, and item 5 waits.
 
@@ -2494,7 +2525,8 @@ check; this packet holds the defects beside it.
   words, appearance section and instructions, under claims (`SdfProgram.Storage.cs`,
   `SdfCompositionFrameSource.ProcessStorage`); and the probe cache's tables and entry arenas
   (`PublishArena` with an allocator, `ProbeData` naming its blocks by registry index).
-  `RentedArrays` keeps only the shared pool's buckets; its large pool is gone. What still
+  `RentedArrays` keeps only the shared pool's buckets, to `RentedArrays.MaxPooledBytes` (64 KiB,
+  below the large-object threshold), so no pooled array lives on the LOH. What still
   allocates large managed arrays:
   - The presentation field's evaluator (`SdfFieldEvaluator`, built per rebuild by
     `WorldQueryField.PartOf`) compiles its stream (`CompiledInstruction[]`, about 28 MB, which
@@ -2515,8 +2547,10 @@ check; this packet holds the defects beside it.
 - [medium] **Read the native allocator's slack on the RTX 2060's route.** The 2060 read 1.83 GB
   committed against 810 MB named, with 8.6 GB reserved, when freed ranges were decommitted only by
   a later free and every size class committed its whole page. `MimallocAllocator`'s owner thread
-  now decommits expired ranges every `MimallocAllocator.PurgePeriod`, and pages past a slice
-  commit as their blocks are used. Check: committed native memory tracks the named owners within
+  now decommits expired ranges every `MimallocAllocator.PurgePeriod`, pages past a slice
+  commit as their blocks are used, and every job-pool and bake worker going idle returns its own
+  heap's emptied pages to the arenas (`MemoryAccount.ReturnThreadMemory`), which no other thread's
+  collection reaches. Check: committed native memory tracks the named owners within
   a stated slack on the same route (`host.memory`'s native row and its residual). If the slack
   that remains is live blocks pinning mostly empty pages, give the large long-lived stores (mesh
   payloads, the irradiance volume) a heap of their own, apart from the bake's short-lived
