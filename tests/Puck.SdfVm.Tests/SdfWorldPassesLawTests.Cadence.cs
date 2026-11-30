@@ -168,7 +168,7 @@ public sealed partial class SdfWorldPassesLawTests {
         rig.SettleLighting();
         for (var sample = 0; (sample < SdfWorldPackage.TemporalPeriod); sample++) { rig.Produce(); }
         rig.Produce();
-        Assert.True(condition: rig.Stood());
+        Assert.True(condition: rig.Stood(), userMessage: SdfCadenceMoves.Describe());
     }
     [Fact]
     public void CadenceCanBeDisabledAndDoesNotAllocateOnAStillView() {
