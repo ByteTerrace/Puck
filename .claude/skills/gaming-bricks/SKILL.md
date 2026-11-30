@@ -28,9 +28,22 @@ change.
   [Machine hosting runtime](../../../docs/emulation/shared/machine-hosting.md) owns
   the host contract; both Post `embedding` stages
   exercise it without a worker, renderer or audio device.
-- Keep firmware identity separate from startup mode. `MachineBootMode.Fast` skips startup without discarding the
-  selected image; AGB still executes runtime BIOS services from that image. Explicit low-level diagnostic inputs
-  remain supported. HGB images derive in process through `HgbFirmware.GetImage` and `BootRomBuilder` in the core package; `DerivedBytes` counts cache hits, misses and time. The AGB BIOS uses that same cache through `AgbFirmwareCompiler`; a miss needs LLVM clang and ld.lld from machine setup. Shared discovery lives in `ChildProcess.FindExecutable` (PATH, standard installations and the setup's explicit tool directory overrides), also used by DXC and Rust guests. A machine preparation failure becomes that instance's named refusal (`MachineLease.Refused`), never a World boot failure (`WorldMachineHost.TryPrepareInstances`), and the next rebuild (`world.reload`) prepares it again. Player publishing and `world prepare` prewarm it, so shipped players need no compiler. No firmware output is committed.
+- Keep firmware identity separate from startup mode. `MachineBootMode.Fast` skips
+  startup without discarding the selected image; AGB still executes runtime BIOS
+  services from that image. Explicit low-level diagnostic inputs remain supported.
+- Firmware is a derived cache, never committed. HGB images derive in process
+  (`HgbFirmware.GetImage`, `BootRomBuilder`) and the AGB BIOS through
+  `AgbFirmwareCompiler`, both in `DerivedBytes`, which counts hits, misses and
+  time; an AGB miss needs LLVM clang and ld.lld from
+  [machine setup](../../../docs/development/contributing.md#setting-up-a-machine),
+  found through `ChildProcess.FindExecutable` (PATH, standard installations and
+  the setup's tool directory overrides, shared with DXC and Rust guests); a
+  missing compiler's diagnostic links that setup (`ToolchainBuild.Setup`). A
+  machine preparation failure becomes that instance's named refusal (`MachineLease.Refused`), never a World boot failure
+  (`WorldMachineHost.TryPrepareInstances`), and the next rebuild (`world.reload`)
+  prepares it again. Player publishing and `world prepare` prewarm the cache, so
+  shipped players need no compiler. [rom-forge](../rom-forge/SKILL.md#boot-roms)
+  maps the generators.
 - Keep floating point and host timing beyond a one-way presentation seam.
 - Express console differences through capability gates (a named question on
   `ConsoleModelExtensions`), not forked SM83 cores and not a revision switch inside
@@ -136,15 +149,15 @@ Each is detailed in [references/hardware-and-oracles.md](references/hardware-and
   derive them from the modeled `AgbLinkCable` partner, never from ambient state,
   update the reference, and close the gap in
   [open items](../../../docs/plans/machines-and-cartridges.md#open-items).
-- **Tests never depend on a commercial ROM or a retail BIOS** (owner ruling). A
-  stage, test or CI step runs on committed sources and the fetched homebrew and
-  test-cartridge corpora, and a stage whose only input is a licensed image is
-  deleted, not kept (a retail-BIOS control inside a stage runs only when `--bios`
-  names one by hand). A commercial ROM or retail BIOS is a local, by-hand input to
-  a diagnostic (`--render`, `--bios`) and stays out of the repository, its builds,
-  packages, logs and commit messages. A
-  world device boots one only as the owner's local default: the git-ignored
-  folder's own `folder.json`, written by `machine.default` (`puck-world`,
+- **Tests never depend on a commercial ROM or a retail BIOS** (AGENTS.md, test
+  requirements). A stage, test or CI step runs on committed sources and the
+  fetched homebrew and test-cartridge corpora, and a stage whose only input is a
+  licensed image is deleted, not kept (a retail-BIOS control inside a stage runs
+  only when `--bios` names one by hand). A commercial ROM or retail BIOS is a
+  local, by-hand input to a diagnostic (`--render`, `--bios`) and stays out of
+  the repository, its builds, packages, logs and commit messages. A world device
+  boots one only as the owner's local default: the git-ignored folder's own
+  `folder.json`, written by `machine.default` (`puck-world`,
   [engagement](../puck-world/references/engagement.md)), so nothing committed
   names it.
 
@@ -160,30 +173,39 @@ resolver; `MicroRoms` and `OracleProbes` author only their probe programs.
 2. Read the relevant hardware contract and inspect the current implementation,
    stage registry (`PostStages.cs` in each Post project), and Post README. Do not
    infer timing from names or old stage counts.
-3. Make the smallest hardware-model change that explains the evidence. Keep
-   clock conversions exact, event ordering explicit, and snapshots complete.
-4. Show the change working by running the Post stages it reaches in Release
-   (below), or by booting a cartridge that exercises it. Diagnostic flags
-   (`--stat-trace`, `--render`, `--cosim`) explain a run; they are not a verdict.
-   Add a self-checking stage only where running cannot show the behavior.
+3. Fix the hardware model at the cause the evidence names. Keep clock
+   conversions exact, event ordering explicit, and snapshots complete.
+4. Show the change working by running the filtered Post stages it reaches in
+   Release (below; a lane runs them when its brief names them, and otherwise
+   files them as a verification request), or by a cartridge the lead plays in a
+   World. Diagnostic flags (`--stat-trace`, `--render`, `--cosim`) explain a
+   run; they are not a verdict. Add a self-checking stage only where running
+   cannot show the behavior.
    No file records an expected outcome: a corpus ROM that fails today fails its
    stage on every run until the emulator is corrected, and
    [the machines plan](../../../docs/plans/machines-and-cartridges.md#open-items) tracks them.
 5. Report the exact commands, selected stages and asset-gated skips.
 
-## Test a hosted machine with the debugger
+## Read a hosted machine
 
-Start a headless worktree World with devices none and use the debug world's
-[machine debugger](../../../worlds/debug/addons.md#machine-debugger). Set its screen,
-body and hardware RAM range while run is zero, pose the driver beside the screen
-from the host, then set run=1. It uses ordinary engagement and player input folding,
-checks native progress, compares neutral/held RAM, restores a checkpoint, compares
-two program traces, and swaps/ejects through provider operations. Read each machine's
-summary and per-check ticks, host.log and machineDebuggerViolations; use world.addons
-for last/peak/total fuel. Run=2 plays runtime segments; run=3 fuzzes a seeded window.
+A hosted-machine check boots a World, so it is the lead's: a lane files it as a
+verification request. It runs headless with `--devices none` on a gallery root,
+whose rental and toybox stations host the bricks and the Deck, never on the
+debug world (AGENTS.md).
+
+The [machine debugger](../../../worlds/debug/addons.md#machine-debugger) addon
+and its `machine-debugger-tests.puck` scenarios are mounted only by the debug
+world (the scenarios declare `basis: "debug"`), so they wait until a gallery root
+or a lab mounts them. In such a world: set its screen, body and hardware RAM
+range while run is zero, pose the driver beside the screen from the host, then
+set run=1. It uses ordinary engagement and player input folding, checks native
+progress, compares neutral/held RAM, restores a checkpoint, compares two program
+traces, and swaps/ejects through provider operations. Read each machine's summary
+and per-check ticks, host.log and machineDebuggerViolations; use world.addons for
+last/peak/total fuel. Run=2 plays runtime segments; run=3 fuzzes a seeded window.
 No game addresses or title knowledge belongs in this guest.
 
-The debug world runs 30 world ticks per second, about two native frames per segment. A
+A segment covers one world tick, a few native frames. A
 screen shows both (the worker queues every native frame and the screen takes the one
 due when it presents), and a press reaches the machine at the offset inside the tick it
 was captured at. `machine.state` reports each machine's `nativeFrames`, `stagedFrames`
@@ -192,8 +214,8 @@ machine's rate, for a screen large enough that the screens' rate lever asks for 
 frame), `timedInputs` (controller changes taken inside segments), `backpressure` and
 worker `busyMs` (host time, never state):
 `busyMs` over the wall time between two reads is the share of real time it needs. It is
-a timing reading, so it is taken only on a quiet machine; `nativeFrames` per segment
-is a count any machine can read. `running` says whether the host advances the machine
+a timing reading, so it is taken only in the lead's quiet window; `nativeFrames` per
+segment is a count any machine can read. `running` says whether the host advances the machine
 now, and `attention` why not when a machine authors one: `unattended` is a machine
 suspended because nobody stands near a screen that shows it or is engaged on one
 ([machine hosting](../../../docs/emulation/shared/machine-hosting.md#queued-screen-machine-hosting)),
@@ -204,10 +226,10 @@ lanes of 16-bit IO registers); the inherited default peeks zero and hides live R
 The focused hardware-access law checks nonzero bytes and native progress after restore.
 
 The authored machine-debugger-tests.puck runs bundled diagnostic cartridges, with a
-withheld-input responsive failure as a negative control. All default cartridges also
-need a live headless pass: a diagnostic passing does not prove an arbitrary game handles
-a particular button. Record from boot before any addon steps when investigating a
-failure with replay.drive; the addon receipt and machine inputs reproduce the check.
+withheld-input responsive failure as a negative control. A diagnostic passing does not
+prove an arbitrary game handles a particular button, so the default cartridges also
+need a live headless pass. Record from boot before any addon steps when investigating
+a failure with replay.drive; the addon receipt and machine inputs reproduce the check.
 
 ## Run it
 
@@ -227,8 +249,7 @@ lists every skip. Report stage and skip counts from stdout; exit 0 alone does
 not prove a stage ran. Exit 0 is pass or skip, 1 a failed check (a corpus ROM that does
 not pass included), 2 infrastructure. `tests/Puck.HumbleGamingBrick.Tests` and
 `tests/Puck.AdvancedGamingBrick.Tests` run their battery with an empty corpus cache,
-so CPU suites cover the self-contained stages (and the cores they check). The
-`Puck.*.Post` harnesses are outside the 100% coverage denominator.
+so CPU suites cover the self-contained stages (and the cores they check).
 
 ## Load references selectively
 
@@ -271,5 +292,5 @@ so CPU suites cover the self-contained stages (and the cores they check). The
 | [`rendering`](../rendering/SKILL.md) | The renderer, SDF and shaders that present a machine's framebuffer; the emulator itself has no GPU path. |
 | [`input`](../input/SKILL.md) | The host side of a machine's buttons: bindings, input modes, the Menu tap that becomes an engaged machine's Start. |
 | [`media`](../media/SKILL.md) | The host side of a machine's sound: the mixer, speaker rows that bind a machine's audio, the output device. |
-| [`rom-forge`](../rom-forge/SKILL.md) | Authoring or compiling the cartridge under test — `puck.cartridge.v1`, the `.puck` DSL, or the native CGB/AGB compilers, rather than the emulator core executing it. |
-| [`verification`](../verification/SKILL.md) | The landing bar, building before testing, and reading a flaky versus failing leg. |
+| [`rom-forge`](../rom-forge/SKILL.md) | Authoring or compiling the cartridge under test — `puck.cartridge.v1`, the `.puck` DSL, or the native cgb/dmg, agb and Deck compilers, rather than the emulator core executing it. |
+| [`verification`](../verification/SKILL.md) | Building before testing, leases, and reading a flaky versus failing leg. |
