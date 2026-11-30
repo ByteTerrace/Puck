@@ -89,7 +89,13 @@ document directory.
 bare reports the mean per recording and the mean per frame over each node's
 last 32 completed submissions. A skipped pass contributes zero to its per-frame
 mean. Rows show the sample count and the last submission that timed the pass.
-A row is stale once all its samples have left the window. The inspector's FPS and timing
+A row is stale once all its samples have left the window. Each readout (bare, `timeline` and `summary`)
+opens with two lines: `gpu-clock:` gives the adapter's graphics clock over the span of the window it covers (its
+median and range, its share of the adapter's highest clock, and the adapter's utilization, read every 100 ms by
+`AdapterTelemetryRecorder` while any timing demand stands), and `render-scale:` gives the world view's mode, grid
+and ceiling. Under vsync a driver lowers the clock until a light scene only just makes the frame interval, so a clock
+under 80% of the maximum means the milliseconds read high, and the line says so; with no adapter provider it says
+`unavailable` and why. The inspector's FPS and timing
 rows follow that toggle. Timing starts off and creates no timestamp objects or
 commands until requested; dynamic resolution (see [Graphics options](#graphics-options))
 also requests them while it reads the views' GPU frame time, in which case the
