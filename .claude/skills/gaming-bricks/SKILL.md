@@ -39,7 +39,8 @@ change.
   found through `ChildProcess.FindExecutable` (PATH, standard installations and
   the setup's tool directory overrides, shared with DXC and Rust guests); a
   missing compiler's diagnostic links that setup (`ToolchainBuild.Setup`). A
-  machine preparation failure becomes that instance's named refusal (`MachineLease.Refused`), never a World boot failure
+  machine preparation failure becomes that instance's named refusal
+  (`MachineLease.Refused`), never a World boot failure
   (`WorldMachineHost.TryPrepareInstances`), and the next rebuild (`world.reload`)
   prepares it again. Player publishing and `world prepare` prewarm the cache, so
   shipped players need no compiler. [rom-forge](../rom-forge/SKILL.md#boot-roms)
