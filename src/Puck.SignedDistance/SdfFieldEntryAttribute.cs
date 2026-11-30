@@ -44,11 +44,11 @@ public readonly record struct SdfShaderAction(string? Code, SdfShaderOperands Op
 
     /// <summary>The map reader's arm that writes each named state from its shared formula.</summary>
     internal static SdfShaderAction Map(params (string State, SdfFormula Formula)[] writes) => Write(MapState, loads: true, dual: true, writes);
-    /// <summary>The rigid fold reader's arm that writes each named state from its shared formula. The gradient walk's fold
-    /// reader holds its point as a dual, so the same call resolves to the formula's dual overload.</summary>
+    /// <summary>The rigid fold reader's arm that writes each named state from its shared formula.</summary>
     internal static SdfShaderAction Rigid(params (string State, SdfFormula Formula)[] writes) => Write(RigidState, loads: false, dual: false, writes);
-    /// <summary>The part reader's arm that writes each named state from its shared formula.</summary>
-    internal static SdfShaderAction Part(params (string State, SdfFormula Formula)[] writes) => Write(MapState, loads: false, dual: true, writes);
+    /// <summary>The part reader's arm that writes each named state from its shared formula. Only the scalar walks read
+    /// compiled parts; the gradient walk answers their instances through the map reader.</summary>
+    internal static SdfShaderAction Part(params (string State, SdfFormula Formula)[] writes) => Write(MapState, loads: false, dual: false, writes);
 
     /// <summary>The same arm with hand-written statements ahead of it: a guard, or a value the formula reads.</summary>
     internal SdfShaderAction After(string statements, SdfShaderOperands operands = SdfShaderOperands.None) =>

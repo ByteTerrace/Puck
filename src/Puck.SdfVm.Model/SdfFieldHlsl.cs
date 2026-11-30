@@ -11,7 +11,7 @@ public static class SdfFieldHlsl {
     internal static IReadOnlyList<ShaderDeclaration> Declarations { get; } = [
         Dispatch("map", "SDF_OP", SdfFieldOps.ShaderActions, marksUncovered: true),
         Dispatch("rigid", "SDF_OP", SdfFieldOps.RigidShaderActions),
-        Dispatch("parts", "SDF_OP", SdfFieldOps.PartShaderActions, marksUncovered: true),
+        Dispatch("parts", "SDF_OP", SdfFieldOps.PartShaderActions),
         new ShaderDeclaration(Path: Directory + "sdf-field-op-formulas.hlsli", Generate: () => Banner + SdfFieldOps.GenerateFormulasHlsl()),
         new ShaderDeclaration(Path: Directory + "sdf-field-op-dual.hlsli", Generate: () => Banner + SdfFieldOps.GenerateDualFormulasHlsl()),
         new ShaderDeclaration(Path: Directory + "sdf-field-relief-formulas.hlsli", Generate: () => Banner + SdfFieldReliefRows.GenerateFormulasHlsl()),
@@ -32,7 +32,7 @@ public static class SdfFieldHlsl {
     /// <returns>The HLSL text.</returns>
     public static string FingerprintText() => string.Concat(Declarations.Select(static file => file.Generate()));
 
-    // A walk that carries the gradient reader's derivatives (map, parts) marks a sample uncovered in every arm that does
+    // The walk that carries the gradient reader's derivatives (map) marks a sample uncovered in every arm that does
     // not keep them (SdfShaderAction.Dual), so the bake answers that sample's gradient by its stencil instead.
     private static ShaderDeclaration Dispatch<T>(string name, string prefix, Func<IEnumerable<(T, SdfShaderAction)>> read, bool marksUncovered = false) where T : struct, Enum =>
         new(Path: $"{Directory}sdf-field-{name}.hlsli", Generate: () => Emit(prefix, read(), marksUncovered));
