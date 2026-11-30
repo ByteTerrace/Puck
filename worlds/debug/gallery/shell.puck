@@ -1242,8 +1242,7 @@ let shellPlanterBlocked = concat(
 function shellPlanterClear(x) = (count(
   shellPlanterBlocked,
   span => overlaps([(x - galleryTile), (x + galleryTile)], span)
-) ==
-  0)
+) == 0)
 let shellPlanters = filter(
   concat(
     map(filter(shellPlanterBays, x => shellPlanterClear(x)), x => { x: x, y: 0, z: tileZ(wallRowSouth), yaw: 0 }),
