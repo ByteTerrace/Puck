@@ -3289,6 +3289,14 @@ frame and the pixel-pass gap at locked clocks.
 - Full GPU-based validation at the standard stops after the Direct3D 12
   caller-stated layouts and batched submission: the attempted run did not
   complete.
+- [medium] `SdfMeshOcclusion.RecordEarly` sets `VisibleCleared` and drops
+  `SeedVisible` while it records the visible set's clear and seed copy, not
+  when that recording submits. A recording abandoned after `RecordEarly`
+  leaves the next one reading a visible buffer no command initialized. The fix
+  is to note that the clear and copy were recorded, commit `VisibleCleared`
+  and drop the seed only when the recording submits, and forget the note when
+  a stage abandons it (the same abandoned-recording class as buffer
+  retirement).
 
 ### Linux bring-up
 
@@ -3401,6 +3409,11 @@ and the standard's ink are built ([what is built](ink.md#what-is-built)).
 - [low] The material cut now shares the contour's crease threshold. A chamfer
   whose faces meet between that threshold and the old one has not been looked
   at since; capture one material seam there.
+- [low] An idea from an earlier cel lane, never landed: a cel style keeps the
+  continuous diffuse on its shade side and steps only the lit side's light on
+  the form, so shading reads as a form and not as a flat band. `world.toon off`
+  should also turn off a material's own cel style. Judge both against the
+  current ink and cel shading before building either.
 
 ### Temporal shimmer and cadence flicker
 
@@ -3476,6 +3489,12 @@ the debug world:
 - [low] An opening's emission reaches every scope that shades, since no peak
   bounds the luminance it shows; a bound from the window's exposure share would
   let a view out of its reach stand.
+- [medium] Posing at the occlusion floor, an idea from an earlier lane (G5)
+  that never landed: a creation that every view's sight hides (behind a wall,
+  through no portal) poses and refreshes at its cheapest tier, since nobody
+  sees it. Today hidden creations pose at their distance's rate. Cost: a cut
+  frame is rated with the previous frame's cameras, so a pose is at most one
+  floor period old when it comes into view.
 
 ### Depth of field
 
