@@ -10,6 +10,9 @@
 #define SDF_DYNAMIC_TRANSFORMS
 #define SDF_GLASS_REFLECTIONS_PASS
 #define SDF_GLASS_TILES_WRITTEN
+// The glass shading pass's glass-bounds detail row, which this kernel records in first (SdfGlassRecorder.WorkDetails;
+// frame/sdf-glass-bounds.hlsli).
+#define SDF_GLASS_BOUNDS_DETAIL 6u
 #include "../isa/sdf-glass.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-visibility.hlsli"
@@ -87,14 +90,14 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     sdfGlassTilesRW.GetDimensions(words, stride);
 
     uint capacity = sdfGlassTileCapacity(words);
-    uint tile = sdfGlassTilesRW[sdfGlassTileListWord(capacity, (pushedIndex.index + group.x))];
+    uint tile = SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileListWord(capacity, (pushedIndex.index + group.x)), SdfGlassSiteTileList);
 
     uint slot;
 
     // A tile the pool held no slot for has no sums, so no front face, and the shading shades none of its pixels. Its cells
     // keep an earlier frame's records, as an unlisted tile's do; a neighbour's pixel weighs one only where it lies on that
     // pixel's own face (sdfViewsScreenRead).
-    if ((tile >= capacity) || !sdfGlassSlotOf(sdfGlassTilesRW[sdfGlassTileSlotWord(capacity, tile)], slot)) {
+    if ((tile >= capacity) || !sdfGlassSlotOf(SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileSlotWord(capacity, tile), SdfGlassSiteTileSlot), slot)) {
         return;
     }
 
@@ -113,13 +116,16 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 
         // The cell's representative this frame, or its last pixel along an axis the extent cuts short.
         uint2 pixel = min(((cell * cellEdge) + phase), (extent - 1u));
+
+        SDF_GLASS_BOUNDS_AT(pixel);
+
         uint4 record = sdfGlassReflectionTrace(pixel, slot, extent, rays);
         uint word = (4u * sdfViewsReflectionCell(cell, 0u, cellEdge));
 
-        sdfGlassReflectionsRW[word] = record.x;
-        sdfGlassReflectionsRW[word + 1u] = record.y;
-        sdfGlassReflectionsRW[word + 2u] = record.z;
-        sdfGlassReflectionsRW[word + 3u] = record.w;
+        SDF_CHECKED(sdfGlassReflectionsRW, word, SdfGlassSiteReflectionWrite) = record.x;
+        SDF_CHECKED(sdfGlassReflectionsRW, (word + 1u), SdfGlassSiteReflectionWrite) = record.y;
+        SDF_CHECKED(sdfGlassReflectionsRW, (word + 2u), SdfGlassSiteReflectionWrite) = record.z;
+        SDF_CHECKED(sdfGlassReflectionsRW, (word + 3u), SdfGlassSiteReflectionWrite) = record.w;
     }
     if (WaveActiveAnyTrue(rays != 0u)) {
         puckCountDetail(SdfGlassReflectionRaysDetail, rays, 0u, 0u, 0u, 0u);
