@@ -69,8 +69,8 @@ public sealed class SdfResolveDeviceLawTests {
         Check(color: native, value: 1f, width: RenderWidth, x: 8, y: 8);
 
         // Eight equally weighted grays 0/7 .. 7/7 have mean 1/2. At phase zero the current neighborhood is black;
-        // at phase seven it is white. Neither phase may clamp the other seven out of a stationary window. Its old
-        // receiver is a surface while these taps miss: a static silhouette can sample different identities per phase.
+        // at phase seven it is white. Neither phase may clamp the other seven out of a stationary window. Under a
+        // displaced camera the window's receiver is a surface these taps miss, so the pixel shows this phase alone.
         foreach (var phase in new[] { 0u, 7u }) {
             var stationary = Run(extension: extension, height: RenderHeight, services: services,
                 sharpness: 1f, width: RenderWidth, stationaryPhase: phase);
@@ -82,11 +82,15 @@ public sealed class SdfResolveDeviceLawTests {
             Check(color: disoccluded, value: (phase / 7f), width: RenderWidth, x: ((phase == 0u) ? 2u : 13u), y: 8);
         }
 
+        // A history that gathered no weight shows this frame's samples, so a poisoned one shows what a finite one does.
+        var unweighted = Run(extension: extension, height: RenderHeight, services: services,
+            sharpness: 1f, width: RenderWidth, poisonedHistory: ((Half)0.5f));
+
         foreach (var poison in new[] { Half.NaN, Half.PositiveInfinity, Half.NegativeInfinity }) {
             var recovered = Run(extension: extension, height: RenderHeight, services: services,
                 sharpness: 1f, width: RenderWidth, poisonedHistory: poison);
 
-            Assert.Equal(actual: recovered, expected: native);
+            Assert.Equal(actual: recovered, expected: unweighted);
         }
         var history = Run(extension: extension, height: RenderHeight, services: services,
             sharpness: 1f, width: RenderWidth, poisonCurrent: true);
@@ -184,28 +188,21 @@ public sealed class SdfResolveDeviceLawTests {
 
         if (seededHistory) {
             for (var pixel = 0; (pixel < (width * height)); pixel++) {
-                // The surface is planar (sdfHistoryWord): word w of every pixel lies in plane w.
+                // The surface is planar (frame/sdf-history-surface.hlsli): word w of every pixel lies in plane w.
                 int Address(uint word) => checked((int)((((word * width) * height) + pixel) * sizeof(uint)));
-                // A miss's identity and ray distance are zero; its eight samples of finite history have full weight.
-                var offset = Address(word: 1u);
-
-                BinaryPrimitives.WriteUInt32LittleEndian(destination: historyInputBytes.AsSpan(start: offset),
-                    value: (((uint)BitConverter.HalfToUInt16Bits(value: ((Half)8f))) << 16));
+                // A miss's identity and ray distance are zero; its receiver word holds a full period's weight, the
+                // weight field's largest step.
+                BinaryPrimitives.WriteUInt32LittleEndian(destination: historyInputBytes.AsSpan(start: Address(word: 1u)), value: (0x3Fu << 14));
                 if (stationaryPhase.HasValue) {
-                    // The window shares the surface's planar layout in its own buffer.
+                    // The window shares the surface's planar layout in its own buffer: a phase's color over its coverage
+                    // as a shared-exponent word, and the phases word every phase present at full coverage.
                     void Write(uint word, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(
                         destination: windowBytes.AsSpan(start: Address(word: word)), value: value);
-                    var tap = MathF.Exp(x: -4.08f);
-                    var weight = ((1f + (2f * tap)) * (1f + (2f * tap)));
 
-                    BinaryPrimitives.WriteUInt32LittleEndian(destination: historyInputBytes.AsSpan(start: Address(word: 0u)), value: 1u);
-                    Write(word: 0u, value: ((1u << ((int)SdfWorldPackage.TemporalPeriod)) - 1u));
+                    BinaryPrimitives.WriteUInt32LittleEndian(destination: historyInputBytes.AsSpan(start: Address(word: 0u)), value: (displacedCamera ? 1u : 0u));
+                    BinaryPrimitives.WriteUInt32LittleEndian(destination: historyInputBytes.AsSpan(start: Address(word: 2u)), value: uint.MaxValue);
                     for (var phase = 0u; phase < SdfWorldPackage.TemporalPeriod; phase++) {
-                        var first = (SdfWorldPackage.HistoryWindowOffset + (phase * SdfWorldPackage.HistorySampleWords));
-
-                        // A phase's color as a shared-exponent word, then full coverage as UNORM16 under its weight.
-                        Write(word: first, value: SharedExponentGray(gray: (phase / 7f)));
-                        Write(word: (first + 1u), value: (0xFFFFu | (((uint)BitConverter.HalfToUInt16Bits(value: ((Half)weight))) << 16)));
+                        Write(word: phase, value: SharedExponentGray(gray: (phase / 7f)));
                     }
                 }
             }
@@ -399,7 +396,7 @@ public sealed class SdfResolveDeviceLawTests {
             recorder.EndCommandBuffer(commandBufferHandle: command);
             services.QueueSubmitter.SubmitAndWait(commandBufferHandles: [command]);
             var colors = readback.Read(format: GpuPixelFormat.R16G16B16A16Float, height: height, width: width,
-                sourceImageHandle: (poisonCurrent ? historyOutput!.ImageHandle : output.ImageHandle), sourceLayout: GpuImageLayout.General);
+                sourceImageHandle: (temporal ? historyOutput!.ImageHandle : output.ImageHandle), sourceLayout: GpuImageLayout.General);
             var result = MemoryMarshal.Cast<byte, Half>(span: colors.Span).ToArray();
 
             if (narrowChromaHistory) {
@@ -421,7 +418,9 @@ public sealed class SdfResolveDeviceLawTests {
             var transportBytes = new byte[checked((int)transport.SizeBytes)];
 
             transportReadback.Read(destination: transportBytes);
-            var expectedLow = (((width == RenderWidth) && (height == RenderHeight) && !poisonCurrent && (!seededHistory || displacedCamera))
+            // A spatial copy of the grid's own extent carries its sample's word; a temporal pixel the coverage of its
+            // misses, which no air composites with.
+            var expectedLow = (((width == RenderWidth) && (height == RenderHeight) && !temporal)
                 ? SdfSurfaceTransport.SampleWord(distance: 0f).Low : 0u);
 
             for (var pixel = 0; (pixel < (width * height)); pixel++) {

@@ -301,14 +301,12 @@
 #define SDF_MESH_IRRADIANCE_DEPTH_SHEET_COVERAGE_START  0.0
 #define SDF_MESH_IRRADIANCE_DEPTH_SHEET_COVERAGE_SCALE  8.0
 
-// The temporal resolve: the history surface's words an output pixel (SdfWorldPackage.HistorySurfaceWords), the stationary window's (SdfWorldPackage.HistoryWindowWords) and its first sample word after the phase mask, the jitter period in samples (SdfWorldPackage.TemporalPeriod), the weight a history saturates at, one period, and the weight one carrying a remembered sub-pixel feature saturates at (SdfTemporalSamples.FeaturePeriods periods).
-#define SDF_HISTORY_SURFACE_WORDS      6u
-#define SDF_HISTORY_WINDOW_WORDS       25u
-#define SDF_HISTORY_WINDOW_OFFSET      1u
-#define SDF_HISTORY_SAMPLE_WORDS       3u
-#define SDF_TEMPORAL_PERIOD            8u
-#define SDF_HISTORY_WEIGHT_CAP         8.0
-#define SDF_HISTORY_FEATURE_WEIGHT_CAP 32.0
+// The temporal resolve: the history surface's words an output pixel (SdfWorldPackage.HistorySurfaceWords), the steps a stationary phase's coverage is held at (SdfWorldPackage.HistoryCoverageSteps), the stationary window's words (SdfWorldPackage.HistoryWindowWords), the jitter period in samples (SdfWorldPackage.TemporalPeriod) and the weight a history saturates at, one period.
+#define SDF_HISTORY_SURFACE_WORDS  3u
+#define SDF_HISTORY_COVERAGE_STEPS 14u
+#define SDF_HISTORY_WINDOW_WORDS   9u
+#define SDF_TEMPORAL_PERIOD        8u
+#define SDF_HISTORY_WEIGHT_CAP     8.0
 
 // The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile and the tile's edge in pixels.
 #define SDF_FIELD_ENTRY_ROWS   4u

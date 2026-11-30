@@ -68,16 +68,15 @@ bool sdfReflectHistoryShows(float2 position, uint2 extent, uint identity, float 
         uint2 texel = (uint2)clamp((corner + int2((int)(tap & 1u), (int)(tap >> 1u))), int2(0, 0), (int2(extent) - 1));
         uint pixel = ((texel.y * extent.x) + texel.x);
 
-        shows = (shows || sdfHistoryReceiverMatches(identity, historySurface[sdfHistoryWord(pixel, 0u, extent)], previousT,
-            f16tof32(historySurface[sdfHistoryWord(pixel, 1u, extent)] & 0xFFFFu)));
+        shows = (shows || sdfHistoryReceiverMatches(identity, historySurface[sdfHistoryWord(pixel, SdfHistoryIdentityWord, extent)], previousT,
+            sdfHistoryDistanceOf(historySurface[sdfHistoryWord(pixel, SdfHistoryReceiverWord, extent)])));
     }
     return shows;
 }
-// The air's in-scatter the composite added to a history pixel and its colour does not hold (sdf-transport.hlsli), in nits,
-// premultiplied by the pixel's coverage as its colour is: its accumulated transport's weights (the history surface's
-// second and third words) times each kind's colour along the preceding camera's ray to it.
-float3 sdfReflectInScatter(uint pixel, uint2 extent, float3 direction) {
-    float4 transport = sdfUnpackTransport(uint2(historySurface[sdfHistoryWord(pixel, 2u, extent)], historySurface[sdfHistoryWord(pixel, 3u, extent)]));
+// The air's in-scatter the composite added to what the history shows of a hit and its colour does not hold
+// (sdf-transport.hlsli), in nits, premultiplied by the coverage the history shows there as its colour is: the transport
+// of that coverage along the preceding camera's ray to the hit (sdfSampleTransport) times each kind's colour along it.
+float3 sdfReflectInScatter(float4 transport, float3 direction) {
     float3 weights = (transport.xzw * (1.0 - saturate(passGroup.screenFidelity)));
 
     if (all(weights <= 0.0)) {
@@ -364,9 +363,9 @@ uint4 sdfReflectTrace(SdfPixel p) {
     float4 sum = sdfReflectColorFootprint(uv, historyDims, radius);
 
     // The air between the preceding camera and the hit, which the composite added after the history was written.
-    uint2 centre = min((uint2)(uv * float2(historyDims)), (historyDims - 1u));
+    float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
 
-    sum.rgb += (sdfReflectInScatter(((centre.y * historyDims.x) + centre.x), historyDims, (previousRay / max(previousT, 1.0e-6)))
+    sum.rgb += (sdfReflectInScatter(sdfSampleTransport(saturate(sum.a), previousT, passGroup.previousView[0].xyz, previousDirection), previousDirection)
         * sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
 
     // The history is premultiplied by coverage: what of the footprint no surface covered is the open sky beyond it.

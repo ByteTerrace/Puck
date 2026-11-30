@@ -145,7 +145,7 @@ public static partial class SdfWorldPackage {
                 continue;
             }
             // The preceding frame's history surface names the receiver each history pixel shows, so a hit is read only
-            // where the history shows that surface, and holds the air the composite added to it.
+            // where the history shows that surface.
             passes.Add(item: new RenderGraphFragmentPass(
                 CountsKernelWork: true,
                 InputAccesses: [.. Enumerable.Repeat(count: 5, element: RenderGraphPortAccess.ComputeRead)],
