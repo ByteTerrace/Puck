@@ -230,7 +230,7 @@ internal static class SdfDualContouring {
                             }
                         }
 
-                        var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, solved: out var solved, x: x, y: y, z: z);
+                        var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, x: x, y: y, z: z);
                         var (wx, wy, wz) = grid.World(x: (x + px), y: (y + py), z: (z + pz));
                         var (ax, ay, az) = grid.World(x: (x + anchor.X), y: (y + anchor.Y), z: (z + anchor.Z));
                         var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
@@ -376,7 +376,7 @@ internal static class SdfDualContouring {
                 // A fine vertex its cell merges keeps its crossings' tangent planes for the merged vertex's placement.
                 var records = ((owner >= 0) && grid.CrossingNormals);
                 var planeStart = planeData.Length;
-                var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, solved: out var solved, stride: stride, worldPlanes: (records ? planeData : null), x: x, y: y, z: z);
+                var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, stride: stride, worldPlanes: (records ? planeData : null), x: x, y: y, z: z);
                 var (wx, wy, wz) = grid.World(x: (x + (px * stride)), y: (y + (py * stride)), z: (z + (pz * stride)));
                 var (ax, ay, az) = grid.World(x: (x + (anchor.X * stride)), y: (y + (anchor.Y * stride)), z: (z + (anchor.Z * stride)));
                 var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
@@ -758,7 +758,7 @@ internal static class SdfDualContouring {
             }
         }
 
-        var planarMeets = (planarSolved && (residual <= ((tolerance * tolerance) * count)));
+        var planarMeets = ((count >= 4) && planarSolved && (residual <= ((tolerance * tolerance) * count)));
         var extraBuffer = (stackalloc double[(PlaneStride * 96)]);
         var extraLength = ((Faces(planes: local).A >= 0) ? GatherNeighbourCrossings(buffer: extraBuffer, grid: grid, stride: factor, x: block.X, y: block.Y, z: block.Z) : 0);
 
@@ -782,7 +782,7 @@ internal static class SdfDualContouring {
             var curvedHandOff = false;
             var curvedBeside = ((sbyte)0);
 
-            if ((curvedPast > 0.0) && (curvedPast <= (1.5 * grid.FeatureReach)) && (curvedConvex || curvedConcave) &&
+            if ((curvedPast > tolerance) && (curvedPast <= grid.FeatureReach) && (curvedConvex || curvedConcave) &&
                 cell.Solve(bias: MeanBias, x: out var csx, y: out var csy, z: out var csz)) {
                 var held = cell.Inside(high: (1.0, 1.0, 1.0), low: (0.0, 0.0, 0.0), planes: local, x: csx, y: csy, z: csz);
                 var scale = (((ex + ey) + ez) / 3.0);
@@ -790,8 +790,8 @@ internal static class SdfDualContouring {
                 var onBoth = ((Math.Abs(value: patchA.Distance(r: rHeld)) <= NearPlane) && (Math.Abs(value: patchB.Distance(r: rHeld)) <= NearPlane));
 
                 curvedBeside = (curvedConvex ? ((sbyte)-1) : ((sbyte)1));
-                curvedHandOff = !onBoth;
-                var (ix, iy, iz) = (curvedHandOff
+                curvedHandOff = (curvedConvex && !onBoth);
+                var (ix, iy, iz) = (!onBoth
                     ? OwnCurvedSide(crease: curved, extent: (ex, ey, ez), held: held, high: (1.0, 1.0, 1.0), low: (0.0, 0.0, 0.0), mean: (mx, my, mz), patchA: patchA, patchB: patchB, scale: scale)
                     : held);
 
@@ -975,15 +975,19 @@ internal static class SdfDualContouring {
             if ((feature is null) && (meeting is (var bx, var by, var bz, var reachPast, var inside, var handOff, var besideCrease, var meetingFeature)) && (piece.Feature || meetingFeature) && !split) {
                 var (tx, ty, tz) = (((bx - origin.X) / unit.X), ((by - origin.Y) / unit.Y), ((bz - origin.Z) / unit.Z));
                 var hasTarget = (cellVertex(tx, ty, tz) >= 0);
+                var (tfx, tfy, tfz) = (((int)Math.Floor(tx)), ((int)Math.Floor(ty)), ((int)Math.Floor(tz)));
+                var targetInside = ((tfx >= 0) && (tfy >= 0) && (tfz >= 0) && (tfx <= grid.CellsX) && (tfy <= grid.CellsY) && (tfz <= grid.CellsZ) && grid.Inside(corner: grid.Corner(x: tfx, y: tfy, z: tfz)));
 
-                if ((inside is { } heldInside) && ((besideCrease < 0) || hasTarget)) {
+                if ((inside is { } heldInside) && (besideCrease < 0)) {
                     if (handOff) {
                         mergedHandoffs.Add(item: (index, tx, ty, tz));
                     }
                     feature = heldInside;
                     mergedBesides.Span[index] = besideCrease;
-                } else if (!hasTarget && (besideCrease >= 0) && (reachPast <= (1.5 * grid.FeatureReach))) {
+                } else if (!hasTarget && targetInside && (besideCrease >= 0) && (reachPast <= grid.FeatureReach)) {
                     feature = (bx, by, bz);
+                } else if ((inside is { } concaveInside) && (besideCrease > 0)) {
+                    (x, y, z) = concaveInside;
                 }
             }
             (x, y, z) = (feature ?? (x, y, z));
@@ -1517,7 +1521,7 @@ internal static class SdfDualContouring {
     // crossings' unit world normals.
     // `worldPlanes`, when given, takes the crossings' unit normals and surface points in world space (nx, ny, nz, wx, wy,
     // wz each) for Merge. `anchor` is the crossings' mean, which lies in the cell.
-    private static (double X, double Y, double Z) Place<TLattice>(TLattice grid, int edges, int x, int y, int z, out (double X, double Y, double Z) crossingNormal, out bool feature, out bool flat, out bool solved, out (double X, double Y, double Z)? beyond, out sbyte beside, out (double X, double Y, double Z) anchor, int stride = 1, OwnedBuffer<double>? worldPlanes = null) where TLattice : ISdfContourLattice {
+    private static (double X, double Y, double Z) Place<TLattice>(TLattice grid, int mask, int edges, int x, int y, int z, out (double X, double Y, double Z) crossingNormal, out bool feature, out bool flat, out bool solved, out (double X, double Y, double Z)? beyond, out sbyte beside, out (double X, double Y, double Z) anchor, int stride = 1, OwnedBuffer<double>? worldPlanes = null) where TLattice : ISdfContourLattice {
         double sxMean = 0, syMean = 0, szMean = 0;
         var crossings = 0;
         beyond = null;
@@ -1652,7 +1656,7 @@ internal static class SdfDualContouring {
             // point inside it already lies on stays this cell's: handed over, it would drag the neighbour's vertex along
             // the crease and leave the two a sliver apart. A curved face's crossings that turn more (a tube a cell or two
             // across) do not all pass through one point, and none of this applies.
-            var planarMeets = ((grid.FeatureReach > 0.0) && cell.Solve(bias: FeatureBias, x: out var pfx, y: out var pfy, z: out var pfz) && Meets(x: pfx, y: pfy, z: pfz, planes: cellPlanes));
+            var planarMeets = ((planeCount >= 4) && (grid.FeatureReach > 0.0) && cell.Solve(bias: FeatureBias, x: out var pfx, y: out var pfy, z: out var pfz) && Meets(x: pfx, y: pfy, z: pfz, planes: cellPlanes));
             var hasCreaseTurn = ((grid.FeatureReach > 0.0) && (Faces(planes: cellPlanes).A >= 0));
             var extraBuffer = (stackalloc double[(PlaneStride * 96)]);
             var extraLength = (hasCreaseTurn ? GatherNeighbourCrossings(buffer: extraBuffer, grid: grid, stride: stride, x: x, y: y, z: z) : 0);
@@ -1673,29 +1677,38 @@ internal static class SdfDualContouring {
                 rms: false,
                 tolerance: FeatureResidual
             )) {
-                feature = true;
                 if ((curvedPast <= 0.0) || (curvedPast <= FeatureResidual)) {
                     result = curved;
+                    feature = true;
                     placed = true;
-                } else if (curvedPast <= (1.5 * grid.FeatureReach)) {
+                } else if (curvedConvex && (curvedPast <= grid.FeatureReach)) {
                     var scale = (((cellWorld.X + cellWorld.Y) + cellWorld.Z) / 3.0);
-                    var within = Within(edges: edges, x: curved.X, y: curved.Y, z: curved.Z);
 
-                    if (curvedConvex || (curvedConcave && !within)) {
-                        beside = (curvedConvex ? ((sbyte)-1) : ((sbyte)1));
-                        result = BesideCurvedCrease(crease: curved, extent: cellWorld, held: cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: sx, y: sy, z: sz), high: highClear, low: lowClear, mean: mean, ownFace: out ownFace, patchA: patchA, patchB: patchB, scale: scale);
-                        if ((ownFace < 0) || (curvedPast > TouchedCrease)) {
-                            beyond = curved;
-                        }
-                        placed = true;
-                    } else if (curvedConcave && within) {
-                        result = curved;
-                        placed = true;
-                    } else {
-                        feature = false;
+                    beside = -1;
+                    result = BesideCurvedCrease(crease: curved, extent: cellWorld, held: cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: sx, y: sy, z: sz), high: highClear, low: lowClear, mean: mean, ownFace: out ownFace, patchA: patchA, patchB: patchB, scale: scale);
+                    if ((ownFace < 0) || (curvedPast > TouchedCrease)) {
+                        beyond = curved;
                     }
-                } else {
-                    feature = false;
+                    feature = true;
+                    placed = true;
+                } else if (curvedConcave && (curvedPast <= grid.FeatureReach) && WithinInside(edges: edges, mask: mask, x: curved.X, y: curved.Y, z: curved.Z)) {
+                    result = curved;
+                    feature = true;
+                    placed = true;
+                } else if (curvedConcave) {
+                    var scale = (((cellWorld.X + cellWorld.Y) + cellWorld.Z) / 3.0);
+
+                    beside = 1;
+                    result = BesideCurvedCrease(crease: curved, extent: cellWorld, held: cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: sx, y: sy, z: sz), high: highClear, low: lowClear, mean: mean, ownFace: out ownFace, patchA: patchA, patchB: patchB, scale: scale);
+                    feature = true;
+                    placed = true;
+                } else if (curvedConvex) {
+                    var scale = (((cellWorld.X + cellWorld.Y) + cellWorld.Z) / 3.0);
+
+                    beside = -1;
+                    result = BesideCurvedCrease(crease: curved, extent: cellWorld, held: cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: sx, y: sy, z: sz), high: highClear, low: lowClear, mean: mean, ownFace: out ownFace, patchA: patchA, patchB: patchB, scale: scale);
+                    feature = true;
+                    placed = true;
                 }
             } else if ((grid.FeatureReach > 0.0) && cell.Solve(bias: FeatureBias, x: out var fx, y: out var fy, z: out var fz) &&
                 Meets(x: fx, y: fy, z: fz, planes: cellPlanes)) {
@@ -1703,7 +1716,6 @@ internal static class SdfDualContouring {
                 var past = (Math.Max(val1: Math.Abs(value: (fx - 0.5)), val2: Math.Max(val1: Math.Abs(value: (fy - 0.5)), val2: Math.Abs(value: (fz - 0.5)))) - 0.5);
 
                 feature = (faceA >= 0);
-                // A crease farther off still marks the vertex, whose placement falls back below.
                 if ((past <= 0.0) || (feature && (past <= FeatureResidual))) {
                     result = (fx, fy, fz);
                     placed = true;
@@ -1714,24 +1726,27 @@ internal static class SdfDualContouring {
                         beyond = (fx, fy, fz);
                     }
                     placed = true;
-                } else if (feature && (past <= grid.FeatureReach) && Within(edges: edges, x: fx, y: fy, z: fz)) {
+                } else if (feature && (past <= grid.FeatureReach) && WithinInside(edges: edges, mask: mask, x: fx, y: fy, z: fz)) {
                     result = (fx, fy, fz);
                     placed = true;
+                } else if (feature) {
+                    beside = (ConvexCrease(faceA: faceA, faceB: faceB, planes: cellPlanes, point: mean) ? ((sbyte)-1) : ((sbyte)1));
                 }
             }
             // A sharp feature whose faces' planes meet just past the cell (an edge the next cell holds but whose crossings
             // only this cell sees, a concave crease's) keeps the point they meet at, where clamping would cut the feature
-            // off, while the point lies in the region the patch's quads allow (Within): past the cell only through a
-            // face the patch does not cross. A point past a face the patch crosses lies among the cells its quads join
-            // it to, where the vertex would turn those quads over, so this cell's vertex clamps, as it does for a point
-            // the planes do not all pass through, which is no feature, and for a convex crease the neighbour holds
-            // (`beyond`). A clamped vertex keeps clear of the faces its patch crosses (Clear).
+            // off, while the point lies in the region the patch's quads allow and exits only across an all-inside face
+            // (WithinInside). A point past a face the patch crosses or an outside face would turn its quads over or step
+            // into empty air, so this cell's vertex clamps, as it does for a point the planes do not all pass through,
+            // which is no feature, and for a convex crease the neighbour holds (`beyond`). A clamped vertex keeps clear of
+            // the faces its patch crosses (Clear).
             if (!placed) {
                 var reaches = (!inside && (beyond is null) && (Math.Max(val1: Math.Abs(value: (sx - 0.5)), val2: Math.Max(val1: Math.Abs(value: (sy - 0.5)), val2: Math.Abs(value: (sz - 0.5)))) <= (0.5 + grid.FeatureReach)) &&
-                    Meets(x: sx, y: sy, z: sz, planes: cellPlanes) && Within(edges: edges, x: sx, y: sy, z: sz));
+                    Meets(x: sx, y: sy, z: sz, planes: cellPlanes) && WithinInside(edges: edges, mask: mask, x: sx, y: sy, z: sz));
 
                 if (reaches) {
                     result = (sx, sy, sz);
+                    beside = 0;
                 } else {
                     result = cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: sx, y: sy, z: sz);
                 }
@@ -1776,6 +1791,21 @@ internal static class SdfDualContouring {
                 if ((axis != along) && ((((a >> axis) & 1) == 0) ? (point[axis] < 0.0) : (point[axis] > 1.0))) { return false; }
             }
         }
+
+        return true;
+    }
+    // Whether `Within` allows `(x, y, z)` and every cell face it steps past lies wholly inside the solid (`mask`), so a
+    // concave feature past the cell enters the solid rather than empty air.
+    private static bool WithinInside(int mask, int edges, double x, double y, double z) {
+        if (!Within(edges: edges, x: x, y: y, z: z)) {
+            return false;
+        }
+        if ((x < 0.0) && ((mask & 0x55) != 0x55)) { return false; }
+        if ((x > 1.0) && ((mask & 0xAA) != 0xAA)) { return false; }
+        if ((y < 0.0) && ((mask & 0x33) != 0x33)) { return false; }
+        if ((y > 1.0) && ((mask & 0xCC) != 0xCC)) { return false; }
+        if ((z < 0.0) && ((mask & 0x0F) != 0x0F)) { return false; }
+        if ((z > 1.0) && ((mask & 0xF0) != 0xF0)) { return false; }
 
         return true;
     }
@@ -2131,11 +2161,6 @@ internal static class SdfDualContouring {
         }
 
         var meanWorld = (X: (low.X + (mean.X * extent.X)), Y: (low.Y + (mean.Y * extent.Y)), Z: (low.Z + (mean.Z * extent.Z)));
-
-        if (!alreadyPlanar && FitsSingleSmoothPatch(count: count, crossings: crossings, meanWorld: meanWorld, rms: rms, scale: scale, tolerance: tolerance)) {
-            return false;
-        }
-
         var (saX, saY, saZ) = (crossings[(PlaneStride * seedA)], crossings[((PlaneStride * seedA) + 1)], crossings[((PlaneStride * seedA) + 2)]);
         var (sbX, sbY, sbZ) = (crossings[(PlaneStride * seedB)], crossings[((PlaneStride * seedB) + 1)], crossings[((PlaneStride * seedB) + 2)]);
         var tx = ((saY * sbZ) - (saZ * sbY));
@@ -2198,10 +2223,10 @@ internal static class SdfDualContouring {
             var alpha = ((towardA - (turn * towardB)) / tLenSq);
             var beta = ((towardB - (turn * towardA)) / tLenSq);
 
-            inCone[i] = ((alongT <= MaxSlopeResidual) && (alpha > 0.15) && (beta > 0.15));
+            inCone[i] = ((alongT <= 0.60) && (alpha > 0.0) && (beta > 0.0) && (((alpha > 0.12) && (beta > 0.12)) || (alongT > MaxSlopeResidual)));
             anyInCone |= inCone[i];
             if ((towardA < CreaseCosine) && (towardB < CreaseCosine)) {
-                if ((alongT <= MaxSlopeResidual) && (alpha > 0.0) && (beta > 0.0)) {
+                if ((alongT <= 0.60) && (alpha > 0.05) && (beta > 0.05)) {
                     side[i] = 0;
                     continue;
                 }
@@ -2212,22 +2237,69 @@ internal static class SdfDualContouring {
 
         var seedNormA = (X: saX, Y: saY, Z: saZ);
         var seedNormB = (X: sbX, Y: sbY, Z: sbZ);
+        var kinkFaceTolerance = (2.0 * tolerance);
+        const double KinkReach = 0.15;
+        var fitted = false;
 
-        if (!TryFitTwoFaces(alreadyPlanar: alreadyPlanar, count: count, crossings: crossings, extraCrossings: extraCrossings, meanWorld: meanWorld, patchA: out patchA, patchB: out patchB, rms: rms, scale: scale, seedA: seedA, seedB: seedB, seedNormA: seedNormA, seedNormB: seedNormB, seedTurn: turn, side: side, tolerance: tolerance)) {
-            if (!anyInCone) {
-                return false;
-            }
-            for (var i = 0; (i < count); i++) {
-                if (inCone[i]) {
-                    side[i] = 0;
-                }
-            }
-            if (!TryFitTwoFaces(alreadyPlanar: alreadyPlanar, count: count, crossings: crossings, extraCrossings: extraCrossings, meanWorld: meanWorld, patchA: out patchA, patchB: out patchB, rms: rms, scale: scale, seedA: seedA, seedB: seedB, seedNormA: seedNormA, seedNormB: seedNormB, seedTurn: turn, side: side, tolerance: tolerance)) {
-                return false;
-            }
+        static bool OnKink(in MongePatch a, in MongePatch b, (double X, double Y, double Z) r, double onFace, double reach) {
+            var dA = Math.Abs(value: a.Distance(r: r));
+            var dB = Math.Abs(value: b.Distance(r: r));
+
+            return ((Math.Min(val1: dA, val2: dB) <= onFace) && (Math.Max(val1: dA, val2: dB) <= reach));
         }
 
-        var kinkTolerance = Math.Max(val1: (4.0 * tolerance), val2: 0.04);
+        if (anyInCone) {
+            var coneSide = ((count <= 64) ? stackalloc sbyte[count] : new sbyte[count]);
+
+            side.CopyTo(destination: coneSide);
+            for (var i = 0; (i < count); i++) {
+                if (inCone[i]) {
+                    coneSide[i] = 0;
+                }
+            }
+            if (TryFitTwoFaces(alreadyPlanar: alreadyPlanar, count: count, crossings: crossings, extraCrossings: extraCrossings, meanWorld: meanWorld, patchA: out patchA, patchB: out patchB, rms: rms, scale: scale, seedA: seedA, seedB: seedB, seedNormA: seedNormA, seedNormB: seedNormB, seedTurn: turn, side: coneSide, tolerance: tolerance)) {
+                var validKink = true;
+
+                for (var i = 0; (i < count); i++) {
+                    if (coneSide[i] != 0) { continue; }
+
+                    var at = (PlaneStride * i);
+                    var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
+
+                    if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
+                        validKink = false;
+                        break;
+                    }
+                }
+                if (validKink) {
+                    coneSide.CopyTo(destination: side);
+                    fitted = true;
+                } else {
+                    var anyKeptZero = false;
+
+                    for (var i = 0; (i < count); i++) {
+                        if (!inCone[i]) { continue; }
+
+                        var at = (PlaneStride * i);
+                        var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
+
+                        if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
+                            coneSide[i] = side[i];
+                        } else {
+                            anyKeptZero = true;
+                        }
+                    }
+                    if (anyKeptZero && TryFitTwoFaces(alreadyPlanar: alreadyPlanar, count: count, crossings: crossings, extraCrossings: extraCrossings, meanWorld: meanWorld, patchA: out patchA, patchB: out patchB, rms: rms, scale: scale, seedA: seedA, seedB: seedB, seedNormA: seedNormA, seedNormB: seedNormB, seedTurn: turn, side: coneSide, tolerance: tolerance)) {
+                        coneSide.CopyTo(destination: side);
+                        fitted = true;
+                    }
+                }
+            }
+        }
+        if (!fitted && !TryFitTwoFaces(alreadyPlanar: alreadyPlanar, count: count, crossings: crossings, extraCrossings: extraCrossings, meanWorld: meanWorld, patchA: out patchA, patchB: out patchB, rms: rms, scale: scale, seedA: seedA, seedB: seedB, seedNormA: seedNormA, seedNormB: seedNormB, seedTurn: turn, side: side, tolerance: tolerance)) {
+            return false;
+        }
+
         var sideTolerance = (2.0 * tolerance);
         var allBehind = true;
         var allInFront = true;
@@ -2238,7 +2310,7 @@ internal static class SdfDualContouring {
             var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
 
             if (side[i] == 0) {
-                if ((Math.Abs(value: patchA.Distance(r: r)) > kinkTolerance) || (Math.Abs(value: patchB.Distance(r: r)) > kinkTolerance)) {
+                if (!OnKink(a: in patchA, b: in patchB, onFace: kinkFaceTolerance, r: r, reach: KinkReach)) {
                     return false;
                 }
                 continue;
@@ -2255,62 +2327,66 @@ internal static class SdfDualContouring {
             return false;
         }
 
-        var chordBOnA = ((((patchB.Center.X - patchA.Center.X) * patchA.Normal.X) + ((patchB.Center.Y - patchA.Center.Y) * patchA.Normal.Y)) + ((patchB.Center.Z - patchA.Center.Z) * patchA.Normal.Z));
-        var chordAOnB = ((((patchA.Center.X - patchB.Center.X) * patchB.Normal.X) + ((patchA.Center.Y - patchB.Center.Y) * patchB.Normal.Y)) + ((patchA.Center.Z - patchB.Center.Z) * patchB.Normal.Z));
-
         crease = ToUnit(extent: extent, mean: mean, r: rStar, scale: scale);
         past = Past(point: crease);
-        convex = (allBehind && (crossSum < 0.0) && (chordBOnA < 0.0) && (chordAOnB < 0.0));
-        concave = (allInFront && (crossSum > 0.0) && (chordBOnA > 0.0) && (chordAOnB > 0.0));
-        return true;
-    }
+        if ((past > FeatureResidual) && (past <= 0.10)) {
+            var rSlide = rStar;
+            var creaseSlide = crease;
+            var pastSlide = past;
 
-    private static bool FitsSingleSmoothPatch(
-        ReadOnlySpan<double> crossings,
-        int count,
-        (double X, double Y, double Z) meanWorld,
-        double scale,
-        double tolerance,
-        bool rms
-    ) {
-        double nx = 0, ny = 0, nz = 0;
+            for (var slide = 0; ((slide < 2) && (pastSlide > FeatureResidual)); slide++) {
+                _ = patchA.Evaluate(gradient: out var gA, r: rSlide);
+                _ = patchB.Evaluate(gradient: out var gB, r: rSlide);
+                var stx = ((gA.Y * gB.Z) - (gA.Z * gB.Y));
+                var sty = ((gA.Z * gB.X) - (gA.X * gB.Z));
+                var stz = ((gA.X * gB.Y) - (gA.Y * gB.X));
+                var stLen = Math.Sqrt(d: (((stx * stx) + (sty * sty)) + (stz * stz)));
 
-        for (var i = 0; (i < count); i++) {
-            var at = (PlaneStride * i);
+                if (stLen <= 1.0e-8) { break; }
 
-            nx += crossings[at];
-            ny += crossings[(at + 1)];
-            nz += crossings[(at + 2)];
-        }
+                var tan = (X: (stx / stLen), Y: (sty / stLen), Z: (stz / stLen));
+                ReadOnlySpan<double> pUnit = [creaseSlide.X, creaseSlide.Y, creaseSlide.Z];
+                ReadOnlySpan<double> dUnit = [((tan.X * scale) / extent.X), ((tan.Y * scale) / extent.Y), ((tan.Z * scale) / extent.Z)];
+                var sMin = -0.15;
+                var sMax = 0.15;
 
-        var len = Math.Sqrt(d: (((nx * nx) + (ny * ny)) + (nz * nz)));
+                for (var axis = 0; (axis < 3); axis++) {
+                    if (Math.Abs(value: dUnit[axis]) <= 1.0e-9) {
+                        if ((pUnit[axis] < 1.0e-3) || (pUnit[axis] > (1.0 - 1.0e-3))) {
+                            (sMin, sMax) = (1.0, -1.0);
+                            break;
+                        }
+                    } else {
+                        var t0 = ((1.0e-3 - pUnit[axis]) / dUnit[axis]);
+                        var t1 = (((1.0 - 1.0e-3) - pUnit[axis]) / dUnit[axis]);
 
-        if (len <= 1.0e-12) {
-            return false;
-        }
+                        if (t0 > t1) { (t0, t1) = (t1, t0); }
+                        sMin = Math.Max(val1: sMin, val2: t0);
+                        sMax = Math.Min(val1: sMax, val2: t1);
+                    }
+                }
+                if (sMin > sMax) { break; }
 
-        var all = ((count <= 64) ? stackalloc sbyte[count] : new sbyte[count]);
-        var nAll = (X: (nx / len), Y: (ny / len), Z: (nz / len));
+                var sTarget = Math.Clamp(value: 0.0, min: sMin, max: sMax);
+                var rRef = ((rSlide.X + (sTarget * tan.X)), (rSlide.Y + (sTarget * tan.Y)), (rSlide.Z + (sTarget * tan.Z)));
 
-        all.Fill(value: 1);
-        if (!FitPatch(alreadyPlanar: false, center: (0.0, 0.0, 0.0), count: count, crossings: crossings, extraCrossings: [], meanWorld: meanWorld, memberCount: count, minNormalCosine: 0.5, normal: nAll, otherSeed: default, ownSeed: nAll, patch: out var single, representative: 0, scale: scale, seedTurn: 1.0, side: all, targetSide: 1, tolerance: tolerance)) {
-            return false;
-        }
+                if (!SolveIntersection(patchA: in patchA, patchB: in patchB, point: out var rNext, reference: rRef)) { break; }
 
-        var errSqSum = 0.0;
+                var creaseNext = ToUnit(extent: extent, mean: mean, r: rNext, scale: scale);
+                var pastNext = Past(point: creaseNext);
 
-        for (var i = 0; (i < count); i++) {
-            var at = (PlaneStride * i);
-            var r = (X: ((crossings[(at + 3)] - meanWorld.X) / scale), Y: ((crossings[(at + 4)] - meanWorld.Y) / scale), Z: ((crossings[(at + 5)] - meanWorld.Z) / scale));
-            var heightErr = single.Evaluate(gradient: out _, r: r);
-
-            if (!rms && (Math.Abs(value: heightErr) > tolerance)) {
-                return false;
+                if (pastNext >= pastSlide) { break; }
+                (rSlide, creaseSlide, pastSlide) = (rNext, creaseNext, pastNext);
             }
-            errSqSum += (heightErr * heightErr);
+            (rStar, crease, past) = (rSlide, creaseSlide, pastSlide);
         }
 
-        return (!rms || (errSqSum <= ((tolerance * tolerance) * count)));
+        var distBOnA = patchA.Distance(r: patchB.Center);
+        var distAOnB = patchB.Distance(r: patchA.Center);
+
+        convex = (allBehind && (crossSum < 0.0) && (distBOnA < 0.0) && (distAOnB < 0.0));
+        concave = (allInFront && (crossSum > 0.0) && (distBOnA > 0.0) && (distAOnB > 0.0));
+        return true;
     }
 
     private static bool TryFitTwoFaces(
@@ -2417,7 +2493,7 @@ internal static class SdfDualContouring {
     ) {
         patch = default;
         var extraCount = (extraCrossings.Length / PlaneStride);
-        var seedMargin = (0.5 * (1.0 - seedTurn));
+        var seedMargin = (0.2 * (1.0 - seedTurn));
         var selected = ((extraCount <= 96) ? stackalloc sbyte[extraCount] : new sbyte[extraCount]);
         var memberCount = 0;
         double cx = 0, cy = 0, cz = 0, nx = 0, ny = 0, nz = 0;
@@ -2428,7 +2504,7 @@ internal static class SdfDualContouring {
             var towardOwn = (((enx * ownSeed.X) + (eny * ownSeed.Y)) + (enz * ownSeed.Z));
             var towardOther = (((enx * otherSeed.X) + (eny * otherSeed.Y)) + (enz * otherSeed.Z));
 
-            if ((towardOwn < FlatCosine) || ((towardOwn - towardOther) < seedMargin)) { continue; }
+            if ((towardOwn < 0.92) || ((towardOwn - towardOther) < seedMargin)) { continue; }
 
             var rx = ((extraCrossings[(at + 3)] - meanWorld.X) / scale);
             var ry = ((extraCrossings[(at + 4)] - meanWorld.Y) / scale);
@@ -2447,7 +2523,7 @@ internal static class SdfDualContouring {
             return false;
         }
 
-        if (!FitPatch(alreadyPlanar: false, center: ((cx / memberCount), (cy / memberCount), (cz / memberCount)), count: extraCount, crossings: extraCrossings, extraCrossings: [], meanWorld: meanWorld, memberCount: memberCount, minNormalCosine: FlatCosine, normal: ((nx / len), (ny / len), (nz / len)), otherSeed: otherSeed, ownSeed: ownSeed, patch: out patch, representative: representative, scale: scale, seedTurn: seedTurn, side: selected, targetSide: 1, tolerance: tolerance)) {
+        if (!FitPatch(alreadyPlanar: false, center: ((cx / memberCount), (cy / memberCount), (cz / memberCount)), count: extraCount, crossings: extraCrossings, extraCrossings: [], meanWorld: meanWorld, memberCount: memberCount, minNormalCosine: 0.92, normal: ((nx / len), (ny / len), (nz / len)), otherSeed: otherSeed, ownSeed: ownSeed, patch: out patch, representative: representative, scale: scale, seedTurn: seedTurn, side: selected, targetSide: 1, tolerance: tolerance)) {
             return false;
         }
 
@@ -2552,14 +2628,14 @@ internal static class SdfDualContouring {
 
         var extraCount = (extraCrossings.Length / PlaneStride);
         var hermiteTolerance = Math.Max(val1: (2.0 * tolerance), val2: 0.02);
-        var seedMargin = (0.5 * (1.0 - seedTurn));
+        var seedMargin = (0.2 * (1.0 - seedTurn));
 
         for (var e = 0; (e < extraCount); e++) {
             var at = (PlaneStride * e);
             var n = (X: extraCrossings[at], Y: extraCrossings[(at + 1)], Z: extraCrossings[(at + 2)]);
             var nz = (((n.X * normal.X) + (n.Y * normal.Y)) + (n.Z * normal.Z));
 
-            if (nz < FlatCosine) { continue; }
+            if (nz < 0.92) { continue; }
 
             var towardOwn = (((n.X * ownSeed.X) + (n.Y * ownSeed.Y)) + (n.Z * ownSeed.Z));
             var towardOther = (((n.X * otherSeed.X) + (n.Y * otherSeed.Y)) + (n.Z * otherSeed.Z));
@@ -2598,7 +2674,7 @@ internal static class SdfDualContouring {
         if (!alreadyPlanar && (support < 2)) {
             return false;
         }
-        if (!alreadyPlanar || (support >= 3)) {
+        if (support >= 2) {
             var d0 = (s11 + CurvatureBias);
             var d1 = ((s11 + s22) + (2.0 * CurvatureBias));
             var d2 = (s22 + CurvatureBias);
@@ -2666,7 +2742,6 @@ internal static class SdfDualContouring {
         Span<int> baseCoord = [x, y, z];
         var a = (stackalloc int[3]);
         var b = (stackalloc int[3]);
-        var (cx, cy, cz) = (grid.CellExtent ?? (grid.CellSize, grid.CellSize, grid.CellSize));
         var refinedGrid = ((stride == 1) ? (grid as ISdfRefinedContourLattice) : null);
         var factor = ((refinedGrid is { Refinement: > 1 }) ? refinedGrid.Refinement : 0);
         var written = 0;
@@ -2692,7 +2767,7 @@ internal static class SdfDualContouring {
                         a[axis] = along;
                         a[u] = uAt;
                         a[v] = vAt;
-                        if ((factor > 0) && !refinedGrid!.Refined(x: (a[0] / factor), y: (a[1] / factor), z: (a[2] / factor))) {
+                        if ((factor > 0) && ((a[0] >= cells[0]) || (a[1] >= cells[1]) || (a[2] >= cells[2]) || !refinedGrid!.Measured(x: (a[0] / factor), y: (a[1] / factor), z: (a[2] / factor)))) {
                             continue;
                         }
                         b[0] = a[0];
@@ -2718,13 +2793,8 @@ internal static class SdfDualContouring {
                         if (!grid.TryCrossingNormal(index: crossingIndex, length: stride, nx: out var nx, ny: out var ny, nz: out var nz, offset: out var offset, wx: wx, wy: wy, wz: wz)) {
                             continue;
                         }
-                        if (offset != 0.0) {
-                            px -= ((offset * nx) / cx);
-                            py -= ((offset * ny) / cy);
-                            pz -= ((offset * nz) / cz);
-                        }
 
-                        var (onX, onY, onZ) = grid.World(x: px, y: py, z: pz);
+                        var (onX, onY, onZ) = ((wx - (offset * nx)), (wy - (offset * ny)), (wz - (offset * nz)));
 
                         buffer[written] = nx;
                         buffer[(written + 1)] = ny;
@@ -2778,6 +2848,17 @@ internal static class SdfDualContouring {
         }
         if ((Math.Abs(value: patchA.Distance(r: r)) > 1.0e-5) || (Math.Abs(value: patchB.Distance(r: r)) > 1.0e-5) ||
             !patchA.InDomain(r: r) || !patchB.InDomain(r: r)) {
+            point = default;
+            return false;
+        }
+
+        _ = patchA.Evaluate(gradient: out var gFinalA, r: r);
+        _ = patchB.Evaluate(gradient: out var gFinalB, r: r);
+        var dotG = (((gFinalA.X * gFinalB.X) + (gFinalA.Y * gFinalB.Y)) + (gFinalA.Z * gFinalB.Z));
+        var lenSqA = (((gFinalA.X * gFinalA.X) + (gFinalA.Y * gFinalA.Y)) + (gFinalA.Z * gFinalA.Z));
+        var lenSqB = (((gFinalB.X * gFinalB.X) + (gFinalB.Y * gFinalB.Y)) + (gFinalB.Z * gFinalB.Z));
+
+        if ((dotG >= 0.0) && ((dotG * dotG) >= ((CreaseCosine * CreaseCosine) * (lenSqA * lenSqB)))) {
             point = default;
             return false;
         }

@@ -38,23 +38,23 @@ public sealed class SdfSampledLatticeLawTests {
         new(x: contour.Positions.Span[(3 * vertex)], y: contour.Positions.Span[((3 * vertex) + 1)], z: contour.Positions.Span[((3 * vertex) + 2)]);
     // The bake kernel's gradient (sdf-mesh-bake.comp.hlsl): four tetrahedral taps a sixty-fourth of a cell out, summed
     // into the field's derivative.
-    private static Vector3 Gradient(Func<Vector3, float> field, Vector3 point) {
-        const float Spacing = (Cell / 64f);
+    private static Vector3 Gradient(Func<Vector3, float> field, Vector3 point, float cell = Cell) {
+        var spacing = (cell / 64f);
         ReadOnlySpan<Vector3> taps = [new(x: 1f, y: -1f, z: -1f), new(x: -1f, y: -1f, z: 1f), new(x: -1f, y: 1f, z: -1f), new(x: 1f, y: 1f, z: 1f)];
         var gradient = Vector3.Zero;
 
         foreach (var tap in taps) {
-            gradient += (tap * field(arg: (point + (tap * Spacing))));
+            gradient += (tap * field(arg: (point + (tap * spacing))));
         }
 
-        return (gradient * (0.25f / Spacing));
+        return (gradient * (0.25f / spacing));
     }
     // Answers a crossing round with each point's value and gradient, as the bake's gradient kernel does.
-    private static void AnswerCrossings(SdfSampledLattice lattice, Func<Vector3, float> field, Vector3[] points) {
+    private static void AnswerCrossings(SdfSampledLattice lattice, Func<Vector3, float> field, Vector3[] points, float cell = Cell) {
         var gradients = new float[(3 * points.Length)];
 
         for (var index = 0; (index < points.Length); index++) {
-            var gradient = Gradient(field: field, point: points[index]);
+            var gradient = Gradient(cell: cell, field: field, point: points[index]);
 
             (gradients[(3 * index)], gradients[((3 * index) + 1)], gradients[((3 * index) + 2)]) = (gradient.X, gradient.Y, gradient.Z);
         }
@@ -232,14 +232,14 @@ public sealed class SdfSampledLatticeLawTests {
         var lattice = new SdfSampledLattice(cell: new Vector3(value: FineCell), materials: new int[count], origin: fineOrigin, samplesX: FineSamples, samplesY: FineSamples, samplesZ: FineSamples, values: values);
 
         for (var crossings = Xyz(lattice.CrossingPoints()); (crossings.Length > 0); crossings = Xyz(lattice.CrossingPoints())) {
-            AnswerCrossings(field: Union, lattice: lattice, points: crossings);
+            AnswerCrossings(cell: FineCell, field: Union, lattice: lattice, points: crossings);
         }
 
         var points = Xyz(lattice.GradientPoints());
         var gradients = new float[(3 * points.Length)];
 
         for (var index = 0; (index < points.Length); index++) {
-            var gradient = Gradient(field: Union, point: points[index]);
+            var gradient = Gradient(cell: FineCell, field: Union, point: points[index]);
 
             (gradients[(3 * index)], gradients[((3 * index) + 1)], gradients[((3 * index) + 2)]) = (gradient.X, gradient.Y, gradient.Z);
         }
