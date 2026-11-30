@@ -273,7 +273,7 @@ public sealed partial class WorldScreenBinder {
             screens: feed.Nested
         );
         /// <inheritdoc/>
-        public float LuminanceOf(int screen) => WorldScreenBinder.LuminanceOf(row: feed.Nested?.RowOf(screen: screen));
+        public SdfScreenBrightness BrightnessOf(int screen) => WorldScreenBinder.BrightnessOf(row: feed.Nested?.RowOf(screen: screen));
         /// <inheritdoc/>
         public SdfScreenFace FaceOf(int screen) => WorldScreenBinder.FaceOf(row: feed.Nested?.RowOf(screen: screen));
         /// <inheritdoc/>
@@ -302,7 +302,7 @@ public sealed partial class WorldScreenBinder {
             screens: binder.m_routedScreens.GetValueOrDefault(key: scene)
         );
         /// <inheritdoc/>
-        public float LuminanceOf(int screen) => WorldScreenBinder.LuminanceOf(row: binder.m_routedScreens.GetValueOrDefault(key: scene)?.RowOf(screen: screen));
+        public SdfScreenBrightness BrightnessOf(int screen) => WorldScreenBinder.BrightnessOf(row: binder.m_routedScreens.GetValueOrDefault(key: scene)?.RowOf(screen: screen));
         /// <inheritdoc/>
         public SdfScreenFace FaceOf(int screen) => WorldScreenBinder.FaceOf(row: binder.m_routedScreens.GetValueOrDefault(key: scene)?.RowOf(screen: screen));
         /// <inheritdoc/>

@@ -472,7 +472,7 @@ public sealed partial class WorldScreenBinder {
         public IReadOnlyList<int> Screens => ScreensOf(definition: entry.Mirror.Definition);
 
         public bool Emits(int screen) => WorldScreenBinder.Emits(entry.Screens, screen);
-        public float LuminanceOf(int screen) => WorldScreenBinder.LuminanceOf(row: entry.Screens?.RowOf(screen: screen));
+        public SdfScreenBrightness BrightnessOf(int screen) => WorldScreenBinder.BrightnessOf(row: entry.Screens?.RowOf(screen: screen));
         public SdfScreenFace FaceOf(int screen) => WorldScreenBinder.FaceOf(row: entry.Screens?.RowOf(screen: screen));
         public SdfScreenTreatment TreatmentOf(int screen) => WorldScreenBinder.TreatmentOf(material: entry.Screens?.MaterialOf(screen: screen));
         public SourceMapping? MappingOf(int screen) => (((entry.Screens is { } screens) && screens.Mappings.TryGet(mapping: out var mapping, screen: screen)) ? mapping : null);

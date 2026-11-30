@@ -702,7 +702,17 @@ each screen is *both a picture and a light*.
 As a **picture**, a bound screen is emissive: it is its own light source, like a
 real display, so no scene lighting dims or tints it. A picture value of one
 shows at the screen's peak luminance (`WorldScreen.Luminance`, nits; a window
-onto another world shows that world's own luminance), and the view's screen
+onto another world shows that world's own luminance), taken toward display
+white by the share of the eye's adaptation the screen follows
+(`WorldScreen.Adaptation`, `sdfEmissionAdaptationGain`): at one the picture
+reads the same under every exposure, by day and by night. The light it casts
+follows the same share (`sdfFaceLight`, and the face's range sized by
+`SdfPhotometry.AdaptedLuminance` at the world's brightest exposure), so it
+keeps its proportion to the picture, and a face's reach in a views tile does
+not grow as the night's exposure rises. An emissive material's
+`emissiveAdaptation` is the same mechanism for a display drawn as glowing
+glass (the standard's console and game-station glass), so every display
+surface follows one rule. The view's screen
 fidelity eases that to the value the exposure leaves as the picture itself. Its pixels are the
 source's image, drawn from the screen's published mapping (the layout, any letterbox and the crop) and,
 by default, shown untreated, filling the screen's authored face. A screen whose row names a screen

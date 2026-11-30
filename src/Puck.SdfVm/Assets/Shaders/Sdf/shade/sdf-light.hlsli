@@ -43,6 +43,7 @@ float sdfLocalAdaptationGain(float incoming) {
     return exp2(clamp(log2(reference / incoming), -SDF_LOCAL_ADAPTATION_RANGE, SDF_LOCAL_ADAPTATION_RANGE) * saturate(passGroup.localAdaptation));
 }
 
+
 // Whether the irradiance volume answers a surface: some published probe about it measured it (sdfMeshProbesAt). While
 // the volume is on, a surface it has not measured (every surface before a level first publishes; past every published
 // probe after a camera cut, until the moved windows land) is lit as the view's camera sample measured the surroundings,

@@ -2839,6 +2839,10 @@ export type PaletteEntryDocument = {
    */
   castsShadow?: boolean | null;
   /**
+   * The share, in [0, 1], of the viewing eye's adaptation the slot's emission follows as it is seen (null = 0, a lamp's emission): one shows the colour at display white under every exposure, as a display's face reads the same by day and by night. The light the slot casts follows the same share (see EmissiveAdaptation).
+   */
+  emissiveAdaptation?: number | null;
+  /**
    * Gets up to MaxPalettePaints paints, each drawn over the one before; null or empty paints none. The list is owned (a lattice field's material sits in a cached state row).
    */
   paints?: (PalettePaintDocument | null)[] | null;
@@ -2929,6 +2933,10 @@ export type PaletteEntryDocumentVariant2 = {
    * Whether the slot's shapes cast shadows (null = true). A shape whose every slot says false casts none (CastsNoShadow): a body that stands between the surfaces and its own light, a star's ball or a lamp's bulb, lights them instead of shadowing them.
    */
   castsShadow?: boolean | null;
+  /**
+   * The share, in [0, 1], of the viewing eye's adaptation the slot's emission follows as it is seen (null = 0, a lamp's emission): one shows the colour at display white under every exposure, as a display's face reads the same by day and by night. The light the slot casts follows the same share (see EmissiveAdaptation).
+   */
+  emissiveAdaptation?: number | null;
   /**
    * Gets up to MaxPalettePaints paints, each drawn over the one before; null or empty paints none. The list is owned (a lattice field's material sits in a cached state row).
    */
@@ -15337,6 +15345,10 @@ export type WorldScreen = {
    * The placement whose coordinates the screen occupies.
    */
   parent?: string | null;
+  /**
+   * The share, in [0, 1], of the viewing eye's adaptation the display's picture follows: zero shows a white picture at Luminance under every exposure, so a dark scene's exposure blows it out as a camera does; one shows it at display white whatever the exposure, so the display reads the same by day and by night. The light the picture casts follows the same share, so it keeps its proportion to the picture. Absent is zero. A screen whose source is a window onto another world ignores it. Omitted from the wire when null.
+   */
+  adaptation?: number | null;
 };
 
 export type WorldScreenCarry = {

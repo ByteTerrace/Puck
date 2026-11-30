@@ -267,6 +267,7 @@ public sealed class SdfAppearance {
                 (bleed.X < 0f) || (bleed.Y < 0f) || (bleed.Z < 0f) ||
                 !float.IsFinite(f: material.Receive) || (material.Receive < 0f) ||
                 !SdfLanes.IsLane(lane: material.EmissiveLane) ||
+                !float.IsFinite(f: material.EmissiveAdaptation) || (material.EmissiveAdaptation < 0f) || (material.EmissiveAdaptation > 1f) ||
                 (material.Paints is { Count: > MaxPaintsPerMaterial }) ||
                 !material.IsGlassValid ||
                 !SdfMaterialLayers.IsValid(
@@ -277,7 +278,7 @@ public sealed class SdfAppearance {
             )
             ) {
                 throw new ArgumentOutOfRangeException(
-                    message: $"Material {index} must carry finite, non-negative albedo, emissive, specular, fill, bleed and receive, with roughness/sheen/metal/coat/wrap/soften finite in [0, 1], an emissive lane absent or in [0, {(SdfLanes.Count - 1)}], a glass with a positive depth, an index of refraction in [{SdfGlass.MinIor}, {SdfGlass.MaxIor}] and a tint in [0, 1], a cel style within its ranges, and valid material layers; got {material}.",
+                    message: $"Material {index} must carry finite, non-negative albedo, emissive, specular, fill, bleed and receive, with roughness/sheen/metal/coat/wrap/soften/emissive adaptation finite in [0, 1], an emissive lane absent or in [0, {(SdfLanes.Count - 1)}], a glass with a positive depth, an index of refraction in [{SdfGlass.MinIor}, {SdfGlass.MaxIor}] and a tint in [0, 1], a cel style within its ranges, and valid material layers; got {material}.",
                     paramName: paramName
                 );
             }
@@ -372,7 +373,8 @@ public sealed class SdfAppearance {
     // index says glass; 31 the glass's medium: (scatter colour, scattering per world unit), zero for none (KEEP IN SYNC
     // with sdfGlassContact and the medium in passes/sdf-glass.comp.hlsl); 22.x the material's own style mode (KEEP IN SYNC with
     // sdfToonStyled in shade/sdf-toon.hlsli and sdfShadeBinding's suppression), zero to inherit the world's default,
-    // 1 for a styled material and -1 for one kept unstyled; 23 and 24 are free. Row 25.w carries glass shadow
+    // 1 for a styled material and -1 for one kept unstyled; 22.y the emissive adaptation (KEEP IN SYNC with
+    // sdfMaterialEmissiveAdaptation in shade/sdf-material.hlsli); 23 and 24 are free. Row 25.w carries glass shadow
     // extinction per world unit.
     // Bleed occupies 2.w/7.zw, and indirect receive is 3.w. Weathering pattern XYZ uses
     // 15.w/17.w/19.z; noise coverage is 19.w; reveal softness is 17.z. The second octave's frequency ratio is 15.z and
@@ -441,8 +443,10 @@ public sealed class SdfAppearance {
                 tableCursor += PaintSideVectors(paint: paint);
                 paintCursor += PaintVectorsPerEntry;
             }
-            if (m.Toon is { } toon) {
-                Row(words: section, row: 22, value: new Vector4((toon.Enabled ? 1f : -1f), 0f, 0f, 0f));
+            if ((m.Toon is not null) || (m.EmissiveAdaptation != 0f)) {
+                var toonMode = ((m.Toon is { } toon) ? (toon.Enabled ? 1f : -1f) : 0f);
+
+                Row(words: section, row: 22, value: new Vector4(toonMode, m.EmissiveAdaptation, 0f, 0f));
             }
             if (m.Flow is { } flow) {
                 var revealed = (flow.Surface ?? default);

@@ -157,7 +157,23 @@ bool worldScreenLightsDisabled() {
 uint sdfFaceSlot(SdfLight light) {
     return (uint)light.SpotOffset;
 }
-// A face light's luminance in nits, the face's mean as the screens' emission pass reduced it (sdfScreenLights): zero while
+// The gain on an emission of `luminance` nits that follows `adaptation`, in [0, 1], of the eye's adaptation, seen at
+// `exposure` (the view's multiplier a nit is shown by). At zero the emission keeps its own luminance, as a lamp does, so a
+// dim scene's exposure brightens it; at one it shows at display white (`luminance · exposure · gain` is one) whatever the
+// exposure, as a display the eye adapts to reads the same by day and by night; between them
+// `(luminance · exposure)^-adaptation`, the share of the exposure's stops it follows. Every display surface takes it, for
+// what it shows and for the light it casts alike (sdfFaceLight): a screen's picture (SdfScreenBrightness.Adaptation) and
+// an emissive material (SdfMaterial.EmissiveAdaptation), whose emission then follows a surface's local gain only by the
+// share `1 - adaptation`. A view's screen fidelity at one is the same display-white pole. KEEP IN SYNC with
+// SdfPhotometry.AdaptedLuminance, which sizes a face's range by it.
+float sdfEmissionAdaptationGain(float luminance, float exposure, float adaptation) {
+    return (((adaptation > 0.0) && (luminance > 0.0))
+        ? pow(max((luminance * exposure), 1.0e-12), -saturate(adaptation))
+        : 1.0);
+}
+// A face light's luminance in nits, the face's mean as the screens' emission pass reduced it (sdfScreenLights), under the
+// gain the face's own picture shows at (sdfEmissionAdaptationGain over its peak, the state row's luminance, and its display
+// row's adaptation), so the light a display casts keeps its picture's proportion to it under every exposure: zero while
 // screen lights are off, past the slots, and for a slot that shows no bound source and is no emitter face (the state
 // row's bound flag and face, SdfWorldTables.SetScreenBound and WriteEmitterState), since a source binds and unbinds
 // without moving the lighting a tile stands on, and the reduction keeps an unbound slot's last mean until it runs again.
@@ -170,7 +186,9 @@ float3 sdfFaceLight(SdfLight light) {
 
     float4 state = worldScreenState(slot);
 
-    return (((state.x != 0.0) || (state.w == 2.0)) ? sdfScreenLights[slot].rgb : float3(0.0, 0.0, 0.0));
+    return (((state.x != 0.0) || (state.w == 2.0))
+        ? (sdfScreenLights[slot].rgb * sdfEmissionAdaptationGain(state.z, passGroup.exposure, worldScreenAdaptation(slot)))
+        : float3(0.0, 0.0, 0.0));
 }
 // The light that holds a shadow role (SdfLights.RoleLight): the stable slot passGroup.shadowRoles names for it, or -1 when
 // no slot holds it.

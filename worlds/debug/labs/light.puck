@@ -26,6 +26,7 @@ import "lab-standard"
 import "../gallery/look"
 import "../../standard/bounds"
 import "../../standard/architecture"
+import "../../standard/displays"
 import "../../standard/occlusion"
 import "../../standard/citizen"
 import "lab-kit"
@@ -508,6 +509,7 @@ screens [
     round: 0
     source: producer(id: "testPattern", settings: { width: 480, height: 280 })
     luminance: 150nit
+    adaptation: displayAdaptation
     route {
       engageable: false
       engageRadius: 0

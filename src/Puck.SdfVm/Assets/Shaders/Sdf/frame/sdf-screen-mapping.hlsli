@@ -14,10 +14,11 @@ struct ScreenMappingData {
     float4 state;       // x = bound source, y = sampler (SDF_FILTER_*), z = the luminance in nits a picture value of one shows at (one for an opening), w = the face (SdfScreenFace: 0 an opening, 1 a display)
     float4 treatment;   // the display treatment (SdfScreenTreatment): x = scanlines, y = subpixel stripes, z = vignette, w = glint
     float4 treatmentShape; // x = glint power, y = corner radius, z = edge softness, w = 1 when the face draws the treatment
+    float4 display;     // x = the share of the eye's adaptation the face follows (SdfScreenBrightness.Adaptation, an emitter face's SdfMaterial.EmissiveAdaptation); yzw = 0
 };
 // A screen's record is its ScreenMappingData rows, then its ScreenRippleData rows. KEEP IN SYNC with
 // SdfWorldTables.ScreenMappingStride and SdfScreenRipple.Rows.
-static const uint WorldScreenMappingDataRows = 9u;
+static const uint WorldScreenMappingDataRows = 10u;
 static const uint WorldScreenRippleRows = 5u;
 static const uint WorldScreenMappingRows = (WorldScreenMappingDataRows + WorldScreenRippleRows);
 // SdfWorldTables.SetScreenRipple writes the opening's ripple, indexed by screen slot.
@@ -66,6 +67,12 @@ static const uint WorldScreenStateRow = 6u;
 float4 worldScreenState(uint screenIndex) {
     return screenMappings[((screenIndex * WorldScreenMappingRows) + WorldScreenStateRow)];
 }
+// A screen slot's adaptation (ScreenMappingData.display.x) alone, which a face light reads (sdfFaceLight): a display's
+// SdfScreenBrightness.Adaptation or an emitter face's material's SdfMaterial.EmissiveAdaptation, zero for an opening.
+static const uint WorldScreenDisplayRow = 9u;
+float worldScreenAdaptation(uint screenIndex) {
+    return screenMappings[((screenIndex * WorldScreenMappingRows) + WorldScreenDisplayRow)].x;
+}
 ScreenMappingData worldScreenMapping(uint screenIndex) {
     uint row = (screenIndex * WorldScreenMappingRows);
     ScreenMappingData data;
@@ -78,6 +85,7 @@ ScreenMappingData worldScreenMapping(uint screenIndex) {
     data.state = worldScreenState(screenIndex);
     data.treatment = screenMappings[(row + 7u)];
     data.treatmentShape = screenMappings[(row + 8u)];
+    data.display = screenMappings[(row + WorldScreenDisplayRow)];
     return data;
 }
 // Whether a slot holds an emitter face (SdfScreenFace.Emitter in the state row's face, SdfWorldTables.WriteEmitterState):

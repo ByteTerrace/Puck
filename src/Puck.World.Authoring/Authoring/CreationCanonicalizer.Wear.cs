@@ -187,6 +187,12 @@ public static partial class CreationCanonicalizer {
             errors: errors,
             path: $"palette[{index}].soften"
         );
+        ValidateUnitRange(
+            value: entry.EmissiveAdaptation,
+            name: "emissiveAdaptation",
+            errors: errors,
+            path: $"palette[{index}].emissiveAdaptation"
+        );
 
         if ((entry.Receive is { } receive) && (!float.IsFinite(f: receive) || (receive < 0f))) {
             errors.Add(item: new(
