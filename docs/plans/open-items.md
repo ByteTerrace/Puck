@@ -156,6 +156,13 @@ the lead machine's own work as well gets a lane at once. Its display is an
 external 2560 by 1440 panel, not the Deck's own, so its readings are judged
 against no device bar until it runs the Deck's native configuration.
 
+On the lead machine, Antigravity is a partner beside Claude's agents (the
+owner's ruling, while Codex is unavailable there; the partner machines have only
+Claude): its coding lanes are used liberally, because it often brings its own
+ideas, and it takes the hazard reviews where a review pays, without a review of
+every change. A wave the lead briefs mostly to Claude is a routing lapse to
+correct at the next launch.
+
 What worked with a partner this round: hand it a pushed branch and a brief with
 the exact checks and conditions, and have it report before and after under the
 same conditions with the clock and render scale recorded. A partner pushes only
@@ -176,7 +183,7 @@ The queue, ranked by what limits the bars:
    - *The work:* port Suit B as its own head, chest, legs and jetpack modules, and give every module part its `piece` layer and lane, so each suit sheds in layers and takes damage piece by piece. Keep the rules the bell was built to: no cutter on its own moving slot, one slot per rigid plate, and a warm swap with no operand bakes and no frame-thread allocation storm.
 5. **Constraint solvers follow-ups:** the knapsack counts its best choices and reads another back; what remains is the [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model), each with the check named there. The lab wing has no free bay left for another door: the assignment lab's stands on a pier between two bays, so another lab needs a second row or a wider wing.
 6. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
-7. **Tooling:** `tests/Puck.World.Server.Tests` does not compile (`WorldRuleMixedDocumentTransactionLawTests` passes floats where a newer signature takes another type); `world.gpu-timing` records no clock; `world.reload` reports "source unchanged" after some lab edits.
+7. **Tooling:** `world.reload` reports "source unchanged" after some lab edits. A probe over the Moth lab's import closure (a numeric edit to each source, with the compile cache directory named as the World names it) found no edit that moved the composed document without moving the content pin `WorldReloadDoor` compares, so the cause is not in the compile or composition proofs (`CompileInputs`, `WorldCompileSession`, `WorldDefinitionFileSource.TryComposeChainBytes`). What it leaves: an edit to a file no compile reads (a comment, an unused `let`, a document the running World never started), a reload that reads another checkout's file than the one edited, or a file the loaded definition reads beside the document (machine content, voice sets) that the pin does not cover. The next occurrence should record the edited file and whether the importer's compile reads it.
 
 ### The gallery frame: where the next push starts
 
@@ -641,8 +648,11 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
-**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign; it
-leads the list below until the owner changes it.
+**The current focus** (the owner's ruling, which overrides the order below until the owner changes it): the engine's
+flaws and performance, with the avatar's module work and the state system's solvers, which they are tied to. The visual
+pass waits; no pairing session runs on the RTX 4070 for now.
+
+**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign.
 The owner sequenced it on the next session's start: item 4 runs on the RTX 4070 first, item 2 on the RTX 2060 beside it, then
 item 3 with the board games' performance and memory solved; item 1 starts only after that, and item 5 waits.
 

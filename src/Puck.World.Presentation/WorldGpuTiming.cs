@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Gpu;
+using Puck.Hosting.Telemetry;
+using Puck.Shaders;
 
 namespace Puck.World;
 
@@ -9,9 +12,20 @@ namespace Puck.World;
 /// resolution's, which reads the world's views' frame time from it, or the background allowance's, which reads every
 /// node's (<see cref="WorldBackgroundAllowance"/>) and stands whenever a display period is known, so a windowed World
 /// keeps a timestamp pool and readback a frame slot on every node. The demand is applied to the graph's nodes on the
-/// frame thread, and off never walks the graph during a steady frame.</summary>
+/// frame thread, and off never walks the graph during a steady frame. While any demand stands it also reads the
+/// adapter's clocks (<see cref="AdapterTelemetryRecorder"/>), so each readout states the clock its window ran at: under
+/// vsync the driver lowers the clock until a light scene only just makes the frame interval, and the milliseconds then
+/// read high.</summary>
 /// <param name="probe">The optional live render root.</param>
-public sealed class WorldGpuTiming(WorldRenderProbe? probe = null) {
+/// <param name="deviceProfile">The optional device profile, whose adapter name selects the adapter to read.</param>
+/// <param name="settings">The optional render settings, which state the render scale in force.</param>
+public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDeviceProfileState? deviceProfile = null, WorldRenderSettings? settings = null) : IDisposable {
+    /// <summary>The time between adapter readings; short enough that a window of a few dozen frames holds some.</summary>
+    public static readonly TimeSpan AdapterSampleInterval = TimeSpan.FromMilliseconds(milliseconds: 100);
+
+    private const int AdapterCapacity = 1200;
+    private const int StampRing = 64;
+
     // Every on or off is a new demand, applied whole on the next frame even when the two cancel out between frames, so
     // an off then on still asks a node that refused timing to try once more.
     private long m_demand;
@@ -20,6 +34,13 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null) {
     private bool m_dynamicResolution;
     private bool m_recording;
     private bool m_allowance;
+    // When each render graph frame was first seen by Tick, so a readout over a window of frames can ask the adapter's
+    // readings for the time span those frames covered.
+    private readonly (long Frame, long Stamp)[] m_stamps = new (long Frame, long Stamp)[StampRing];
+    private long m_stampedFrame = -1L;
+    private AdapterTelemetryRecorder? m_adapter;
+    private int m_adapterOpening;
+    private int m_disposed;
 
     /// <summary>Whether a render root exists.</summary>
     public bool Available => (probe?.Root is not null);
@@ -97,7 +118,110 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null) {
 
         if (!Enabled && !renewed) { return; }
         m_applied = m_demand;
+        if (Enabled) {
+            Stamp();
+            OpenAdapter();
+        }
         Apply(renewed: renewed);
+    }
+
+    /// <summary>Stops reading the adapter.</summary>
+    public void Dispose() {
+        Volatile.Write(location: ref m_disposed, value: 1);
+        Interlocked.Exchange(location1: ref m_adapter, value: null)?.Dispose();
+    }
+
+    private void Stamp() {
+        if (probe?.Root?.Runtime?.Latest is not { } latest || (latest.Frame == m_stampedFrame)) { return; }
+        m_stampedFrame = latest.Frame;
+        m_stamps[(int)(latest.Frame & (StampRing - 1))] = (latest.Frame, Stopwatch.GetTimestamp());
+    }
+
+    // Opens the adapter reader once, off the frame thread: a provider's library load can take long enough to hitch a frame.
+    private void OpenAdapter() {
+        if ((Volatile.Read(location: ref m_adapterOpening) != 0) || (Interlocked.Exchange(location1: ref m_adapterOpening, value: 1) != 0)) { return; }
+
+        var adapter = deviceProfile?.Current.Adapter;
+
+        _ = Task.Run(action: () => {
+            var recorder = new AdapterTelemetryRecorder(telemetry: AdapterTelemetry.Open(adapter: adapter), interval: AdapterSampleInterval, capacity: AdapterCapacity, keepLatest: true);
+
+            Volatile.Write(location: ref m_adapter, value: recorder);
+            if (Volatile.Read(location: ref m_disposed) != 0) { Interlocked.Exchange(location1: ref m_adapter, value: null)?.Dispose(); }
+        });
+    }
+
+    // The first stamp of any frame in the latest `frames`, or zero when none was seen.
+    private long WindowStart(RenderGraphRuntime runtime, int frames) {
+        if (runtime.Latest is not { } latest) { return 0L; }
+
+        var first = (latest.Frame - Math.Max(val1: frames, val2: 1) + 1L);
+        var from = long.MaxValue;
+
+        foreach (var (frame, stamp) in m_stamps) {
+            if ((stamp != 0L) && (frame >= first) && (frame <= latest.Frame)) { from = Math.Min(val1: from, val2: stamp); }
+        }
+
+        return ((from == long.MaxValue) ? 0L : from);
+    }
+
+    // The adapter's graphics clock over the span of the latest `frames` render graph frames, its share of the adapter's
+    // highest clock, and the world view's render scale: the two facts that decide how far the milliseconds above can be
+    // compared with another run's. A span shorter than two readings is widened to two, and the line says how long it is.
+    private string ClockLine(RenderGraphRuntime runtime, int frames) {
+        var text = new StringBuilder(value: "gpu-clock: ");
+
+        if (Volatile.Read(location: ref m_adapter) is not { } adapter) {
+            text.Append(value: "not sampling yet (the adapter reader opens on the first timed frame)");
+        } else if (adapter.Info.Unavailable is { } unavailable) {
+            text.Append(value: $"unavailable (no adapter telemetry: {unavailable})");
+        } else {
+            var now = Stopwatch.GetTimestamp();
+            var from = WindowStart(runtime: runtime, frames: frames);
+            var widest = (now - (long)(2d * AdapterSampleInterval.TotalSeconds * Stopwatch.Frequency));
+
+            from = ((from == 0L) ? widest : Math.Min(val1: from, val2: widest));
+
+            var summary = adapter.Summarize(from: from, to: 0L);
+            var seconds = ((now - from) / (double)Stopwatch.Frequency);
+
+            if (summary.GraphicsClockMhz is not { } clock) {
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"no reading in the last {seconds:0.00} s ({adapter.Info.Provider} reports no graphics clock)");
+            } else {
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"{clock.Median:0} MHz median ({clock.Min:0}..{clock.Max:0}) over the last {seconds:0.00} s, {summary.Samples} reading(s)");
+                if (adapter.Info.MaxGraphicsClockMhz is { } ceiling) {
+                    var fraction = (clock.Median / ceiling);
+
+                    text.Append(provider: CultureInfo.InvariantCulture, handler: $", {fraction:P0} of the adapter's {ceiling:0} MHz maximum");
+                    if (fraction < AdapterTelemetrySummary.HeldClockFraction) {
+                        text.Append(provider: CultureInfo.InvariantCulture, handler: $"; under {AdapterTelemetrySummary.HeldClockFraction:P0} of it, so these milliseconds read high");
+                    }
+                }
+                if (summary.UtilizationPercent is { } utilization) {
+                    text.Append(provider: CultureInfo.InvariantCulture, handler: $", utilization {utilization.Median:0}%");
+                }
+            }
+        }
+        if (settings is not null) {
+            var view = WorldViewGraphs.WorldInstance;
+            var pin = settings.Resolution(view: view).Pin;
+            var mode = (!settings.Enabled(view: view) ? "off" : ((pin > 0f) ? "pin" : "auto"));
+
+            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nrender-scale: view={view} {mode} grid={(settings.Grid(view: view) * 100d):0.#}% ceiling={(settings.Ceiling(view: view) * 100f):0.#}%");
+        }
+
+        return text.ToString();
+    }
+
+    // The most frames any timed node's completed window covers: the span a pass's per-frame figure is averaged over.
+    private static int WindowFrames(RenderGraphRuntime runtime) {
+        var frames = 0;
+
+        for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
+            if (runtime.Producer(instance: index) is null) { frames = Math.Max(val1: frames, val2: runtime.Node(instance: index).TimingWindowFrames); }
+        }
+
+        return frames;
     }
 
     private void Apply(bool renewed) {
@@ -120,6 +244,8 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null) {
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var spans = new List<(string Name, double Start, double End, double Sum)>();
+
+            text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: 1));
 
             for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
                 if (runtime.Producer(instance: index) is not null) { continue; }
@@ -167,6 +293,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null) {
         var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
+            text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: WindowFrames(runtime: runtime)));
             for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
                 if (runtime.Producer(instance: index) is not null) { continue; }
                 var node = runtime.Node(instance: index);
@@ -197,6 +324,8 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null) {
             var rows = new List<(string Name, double PerFrameMs, int Passes, int Samples, int Frames)>();
             var idle = 0;
             var total = 0d;
+
+            text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: WindowFrames(runtime: runtime)));
 
             for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
                 if (runtime.Producer(instance: index) is not null) { continue; }
