@@ -3373,14 +3373,18 @@ filing the ACO defect upstream, with a capture as its repro.
     still owed: `gpu.capture` under `--capture-tool renderdoc` on Vulkan
     writes frames holding two queue submits and no dispatch, not the World's
     frame, so the capture path itself needs fixing first.
-- [high] **`world.slice.live` loses the device on RADV.** In a settled
-  gallery root on native Vulkan, turning the live slice on (`camera mode
-  both`) hangs the graphics ring within seconds: the kernel resets it, the
-  World reports `VK_ERROR_DEVICE_LOST`, and its recovery aborts the process.
-  The relight readback just before logs `traversal faults` of about a billion
-  with `destinations=0`, a count no relight can reach, so that job's last
-  readback word is not its fault counter. It reproduces with SPIR-V at `-O0`
-  and at `-O3`.
+- [high] **The field pass's cost grows with the objects near its plane.**
+  `world.slice.live camera mode both` in a settled gallery root loses the
+  device on RADV: one field dispatch outlives the kernel's graphics-ring
+  timeout, the ring is reset, and the World's recovery aborts. The relight
+  readback's garbage `traversal faults` in the same log come from that reset,
+  not from a layout mismatch. `sdf-world-field` walks every field entry
+  (`SdfFieldEntries`) whose sphere could beat the pixel's best, one `mapCore`
+  call each. Near the avatar about 130 entries overlap, so in distance mode a
+  pixel walks hundreds of entries and the pass takes seconds a frame; the
+  gradient's four taps multiply that past the timeout. Each tile walks its
+  entries nearest first, which does not help where entries overlap. The fix is a walk whose cost follows the instances that can win
+  at a point, not the objects whose spheres overlap it.
 - [medium] **Tests that fail only on Linux.** `RunDirectorySweepLawTests`
   (path too long, symlinks), `TemporaryDirectory`'s symlink teardown,
   `WorldDocumentCarrierLawTests`' ordering, and a hang in `Puck.Shaders.Tests`.
