@@ -94,8 +94,9 @@ lanes.
   the code written and a build of what the lane touched, with every run or look handed back as a
   verification request; the stopping condition is a product call or an owner-only action; a lane has
   no GPU grant. A finish line asks for a `test` scenario only by naming the invariant running cannot
-  show ([puck-world](../puck-world/SKILL.md#running-it)), and never for a whole-solution build, a
-  suite, a benchmark or a full replay: writing the landing bar into every brief turns each lane into
+  show ([puck-world](../puck-world/SKILL.md#running-it)); the lane writes the scenario and files its
+  run as a verification request, since `puck test` boots a World and only the lead boots one. A
+  finish line never asks for a whole-solution build, a suite, a benchmark or a full replay: writing the landing bar into every brief turns each lane into
   an integration lane, and heavy jobs then run side by side until Claude Code reaps them;
 - the task's premise, checked in the code by the lead before the brief goes out (rule 7). A packet's
   claim of what is missing or what causes a cost is a lead to verify: one lane was sent to add a
@@ -139,8 +140,8 @@ invalidation, an oracle and what it records, a visibility term and the geometry 
 concurrency primitive and its wakeups, a trust boundary) gets a short written design, and its brief
 names the invariant and what enforces it: the compiler, a single door or a derived view, never
 "every caller remembers". The build lane writes that page for itself; where one review pays (a
-hazards class, a large invariant change) it runs beside the build, by Antigravity on the lead
-machine. When a second fix lane in one area comes back and its review finds the same class of defect
+hazards class, a large invariant change) it runs beside the build, by a family other than the
+author's (Codex or Antigravity). When a second fix lane in one area comes back and its review finds the same class of defect
 where the fix did not reach, stop patching and brief the one chokepoint that makes the property
 structural. Other design is sized to what the build needs (AGENTS.md, "Puck's purpose"): a strong
 builder settles a feature's questions in a short design section and builds through to working.
@@ -160,7 +161,8 @@ by the model whose judgement fits it, weighing Puck-native combinations (signed 
 the source, derived products identified from their inputs, behaviour as authored programs,
 change-proportional work, portals and nested views) beside borrowed techniques. A synthesis that
 shapes much later work gets one findings-only review by another family than its author, run beside
-the first build lane; while the foundation is the only focus that review is Antigravity's.
+the first build lane; while the foundation is the only focus that review is by a family other than
+the author's (Codex or Antigravity).
 
 **Bases.** Verify a base claim with `git merge-base --is-ancestor <base> <integration-head>`,
 checking its exit status, and count the commits behind with
@@ -203,7 +205,7 @@ has no value, and measurement must never become the bottleneck):
 |---|---|---|---|
 | Iterate | every lane, in parallel | a build of what it touched and the checks that read its tree; anything more a brief asks for is load-independent and boots nothing: counters a law reads, bytes, law results filtered to the step | a timing claim; a World boot; a suite; the same check re-run for confidence |
 | Integrate | the lead, once per landing batch | one headless boot of the batch's tip, `puck docs links`, the reproduce suites, windowed boots on both backends and the benchmark, over the merged batch | per-lane repetition of the same suites |
-| Measure | the lead, in a scheduled quiet window after each batch (about every two to three hours) | lanes file `puck measure request` with frozen before/after builds, metrics and what decides it; the lead reads `puck measure list` and drains it with `puck measure run`, its `--window-seconds` sized from the estimate `run` prints; replication is the ABAB pairs alone, and a request whose change landed or whose frozen builds are stale is withdrawn (`puck measure withdraw <id> --reason <text>`) | a lane timing its own change; an unbounded drain; a window that waits for the machine to go quiet by itself |
+| Measure | the lead, in a scheduled quiet window after each batch (about every two to three hours) | a lane names its timing question in its hand-back (the command, the before and after builds and what decides it); the lead files it with `puck measure request` and freezes the builds, reads `puck measure list` and drains it with `puck measure run`, its `--window-seconds` sized from the estimate `run` prints; replication is the ABAB pairs alone, and a request whose change landed or whose frozen builds are stale is withdrawn (`puck measure withdraw <id> --reason <text>`) | a lane timing its own change; an unbounded drain; a window that waits for the machine to go quiet by itself |
 
 A window has a stated end: the lead's open message names when it closes, a lane resumes at that time
 if no close message came first, and the lead sends the close the moment its legs finish.
@@ -317,10 +319,10 @@ what the batch changed and looks into a red result. "What the merge touched" inc
   (`Puck.World.Transpiler.Tests`, `Puck.Cli.Worlds.Tests`) are optional;
 - a change to simulation state, maths or determinism can run the gallery-based test worlds it touches
   with `--reproduce`;
-- a change that adds teaching to a skill or agent lands with its eval results in the commit message
-  (the capability case plus a regression run of the skill's suite, with arms, runs, models and the
-  delta), or the commit says the teaching is unproven and the lead queues the eval
-  ([evaluate an agent skill](../../../docs/development/documentation.md#evaluate-an-agent-skill));
+- a change that adds teaching to a skill or agent lands with the eval results that
+  [evaluating a skill](../../../docs/development/documentation.md#evaluate-an-agent-skill)
+  requires. A skill's eval suite is not the heavy suite AGENTS.md reserves to the lead; the lane
+  runs it itself;
 - every batch runs `puck docs links`, because two lanes that each pass can break each other's
   citations and CI checks only `main`; a failure the batch caused is fixed before the fast-forward;
 - every batch runs `puck compile worlds/debug/gallery-root.puck --validate` on the merged head: two
@@ -545,9 +547,8 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
   long read phase. The final `result` event's `response` is the hand-back (in PowerShell,
   `Get-Content <log> | Where-Object { $_ -match '"event":"result"' } | ConvertFrom-Json |
   ForEach-Object { $_.result.response }`). A coding brief asks for a short edit plan written to the
-  worktree in its first steps, then edits. The lead counts edit tool calls in the log, and stops an
-  Antigravity lane that has written no code after about 15 minutes (the owner's direction: these
-  lanes can loop and burn tokens), saving its tree as for any stall ([no bad loops](#no-bad-loops)).
+  worktree in its first steps, then edits. The lead counts edit tool calls in the log and applies
+  the Antigravity stall threshold ([no bad loops](#no-bad-loops)).
   A run can also stall with its process alive and its log empty, so the lead watches the worktree for
   writes.
 - **Commands.** Auto mode ignores the ask list; git-safety refuses pushes and shared-state Git
@@ -797,7 +798,7 @@ lead routes by those descriptions; the table holds what they leave out:
   Antigravity's Carbon, and the brief says why.
 - Escalate when quality or progress calls for it: a stalled lane moves to a stronger role or another
   family, never to a third attempt on the same footing.
-- Spread implementation across `implementer` and the other families so every slot stays busy, and
+- Spread implementation across `implementer` and the other families so ready work never waits for a free slot, and
   give the other families specialist work whenever a slot is free (a diagnosis, an invariant-heavy
   implementation), not only the leftovers.
 
@@ -860,8 +861,8 @@ headless, takes no `--effort`, and fits a lane because it is one agent; Antigrav
 (`/swarm`, subagents, Boost, Teamwork) start sub-agents, which a lane never does, and a brief says so.
 Whether an Orchestrator lane beats a single model on Puck's work is unmeasured, so a lane whose
 measured checkpoint regresses is given a decision there (fix it within a stated budget, or split the
-losing part out and land the rest), and a lane with no measured commit for an hour is stopped and its
-work preserved.
+losing part out and land the rest), and the [stall table](#no-bad-loops) sets how long an Orchestrator
+lane goes without a measured commit.
 
 What its sandbox cannot do is an environment fact; a run's `init` event lists the tools it declares,
 so check it rather than this paragraph. A headless run has web search (`search_web`, summaries naming
@@ -957,10 +958,18 @@ Every lane and the lead follow these rules, so that a failure costs one retry an
   check that holds the invariant everywhere and a test over every case. When the structural round
   still draws same-class highs, settle the threat model in a decision, or have a design written and
   reviewed before more code.
-- **A stalled lane is stopped.** A lane is stalled when it repeats a failure, or when its progress
-  stops for 30 minutes: writes for a writing lane; findings, job output or exit for a read-only lane.
-  A leased job still producing output is not stalled. The lead stops it, saves a writing lane's tree
-  as a WIP commit, and hands the work on.
+- **A stalled lane is stopped.** A lane is stalled when it repeats a failure, or when it meets one
+  of the thresholds below. Progress is writes for a writing lane, and findings, job output or exit for
+  a read-only lane; a leased job still producing output is not stalled. The lead stops a stalled lane,
+  saves a writing lane's tree as a WIP commit, and hands the work on.
+
+  | Lane | No progress for | The lead |
+  |---|---|---|
+  | An Antigravity lane | about 15 minutes with no code written (the owner's direction: these lanes can loop and burn tokens) | stops it |
+  | Any lane | 30 minutes | checks it, and stops it when the check finds no progress |
+  | An Antigravity Orchestrator lane | an hour with no measured commit | changes the approach (a decision, or the losing part split out) and preserves the work |
+
+  When two rows match, the shortest applies.
 - **Break a spiral early** (AGENTS.md, "No spirals and no tunnel vision"). A lane or area is in a
   spiral when two attempts, or about two hours of the lead's attention, have produced no measurable
   progress: no cause named, no check turned green, no counter moved. First think at a higher level of

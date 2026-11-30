@@ -39,8 +39,8 @@ finds the next instance, while a structure leaves it no representation.
 
 Running the World shows most defects. These classes break without a
 visible symptom, so a change in a class marked review-only gets an adversarial
-review ([orchestration](../../.claude/skills/orchestration/SKILL.md#spend-verification-not-writing));
-every other change is checked by running it and by the area fix passes. A class
+review ([review-passes](../../.claude/skills/review-passes/SKILL.md#when-a-lane-gets-a-review)
+holds who runs it); every other change is checked by running it. A class
 leaves the review column when a check or a structure covers it, which is the
 preferred outcome.
 

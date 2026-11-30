@@ -999,11 +999,9 @@ worktree boot falls back to the committed test cartridges.
   world's day runs (the gallery roots import `day-alone`), its bakes and
   lighting settle while it runs, and its camera follows the body. Before
   comparing captures, pin the time (debug.md's "Time of day" holds the console
-  lines) and report it with every capture. Judge only a settled scene: the
-  bake's `[sdf.mesh-bake] done` line has printed, `world.residency` reads
-  `all-landed`, `world.shaders.tier` shows no program `compiling`, and the
-  lighting counters hold steady across two reads; mark any earlier capture
-  partial. Read what the camera sees (the `view.override` echo,
+  lines) and report it with every capture. Judge only a
+  [settled scene](../verification/SKILL.md#readings-and-measurement), and
+  mark any earlier capture partial. Read what the camera sees (the `view.override` echo,
   `world.view.camera`, `world.view.pick` on the subject) before naming anything
   in the frame. A reading the console cannot give is a tooling gap, fixed in the
   same work.
@@ -1108,12 +1106,9 @@ body consumers share this guard so stopped attachments stay still.
 Verify game behavior by running the game (`AGENTS.md` rule 3); standalone
 runners, record directories and `--validate-*` flags are banned.
 
-Smoke session:
-
-```text
-printf 'world.status\nbody.where 0\nworld.grants console\n' |
-  dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --headless --devices none --exit-after-seconds 6 --state-dir "$TMP/puck-state"
-```
+A smoke session is the by-hand recipe under [running it](#running-it) with a
+short script (`world.status`, `body.where 0`, `world.grants console`) and
+`--headless`.
 
 ## Subsystem index
 

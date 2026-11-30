@@ -39,8 +39,8 @@ techniques and the defects review found are what transfer. Each technique cites 
   ([the frame bar](../../../../docs/plans/engine-job-system.md#what-the-measurements-say)).
 - **Wall-clock claims are interleaved A/B rounds** against a frozen base
   build: base, candidate, base, candidate, reversed once, three pairs or more,
-  every round reported. A lane queues them with `puck measure request`; the
-  lead runs them in its quiet window through `puck measure run` or
+  every round reported. A lane names the question in its hand-back; the
+  lead files it with `puck measure request` and runs it in its quiet window through `puck measure run` or
   `puck lease quiet`, never beside other lanes' work
   ([orchestration](../../orchestration/SKILL.md#spend-verification-not-writing)).
   Read `BenchReport.HostLoad` before interpreting the result: the reservation

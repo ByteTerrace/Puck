@@ -110,10 +110,10 @@ the change reaches.
    red. The coding lane names the area to patrol.
 
 Gates, parity, canaries, counters, baselines and `puck laws prove` are tools to
-use when they pay for themselves, never preconditions. Review follows
-[orchestration](../orchestration/SKILL.md#spend-verification-not-writing):
-area fix passes by default, an adversarial review only for a review-only
-silent-invariant class, and neither blocks a landing.
+use when they pay for themselves, never preconditions. Which review a change
+gets, and when, is
+[review-passes](../review-passes/SKILL.md#when-a-lane-gets-a-review)'s, and no
+review blocks a landing.
 
 ### Running `puck test`
 
@@ -242,12 +242,20 @@ a helper there), not a guarded statement.
 ## Readings and measurement
 
 Every reading (a timing, a count, a capture, a memory figure) names the window
-it was taken in and whether the world was settled (the owner's ruling). A world
-is settled when its bakes are done, every residency has landed (`world.residency`
-reads `all-landed`), the lighting has settled, the shade programs are
-specialized, and the GPU clock is at speed (`world.gpu-timing`'s `gpu-clock:`
-line). A reading taken before all of these hold is marked partial and names
-what was still moving. Timing, capture and memory readings are never compared
+it was taken in and whether the world was settled (the owner's ruling). This
+section owns the definition of settled; every other page links here. A world
+is settled when:
+
+- its bakes are done (the `[sdf.mesh-bake] done` line has printed);
+- every residency has landed (`world.residency` reads `all-landed`);
+- the shade programs are specialized (`world.shaders.tier` shows no program
+  `compiling`);
+- the lighting has settled (the lighting counters, `world.counters
+  sdf.mesh-gi`, hold steady across two reads);
+- the GPU clock is at speed (`world.gpu-timing`'s `gpu-clock:` line).
+
+A reading taken before all of these hold is marked partial and names what was
+still moving. Timing, capture and memory readings are never compared
 across windows or across settled states: a before-and-after pair comes from one
 window, both settled. A deterministic, load-independent count may be compared
 across builds and runs when both sides were taken at the same settled state
@@ -287,7 +295,8 @@ whole definition every tick; one allocation reading per tick shows it.
 
 ### Timing requests
 
-Timing questions go to `puck measure request` with frozen before and after
+A lane names a timing question in its hand-back, and the lead files it with
+`puck measure request`: frozen before and after
 World artifacts, given explicit `--before-input-tree` and `--after-input-tree`
 roots (or commits, which freeze their whole trees), the bench world, startup,
 frames or sweep command, numeric JSON-pointer metrics and `--decides`. `puck
@@ -377,9 +386,13 @@ carries no verdict. Read the scene from the world before judging any pixel:
    a comparison) against the reference panel, heading by heading, and write
    the verdict with the picks that support it.
 
-The builder judges its own captures this way against the reference. Outside
-review is for a milestone or a real doubt, when the lead or the brief calls for
-it ([who judges](../../../docs/game/art/README.md#the-visual-bar)), not a step
+The lead judges a look change's captures this way against the reference
+(AGENTS.md: the leads and the owner are the only judges of a look, since a lane
+boots no World). The builder's part is the geometry: `puck mesh preview` shows
+the creation's shape on the CPU with no World, and the lane hands the lead the
+captures it wants taken as verification requests. A second judge is for a
+milestone or a real doubt, when the lead or the brief calls for it
+([who judges](../../../docs/game/art/README.md#the-visual-bar)), not a step
 every look change passes; then the judge is a reader that did not build the
 change (the `look-critic` agent or a fresh `reviewer`) given the captures, the
 picks and the reference, never the builder's own account. The probe rule in

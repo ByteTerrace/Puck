@@ -110,15 +110,9 @@ state {
 
 ## What a settled judgement needs
 
-A look in a lab is judged only once the scene has settled; a capture taken
-earlier is marked partial and carries no verdict:
-
-- the bake's `[sdf.mesh-bake] done` line has printed (`host.log category sdf.mesh-bake`);
-- `world.residency` reads `all-landed`;
-- `world.shaders.tier` shows no program `compiling`;
-- the lighting counters hold steady across two reads (`world.counters sdf.mesh-gi`).
-
-Pin the time where the subject depends on it (each lab boots in its sky's day
+A look in a lab is judged only once the scene has settled
+([the definition](../../../.claude/skills/verification/SKILL.md#readings-and-measurement));
+a capture taken earlier is marked partial and carries no verdict. Pin the time where the subject depends on it (each lab boots in its sky's day
 mode, `labTime` 0, and a `world.state` read of `day` confirms it) and read what the camera sees before
 naming anything in a frame (`world.view.camera`, `world.view.pick`).
 

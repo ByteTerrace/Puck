@@ -1545,7 +1545,7 @@ laws exercise that boundary.
   elapsed seconds. `Account` uses `Stopwatch`: these totals include descheduling,
   GC suspension and waits inside a stage, not just consumed processor time.
   Read them beside a .NET sample profile and allocation events; queue wall-time
-  comparisons through `puck measure request` for the quiet window.
+  comparisons in the hand-back for the lead's `puck measure request` and quiet window.
 
 ## The library and the store
 

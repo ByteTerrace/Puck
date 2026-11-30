@@ -53,7 +53,7 @@ a defect at its named cause (rule 7 and "the proper fix").
 - Evidence is load-independent ([the phases](../orchestration/SKILL.md#spend-verification-not-writing)):
   counters, hashes, bytes, executes, laws, captures. Report no timing as a result: a timing question
   goes in your hand-back as a measurement request (frozen before and after builds, the command, what
-  decides it) for the lead's quiet window. Where your brief asks for a check beyond the build, use
+  decides it); the lead files it with `puck measure request` and runs it in its quiet window. Where your brief asks for a check beyond the build, use
   filtered laws; the lead runs the suites once per batch. Never re-run the same check to gain
   confidence.
 - A build takes no lease beyond the build lease a `puck` verb takes itself. Every build a `puck`

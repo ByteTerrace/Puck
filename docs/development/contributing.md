@@ -758,24 +758,10 @@ per-tick component other than the declared topologies is exercised by no
 scenario. The manifest covers no portal transfer, since that needs more than one
 world instance.
 
-When a change under `src/Puck.Maths` needs the maths law suite's evidence, or
-its brief names it, run the suite as below. A plain `dotnet test` runs the
-Default tier, the everyday tier and the only one whose line coverage CI counts;
-Deep and Exhaustive cases are explicit, so a run opts into them, and each tier
-is selected by its `tier` trait. Pass `-nodeReuse:false` to the build and the
-restore only ([verification](../../.claude/skills/verification/SKILL.md#build-before-you-test)
-says why).
-
-```powershell
-dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release -nodeReuse:false
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build --explicit on --filter-trait tier=Deep
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build --explicit on --filter-trait tier=Exhaustive
-```
-
-Without `--explicit on`, a `tier=Deep` or `tier=Exhaustive` filter selects no
-test; one law of a tier is selected by its id, the case's display name
-(`--explicit on --filter-display-name <law-id>`).
+The maths law suite's commands, its tiers (a plain run is the Default tier, the
+only one whose line coverage CI counts) and how to select one law are in
+[maths-laws](../../.claude/skills/maths-laws/SKILL.md#run-a-tier), which also
+says that only the lead runs a suite.
 
 ### Device laws
 
@@ -805,11 +791,9 @@ that runner.
 
 Composed game behavior is checked by running the application. The lead runs it
 in its batch pass; a lane boots no World and files the run as a verification
-request (AGENTS.md, "Code first, verification after"):
-
-```powershell
-dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --devices none --exit-after-seconds 2
-```
+request (AGENTS.md, "Code first, verification after"). The by-hand boot recipe
+(a world, `--devices none`, a stdin script and both streams captured) is in
+[puck-world](../../.claude/skills/puck-world/SKILL.md#running-it).
 
 Every World an agent boots passes `--devices none`
 ([the ruling](../../.claude/skills/puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).

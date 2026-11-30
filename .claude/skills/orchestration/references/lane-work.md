@@ -92,6 +92,6 @@ For a run with many parts, keep a checklist under `<worktree>/.claude/scratch/<l
 the run, tick items as they finish, and add what you find. A question the owner has settled stays
 settled unless new evidence contradicts it; then say what the evidence is.
 
-End a run with the three headings AGENTS.md names: **Needs you** (decisions or approvals waiting on
-the owner), **Changed** (what landed and how it was verified) and **Found** (defects, risks,
-follow-ups). In research reports, mark anything you could not confirm and say where you looked.
+End a run with the three headings AGENTS.md names, which the
+[`delegate` skill](../../delegate/SKILL.md#finish) defines (**Needs you** holds the decisions a lane
+could not make and its verification requests). In research reports, mark anything you could not confirm and say where you looked.

@@ -8,8 +8,8 @@ description: "Tunes Puck .NET 11 performance: allocation, gen0 pauses, layout, f
 Judge a change by code, disassembly and load-independent counts (allocations,
 operation counts, work counters). A wall-clock benchmark (`puck bench`) is
 evidence beside those counts, never alone. A lane takes no timing reading
-(AGENTS.md, "Code first, verification after"): it freezes before and after
-builds with `puck measure request`, and the lead answers the question as
+(AGENTS.md, "Code first, verification after"): it names the question in its
+hand-back, and the lead files it with `puck measure request` and answers it as
 interleaved A/B rounds in its quiet window (`puck measure run` or
 `puck lease quiet`; the heavy lease alone does not make a window quiet). Keep
 runtime improvements apart from workload-specific evidence.

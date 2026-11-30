@@ -303,10 +303,9 @@ hold are held by a check; the rest are procedure.
   - dates and commit SHAs outside the exemptions above;
   - scratch paths;
   - branch names that no longer exist.
-- **Every wave closes with a corpus sweep.** The settle window that closes a
-  wave includes a documentation sweep with a reduction lens (keep, shrink,
-  merge or delete before fixing). Its report states, per area, how many model
-  families read it ([orchestration](../../.claude/skills/orchestration/SKILL.md)).
+- **Every wave closes with a corpus sweep**, which the lead runs
+  ([orchestration](../../.claude/skills/orchestration/SKILL.md#settle-windows)
+  holds the procedure).
 
 ## Prose rules for every surface
 
@@ -455,10 +454,12 @@ judges or live trees unnoticed:
 | `puck evals compare <a.json> <b.json>` | Compares two results case by case on the comparable score (below). |
 | `puck evals graders <result.json>` | Lists every grader below ceiling with its rubric, votes, evidence and trace: the hand-labelling work list. |
 
-A lane runs the suites its own skill changes need (the owner's ruling): the
-session-launch hook passes `puck evals run` from a lane, whose `claude plugin
-eval` child the verb starts, while it still refuses a lane's direct `claude`
-launch. A lane that edits a skill lands its eval results in the commit, as
+A lane runs the eval suites its own skill changes need (the owner's ruling):
+the session-launch hook passes `puck evals run` from a lane, whose `claude
+plugin eval` child the verb starts, while it still refuses a lane's direct
+`claude` launch. A skill's eval suite is a set of prompts graded by a judge, not
+the heavy suite (a whole test project's run) that AGENTS.md reserves to the
+lead. A lane that edits a skill lands its eval results in the commit, as
 below. `puck evals <verb> --help` holds each verb's contract.
 
 **A skill edit is unproven until its evals run.** Anthropic's guidance is to

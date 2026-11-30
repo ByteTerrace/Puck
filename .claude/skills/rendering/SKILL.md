@@ -209,9 +209,9 @@ bars").
   A batch that changed rendering or GPU code also gets a windowed Vulkan boot of
   a gallery root.
 - **Settle before judging.** A claim about how something renders rests on an
-  inspected capture of a settled scene (AGENTS.md): `world.wait bakes
-  <seconds>` with a settled result, `world.residency` reading `all-landed`, and
-  `[sdf.mesh-gi] done` in the log. Compare backends under `world.lockstep on`,
+  inspected capture of a
+  [settled scene](../verification/SKILL.md#readings-and-measurement)
+  (`world.wait bakes <seconds>` returns a settled result). Compare backends under `world.lockstep on`,
   set before the first tick, with exposure pinned (`world.exposure pin`). Flicker,
   ghosting and trails show only in a presented capture
   (`puck_capture_frame` with `mode: "presented"`).

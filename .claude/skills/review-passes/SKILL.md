@@ -27,9 +27,9 @@ AGENTS.md rule 2 ranks it below the current instruction.
     A design memo's review can take a second family as an independent critic.
     During the CPU, GPU and memory foundation no standing cross-family pass
     runs; a single review where one pays (a hazards class, a large invariant
-    change) still runs, by Antigravity on the lead machine (AGENTS.md,
-    "Structural change is the aim"). Standing area fix passes resume when the
-    owner's ruling lifts.
+    change) still runs, by a family other than the author's (Codex or
+    Antigravity; AGENTS.md, "The CPU, GPU and memory foundation is the only
+    focus"). Standing area fix passes resume when the owner's ruling lifts.
   - **Adversarial review** of a change, required only when the change falls in
     a review-only class of
     [hazards](../../../docs/development/hazards.md#silent-invariants). The
