@@ -163,15 +163,7 @@ public sealed partial class SdfWorldTables {
         // The on-demand kernels join through SdfWorldPipelines.BuildOnDemandAsync; every other kernel is leased up front.
         internal static readonly SdfKernel[] Leased = [.. SdfKernelSet.Kernels.Where(predicate: static kernel => !SdfWorldPipelines.AcquiredOnDemand(kernel: kernel))];
 
-        private static PipelineSpec Spec(SdfKernel kernel) =>
-            new(
-                Description: new GpuComputePipelineDescription(
-                    Bindings: [],
-                    Layout: SdfKernelSet.LayoutOf(kernel: kernel).PipelineLayout(stages: GpuShaderStage.Compute),
-                    Name: SdfKernelSet.StemOf(kernel: kernel),
-                    PushConstantBinding: null
-                )
-            );
+        private static PipelineSpec Spec(SdfKernel kernel) => new(Description: SdfKernelSet.PipelineOf(kernel: kernel));
     }
     /// <summary>One engine pipeline: its description, named by its kernel's stem.</summary>
     internal readonly record struct PipelineSpec(GpuComputePipelineDescription Description);
