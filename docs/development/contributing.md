@@ -179,6 +179,14 @@ stands for the checkout's absolute path, written with forward slashes in
 `write_file` and as a Windows path in `trustedWorkspaces`. Login and trust state stays local; the workspace trust entry below
 records the approved configuration, not portable login or trust state.
 
+A lane runs with the terminal sandbox off (the owner's ruling): with it on, a
+headless run's commands could write nothing under a worktree's `obj/` and read
+no `NuGet.Config` under `AppData\Roaming`, so no lane could build, and the
+bypass a lane asks for is refused by Antigravity's own review. The CLI drops an
+`enableTerminalSandbox` key written into this file, so every launch passes
+`--settings '{"enableTerminalSandbox":false}'` instead. Git-safety and the
+command policy hook still guard every command.
+
 ```json
 {
   "agentMode": "auto",
