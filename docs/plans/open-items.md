@@ -249,16 +249,10 @@ form): no `[sdf.mesh-bake] start` line and no program build per swap
 count unchanged), `world.residency` `forms-handed` one more per swap, and frame
 times at the bar through the cycle. The cost to read beside it: the dormant
 forms' groups and bytes on `world.residency`'s forms line, and the rest pose
-the dormant forms write while the body moves. Still open: one GPU stall of
-about 185 ms at a fixed iteration about 25 s into a Moth lab session
-(`host.frames` `begin` about 85 ms with every memory part zero, then the pacer's
-wait about 99 ms), not tied to a swap. The two causes the code allows at a fixed
-point now name themselves on stderr: a view's graph rebuilt at a lower render
-ceiling once it has stood below the allocation for 600 frames
-(`[world.render] allocation-shrink`, `SdfWorldPasses`' `AllocationShrinkFrames`,
-which `world.render-scale auto` sets off by lowering a native view's ceiling to
-the three-quarter tier), and a residency parked after
-`SdfWorldResidency.IdleParkSeconds` unobserved (`[sdf.residency] park`).
+the dormant forms write while the body moves. To verify: a session that turns
+`world.render-scale auto` on keeps its view's storage at the native ceiling and
+prints no `[world.render] allocation-shrink` line unless the device pool is past
+its limit, with no GPU stall about 600 frames later.
 
 **Engine flaws seen this round, still open:** the gallery entrance's haze, the
 blocky reflection inside its doorway and a floating black blob seen through

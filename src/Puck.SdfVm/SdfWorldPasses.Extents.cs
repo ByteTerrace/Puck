@@ -50,11 +50,12 @@ public sealed partial class SdfWorldPasses {
         }
         // The ceiling the graph's storage is allocated at, which the revision covers with the fragment's choice; the grid
         // moves inside it (CurrentScale). It follows the ceiling the view asks for (SdfViewSnapshot.RenderCeiling) up at
-        // once and down only once the lower ceiling has stood for AllocationShrinkFrames frames, so a live ceiling sweep
-        // below what the graph holds moves the grid and rebuilds nothing, as the dynamic resolution's grid does, and the
-        // storage a lower ceiling leaves unused goes back in one rebuild once the sweep settles. A view whose fragment
-        // changes with the ceiling (one that does not reconstruct over time leaves its native fragment for the
-        // reconstructing one, SdfWorldPackage.Fragment) takes the asked ceiling at once, since it rebuilds anyway.
+        // once, and down only while the device's pool stands past its limit (SdfResidencySelector.Excess, the signal a
+        // residency parks on): a ceiling below what the graph holds moves the grid and rebuilds nothing, as the dynamic
+        // resolution's grid does, and a rebuild, which allocates every storage again and restarts the view's history,
+        // is paid only when the device needs the bytes it gives back. A view whose fragment changes with the ceiling (one
+        // that does not reconstruct over time leaves its native fragment for the reconstructing one,
+        // SdfWorldPackage.Fragment) takes the asked ceiling at once, since it rebuilds anyway.
         private double Ceiling {
             get {
                 var unresolved = !TrySnapshot(snapshot: out var snapshot);
@@ -62,6 +63,7 @@ public sealed partial class SdfWorldPasses {
                 var temporal = snapshot.Quality.Temporal;
                 var reconstructs = snapshot.Reconstructs;
                 var shrunk = 0d;
+                var excess = 0L;
                 double allocated;
 
                 lock (m_allocationGate) {
@@ -69,17 +71,10 @@ public sealed partial class SdfWorldPasses {
                     // and one not resolved yet allocates nothing it would hold past its first resolution.
                     if (unresolved) { return ((m_allocated > 0d) ? m_allocated : asked); }
                     if ((m_allocated <= 0d) || (temporal != m_allocatedTemporal) || (!temporal && (reconstructs != m_allocatedReconstructs)) || (asked > m_allocated)) {
-                        (m_allocated, m_allocatedTemporal, m_allocatedReconstructs, m_lowerFrames, m_lowerFrame) = (asked, temporal, reconstructs, 0, Frame);
-                    } else if (asked < m_allocated) {
-                        if (m_lowerFrame != Frame) {
-                            m_lowerFrame = Frame;
-                            if (++m_lowerFrames >= AllocationShrinkFrames) {
-                                shrunk = m_allocated;
-                                (m_allocated, m_allocatedReconstructs, m_lowerFrames) = (asked, reconstructs, 0);
-                            }
-                        }
-                    } else {
-                        m_lowerFrames = 0;
+                        (m_allocated, m_allocatedTemporal, m_allocatedReconstructs) = (asked, temporal, reconstructs);
+                    } else if ((asked < m_allocated) && ((excess = DeviceExcess()) > 0L)) {
+                        shrunk = m_allocated;
+                        (m_allocated, m_allocatedReconstructs) = (asked, reconstructs);
                     }
                     allocated = m_allocated;
                 }
@@ -87,21 +82,28 @@ public sealed partial class SdfWorldPasses {
                 // restarted. Named on stderr, outside the gate, so a frame that pays for it can be read against it.
                 if (shrunk > 0d) {
                     Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-                        handler: $"[world.render] allocation-shrink residency={(View?.Residency.Name ?? "none")} ceiling={shrunk:0.###}->{allocated:0.###} after {AllocationShrinkFrames} frames below it"));
+                        handler: $"[world.render] allocation-shrink residency={(View?.Residency.Name ?? "none")} ceiling={shrunk:0.###}->{allocated:0.###} for device pressure: the pool stands {excess}B past its limit"));
                 }
                 return allocated;
             }
         }
-        // The allocation's state (Ceiling): its ceiling (zero before the first), the fragment choice it was made for, and
-        // the frames the asked ceiling has stood below it, counted once a frame.
+        // The allocation's state (Ceiling): its ceiling (zero before the first) and the fragment choice it was made for.
         private readonly Lock m_allocationGate = new();
         private double m_allocated;
         private bool m_allocatedTemporal;
         private bool m_allocatedReconstructs;
-        private int m_lowerFrames;
-        private long m_lowerFrame = -1;
-        // The frames a lower ceiling stands before the graph is rebuilt at it.
-        private const int AllocationShrinkFrames = 600;
+        // The device pool's excess over its limit, read once a frame (the ceiling is asked several times a frame, and
+        // the account sums its pools under its own lock), with the frame it was read in; zero for a view whose residency
+        // holds no tables. Under m_allocationGate.
+        private long m_excess;
+        private long m_excessFrame = -1;
+        private long DeviceExcess() {
+            if (m_excessFrame != Frame) {
+                m_excessFrame = Frame;
+                m_excess = (View?.Residency.Tables?.Grant.Selector.Excess ?? 0L);
+            }
+            return m_excess;
+        }
         // The allocation ceiling, as the temporal epoch reads it: history restarts only when the graph's storage does.
         public double AllocatedCeiling => Ceiling;
 
