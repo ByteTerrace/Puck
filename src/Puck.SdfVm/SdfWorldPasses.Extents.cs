@@ -38,32 +38,34 @@ public sealed partial class SdfWorldPasses {
     }
 
     private sealed partial class Entry {
-        private SdfViewSnapshot Snapshot {
-            get {
-                var view = View;
-                var views = view?.Residency.Frame?.Views;
+        private SdfViewSnapshot Snapshot => (TrySnapshot(snapshot: out var snapshot) ? snapshot : default);
+        // The view's snapshot in its residency's frame, false while the instance resolves no view or its residency has
+        // no frame holding one.
+        private bool TrySnapshot(out SdfViewSnapshot snapshot) {
+            var view = View;
+            var views = view?.Residency.Frame?.Views;
 
-                return ((views is { Count: > 0 }) ? views[Math.Min(val1: view!.Value.View, val2: (views.Count - 1))] : default);
-            }
+            snapshot = ((views is { Count: > 0 }) ? views[Math.Min(val1: view!.Value.View, val2: (views.Count - 1))] : default);
+            return (views is { Count: > 0 });
         }
         // The ceiling the graph's storage is allocated at, which the revision covers with the fragment's choice; the grid
         // moves inside it (CurrentScale). It follows the ceiling the view asks for (SdfViewSnapshot.RenderCeiling) up at
         // once and down only once the lower ceiling has stood for AllocationShrinkFrames frames, so a live ceiling sweep
-        // below what the graph holds moves the grid and rebuilds nothing, as the dynamic resolution's grid does; a graph
-        // rebuilt only gives the memory back once the sweep settles. A view whose fragment changes with the ceiling (a
-        // view that does not reconstruct over time leaves its native fragment for the reconstructing one,
-        // SdfWorldPackage.Fragment) takes the asked ceiling at once, since it rebuilds anyway.
+        // below what the graph holds moves the grid and rebuilds nothing, as the dynamic resolution's grid does, and the
+        // storage a lower ceiling leaves unused goes back in one rebuild once the sweep settles. A view whose fragment
+        // changes with the ceiling (one that does not reconstruct over time leaves its native fragment for the
+        // reconstructing one, SdfWorldPackage.Fragment) takes the asked ceiling at once, since it rebuilds anyway.
         private double Ceiling {
             get {
-                var unresolved = (View is null);
-                var snapshot = Snapshot;
+                var unresolved = !TrySnapshot(snapshot: out var snapshot);
                 var asked = snapshot.RenderCeiling;
                 var temporal = snapshot.Quality.Temporal;
                 var reconstructs = snapshot.Reconstructs;
 
                 lock (m_allocationGate) {
-                    // An instance that resolves no view keeps what it allocated (Revision keeps its counts the same way).
-                    if (unresolved && (m_allocated > 0d)) { return m_allocated; }
+                    // An instance that resolves no view keeps what it allocated (Revision keeps its counts the same way),
+                    // and one not resolved yet allocates nothing it would hold past its first resolution.
+                    if (unresolved) { return ((m_allocated > 0d) ? m_allocated : asked); }
                     if ((m_allocated <= 0d) || (temporal != m_allocatedTemporal) || (!temporal && (reconstructs != m_allocatedReconstructs)) || (asked > m_allocated)) {
                         (m_allocated, m_allocatedTemporal, m_allocatedReconstructs, m_lowerFrames, m_lowerFrame) = (asked, temporal, reconstructs, 0, Frame);
                     } else if (asked < m_allocated) {
