@@ -27,13 +27,14 @@ namespace Puck.SdfVm;
 /// <param name="Front">Whether the probe lies in front of the receiver's surface.</param>
 /// <param name="Weight">The weight the corner answers with, after facing and depth visibility and scaled by its stage's
 /// share of the answer; zero where it does not answer.</param>
+/// <param name="Level">The lattice level (0 finest) this corner belongs to.</param>
 public readonly record struct SdfMeshProbeReport((int X, int Y, int Z) Cell, Vector3 Position, bool Present = false, bool Invalid = false, Vector3 Offset = default, float Inside = 0f,
-    int Passes = 0, float Sky = 0f, float Luminance = 0f, float Trilinear = 0f, float Facing = 0f, float Visibility = 0f, bool Front = false, float Weight = 0f) {
-    /// <summary>Describes the corner on one line: its cell and position, then, for a present probe, its offset, inside
-    /// share, validity, relights, cube readings and the terms of its weight.</summary>
+    int Passes = 0, float Sky = 0f, float Luminance = 0f, float Trilinear = 0f, float Facing = 0f, float Visibility = 0f, bool Front = false, float Weight = 0f, int Level = 0) {
+    /// <summary>Describes the corner on one line: its level, cell and position, then, for a present probe, its offset,
+    /// inside share, validity, relights, cube readings and the terms of its weight.</summary>
     /// <returns>The line.</returns>
     public string Describe() {
-        var head = string.Create(provider: CultureInfo.InvariantCulture, $"[world.probe: cell=({Cell.X}, {Cell.Y}, {Cell.Z}) at=({Position.X:0.###}, {Position.Y:0.###}, {Position.Z:0.###})");
+        var head = string.Create(provider: CultureInfo.InvariantCulture, $"[world.probe: level={Level} cell=({Cell.X}, {Cell.Y}, {Cell.Z}) at=({Position.X:0.###}, {Position.Y:0.###}, {Position.Z:0.###})");
 
         if (!Present) { return (head + " absent]"); }
 
