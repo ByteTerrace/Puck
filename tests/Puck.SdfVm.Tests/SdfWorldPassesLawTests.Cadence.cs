@@ -168,7 +168,7 @@ public sealed partial class SdfWorldPassesLawTests {
         rig.SettleLighting();
         for (var sample = 0; (sample < SdfWorldPackage.TemporalPeriod); sample++) { rig.Produce(); }
         rig.Produce();
-        Assert.True(condition: rig.Stood(), userMessage: SdfCadenceMoves.Describe());
+        Assert.True(condition: rig.Stood(), userMessage: rig.Selected.CadenceMoves.Describe());
     }
     // A caster moving outside the view redraws the world's shadow layers and nothing the views signature reads, so a shadow
     // sweeping the floor changes the view's pixels with no change of its own: the view owes the moved settle, its renders

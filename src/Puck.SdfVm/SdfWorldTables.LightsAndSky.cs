@@ -119,11 +119,11 @@ public sealed partial class SdfWorldTables {
     private void NoteSkyMoves() {
         if (m_ledgerSky) {
             if (!MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyBlock>(in m_skyRecord[0])).SequenceEqual(other: MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyBlock>(in m_ledgerSkyBlock)))) {
-                SdfCadenceMoves.Note(input: "sky.block");
+                m_cadenceMoves.Note(input: "sky.block");
             }
             for (var layer = 0; (layer < SdfSky.MaxLayers); layer++) {
                 if (!MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyLayer>(in m_skyLayerRecords[layer])).SequenceEqual(other: MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyLayer>(in m_ledgerSkyLayers[layer])))) {
-                    SdfCadenceMoves.Note(input: $"sky.layer[{m_skyAuthoredIndices[layer]}]");
+                    m_cadenceMoves.Note(input: $"sky.layer[{m_skyAuthoredIndices[layer]}]");
                 }
             }
         }

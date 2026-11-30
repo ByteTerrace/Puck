@@ -36,7 +36,7 @@ public sealed partial class SdfWorldPassesLawTests {
         Assert.Equal(expected: (before + 1), actual: tables.MeshIrradianceRevision);
         Assert.False(condition: rig.Stood());
         for (var sample = 0; (sample < (2 * SdfWorldPackage.TemporalPeriod)); sample++) { rig.Produce(); }
-        Assert.True(condition: rig.Stood(), userMessage: SdfCadenceMoves.Describe());
+        Assert.True(condition: rig.Stood(), userMessage: rig.Selected.CadenceMoves.Describe());
         for (var frame = 0; (frame < 30); frame++) { rig.Produce(); }
         Assert.True(condition: rig.Stood());
         Assert.Equal(expected: (before + 1), actual: tables.MeshIrradianceRevision);
@@ -108,7 +108,7 @@ public sealed partial class SdfWorldPassesLawTests {
         rig.Produce();
         Assert.False(condition: rig.Stood());
 
-        var moved = SdfCadenceMoves.Describe();
+        var moved = rig.Selected.CadenceMoves.Describe();
 
         Assert.Contains(expectedSubstring: "tables.lights=", actualString: moved);
         Assert.Contains(expectedSubstring: "tables.lights", actualString: moved[moved.IndexOf(value: "latest frames", comparisonType: StringComparison.Ordinal)..]);

@@ -134,6 +134,7 @@ public static class WorldRenderRoot {
             }
         );
         ProcessClock.Mark(name: "residency");
+        frameSource.Composed.CadenceMoves = residency.CadenceMoves;
         var packages = new RenderGraphPackageRecorders(regionCopy: sp.GetRequiredService<GpuRegionCopyPass>());
 
         // The world's views are sdf.world instances. A camera view renders its view of the world's frame, after the

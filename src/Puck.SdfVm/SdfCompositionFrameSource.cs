@@ -575,6 +575,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         }
         _ = m_meshDraws.End();
     }
+    /// <summary>Gets or sets the residency's change ledger where moving emitter slots are recorded, or
+    /// <see langword="null"/> when this source is not attached to a residency.</summary>
+    public SdfCadenceMoves? CadenceMoves { get; set; }
+
     // The table as the frame before left it, which names the emitters whose slots moved (SdfCadenceMoves).
     private DynamicTransform[] m_ledgerTransforms = [];
     private bool m_ledgerValid;
@@ -600,7 +604,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                             changed += ((now[slot] != before[slot]) ? 1 : 0);
                         }
 
-                        SdfCadenceMoves.Note(input: $"emitter.{emitter.GetType().Name}[{start}+{emitter.DynamicSlotCount}] changed={((changed <= 8) ? changed.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}");
+                        CadenceMoves?.Note(input: $"emitter.{emitter.GetType().Name}[{start}+{emitter.DynamicSlotCount}] changed={((changed <= 8) ? changed.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}");
                     }
                 }
             }

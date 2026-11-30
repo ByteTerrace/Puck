@@ -551,7 +551,7 @@ public sealed partial class SdfWorldTables {
         now[values.Length] = unchecked((ulong)m_skyEnvironment.Publication.Renders);
         if (m_movedValues.Length == now.Length) {
             for (var input = 0; (input < now.Length); input++) {
-                if (m_movedValues[input] != now[input]) { SdfCadenceMoves.Note(input: SignatureInputs[input]); }
+                if (m_movedValues[input] != now[input]) { m_cadenceMoves.Note(input: SignatureInputs[input]); }
             }
         } else {
             m_movedValues = new ulong[now.Length];
@@ -564,11 +564,11 @@ public sealed partial class SdfWorldTables {
         .Select(selector: static value => ($"block.{value.Name}", ((int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: value.Name)), checked((int)(value.Type!.Value.SizeBytes() * (value.Length ?? 1)))))];
 
     // Names each value of a view's pass block that differs from the frame before's.
-    private static void NoteBlockMoves(ViewInputs inputs, ReadOnlySpan<byte> block) {
+    private void NoteBlockMoves(ViewInputs inputs, ReadOnlySpan<byte> block) {
         if (inputs.Previous.Length == block.Length) {
             if (inputs.PreviousValid) {
                 foreach (var (name, offset, length) in BlockInputs) {
-                    if (!block.Slice(length: length, start: offset).SequenceEqual(other: inputs.Previous.AsSpan(length: length, start: offset))) { SdfCadenceMoves.Note(input: name); }
+                    if (!block.Slice(length: length, start: offset).SequenceEqual(other: inputs.Previous.AsSpan(length: length, start: offset))) { m_cadenceMoves.Note(input: name); }
                 }
             }
         } else {
@@ -582,7 +582,7 @@ public sealed partial class SdfWorldTables {
     /// the frame is packed and its screens are bound.</summary>
     public void UpdateTablesSignature() {
         ForgetViewInputs();
-        SdfCadenceMoves.EndFrame();
+        m_cadenceMoves.EndFrame();
         // A region's write already compares its bytes with the host copy, so the signatures fold the revision that
         // comparison moves (GpuRegion.ContentRevision) rather than hashing the same bytes again.
         var volumes = unchecked((ulong)m_volumeRegion.ContentRevision);

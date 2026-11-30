@@ -160,6 +160,11 @@ public sealed partial class SdfWorldTables : IDisposable {
     /// background work may bind, which wakes the service on its next <see cref="SdfGpuWork.Pump"/>.</summary>
     public ulong Uploads => m_uploads;
 
+    private readonly SdfCadenceMoves m_cadenceMoves;
+
+    /// <summary>Gets the residency's per-residency change ledger (<see cref="SdfCadenceMoves"/>).</summary>
+    public SdfCadenceMoves CadenceMoves => m_cadenceMoves;
+
     private readonly IGpuCommandPool[] m_commandPools = new IGpuCommandPool[FrameRingSize];
     // One per-upload fence per ring slot: an upload waits the previous upload's fence before it rewrites its slot.
     private readonly IGpuSubmissionFence[] m_frameFences = new IGpuSubmissionFence[FrameRingSize];
@@ -266,6 +271,7 @@ public sealed partial class SdfWorldTables : IDisposable {
             options: options
         );
 
+        m_cadenceMoves = (options.CadenceMoves ?? new SdfCadenceMoves());
         m_work = (options.WorkLedger ?? new GpuWorkLedger(
             framesInFlight: FrameRingSize,
             name: "gpu.sdf-tables"

@@ -596,7 +596,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     value: "status"
                 )
                 ) {
-                    return new CommandResult(Output: $"{CadenceEcho(settings: settings)}\n{SdfCadenceMoves.Describe()}");
+                    var moved = (renderProbe?.Residency is { } node
+                        ? node.CadenceMoves.Describe()
+                        : "[world.cadence moved: renderer not built yet]");
+
+                    return new CommandResult(Output: $"{CadenceEcho(settings: settings)}\n{moved}");
                 }
 
                 if (ParseOnOff(token: args[0]) is not { } state) {
