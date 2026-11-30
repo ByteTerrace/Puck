@@ -41,6 +41,7 @@
 #define PASSES_SDF_PROBE_HISTORY_HLSLI
 #include "sdf-probe-reuse.hlsli"
 #include "../frame/sdf-reprojection.hlsli"
+#include "../frame/sdf-glass-bounds.hlsli"
 
 static const uint SdfProbeHistoryNormalWord = 3u;
 static const uint SdfProbeHistoryGatherWord = 4u;
@@ -94,7 +95,7 @@ bool sdfProbeHistoryPreviousAt(StructuredBuffer<uint> history, uint2 cell, uint 
     uint capacity = sdfGlassTileCapacity(words);
     uint tile = sdfGlassTileOf((cell * SDF_VIEWS_PROBE_RATE), passGroup.imageExtent);
     uint slot = 0u;
-    bool held = (all(cell < sdfViewsProbeCells()) && (tile < capacity) && sdfGlassSlotOf(SDF_GLASS_TILES_READ[sdfGlassTilePreviousWord(capacity, tile)], slot));
+    bool held = (all(cell < sdfViewsProbeCells()) && (tile < capacity) && sdfGlassSlotOf(SDF_CHECKED(SDF_GLASS_TILES_READ, sdfGlassTilePreviousWord(capacity, tile), SdfGlassSiteTilePrevious), slot));
 
     entry = ((slot * SdfViewsProbeTileCells) + sdfViewsProbeCellPlace(cell));
     return (held && (entry < (count / SDF_VIEWS_PROBE_HISTORY_WORDS)));
@@ -122,14 +123,14 @@ uint sdfProbeHistoryRead(StructuredBuffer<uint> history, uint entry, uint word) 
     uint stride;
 
     history.GetDimensions(count, stride);
-    return history[(word * (count / SDF_VIEWS_PROBE_HISTORY_WORDS)) + entry];
+    return SDF_CHECKED(history, ((word * (count / SDF_VIEWS_PROBE_HISTORY_WORDS)) + entry), SdfGlassSiteHistoryRead);
 }
 void sdfProbeHistoryWrite(RWStructuredBuffer<uint> written, uint entry, uint word, uint value) {
     uint count;
     uint stride;
 
     written.GetDimensions(count, stride);
-    written[(word * (count / SDF_VIEWS_PROBE_HISTORY_WORDS)) + entry] = value;
+    SDF_CHECKED(written, ((word * (count / SDF_VIEWS_PROBE_HISTORY_WORDS)) + entry), SdfGlassSiteHistoryWrite) = value;
 }
 
 // Whether a history buffer of `count` words holds an entry for every cell it numbers: for every cell of view `viewIndex`,

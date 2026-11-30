@@ -26,6 +26,8 @@
 #define SDF_GLASS_TILES_WRITTEN
 // The probe records the glass lookup resolved are the glass pool's (passes/sdf-views-probes.hlsli).
 #define SDF_VIEWS_PROBES_POOLED
+// The pass's glass-bounds detail row (SdfGlassRecorder.WorkDetails; frame/sdf-glass-bounds.hlsli).
+#define SDF_GLASS_BOUNDS_DETAIL 6u
 #include "../isa/sdf-glass.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-visibility.hlsli"
@@ -65,13 +67,14 @@ uint4 sdfGlassReflectionRecord(uint2 cell, uint viewIndex, uint cellEdge) {
     uint capacity = sdfGlassTileCapacity(words);
     uint tile = sdfGlassTileOf(min((cell * cellEdge), (passGroup.imageExtent - 1u)), passGroup.imageExtent);
 
-    if ((tile >= capacity) || !sdfGlassSlotOf(sdfGlassTilesRW[sdfGlassTileSlotWord(capacity, tile)], slot)) {
+    if ((tile >= capacity) || !sdfGlassSlotOf(SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileSlotWord(capacity, tile), SdfGlassSiteTileSlot), slot)) {
         return uint4(0u, 0u, SDF_VISIBILITY_ZERO_NORMAL, 0u);
     }
 
     uint word = (4u * sdfViewsReflectionCell(cell, viewIndex, cellEdge));
 
-    return uint4(sdfGlassReflectionsRW[word], sdfGlassReflectionsRW[word + 1u], sdfGlassReflectionsRW[word + 2u], sdfGlassReflectionsRW[word + 3u]);
+    return uint4(SDF_CHECKED(sdfGlassReflectionsRW, word, SdfGlassSiteReflectionRead), SDF_CHECKED(sdfGlassReflectionsRW, (word + 1u), SdfGlassSiteReflectionRead),
+        SDF_CHECKED(sdfGlassReflectionsRW, (word + 2u), SdfGlassSiteReflectionRead), SDF_CHECKED(sdfGlassReflectionsRW, (word + 3u), SdfGlassSiteReflectionRead));
 }
 #define sdfReflectionRecordAt(cell, viewIndex, cellEdge) sdfGlassReflectionRecord((cell), (viewIndex), (cellEdge))
 #include "sdf-views-reflections.hlsli"
@@ -378,9 +381,9 @@ void sdfGlassStore(uint slot, uint place, float4 color, uint filter) {
     uint word = sdfGlassImageColorWord(slot, place);
     uint2 packed = puckPackHalf4(color);
 
-    sdfGlassImageRW[word] = packed.x;
-    sdfGlassImageRW[(word + 1u)] = packed.y;
-    sdfGlassImageRW[sdfGlassImageFilterWord(slot, place)] = filter;
+    SDF_CHECKED(sdfGlassImageRW, word, SdfGlassSiteImage) = packed.x;
+    SDF_CHECKED(sdfGlassImageRW, (word + 1u), SdfGlassSiteImage) = packed.y;
+    SDF_CHECKED(sdfGlassImageRW, sdfGlassImageFilterWord(slot, place), SdfGlassSiteImage) = filter;
 }
 
 void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightList tileLights, out uint farReused, out uint farLightWalks) {
@@ -760,7 +763,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     if ((passGroup.temporal != 0u) && (glass || insideDistance > 0.0)) {
         uint index = sdfReactivityIndex(pixel, 0u, extent);
 
-        reactivityRW[index] = max(reactivityRW[index], reactive);
+        SDF_CHECKED(reactivityRW, index, SdfGlassSiteReactivity) = max(SDF_CHECKED(reactivityRW, index, SdfGlassSiteReactivity), reactive);
     }
     sdfWorkTexels = 1u;
 }
@@ -946,13 +949,15 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     uint stride;
     sdfGlassTilesRW.GetDimensions(words, stride);
     uint capacity = sdfGlassTileCapacity(words);
-    uint tile = sdfGlassTilesRW[sdfGlassTileListWord(capacity, pushedIndex.index + group.x)];
+    uint tile = SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileListWord(capacity, pushedIndex.index + group.x), SdfGlassSiteTileList);
     if (tile >= capacity) { return; }
     // A listed tile the pool held no slot for has no sums: it shows nothing, and the tiles pass counted it.
     uint slot;
-    bool slotted = sdfGlassSlotOf(sdfGlassTilesRW[sdfGlassTileSlotWord(capacity, tile)], slot);
+    bool slotted = sdfGlassSlotOf(SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileSlotWord(capacity, tile), SdfGlassSiteTileSlot), slot);
     uint2 pixel = sdfGlassTilePixel(tile, place, extent);
     bool covered = all(pixel < extent);
+
+    SDF_GLASS_BOUNDS_AT(pixel);
     bool gathers = false;
     bool singleShade = ((SDF_SHADE_ARMS != 0u) && ((passGroup.surfaceQuality.z & SdfGlassSingleShadeBit) != 0u));
     bool ownsTileState = ((SDF_SHADE_ARMS == 0u) || singleShade);
@@ -967,8 +972,8 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     if (ownsTileState) {
         if (place == 0u) {
             uint bit = (1u << (tile & 31u));
-            if (needed) { InterlockedOr(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], bit); }
-            else { InterlockedAnd(sdfGlassTilesRW[sdfGlassTileShownWord(capacity, tile)], ~bit); }
+            if (needed) { InterlockedOr(SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileShownWord(capacity, tile), SdfGlassSiteTileShown), bit); }
+            else { InterlockedAnd(SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileShownWord(capacity, tile), SdfGlassSiteTileShown), ~bit); }
         }
         puckCountDetail(SdfGlassTilesListedDetail, place == 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
     }

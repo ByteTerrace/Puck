@@ -19,6 +19,9 @@
 #define SDF_VIEWS_PROBES_PASS
 #if defined(SDF_GLASS_PROBES_PASS)
 #define SDF_VIEWS_PROBES_POOLED
+// The pass's glass-bounds detail row, after its others (SdfWorldPassRecorder.GlassProbeDetails;
+// frame/sdf-glass-bounds.hlsli).
+#define SDF_GLASS_BOUNDS_DETAIL 18u
 #endif
 #include "sdf-pixel-pass.hlsli"
 #include "sdf-views-probes.hlsli"
@@ -35,7 +38,7 @@ uint2 sdfGlassProbeBlockCell(uint entry) {
     sdfGlassTiles.GetDimensions(words, stride);
 
     uint capacity = sdfGlassTileCapacity(words);
-    uint block = ((entry < capacity) ? sdfGlassTiles[sdfGlassBlockListWord(capacity, entry)] : 0u);
+    uint block = ((entry < capacity) ? SDF_CHECKED(sdfGlassTiles, sdfGlassBlockListWord(capacity, entry), SdfGlassSiteBlockList) : 0u);
 
     return (sdfGlassBlockPixel(block, passGroup.imageExtent) / SDF_VIEWS_PROBE_RATE);
 }
@@ -346,6 +349,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
     uint2 firstCell = (groupId.xy * SDF_VISIBILITY_GROUP_EDGE);
 #endif
     uint2 cell = (firstCell + groupThread.xy);
+
+    SDF_GLASS_BOUNDS_AT((cell * SDF_VIEWS_PROBE_RATE));
     uint2 origin = (cell * SDF_VIEWS_PROBE_RATE);
     int2 local = int2(groupThread.xy);
     uint ownRecord;
@@ -447,7 +452,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
 
             // The cell holds a record, so each of its pixels holds a mix beside it.
             sdfViewsProbeMixWordAt(pixel, viewIndex, mixWord);
-            sdfViewsProbeRecordsRW[mixWord] = mix;
+            SDF_CHECKED(sdfViewsProbeRecordsRW, mixWord, SdfGlassSiteProbeMixWrite) = mix;
         }
 
         if (!present) {
@@ -482,7 +487,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
     if ((groupLane == 0u) && (sdfProbeExtraCount != 0u)) {
         uint taken;
 
-        InterlockedAdd(sdfViewsProbeRecordsRW[sdfViewsProbePoolWord()], sdfProbeExtraCount, taken);
+        InterlockedAdd(SDF_CHECKED(sdfViewsProbeRecordsRW, sdfViewsProbePoolWord(), SdfGlassSiteProbePoolCount), sdfProbeExtraCount, taken);
         if ((taken + sdfProbeExtraCount) <= sdfViewsProbePoolCapacity()) {
             sdfProbeExtraBase = taken;
         } else {
