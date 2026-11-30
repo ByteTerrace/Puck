@@ -2213,8 +2213,9 @@ previous contents, whether anything uses its contents afterwards, and the pass
 that consumes it, before which it may be sampled. A storage is one forwarding
 chain; no other storages share memory. Each storage also reports which of its
 instances the node zero-clears when a graph installs or resets: every instance
-of a zero-initialized input no pass writes, and for history a pass rewrites,
-only the instance the first frame reads as the previous frame's.
+of a zero-initialized input no pass writes, and every instance of a
+zero-initialized history, whose writer may rewrite only part of an instance, so
+a frame never reads another allocation's leftovers as the previous frame's.
 
 The plan is also the one resource tracker. Every storage keeps one instance
 per frame slot, and each pass lists, in recording order, every instance it

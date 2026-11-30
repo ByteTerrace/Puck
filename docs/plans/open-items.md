@@ -1055,13 +1055,16 @@ camera latch, and Vulkan's capture copy and record fork.
    verification debts unchanged. At scale: a town's feet are hundreds of
    probes a frame over a field as large as the zone, so a query's cost has to
    follow the neighbourhood, not the world.
-5. **Background garbage leaves the shared heap.** A bake's and a worker's
-   scratch is rented or owned (`RentedArrays`, `RentedScope`, `IAllocator`),
-   so background work cannot pause the frame thread with a collection, and
-   the `gc-verbose` trace decides the collector's settings
-   ([the churn list](#engine-job-system) names what still allocates). Check:
-   the trace's pauses during a cold bake, by generation and by allocating
-   thread.
+5. **Background garbage leaves the shared heap.** Built for steady play and the
+   bake's scratch: steady frames, worn-look swaps and first-program restarts
+   allocate nothing on the frame thread once warm; contour lattices, refined
+   cell maps, dual-contour block lists, cluster partitioning, chunk binning,
+   contour projection and mesh-store encoding take the native allocator
+   (`OwnedBuffer`, `OwnedLongMap`, `RentedMemoryStream`); and `Puck.World` runs
+   workstation background GC with `ConserveMemory` unset rather than forcing
+   blocking LOH compactions. Remaining: [the cold-bake churn list](#engine-job-system)
+   and the `gc-verbose` trace check on the lead's machine during a cold bake,
+   read by generation and by allocating thread.
 6. **A tick costs what changed.** Built: a Level firing that changed nothing
    is not fired again until a row it reads or writes or a host fact it
    observes moves
@@ -1662,44 +1665,32 @@ as [ordinary work](engine-job-system.md#what-the-job-system-leaves-to-ordinary-w
     another size still allocates native arrays.
     On the bake writer thread `CacheRetention.EnforceSetsCore` enumerates the
     store on every write. Small: `BindingBarSeatComposer.PlacedSlots`
-    enumerating `CompiledBindingBarLayout.Banks.Values` once a slot,
-    `BindableScalar.AuthoredValues`' iterator and `WorldMachineHost.State`'s
-    strings.
-  - Cold bake: `SdfMeshPathBake.ContourProjection`'s triangles, the stages'
-    exact outputs (`SdfContour.SplitAtCreases`, `SdfMeshMaterialCut.Build`'s
-    copies out of its lists, `SdfDualContouring.ExtractRefined`'s surface
-    arrays), the collapse's `m_rejected` and line dictionaries, the material
-    cut's site weld (`SdfMeshWeld`, a `Dictionary<Vector3, int>` per group),
-    and the piece, dictionary and plane bookkeeping inside `Merge`. The
-    collapse, planar merge, chunk binning, the material cut's lists and the
-    entry encoder now rent through a `RentedScope` or write in chunks; a cold
-    debug-world bake's `allocated:` fell from 78.5 GB to about 50 GB (`done`
-    line, windowed Direct3D 12). The contour's lists and tables
-    (`SdfDualContouring.Extract`, `ExtractRefined`, `Merge`'s merged copies and
-    plane runs, the crease split), the weld's and crease split's lists, and every
-    stage's `RentedScope.RentList` and `Buffer` now take the group's native
-    allocator (`OwnedBuffer`), so in a World they never reach the managed heap;
-    that was the bulk of the `rented-large-fresh` share (about 29 GB). Still
-    managed: the tables a stage leases as arrays (`RentedScope.Rent`, the
-    collapse's and planar merge's per-place tables), `ExtractRefined`'s
-    `fineCells` dictionary (one entry per crossed fine cell; a native
-    long-to-int map in `Puck.Abstractions` is its home), the stages' exact
-    outputs listed above, and the mesh store's `RentedMemoryStream` payloads
-    (the stream takes an allocator; `SdfMeshStoreCodec` does not pass one yet).
-    Read the `done` line's `allocated:` on the next cold bake to confirm what
-    moved.
-  - GPU side: `SdfMeshProbeGpuWork` recreates a slot's origins buffer
-    whenever the batch size changes.
+    enumerating `CompiledBindingBarLayout.Banks.Values` once a slot and
+    `WorldMachineHost.State`'s strings.
+  - Cold bake: the stages' exact outputs where not backed by native `Products`
+    (`SdfContour.SplitAtCreases`, `SdfMeshMaterialCut.Build`'s copies out of its
+    lists, `SdfDualContouring.ExtractRefined`'s surface arrays), the material
+    cut's site weld (`SdfMeshWeld`, a `Dictionary<Vector3, int>` per group), the
+    piece, dictionary and plane bookkeeping inside `Merge`, and any stage table
+    still leased via `RentedScope.Rent` rather than `Buffer`/`RentList`. Contour
+    extraction (`Extract`, `ExtractRefined`, `fineCells` and `blocks`),
+    `ContourProjection`, collapse (`m_rejected`, `m_lines` and `Partition`'s
+    cluster order), planar merge, chunk binning (`SdfMeshChunks.Bake`), the
+    weld's and crease split's lists, and `SdfMeshStoreCodec`'s payload stream
+    and plane buffers now take the native allocator (`OwnedBuffer`,
+    `OwnedLongMap`, `RentedMemoryStream`), so in a World they never reach the
+    managed heap. Read the `done` line's `allocated:` on the next cold bake to
+    confirm what moved.
 
   Continue with owned storage, through `IAllocator` and `MimallocAllocator`
   where it goes native; a shared cross-thread pool is the memo's. The
   streaming plan's managed-churn step reads this list.
 - Open from the allocation cuts:
-  - [medium] Retained large arrays compacted by `ConserveMemory=5`
-    (`Puck.World.csproj`) are the likelier cause of long suspensions, and the
-    settled LOH stays large after `host.memory collect`. The cold-bake pause
-    comparison needs alternating runs on a quiet machine with collections
-    read from the trace.
+  - [medium] `ConserveMemory=5` has been removed from `Puck.World.csproj` so
+    freed workspaces no longer force blocking full/LOH compactions (`host.memory
+    collect` compacts the LOH explicitly on demand); confirm cold-bake pause
+    durations on a quiet machine with collections read from a `gc-verbose`
+    trace.
   - [low] The reused frame builder (`SdfCompositionFrameSource`) keeps the
     last emission's objects alive into gen2.
   - [low] A cached rigid template (`WorldRigidAssets`) matches only on the
@@ -2057,10 +2048,9 @@ The frame's GPU side:
   that a programless frame records the plain kernels; the plain kernel still
   spills to local memory on Vulkan and the gather's weights on Direct3D 12;
   `world.indirect off` still removes a third of views on Vulkan as the
-  gather's work; the views filter tile is 11 words wide, so an 8x4-lane warp
-  reading `sdfViewsFilterShadows` and `sdfViewsFilterNormals` puts rows 0 and
-  3 on the same banks (read GPU Trace's bank conflicts, then try a row stride
-  that clears it).
+  gather's work; the views filter's window is 11 entries wide, so a half-warp
+  reading its K and tint pairs puts two rows on the same banks (read GPU
+  Trace's bank conflicts, then try a row stride that clears it).
 - [high] A shadow entry's whole redraw still draws every caster in its light box:
   on the seams route the far entry's measured whole is about 30M triangles over
   its entry and exit phases (`world.residency`'s `shadow.far ... tri`), the
@@ -2650,13 +2640,12 @@ check; this packet holds the defects beside it.
   revision-aware retained-proof validation before sparse churn is enabled.
 
 - [medium] Background GPU work is serviced inside the host's timer wait and
-  not inside the swap chain's own (`ISwapChainPacing.TryWaitForFrame`) or a
-  present that blocks in the driver, so a Direct3D 12 host the swap chain
-  paces at two to four refreshes a present steps it at its pumps alone, and
-  the serialized lighting takes a job a frame there (Vulkan paces those
-  targets by the timer, which is serviced). The control plane's C0.6 puts the
-  Direct3D 12 frame latency waitable on the door. Step 3's slow-present
-  reading at `world.target 20` says how much is lost.
+  Direct3D 12's swap chain wait (`HostWaits.PaceOn`), but not inside Vulkan's
+  present wait (`VulkanRenderer.TryWaitForPresentQueue`, which has no handle)
+  or a present that blocks in the driver, so a Vulkan host the swap chain
+  paces at its display's rate steps it at its pumps alone: a job taken there
+  reaches the queue with the frame's batch and is answered at the next pump.
+  The control plane's C0.6 owns the Vulkan half.
 - [medium] Two parts of the lighting's device storage are still outside its
   reservation (`SdfLightingHold`): the ray-query structures
   (`SdfMeshProbeGpuWork.Rays.cs`, `SdfMeshTraceBottoms`), whose sizes only the
@@ -3455,6 +3444,46 @@ Owner: integration rendering follow-up · medium · Next: the still-view burst
 on Vulkan and at 2560 by 1440 ([verification debts](#verification-debts),
 item 1).
 
+- [high] A held-rate pose step restarts the whole temporal period. The settled
+  Moth lab misses 10 to 14 refreshes a 600 frames because its world view
+  renders 19 of every 22 frames at about 13.6 ms and stands the other 3 at
+  about 1.3 ms, and the GPU clock drops across the idle frames. `world.cadence`
+  status names the cause: `emitter.WorldSceneEmitter[0+220]` moves every 11
+  frames, a frame later `tables.dynamicTransforms` does, and each move restarts
+  the view's 8-sample period. The cadence is the authored rest rate: the Moth's
+  creation holds `restRate: 10` (`worlds/debug/avatars/moth/body.puck`), and
+  `WorldCreationInstances.BodyHertz` takes the slowest tier the measured part
+  speed allows under it, which steps a pose by at most two pixels
+  (`SdfUpdateRateTiers.PerceptibleStepPixels`); which tier the Moth holds is
+  unverified here (the 11-frame period reads as about 5 Hz, and `world.rates`
+  names it). The ledger now counts the slots a move changed
+  (`emitter.WorldSceneEmitter[0+220] changed=N`), which says whether the 220
+  is the slice's size or the number moved. The step is imperceptible by
+  design, but `SdfTemporalHistory.Continues` refuses history across any change
+  of the instance's pose revision, and `Stands` then needs a full
+  `ConvergedRenders` again, so a two-pixel step costs a period of full renders
+  at every step. Next: let history continue across a pose change (reproject the
+  moved draws' pixels by the previous poses the pass already reads, reject
+  history only where a pixel's draw moved), so a step renders once, not eight
+  times, and a body held at a reduced rate costs what it saves. Until then a
+  temporal view shows a reduced-rate body at a loss; setting the Moth's
+  `restRate` to every frame renders the view every frame at a steady load,
+  which stops the clock falling but keeps the period reset (every frame),
+  so it trades the idle for aliasing while she breathes.
+
+- [medium] A one-output-pixel bright vertical line inside a floor
+  reflection, tied to the scene: the light lab mirror room's grazing view
+  (`view.override camera look -46 0.75 -10.5 -36 0.75 -12.5 60`, EV 12.5),
+  inside the window's reflection near its right edge. With reflections off
+  it is gone; the march (8–15 reads, none exhausted), the records (share 1.0,
+  luminance within 0.5 % of the cell two to the left), the views read and
+  the floor's surface all measure uniform across it, and reading history
+  level zero keeps it. Being narrower than a reflection cell, it points at
+  the temporal upscale or the resolve clamping one output column. Next: the
+  four-cell blend's tent and plane weights across the jitter phases, then
+  the resolve's clamp at that column. Beside it at the same view, red and
+  blue single-pixel dots along the output's bottom row (y about 1075 of
+  1080), faint on the default build.
 - [medium] The still shimmer on an 8-frame cycle did not reproduce on
   Direct3D 12. Over 25 presented frames of a still part of the hall at 1280
   by 900, no pixel's luma ranged past two levels of 255 at render scale 1,

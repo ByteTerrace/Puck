@@ -26,7 +26,7 @@ SdfHit sdfIsaErrorHit() {
 }
 
 #include "sdf-quaternion.hlsli"
-#include "sdf-component.hlsli"
+#include "Shared/component.hlsli"
 
 #ifdef SDF_DYNAMIC_TRANSFORMS
 float3 sdfPointInSlot(float3 positionToTransform, uint slot) {
@@ -71,41 +71,41 @@ float sdfAxialProfileScale(float axial, float4 data0, float4 data1, out float sl
     return max(rawS, SDF_FLARE_MIN_SCALE);
 }
 float sdfAxialProfile(inout float3 localPosition, uint axis, float4 data0, float4 data1) {
-    float axial = sdfComponent(localPosition, axis);
+    float axial = puckComponent(localPosition, axis);
     float slope;
     float invScale = 1.0 / sdfAxialProfileScale(axial, data0, data1, slope);
     localPosition *= invScale;
-    sdfSetComponent(localPosition, axis, axial);
+    puckSetComponent(localPosition, axis, axial);
     return data1.x;
 }
 // The same warp carrying the point's Jacobian: each cross row is d(p / s) = dp / s - (p / s^2) ds, ds the scale's slope
 // times the axial row; the axial row stands.
 float sdfAxialProfile(inout float3 localPosition, inout float3x3 jacobian, uint axis, float4 data0, float4 data1) {
-    float axial = sdfComponent(localPosition, axis);
+    float axial = puckComponent(localPosition, axis);
     float slope;
     float invScale = 1.0 / sdfAxialProfileScale(axial, data0, data1, slope);
-    float3 axialRow = sdfComponent(jacobian, axis);
+    float3 axialRow = puckComponent(jacobian, axis);
     jacobian = float3x3(
         (jacobian[0] * invScale) - (axialRow * ((localPosition.x * slope) * (invScale * invScale))),
         (jacobian[1] * invScale) - (axialRow * ((localPosition.y * slope) * (invScale * invScale))),
         (jacobian[2] * invScale) - (axialRow * ((localPosition.z * slope) * (invScale * invScale))));
-    sdfSetComponent(jacobian, axis, axialRow);
+    puckSetComponent(jacobian, axis, axialRow);
     localPosition *= invScale;
-    sdfSetComponent(localPosition, axis, axial);
+    puckSetComponent(localPosition, axis, axial);
     return data1.x;
 }
 // Polynomial shear (KEEP IN SYNC with SdfProgramBuilder.Shear): only the target axis moves, by an exact (not small-angle)
 // polynomial of the driver axis, coefficients = (linear, quadratic, cubic). Both axes are below 3.
 void sdfShear(inout float3 localPosition, uint target, uint driver, float3 coefficients) {
-    float t = sdfComponent(localPosition, driver);
+    float t = puckComponent(localPosition, driver);
     float offset = ((coefficients.z * t + coefficients.y) * t + coefficients.x) * t;
-    sdfSetComponent(localPosition, target, sdfComponent(localPosition, target) + offset);
+    puckSetComponent(localPosition, target, puckComponent(localPosition, target) + offset);
 }
 // The same shear carrying the point's Jacobian: the target row gains the polynomial's slope times the driver row.
 void sdfShear(inout float3 localPosition, inout float3x3 jacobian, uint target, uint driver, float3 coefficients) {
-    float t = sdfComponent(localPosition, driver);
+    float t = puckComponent(localPosition, driver);
     float slope = ((((3.0 * coefficients.z) * t) + (2.0 * coefficients.y)) * t) + coefficients.x;
-    sdfSetComponent(jacobian, target, sdfComponent(jacobian, target) + (sdfComponent(jacobian, driver) * slope));
+    puckSetComponent(jacobian, target, puckComponent(jacobian, target) + (puckComponent(jacobian, driver) * slope));
     sdfShear(localPosition, target, driver, coefficients);
 }
 

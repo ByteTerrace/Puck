@@ -172,6 +172,14 @@ internal static partial class LawRegistry {
             id: "integer.exponential-backoff-schedule"
         ),
         ClaimCase(
+            claim: Subjects.PrefixSumExclusive,
+            id: "integer.prefix-sum-exclusive"
+        ),
+        ClaimCase(
+            claim: Subjects.BoxCells3Deduplication,
+            id: "integer.box-cells3-deduplication"
+        ),
+        ClaimCase(
             claim: Subjects.SequenceEqualityKeys,
             id: "sampling.sequence-equality-comparer"
         ),

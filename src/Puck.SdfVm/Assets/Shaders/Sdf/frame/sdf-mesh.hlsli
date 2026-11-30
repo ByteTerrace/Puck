@@ -7,9 +7,11 @@
 // A record's words are read through sdfMeshRecordWord (sdf-mesh-records.hlsli) and a mesh's own words through
 // sdfMeshWord (sdf-mesh-words.hlsli). A draw's placement passes through sdfMeshPoseOf, which poses a draw riding its frame
 // slot from the slot's row and any other from the matrix its record holds. Every read of a vertex's position or normal
-// passes through sdfMeshWorldPosition, sdfMeshWorldNormal or, for the previous frame, sdfMeshPreviousPosition, which
-// displace a displaced draw (sdfMeshDisplaced: a height field's heights, a sheet's node offsets), so every pass sees one
-// surface.
+// passes through sdfMeshWorldPosition, sdfMeshWorldNormal or, for the previous frame, sdfMeshPreviousPosition, so every
+// pass sees one surface: a skinned or displaced draw's current vertices (sdfMeshDisplaced: a height field's heights, a
+// sheet's node offsets) are posed once an upload into the posed vertices (sdfMeshDeformedVertexOf, which the pose
+// kernel runs), and every reader fetches them there. The includer's interface declares the pose table and the posed
+// vertices, sdfMeshPoseTable and sdfMeshPosed, beside the tables above.
 #ifndef SDF_MESH_HLSLI
 #define SDF_MESH_HLSLI
 #include "../field/sdf-quaternion.hlsli"
@@ -113,10 +115,14 @@ int sdfMeshRasterMaterial(uint draw, uint triangleIndex) {
 // for this view alone; every other slot, and every slot of a view with no overlay (a zero count), reads its own row. A
 // negative slot (SDF_TRANSFORM_SLOT_NONE) wraps far past any range and reads as itself. Every reader of a mesh vertex's
 // slots (sdfMeshSkinSlotsOf, sdfMeshPoseOf, sdfMeshPreviousPoseOf) and of a hit's shading frame (sdfMeshHitFrameSlot,
-// sdfMeshSurfaceNormal) goes through it.
+// sdfMeshSurfaceNormal) goes through it. The overlay is SDF_POSE_OVERLAY: the pass block's, or the pose set's in the pose
+// kernel (sdf-mesh-pose.comp.hlsl), whose fourth word is the first vertex of the set posed through it.
+#ifndef SDF_POSE_OVERLAY
+#define SDF_POSE_OVERLAY passGroup.poseOverlay
+#endif
 uint sdfViewPoseSlot(uint slot) {
-    uint offset = (slot - passGroup.poseOverlay.x);
-    return ((offset < passGroup.poseOverlay.y) ? (passGroup.poseOverlay.z + offset) : slot);
+    uint offset = (slot - SDF_POSE_OVERLAY.x);
+    return ((offset < SDF_POSE_OVERLAY.y) ? (SDF_POSE_OVERLAY.z + offset) : slot);
 }
 // A draw's placement before its carry: the rows an object-space point goes through (x * basis + origin, the row-vector
 // convention), and the rows an object-space normal goes through (the inverse transpose of the basis, up to a positive
@@ -168,7 +174,7 @@ SdfMeshPose sdfMeshPoseOf(uint record) {
     int slot = asint(sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD));
     if (slot != SDF_TRANSFORM_SLOT_NONE) {
         uint shown = sdfViewPoseSlot((uint)slot);
-        return sdfMeshPoseOfRow(sdfDynamicTransforms[3u * shown], sdfDynamicTransforms[3u * shown + 1u],
+        return sdfMeshPoseOfRow(SDF_CHECKED(sdfDynamicTransforms, (3u * shown), SdfGlassSiteTransforms), SDF_CHECKED(sdfDynamicTransforms, ((3u * shown) + 1u), SdfGlassSiteTransforms),
             asfloat(sdfMeshRecordWord(record + SDF_MESH_SCALE_WORD)));
     }
     return sdfMeshPoseOfRows(sdfMeshPoseRow(record), sdfMeshPoseRow(record + 3u), sdfMeshPoseRow(record + 6u), sdfMeshPoseRow(record + 9u));
@@ -270,7 +276,7 @@ float sdfMeshClipDistance(uint record, float3 world) {
 uint sdfMeshDisplacementEntry(uint record) {
     uint handle = sdfMeshRecordWord(record + SDF_MESH_DISPLACEMENT_WORD);
 
-    return ((handle == SDF_FRAME_SAMPLED_NONE) ? SDF_FRAME_SAMPLED_NONE : sdfFrameSampled[SDF_FRAME_SAMPLED_TABLE_HEADER_WORDS + handle]);
+    return ((handle == SDF_FRAME_SAMPLED_NONE) ? SDF_FRAME_SAMPLED_NONE : SDF_CHECKED(sdfFrameSampled, (SDF_FRAME_SAMPLED_TABLE_HEADER_WORDS + handle), SdfGlassSiteFrameSampled));
 }
 // A height field's height above its origin at a point's x and z, and its gradient along x and z, in world units: the
 // bilinear height over the four nearest column centres, the frame's heights or the previous frame's, weighed over the
@@ -393,18 +399,48 @@ float3 sdfMeshDisplaced(uint record, float3 p, bool previous, inout float3 norma
     return sdfMeshHeightDisplaced(entry, p, previous, normal);
 }
 #include "sdf-mesh-skin.hlsli"
-// The world position and normal of a draw's vertex `vertex` (sdfMeshWorldVertex takes an index `k` and reads the vertex
-// it names): displaced by a height field's heights (sdfMeshDisplaced), skinned under its members' slots in this frame
-// (sdfMeshSkinCurrent), then under the draw's pose in this view (sdfMeshPoseOf: its basis and origin, the normal through
-// its normal rows), and its portal carry. The normal is meaningful only for a mesh that carries normals.
-void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out float3 normal) {
+// A draw's object-space point and normal under its pose in this view (sdfMeshPoseOf: its basis and origin, the normal
+// through its normal rows), then its portal carry.
+void sdfMeshPlaced(uint record, SdfMeshPose pose, float3 object, float3 objectNormal, out float3 position, out float3 normal) {
+    position = sdfMeshCarryPoint(record, mul(object, pose.basis) + pose.origin);
+    normal = sdfMeshCarryDirection(record, mul(objectNormal, pose.normals));
+}
+// The world position and normal of a draw's vertex `vertex` as the pose kernel poses it (sdf-mesh-pose.comp.hlsl):
+// displaced by a height field's heights (sdfMeshDisplaced), skinned under its members' slots in this frame
+// (sdfMeshSkinCurrent), then placed (sdfMeshPlaced). The normal is meaningful only for a mesh that carries normals.
+void sdfMeshDeformedVertexOf(uint record, uint vertex, out float3 position, out float3 normal) {
     SdfMeshPose pose = sdfMeshPoseOf(record);
     uint section = sdfMeshVertexSection(record);
     normal = sdfMeshVertexNormal(section, vertex);
     float3 object = sdfMeshDisplaced(record, sdfMeshVertexPosition(section, vertex), false, normal);
     object = sdfMeshSkinCurrent(record, vertex, object, normal, sdfMeshPoseScale(pose));
-    position = sdfMeshCarryPoint(record, mul(object, pose.basis) + pose.origin);
-    normal = sdfMeshCarryDirection(record, mul(normal, pose.normals));
+    sdfMeshPlaced(record, pose, object, normal, position, normal);
+}
+// The first of a draw's vertices in a pose set of the posed vertices, or SDF_MESH_UNPOSED for a rigid draw
+// (SdfMeshPosed's pose table, one word a staged draw).
+uint sdfMeshPosedFirst(uint record) {
+    return sdfMeshPoseTable[record / SDF_MESH_DRAW_WORDS];
+}
+// The world position and normal of a draw's vertex `vertex` (sdfMeshWorldVertex takes an index `k` and reads the vertex
+// it names), as sdfMeshDeformedVertexOf answers: a posed draw's (a skin or a displacement) is fetched from the posed
+// vertices this view's pose set holds (SDF_POSE_OVERLAY.w), which the frame's upload posed through this view's overlay;
+// a rigid draw's is placed here.
+void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out float3 normal) {
+    uint first = sdfMeshPosedFirst(record);
+
+    if (first != SDF_MESH_UNPOSED) {
+        uint element = (3u * ((SDF_POSE_OVERLAY.w + first) + vertex));
+        uint2 low = sdfMeshPosed[element];
+        uint2 middle = sdfMeshPosed[element + 1u];
+        uint2 high = sdfMeshPosed[element + 2u];
+
+        position = asfloat(uint3(low, middle.x));
+        normal = asfloat(uint3(middle.y, high));
+        return;
+    }
+
+    uint section = sdfMeshVertexSection(record);
+    sdfMeshPlaced(record, sdfMeshPoseOf(record), sdfMeshVertexPosition(section, vertex), sdfMeshVertexNormal(section, vertex), position, normal);
 }
 void sdfMeshWorldVertex(uint record, uint k, out float3 position, out float3 normal) {
     sdfMeshWorldVertexOf(record, sdfMeshIndexAt(record, k), position, normal);
@@ -500,8 +536,11 @@ float sdfMeshMeanCurvature(float3 a, float3 b, float3 c, float3 na, float3 nb, f
 // `frameSlot` is the dynamic-transform slot whose frame the point's material layers shade in (an inset, weathering, a
 // paint riding the winning frame) and whose lanes they read: the slot of the shape that won there, as the field's
 // winning frame is. A vertex riding a member rides its own shape's slot (SdfMesh.Members), so the point takes the slot
-// of the triangle's nearest vertex; any other point takes the draw's frame slot, or -1.
-float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot) {
+// of the triangle's nearest vertex; any other point takes the draw's frame slot, or -1. `barycentric` holds the point's
+// weights of the triangle's corners in xyz (sdfMeshBarycentric), with w one, or w zero for a triangle with no area: the
+// weights a skin's layer frame interpolates its corners' frames by (sdfLayerFrame).
+float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot,
+    out float4 barycentric) {
     uint record = hit.record;
     uint first = (3u * hit.triangleIndex);
     float3 a, b, c, na, nb, nc;
@@ -511,6 +550,9 @@ float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirec
     float3 face = cross((b - a), (c - a));
     float3 normal = face;
     float3 weights;
+    bool weighted = sdfMeshBarycentric(a, b, c, surfacePoint, weights);
+
+    barycentric = float4(weights, (weighted ? 1.0 : 0.0));
     curvature = 0.0;
     frameSlot = asint(sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD));
 
@@ -535,7 +577,7 @@ float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirec
     faceNormal = (face * rsqrt(max(dot(face, face), 1.0e-30)));
     faceNormal = ((dot(faceNormal, rayDirection) > 0.0) ? -faceNormal : faceNormal);
 
-    if (((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_NORMALS_FLAG) != 0u) && sdfMeshBarycentric(a, b, c, surfacePoint, weights)) {
+    if (((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_NORMALS_FLAG) != 0u) && weighted) {
         float3 interpolated = weights.x * na + weights.y * nb + weights.z * nc;
 
         if (dot(interpolated, interpolated) > 1.0e-20) {
@@ -545,6 +587,11 @@ float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirec
     }
 
     return sdfMeshFaceCamera(normal, face, rayDirection);
+}
+float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot) {
+    float4 barycentric;
+
+    return sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, faceNormal, curvature, frameSlot, barycentric);
 }
 
 #endif

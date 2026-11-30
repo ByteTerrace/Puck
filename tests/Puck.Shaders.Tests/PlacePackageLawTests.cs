@@ -110,8 +110,9 @@ public sealed class PlacePackageLawTests {
     );
     // Where a member of the pass group binds.
     private static uint BindingOf(string member) => Layout.Layout.Groups.Single(predicate: static group => (group.Group == ShaderInterfaceGroup.Pass)).Resources.Single(predicate: resource => (resource.Member.Name == member)).Binding;
-    // The rect and sharpness the last recorded dispatch read, from the pass block of the pass set it bound; nothing is
-    // pushed.
+    // The first source's rect and sharpness the last recorded dispatch read, from the pass block of the pass set it bound
+    // (the rows of RenderGraphPackageCatalog.PlaceRects and PlaceSharpnesses, which the recorder writes for every source);
+    // nothing is pushed.
     private static (float Left, float Top, float Width, float Height, float Sharpness) Read(FakePipelineGpu gpu) {
         Assert.Empty(collection: gpu.PushedConstants);
 
@@ -119,14 +120,14 @@ public sealed class PlacePackageLawTests {
             set: gpu.BoundSets.Last(predicate: static set => (set.Group == ((uint)ShaderInterfaceGroup.Pass))).Set,
             sizeBytes: ((int)Layout.SizeBytes)
         );
-        var rect = ((int)Layout.BlockOffsetOf(member: RenderGraphPackageCatalog.PlaceRect));
+        var rect = ((int)Layout.BlockOffsetOf(member: RenderGraphPackageCatalog.PlaceRects));
 
         return (
             BinaryPrimitives.ReadSingleLittleEndian(source: block.AsSpan(start: rect)),
             BinaryPrimitives.ReadSingleLittleEndian(source: block.AsSpan(start: (rect + 4))),
             BinaryPrimitives.ReadSingleLittleEndian(source: block.AsSpan(start: (rect + 8))),
             BinaryPrimitives.ReadSingleLittleEndian(source: block.AsSpan(start: (rect + 12))),
-            BinaryPrimitives.ReadSingleLittleEndian(source: block.AsSpan(start: ((int)Layout.BlockOffsetOf(member: RenderGraphPackageCatalog.PlaceSharpness))))
+            BinaryPrimitives.ReadSingleLittleEndian(source: block.AsSpan(start: ((int)Layout.BlockOffsetOf(member: RenderGraphPackageCatalog.PlaceSharpnesses))))
         );
     }
 
@@ -168,9 +169,10 @@ public sealed class PlacePackageLawTests {
             collection: gpu.DescriptorWrites,
             filter: static write => ((write.Binding == BindingOf(member: RenderGraphPackageCatalog.PlaceSource)) && (write.Handle == SourceView))
         );
+        // The host is asked once per source, by the name of the pass's input the source binds.
         Assert.Equal(
             actual: placements.Asked,
-            expected: [("placed", Pass)]
+            expected: [("placed", RenderGraphPackageCatalog.PlaceSource)]
         );
     }
     [Fact]

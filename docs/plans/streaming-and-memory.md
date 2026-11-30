@@ -275,8 +275,9 @@ What the memory side holds today:
   frames (`HostWaits.Pace`), which a job's fence, a client's offer and the
   budget's next credit end early, so a slow present no longer paces the bake
   or the lighting ([step 3](#step-3-one-reservation)). The bake's admission
-  measures its backlog in wall time (`SdfMeshBakeBacklog`). The swap chain's
-  own wait and a frame that never waits are still stepped at pumps alone.
+  measures its backlog in wall time (`SdfMeshBakeBacklog`). Direct3D 12's swap
+  chain wait is serviced too (`HostWaits.PaceOn`); Vulkan's present wait and a
+  frame that never waits are still stepped at pumps alone.
 - **The region gives memory back only by replacing itself.** It grows by
   allocating a larger buffer and copying (`GpuRegion.Grow`), and shrinks the
   same way (`GpuRegion.Shrink` from `SdfMeshRegionStore.Fit`), so both
@@ -2583,8 +2584,9 @@ the fixed shares are gone.
   a step reads the fences either way. It stops at the host: a thread that
   never paces steps the work at its frame's pumps alone.
 - *A service runs only between a frame's present and the next control
-  phase.* Only the pacer's form of the door services (`HostWaits.Pace`); a
-  wait inside an iteration never re-enters one.
+  phase.* Only the pacer's forms of the door service (`HostWaits.Pace`, and
+  `HostWaits.PaceOn` for Direct3D 12's swap chain wait); a wait inside an
+  iteration never re-enters one.
 - *What a job reads is neither rewritten nor released before its fence.* The
   lease is stamped in the one door that submits a job, and the tables' two
   doors read it: the retirement door and the upload. It holds on any queue;
@@ -2650,20 +2652,15 @@ mesh region's growth; the observed owner that stood outside admission.
 
 **What remains of the step.**
 
-- *Waits the door does not service.* The swap chain's own wait
-  (`ISwapChainPacing.TryWaitForFrame`, a native wait of up to
-  `ISwapChainPacing.MaxRefreshesPerPresent` refreshes) and a present that
-  blocks in the driver are not ended by the work. At one refresh a present
-  that costs nothing: the frame's pumps come every refresh. Past it only
-  Direct3D 12 paces off the swap chain (its sync interval; Vulkan's FIFO has
-  none, so the timer paces every Vulkan target below the display's rate, and
-  is serviced), so a Direct3D 12 host at two to four refreshes a present
-  steps the work at its pumps alone, and the serialized lighting, a job at a
-  time, feels that first. The
-  [control plane's step C0.6](engine-job-system.md#the-steps) puts the
-  Direct3D 12 frame latency waitable on the door, where it is serviced as the
-  timer is; the reading below at such a target says how much is lost until
-  then.
+- *Waits the door does not service.* Vulkan's present wait
+  (`VulkanRenderer.TryWaitForPresentQueue`, which has no handle) and a present
+  that blocks in the driver are not ended by the work; Direct3D 12's swap
+  chain wait is (`HostWaits.PaceOn` on its frame latency waitable). A Vulkan
+  host the swap chain paces steps the work at its pumps alone: a job taken at
+  a pump reaches the queue with the frame's batch and is answered at the next
+  pump, so each round trip costs about a frame. The
+  [control plane's step C0.6](engine-job-system.md#the-steps) owns the Vulkan
+  half; the reading below says how much is lost until then.
 - *A frame that never waits.* A frame bound by its own CPU or GPU work past
   its period has no pacer wait, and steps the work at its two pumps.
 - *The workspace class's size.* Bake workspaces reserve against the host pool,

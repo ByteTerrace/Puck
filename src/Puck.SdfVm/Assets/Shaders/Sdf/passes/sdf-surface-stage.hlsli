@@ -165,7 +165,7 @@ SdfMeshCascade sdfMeshCascadeAt(uint cascade) {
 }
 
 float sdfMeshShadowDepth(uint cascade, SdfMeshCascade c, int2 texel, bool exit) {
-    int last = (int(sdfComponent(passGroup.meshShadowTexels, cascade)) - 1);
+    int last = (int(puckComponent(passGroup.meshShadowTexels, cascade)) - 1);
     int3 at = int3(clamp(texel, int2(0, 0), int2(last, last)), 0);
     float depth;
 
@@ -355,7 +355,7 @@ struct SdfShadowReceiver {
 
 void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, out SdfShadowReceiver r) {
     float4 parameters = passGroup.meshShadowParameters;
-    uint side = sdfComponent(passGroup.meshShadowTexels, cascade);
+    uint side = puckComponent(passGroup.meshShadowTexels, cascade);
     float texels = float(side);
     SdfMeshCascade c = sdfMeshCascadeAt(cascade);
     float facing = dot(face, c.forward);
@@ -386,7 +386,7 @@ void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, 
     r.receiver = (depth - parameters.x);
     r.gradient = (float2((-lightNormal.x * c.aspect), lightNormal.y) * (texelWorld / lightNormal.z));
     r.texelWorld = texelWorld;
-    r.slope = sdfComponent(passGroup.meshShadowSlopes, cascade);
+    r.slope = puckComponent(passGroup.meshShadowSlopes, cascade);
     r.cone = (1.0 / max(r.slope, 1.0e-4));
     r.clearance = (SdfMeshShadowSlopeBias + (length(float2((lightNormal.x * c.aspect), lightNormal.y))
         * max(((1.0 / max(abs(facing), 1.0e-3)) - (1.0 / abs(edgeOn))), 0.0)));
@@ -402,10 +402,10 @@ bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out
 
     [loop]
     for (uint cascade = 0u; (cascade < count); cascade++) {
-        if (sdfComponent(passGroup.meshShadowRoles, cascade) != role) {
+        if (puckComponent(passGroup.meshShadowRoles, cascade) != role) {
             continue;
         }
-        uint side = sdfComponent(passGroup.meshShadowTexels, cascade);
+        uint side = puckComponent(passGroup.meshShadowTexels, cascade);
         float texels = float(side);
         SdfMeshCascade c = sdfMeshCascadeAt(cascade);
         bool exit = (dot(face, c.forward) > 0.0);
@@ -657,6 +657,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     value.ambient = 1.0;
     value.shadows = float4(1.0, 1.0, 1.0, 1.0);
     value.shadowTint = float3(1.0, 1.0, 1.0);
+    value.barycentric = float4(0.0, 0.0, 0.0, 0.0);
 
     float3 surfacePoint = float3(0.0, 0.0, 0.0);
     float3 face = float3(0.0, 0.0, 0.0);
@@ -665,7 +666,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     if (hit) {
         float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
         surfacePoint = (view.position.xyz + (rayDirection * meshHit.t));
-        float3 normal = sdfMeshSurfaceNormal(resolved, surfacePoint, rayDirection, face, value.curvature, value.frameSlot);
+        float3 normal = sdfMeshSurfaceNormal(resolved, surfacePoint, rayDirection, face, value.curvature, value.frameSlot, value.barycentric);
         uint flags = sdfMeshRecordWord(resolved.record + SDF_MESH_FLAGS_WORD);
 
         value.objectKey = sdfMeshRecordWord(resolved.record + SDF_MESH_EDGE_KEY_WORD);
@@ -773,7 +774,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
             [unroll]
             for (uint entry = 0u; (entry < SDF_MESH_SHADOW_ENTRIES); entry++) {
-                if ((first == SDF_MESH_SHADOW_ENTRIES) && (entry < passGroup.meshShadowCount) && (sdfComponent(passGroup.meshShadowRoles, entry) == role)) {
+                if ((first == SDF_MESH_SHADOW_ENTRIES) && (entry < passGroup.meshShadowCount) && (puckComponent(passGroup.meshShadowRoles, entry) == role)) {
                     first = entry;
                 }
             }

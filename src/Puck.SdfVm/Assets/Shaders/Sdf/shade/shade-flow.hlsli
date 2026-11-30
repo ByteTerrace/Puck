@@ -22,8 +22,10 @@ float4 sdfLayerSkinRotation(uint slot, float4 reference) {
 }
 // Material coordinates on a skin interpolate the baked point and each vertex's two parent frames. Inside a rigid
 // member the live inverse gives the same result. Across a seam the rest point and lanes use the same weights on both
-// sides of every shared edge, independently of the nearest vertex.
-bool sdfLayerSkinFrame(SdfMeshHit hit, float3 surfacePoint, out float3 restPoint, out float4 rotation, out float4 lanes) {
+// sides of every shared edge, independently of the nearest vertex. The weights are the point's on the posed triangle
+// (sdfMeshSurfaceNormal's `barycentric`, w zero where the triangle has no area), which the caller holds already, so the
+// corners are never posed again here.
+bool sdfLayerSkinFrame(SdfMeshHit hit, float4 barycentric, out float3 restPoint, out float4 rotation, out float4 lanes) {
     uint record = hit.record;
     uint first = 3u * hit.triangleIndex;
     SdfMeshSkinSlots a = sdfMeshSkinSlotsOf(record, sdfMeshIndexAt(record, first));
@@ -33,10 +35,9 @@ bool sdfLayerSkinFrame(SdfMeshHit hit, float3 surfacePoint, out float3 restPoint
     lanes = 0.0;
     rotation = 0.0;
     if (a.w == 0.0 && b.w == 0.0 && c.w == 0.0 && a.first == b.first && a.first == c.first) return false;
+    if (barycentric.w <= 0.0) return false;
 
-    float3 weights;
-    if (!sdfMeshBarycentric(sdfMeshWorldPosition(record, first), sdfMeshWorldPosition(record, first + 1u),
-        sdfMeshWorldPosition(record, first + 2u), surfacePoint, weights)) return false;
+    float3 weights = barycentric.xyz;
 
     // Any participating owner can fix the hemisphere for an admitted two-owner seam.
     float4 reference = sdfDynamicTransforms[3u * a.s0 + 1u];
@@ -61,7 +62,8 @@ bool sdfLayerSkinFrame(SdfMeshHit hit, float3 surfacePoint, out float3 restPoint
     return true;
 }
 // The material frame is shared by opaque and glass shading. World-space materials bypass the instance frame.
-void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 normal, float3 rayDirection,
+// `barycentric` is the point's on its posed triangle (sdfMeshSurfaceNormal), which a skin's frame interpolates by.
+void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 normal, float3 rayDirection, float4 barycentric,
     out float3 layerPoint, out float3 layerNormal, out float3 layerRay, out float4 layerRotation, out float4 lanes) {
     layerPoint = surfacePoint;
     layerNormal = normal;
@@ -72,7 +74,7 @@ void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 no
         float3 restPoint;
         float4 skinRotation, skinLanes;
         if ((sdfMeshRecordWord(hit.record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u &&
-            sdfLayerSkinFrame(hit, surfacePoint, restPoint, skinRotation, skinLanes)) {
+            sdfLayerSkinFrame(hit, barycentric, restPoint, skinRotation, skinLanes)) {
             layerPoint = restPoint;
             layerRotation = skinRotation;
             lanes = skinLanes;
@@ -100,20 +102,20 @@ void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 no
 // and in `revealed` the share of the surface the coverage revealed.
 // KEEP IN SYNC with SdfAppearance.Pack's flow rows.
 float3 sdfApplyFlow(float3 layerPoint, float3 layerNormal, float3 layerFlow, float clock, float footprint, float4 lanes, float contact,
-    inout SdfMaterialData material, out float revealed) {
+    SdfMaterialFlow layer, inout SdfMaterialData material, out float revealed) {
     revealed = 0.0;
-    float scale = material.flowVelocity.w;
-    float4 shape = material.flowShape;
+    float scale = layer.velocity.w;
+    float4 shape = layer.shape;
     if ((scale <= 0.0) || ((shape.z <= 0.0) && (shape.w <= 0.0) && (contact <= 0.0))) return layerNormal;
-    uint lane = (material.flowControl & SDF_FLOW_LANE_MASK);
-    uint coverageLane = ((material.flowControl >> SDF_FLOW_COVERAGE_LANE_SHIFT) & SDF_FLOW_LANE_MASK);
+    uint lane = (layer.control & SDF_FLOW_LANE_MASK);
+    uint coverageLane = ((layer.control >> SDF_FLOW_COVERAGE_LANE_SHIFT) & SDF_FLOW_LANE_MASK);
     float3 flow = (layerFlow * ((lane != 0u) ? sdfLane(lanes, lane - 1u) : 1.0));
     float coverage = saturate((shape.w * ((coverageLane != 0u) ? saturate(sdfLane(lanes, coverageLane - 1u)) : 1.0)) + contact);
     float3 tangent = (flow - (layerNormal * dot(layerNormal, flow)));
     float speed = length(tangent);
     float3 along = ((speed > 1.0e-6) ? (tangent / speed) : float3(0.0, 0.0, 0.0));
     float squeeze = (1.0 - (1.0 / max(shape.x, 1.0)));
-    uint seed = material.flowSeed;
+    uint seed = layer.seed;
     float offset = (0.5 + (0.5 * sdfLatticeNoise3((layerPoint * (0.125 * scale)), (seed ^ 0x68E31DA4u))));
     float c0 = frac((clock * shape.y) + offset);
     float c1 = frac(c0 + 0.5);
@@ -129,10 +131,10 @@ float3 sdfApplyFlow(float3 layerPoint, float3 layerNormal, float3 layerFlow, flo
     float fade = (1.0 - smoothstep(0.35, 0.9, rate));
     if (coverage > 0.0) {
         float threshold = (1.0 - coverage);
-        float soft = max(material.flowColor.w, 0.001);
+        float soft = max(layer.color.w, 0.001);
         float reveal = smoothstep((threshold - soft), (threshold + soft), (0.5 + (0.5 * clamp(pattern.x, -1.0, 1.0))));
         revealed = lerp(coverage, reveal, fade);
-        sdfRevealSurface(material.flowColor.rgb, material.flowResponse, revealed, material);
+        sdfRevealSurface(layer.color.rgb, layer.response, revealed, material);
     }
     if ((shape.z <= 0.0) || (speed <= 1.0e-6)) return layerNormal;
     float3 slope = (pattern.yzw * fade);
@@ -147,24 +149,25 @@ float3 sdfApplyFlow(float3 layerPoint, float3 layerNormal, float3 layerFlow, flo
 // (a static copy). Returns the world shading normal, `normal` itself for a material with no flow; `revealed` and `contact` as
 // sdfApplyFlow's.
 float3 sdfShadeFlow(float3 surfacePoint, float3 normal, float3 layerPoint, float3 layerNormal, float4 layerRotation, int frameSlot, SdfMeshHit hit,
-    float footprint, float4 lanes, float contact, inout SdfMaterialData material, out float revealed) {
+    float footprint, float4 lanes, float contact, int materialId, inout SdfMaterialData material, out float revealed) {
     revealed = 0.0;
-    if (material.flowVelocity.w <= 0.0) {
+    SdfMaterialFlow layer = sdfMaterialFlowLoad(materialId);
+    if (layer.velocity.w <= 0.0) {
         return normal;
     }
-    bool worldFlow = ((material.flowControl & SDF_FLOW_WORLD_FRAME) != 0u);
+    bool worldFlow = ((layer.control & SDF_FLOW_WORLD_FRAME) != 0u);
     bool slotFlow = (!worldFlow && (frameSlot != SDF_TRANSFORM_SLOT_NONE));
-    float3 flowVelocity = material.flowVelocity.xyz;
-    if (material.flowRegion.w > 0.0) {
-        float distance = length(surfacePoint - material.flowRegion.xyz);
-        float blend = 1.0 - smoothstep(0.0, material.flowRegion.w, distance);
-        flowVelocity = lerp(flowVelocity, material.flowRegionVelocity, blend);
+    float3 flowVelocity = layer.velocity.xyz;
+    if (layer.region.w > 0.0) {
+        float distance = length(surfacePoint - layer.region.xyz);
+        float blend = 1.0 - smoothstep(0.0, layer.region.w, distance);
+        flowVelocity = lerp(flowVelocity, layer.regionVelocity, blend);
     }
     if (!worldFlow && !slotFlow) {
         flowVelocity = sdfMeshCarryDirection(hit.record, sdfMeshWorldDirection(hit.record, flowVelocity));
     }
     float3 flowNormal = sdfApplyFlow((worldFlow ? surfacePoint : layerPoint), (worldFlow ? normal : layerNormal), flowVelocity,
-        passGroup.flowClock, footprint, lanes, contact, material, revealed);
+        passGroup.flowClock, footprint, lanes, contact, layer, material, revealed);
     return (slotFlow ? rotatePointByQuaternion(flowNormal, layerRotation) : flowNormal);
 }
 #endif

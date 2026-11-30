@@ -1,7 +1,8 @@
-// The views filter pass of a binned view (SdfWorldPackage.Parts.ViewsFilter): each 8x8 group gathers the views filter's
-// tile, writes every hit's filtered occlusion, shadows and key light colour and its edges into the filter record, as its view's mode
-// filters and searches, and writes the
-// tile's bin and light masks into the shade bins and counts the bin there (sdf-views-filter.hlsli, sdf-views-lights.hlsli).
+// The views filter pass of a binned view (SdfWorldPackage.Parts.ViewsFilter): each 8x8 group searches its tile for edges
+// and filters its window, one phase after the other in the same group memory (sdf-views-tile.hlsli), writes every hit's
+// edges and filtered occlusion, shadows and key light colour into the filter record, as its view's mode searches and
+// filters, and writes the tile's bin and light lists into the shade bins and counts the bin there (sdf-views-filter.hlsli,
+// sdf-views-lights.hlsli).
 // A tile no pixel of which has a program is the plain kernel's; every other tile is the shading selection's. It
 // dispatches over the extent as views does, jobs of whole groups in raster order, and binds the shading selection's
 // binding rules (sdfShadeBinding) without running a program.
@@ -20,76 +21,72 @@ void sdfViewsFilterStage(SdfPixel p) {
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool edgeSearch = sdfViewsSearchesEdges(p.viewMode);
     bool first = all((p.pixel % SDF_VISIBILITY_GROUP_EDGE) == 0u);
+    uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
+    // Whether the pixel holds a hit, which the edge search needs before the rest of its sample is live.
+    bool hit = (p.active && sdfVisibilityHit(sdfLoadVisibility(visibilityRecord)));
+    uint record = sdfViewsFilterRecord(p.pixel, p.viewIndex);
 
     if (first) {
         sdfViewsTilePrograms = 0u;
     }
-    // The gather's barrier, or this one, orders the initialization before any lane's bin.
-    if (ambientFilter || shadowFilter || edgeSearch) {
-        sdfViewsGatherFilter(p, shadowFilter, edgeSearch);
-    } else {
+    // A phase's barriers, or this one, order the initialization before any lane's bin.
+    if (!(ambientFilter || shadowFilter || edgeSearch)) {
         GroupMemoryBarrierWithGroupSync();
+    }
+    if (edgeSearch) {
+        uint edges = sdfViewsSearchEdges(p, hit);
+
+        if (hit) {
+            sdfViewsFilterRecordsRW[record + 2u] = edges;
+            sdfWorkTexels = 1u;
+        }
     }
 
     SdfSurfaceSample s = (SdfSurfaceSample)0;
 
     if (p.active) {
-        s = sdfLoadSurfaceSample(worldVisibilityRecord(p.pixel, p.viewIndex));
+        s = sdfLoadSurfaceSample(visibilityRecord);
     }
 
     float3 surfacePoint = sdfPixelSurfacePoint(p, s.t);
 
-    if (p.active) {
-        if (s.hit) {
-            if (ambientFilter || shadowFilter) {
-                float ambient;
-                float4 shadows;
-                float3 tint;
+    if (ambientFilter || shadowFilter) {
+        float ambient;
+        float4 shadows;
+        float3 tint;
 
-                sdfViewsFilter(p, surfacePoint, s.normal, s.t, ambient, shadows, tint);
-                uint2 words = sdfViewsFilterPack(ambient, shadows);
-                uint record = sdfViewsFilterRecord(p.pixel, p.viewIndex);
+        sdfViewsFilter(p, shadowFilter, hit, surfacePoint, s.normal, s.t, ambient, shadows, tint);
+        if (hit) {
+            uint2 words = sdfViewsFilterPack(ambient, shadows);
 
-                sdfViewsFilterRecordsRW[record] = words.x;
-                sdfViewsFilterRecordsRW[record + 1u] = words.y;
-                if (shadowFilter) {
-                    sdfViewsFilterRecordsRW[record + 3u] = sdfPackShadowTint(tint);
-                }
-                sdfWorkTexels = 1u;
+            sdfViewsFilterRecordsRW[record] = words.x;
+            sdfViewsFilterRecordsRW[record + 1u] = words.y;
+            if (shadowFilter) {
+                sdfViewsFilterRecordsRW[record + 3u] = sdfPackShadowTint(tint);
             }
-            if (edgeSearch) {
-                sdfViewsFilterRecordsRW[sdfViewsFilterRecord(p.pixel, p.viewIndex) + 2u] = sdfViewsEdgesWord(p);
-                sdfWorkTexels = 1u;
-            }
-            SdfShadeBinding binding = sdfShadeBinding(s.material);
-            if (sdfShadeBound(binding)) {
-                uint identity = sdfShadeRead(binding.range.xy, SDF_SHADE_IDENTITY_VECTOR).x;
-                InterlockedOr(sdfViewsTilePrograms, 1u << (identity & 31u));
-            }
+            sdfWorkTexels = 1u;
+        }
+    }
+    if (hit) {
+        SdfShadeBinding binding = sdfShadeBinding(s.material);
+        if (sdfShadeBound(binding)) {
+            uint identity = sdfShadeRead(binding.range.xy, SDF_SHADE_IDENTITY_VECTOR).x;
+            InterlockedOr(sdfViewsTilePrograms, 1u << (identity & 31u));
         }
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // The tile's light masks, which the binned views kernels walk by: every lane joins the tile's boxes with the point
-    // and the material the views stage shades its pixel by. The view's mode is uniform across the group, so every lane
-    // reaches the tile's barriers.
-    SdfLightMasks lights = sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+    // The tile's depth-clustered light lists and occluder mask, which sdfViewsTileLights stores into the shade bins and
+    // the binned views kernels walk by: every lane joins the tile's boxes with the point and the material the views stage
+    // shades its pixel by. The view's mode is uniform across the group, so every lane reaches the tile's barriers.
+    sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
 
     if (first) {
         uint tileBin = (sdfViewsTilePrograms == 0u ? SdfShadeBinPlain : SdfShadeBinShaded);
         uint tile = sdfShadeTileOf(p.pixel);
-        uint word = sdfShadeTileLightsWord(p.viewIndex, tile);
 
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
         InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
-        sdfShadeTilesRW[word] = lights.lights.x;
-        sdfShadeTilesRW[word + 1u] = lights.lights.y;
-        sdfShadeTilesRW[word + 2u] = lights.lights.z;
-        sdfShadeTilesRW[word + 3u] = lights.lights.w;
-        sdfShadeTilesRW[word + 4u] = lights.occluders.x;
-        sdfShadeTilesRW[word + 5u] = lights.occluders.y;
-        sdfShadeTilesRW[word + 6u] = lights.occluders.z;
-        sdfShadeTilesRW[word + 7u] = lights.occluders.w;
     }
 }
 

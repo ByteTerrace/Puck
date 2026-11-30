@@ -2,8 +2,8 @@
 // capsule or box standing in for a creation, which takes away the share of a surface's ambient and indirect light its
 // covered hemisphere holds and casts a soft shadow toward a ranged light (a point, spot, line or face light). A view walks the
 // occluders of its mask (the pass block's occluderMask, SdfLightSelection), which a views tile narrows to those reaching
-// its hit points (sdfViewsTileLights) and glass to those reaching its wave's (sdfWaveLightMasks), by the set bits, as it
-// walks lights; a view whose mask is empty reads no record.
+// its clusters' hit points and kept light lists (sdfViewsTileLights) and glass to those reaching its tile's
+// (sdfGlassTileLights), by the set bits; a view whose mask is empty reads no record.
 //
 // The invariant every mask rests on: an occluder adds nothing at a point where neither of its terms reaches. Its ambient
 // term is scaled by the window a point light's falloff eases to zero by (sdfLightWindow over the distance to the center
@@ -69,9 +69,13 @@ bool sdfOccluderShadowsBox(SdfOccluder occluder, float3 light, float lightExtent
     reach *= (1.0 + SdfLightReachMargin);
     return (dot(offset, offset) <= (reach * reach));
 }
+// Whether a surface riding `frameSlot` is the body's whose slots start at `ownSlot` and number `ownSlots`.
+bool sdfOccluderOwnsSlot(int ownSlot, uint ownSlots, int frameSlot) {
+    return ((ownSlots != 0u) && (frameSlot != SDF_TRANSFORM_SLOT_NONE) && (((uint)(frameSlot - ownSlot)) < ownSlots));
+}
 // Whether a surface riding `frameSlot` is the occluder's own body's.
 bool sdfOccluderOwns(SdfOccluder occluder, int frameSlot) {
-    return ((occluder.OwnSlots != 0u) && (frameSlot != SDF_TRANSFORM_SLOT_NONE) && (((uint)(frameSlot - occluder.OwnSlot)) < occluder.OwnSlots));
+    return sdfOccluderOwnsSlot(occluder.OwnSlot, occluder.OwnSlots, frameSlot);
 }
 // The occluder's window at a point, one at its center and exactly zero at and past its reach (sdfLightWindow).
 float sdfOccluderWindow(SdfOccluder occluder, float3 position) {
@@ -168,7 +172,7 @@ float sdfOccludersAmbient(uint4 mask, float3 position, float3 normal, int frameS
     uint count = worldOccluderCount();
 
     [loop] for (uint word = 0u; (word < 4u); word++) {
-        uint bits = sdfComponent(mask, word);
+        uint bits = puckComponent(mask, word);
 
         [loop] while (bits != 0u) {
             uint index = ((word * 32u) + firstbitlow(bits));
@@ -207,39 +211,43 @@ static const float SdfOccluderGolden = 0.6180339887;
 // occluder's solid, in x, and the ray parameter where it is least, in y: a sphere's and a capsule's in closed form
 // (Quilez, "sphere soft shadow" and "capsule soft shadow"), a box's by a golden-section search over the part of the
 // segment within its bounding sphere, along which a box's distance is convex.
+// A box's gap (sdfOccluderRayGap) from the segment's origin `p` and unit-free direction `d` in the box's frame
+// (sdfOccluderBoxPoint, sdfOccluderBoxDirection), its half extents, and the interval low..high of the segment within its
+// bounding sphere: the golden-section search over that interval.
+float2 sdfOccluderBoxGap(float3 p, float3 d, float3 extent, float low, float high) {
+    float a = (high - (SdfOccluderGolden * (high - low)));
+    float b = (low + (SdfOccluderGolden * (high - low)));
+    float atA = sdfOccluderBoxDistance((p + (d * a)), extent);
+    float atB = sdfOccluderBoxDistance((p + (d * b)), extent);
+
+    [loop] for (uint step = 0u; (step < 8u); step++) {
+        if (atA < atB) {
+            high = b;
+            b = a;
+            atB = atA;
+            a = (high - (SdfOccluderGolden * (high - low)));
+            atA = sdfOccluderBoxDistance((p + (d * a)), extent);
+        } else {
+            low = a;
+            a = b;
+            atA = atB;
+            b = (low + (SdfOccluderGolden * (high - low)));
+            atB = sdfOccluderBoxDistance((p + (d * b)), extent);
+        }
+    }
+
+    float t = (0.5 * (low + high));
+
+    return float2(sdfOccluderBoxDistance((p + (d * t)), extent), t);
+}
 float2 sdfOccluderRayGap(SdfOccluder occluder, float3 origin, float3 direction, float far) {
     if (occluder.Shape == SDF_OCCLUDER_BOX) {
         float3 extent = sdfOccluderBoxExtent(occluder);
         float bound = length(extent);
         float middle = dot((occluder.Center - origin), direction);
-        float low = clamp((middle - bound), 0.0, far);
-        float high = clamp((middle + bound), 0.0, far);
-        float3 p = sdfOccluderBoxPoint(occluder, extent, origin);
-        float3 d = sdfOccluderBoxDirection(occluder, extent, direction);
-        float a = (high - (SdfOccluderGolden * (high - low)));
-        float b = (low + (SdfOccluderGolden * (high - low)));
-        float atA = sdfOccluderBoxDistance((p + (d * a)), extent);
-        float atB = sdfOccluderBoxDistance((p + (d * b)), extent);
 
-        [loop] for (uint step = 0u; (step < 8u); step++) {
-            if (atA < atB) {
-                high = b;
-                b = a;
-                atB = atA;
-                a = (high - (SdfOccluderGolden * (high - low)));
-                atA = sdfOccluderBoxDistance((p + (d * a)), extent);
-            } else {
-                low = a;
-                a = b;
-                atA = atB;
-                b = (low + (SdfOccluderGolden * (high - low)));
-                atB = sdfOccluderBoxDistance((p + (d * b)), extent);
-            }
-        }
-
-        float t = (0.5 * (low + high));
-
-        return float2(sdfOccluderBoxDistance((p + (d * t)), extent), t);
+        return sdfOccluderBoxGap(sdfOccluderBoxPoint(occluder, extent, origin), sdfOccluderBoxDirection(occluder, extent, direction), extent,
+            clamp((middle - bound), 0.0, far), clamp((middle + bound), 0.0, far));
     }
     if (occluder.Shape == SDF_OCCLUDER_CAPSULE) {
         float3 start = (occluder.Center - occluder.AxisX);
@@ -286,7 +294,7 @@ float sdfOccludersShadow(uint4 mask, float3 position, float3 target, float light
     uint count = worldOccluderCount();
 
     [loop] for (uint word = 0u; (word < 4u); word++) {
-        uint bits = sdfComponent(mask, word);
+        uint bits = puckComponent(mask, word);
 
         [loop] while (bits != 0u) {
             uint index = ((word * 32u) + firstbitlow(bits));
@@ -296,31 +304,65 @@ float sdfOccludersShadow(uint4 mask, float3 position, float3 target, float light
                 break;
             }
 
-            SdfOccluder occluder = sdfOccluders[index];
+            // This walk runs inside the light walk, where the views kernels' live state peaks, so the record is read a
+            // field at a time where each is needed: the reject reads only the strength and the owner, and a box's frame
+            // is built an axis at a time, so no more than one axis is live at once.
+            float shadow = sdfOccluders[index].Shadow;
 
-            if ((occluder.Shadow <= 0.0) || sdfOccluderOwns(occluder, frameSlot)) {
+            if ((shadow <= 0.0) || sdfOccluderOwnsSlot(sdfOccluders[index].OwnSlot, sdfOccluders[index].OwnSlots, frameSlot)) {
                 continue;
             }
 
-            // A box's gap is a golden-section search. The segment's least distance to its bounding sphere bounds its
-            // distance to the box from below, and the half width is at most `widest`, so a segment that passes the sphere
-            // by that much or more sees the whole light past this box (its share is one): the search is skipped. A
-            // sphere's or a capsule's gap is a closed form no cheaper than this test, so it takes none.
-            if (occluder.Shape == SDF_OCCLUDER_BOX) {
-                float along = clamp(dot((occluder.Center - position), direction), 0.0, far);
-                float sphereGap = (length((position + (direction * along)) - occluder.Center) - sdfOccluderBound(occluder));
-                float widest = max(max(slopeWidth, (far * occluder.Softness)), 1.0e-4);
+            float softness = sdfOccluders[index].Softness;
+            float2 gap;
 
-                if (sphereGap >= widest) {
+            if (sdfOccluders[index].Shape == SDF_OCCLUDER_BOX) {
+                // A box's gap is a golden-section search. The segment's least distance to its bounding sphere bounds its
+                // distance to the box from below, and the half width is at most `widest`, so a segment that passes the
+                // sphere by that much or more sees the whole light past this box (its share is one): the search is
+                // skipped. A sphere's or a capsule's gap is a closed form no cheaper than this test, so it takes none.
+                float3 center = sdfOccluders[index].Center;
+                float middle = dot((center - position), direction);
+                float centerGap = length((position + (direction * clamp(middle, 0.0, far))) - center);
+                float3 offset = (position - center);
+                // sdfOccluderBound's squared sum, sdfOccluderBoxExtent, and sdfOccluderBoxPoint's and
+                // sdfOccluderBoxDirection's dots, an axis at a time, in their order.
+                float3 axis = sdfOccluders[index].AxisX;
+                float boundSquared = dot(axis, axis);
+                float3 extent;
+                float3 p;
+                float3 d;
+
+                extent.x = length(axis);
+                p.x = dot(offset, axis);
+                d.x = dot(direction, axis);
+                axis = sdfOccluders[index].AxisY;
+                boundSquared += dot(axis, axis);
+                extent.y = length(axis);
+                p.y = dot(offset, axis);
+                d.y = dot(direction, axis);
+                axis = sdfOccluders[index].AxisZ;
+                boundSquared += dot(axis, axis);
+                extent.z = length(axis);
+                p.z = dot(offset, axis);
+                d.z = dot(direction, axis);
+
+                if ((centerGap - sqrt(boundSquared)) >= max(max(slopeWidth, (far * softness)), 1.0e-4)) {
                     continue;
                 }
+
+                float bound = length(extent);
+
+                gap = sdfOccluderBoxGap((p / max(extent, 1.0e-6)), (d / max(extent, 1.0e-6)), extent,
+                    clamp((middle - bound), 0.0, far), clamp((middle + bound), 0.0, far));
+            } else {
+                gap = sdfOccluderRayGap(sdfOccluders[index], position, direction, far);
             }
 
-            float2 gap = sdfOccluderRayGap(occluder, position, direction, far);
-            float width = max((gap.y * max(lightSlope, occluder.Softness)), 1.0e-4);
+            float width = max((gap.y * max(lightSlope, softness)), 1.0e-4);
             float share = saturate(0.5 + ((0.5 * gap.x) / width));
 
-            visible *= (1.0 - (occluder.Shadow * (1.0 - ((share * share) * (3.0 - (2.0 * share))))));
+            visible *= (1.0 - (shadow * (1.0 - ((share * share) * (3.0 - (2.0 * share))))));
         }
     }
 

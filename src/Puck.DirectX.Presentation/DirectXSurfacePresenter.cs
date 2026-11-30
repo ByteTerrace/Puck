@@ -83,7 +83,7 @@ public sealed class DirectXSurfacePresenter : ISurfacePresenter, IPresentSurface
     /// <inheritdoc/>
     /// <remarks>Waits on the swap chain's frame-latency waitable object, at a maximum frame latency of two, so one presented frame stays queued; only a
     /// <see cref="PresentMode.Vsync"/> swap chain paces, at a sync interval of <paramref name="refreshesPerPresent"/>.</remarks>
-    public bool TryWaitForFrame(uint refreshesPerPresent) => m_compositor.TryWaitForFrame(refreshesPerPresent: refreshesPerPresent);
+    public bool TryWaitForFrame(uint refreshesPerPresent, TimeSpan serviceFor) => m_compositor.TryWaitForFrame(refreshesPerPresent: refreshesPerPresent, serviceFor: serviceFor);
     /// <inheritdoc/>
     public Surface ReadSurface(Surface surface) => m_capture.ReadSurface(surface: surface);
     /// <inheritdoc/>

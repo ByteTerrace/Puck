@@ -35,6 +35,7 @@ public static class GatePlan {
         new("vocabulary", GateStepKind.Puck, ["vocabulary", "--check"]),
         new("verbs", GateStepKind.Puck, ["verbs", "--check", "--headless-only"], Heavy: true),
         new("shaders generate", GateStepKind.Puck, ["shaders", "generate", "--check"]),
+        new("shaders function-memory", GateStepKind.Puck, ["shaders", "function-memory", "--tree", "src/Puck.SdfVm/Assets/Shaders/Sdf"], Heavy: true),
         new("wasm-stdlib", GateStepKind.Puck, ["wasm-stdlib", "--check"]),
         new("branding", GateStepKind.Puck, ["branding", "--check"]),
         new("packages", GateStepKind.Puck, ["packages", "--check"]),

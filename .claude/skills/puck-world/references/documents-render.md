@@ -86,8 +86,8 @@ Read back with `world.lighting`.
 Renderer contract: `rendering` skill sync pairs, the sky block and layer table; the tone curve is the view's display pass, not a sky
 record.
 
-`lighting` (`WorldRenderLighting`, optional) carries `lights[]` (at most
-`SdfLights.MaxLights` 128, in slot order, each optionally `name`d) and
+`lighting` (`WorldRenderLighting`, optional) carries `lights[]` (any count, in
+slot order, each optionally `name`d) and
 `curvature`. Each light also carries a nonnegative bindable `bounce`, default
 one, which scales its diffuse contribution to indirect transport independently
 of direct shading. Rim and attenuation-only lights have no diffuse term.

@@ -98,9 +98,7 @@ survivors and with old-to-young references, not with the garbage.
   `WorldRenderEnvelope.TryFit` measured each responding placement a light
   switch flips (eight a `lights.all`) by building a whole `SdfProgram` from
   empty, churning tens of gigabytes of LOH arrays, until it measured by emission
-  into reused storage. The World sets
-  `System.GC.ConserveMemory` to 5 ([`Puck.World.csproj`](../../../../src/Puck.World/Puck.World.csproj))
-  because it frees large arrays in bursts.
+  into reused storage.
 - **Large scratch that comes and goes is native, never a rented array.** A
   player's heap once held a large object heap ten times its live large objects:
   a few long-lived arrays kept the regions open while rentals of differing
@@ -120,6 +118,75 @@ its gen2 collection ([MS-GC], [MS-LOH]). Server GC gives each logical CPU a
 heap and a collecting thread and larger ephemeral budgets ([MS-WKS], [MS-GC]),
 so it collects less often; its longer pauses are why the World stays on
 workstation GC.
+
+## Collector settings in the World
+
+[`Puck.World.csproj`](../../../../src/Puck.World/Puck.World.csproj) sets the
+World's collector policy explicitly rather than masking managed churn with
+collector knobs:
+
+- **Workstation GC (`ServerGarbageCollection=false`), not server GC.** Server GC
+  creates a heap and a high-priority collecting thread per logical CPU; its
+  larger young-generation budgets space collections out at the cost of longer
+  stop-the-world pauses across every managed thread and extra scheduler
+  competition beside `JobPool` ([simulation tick packet](../../../../docs/plans/open-items.md#engine-job-system)).
+  DATAS (`System.GC.DynamicAdaptationToApplicationSizes`) adapts server-GC heap
+  counts and sizes and does not apply to workstation GC.
+- **Background GC (`ConcurrentGarbageCollection=true`).** Background GC marks
+  and sweeps gen2 and the LOH on a dedicated background thread with two short
+  stop-the-world handshakes instead of one blocking full-heap pause, while
+  allowing foreground ephemeral collections to proceed when needed. Only test
+  and validation hosts turn it off (`Directory.Build.targets`), because a
+  background collection retires open thread allocation contexts without
+  subtracting their unused remainder (up to ~8 KiB) from
+  `GC.GetAllocatedBytesForCurrentThread`; a steady frame thread that allocates
+  nothing opens no allocation context after warmup and reads zero either way.
+- **Default 64-bit regions (`DOTNET_GCUseRegions`), with `ConserveMemory` unset
+  (`0`).** On 64-bit .NET, heap regions are the default (4 MiB small-object
+  regions and per-allocation large-object regions), so empty regions return to
+  the OS or change generation role individually without waiting on the tail of a
+  monolithic segment. `Puck.World.csproj` previously set
+  `System.GC.ConserveMemory` to `5` when bake, contour, collapse and mesh-store
+  scratch lived on the LOH. Now that burst workspaces live in native
+  `MimallocAllocator` (`OwnedBuffer<T>`, `OwnedLongMap<T>`, `SdfMeshStorage`,
+  `SdfProgramStorage`), `ConserveMemory` (1–9) hurts the frame thread: it
+  shrinks ephemeral budgets and forces blocking compacting gen2 and LOH
+  collections (`gc=2/1/1`, 11–28 ms frame pauses) whenever fragmentation crosses
+  `(10 - ConserveMemory) * 10 %`. Explicit LOH compaction stays on demand
+  (`host.memory collect`).
+- **Runtime-sized gen0 budget (`DOTNET_GCgen0size` unset).** Workstation GC
+  keeps the young generation within the CPU's cache hierarchy and adapts its
+  budget to survival. Raising `DOTNET_GCgen0size` (which CoreCLR parses as
+  **hexadecimal** bytes, such as `DOTNET_GCgen0size=800000` for 8 MiB) never
+  replaces removing steady-state allocations: a wider gen0 only delays the pause
+  while keeping short-lived background objects alive across a longer window and
+  pushing young sweeps past L3. Test a custom `DOTNET_GCgen0size` only if a
+  `gc-verbose` trace shows unavoidable cold-bake or startup small-object bursts
+  causing back-to-back gen0 pauses with near-zero survival.
+- **How a `gc-verbose` trace decides a collector change.** Record an EventPipe
+  trace over the exact window under test (post-boot warmup, steady standing +
+  suit swap, or cold bake):
+  `dotnet-trace collect -p <pid> --profile gc-verbose --duration 00:00:30 -o gc.nettrace`
+  (or `puck host allocations --pid <pid> --seconds 30 --output gc.nettrace`,
+  which enables `Microsoft-Windows-DotNETRuntime:0x1:5` allocation ticks and GC
+  events). Read from the raw `.nettrace`:
+  1. `GCSuspendEEBegin_V1` to `GCRestartEEEnd_V1` intervals for true
+     stop-the-world pause durations, joined with `GCStart_V2` (`Depth`, `Reason`,
+     `Type`: `NonConcurrentGC` vs `BackgroundGC` vs `ForegroundGC`). Blocking
+     `Compacting` / `InducedCompacting` gen2 pauses with low live LOH survival
+     indicate `ConserveMemory` or forced compaction; `ForegroundGC` inside a
+     `BackgroundGC` indicates SOH allocation outrunning background gen2 sweep.
+  2. `GCGenerationRange` before and after each collection (`RangeUsedLength`,
+     `RangeReservedLength` for gen 0/1/2/LOH) for actual gen0 budget and
+     promotion rate.
+  3. `AllocationTick` grouped by thread and `AllocationKind` (`Small` vs
+     `Large`) via `puck host allocations --trace gc.nettrace` to verify `0`
+     ticks on the frame thread in steady play and attribute any remaining worker
+     allocation before touching a collector knob.
+
+Sources: workstation vs server GC, background GC and foreground ephemeral
+collections ([MS-WKS], [MS-GC]); 64-bit regions, `System.GC.ConserveMemory` and
+hexadecimal `DOTNET_GCgen0size` configuration ([MS-GCCFG], [BOTR-GC]).
 
 ## Lay hot data out for the loop that reads it
 
@@ -467,6 +534,7 @@ Each is a rule above that Puck breaks today; the packet holds the work.
 - [MS-GC] Microsoft Learn, [Fundamentals of garbage collection](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/fundamentals).
 - [MS-LOH] Microsoft Learn, [The large object heap on Windows systems](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/large-object-heap).
 - [MS-WKS] Microsoft Learn, [Workstation and server garbage collection](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/workstation-server-gc).
+- [MS-GCCFG] Microsoft Learn, [Runtime configuration options for garbage collection](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collection).
 - [BOTR-GC] .NET runtime, Book of the Runtime: [Garbage collection design](https://github.com/dotnet/runtime/blob/main/docs/design/coreclr/botr/garbage-collection.md) (cards set by JIT helpers on assignment, read by ephemeral collections).
 - [MEMDOC] Maoni Stephens, [.NET memory performance analysis](https://github.com/Maoni0/mem-doc/blob/master/doc/.NETMemoryPerformanceAnalysis.md) (work proportional to survivors; old-generation references and finalization promote).
 - [MS-STRUCT] Microsoft Learn, [Choosing between class and struct](https://learn.microsoft.com/en-us/dotnet/standard/design-guidelines/choosing-between-class-and-struct).

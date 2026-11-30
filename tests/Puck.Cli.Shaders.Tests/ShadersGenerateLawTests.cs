@@ -17,20 +17,20 @@ public sealed class ShadersGenerateLawTests {
     private const string IsaPath = "src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-isa.hlsli";
     private const string OverlayPath = "src/Puck.Overlays/Assets/Shaders/overlay.interface.hlsli";
     private const string PlacePath = "src/Puck.Shaders/Assets/Shaders/Graph/place.interface.hlsli";
-    private const string RenderPath = "src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-render.hlsli";
-    private const string SkyKindTablePath = $"{SdfKernelInterfaces.KernelDirectory}/sky/{SdfSkyKindsHlsl.TableFileName}";
-    private const string SkyKindsPath = $"{SdfKernelInterfaces.KernelDirectory}/isa/{SdfSkyKindsHlsl.FileName}";
+    private const string PlaceViewsPath = "src/Puck.Shaders/Assets/Shaders/Graph/place-views.interface.hlsli";
     private const string WorldPath = "src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-world.interface.hlsli";
 
-    // The SDF engine kernels' includes, each with the text its interface generates, the instruction set's recorded
-    // fingerprints, the renderer's declarations, and the sky's kind declarations and table: owned whatever the tree holds.
-    private static readonly (string Path, string Text)[] EngineKernels = [
-        .. SdfWorldInterfaces.Includes.Select(selector: static include => (include.Path, ShaderInterfaceHlsl.Generate(shaderInterface: include.Interface))),
-        (RenderPath, SdfRenderHlsl.Generate()),
-        (SdfIsaHlsl.FingerprintSourcePath, SdfIsaHlsl.GenerateFingerprintSource(field: SdfIsaFingerprint.Field, fingerprint: SdfIsaFingerprint.Value)),
-        (SkyKindsPath, SdfSkyKindsHlsl.Generate()),
-        (SkyKindTablePath, SdfSkyKindsHlsl.GenerateTable()),
-        (ShaderLowDiscrepancyHlsl.Path, ShaderLowDiscrepancyHlsl.Generate()),
+    // Every include the model owns at a fixed path, each with the text it generates: the SDF engine kernels' interfaces, the
+    // instruction set's field and fingerprint files, the renderer's, shading's, sky's and bake's declarations, and the
+    // shared headers. They are owned whatever the tree holds, and the instruction set's (IsaPath) is listed apart.
+    private static readonly (string Path, string Text)[] EngineKernels = [.. GenerateCommand.Includes(files: [], packages: RenderGraphPackageCatalog.Engine, problems: [])
+        .Where(predicate: static declaration => !string.Equals(a: declaration.Path, b: IsaPath, comparisonType: StringComparison.Ordinal))
+        .Select(selector: static declaration => (declaration.Path, declaration.Generate()))];
+
+    // The placement packages' interfaces, beside their kernels.
+    private static readonly (string Path, string Text)[] PlaceIncludes = [
+        (PlacePath, InterfaceOf(id: RenderGraphPackageCatalog.Place)),
+        (PlaceViewsPath, InterfaceOf(id: RenderGraphPackageCatalog.PlaceViews)),
     ];
 
     // Conversion interfaces, beside their kernels.
@@ -77,7 +77,7 @@ public sealed class ShadersGenerateLawTests {
             (IsaPath, SdfIsaHlsl.Generate()),
             (FilmGrainPath, InterfaceOf(id: RenderGraphPackageCatalog.SdfFilmGrain)),
             (OverlayPath, InterfaceOf(id: RenderGraphPackageCatalog.Overlay)),
-            (PlacePath, InterfaceOf(id: RenderGraphPackageCatalog.Place)),
+            .. PlaceIncludes,
             .. SourceIncludes
         ]);
 
@@ -90,7 +90,7 @@ public sealed class ShadersGenerateLawTests {
             (IsaPath, SdfIsaHlsl.Generate()),
             (FilmGrainPath, InterfaceOf(id: RenderGraphPackageCatalog.SdfFilmGrain)),
             (OverlayPath, InterfaceOf(id: RenderGraphPackageCatalog.Overlay).Replace(comparisonType: StringComparison.Ordinal, newValue: "staleSampler", oldValue: "linearSampler")),
-            (PlacePath, InterfaceOf(id: RenderGraphPackageCatalog.Place)),
+            .. PlaceIncludes,
             .. SourceIncludes
         ]);
 
@@ -103,7 +103,8 @@ public sealed class ShadersGenerateLawTests {
         var (exitCode, error) = Check(
             (IsaPath, SdfIsaHlsl.Generate()),
             (OverlayPath, InterfaceOf(id: RenderGraphPackageCatalog.Overlay)),
-            (PlacePath, InterfaceOf(id: RenderGraphPackageCatalog.Place)),
+            PlaceIncludes[0],
+            PlaceIncludes[1],
             ("src/Puck.Stray/Assets/stray.interface.hlsli", "// hand-written")
         );
 
@@ -132,7 +133,7 @@ public sealed class ShadersGenerateLawTests {
             (IsaPath, SdfIsaHlsl.Generate()),
             (OverlayPath, InterfaceOf(id: RenderGraphPackageCatalog.Overlay)),
             (FilmGrainPath, InterfaceOf(id: RenderGraphPackageCatalog.SdfFilmGrain)),
-            (PlacePath, InterfaceOf(id: RenderGraphPackageCatalog.Place)),
+            .. PlaceIncludes,
             (WorldPath, drifted),
             .. SourceIncludes
         ]);
@@ -148,7 +149,7 @@ public sealed class ShadersGenerateLawTests {
             (IsaPath, SdfIsaHlsl.Generate()),
             (OverlayPath, InterfaceOf(id: RenderGraphPackageCatalog.Overlay)),
             (FilmGrainPath, InterfaceOf(id: RenderGraphPackageCatalog.SdfFilmGrain)),
-            (PlacePath, InterfaceOf(id: RenderGraphPackageCatalog.Place)),
+            .. PlaceIncludes,
             .. EngineKernels.Where(predicate: static kernel => !string.Equals(a: kernel.Path, b: WorldPath, comparisonType: StringComparison.Ordinal)),
             .. SourceIncludes,
         ]);
@@ -168,7 +169,7 @@ public sealed class ShadersGenerateLawTests {
             (IsaPath, SdfIsaHlsl.Generate()),
             (FilmGrainPath, InterfaceOf(id: RenderGraphPackageCatalog.SdfFilmGrain)),
             (OverlayPath, InterfaceOf(id: RenderGraphPackageCatalog.Overlay)),
-            (PlacePath, InterfaceOf(id: RenderGraphPackageCatalog.Place)),
+            .. PlaceIncludes,
             .. SourceIncludes,
             .. EngineKernels,
         ];
@@ -239,12 +240,13 @@ public sealed class ShadersGenerateLawTests {
         );
 
         Assert.Empty(collection: problems);
-        // The checked set is the tracked interface includes plus the six generated files that are not named
+        // The checked set is the tracked interface includes plus the generated files at fixed paths that are not named
         // *.interface.hlsli: the tree and the generator's own declaration are the two sources, so a new interface
-        // needs no edit here, and one the generator skips or one nobody tracked fails.
+        // needs no edit here, one the generator skips or one nobody tracked fails, and every fixed path is in the tree.
         Assert.Equal(
             actual: includes.Select(selector: static include => include.Path).Order(comparer: StringComparer.Ordinal),
-            expected: tracked.Concat(second: [IsaPath, RenderPath, SdfIsaHlsl.FingerprintSourcePath, SkyKindsPath, SkyKindTablePath, ShaderLowDiscrepancyHlsl.Path]).Order(comparer: StringComparer.Ordinal)
+            expected: tracked.Concat(second: [IsaPath, .. EngineKernels.Select(selector: static kernel => kernel.Path)]).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)
         );
+        Assert.All(collection: EngineKernels.Select(selector: static kernel => kernel.Path).Append(IsaPath), action: path => Assert.True(condition: File.Exists(path: Path.Combine(path1: repositoryRoot, path2: path)), userMessage: $"{path} is generated but not in the tree"));
     }
 }

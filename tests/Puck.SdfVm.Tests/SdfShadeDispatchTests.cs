@@ -17,14 +17,14 @@ public sealed class SdfShadeDispatchTests {
     [InlineData(true)]
     public void EveryPaddedGroupIsCoveredOnceAndEveryJobFits(bool glass) {
         var shade = SdfShadeProgram.Compile(new("clock", [], [new(SdfShadePhase.Surface, "roughness", new("input", Name: "clock"))]));
-        var plan = SdfShadeDispatch.Plan(8193, 4321, [shade, shade], SdfShadeProgram.MaxLights, glass);
+        var plan = SdfShadeDispatch.Plan(8193, 4321, [shade, shade], SdfShadeProgram.MaxLightWalk, glass);
         Assert.Equal([shade.Identity], plan.Identities);
         uint end = 0;
         foreach (var job in plan.Jobs) {
             Assert.Equal(end, job.FirstGroup);
             Assert.InRange(job.Groups, 1u, 65535u);
             // Glass prices every interface of the pixel's layer list (SdfWorldPackage.GlassLayers, the same number).
-            Assert.Equal(job.Groups * 64UL * shade.PixelWork(SdfShadeProgram.MaxLights) * (glass ? SdfShadeProgram.GlassInterfaces : 1UL), job.Work);
+            Assert.Equal(job.Groups * 64UL * shade.PixelWork(SdfShadeProgram.MaxLightWalk) * (glass ? SdfShadeProgram.GlassInterfaces : 1UL), job.Work);
             Assert.InRange(job.Work, 1UL, SdfShadeProgram.MaxWork);
             end += job.Groups;
         }
@@ -38,7 +38,7 @@ public sealed class SdfShadeDispatchTests {
     public void EveryBinHoldsTheExtentAndEveryAuthoredJobFits() {
         var shade = SdfShadeProgram.Compile(new("clock", [], [new(SdfShadePhase.Surface, "roughness", new("input", Name: "clock"))]));
         var tiles = ((1920u + 7) / 8) * ((1080u + 7) / 8);
-        var plan = SdfShadeDispatch.PlanBins(1920, 1080, [shade], SdfShadeProgram.MaxLights);
+        var plan = SdfShadeDispatch.PlanBins(1920, 1080, [shade], SdfShadeProgram.MaxLightWalk);
 
         Assert.True(plan.Binned);
         Assert.Empty(plan.Jobs);
@@ -46,7 +46,7 @@ public sealed class SdfShadeDispatchTests {
         Assert.Equal(2, plan.Bins.Count);
         Assert.Equal(1u, plan.Bins[0].Jobs);
         Assert.Equal(65535u, plan.Bins[0].Width);
-        Assert.Equal(64UL * shade.PixelWork(SdfShadeProgram.MaxLights), plan.Bins[1].TileWork);
+        Assert.Equal(64UL * shade.PixelWork(SdfShadeProgram.MaxLightWalk), plan.Bins[1].TileWork);
         Assert.InRange(plan.Bins[1].Width * plan.Bins[1].TileWork, 1UL, SdfShadeProgram.MaxWork);
         foreach (var bin in plan.Bins) {
             Assert.InRange(bin.Jobs, 1u, tiles);
@@ -54,7 +54,7 @@ public sealed class SdfShadeDispatchTests {
             Assert.True((ulong)(bin.Jobs - 1u) * bin.Width < tiles);
         }
 
-        var job = Assert.Single(SdfShadeDispatch.Plan(1920, 1080, [], SdfShadeProgram.MaxLights, glass: false).Jobs);
+        var job = Assert.Single(SdfShadeDispatch.Plan(1920, 1080, [], SdfShadeProgram.MaxLightWalk, glass: false).Jobs);
 
         Assert.Equal(0u, job.FirstGroup);
         Assert.Equal(tiles, job.Groups);
@@ -120,38 +120,41 @@ public sealed class SdfShadeDispatchTests {
             ShadePrograms = true,
         };
 
+        Span<int> scratch = stackalloc int[32];
         var camNear = views[0].Camera;
-        var maskNear = SdfLightSelection.Select(camera: in camNear, exposure: 0f, far: frame.FarDistance, lights: lights);
+        var countNear = SdfLightSelection.Select(camera: in camNear, destination: scratch, exposure: 0f, far: frame.FarDistance, lights: lights);
 
         views[0] = ViewAt(z: 50f);
         var camMid = views[0].Camera;
-        var maskMid = SdfLightSelection.Select(camera: in camMid, exposure: 0f, far: frame.FarDistance, lights: lights);
+        var countMid = SdfLightSelection.Select(camera: in camMid, destination: scratch, exposure: 0f, far: frame.FarDistance, lights: lights);
 
         views[0] = ViewAt(z: 180f);
         var camFar = views[0].Camera;
-        var maskFar = SdfLightSelection.Select(camera: in camFar, exposure: 0f, far: frame.FarDistance, lights: lights);
+        var countFar = SdfLightSelection.Select(camera: in camFar, destination: scratch, exposure: 0f, far: frame.FarDistance, lights: lights);
 
         // Prove the test actually crosses light ranges with distinct visible counts.
-        Assert.NotEqual(expected: UInt128.PopCount(value: maskNear), actual: UInt128.PopCount(value: maskMid));
-        Assert.NotEqual(expected: UInt128.PopCount(value: maskMid), actual: UInt128.PopCount(value: maskFar));
+        Assert.NotEqual(expected: countNear, actual: countMid);
+        Assert.NotEqual(expected: countMid, actual: countFar);
 
-        SdfShadeDispatch Plan(SdfShadeDispatch? previous, UInt128 mask) =>
-            SdfShadeDispatch.For(previous: previous, frame: frame, width: 1920u, height: 1080u, tableLights: lights.Count, lightMask: mask, glass: glass, tier: SdfShadeTier.Interpreted, binned: binned);
+        SdfShadeDispatch Plan(SdfShadeDispatch? previous, int selectedLights) =>
+            SdfShadeDispatch.For(previous: previous, frame: frame, width: 1920u, height: 1080u, tableLights: lights.Count, selectedLights: selectedLights, glass: glass, tier: SdfShadeTier.Interpreted, binned: binned);
 
-        // A mask within the same walk step keeps the plan; one past it prices the walk it bounds.
-        var full = Plan(previous: null, mask: ((UInt128.One << 32) - UInt128.One));
-        var stepped = Plan(previous: full, mask: ((UInt128.One << 30) - UInt128.One));
-        var near = Plan(previous: stepped, mask: maskNear);
+        // A count within the same walk step keeps the plan; one past it prices the walk it bounds, and city-scale counts
+        // clamp to SdfShadeProgram.MaxLightWalk.
+        var full = Plan(previous: null, selectedLights: 32);
+        var stepped = Plan(previous: full, selectedLights: 30);
+        var near = Plan(previous: stepped, selectedLights: countNear);
 
         Assert.Same(expected: full, actual: stepped);
-        Assert.Equal(expected: SdfShadeDispatch.WalkStep * 4u, actual: SdfShadeDispatch.WalkBound(lightMask: maskFar | maskMid | maskNear | ((UInt128.One << 32) - UInt128.One), tableLights: 32));
-        Assert.True(SdfShadeDispatch.WalkBound(lightMask: maskNear, tableLights: 32) < 32u);
+        Assert.Equal(expected: SdfShadeDispatch.WalkStep * 4u, actual: SdfShadeDispatch.WalkBound(selectedLights: 32, tableLights: 32));
+        Assert.Equal(expected: SdfShadeProgram.MaxLightWalk, actual: SdfShadeDispatch.WalkBound(selectedLights: 512, tableLights: 512));
+        Assert.True(SdfShadeDispatch.WalkBound(selectedLights: countNear, tableLights: 32) < 32u);
         Assert.NotSame(expected: full, actual: near);
         Assert.True(Cost(plan: near) <= Cost(plan: full));
 
         var current = near;
 
-        Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: () => current = Plan(previous: current, mask: maskNear)));
+        Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: () => current = Plan(previous: current, selectedLights: countNear)));
         Assert.Same(expected: near, actual: current);
 
         static ulong Cost(SdfShadeDispatch plan) =>
@@ -159,7 +162,7 @@ public sealed class SdfShadeDispatchTests {
     }
 
     [Fact]
-    public void ViewLightMaskIsSelectedOncePerViewAcrossPassBlocks() {
+    public void ViewLightSelectionIsComputedOncePerViewAcrossPassBlocks() {
         const int SplitViews = 4;
         const int PassesPerView = 12;
 
@@ -169,7 +172,7 @@ public sealed class SdfShadeDispatchTests {
         builder.Sphere(radius: 1f, material: material);
         var program = builder.Build();
         var gpu = new FakeGpuDevice();
-        var ledger = new GpuWorkLedger(framesInFlight: SdfWorldTables.FrameRingSize, name: "gpu.sdf-tables.light-mask");
+        var ledger = new GpuWorkLedger(framesInFlight: SdfWorldTables.FrameRingSize, name: "gpu.sdf-tables.light-selection");
         var cache = new GpuPassPipelineCache();
 
         using var regionCopy = SdfTestPipelines.RegionCopy(device: gpu, ledger: ledger);
@@ -192,9 +195,9 @@ public sealed class SdfShadeDispatchTests {
             regionCopy: regionCopy.Compute!
         );
 
-        var lights = new SdfLights { Count = 24 };
+        var lights = new SdfLights { Count = 200 };
 
-        for (var index = 0; (index < 24); index++) {
+        for (var index = 0; (index < 200); index++) {
             lights.Set(index: index, light: new SdfLight(
                 Color: Vector3.One,
                 Direction: new Vector3(x: (index * 8f), y: 0f, z: 0f),
@@ -205,6 +208,10 @@ public sealed class SdfShadeDispatchTests {
                 Weight: 10f
             ));
         }
+
+        var occluders = new SdfOccluders();
+
+        Assert.True(condition: occluders.TryAdd(occluder: new SdfOccluder { Center = new Vector3(x: 40f, y: 0f, z: -2f), Radius = 1f, Reach = 4f, Strength = 1f }));
 
         var views = new SdfViewSnapshot[SplitViews];
 
@@ -226,21 +233,27 @@ public sealed class SdfShadeDispatchTests {
         var frame = new SdfFrame(Program: program, ProgramChanged: false, Time: 0f, Views: views) {
             FarDistance = 40f,
             Lights = lights,
+            Occluders = occluders,
         };
+        tables.Pack(frame: frame);
         var block = new byte[SdfFrameBlock.SizeBytes];
-        var maskOffset = checked((int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: SdfWorldPackage.LightMask));
+        var occluderOffset = checked((int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: SdfWorldPackage.OccluderMask));
         var before = SdfCadenceWork.ProcessWork.Read(kind: SdfCadenceWork.LightSelections);
+
+        var selectedScratch = new int[lights.Count];
 
         for (var view = 0; (view < SplitViews); view++) {
             var camera = views[view].Camera;
-            var expected = SdfLightSelection.Select(camera: in camera, exposure: 1f, far: frame.FarDistance, lights: lights);
+            var expectedCount = SdfLightSelection.Select(camera: in camera, destination: selectedScratch, exposure: 1f, far: frame.FarDistance, lights: lights);
+            var expectedOccluders = SdfLightSelection.SelectOccluders(camera: in camera, exposure: 1f, far: frame.FarDistance, selectedLights: selectedScratch.AsSpan(start: 0, length: expectedCount), lights: lights, occluders: occluders);
 
             for (var pass = 0; (pass < PassesPerView); pass++) {
+                Assert.Equal(expected: expectedCount, actual: tables.SelectedLightCountOf(frame: frame, view: view, glass: false));
                 SdfFrameBlock.Write(
                     block: block,
                     frame: frame,
                     height: 540u,
-                    lightMask: tables.LightMaskOf(frame: frame, view: view),
+                    occluderMask: tables.OccluderMaskOf(frame: frame, view: view),
                     tables: tables.PassValues,
                     view: view,
                     width: 960u
@@ -249,9 +262,9 @@ public sealed class SdfShadeDispatchTests {
                 var written = UInt128.Zero;
 
                 for (var word = 0; (word < 4); word++) {
-                    written |= (((UInt128)BinaryPrimitives.ReadUInt32LittleEndian(source: block.AsSpan(start: (maskOffset + (word * sizeof(uint)))))) << (32 * word));
+                    written |= (((UInt128)BinaryPrimitives.ReadUInt32LittleEndian(source: block.AsSpan(start: (occluderOffset + (word * sizeof(uint)))))) << (32 * word));
                 }
-                Assert.Equal(expected: expected, actual: written);
+                Assert.Equal(expected: expectedOccluders, actual: written);
             }
         }
 
@@ -263,7 +276,7 @@ public sealed class SdfShadeDispatchTests {
         var afterReset = SdfCadenceWork.ProcessWork.Read(kind: SdfCadenceWork.LightSelections);
 
         for (var pass = 0; (pass < PassesPerView); pass++) {
-            _ = tables.LightMaskOf(frame: frame, view: 0);
+            _ = tables.SelectedLightCountOf(frame: frame, view: 0, glass: false);
         }
         Assert.Equal(expected: 1L, actual: (SdfCadenceWork.ProcessWork.Read(kind: SdfCadenceWork.LightSelections) - afterReset));
     }

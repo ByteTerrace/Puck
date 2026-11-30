@@ -148,13 +148,6 @@ public static partial class WorldDefinitionValidator {
         }
 
         if (lighting.Lights is { } lights) {
-            if (lights.Count > SdfLights.MaxLights) {
-                errors.Add(item: DiagnosticText.Compose(
-                    fix: $"Remove {(lights.Count - SdfLights.MaxLights)} lights, or merge lights that light the same place. The first {SdfLights.MaxLights} fit; {path}.lights[{SdfLights.MaxLights}] and every light after it does not. By kind, the section holds {string.Join(separator: ", ", values: lights.Where(predicate: static light => (light is not null)).GroupBy(keySelector: static light => light!.GetType().Name).OrderByDescending(keySelector: static group => group.Count()).Select(selector: static group => $"{group.Count()} {group.Key}"))}",
-                    problem: $"'{path}.lights' holds {lights.Count} lights, and the lights table has room for {SdfLights.MaxLights}"
-                ));
-            }
-
             for (var index = 0; (index < lights.Count); index++) {
                 ValidateLight(definition: definition, errors: errors, light: lights[index], lightPath: $"{path}.lights[{index}]");
             }
@@ -192,15 +185,7 @@ public static partial class WorldDefinitionValidator {
     // The lights the world's creations carry (WorldCreationLights): they share the lights table with the authored
     // section, and each rides a placement with one frame.
     private static void ValidateCreationLights(WorldDefinition definition, WorldRenderLighting? lighting, List<string> errors) {
-        var carried = WorldCreationLights.Carried(definition: definition).Count;
-
-        if (carried > 0) {
-            var authored = (lighting?.Lights?.Count ?? 0);
-
-            if ((authored + carried) > SdfLights.MaxLights) {
-                errors.Add(item: $"render.lighting.lights carries {authored} lights and the placed creations {carried} more; at most {SdfLights.MaxLights} fit the lights table.");
-            }
-        }
+        _ = lighting;
 
         foreach (var placement in definition.Placements) {
             if ((placement?.Id is null) || WorldCreationLights.Carries(placement: placement)) {

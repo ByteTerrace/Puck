@@ -66,6 +66,8 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
     private long m_recorded;
     private long m_landed;
     private long m_recordedBytes;
+    // The most chunk bytes one residency's upload took (RecordOwed).
+    private long m_largestTake;
     private long m_slotMisses;
     private long m_refusals;
 
@@ -183,14 +185,19 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
     }
 
     /// <summary>Records the words the begun uploads owe into a residency's upload, ahead of its passes: about
-    /// <see cref="SdfGpuWork.UploadChunkBytes"/> of chunks, taken in the order the uploads were begun, an upload's root
+    /// <paramref name="mostBytes"/> of chunks (the presentation's upload allowance, so a scene lands at the rate background
+    /// payload is staged at rather than a chunk a frame), taken in the order the uploads were begun, an upload's root
     /// words after its last chunk. Records nothing when nothing is owed or no slot is free.</summary>
     /// <param name="recorder">The recorder the upload records through.</param>
     /// <param name="commandBuffer">The upload's command buffer.</param>
     /// <param name="readers">The shader stages that read the region.</param>
+    /// <param name="mostBytes">The chunk bytes the upload takes at most, overdrawn by at most one chunk; at least one chunk
+    /// is taken whatever its value.</param>
+    /// <param name="takenBytes">The chunk bytes taken, which the caller charges to the upload allowance.</param>
     /// <returns>Whether a copy was recorded, so the residency reports the upload's submission
     /// (<see cref="SubmittedOwed"/>).</returns>
-    internal bool RecordOwed(IGpuRecorder recorder, nint commandBuffer, GpuStage readers) {
+    internal bool RecordOwed(IGpuRecorder recorder, nint commandBuffer, GpuStage readers, long mostBytes, out long takenBytes) {
+        takenBytes = 0L;
         lock (m_gate) {
             if (m_disposed) { return false; }
             if (m_retired.Count > 0) { m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static item => item.Dispose()); }
@@ -219,7 +226,8 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                     if (m_coverOwed) { Cover(); }
                     // The region let the exact source go when its last copy left nothing owed.
                     m_region.Shadow(source: new Source(owner: this), shadowBytes: 0L, exact: true);
-                    TakeChunks();
+                    takenBytes = TakeChunks(mostBytes: mostBytes);
+                    m_largestTake = Math.Max(val1: m_largestTake, val2: takenBytes);
                 }
                 m_region.Flush(slot: slot);
             } catch (GpuMemoryRefusedException) {
@@ -285,11 +293,13 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
         }
         return false;
     }
-    // Moves chunks from the begun uploads, in order, into the region's owed words, until about one chunk's bytes.
-    private void TakeChunks() {
+    // Moves chunks from the begun uploads, in order, into the region's owed words, until about `mostBytes` (at least one
+    // chunk's); answers the bytes moved.
+    private long TakeChunks(long mostBytes) {
         var bytes = 0L;
+        var most = Math.Max(val1: mostBytes, val2: SdfGpuWork.UploadChunkBytes);
 
-        for (var index = 0; (index < m_uploads.Count) && (bytes < SdfGpuWork.UploadChunkBytes);) {
+        for (var index = 0; (index < m_uploads.Count) && (bytes < most);) {
             var upload = m_uploads[index];
 
             if (!upload.TryTake(chunk: out var chunk)) {
@@ -305,6 +315,7 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
             // An upload whose root is taken owes nothing more.
             if (chunk.IsRoot) { m_uploads.RemoveAt(index: index); }
         }
+        return bytes;
     }
     /// <summary>Reports that the upload a residency recorded the region's owed copies into has been submitted.</summary>
     internal void SubmittedOwed() {
@@ -345,7 +356,7 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                 shared++;
                 sharedWords += geometry.GpuWords;
             }
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"probe-scenes device-bytes={bytes.DeviceLocal} upload-bytes={bytes.HostVisible} words={m_arena.Words} live-bytes={m_arena.LiveWords * sizeof(uint)} unmapped-bytes={m_unmappedBytes} geometries={m_arena.Geometries.Count} geometries-shared={shared} shared-bytes={sharedWords * sizeof(uint)} uploads={m_begun} rooted={m_rooted} withdrawn={m_withdrawn} pending={m_uploads.Count} chunks={m_recorded} recorded-bytes={m_recordedBytes} slot-misses={m_slotMisses} refusals={m_refusals}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"probe-scenes device-bytes={bytes.DeviceLocal} upload-bytes={bytes.HostVisible} words={m_arena.Words} live-bytes={m_arena.LiveWords * sizeof(uint)} unmapped-bytes={m_unmappedBytes} geometries={m_arena.Geometries.Count} geometries-shared={shared} shared-bytes={sharedWords * sizeof(uint)} uploads={m_begun} rooted={m_rooted} withdrawn={m_withdrawn} pending={m_uploads.Count} chunks={m_recorded} recorded-bytes={m_recordedBytes} largest-take={m_largestTake} slot-misses={m_slotMisses} refusals={m_refusals}");
         }
     }
 
@@ -418,7 +429,9 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
     internal sealed class Upload : IDisposable {
         private readonly SdfMeshProbeScenes m_store;
         private readonly Action m_rooted;
-        private readonly Channel<Chunk> m_chunks = Channel.CreateBounded<Chunk>(new BoundedChannelOptions(SdfGpuWork.SlotCount) { SingleReader = true, SingleWriter = true });
+        // Bounded at the chunks one residency's upload may take (RecordOwed's most, at most SdfGpuWork.MostUploadJobBytes),
+        // so the worker has cut a whole upload's worth ahead of each take.
+        private readonly Channel<Chunk> m_chunks = Channel.CreateBounded<Chunk>(new BoundedChannelOptions(SdfGpuWork.MostUploadJobBytes / SdfGpuWork.UploadChunkBytes) { SingleReader = true, SingleWriter = true });
         private readonly CancellationTokenSource m_cancel = new();
         private Chunk? m_root;
         private Task? m_work;

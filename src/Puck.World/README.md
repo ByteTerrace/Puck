@@ -2521,7 +2521,7 @@ below—geometry beyond it is never drawn, so an infinite ground plane shows
 a horizon curve there unless the `render.atmosphere` fog absorbs it first.
 
 The lighting, sky, atmosphere and environment sections are re-read on every definition
-revision. `render.lighting.lights[]` holds up to `SdfLights.MaxLights` typed
+revision. `render.lighting.lights[]` holds an arbitrary-length sequence of typed
 lights. An absent list contributes no direct light.
 `render.lighting.curvature` adds cavity darkening, ridge light and
 an ink outline through the `inkLow`/`inkHigh` curvature band.

@@ -22,10 +22,10 @@ namespace Puck.Abstractions.Waiting;
 /// subsystems. It takes the worker's <see cref="WaitConsumer"/>, which only that thread can mint.
 /// </para>
 /// <para>
-/// The pacer's wait is serviced (<see cref="Pace"/>): the pump thread sleeps on its deadline and on one wake event
-/// together and runs the work registered for it (<see cref="Serve"/>, a <see cref="WaitService"/>) each time the event
-/// is set, so work that completes between two iterations is taken up then rather than at the next one. Only that form
-/// services: a wait inside an iteration never re-enters a service, so a service runs only between a frame's present
+/// The pacer's wait is serviced (<see cref="Pace"/> on a timer's deadline, <see cref="PaceOn"/> on a swap chain's present
+/// queue): the pump thread sleeps on its deadline and on one wake event together and runs the work registered for it
+/// (<see cref="Serve"/>, a <see cref="WaitService"/>) each time the event is set, so work that completes between two
+/// iterations is taken up then rather than at the next one. Only those forms service: a wait inside an iteration never re-enters a service, so a service runs only between a frame's present
 /// and the next control phase.
 /// </para>
 /// <para>
@@ -236,7 +236,9 @@ public static class HostWaits {
     /// turn comes after the deadline waits for the next wait, whose turn starts with it), each time the thread's wake is
     /// set or the time a service asked for has come. It returns how long from
     /// now it wants to run again whether or not it is woken (at least <see cref="LeastServiceDelay"/> is waited), or
-    /// <see langword="null"/> to run only when woken. It must not throw.</param>
+    /// <see langword="null"/> to run only when woken. It must not throw, and must not finish past the time it was
+    /// handed: it splits its work to fit it, or declines a unit the time cannot hold (<see cref="WaitServiceUnit"/>).
+    /// <see cref="MostServiceOverrun"/> reports a service that did.</param>
     /// <returns>The registration; disposing it ends it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="service"/> is <see langword="null"/>.</exception>
     public static WaitService Serve(in WaitReason reason, Func<TimeSpan, TimeSpan?> service) {
@@ -272,24 +274,106 @@ public static class HostWaits {
 
             return;
         }
+        _ = Serviced(deadlineTimestamp: deadlineTimestamp, handle: null, precisionWaiter: precisionWaiter, ready: ready, served: served, serviceDeadlineTimestamp: deadlineTimestamp, time: time);
+    }
+    /// <summary>Waits for <paramref name="handle"/> to signal, at most until <paramref name="time"/> reads
+    /// <paramref name="deadlineTimestamp"/>, servicing the calling thread's registered work (<see cref="Serve"/>)
+    /// meanwhile as <see cref="Pace"/> does: the pacer's wait on a swap chain's present queue, which ends when the display
+    /// accepts the next frame rather than at a timer's deadline. The thread sleeps on the handle and the thread's wake
+    /// together, so a fence's completion or a client's offer is taken up within the wait and the frame starts as soon as
+    /// the handle signals. A signal taken is consumed, as <see cref="WaitHandle.WaitOne()"/> consumes it, and the handle is
+    /// tried before each service run, so a frame the display has accepted never waits for one. With nothing registered it
+    /// is one wait on the handle. It is not charged to the pump allowance: the deadline bounds it. Services run only until
+    /// <paramref name="serviceDeadlineTimestamp"/>, when the host expects the swap chain to accept its next frame (its next
+    /// refresh), so no service the wait runs holds the frame past it: each is handed the time left before the service
+    /// deadline, the handle is tried between services as well as before each run, and past the service deadline the wait
+    /// sleeps on the handle alone.</summary>
+    /// <param name="handle">The handle the wait ends on.</param>
+    /// <param name="deadlineTimestamp">The latest the wait lasts, as a <paramref name="time"/> timestamp.</param>
+    /// <param name="serviceDeadlineTimestamp">The latest a service runs, on the same clock; no later than
+    /// <paramref name="deadlineTimestamp"/> is meaningful.</param>
+    /// <param name="time">The host loop's clock.</param>
+    /// <returns><see langword="true"/> when the handle signaled before the deadline.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="handle"/> or <paramref name="time"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool PaceOn(WaitHandle handle, long deadlineTimestamp, long serviceDeadlineTimestamp, TimeProvider time) {
+        ArgumentNullException.ThrowIfNull(argument: handle);
+        ArgumentNullException.ThrowIfNull(argument: time);
 
         var frequency = time.TimestampFrequency;
+
+        if ((CurrentSlot?.Served is not { } served) || (served.Count == 0)) {
+            var left = (deadlineTimestamp - time.GetTimestamp());
+
+            return handle.WaitOne(timeout: TimeSpan.FromSeconds(value: (Math.Max(val1: 0L, val2: left) / ((double)frequency))));
+        }
+        return Serviced(deadlineTimestamp: deadlineTimestamp, handle: handle, precisionWaiter: null, ready: null, served: served, serviceDeadlineTimestamp: Math.Min(val1: serviceDeadlineTimestamp, val2: deadlineTimestamp), time: time);
+    }
+    /// <summary>Gets the time, in <see cref="Stopwatch"/> ticks, the calling thread has spent running its registered
+    /// services inside its serviced waits (<see cref="Pace"/>, <see cref="PaceOn"/>),
+    /// counted since the thread first served: a host that reads it each iteration splits its pacer's wait into the
+    /// services' work and the sleep. Zero for a thread that serves nothing.</summary>
+    public static long ServicedTicks => (CurrentSlot?.Served?.ServicedTicks ?? 0L);
+    /// <summary>Gets how many services are registered on the calling thread (<see cref="Serve"/>): each one keeps what its
+    /// owner captured alive until it is disposed, since the thread's registry lives as long as the process.</summary>
+    public static int RegisteredServices => (CurrentSlot?.Served?.Count ?? 0);
+    /// <summary>Gets the most any registered service has finished past the deadline its run was handed, over every
+    /// serving thread: a service must decline or split its work to fit the time it is handed (<see cref="Serve"/>), so a
+    /// value above zero names a defect, and the reason says whose.</summary>
+    /// <param name="reason">The overrunning service's reason, or <see langword="null"/> when none has overrun.</param>
+    /// <returns>The overrun, zero when no service has overrun.</returns>
+    public static TimeSpan MostServiceOverrun(out string? reason) {
+        ServedThread[] served;
+
+        lock (RegistryGate) { served = [.. ServedThreads]; }
+
+        var most = TimeSpan.Zero;
+
+        reason = null;
+        foreach (var thread in served) {
+            if (thread.MostOverrun > most) {
+                most = thread.MostOverrun;
+                reason = thread.MostOverrunReason;
+            }
+        }
+        return most;
+    }
+    // The serviced wait both pacer forms share (Pace, PaceOn): runs the thread's services as the wait begins, then
+    // whenever its wake is set or the time a service asked for comes, until `serviceDeadlineTimestamp`, sleeping between
+    // runs on the deadline and the wake together, and with `handle` on that too, which is tried before each run and
+    // between its services and ends the wait when it signals. Without a handle it sleeps on the precision waiter, or a
+    // millisecond at a time where the host offers none. Answers whether `handle` signaled; false without one, or when
+    // `ready` ended the wait after a run.
+    private static bool Serviced(ServedThread served, long deadlineTimestamp, long serviceDeadlineTimestamp, TimeProvider time, IPrecisionWaiter? precisionWaiter, Func<bool>? ready, WaitHandle? handle) {
+        var frequency = time.TimestampFrequency;
         var wake = served.Wake;
+        var handles = ((handle is null) ? null : served.PairedWith(handle: handle));
         // The Stopwatch timestamp a service asked to run again by, and whether the services are due: at once as the
         // wait begins, since only a run tells when a service next wants one.
         var due = long.MaxValue;
         var serve = true;
 
         while (true) {
-            var remaining = (deadlineTimestamp - time.GetTimestamp());
+            var now = time.GetTimestamp();
+            var remaining = (deadlineTimestamp - now);
 
             if (remaining <= 0L) {
-                return;
+                return (handle?.WaitOne(millisecondsTimeout: 0) ?? false);
+            }
+            // Past the service deadline the wait is the handle's alone.
+            if (now >= serviceDeadlineTimestamp) {
+                if (handle is not null) {
+                    return handle.WaitOne(timeout: TimeSpan.FromSeconds(value: (((double)remaining) / frequency)));
+                }
+                serve = false;
+                due = long.MaxValue;
             }
 
             if (serve) {
-                due = served.Run(deadlineTimestamp: deadlineTimestamp, time: time);
-                if (ready?.Invoke() == true) { return; }
+                if (handle?.WaitOne(millisecondsTimeout: 0) == true) { return true; }
+                due = served.Run(deadlineTimestamp: serviceDeadlineTimestamp, signaled: out var signaled, time: time, until: handle);
+                if (signaled) { return true; }
+                if (ready?.Invoke() == true) { return false; }
                 serve = false;
 
                 continue;
@@ -309,7 +393,15 @@ public static class HostWaits {
                     sleep = until;
                 }
             }
-            if ((precisionWaiter is null) || !precisionWaiter.TryWait(duration: sleep, wake: wake, woken: out var woken)) {
+
+            bool woken;
+
+            if (handles is not null) {
+                var signaled = WaitHandle.WaitAny(waitHandles: handles, timeout: sleep);
+
+                if (signaled == 0) { return true; }
+                woken = (signaled == 1);
+            } else if ((precisionWaiter is null) || !precisionWaiter.TryWait(duration: sleep, wake: wake, woken: out woken)) {
                 woken = wake.WaitOne(millisecondsTimeout: 1);
             }
 
@@ -553,8 +645,16 @@ public static class HostWaits {
         private int m_first;
 
         public readonly AutoResetEvent Wake = new(initialState: false);
+        // The handles PaceOn waits on, the awaited handle first and the wake second, kept while the same handle is awaited;
+        // read and written only on the serving thread.
+        private WaitHandle[] m_paired = [];
 
         public int Count => Volatile.Read(location: ref m_services).Length;
+
+        public WaitHandle[] PairedWith(WaitHandle handle) {
+            if ((m_paired.Length != 2) || !ReferenceEquals(objA: m_paired[0], objB: handle)) { m_paired = [handle, Wake]; }
+            return m_paired;
+        }
 
         public WaitService Add(in WaitReason reason, Func<TimeSpan, TimeSpan?> service) {
             var added = new WaitService(reason: in reason, service: service, thread: this);
@@ -570,31 +670,65 @@ public static class HostWaits {
         // long.MaxValue when none asked. Each service is handed the time left before the pacer's deadline when its turn
         // comes, read from the clock then, so one service's work shortens what the next may spend and together they end
         // by the deadline; a service whose turn comes after it is not run. The next run's turn starts at the first
-        // service a run left out, so a service that runs long cannot keep the ones after it from ever being served.
-        public long Run(long deadlineTimestamp, TimeProvider time) {
+        // service a run left out, so a service that runs long cannot keep the ones after it from ever being served. With
+        // `until`, the handle is tried before each service after the first, and a signal it takes ends the run
+        // (`signaled`), the next run's turn starting at the service left out. The run's time adds to ServicedTicks.
+        public long Run(long deadlineTimestamp, TimeProvider time, WaitHandle? until, out bool signaled) {
             var services = Volatile.Read(location: ref m_services);
             var count = services.Length;
             var first = ((m_first < count) ? m_first : 0);
             var frequency = (double)time.TimestampFrequency;
             var next = long.MaxValue;
+            var began = Stopwatch.GetTimestamp();
 
-            for (var turn = 0; (turn < count); turn++) {
-                var index = ((first + turn) % count);
-                var remaining = (deadlineTimestamp - time.GetTimestamp());
+            signaled = false;
+            try {
+                for (var turn = 0; (turn < count); turn++) {
+                    var index = ((first + turn) % count);
+                    var remaining = (deadlineTimestamp - time.GetTimestamp());
 
-                if (remaining <= 0L) {
-                    m_first = index;
+                    signaled = ((turn > 0) && (remaining > 0L) && (until?.WaitOne(millisecondsTimeout: 0) == true));
+                    if ((remaining <= 0L) || signaled) {
+                        m_first = index;
 
-                    break;
+                        break;
+                    }
+                    var service = services[index];
+                    var delay = service.Run(remaining: TimeSpan.FromSeconds(value: (remaining / frequency)));
+
+                    NoteOverrun(service: service, deadlineTimestamp: deadlineTimestamp, time: time);
+                    if (delay is { } asked) {
+                        var budget = asked < LeastServiceDelay ? LeastServiceDelay : asked;
+                        var due = Stopwatch.GetTimestamp().AddSaturating(WaitDeadline.TicksOf(budget));
+
+                        next = Math.Min(next, due);
+                    }
                 }
-                if (services[index].Run(remaining: TimeSpan.FromSeconds(value: (remaining / frequency))) is { } delay) {
-                    var budget = delay < LeastServiceDelay ? LeastServiceDelay : delay;
-                    var due = Stopwatch.GetTimestamp().AddSaturating(WaitDeadline.TicksOf(budget));
-
-                    next = Math.Min(next, due);
-                }
+            } finally {
+                ServicedTicks += (Stopwatch.GetTimestamp() - began);
             }
             return next;
+        }
+        // The Stopwatch ticks this thread's runs took in all (HostWaits.ServicedTicks); read and written only on the
+        // serving thread.
+        public long ServicedTicks { get; private set; }
+
+        // The most a service's run finished past the deadline it was handed, as TimeSpan ticks, and whose it was.
+        // Written only on the serving thread; read on any (HostWaits.MostServiceOverrun).
+        private long m_mostOverrunTicks;
+        private string? m_mostOverrunReason;
+
+        public TimeSpan MostOverrun => TimeSpan.FromTicks(value: Volatile.Read(location: ref m_mostOverrunTicks));
+        public string? MostOverrunReason => Volatile.Read(location: ref m_mostOverrunReason);
+
+        // Records a run that finished past `deadlineTimestamp`, which no service may do: a service is handed the time left
+        // and declines or splits its work to fit it.
+        private void NoteOverrun(WaitService service, long deadlineTimestamp, TimeProvider time) {
+            var over = time.GetElapsedTime(startingTimestamp: deadlineTimestamp).Ticks;
+
+            if (over <= m_mostOverrunTicks) { return; }
+            Volatile.Write(location: ref m_mostOverrunReason, value: ((service.Doing is { } doing) ? $"{service.Reason}: {doing}" : service.Reason.ToString()));
+            Volatile.Write(location: ref m_mostOverrunTicks, value: over);
         }
     }
 

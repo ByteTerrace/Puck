@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 
@@ -28,11 +29,16 @@ public sealed partial class WorldCreationInstances {
     // playing form's play, the plays begun so far (each play's seed counts it), and the bands the latest pack published.
     private double m_formClock;
     private readonly Dictionary<int, Registration> m_formDrawn = [];
+    private readonly List<int> m_formDrawnGone = [];
     private readonly Dictionary<Registration, FormPlay> m_formPlays = new(comparer: ReferenceEqualityComparer.Instance);
     private long m_formPlaysBegun;
+    private readonly List<SdfFormBand> m_poolBandsA = [];
+    private readonly List<SdfFormBand> m_poolBandsB = [];
     private IReadOnlyList<SdfFormBand> m_poolBands = [];
     private readonly List<SdfFormBand> m_bandScratch = [];
     private readonly List<Registration> m_formEnded = [];
+    private readonly List<SdfFormBand> m_publishedBandsA = [];
+    private readonly List<SdfFormBand> m_publishedBandsB = [];
     private IReadOnlyList<SdfFormBand> m_publishedBands = [];
     private long m_publishedBandsPack = -1L;
 
@@ -46,7 +52,14 @@ public sealed partial class WorldCreationInstances {
             if (rigid.Count == 0) { return m_poolBands; }
             if (m_poolBands.Count == 0) { return rigid; }
             if (m_publishedBandsPack != m_packCount) {
-                m_publishedBands = [.. m_poolBands, .. rigid];
+                var joined = (ReferenceEquals(objA: m_publishedBands, objB: m_publishedBandsA) ? m_publishedBandsB : m_publishedBandsA);
+
+                joined.Clear();
+                for (var index = 0; (index < m_poolBands.Count); index++) { joined.Add(item: m_poolBands[index]); }
+                for (var index = 0; (index < rigid.Count); index++) { joined.Add(item: rigid[index]); }
+                if ((m_publishedBands is not List<SdfFormBand> current) || !CollectionsMarshal.AsSpan(list: current).SequenceEqual(other: CollectionsMarshal.AsSpan(list: joined))) {
+                    m_publishedBands = joined;
+                }
                 m_publishedBandsPack = m_packCount;
             }
             return m_publishedBands;
@@ -80,16 +93,30 @@ public sealed partial class WorldCreationInstances {
             if (m_formDrawn.TryGetValue(key: body, value: out var before) && !ReferenceEquals(objA: before, objB: drawn)) {
                 if (drawn.Look?.Transition?.ArriveFrom(look: before.Look?.Name.Value) is { } arrive) { BeginPlay(live: drawn, index: drawnIndex, effect: arrive, arriving: true, transforms: transforms, rootSlot: (slotBase + RootSlotOffset(index: drawnIndex))); }
                 // The form drawn before is one the body still keeps while it lingers.
-                var beforeIndex = m_bodyForms[body].Find(match: index => ReferenceEquals(objA: m_pool[index], objB: before));
+                var bodyForms = m_bodyForms[body];
+                var beforeIndex = -1;
 
-                if (before.FormLingers && (before.Look?.Transition?.LeaveTo(look: drawn.Look?.Name.Value) is { } leave) && ReferenceEquals(objA: m_pool[beforeIndex], objB: before)) {
+                for (var formAt = 0; (formAt < bodyForms.Count); formAt++) {
+                    if (ReferenceEquals(objA: m_pool[bodyForms[formAt]], objB: before)) {
+                        beforeIndex = bodyForms[formAt];
+                        break;
+                    }
+                }
+
+                if ((beforeIndex >= 0) && before.FormLingers && (before.Look?.Transition?.LeaveTo(look: drawn.Look?.Name.Value) is { } leave) && ReferenceEquals(objA: m_pool[beforeIndex], objB: before)) {
                     BeginPlay(live: before, index: beforeIndex, effect: leave, arriving: false, transforms: transforms, rootSlot: (slotBase + RootSlotOffset(index: beforeIndex)));
                 }
             }
             m_formDrawn[body] = drawn;
         }
-        foreach (var body in m_formDrawn.Keys.Where(predicate: body => !m_formBodies.Contains(item: body) && !TryFindBody(bodyIndex: body, live: out _, poolIndex: out _)).ToArray()) {
-            _ = m_formDrawn.Remove(key: body);
+        m_formDrawnGone.Clear();
+        foreach (var body in m_formDrawn.Keys) {
+            if (!m_formBodies.Contains(item: body) && !TryFindBody(bodyIndex: body, live: out _, poolIndex: out _)) {
+                m_formDrawnGone.Add(item: body);
+            }
+        }
+        for (var index = 0; (index < m_formDrawnGone.Count); index++) {
+            _ = m_formDrawn.Remove(key: m_formDrawnGone[index]);
         }
 
         var hadBands = (m_poolBands.Count > 0);
@@ -122,7 +149,15 @@ public sealed partial class WorldCreationInstances {
             }
         }
         StepDetaches(transforms: transforms, client: client, moved: moved, slotBase: slotBase, deltaSeconds: deltaSeconds);
-        if ((m_bandScratch.Count > 0) || hadBands) { m_poolBands = ((m_bandScratch.Count == 0) ? [] : [.. m_bandScratch]); }
+        if (m_bandScratch.Count == 0) {
+            if (hadBands) { m_poolBands = []; }
+        } else if ((m_poolBands is not List<SdfFormBand> currentBands) || !CollectionsMarshal.AsSpan(list: currentBands).SequenceEqual(other: CollectionsMarshal.AsSpan(list: m_bandScratch))) {
+            var nextBands = (ReferenceEquals(objA: m_poolBands, objB: m_poolBandsA) ? m_poolBandsB : m_poolBandsA);
+
+            nextBands.Clear();
+            nextBands.AddRange(collection: m_bandScratch);
+            m_poolBands = nextBands;
+        }
     }
     // Begins a form's play: its seed, its sweep's extent along its direction at rest, and its pieces, each slot's reach and
     // centre measured from the shapes riding it as the form stands now (their composed poses, and the slots' poses in the

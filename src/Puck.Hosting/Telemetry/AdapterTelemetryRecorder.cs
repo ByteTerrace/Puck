@@ -163,6 +163,13 @@ public sealed class AdapterTelemetryRecorder : IDisposable {
 
     /// <summary>Gets the provider and the ceilings the recorder's spans are judged against.</summary>
     public AdapterTelemetryInfo Info => m_telemetry.Info;
+    /// <summary>Gets the latest reading, or <see langword="null"/> before the first is kept. Safe to read from any
+    /// thread.</summary>
+    public AdapterTelemetryReading? Latest {
+        get {
+            lock (m_gate) { return ((m_samples.Count == 0) ? null : m_samples[^1].Reading); }
+        }
+    }
 
     private void Take() {
         var reading = m_telemetry.Read();

@@ -53,9 +53,9 @@ public sealed class BackendSwitcher : ISurfacePresenter, IPresentSurfaceReadback
     /// <inheritdoc/>
     /// <remarks>Forwards to the active backend; a backend that does not implement <see cref="ISwapChainPacing"/> returns
     /// <see langword="false"/>, so the host's timer paces it.</remarks>
-    public bool TryWaitForFrame(uint refreshesPerPresent) => (
+    public bool TryWaitForFrame(uint refreshesPerPresent, TimeSpan serviceFor) => (
         (m_current is ISwapChainPacing pacing) &&
-        pacing.TryWaitForFrame(refreshesPerPresent: refreshesPerPresent)
+        pacing.TryWaitForFrame(refreshesPerPresent: refreshesPerPresent, serviceFor: serviceFor)
     );
 
     /// <inheritdoc/>

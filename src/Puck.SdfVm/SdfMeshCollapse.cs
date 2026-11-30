@@ -143,10 +143,10 @@ public static class SdfMeshCollapse {
         // by cluster, which every clustered level keeps (Collapser.Run lists alive triangles in their order).
         using var scope = new RentedScope(allocator: allocator, owner: owner);
         var clusterCount = 0;
-        int[]? order = null;
+        OwnedBuffer<int>? order = null;
         var clusterOf = (preserveFeatures ? null : Partition(clusters: out clusterCount, mesh: mesh, order: out order, scope: scope));
 
-        if ((clusterOf is not null) && (order is not null)) { mesh = Reordered(mesh: mesh, order: order); }
+        if ((clusterOf is not null) && (order is not null)) { mesh = Reordered(mesh: mesh, order: order.GetSpan()); }
 
         var collapser = new Collapser(clusterOf: clusterOf, cosines: cosines, errors: errors, mesh: mesh, preserveFeatures: preserveFeatures, scope: scope);
 
@@ -158,7 +158,7 @@ public static class SdfMeshCollapse {
     }
 
     // Runs a collapser's levels and returns the mesh that carries those it kept: the mesh itself when none is kept.
-    private static SdfMesh Collapsed(Collapser collapser, int clusterCount, int[]? clusterOf, int levelCount, SdfMesh mesh, bool preserveFeatures) {
+    private static SdfMesh Collapsed(Collapser collapser, int clusterCount, OwnedBuffer<int>? clusterOf, int levelCount, SdfMesh mesh, bool preserveFeatures) {
         if (preserveFeatures && !collapser.HasFeatures) { return mesh; }
         var levels = new List<SdfMeshLevel>(capacity: CellShares.Length);
         var kept = mesh.TriangleCount;
@@ -234,7 +234,7 @@ public static class SdfMeshCollapse {
     // cluster, again and again, while that cluster holds at least twice ClusterTriangles and is longer than ClusterSide;
     // null for a mesh shorter than ClusterExtent or too small to split. order lists the triangles cluster by cluster, each
     // cluster's in their own order, and the result names each reordered triangle's cluster.
-    private static int[]? Partition(SdfMesh mesh, RentedScope scope, out int clusters, out int[]? order) {
+    private static OwnedBuffer<int>? Partition(SdfMesh mesh, RentedScope scope, out int clusters, out OwnedBuffer<int>? order) {
         clusters = 0;
         order = null;
 
@@ -246,7 +246,8 @@ public static class SdfMeshCollapse {
         var indices = held.Indices.Span;
         var triangles = mesh.TriangleCount;
         var centroids = scope.Buffer<Vector3>(length: triangles).GetSpan()[..triangles];
-        var sorted = new int[triangles];
+        var sortedBuffer = scope.Buffer<int>(length: triangles);
+        var sorted = sortedBuffer.GetSpan()[..triangles];
         var keys = scope.Buffer<float>(length: triangles).GetSpan();
         var places = scope.Buffer<int>(length: triangles).GetSpan();
         var split = scope.Buffer<int>(length: triangles).GetSpan();
@@ -288,7 +289,7 @@ public static class SdfMeshCollapse {
 
             var start = starts[largest];
             var length = (starts[(largest + 1)] - start);
-            var run = sorted.AsSpan(start: start, length: length);
+            var run = sorted.Slice(start: start, length: length);
 
             // The median by the axis (the sort draws on no randomness, so a run splits the same way every time); each half
             // then keeps its triangles in their own order.
@@ -310,16 +311,17 @@ public static class SdfMeshCollapse {
         if (count < 2) { return null; }
 
         clusters = count;
-        order = sorted;
-        var clusterOf = new int[triangles];
+        order = sortedBuffer;
+        var clusterOf = scope.Buffer<int>(length: triangles);
+        var clusterSpan = clusterOf.GetSpan()[..triangles];
 
         for (var cluster = 0; (cluster < clusters); cluster++) {
-            for (var at = starts[cluster]; (at < starts[(cluster + 1)]); at++) { clusterOf[at] = cluster; }
+            for (var at = starts[cluster]; (at < starts[(cluster + 1)]); at++) { clusterSpan[at] = cluster; }
         }
         return clusterOf;
     }
     // A mesh with its own triangles (indices and triangle materials) in a new order, every other plane as it was.
-    private static SdfMesh Reordered(SdfMesh mesh, int[] order) {
+    private static SdfMesh Reordered(SdfMesh mesh, ReadOnlySpan<int> order) {
         using var held = mesh.Hold();
         var indices = held.Indices.Span;
         var materials = held.TriangleMaterials.Span;
@@ -604,7 +606,7 @@ public static class SdfMeshCollapse {
 
         // Each triangle's cluster (null for a mesh drawn whole), the clusters' count and boxes, which places their
         // triangles share, and whether those places are held: every clustered run holds them, and ReleaseSeams lets go.
-        private readonly int[]? m_clusterOf;
+        private readonly OwnedBuffer<int>? m_clusterOf;
         private readonly int m_clusters;
         private readonly Vector3[] m_clusterLow = [];
         private readonly Vector3[] m_clusterHigh = [];
@@ -633,7 +635,7 @@ public static class SdfMeshCollapse {
 
         // Every table is rented through the scope, which the caller disposes: a rented array can be longer than asked for, so
         // each read is bounded by the place, triangle or sample count, never the array's length.
-        public Collapser(SdfMesh mesh, bool preserveFeatures, RentedScope scope, double[] errors, double[] cosines, int[]? clusterOf) {
+        public Collapser(SdfMesh mesh, bool preserveFeatures, RentedScope scope, double[] errors, double[] cosines, OwnedBuffer<int>? clusterOf) {
             Take();
             m_lines = scope.LongMap<(int First, int Last)>();
             m_products = mesh.Products;
@@ -683,7 +685,7 @@ public static class SdfMeshCollapse {
 
                 first.GetSpan()[..m_places].Fill(value: -1);
                 m_clusterOf = clusterOf;
-                foreach (var cluster in clusterOf) { m_clusters = Math.Max(val1: m_clusters, val2: (cluster + 1)); }
+                foreach (var cluster in clusterOf.GetSpan()) { m_clusters = Math.Max(val1: m_clusters, val2: (cluster + 1)); }
                 m_clusterLow = new Vector3[m_clusters];
                 m_clusterHigh = new Vector3[m_clusters];
                 Array.Fill(array: m_clusterLow, value: new Vector3(value: float.PositiveInfinity));

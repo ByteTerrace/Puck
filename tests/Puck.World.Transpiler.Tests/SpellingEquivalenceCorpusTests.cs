@@ -71,7 +71,7 @@ public class SpellingEquivalenceCorpusTests {
             Assert.Equal(left.Identity, right.Identity);
             Assert.Equal(left.Words.ToArray(), right.Words.ToArray());
             Assert.Equal(left.Costs, right.Costs);
-            Assert.Equal(left.PixelWork(lights: SdfShadeProgram.MaxLights), right.PixelWork(lights: SdfShadeProgram.MaxLights));
+            Assert.Equal(left.PixelWork(lights: SdfShadeProgram.MaxLightWalk), right.PixelWork(lights: SdfShadeProgram.MaxLightWalk));
         }
     }
 }

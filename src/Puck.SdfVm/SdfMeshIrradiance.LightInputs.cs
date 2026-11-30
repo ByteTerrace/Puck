@@ -73,8 +73,8 @@ public sealed partial class SdfMeshIrradiance {
             for (var i = 0; i < after.Directions.Length; i++) {
                 var light = after.Directions[i];
                 var index = lighting.LightIndices[i];
-                if (!light.CastsShadow || light.Direction == before.Directions[i].Direction || index >= 32 * SdfMeshIrradianceProbe.LightWords) { continue; }
-                var visible = (probe.Lights[index >> 5] & (1u << (index & 31))) != 0;
+                if (!light.CastsShadow || light.Direction == before.Directions[i].Direction) { continue; }
+                var visible = SdfMeshIrradianceProbe.SeesLight(probeLights: probe.Lights, lightIndex: index);
                 if (!visible || !scene.PointsOutside(center + probe.Offset, light.Direction)) {
                     chord = MathF.Max(chord, Vector3.DistanceSquared(before.Directions[i].Direction, light.Direction));
                 }
@@ -93,6 +93,7 @@ public sealed partial class SdfMeshIrradiance {
     private long m_nextLightCheck;
     private long m_listingLightCheck;
     private bool OwesRelight(in ProbeData probe, InputChange change, in Snapshot snapshot, bool drain, bool interleave, int level, float age, float bound, int phase, long now, ref bool deferred) {
+        if (m_fillList && Young(probe: in probe)) { return true; }
         if (!InputsDue(in probe, change, in snapshot, drain, age, bound, phase, now)) { return false; }
         if (drain || !interleave || SdfMeshProbeRelight.RelightDue(m_selectionSweep, phase, SdfMeshProbeRelight.InterleaveOf(level), age, bound)) { return true; }
         deferred = true;

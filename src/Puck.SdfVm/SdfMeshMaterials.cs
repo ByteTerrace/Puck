@@ -30,7 +30,18 @@ internal static class SdfMeshMaterials {
     // renumbered back by place.
     // A restore (`restoring`) renumbers to the ids the restored mesh already carries (SdfMeshStorage.WritesMaterialsIn)
     // whether or not they could be renumbered back by place, since the mesh holds them either way.
-    internal static Remap? RemapOf(int[] from, int[]? to, bool restoring = false) => (((to is null) || from.AsSpan().SequenceEqual(other: to) || (!restoring && (to.Distinct().Count() != to.Length))) ? null : new Remap(from, to, detectCollision: true));
+    internal static Remap? RemapOf(int[] from, int[]? to, bool restoring = false) => (((to is null) || from.AsSpan().SequenceEqual(other: to) || (!restoring && HasDuplicate(values: to))) ? null : new Remap(from, to, detectCollision: true));
+
+    private static bool HasDuplicate(ReadOnlySpan<int> values) {
+        for (var first = 0; (first < values.Length); first++) {
+            var value = values[first];
+
+            for (var second = (first + 1); (second < values.Length); second++) {
+                if (values[second] == value) { return true; }
+            }
+        }
+        return false;
+    }
 
     // Writes ids renumbered by place as Renumber does, and notes whether a mesh can be held in `to`'s ids and renumbered
     // from them again: it cannot when an id outside `from` (one no shape of the group owns, which renumbering keeps) is one
@@ -45,7 +56,10 @@ internal static class SdfMeshMaterials {
                 var id = unchecked((uint)from[place]);
                 m_ids.TryAdd(id, place < to.Length ? unchecked((uint)to[place]) : id);
             }
-            if (detectCollision) { m_targets = [.. to.Select(static id => unchecked((uint)id))]; }
+            if (detectCollision) {
+                m_targets = new HashSet<uint>(capacity: to.Length);
+                foreach (var id in to) { m_targets.Add(item: unchecked((uint)id)); }
+            }
         }
 
         public uint Renumber(uint id) => m_ids.GetValueOrDefault(id, id);
@@ -61,21 +75,26 @@ internal static class SdfMeshMaterials {
 
     // Shapes are keyed by material place, never by a program's palette registration. Keep ids no shape owns
     // unchanged, and reserve them before choosing canonical ids so a load cannot mistake one for a place.
-    internal static int[] Canonical(IReadOnlyList<SdfMesh> pieces, int[] materials) {
-        if (materials.Length == 0) { return []; }
-        var owned = materials.ToHashSet();
+    internal static int[] Canonical(SdfMesh? mesh, int[] materials) {
+        if ((mesh is null) || (materials.Length == 0)) { return []; }
+        var owned = materials.AsSpan();
         HashSet<uint>? outside = null;
+        var chunks = mesh.Chunks;
+        var pieceCount = ((chunks.Count == 0) ? 1 : chunks.Count);
 
-        void Reserve(ReadOnlySpan<uint> values) {
-            foreach (var value in values) {
-                if (!owned.Contains(unchecked((int)value))) { (outside ??= []).Add(item: value); }
-            }
-        }
-
-        foreach (var piece in pieces) {
+        for (var pieceAt = 0; (pieceAt < pieceCount); pieceAt++) {
+            var piece = ((chunks.Count == 0) ? mesh : chunks[pieceAt]);
             using var held = piece.Hold();
 
-            for (var level = 0; (level <= piece.Levels.Count); level++) { Reserve(values: held.LevelMaterials(level: level).Span); }
+            for (var level = 0; (level <= piece.Levels.Count); level++) {
+                var values = held.LevelMaterials(level: level).Span;
+
+                for (var index = 0; (index < values.Length); index++) {
+                    var value = values[index];
+
+                    if (!owned.Contains(value: unchecked((int)value))) { (outside ??= []).Add(item: value); }
+                }
+            }
         }
 
         var canonical = new int[materials.Length];

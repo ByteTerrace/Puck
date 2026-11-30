@@ -138,5 +138,37 @@
         "Shared": "", "Citation": "", "Absolute": ""
       }
     ]
+  },
+  {
+    "Id": "integer.prefix-sum-exclusive",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.PrefixSum", "Name": "Exclusive" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical", "Flavor": "None",
+        "Subject": "PrefixSum.Exclusive: exclusive bucket offsets, optional sentinel end offset, in-place aliasing, and negative, short-span and overflow refusals",
+        "Against": "Direct BigInteger prefix sums over empty, single, zero and mixed bucket runs, plus refusal boundaries at negative counts, short destination spans and sums past int.MaxValue",
+        "Shared": "", "Citation": "", "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "integer.box-cells3-deduplication",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.BoxCells3", "Name": "Clamp" },
+      { "Type": "Puck.Maths.BoxCells3", "Name": "IndexOf" },
+      { "Type": "Puck.Maths.BoxCells3", "Name": "IsFirstVisit" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical", "Flavor": "None",
+        "Subject": "BoxCells3.Clamp, IndexOf and IsFirstVisit: 3D X-fastest cell bijection, clamping, and single-visit deduplication over every pair of 3D cell boxes",
+        "Against": "Exhaustive 3D cell-box pairs over a 3x3x3 lattice checked against direct interval overlap (qLow <= iHigh && iLow <= qHigh), coordinate clamping by direct min/max, and refusal boundaries on non-positive dims, out-of-bounds cells and int.MaxValue overflow",
+        "Shared": "", "Citation": "", "Absolute": ""
+      }
+    ]
   }
 ]

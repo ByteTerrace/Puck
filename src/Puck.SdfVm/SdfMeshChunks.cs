@@ -43,11 +43,18 @@ public static class SdfMeshChunks {
 
         using var scope = new RentedScope(allocator: allocator, owner: owner);
         var triangleCount = mesh.TriangleCount;
-        var bins = new Dictionary<(int X, int Y, int Z), int>();
+        var bins = scope.LongMap<int>(capacity: MostChunks);
         var binOf = scope.Buffer<int>(length: triangleCount);
         var indices = held.Indices.Span;
         var normals = held.Normals.Span;
         var materials = held.TriangleMaterials.Span;
+
+        static long BinKey(int x, int y, int z) {
+            const int Bias = (1 << 20);
+            const long Mask = 0x1F_FFFFL;
+
+            return (((((long)(x + Bias)) & Mask) << 42) | ((((long)(y + Bias)) & Mask) << 21) | (((long)(z + Bias)) & Mask));
+        }
 
         // A mesh spread wider than MostChunks bins (the world group's far ground) takes bins of twice the side until it
         // fills no more: at 8 m it split into 160,000 draws, and every pass culls and levels each. A bin is numbered as
@@ -59,7 +66,7 @@ public static class SdfMeshChunks {
 
             for (var triangle = 0; (triangle < triangleCount); triangle++) {
                 var centre = (((((positions[((int)indices[(3 * triangle)])] + positions[((int)indices[((3 * triangle) + 1)])]) + positions[((int)indices[((3 * triangle) + 2)])]) / 3f) - low) / side);
-                var key = (((int)MathF.Floor(x: centre.X)), ((int)MathF.Floor(x: centre.Y)), ((int)MathF.Floor(x: centre.Z)));
+                var key = BinKey(x: ((int)MathF.Floor(x: centre.X)), y: ((int)MathF.Floor(x: centre.Y)), z: ((int)MathF.Floor(x: centre.Z)));
 
                 if (!bins.TryGetValue(key: key, value: out var bin)) {
                     if (bins.Count >= MostChunks) {
@@ -91,7 +98,7 @@ public static class SdfMeshChunks {
             order[(starts[part] + filledTo[part]++)] = triangle;
         }
 
-        var vertexCounts = new int[parts];
+        var vertexCounts = scope.Buffer<int>(length: parts, clear: true);
         var seen = scope.Buffer<int>(length: positions.Length, clear: true);
         var vertexCount = 0;
         for (var part = 0; part < parts; part++) {

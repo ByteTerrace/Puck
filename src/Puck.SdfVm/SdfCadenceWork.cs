@@ -22,7 +22,7 @@ public static class SdfCadenceWork {
     public static readonly WorkKind Blocks = new(name: "sdf.cadence.blocks", unit: "blocks", workClass: WorkClass.Pacing);
     /// <summary>Counts the shadow cascade sets fitted (<see cref="SdfMeshShadowCascades.Fit"/>).</summary>
     public static readonly WorkKind Fits = new(name: "sdf.cadence.fits", unit: "fits", workClass: WorkClass.Pacing);
-    /// <summary>Counts the per-view light selections run (<see cref="SignedDistance.SdfLightSelection.Select"/>).</summary>
+    /// <summary>Counts the per-view light selections run (<see cref="SignedDistance.SdfLightSelection"/>).</summary>
     public static readonly WorkKind LightSelections = new(name: "sdf.cadence.light-selections", unit: "selections", workClass: WorkClass.Pacing);
 
     /// <summary>Counts the motion scopes the tables held, summed over the stagings of their draw records
@@ -60,6 +60,11 @@ public static class SdfCadenceWork {
     /// <summary>The resident screen slots that took no face light because the lights table was full, summed over every
     /// pack: each shows its picture but lights nothing.</summary>
     public static readonly WorkKind FaceLightsDropped = new(name: "sdf.screens.face-lights-dropped", unit: "lights", workClass: WorkClass.Pacing);
-    /// <summary>Gets the process's cadence and screen-slot counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.cadence", kinds: [Signatures, Forced, Resampled, Blocks, Fits, LightSelections, Scopes, ScopesMet, ScopesLit, ScopeUnbounded, ScopeCulls, ScopeChanges, ScopeTests, ScreenSlotClaims, ScreenSlotReleases, ScreensResident, ScreensDegraded, FaceLights, FaceLightsDropped]);
+    /// <summary>Counts the pose kernel's dispatches an upload recorded, one for each pose set.</summary>
+    public static readonly WorkKind PoseDispatches = new(name: "sdf.pose.dispatches", unit: "dispatches", workClass: WorkClass.Pacing);
+    /// <summary>Counts the pose dispatches an upload skipped because everything the kernel reads stood as the ring slot's
+    /// posed vertices were last posed from it (<see cref="SdfPoseStanding"/>).</summary>
+    public static readonly WorkKind PoseStood = new(name: "sdf.pose.stood", unit: "dispatches", workClass: WorkClass.Pacing);
+    /// <summary>Gets the process's cadence, screen-slot and pose-dispatch counts.</summary>
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.cadence", kinds: [Signatures, Forced, Resampled, Blocks, Fits, LightSelections, Scopes, ScopesMet, ScopesLit, ScopeUnbounded, ScopeCulls, ScopeChanges, ScopeTests, ScreenSlotClaims, ScreenSlotReleases, ScreensResident, ScreensDegraded, FaceLights, FaceLightsDropped, PoseDispatches, PoseStood]);
 }

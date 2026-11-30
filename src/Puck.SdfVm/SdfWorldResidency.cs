@@ -186,12 +186,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_meshDresser = new SdfMeshDresser(bake: MeshPathBake);
         MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator);
         // A program built in the background plans its bake before the frame that adopts it, at the far distance of the
-        // frames before it, which a restart at another plans again.
+        // frames before it (or the source's own before the first frame), which a restart at another plans again.
         frameSource.ObserveBuilds(built: (program, transforms) => {
-            if (Volatile.Read(location: ref m_frame) is { } latest) {
-                FollowRunningCode();
-                MeshPathBake.PlanAhead(farDistance: latest.FarDistance, program: program, transforms: transforms);
-            }
+            FollowRunningCode();
+            MeshPathBake.PlanAhead(
+                farDistance: (Volatile.Read(location: ref m_frame)?.FarDistance ?? m_frameSource.FarDistance),
+                program: program,
+                transforms: transforms
+            );
         });
     }
 
@@ -243,6 +245,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             $"shadows {(m_tables?.DescribeShadows() is { Length: > 0 } shadows ? shadows : "none")}",
             ((m_tables is { } tables) ? $"{tables.Grant.Selector.Describe()}{tables.Grant.Selector.Work.Describe()}" : "selector=none"),
             (m_tables?.DescribeFixedCost() ?? "fixed-cost=none"),
+            (m_tables?.DescribePosedVertices() ?? "posed=none"),
             (m_tables?.Lighting.Describe() ?? "lighting=none"),
             DescribeParking(),
             DescribeCaptures(),
@@ -474,6 +477,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_disposed = true;
         // The bake's groups end from here as the release lets them go, which is no bake finishing.
         MeshPathBake.EndReports();
+        // The tables wait in the retirement from here, and their background work's service leaves the host's waits now
+        // rather than keeping them reachable until it drains.
+        m_tables?.GpuWork.Unregister();
         if (m_deviceContext is { } device) {
             device.Services.Retirement.Retire(item: new Puck.Abstractions.DisposeOnce(action: () => ReleaseDeviceObjects(deviceLost: false)));
         } else {
@@ -876,7 +882,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         }
 
         // UploadProgram installs the authored local faces. Place them after it, including on the first presented frame.
-        foreach (var local in frame.Program.Appearance.ScreenSurfaces) {
+        var localSurfaces = frame.Program.Appearance.ScreenSurfaces;
+
+        for (var index = 0; (index < localSurfaces.Count); index++) {
+            var local = localSurfaces[index];
+
             if (local.TransformSlot < 0) { continue; }
             var face = PlaceSurface(frame, local);
             tables.SetScreenSurface(face.ScreenIndex, face.Origin, face.Right, face.Up, face.HalfWidth, face.HalfHeight);
@@ -1611,7 +1621,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_wantedSeen.Clear();
         m_screenDecalFrames.Clear();
         if (m_screenSources is { } sources) {
-            foreach (var screen in sources.Screens) {
+            var sourceScreens = sources.Screens;
+
+            for (var index = 0; (index < sourceScreens.Count); index++) {
+                var screen = sourceScreens[index];
+
                 emitterBase = Math.Max(val1: emitterBase, val2: (screen + 1));
                 if (ShowsSource(sources: sources, screen: screen, frame: frame) && m_wantedSeen.Add(item: screen)) { m_wantedScreens.Add(item: screen); }
             }

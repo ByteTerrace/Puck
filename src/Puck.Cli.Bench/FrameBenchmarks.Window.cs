@@ -52,9 +52,9 @@ public static partial class FrameBenchmarks {
     private sealed record WindowRun(SweepWorld World, SweepTour Tour, string Root, string Directory, bool Headless, string[] Passes, Func<string, bool, string> Ask, Action<string, double> Add, List<KeyValuePair<string, string>> Rows, Action<string> Print);
 
     private static IEnumerable<string> WindowMetricNames(string stop) =>
-        [.. FrameFields.Select(field => $"{stop}.window.frames.{field}"), $"{stop}.window.frames.over", $"{stop}.window.steps.shed"];
+        [.. FrameFields.Select(field => $"{stop}.window.frames.{field}"), $"{stop}.window.frames.over", $"{stop}.window.frames.missed", $"{stop}.window.steps.shed"];
 
-    private static string WindowUnit(string name) => ((name.EndsWith(".over", StringComparison.Ordinal) || name.EndsWith(".shed", StringComparison.Ordinal)) ? "count" : "ms");
+    private static string WindowUnit(string name) => ((name.EndsWith(".over", StringComparison.Ordinal) || name.EndsWith(".missed", StringComparison.Ordinal) || name.EndsWith(".shed", StringComparison.Ordinal)) ? "count" : "ms");
 
     // Opens a World display-paced and ready. The renderer-ready wait is the only wait: the cold-bake wait the settled mode
     // takes is what the window leaves to the crossing.
@@ -189,6 +189,7 @@ public static partial class FrameBenchmarks {
                 run.Add($"{stop.Name}.window.frames.{field}", number);
             }
             if (header.TryGetValue("over", out var over) && double.TryParse(over, NumberStyles.Float, CultureInfo.InvariantCulture, out var overCount)) { run.Add($"{stop.Name}.window.frames.over", overCount); }
+            if (header.TryGetValue("missed", out var missed) && double.TryParse(missed, NumberStyles.Float, CultureInfo.InvariantCulture, out var missedCount)) { run.Add($"{stop.Name}.window.frames.missed", missedCount); }
             var shed = ConsoleReadings.Values(WindowReads[0].Parse, OpenAnswer(WindowReads[0].Open), out _).GetValueOrDefault("steps.shed");
             var shedAfter = ConsoleReadings.Values(WindowReads[0].Parse, frames, out _).GetValueOrDefault("steps.shed");
             if ((shed is not null) && (shedAfter is not null)) { run.Add($"{stop.Name}.window.steps.shed", Parse(shedAfter) - Parse(shed)); }

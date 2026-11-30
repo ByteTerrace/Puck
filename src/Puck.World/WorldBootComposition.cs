@@ -2090,6 +2090,11 @@ public static class WorldBootComposition {
                 var bytecodeExtension = ShaderTargets.Of(hostsOnDirectX: hostSettings.HostsOnDirectX).FileExtension();
                 var client = sp.GetRequiredService<WorldClient>();
                 var themeResolve = sp.GetRequiredService<WorldThemeResolve>();
+                var overlayFeed = sp.GetRequiredService<WorldOverlayFeed>();
+                var hudFeed = sp.GetRequiredService<WorldHudFeed>();
+                var cursorFeed = sp.GetRequiredService<WorldCursorFeed>();
+                var inspector = sp.GetRequiredService<WorldInspector>();
+                var wheelFeed = sp.GetRequiredService<WorldWheelFeed>();
 
                 overlay = new OverlayPackage(
                     // The seat count and HUD/marker ceilings cross from Schema to Overlays here, as data.
@@ -2103,13 +2108,13 @@ public static class WorldBootComposition {
                         // The windowed overlay updates its feeds after the world has produced, before it draws them.
                         // A root with no overlay ticks the same inspection feed after producing the graph.
                         FeedTick: () => {
-                            sp.GetRequiredService<WorldOverlayFeed>().Tick();
-                            sp.GetRequiredService<WorldHudFeed>().Tick();
-                            sp.GetRequiredService<WorldCursorFeed>().Tick();
-                            sp.GetRequiredService<WorldInspector>().Tick();
+                            overlayFeed.Tick();
+                            hudFeed.Tick();
+                            cursorFeed.Tick();
+                            inspector.Tick();
                             // The radial menu orders against the cursor feed the same way: its hub anchor and hover
                             // derive from the status the feed just published.
-                            sp.GetRequiredService<WorldWheelFeed>().Tick();
+                            wheelFeed.Tick();
                             // Live retheme: the theme resolve is revision-gated (a no-op most frames), and a fresh value
                             // is republished to every recorder, which refills its token slab on its next frame — the only
                             // way a state.<row> bind reaches pixels the next produced frame after the write lands.

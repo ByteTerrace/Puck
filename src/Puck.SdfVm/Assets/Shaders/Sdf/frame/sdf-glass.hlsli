@@ -119,7 +119,7 @@ bool sdfGlassPixelSlot(uint2 pixel, uint2 extent, out uint slot) {
     uint tile = sdfGlassTileOf(pixel, extent);
 
     slot = 0u;
-    return ((tile < capacity) && sdfGlassSlotOf(SDF_GLASS_TILES_READ[sdfGlassTileSlotWord(capacity, tile)], slot));
+    return ((tile < capacity) && sdfGlassSlotOf(SDF_CHECKED(SDF_GLASS_TILES_READ, sdfGlassTileSlotWord(capacity, tile), SdfGlassSiteTileSlot), slot));
 }
 // The first sums word of a render pixel (sdfGlassPixelSlot); false for a pixel of a tile no slot holds.
 bool sdfGlassPixelWord(uint2 pixel, uint2 extent, out uint word) {
@@ -135,11 +135,11 @@ float sdfGlassThickness(int sum, float front, float opaque) {
 }
 // The thickness of the pixel whose sums start at `word`.
 float sdfGlassThicknessAt(uint word, float front, float opaque) {
-    return sdfGlassThickness(asint(SDF_GLASS_SUMS_READ[word]), front, opaque);
+    return sdfGlassThickness(asint(SDF_CHECKED(SDF_GLASS_SUMS_READ, word, SdfGlassSiteSumsThickness)), front, opaque);
 }
 // One 64-bit optical depth sum, its low word at `word` and its high word after it, in optical depth.
 float sdfGlassDepthOf(uint word) {
-    return sdfOpticalDepthOf(SDF_GLASS_SUMS_READ[word], SDF_GLASS_SUMS_READ[word + 1u]);
+    return sdfOpticalDepthOf(SDF_CHECKED(SDF_GLASS_SUMS_READ, word, SdfGlassSiteSumsDepth), SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + 1u), SdfGlassSiteSumsDepth));
 }
 // The RGB optical depth through every glass material before the opaque hit, of the pixel whose sums start at `word`.
 // Each closed, homogeneous solid contributes its clipped intervals.
@@ -151,8 +151,8 @@ float3 sdfGlassOpticalDepthAt(uint word) {
 bool sdfGlassLayerAt(uint word, uint entry, out uint draw, out uint triangleIndex) {
     uint at = (word + SdfGlassLayerWord + (2u * entry));
     // The stored entry is the key inverted.
-    uint low = SDF_GLASS_SUMS_READ[at];
-    uint high = SDF_GLASS_SUMS_READ[(at + 1u)];
+    uint low = SDF_CHECKED(SDF_GLASS_SUMS_READ, at, SdfGlassSiteSumsLayer);
+    uint high = SDF_CHECKED(SDF_GLASS_SUMS_READ, (at + 1u), SdfGlassSiteSumsLayer);
     uint keyLow = ~low;
     uint keyHigh = ~high;
 
@@ -164,13 +164,13 @@ bool sdfGlassLayerAt(uint word, uint entry, out uint draw, out uint triangleInde
 // The ray distance a held layer list entry's face was entered at, decoded from its key's distance code: the raster's
 // distance to within three ten-thousandths of itself.
 float sdfGlassLayerDistanceAt(uint word, uint entry) {
-    uint code = ((~SDF_GLASS_SUMS_READ[((word + SdfGlassLayerWord + (2u * entry)) + 1u)]) >> (SdfGlassLayerDrawBits + SdfGlassLayerTriangleBits - 32u));
+    uint code = ((~SDF_CHECKED(SDF_GLASS_SUMS_READ, ((word + SdfGlassLayerWord + (2u * entry)) + 1u), SdfGlassSiteSumsLayerDistance)) >> (SdfGlassLayerDrawBits + SdfGlassLayerTriangleBits - 32u));
 
     return exp2(((float(code) / SdfGlassLayerCodeSteps) * SdfGlassLayerCodeOctaves) + SdfGlassLayerCodeLow);
 }
 // The ray distance of the nearest glass back face before the opaque hit, or -1 where none lies there.
 float sdfGlassNearestBackAt(uint word) {
-    uint key = SDF_GLASS_SUMS_READ[(word + SdfGlassNearestBackWord)];
+    uint key = SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + SdfGlassNearestBackWord), SdfGlassSiteSumsBack);
 
     return ((key == 0u) ? -1.0 : asfloat(~key));
 }
@@ -178,10 +178,10 @@ float sdfGlassNearestBackAt(uint word) {
 // A positive winding says the ray begins within a closed glass draw. For a single homogeneous medium
 // the material indices on all fully traversed solids cancel, leaving the containing material.
 int sdfGlassWindingAt(uint word) {
-    return asint(SDF_GLASS_SUMS_READ[word + SdfGlassWindingWord]);
+    return asint(SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + SdfGlassWindingWord), SdfGlassSiteSumsWinding));
 }
 int sdfGlassInsideMaterialAt(uint word) {
-    return asint(SDF_GLASS_SUMS_READ[word + SdfGlassMaterialWord]) - 1;
+    return asint(SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + SdfGlassMaterialWord), SdfGlassSiteSumsMaterial)) - 1;
 }
 
 #if defined(SDF_GLASS_ACCUMULATES)

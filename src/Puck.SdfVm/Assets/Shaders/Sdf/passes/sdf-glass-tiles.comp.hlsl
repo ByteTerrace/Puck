@@ -20,6 +20,7 @@
 #define SDF_GLASS_TILES_WRITTEN
 #include "../isa/sdf-glass.interface.hlsli"
 #include "../frame/sdf-glass.hlsli"
+#include "Shared/prefix-sum.hlsli"
 
 static const uint SdfGlassTilesClearSums = 0u;
 static const uint SdfGlassTilesClearMasks = 1u;
@@ -32,7 +33,7 @@ static const uint SdfGlassTilesClaimedDetail = 1u;
 static const uint SdfGlassTilesUnslottedDetail = 2u;
 
 // The list step's scan of a chunk's bit counts, and the clear's slot word of the tile its group zeroes.
-groupshared uint sdfGlassTilesScan[SdfGlassTilesGroupSize];
+PUCK_DECLARE_GROUP_SCAN(sdfGlassTilesGroupScan, sdfGlassTilesScan, SdfGlassTilesGroupSize)
 groupshared uint sdfGlassTilesSlotWord;
 
 // Compacts the mask whose words start at `maskFirst` into the list whose entries start at `listFirst`, in increasing
@@ -46,20 +47,8 @@ uint sdfGlassTilesCompact(uint maskFirst, uint maskWords, uint listFirst, uint l
         uint word = (base + lane);
         uint bits = ((word < maskWords) ? sdfGlassTilesRW[(maskFirst + word)] : 0u);
         uint bitCount = countbits(bits);
-
-        // An inclusive scan of the chunk's bit counts, uniform across the group.
-        sdfGlassTilesScan[lane] = bitCount;
-        GroupMemoryBarrierWithGroupSync();
-        [unroll]
-        for (uint reach = 1u; (reach < SdfGlassTilesGroupSize); reach <<= 1u) {
-            uint before = ((lane >= reach) ? sdfGlassTilesScan[(lane - reach)] : 0u);
-
-            GroupMemoryBarrierWithGroupSync();
-            sdfGlassTilesScan[lane] += before;
-            GroupMemoryBarrierWithGroupSync();
-        }
-
-        uint entry = ((listed + sdfGlassTilesScan[lane]) - bitCount);
+        uint chunkTotal;
+        uint entry = (listed + sdfGlassTilesGroupScan(lane, bitCount, chunkTotal));
 
         [loop]
         while (bits != 0u) {
@@ -73,9 +62,7 @@ uint sdfGlassTilesCompact(uint maskFirst, uint maskWords, uint listFirst, uint l
             entry++;
             bits &= (bits - 1u);
         }
-        listed += sdfGlassTilesScan[(SdfGlassTilesGroupSize - 1u)];
-        // The next chunk's scan overwrites what every lane has just read.
-        GroupMemoryBarrierWithGroupSync();
+        listed += chunkTotal;
     }
     return listed;
 }

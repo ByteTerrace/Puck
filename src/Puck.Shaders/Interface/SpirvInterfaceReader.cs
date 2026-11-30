@@ -43,6 +43,7 @@ public static class SpirvInterfaceReader {
     private const uint OpTypeStruct = 30;
     private const uint OpTypeVector = 23;
     private const uint OpVariable = 59;
+    private const uint StorageClassFunction = 7;
     private const uint StorageClassPushConstant = 9;
     private const uint StorageClassStorageBuffer = 12;
     private const uint StorageClassUniform = 2;
@@ -70,24 +71,7 @@ public static class SpirvInterfaceReader {
     /// <exception cref="InvalidDataException">The bytes are not a SPIR-V module, an instruction overruns the module, or a
     /// decorated variable's type is one the neutral shape has no kind for.</exception>
     public static IReadOnlyList<ShaderInterfaceBinding> Read(ReadOnlySpan<byte> module) {
-        if (
-            ((module.Length % 4) != 0) ||
-            (module.Length < (HeaderWords * 4)) ||
-            !ShaderBytecode.IsSpirV(bytecode: module)
-        ) {
-            throw new InvalidDataException(message: "The bytes are not a little-endian SPIR-V module.");
-        }
-
-        var words = new uint[(module.Length / 4)];
-
-        for (var index = 0; (index < words.Length); index++) {
-            words[index] = BinaryPrimitives.ReadUInt32LittleEndian(source: module.Slice(
-                length: 4,
-                start: (index * 4)
-            ));
-        }
-
-        var parsed = Parse(words: words);
+        var parsed = Parse(words: WordsOf(module: module));
         var bindings = new List<ShaderInterfaceBinding>();
 
         foreach (var (id, pointerType, storageClass) in parsed.Variables) {
@@ -249,6 +233,35 @@ public static class SpirvInterfaceReader {
         )
             ? type.Operands[index]
             : throw new InvalidDataException(message: $"SPIR-V type %{typeId} is referenced but never declared."));
+    /// <summary>Counts the variables a SPIR-V module declares in the <c>Function</c> storage class: a function's private
+    /// arrays, and vectors or structs a runtime index reaches. A driver may keep such a variable in memory rather than
+    /// registers (NVIDIA's Vulkan driver places it in the group's shared memory), so a pixel kernel that holds one pays
+    /// memory traffic and occupancy for it.</summary>
+    /// <param name="module">The SPIR-V module's bytes, little-endian words.</param>
+    /// <returns>The count.</returns>
+    /// <exception cref="InvalidDataException">The bytes are not a SPIR-V module, or an instruction overruns it.</exception>
+    public static int CountFunctionVariables(ReadOnlySpan<byte> module) =>
+        Parse(words: WordsOf(module: module)).Variables.Count(predicate: static variable => (variable.StorageClass == StorageClassFunction));
+    private static uint[] WordsOf(ReadOnlySpan<byte> module) {
+        if (
+            ((module.Length % 4) != 0) ||
+            (module.Length < (HeaderWords * 4)) ||
+            !ShaderBytecode.IsSpirV(bytecode: module)
+        ) {
+            throw new InvalidDataException(message: "The bytes are not a little-endian SPIR-V module.");
+        }
+
+        var words = new uint[(module.Length / 4)];
+
+        for (var index = 0; (index < words.Length); index++) {
+            words[index] = BinaryPrimitives.ReadUInt32LittleEndian(source: module.Slice(
+                length: 4,
+                start: (index * 4)
+            ));
+        }
+
+        return words;
+    }
     private static Module Parse(uint[] words) {
         var module = new Module();
 

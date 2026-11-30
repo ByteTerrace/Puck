@@ -318,6 +318,7 @@ the step in the same change.
 | `dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release` | `artifacts.yml` | `bootstrap` |
 | `dotnet build Puck.slnx -c Release --no-restore` | `artifacts.yml`, `format.yml` | `build` |
 | `puck shaders generate --check` | `format.yml`, `verify.yml` | `shaders generate` |
+| `puck shaders function-memory --tree src/Puck.SdfVm/Assets/Shaders/Sdf`, with the pinned DXC | `verify.yml` | `shaders function-memory` |
 | `puck schema`, `registry`, `wasm-stdlib`, `architecture` and `branding --check` | `verify.yml` | the step of the same name |
 | `puck pull-request format` | `format.yml` | `format` over the change's C# and `.puck` sources |
 | `puck docs links` | `verify.yml` (`documents`) | `affected`, when the change touches a corpus page, a C# source or deletes a file |

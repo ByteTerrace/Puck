@@ -561,6 +561,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
             if (!allowance.Admits(seconds: price)) {
                 estimatedSeconds = price;
+                m_refusedPrice += price;
+                m_refusedRoom += allowance.Seconds;
                 return Refused(reason: "allowance");
             }
             pending.Meshes = meshes;
@@ -599,6 +601,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             m_pending.Dequeue();
             m_inFlight++;
             pending.TakenAt = Stopwatch.GetTimestamp();
+            pending.Price = price;
             pending.TakenFrame = m_tables.GpuWork.FramesPassed;
             pending.Serial = Admit();
             pending.Top = pending.RecordSlots is null ? TopFor(query: pending) : null;
@@ -622,8 +625,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // coordinator whose head query waits. Under the gate.
     private string m_takeRefusal = "unasked";
     private long m_takeAsks;
+    // The refusals of each reason since the client was made, which DescribeJobs prints: what held the takes the
+    // round trips' take times (GpuJobTakeNanoseconds) waited on. Under the gate.
+    private readonly Dictionary<string, long> m_takeRefusals = new(comparer: StringComparer.Ordinal);
+    // The prices the allowance refused and the room it had left, summed in seconds. Under the gate.
+    private double m_refusedPrice;
+    private double m_refusedRoom;
     private bool Refused(string reason) {
         m_takeRefusal = reason;
+        if (reason != "none") { m_takeRefusals[reason] = (m_takeRefusals.GetValueOrDefault(key: reason) + 1L); }
         return false;
     }
     // Whether a query replaces, clears or fills state every query shares as it records (FitHitCache, the camera-sample cache's
@@ -668,7 +678,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // The slot's buffers are the service's, which reserves them: every one the job holds, its readback included, is
         // asked for here, then the client's own caches, before anything consumes state (the feedback region's copy), so a
         // job the device has no room for is handed back whole.
-        var originTable = recording.HostBuffer(part: "origins", bytes: (ulong)query.Origins.Length * 16, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Exact);
+        var originBytes = (ulong)query.Origins.Length * 16;
+        var originTable = recording.HostBuffer(part: "origins", bytes: originBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         var hits = recording.DeviceBuffer(part: "hits", bytes: bytes + 4 + partialBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         var identities = recording.DeviceBuffer(part: "identities", bytes: 8, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         var input = compute ? recording.HostBuffer(part: "input", bytes: (ulong)MemoryMarshal.AsBytes(query.Input.Span).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
@@ -704,7 +715,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         Bind(SdfKernelInterfaces.ProbeScene, m_sceneStore!.Buffer, 4);
         Bind(SdfWorldPackage.MeshRegion, query.Meshes!, 4);
-        Bind(SdfKernelInterfaces.ProbeOrigins, originTable, 16);
+        Bind(SdfKernelInterfaces.ProbeOrigins, originTable, 16, sizeBytes: originBytes);
         Bind(SdfKernelInterfaces.ProbeDirections, m_directions, 16);
         Bind(SdfKernelInterfaces.ProbeHitsWritten, hits, 4, written: true);
         if (compute) {
@@ -814,12 +825,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (query.Commits) { RecordCommit(query: query, recorder: recorder, command: command); }
         }
 
-        void Bind(string name, IGpuBuffer buffer, uint stride, bool written = false) {
+        void Bind(string name, IGpuBuffer buffer, uint stride, bool written = false, ulong? sizeBytes = null) {
+            var boundBytes = (sizeBytes ?? buffer.SizeBytes);
             var resource = SdfKernelInterfaces.ResourceOf(layout, name);
-            m_gpu.Bindings.WriteBuffer(binding: resource.Binding, bufferHandle: buffer.BufferHandle, bufferSize: buffer.SizeBytes,
+            m_gpu.Bindings.WriteBuffer(binding: resource.Binding, bufferHandle: buffer.BufferHandle, bufferSize: boundBytes,
                 descriptorSetHandle: set, elementStride: stride, kind: written ? GpuBindingKind.ReadWriteBuffer : GpuBindingKind.ReadOnlyBuffer);
             if (top is not null) {
-                m_gpu.Bindings.WriteBuffer(binding: SdfKernelInterfaces.ResourceOf(raysLayout, name).Binding, bufferHandle: buffer.BufferHandle, bufferSize: buffer.SizeBytes,
+                m_gpu.Bindings.WriteBuffer(binding: SdfKernelInterfaces.ResourceOf(raysLayout, name).Binding, bufferHandle: buffer.BufferHandle, bufferSize: boundBytes,
                     descriptorSetHandle: raysSet, elementStride: stride, kind: written ? GpuBindingKind.ReadWriteBuffer : GpuBindingKind.ReadOnlyBuffer);
             }
         }
@@ -971,6 +983,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
         m_volume.Counters.Add(SdfMeshIrradiance.GpuJobs[kind], 1);
         m_volume.Counters.Add(SdfMeshIrradiance.GpuJobUnits[kind], UnitsOf(query));
+        m_volume.Counters.Add(SdfMeshIrradiance.GpuJobPriceNanoseconds[kind], (long)(query.Price * 1e9));
         if (query.SubmittedAt != 0L) { m_volume.Counters.Add(SdfMeshIrradiance.GpuJobWaitNanoseconds[kind], (long)Stopwatch.GetElapsedTime(startingTimestamp: query.SubmittedAt, endingTimestamp: now).TotalNanoseconds); }
         if ((query.SubmittedAt == 0L) || (query.TakenAt == 0L)) { return; }
         m_volume.Counters.Add(SdfMeshIrradiance.GpuJobTakeNanoseconds[kind], (long)Stopwatch.GetElapsedTime(startingTimestamp: query.SubmittedAt, endingTimestamp: query.TakenAt).TotalNanoseconds);
@@ -993,7 +1006,21 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var each = ((jobs == 0L) ? 0.0 : (1.0 / jobs));
 
             _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture,
-                handler: $"{((kind == 0) ? string.Empty : ",")}{((JobKind)kind).ToString().ToLowerInvariant()}:{jobs}/{counters.Read(kind: SdfMeshIrradiance.GpuJobUnits[kind])}u/{(counters.Read(kind: SdfMeshIrradiance.GpuJobWaitNanoseconds[kind]) * each * 1e-6):0.0}ms(take:{(counters.Read(kind: SdfMeshIrradiance.GpuJobTakeNanoseconds[kind]) * each * 1e-6):0.0}ms/{(counters.Read(kind: SdfMeshIrradiance.GpuJobTakeFrames[kind]) * each):0.0}f,flight:{(counters.Read(kind: SdfMeshIrradiance.GpuJobFlightNanoseconds[kind]) * each * 1e-6):0.0}ms/{(counters.Read(kind: SdfMeshIrradiance.GpuJobFlightFrames[kind]) * each):0.0}f,gpu:{(counters.Read(kind: GpuNanoseconds[kind]) * each * 1e-6):0.00}ms)");
+                handler: $"{((kind == 0) ? string.Empty : ",")}{((JobKind)kind).ToString().ToLowerInvariant()}:{jobs}/{counters.Read(kind: SdfMeshIrradiance.GpuJobUnits[kind])}u/{(counters.Read(kind: SdfMeshIrradiance.GpuJobWaitNanoseconds[kind]) * each * 1e-6):0.0}ms(take:{(counters.Read(kind: SdfMeshIrradiance.GpuJobTakeNanoseconds[kind]) * each * 1e-6):0.0}ms/{(counters.Read(kind: SdfMeshIrradiance.GpuJobTakeFrames[kind]) * each):0.0}f,flight:{(counters.Read(kind: SdfMeshIrradiance.GpuJobFlightNanoseconds[kind]) * each * 1e-6):0.0}ms/{(counters.Read(kind: SdfMeshIrradiance.GpuJobFlightFrames[kind]) * each):0.0}f,gpu:{(counters.Read(kind: GpuNanoseconds[kind]) * each * 1e-6):0.00}ms,price:{(counters.Read(kind: SdfMeshIrradiance.GpuJobPriceNanoseconds[kind]) * each * 1e-6):0.00}ms)");
+        }
+        _ = text.Append(value: "] take-refusals=[");
+        lock (m_gate) {
+            var first = true;
+
+            foreach (var (reason, refusals) in m_takeRefusals) {
+                _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{(first ? string.Empty : ",")}{reason}:{refusals}");
+                // An allowance refusal names the mean price it refused and the mean room left: a price far above the
+                // kinds' measured GPU time is the estimate, a small room the work queued ahead.
+                if ((reason == "allowance") && (refusals > 0)) {
+                    _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"(price:{(m_refusedPrice * 1000.0 / refusals):0.00}ms,room:{(m_refusedRoom * 1000.0 / refusals):0.00}ms)");
+                }
+                first = false;
+            }
         }
         return text.Append(value: ']').ToString();
     }
@@ -1132,6 +1159,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // the round trip's parts in time and in frames (CountAnswered).
         public long SubmittedAt;
         public long TakenAt;
+        // The GPU time, in seconds, the take priced the job at.
+        public double Price;
         public long SubmittedFrame;
         public long TakenFrame;
         // The coordinator call the job is a part of (Begin); null for a query submitted alone.

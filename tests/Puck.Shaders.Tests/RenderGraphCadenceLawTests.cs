@@ -467,9 +467,9 @@ public sealed partial class RenderGraphCadenceLawTests {
         public IReadOnlyList<RenderGraphPackageRegion> Regions(RenderGraphPackageRecorderContext context) =>
             ((StageRegion && (context.Package == Writer)) ? [new RenderGraphPackageRegion(ByteCount: 16, Name: "source")] : []);
         public ValueTask<IDisposable?> BuildAsync(RenderGraphPackageRecorderContext context, CancellationToken cancellationToken) => ValueTask.FromResult<IDisposable?>(result: null);
-        public IRenderGraphPackageRecorder Create(RenderGraphPackageRecorderContext context, IDisposable? built, RenderGraphPackageGroups groups) => new Recorder(owner: this, package: context.Package);
+        public IRenderGraphPackageRecorder Create(RenderGraphPackageRecorderContext context, IDisposable? built, RenderGraphPackageGroups groups) => new Recorder(owner: this, package: context.Package, regions: groups.Regions);
 
-        private sealed class Recorder(Model owner, string package) : IRenderGraphPackageRecorder {
+        private sealed class Recorder(Model owner, string package, IReadOnlyList<GpuRegion> regions) : IRenderGraphPackageRecorder {
             public void Dispose() { }
             public bool Skips(in FrameContext context) => ((package == Shade) && owner.InactiveShade);
             public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) => ((package == Writer) ? owner.WriterSignature : owner.ShadeSignature);
@@ -480,6 +480,9 @@ public sealed partial class RenderGraphCadenceLawTests {
                 } else {
                     var handle = recording.Outputs[0].Buffer!.BufferHandle;
 
+                    // A staged region owes only the words written into it (its first owe is a clear, which is no copy), so the
+                    // writer states its content for the frame's copy.
+                    if (regions.Count == 1) { _ = regions[0].Write(bytes: [1, 2, 3, 4], offset: 0); }
                     if (package is Writer or MutableWriter) { owner.Writes++; owner.Contents[handle] = (owner.WriterValue, 0); } else { owner.Shades++; owner.Contents[handle] = (owner.Contents[handle].First, owner.ShadeValue); }
                 }
                 return RenderGraphPackageOutcome.Drew;

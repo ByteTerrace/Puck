@@ -22,7 +22,7 @@ public sealed partial class WorldEnvironmentResolve {
 
         List<LightSource>? sources = null;
 
-        for (var index = 0; (index < Math.Min(val1: lights.Count, val2: SdfLights.MaxLights)); index++) {
+        for (var index = 0; (index < lights.Count); index++) {
             if (lights[index] is not WorldRenderLight.Directional { Source: { } source } directional) {
                 continue;
             }

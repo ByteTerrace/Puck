@@ -37,6 +37,12 @@ public sealed partial class ShaderCompiler {
     // the Windows limit.
     private const int IncludeJoinBudget = 160;
 
+    /// <summary>The longest layout path, in characters, that a compile's snapshot gives a file below one root: with a build
+    /// directory in a temporary directory of up to some 80 characters, it keeps every path DXC opens, and the output names it
+    /// writes beside them, under the Windows limit. A closure whose files would lie deeper in one root is laid out as
+    /// several short roots instead.</summary>
+    public const int SnapshotLayoutBudget = 120;
+
     private static readonly UTF8Encoding SnapshotEncoding = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> m_gates = new(comparer: StringComparer.Ordinal);
@@ -525,20 +531,11 @@ public sealed partial class ShaderCompiler {
         );
         // The snapshot holds every include directory a directive resolved through as well as every file, so each one is a
         // directory of the snapshot that a -I names.
-        var snapshotBase = SnapshotBase(directories: closure.Includes.Select(selector: static include => include.Path).Prepend(element: stage.Path)
-            .Select(selector: static path => (Path.GetDirectoryName(path: Path.GetFullPath(path: path)) ?? string.Empty))
-            .Concat(second: closure.IncludeDirectories));
-        var root = Path.GetFullPath(path: (Path.DirectorySeparatorChar + "snapshot"));
+        var files = closure.Includes.Select(selector: static include => include.Path).Prepend(element: stage.Path)
+            .Select(selector: static path => Path.GetFullPath(path: path)).ToArray();
+        var roots = SnapshotRoots.Of(files: files, includeDirectories: closure.IncludeDirectories);
 
-        string LayoutPath(string path) =>
-            Puck.Abstractions.PuckPaths.Relative(
-                path: SnapshotPath(
-                    path: path,
-                    root: root,
-                    snapshotBase: snapshotBase
-                ),
-                relativeTo: root
-            );
+        string LayoutPath(string path) => roots.LayoutOf(path: Path.GetFullPath(path: path));
         var layout = new StringBuilder();
 
         layout.Append(value: "input|").Append(value: LayoutPath(path: stage.Path)).Append(value: '|').Append(value: closure.Sources[0].ContentHash).Append(value: '\n');
@@ -678,26 +675,6 @@ public sealed partial class ShaderCompiler {
         );
         }
     }
-    // The deepest directory holding every directory a build snapshots, or null when they span volumes. A snapshot
-    // mirrors only the tree below it, so the paths handed to native tools stay short however deep the checkout sits.
-    private static string? SnapshotBase(IEnumerable<string> directories) {
-        string? common = null;
-
-        foreach (var directory in directories) {
-            if (common is null) {
-                common = directory;
-                continue;
-            }
-            while (!ShaderSourceClosure.IsWithin(
-                directory: common,
-                path: directory
-            )) {
-                common = Path.GetDirectoryName(path: common);
-                if (common is null) { return null; }
-            }
-        }
-        return common;
-    }
     // The text a snapshot holds of a source: the source's own text, each include directive as written, so the snapshot
     // compiles to the bytes the source compiles to in place. DXC's output depends on how a directive spells its include,
     // not only on what it reaches. DXC joins a relative include to the including file's directory before it normalizes
@@ -714,7 +691,7 @@ public sealed partial class ShaderCompiler {
             map: (include, written) => {
                 var joined = ((include.Directory is { } searched) ? work.IncludeDirectories[searched] : directory);
 
-                return (((Path.IsPathRooted(path: written) || (((joined.Length + 1) + written.Length) > IncludeJoinBudget)) && work.Snapshot.TryGetValue(key: include.Path, value: out var snapshot))
+                return (((Path.IsPathRooted(path: written) || (((joined.Length + 1) + written.Length) > IncludeJoinBudget) || ((include.Directory is null) && !ReachesAsWritten(directory: directory, layout: work.Snapshot.GetValueOrDefault(key: include.Path), written: written))) && work.Snapshot.TryGetValue(key: include.Path, value: out var snapshot))
                     ? snapshot
                     : written
                 );
@@ -723,57 +700,20 @@ public sealed partial class ShaderCompiler {
             text: text
         );
     }
+    // Whether a directive written beside its file, relative to the file's layout directory, reaches the include's layout path
+    // in the snapshot: always within one root, and not for a directive that climbs from one root into another
+    // (SnapshotRoots), which then names its include by its layout path.
+    private static bool ReachesAsWritten(string directory, string? layout, string written) {
+        if (layout is null) { return true; }
+
+        var root = Path.GetFullPath(path: (Path.DirectorySeparatorChar + "snapshot"));
+        var reached = PuckPaths.Relative(path: Path.GetFullPath(path: Path.Combine(path1: root, path2: directory, path3: written)), relativeTo: root);
+
+        return PuckPaths.Comparer.Equals(x: reached, y: layout);
+    }
     // Where a closure file lies in one build's snapshot under its root.
     private static string SnapshotPath(string root, string path, StageWork work) =>
         Path.GetFullPath(path: Path.Combine(path1: root, path2: work.Snapshot[Path.GetFullPath(path: path)]));
-    private static string SnapshotPath(string root, string? snapshotBase, string path) {
-        var fullPath = Path.GetFullPath(path: path);
-
-        if (
-            (snapshotBase is not null) &&
-            ShaderSourceClosure.IsWithin(
-            directory: snapshotBase,
-            path: fullPath
-        )
-        ) {
-            return Path.Combine(
-                path1: root,
-                path2: "src",
-                path3: Path.GetRelativePath(
-                    path: fullPath,
-                    relativeTo: snapshotBase
-                )
-            );
-        }
-        var volume = (Path.GetPathRoot(path: fullPath) ?? string.Empty);
-        var relative = ((volume.Length == 0)
-            ? fullPath
-            : Path.GetRelativePath(
-                path: fullPath,
-                relativeTo: volume
-            )
-        );
-
-        if (
-            Path.IsPathRooted(path: relative) ||
-            relative.StartsWith(
-            comparisonType: StringComparison.Ordinal,
-            value: (".." + Path.DirectorySeparatorChar)
-        )
-        ) {
-            throw new InvalidDataException(message: $"Shader source path '{path}' cannot be represented in a compile snapshot.");
-        }
-
-        // Keep volume identity in the snapshot. Without it, equal relative paths
-        // on separate drives/UNC roots can overwrite each other's includes.
-        var volumeKey = ShaderSourceClosure.HashOf(text: volume.ToUpperInvariant())[..16];
-
-        return Path.Combine(
-            path1: root,
-            path2: ("volume-" + volumeKey),
-            path3: relative
-        );
-    }
     private static string SerializeDescriptor(ShaderCompilationRequest descriptor) =>
         string.Join(
             separator: "\n",

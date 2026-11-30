@@ -234,7 +234,20 @@ comes, then sleeps again until the deadline. The renderer's background GPU
 work registers one, so a job that completes between two frames is answered
 and the next taken then, not at the next frame; a service that asks to run
 again is run no sooner than `HostWaits.LeastServiceDelay`, so the wait never
-spins. The swap chain's own wait is a native one and is not serviced.
+spins. Direct3D 12's swap chain wait is serviced the same way: it sleeps on the
+frame latency waitable and the wake event together (`HostWaits.PaceOn`), and
+ends as soon as the display accepts the next frame. It runs services only
+until the refresh the host expects the swap chain to accept the next frame on,
+one render period after it accepted the last, and tries the waitable between
+services, so no service holds a frame past its refresh. Vulkan's present wait
+has no handle and is not serviced. `host.frames` prints how much of each
+iteration's wait the services took (`serviced=` on a listed iteration, and the
+most in any wait and in a missed refresh on the header). On Direct3D 12,
+`world.counters` reads what the display showed from its frame statistics:
+`presentation.displayed`, `presentation.repeated-refreshes` (refreshes that
+showed no new frame) and `presentation.repeated-with-frame-queued` (those
+behind a frame the host had already presented, so the frame's GPU work or the
+compositor was late rather than the host).
 
 Presents retire only as the desktop compositor composes, so a display Windows
 has powered off paces the window, not the frame. The compositor then retires

@@ -230,6 +230,18 @@ warps ≤ min(48, 4 × ⌊16,384 ÷ roundUp(32 × registers, 256)⌋)
 | 129 to 168 | 12 | 25 % |
 | 169 to 255 | 8 | 17 % |
 
+**Group memory caps resident groups too.** An Ada SM gives group memory at
+most 100 KB, reserves 1 KB of it for each resident group and holds at most 24
+groups ([NV-ADA], [NV-CCAP]), so a 64-thread kernel keeps
+`min(24, ⌊102,400 ÷ (bytes + 1,024)⌋)` groups, two warps each, whatever its
+registers allow; Turing gives 64 KB and at most 16 groups. Read a kernel's
+group memory from its DXIL (`dxc -Fc`, every `addrspace(3) global`): the views
+filter kernel held 16,556 bytes, five groups (10 warps) against the 36 its 54
+registers allow, until its phases shared one array
+([`sdf-views-tile.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-tile.hlsli)),
+5,036 bytes and 16 groups. The driver picks the SM's split between group
+memory and L1 for each kernel, so a kernel holding less also leaves more L1.
+
 Cutting registers helps only when the count crosses a row's lower edge: 140 and
 168 both leave 12 warps, and 108 and 128 both leave 16. A block size that does
 not divide the warps rounds them down further. The table is derived from the
@@ -284,11 +296,39 @@ memory in the views kernel (the material's paint stops and weathering stages,
 the volume ramp) and the sky kernel (its upper-run summaries and the star
 spectrum table) until every such loop unrolled to a constant index, then none.
 Read local memory on each backend separately. A runtime index into a vector,
-a constant-buffer one included (`passGroup.lightMask[i >> 5]`, a float4 of
+a constant-buffer one included (`passGroup.occluderMask[i >> 5]`, a float4 of
 slot visibilities), makes DXC copy the vector into a local array on every
 evaluation: inside the views light walk that was PIX's 21 million local-memory
-sectors a frame. Pick the component with `sdfComponent`
-([`field/sdf-component.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/field/sdf-component.hlsli)).
+sectors a frame. Pick the component with `puckComponent`
+([`Shared/component.hlsli`](../../../../src/Puck.Shaders/Assets/Shaders/Shared/component.hlsli)),
+which shared and SDF kernels alike include.
+
+The SPIR-V path needs this even where the DXIL path does not. DXC's SPIR-V
+front end leaves an `[unroll]` loop rolled when its body holds another loop, a
+`continue` or an early `return`, so a vector or array its counter indexes
+becomes a Function-storage variable, which NVIDIA's Vulkan driver places in the
+group's shared memory (`Shared Memory Size`), while the DXIL of the same loop
+unrolls and holds none. The traced lights' four-slot blend
+(`sdfViewsLightVisibility`) indexed its slot vectors so: seven inlined copies
+were most of the binned views kernels' 16,688 bytes of shared memory and the
+specialized glass kernel's 25,520. `puck shaders function-memory` compiles every
+SDF kernel, and a world's specialized kernels with `--world`, to SPIR-V and
+counts these variables, failing on any outside the kernels it allows
+([the verb](../../../../docs/reference/cli.md#puck-shadersshader-compilation)).
+Rewrite a site with `puckComponent`, or without the branch that kept the loop
+rolled.
+
+**Shared memory past the declared is the driver's spill.** With no
+Function-storage variable left, NVIDIA's Vulkan `Shared Memory Size` still
+exceeds the group memory a kernel declares (every `addrspace(3) global` in its
+DXIL) wherever the driver capped its registers: the binned plain views kernel
+read 128 registers and 8,480 bytes against 20 declared, 33 words a thread; the
+plain unsplit views 128 and 10,432 against 5,028, 21 words; glass 255 and 25,440
+against 1,604; glass reflections, at 138 registers, nothing past its 20. The
+cure there is less live state, never the source's arrays. A live-value count of
+the DXIL (`dxc -Zi -Fc`, the scalar values live at once, leaving out predicates
+and the values every lane shares) tracked registers plus spilled words within
+about a tenth for the views kernels and locates the peak by source line.
 
 ## Keep one copy of each heavy call
 
@@ -332,9 +372,9 @@ growth without a GPU, in seconds, and is the instrument for this rule.
 A wave runs both sides of a branch its lanes disagree on, with the inactive
 lanes masked. Control flow that ends at a barrier must be reached by every lane.
 
-- **Done right.** The views gather runs on every lane of the group, a lane past
-  the render extent included, because it ends at the group's barrier
-  (`sdfViewsGatherFilter` in [`sdf-views-filter.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-filter.hlsli)).
+- **Done right.** The views edge search and filter run on every lane of the
+  group, a lane past the render extent included, because each holds the group's
+  barriers (`sdfViewsSearchEdges` and `sdfViewsFilter` in [`sdf-views-filter.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-filter.hlsli)).
   The bake maps adjacent threads to adjacent lattice samples
   (the lattice search in [`sdf-mesh-bake-stage.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-stage.hlsli)),
   so a wave's instance masks and `mapCore` walks agree where the field is
@@ -378,16 +418,16 @@ coalesced 256-byte blocks a wave).
 Groupshared memory is banked in 4-byte words; lanes of one access that hit
 different words of one bank serialize.
 
-- **Done right.** The views filter tile stores each field in its own array
-  (`float4` positions, `uint` shadows, `uint` normals,
-  `sdfViewsFilterTile`, `sdfViewsFilterShadows` and `sdfViewsFilterNormals` in [`sdf-views-filter.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-filter.hlsli)),
-  so no array is a struct of fields a lane reads one of.
-- **Not conflict-free.** The tile is 11 words wide and an 8×8 group's warp is
-  eight lanes by four rows, so a `uint` read at `(lane.y + y) * 11 + lane.x + x`
-  puts row 0 (words 1 to 7) and row 3 (words 33 to 39) on the same banks: a
-  2-way conflict on `sdfViewsFilterShadows` and `sdfViewsFilterNormals`, 32 reads
-  a pixel (the filter's reads). The `float4` array reads a quarter-warp at a time, one tile
-  row of eight consecutive entries. Unmeasured.
+- **Done right.** The views filter's window stores each field in its own
+  region of the tile's group memory (positions, normals, then K and tint pairs,
+  `SDF_VIEWS_FILTER_NORMAL_BASE` and `SDF_VIEWS_FILTER_SHADOW_BASE` in
+  [`sdf-views-tile.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-tile.hlsli)),
+  so no region is a struct of fields a lane reads one of, and a four-word entry
+  reads a quarter-warp at a time, one window row of eight consecutive entries.
+- **Not conflict-free.** The window is 11 entries wide and an 8×8 group's warp
+  is eight lanes by four rows, so the K and tint pair a tap reads at
+  `2 * ((lane.y + y) * 11 + lane.x + x)` puts rows 0 and 1 of a half-warp on
+  banks 0 to 5 together: a 2-way conflict on 16 pair reads a pixel. Unmeasured.
 - **Wrong today.** The sky environment reduction stores `[28][64]` floats and
   then has each of 28 lanes read its row at the same column
   (`sdfSkyReduce` in [`sdf-sky-environment-reduce.comp.hlsl`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-sky-environment-reduce.comp.hlsl)):
@@ -616,6 +656,38 @@ Vulkan fence or timeline signal rides its `vkQueueSubmit`, so Vulkan's
   and `sdfBakeTap` selects each stencil direction. Read the driver's register,
   local and shared memory counts on the resulting pipeline
   ([field programs](../../../../docs/plans/field-programs.md#build-order)).
+- **Function-storage variables on the SPIR-V path** remain only where
+  `puck shaders function-memory` allows them: the probe gathers' cage arrays
+  (the probe lookups, camera sample and relight, below) and the ray-query
+  kernels' query objects.
+- **The views and glass kernels spill on Vulkan.** Their shared memory past the
+  declared ([local memory](#local-memory-index-arrays-by-constants)) is register
+  spill, so their live state, not their arrays, is what to cut.
+- **The views filter's light lists set its registers, its edge search its
+  group memory.** In the DXIL estimate the light-list phase holds the kernel's
+  live peak and the edge search's tile is the largest phase of the shared tile
+  memory (`passes/sdf-views-tile.hlsli`), so moving the lists into a pass of
+  their own would lower the registers while the group memory keeps the same
+  groups resident, and would add a dispatch that reads the visibility records
+  again. Read the driver's register and shared memory counts before splitting
+  them. A tile's lists (views' and glass's) append each chunk's kept lights with
+  one atomic a wave (`PUCK_DEFINE_GROUP_APPEND`, `prefix-sum.hlsli`) and sort
+  once built, where a group scan held eight barriers a chunk; past
+  `SDF_MAX_CLUSTER_LIGHTS` in one box, which lights a list keeps follows the
+  waves' order.
+- **No pixel poses a vertex.** A skinned or displaced draw's vertices are posed
+  once an upload (`sdf-mesh-pose.comp`), and every vertex stage and per-pixel
+  reader fetches the posed corners (`sdfMeshWorldVertexOf`); a rigid draw's
+  corners cost a pose and a carry inline. Skinning three corners was the
+  surface pass's live-state peak and most of the glass kernels' code, so a new
+  per-pixel reader of a mesh vertex goes through that door rather than
+  posing. Read its gain where posed draws exist (`world.residency`'s
+  `posed draws=`): the Moth lab has none, since the Moth's parts are rigid
+  dynamic draws (`skinned-rows=0`). The climbing lab's rope net panel
+  (`worlds/debug/labs/climbing.puck`, the net a displaced sheet) and the
+  gallery's net panels hold displaced draws; the skinned creation the moving
+  blends plan proves on is the swallow (`worlds/debug/birds.puck`, a head
+  blended into its body), which no lab or gallery root imports.
 - **Probe arrays leave registers.** The gather's arrays (`SdfMeshProbes`'
   sixteen weights, a stage's eight in `SdfMeshProbeCage`) live in memory rather
   than registers: shared memory on NVIDIA's Vulkan driver (`Shared Memory Size`

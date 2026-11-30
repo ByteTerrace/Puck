@@ -125,6 +125,8 @@ public sealed partial class SdfWorldTables {
         WriteWorldBuffer(buffer: m_dummyBuffer, member: SdfWorldPackage.SampledValues, set: set);
         WriteWorldBuffer(buffer: m_frameSampledRegion.Buffer(slot: slot), member: SdfWorldPackage.FrameSampled, set: set);
         WriteWorldBuffer(buffer: m_fieldEntriesRegion.Buffer(slot: slot), member: SdfWorldPackage.FieldEntries, set: set);
+        WriteWorldBuffer(buffer: m_poseTableRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshPoseTable, set: set);
+        WriteWorldBuffer(buffer: m_posed[slot].Buffer!, member: SdfWorldPackage.MeshPosed, set: set);
         WriteLightAndSkySet(set: set, slot: slot);
 
         var samplers = WorldBinding(member: SdfWorldPackage.Samplers);
@@ -148,17 +150,42 @@ public sealed partial class SdfWorldTables {
         );
     }
 
+    // The places of a mesh set's bound array, each the buffer last written at one member of the mesh interface
+    // (WriteMeshBuffer, which compares by object, since a handle value may name a new buffer once the old one is
+    // released): the tables WriteMeshTables writes, the work counters, the visibility records and the glass sums and tiles
+    // a raster part writes; a selection kernel's set holds MeshSetOcclusionBuffers more after them
+    // (SdfMeshOcclusion.Bind).
+    internal const int MeshSetRegion = 0;
+    internal const int MeshSetTransforms = 1;
+    internal const int MeshSetCounters = 2;
+    internal const int MeshSetVisibility = 3;
+    internal const int MeshSetGlassSums = 4;
+    internal const int MeshSetProgram = 5;
+    internal const int MeshSetSampled = 6;
+    internal const int MeshSetDraws = 7;
+    internal const int MeshSetGlassTiles = 8;
+    internal const int MeshSetPoseTable = 9;
+    internal const int MeshSetPosed = 10;
+    internal const int MeshSetPosedWritten = 11;
+    internal const int MeshSetBuffers = 12;
+    internal const int MeshSetOcclusionBuffers = 6;
+
     // Writes the presentation's mesh region, a ring slot's draw records, the dynamic transforms the vertices of a mesh
-    // with members ride and the sampled table a height field's draw is displaced by into a mesh pass set of the mesh
-    // interface, each only when the set does not already bind that buffer: bound holds, per set, the buffer objects it
-    // was last written with (region, transforms, program, sampled table and draw records), compared by object, since a
-    // handle value may name a new buffer once the old one is released.
-    internal void WriteMeshTables(nint set, int slot, IGpuBuffer?[] bound) {
-        WriteMeshBuffer(bound: ref bound[0], buffer: m_meshStore.Buffer, member: SdfWorldPackage.MeshRegion, set: set);
-        WriteMeshBuffer(bound: ref bound[7], buffer: m_meshRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshDrawRecords, set: set);
-        WriteMeshBuffer(bound: ref bound[1], buffer: m_dynamicTransformRegion.Buffer(slot: slot), member: SdfWorldPackage.DynamicTransforms, set: set);
-        WriteMeshBuffer(bound: ref bound[5], buffer: m_programRegion.Buffer(slot: slot), member: SdfWorldPackage.ProgramWords, set: set);
-        WriteMeshBuffer(bound: ref bound[6], buffer: m_frameSampledRegion.Buffer(slot: slot), member: SdfWorldPackage.FrameSampled, set: set);
+    // with members ride, the sampled table a height field's draw is displaced by, the pose table and the slot's posed
+    // vertices into a mesh pass set of the mesh interface, each only when the set does not already bind that buffer. A
+    // raster or selection set binds the posed vertices it reads and the dummy at their writable binding; the pose
+    // kernel's set (posing) binds them writable alone.
+    internal void WriteMeshTables(nint set, int slot, IGpuBuffer?[] bound, bool posing = false) {
+        var posed = m_posed[slot].Buffer!;
+
+        WriteMeshBuffer(bound: ref bound[MeshSetRegion], buffer: m_meshStore.Buffer, member: SdfWorldPackage.MeshRegion, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetDraws], buffer: m_meshRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshDrawRecords, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetTransforms], buffer: m_dynamicTransformRegion.Buffer(slot: slot), member: SdfWorldPackage.DynamicTransforms, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetProgram], buffer: m_programRegion.Buffer(slot: slot), member: SdfWorldPackage.ProgramWords, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetSampled], buffer: m_frameSampledRegion.Buffer(slot: slot), member: SdfWorldPackage.FrameSampled, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetPoseTable], buffer: m_poseTableRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshPoseTable, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetPosed], buffer: (posing ? m_dummyBuffer : posed), member: SdfWorldPackage.MeshPosed, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetPosedWritten], buffer: (posing ? posed : m_dummyBuffer), member: SdfWorldPackage.MeshPosedWritten, set: set);
     }
     // Writes the work counters a mesh pass's fragments count into, at the mesh interface's binding, when the set does not
     // already bind them.

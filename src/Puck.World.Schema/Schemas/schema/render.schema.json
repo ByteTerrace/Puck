@@ -58,7 +58,7 @@
       ],
       "properties": {
         "lights": {
-          "description": "The lights, at most SdfLights.MaxLights, in authored order; each view shades only those that can reach what it shows (SdfLightSelection). Shadow-capable directionals compete for the quality row\u0027s shadow slots by mode and tick-resolved luminance.",
+          "description": "The lights in authored order; each view shades only those that can reach what it shows (SdfLightGrid and SdfLightSelection). Shadow-capable directionals compete for the quality row\u0027s shadow slots by mode and tick-resolved luminance.",
           "type": [
             "array",
             "null"

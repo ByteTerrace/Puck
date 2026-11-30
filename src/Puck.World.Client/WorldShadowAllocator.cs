@@ -1,5 +1,3 @@
-using Puck.SignedDistance;
-
 namespace Puck.World.Client;
 
 /// <summary>Name-keyed bounded shadow selection and handoffs, advanced only at delivered ticks.</summary>
@@ -222,7 +220,7 @@ public sealed partial class WorldShadowAllocator {
         for (var index = 0; (index < candidates.Length); index++) {
             var candidate = candidates[index];
 
-            if (string.IsNullOrWhiteSpace(value: candidate.Name) || (candidate.LightIndex is < 0 or >= SdfLights.MaxLights) || (candidate.ListOrdinal < 0) || !double.IsFinite(d: candidate.Luminance) || (candidate.Luminance < 0) || !Enum.IsDefined(value: candidate.Mode)) { throw new ArgumentOutOfRangeException(paramName: nameof(candidates)); }
+            if (string.IsNullOrWhiteSpace(value: candidate.Name) || (candidate.LightIndex < 0) || (candidate.ListOrdinal < 0) || !double.IsFinite(d: candidate.Luminance) || (candidate.Luminance < 0) || !Enum.IsDefined(value: candidate.Mode)) { throw new ArgumentOutOfRangeException(paramName: nameof(candidates)); }
             for (var prior = 0; (prior < index); prior++) {
                 if (Same(left: candidates[prior], right: candidate) || (candidates[prior].ListOrdinal == candidate.ListOrdinal) || (candidates[prior].LightIndex == candidate.LightIndex)) { throw new ArgumentException(message: "Shadow candidates require unique names, table indices and authored ordinals.", paramName: nameof(candidates)); }
             }

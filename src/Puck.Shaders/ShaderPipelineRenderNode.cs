@@ -377,8 +377,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
 
         InitializeResources(
             command: command,
-            recorder: recorder,
-            slot: slot
+            recorder: recorder
         );
         RecordAccesses(
             command: command,
@@ -1421,8 +1420,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
 
             InitializeResources(
                 command: handle,
-                recorder: recorder,
-                slot: slot
+                recorder: recorder
             );
             RecordAccesses(
                 command: handle,

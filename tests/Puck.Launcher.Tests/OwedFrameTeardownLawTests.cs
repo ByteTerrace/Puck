@@ -85,7 +85,9 @@ public sealed class OwedFrameTeardownLawTests {
                 log: log,
                 services: services
             ),
-            device: new WindowedHostFixture.NeverInitializedDeviceContext(),
+            // A host that ran has a device up: its teardown drains the device's retirement after the root, which an
+            // uninitialized device refuses.
+            device: new WindowedHostFixture.NeverInitializedDeviceContext(services: new Puck.Testing.RefusingGpuDevice().Services),
             presenter: new WindowedHostFixture.FakePresenter(failure: null),
             root: new RecordingRoot(log: log)
         );

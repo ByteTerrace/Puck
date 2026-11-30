@@ -69,8 +69,8 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
     }
 
-    // Whether a fragment version is one of the glass tiles' (SdfWorldPackage.GlassTiles): a compiled port may carry the name
-    // of any version of the clear's storage.
+    // Whether a fragment version is one of the glass tiles' (SdfWorldPackage.GlassTiles): each pass's port names the version
+    // of the clear's storage it bound.
     internal static bool IsTilesVersion(string name) =>
         (name is SdfWorldPackage.Parts.GlassTilesCleared or SdfWorldPackage.Parts.GlassTilesMarked or SdfWorldPackage.Parts.GlassTilesListed or SdfWorldPackage.Parts.GlassTilesShaded);
 
@@ -150,7 +150,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         var frame = residency.Frame!;
         var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
         var plan = m_owner.CommitShadePlan(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
-            tableLights: tables.Lights.Count, lightMask: tables.GlassLightMaskOf(frame: frame, view: index), glass: true);
+            tableLights: tables.Lights.Count, selectedLights: tables.SelectedLightCountOf(frame: frame, view: index, glass: true), glass: true);
 
         WriteJobs(block: recording.PassBlock, width: plan.JobWidth, count: (uint)plan.Jobs.Count);
         BindPorts(recording: in recording, set: set, tables: tables, sums: tables.DummyBuffer, tiles: recording.Outputs[0].Buffer!, arguments: recording.Outputs[1].Buffer!,

@@ -219,12 +219,12 @@ edge because their vertex copies share the same influence tuples.
   today's rigid path, behind a branch that is coherent across a triangle. Blend
   zones are bands about k wide along seams, a small share of a body's
   vertices.
-- **Per pixel.** The surface pass resolves three positions and three normals
-  for each covered pixel (`sdfMeshSurfaceNormal`), and reprojection resolves
-  three current and three previous positions (`sdfPreviousPoint`, and again in
-  the resolve pass). One per-triangle resolve helper returns all of them once
-  per pixel, halving those resolutions. Only pixels of skinned draws whose
-  triangle touches a blend zone pay the blended arithmetic.
+- **Per pixel.** The current blend runs once a vertex an upload, in the pose
+  kernel (`sdf-mesh-pose.comp`), and every pixel fetches its triangle's posed
+  corners (`sdfMeshWorldVertexOf`). Reprojection still resolves three previous
+  positions a pixel (`sdfPreviousPoint`, and again in the resolve pass), so only
+  previous positions of pixels of skinned draws whose triangle touches a blend
+  zone pay the blended arithmetic.
 - **Memory.** A skinned vertex gains a packed word (a second member byte and a
   16-bit unorm share) and three 16-bit gradient components: 12 bytes on the GPU,
   beside today's 32-bit member index. A lighter layout (influences only on

@@ -118,8 +118,8 @@ public static partial class SweepSignals {
         return metrics;
     }
 
-    // [host.frames: 4 iterations | avg=707.92 p50=591.47 p99=2023.74 max=2023.74 ms | over 16.7 ms: 4 intervals, 3 of work | ...]
-    // (`over` reads the intervals), then one
+    // [host.frames: 4 iterations | avg=707.92 p50=591.47 p99=2023.74 max=2023.74 ms | over 16.67 ms: 4 intervals past
+    // 18.33 ms, 3 of work, 4 missed refreshes (…) | ...] (`over` reads the intervals, `missed` the missed refreshes), then one
     // "  <phase>: avg=… p50=… p99=… max=… ms" line per phase.
     private static void ReadFrames(SortedDictionary<string, string> metrics, string output) {
         var lines = output.Split(separator: '\n');
@@ -132,6 +132,7 @@ public static partial class SweepSignals {
             metrics["p99"] = header.Groups["p99"].Value;
             metrics["max"] = header.Groups["max"].Value;
             metrics["over"] = header.Groups["over"].Value;
+            if (header.Groups["missed"].Success) { metrics["missed"] = header.Groups["missed"].Value; }
         }
 
         foreach (var line in lines.Skip(count: 1)) {
@@ -210,7 +211,7 @@ public static partial class SweepSignals {
     private static partial Regex CounterPattern();
     [GeneratedRegex(pattern: @"(?<![\w.-])(?<key>[A-Za-z][\w.-]*)[=:](?<value>-?\d+(\.\d+)?)(?![\w.])", options: RegexOptions.CultureInvariant)]
     private static partial Regex PairPattern();
-    [GeneratedRegex(pattern: @"(?<iterations>\d+) iterations \| avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms \| over [\d.]+ ms: (?<over>\d+)", options: RegexOptions.CultureInvariant)]
+    [GeneratedRegex(pattern: @"(?<iterations>\d+) iterations \| avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms \| over [\d.]+ ms: (?<over>\d+)(?: intervals past [\d.]+ ms, \d+ of work, (?<missed>\d+) missed refreshes)?", options: RegexOptions.CultureInvariant)]
     private static partial Regex FramesHeaderPattern();
     [GeneratedRegex(pattern: @"^\s+(?<phase>[a-z+-]+): avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms", options: RegexOptions.CultureInvariant)]
     private static partial Regex FramesPhasePattern();

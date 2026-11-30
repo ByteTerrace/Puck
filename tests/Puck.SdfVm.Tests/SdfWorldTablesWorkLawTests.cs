@@ -25,12 +25,12 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     [Fact]
     public void TheUploadPassesArePinned() {
         Assert.Equal(
-            // The world's shadows draw in the residency's upload, ahead of every view (SdfWorldShadows).
-            expected: ["fillers", "upload", "environment", "shadows"],
+            // The posed vertices and the world's shadows draw in the residency's upload, ahead of every view (SdfWorldShadows).
+            expected: ["fillers", "upload", "environment", "pose", "shadows"],
             actual: SdfWorldTables.PassLabels.ToArray()
         );
         Assert.Equal(
-            expected: [WorkClass.Deterministic, WorkClass.PerBackendDeterministic, WorkClass.Deterministic, WorkClass.PerBackendDeterministic],
+            expected: [WorkClass.Deterministic, WorkClass.PerBackendDeterministic, WorkClass.Deterministic, WorkClass.Deterministic, WorkClass.PerBackendDeterministic],
             actual: SdfWorldTables.PassClasses.ToArray()
         );
     }
@@ -92,7 +92,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     public void AViewsCadenceSignatureTracksOnlyItsOwnQuality() {
         using var rig = new Rig();
         var views = new[] { rig.Frame.Views[0], rig.Frame.Views[0] };
-        var frame = rig.Frame with { Views = views };
+        // An authored obscurance profile, without which no view's ambient occlusion switch changes what it shades.
+        var frame = rig.Frame with { Views = views, Settings = rig.Frame.Settings with { AmbientObscurance = new SdfAmbientOcclusion(Radius: 1f, Strength: 1f) } };
         var first = rig.Engine.ViewSignature(frame: frame, view: 0);
 
         Assert.Equal(actual: rig.Engine.ViewSignature(frame: frame, view: 1), expected: first);

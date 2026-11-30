@@ -20,7 +20,10 @@ namespace Puck.SdfVm;
 /// <param name="Lights">The lights the tables packed (<see cref="SdfWorldTables.Lights"/>: the frame's lights and its
 /// screens' face lights), or <see langword="null"/> for the frame's own.</param>
 /// <param name="ShadeDefaultReady">Whether the default program has a published straight-line permutation.</param>
-public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, bool ShadeDefaultReady = false);
+/// <param name="FrameLightCount">The count of the frame's own lights before face lights, or <see langword="null"/> for <c>frame.Lights.Count</c>.</param>
+/// <param name="PosedVertices">The vertices one pose set of the posed vertices holds (<see cref="SdfWorldTables.PosedVertices"/>),
+/// which a view's set starts at that many times its set (<see cref="SdfPoseOverlay.SetOf"/>).</param>
+public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, bool ShadeDefaultReady = false, uint? FrameLightCount = null, uint PosedVertices = 0);
 /// <summary>
 /// Writes what one view's passes read of a frame into an <c>sdf.world</c> pass block: the world values, the view's camera,
 /// the frame's levers, its light count and shadow slots, and its curvature shading, each at the offset the generated
@@ -74,7 +77,7 @@ public static partial class SdfFrameBlock {
     private static readonly int Temporal = Offset(member: SdfWorldPackage.Temporal);
     private static readonly int ImageExtent = Offset(member: SdfWorldPackage.ImageExtent);
     private static readonly int LightCount = Offset(member: SdfWorldPackage.LightCount);
-    private static readonly int LightMask = Offset(member: SdfWorldPackage.LightMask);
+    private static readonly int FrameLightCount = Offset(member: SdfWorldPackage.FrameLightCount);
     private static readonly int OccluderCount = Offset(member: SdfWorldPackage.OccluderCount);
     private static readonly int OccluderMask = Offset(member: SdfWorldPackage.OccluderMask);
     private static readonly int Exposure = Offset(member: SdfWorldPackage.Exposure);
@@ -125,11 +128,11 @@ public static partial class SdfFrameBlock {
     // the instance's temporal sample and the preceding view, laid out by this one writer and copied by name, so every pass
     // reads them as the world passes do.
     internal static void WriteInto(Span<byte> passBlock, ReadOnlySpan<Copy> copies, in SdfPassValues tables, SdfFrame frame, int view,
-        uint width, uint height, SdfTemporalHistory temporal, bool temporalEnabled, SdfWorldResidency residency, UInt128? lightMask = null, UInt128? occluderMask = null) {
+        uint width, uint height, SdfTemporalHistory temporal, bool temporalEnabled, SdfWorldResidency residency, UInt128? occluderMask = null) {
         Span<byte> block = stackalloc byte[SizeBytes];
 
         block.Clear();
-        Write(block: block, tables: tables, frame: frame, view: view, width: width, height: height, lightMask: lightMask, occluderMask: occluderMask);
+        Write(block: block, tables: tables, frame: frame, view: view, width: width, height: height, occluderMask: occluderMask);
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
         WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled);
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
@@ -239,12 +242,10 @@ public static partial class SdfFrameBlock {
     /// <param name="view">The view's index in <see cref="SdfFrame.Views"/>.</param>
     /// <param name="width">The view's render width, in pixels.</param>
     /// <param name="height">The view's render height, in pixels.</param>
-    /// <param name="lightMask">The view's preselected light mask (<see cref="SdfWorldTables.LightMaskOf"/>), or
-    /// <see langword="null"/> to select lights from <paramref name="frame"/> directly.</param>
     /// <param name="occluderMask">The view's preselected occluder mask (<see cref="SdfWorldTables.OccluderMaskOf"/>), or
     /// <see langword="null"/> to select occluders from <paramref name="frame"/> directly.</param>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
-    public static void Write(Span<byte> block, in SdfPassValues tables, SdfFrame frame, int view, uint width, uint height, UInt128? lightMask = null, UInt128? occluderMask = null) {
+    public static void Write(Span<byte> block, in SdfPassValues tables, SdfFrame frame, int view, uint width, uint height, UInt128? occluderMask = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
         SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Blocks);
 
@@ -283,23 +284,22 @@ public static partial class SdfFrameBlock {
         var curvature = lights.Curvature;
 
         WriteUInt32(block: block, offset: LightCount, value: ((uint)lights.Count));
-        UInt128 mask;
-
-        if (lightMask is { } selected) {
-            mask = selected;
-        } else {
-            SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
-            mask = SdfLightSelection.Select(camera: in camera, exposure: (tables.Exposures?.MultiplierOf(view: view) ?? 1f), far: frame.FarDistance, lights: lights);
-        }
-
-        for (var word = 0; (word < 4); word++) {
-            WriteUInt32(block: block, offset: (LightMask + (word * sizeof(uint))), value: BitWords.Word32(mask: mask, word: word));
-        }
+        WriteUInt32(block: block, offset: FrameLightCount, value: (tables.FrameLightCount ?? ((uint)frame.Lights.Count)));
 
         var occluders = frame.Occluders;
-        var occluding = (occluderMask ?? ((occluders.Count > 0)
-            ? SdfLightSelection.SelectOccluders(camera: in camera, exposure: (tables.Exposures?.MultiplierOf(view: view) ?? 1f), far: frame.FarDistance, lightMask: mask, lights: lights, occluders: occluders)
-            : UInt128.Zero));
+        var occluding = UInt128.Zero;
+
+        if (occluderMask is { } givenOccluders) {
+            occluding = givenOccluders;
+        } else if (occluders.Count > 0) {
+            var viewExposure = (tables.Exposures?.MultiplierOf(view: view) ?? 1f);
+            var selected = ((lights.Count <= 256) ? stackalloc int[lights.Count] : new int[lights.Count]);
+
+            SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
+            var selectedCount = SdfLightSelection.Select(camera: in camera, destination: selected, exposure: viewExposure, far: frame.FarDistance, lights: lights);
+
+            occluding = SdfLightSelection.SelectOccluders(camera: in camera, exposure: viewExposure, far: frame.FarDistance, selectedLights: selected[..selectedCount], lights: lights, occluders: occluders);
+        }
 
         WriteUInt32(block: block, offset: OccluderCount, value: ((uint)occluders.Count));
         for (var word = 0; (word < 4); word++) {
@@ -384,12 +384,14 @@ public static partial class SdfFrameBlock {
         WriteFlag(block: block, offset: GeometryOnly, value: quality.GeometryOnly);
         WriteSingle(block: block, offset: ScreenFidelity, value: Math.Clamp(max: 1f, min: 0f, value: snapshot.ScreenFidelity));
         WriteVector3(block: block, offset: StampFade, value: new System.Numerics.Vector3(x: snapshot.StampFade.FirstSlot, y: snapshot.StampFade.SlotCount, z: snapshot.StampFade.Opacity));
-        // A disabled overlay writes zeros, which no slot falls inside (sdfViewPoseSlot).
+        // A disabled overlay writes zeros, which no slot falls inside (sdfViewPoseSlot). The fourth word is the first vertex
+        // of the pose set the upload posed through the view's overlay (SdfMeshPosed).
         var overlay = ((snapshot.PoseOverlay.SlotCount > 0) ? snapshot.PoseOverlay : default);
 
         WriteUInt32(block: block, offset: PoseOverlay, value: ((uint)overlay.FirstSlot));
         WriteUInt32(block: block, offset: (PoseOverlay + sizeof(uint)), value: ((uint)overlay.SlotCount));
         WriteUInt32(block: block, offset: (PoseOverlay + (2 * sizeof(uint))), value: ((uint)overlay.OverlaySlot));
+        WriteUInt32(block: block, offset: (PoseOverlay + (3 * sizeof(uint))), value: (tables.PosedVertices * ((uint)SdfPoseOverlay.SetOf(views: frame.Views, view: view))));
     }
 
 
