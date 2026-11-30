@@ -25,10 +25,12 @@ AGENTS.md rule 2 ranks it below the current instruction.
     `specialist` over Antigravity-written ones; where Codex is available it
     passes over Claude-written areas too. Security, large-context and UI areas
     are Antigravity's strongest fit. A design memo's review can take a second
-    family as an independent critic. While the CPU, GPU and memory foundation
-    is the only focus, AGENTS.md runs no cross-family review passes; the one
-    review that still runs is the hazard review below, which Antigravity takes
-    where it pays.
+    family as an independent critic. Antigravity takes reviews where a review
+    pays, never a review of every change (AGENTS.md). AGENTS.md also says no
+    cross-family reviews run while the CPU, GPU and memory foundation is the
+    only focus; how those two rulings read together is open with the owner, so
+    until the owner answers, the lead decides each review and names in its
+    brief which reading it followed.
   - **Adversarial review** of a change, required only when the change falls in
     a review-only class of
     [hazards](../../../docs/development/hazards.md#silent-invariants). The
@@ -67,10 +69,12 @@ AGENTS.md rule 2 ranks it below the current instruction.
 ## Before launching
 
 Use [verification](../verification/SKILL.md#what-uses-the-gpu) for private CLI
-copies, granted GPU legs and heavy-work leases.
+copies, the lead's GPU legs and heavy-work leases.
 
 - A findings-only pass needs no tree of its own: it reads the revisions the
-  brief names through Git's object commands. A findings-only Codex lane
+  brief names through Git's object commands. An Antigravity lane is the
+  exception: it cannot read or write outside its workspace, so even a
+  findings-only one gets a worktree the lead creates (below). A findings-only Codex lane
   launched read-only (below) writes no file, so it returns its findings in
   full as its final message and the lead saves them from the lane log; one
   launched with write access gets a worktree the lead creates, for the
@@ -81,7 +85,9 @@ copies, granted GPU legs and heavy-work leases.
   nothing for the pass: its fixes are commits on that detached head, and the
   lead puts a local follow-up branch on the verified head for the next batch.
   Never point it at another lane's checkout, and never run two passes in one
-  worktree. Keep the worktree under the checkout's `.claude/worktrees/<name>`.
+  worktree. Keep the worktree under the checkout's `.claude/worktrees/<name>`,
+  except an Antigravity lane's, which the lead creates outside `.claude/` at
+  `.tmp/wt/<lane>` ([its launch](../orchestration/SKILL.md#antigravity-lanes)).
 - Never launch a `--write` pass into a tree a canary, counters or parity run
   builds from: an edit mid-run changes the source state that run reuses. Wait
   for the run to finish or give the pass a separate worktree.
