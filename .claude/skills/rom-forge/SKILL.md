@@ -186,7 +186,10 @@ freshly derived images; there is no committed image or verify mode.
 
 The AGB BIOS derives from C and ARM sources through `AgbFirmwareCompiler` and
 `DerivedBytes`, keyed by sources, deriving code and LLVM identity. A miss needs
-clang and ld.lld from [machine setup](../../../docs/development/contributing.md#setting-up-a-machine);
+clang and ld.lld from [machine setup](../../../docs/development/contributing.md#setting-up-a-machine),
+found by `ChildProcess.FindExecutable` (PATH, standard installations and the
+setup's tool directory overrides, shared with DXC and Rust guests); a missing
+compiler's diagnostic links that setup (`ToolchainBuild.Setup`).
 `puck firmware agb` exports through that same path. Player publishing and
 `world prepare` ship prewarmed caches, so players need neither tool. No binary
 or verify mode compares with repository bytes.

@@ -12,8 +12,9 @@ compatibility core covering every DMG/MGB/SGB/CGB/AGB hardware revision
 snapshots, the instance/fork/pool lifecycle, queued hosts, link groups. The Humble
 Gaming Deck adds the NTSC NES/Famicom console on the same substrate; its master
 tick is distinct from either handheld clock. Read its
-[manual](../../../docs/emulation/hgd/README.md) and run
-`Puck.HumbleGamingDeck.Post` for changes to that core. The current implementation
+[manual](../../../docs/emulation/hgd/README.md) before changing that core; a
+change there is shown working by the filtered `Puck.HumbleGamingDeck.Post`
+stages it reaches, as [step 4](#workflow) describes. The current implementation
 and its Post stages are authoritative; update stale skill guidance in the same
 change.
 
@@ -31,20 +32,12 @@ change.
 - Keep firmware identity separate from startup mode. `MachineBootMode.Fast` skips
   startup without discarding the selected image; AGB still executes runtime BIOS
   services from that image. Explicit low-level diagnostic inputs remain supported.
-- Firmware is a derived cache, never committed. HGB images derive in process
-  (`HgbFirmware.GetImage`, `BootRomBuilder`) and the AGB BIOS through
-  `AgbFirmwareCompiler`, both in `DerivedBytes`, which counts hits, misses and
-  time; an AGB miss needs LLVM clang and ld.lld from
-  [machine setup](../../../docs/development/contributing.md#setting-up-a-machine),
-  found through `ChildProcess.FindExecutable` (PATH, standard installations and
-  the setup's tool directory overrides, shared with DXC and Rust guests); a
-  missing compiler's diagnostic links that setup (`ToolchainBuild.Setup`). A
-  machine preparation failure becomes that instance's named refusal
-  (`MachineLease.Refused`), never a World boot failure
-  (`WorldMachineHost.TryPrepareInstances`), and the next rebuild (`world.reload`)
-  prepares it again. Player publishing and `world prepare` prewarm the cache, so
-  shipped players need no compiler. [rom-forge](../rom-forge/SKILL.md#boot-roms)
-  maps the generators.
+- Firmware is a derived cache, never committed;
+  [rom-forge](../rom-forge/SKILL.md#boot-roms) maps its generators, toolchain
+  and prewarming. A machine preparation failure (a missing compiler included)
+  becomes that instance's named refusal (`MachineLease.Refused`), never a World
+  boot failure (`WorldMachineHost.TryPrepareInstances`), and the next rebuild
+  (`world.reload`) prepares it again.
 - Keep floating point and host timing beyond a one-way presentation seam.
 - Express console differences through capability gates (a named question on
   `ConsoleModelExtensions`), not forked SM83 cores and not a revision switch inside
@@ -77,8 +70,8 @@ change.
   frame per part that completed one. A core states whether `RunCycles` carries
   an instruction's overshoot into the next budget (`CarriesBudgetOvershoot`):
   get it wrong and every divided segment drifts from the whole one. The shared
-  `queued-host-segment-parts` stage is the judge, and a new core, or a change
-  to a core's run loop or frame timing, runs it.
+  `queued-host-segment-parts` stage is the judge of a new core, or of a change
+  to a core's run loop or frame timing (run or requested as step 4 says).
 
 Each is detailed in [references/hardware-and-oracles.md](references/hardware-and-oracles.md).
 
