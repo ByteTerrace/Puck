@@ -170,7 +170,7 @@ public sealed class ShadeLoweringTests {
         var program = Compile(text: World("roughness = material.roughness * 0.5"));
         var previous = 0UL;
 
-        for (uint lights = 0; (lights <= SdfShadeProgram.MaxLights); lights++) {
+        for (uint lights = 0; (lights <= SdfShadeProgram.MaxLightWalk); lights++) {
             var work = program.PixelWork(lights: lights);
 
             Assert.True(condition: (work >= previous));
@@ -252,7 +252,7 @@ public sealed class ShadeLoweringTests {
         var sweep = SdfShadeProgram.Compile(new("sweep", [], [new(SdfShadePhase.Surface, "roughness", new("shape", [new("input", Name: "surface.position")], Shape: new(SdfSolidPrimitive.Sweep, Curve: curve)))]));
         Assert.Equal(2, sweep.Phases[0].Count);
         Assert.True(sweep.Costs[0] > SdfShadeProgram.MaxOps);
-        Assert.True(sweep.PixelWork(SdfShadeProgram.MaxLights) * 128UL <= SdfShadeProgram.MaxWork);
+        Assert.True(sweep.PixelWork(SdfShadeProgram.MaxLightWalk) * 128UL <= SdfShadeProgram.MaxWork);
         var shapes = Enumerable.Range(0, 4).Select(i => new SdfShadeExpression("shape", [new("+", [
             new("input", Name: "light.position"), new("constant", Type: SdfShadeType.Float3, Bits: [BitConverter.SingleToUInt32Bits(i), 0, 0])])],
             Shape: new(SdfSolidPrimitive.Sweep, Curve: curve))).ToArray();

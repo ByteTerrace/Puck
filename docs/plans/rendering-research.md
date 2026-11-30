@@ -1337,9 +1337,9 @@ lights and the sky if it does not fit.
 
 **Evidence.** Checked: the reuse condition, how the scheduler's predicted
 cost differs from what the kernel tests, the range formula, and the sky's
-three renderers. A frame's light table holds at most 128 lights
-(`SdfLights.MaxLights`), so research on many lights is owed only when a
-place authors more than that. Not checked: the
+three renderers. A frame's light table (`SdfLights`) grows without a fixed cap via host grid
+binning (`SdfLightGrid`) and depth-clustered light lists; local spot-light
+shadows remain in the illumination plan. Not checked: the
 memory figures are arithmetic, and the nearest shipped relative
 (Assassin's Creed Shadows) is a reviewer's reading of the deck.
 
@@ -2011,8 +2011,8 @@ What the code shows for the rows a review corrected:
   therefore drawn whether or not anyone can see it.
 
 Checked for this table: each symbol above, the flow layer's one velocity
-(`PaletteFlowDocument`), the eye inside a glass solid pairing with nothing
-(`sdf-glass.hlsli`), and the light count (`SdfLights.MaxLights`). Gap 8's
+(`PaletteFlowDocument`), and the eye inside a glass solid pairing with nothing
+(`sdf-glass.hlsli`). Gap 8's
 cause was read in the code and reproduced at compile time by its design
 ([moving blends](moving-blends.md#what-the-gap-is-in-the-code)). Not
 checked: the thin-tip limit and the unblended paint, which are the modeling

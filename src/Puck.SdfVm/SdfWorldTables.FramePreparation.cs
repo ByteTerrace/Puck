@@ -230,6 +230,7 @@ public sealed partial class SdfWorldTables {
         DebugOptions: DebugOptions,
         Exposures: ViewExposures,
         Field: m_fieldValues,
+        FrameLightCount: (uint)m_faceLightBase,
         InstanceMaskWordCount: InstanceMaskWordCount,
         Lights: m_shadedLights,
         MeshDraws: (m_hitBoundForced ? 0u : MeshDrawCount),

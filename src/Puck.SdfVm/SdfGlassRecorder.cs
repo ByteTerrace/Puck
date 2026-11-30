@@ -109,7 +109,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         m_owner.RecordHits(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassShade, tables: tables);
         SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: FrameCopies, tables: tables.PassValues, frame: frame, view: index,
             width: recording.RenderWidth, height: recording.RenderHeight, temporal: m_owner.SkyTemporalOf(instance: m_context.Instance), temporalEnabled: m_temporal, residency: residency,
-            lightMask: tables.GlassLightMaskOf(frame: frame, view: index), occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
+            occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
         // A pane traces the views' mirror ray only where the fragment hands it the pyramid, at the views' step budget, and
         // reads its hit from the history planes, which follow the output extent.
         var reflects = (m_reflectionsOutput >= 0);
@@ -128,7 +128,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         }
         // The plan whose job widths the glass tiles pass wrote this pass's arguments at.
         m_shadePlan = m_owner.ShadePlanOf(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
-            tableLights: tables.Lights.Count, lightMask: tables.GlassLightMaskOf(frame: frame, view: index), glass: true);
+            tableLights: tables.Lights.Count, selectedLights: tables.SelectedLightCountOf(frame: frame, view: index, glass: true), glass: true);
         var selection = m_shade.RecordSelection(recording.Slot, residency, m_shadePlan, glass: true);
         var singleShade = tables.GlassSingleShade(frame: frame, selection: selection.Programs);
 

@@ -910,12 +910,12 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // binned view's bins pass commits the views plan, which bins only while the view's residency shades in bins
     // (SdfWorldResidency.ShadesInBins) and is unsplit otherwise; the glass tiles pass commits the glass plan, unsplit and
     // priced for every interface a glass pixel shades.
-    internal SdfShadeDispatch CommitShadePlan(string instance, SdfFrame frame, uint width, uint height, int tableLights, UInt128 lightMask, bool glass = false) {
+    internal SdfShadeDispatch CommitShadePlan(string instance, SdfFrame frame, uint width, uint height, int tableLights, int selectedLights, bool glass = false) {
         var entry = Refresh(instance: instance);
         var residency = entry.View?.Residency;
         var glassPrograms = (glass ? residency?.Tables?.GlassShadePrograms(frame: frame) : null);
         var plan = SdfShadeDispatch.For(previous: (glass ? entry.GlassPlan : entry.ShadePlan), frame: frame, glass: glass, height: height, tableLights: tableLights,
-            lightMask: lightMask, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: (!glass && (residency?.ShadesInBins ?? false)),
+            selectedLights: selectedLights, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: (!glass && (residency?.ShadesInBins ?? false)),
             glassPrograms: glassPrograms);
 
         if (glass) { entry.GlassPlan = plan; } else { entry.ShadePlan = plan; }
@@ -925,9 +925,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // advances by the widths the arguments hold even while that pass stands (a views or glass shading pass re-records alone
     // when only an input the arguments' writer does not read changed, and a publication changes the selection's pricing
     // without re-rendering either).
-    internal SdfShadeDispatch ShadePlanOf(string instance, SdfFrame frame, uint width, uint height, int tableLights, UInt128 lightMask, bool glass = false) =>
+    internal SdfShadeDispatch ShadePlanOf(string instance, SdfFrame frame, uint width, uint height, int tableLights, int selectedLights, bool glass = false) =>
         ((glass ? Refresh(instance: instance).GlassPlan : Refresh(instance: instance).ShadePlan) ??
-            CommitShadePlan(frame: frame, glass: glass, height: height, instance: instance, lightMask: lightMask, tableLights: tableLights, width: width));
+            CommitShadePlan(frame: frame, glass: glass, height: height, instance: instance, selectedLights: selectedLights, tableLights: tableLights, width: width));
     /// <summary>Gets the shading submissions of the package's released recorders, which its next frame completes unless
     /// a device loss comes first.</summary>
     public SdfShadeReleases ShadeReleases { get; } = new();

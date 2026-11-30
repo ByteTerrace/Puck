@@ -284,7 +284,7 @@ memory in the views kernel (the material's paint stops and weathering stages,
 the volume ramp) and the sky kernel (its upper-run summaries and the star
 spectrum table) until every such loop unrolled to a constant index, then none.
 Read local memory on each backend separately. A runtime index into a vector,
-a constant-buffer one included (`passGroup.lightMask[i >> 5]`, a float4 of
+a constant-buffer one included (`passGroup.occluderMask[i >> 5]`, a float4 of
 slot visibilities), makes DXC copy the vector into a local array on every
 evaluation: inside the views light walk that was PIX's 21 million local-memory
 sectors a frame. Pick the component with `sdfComponent`

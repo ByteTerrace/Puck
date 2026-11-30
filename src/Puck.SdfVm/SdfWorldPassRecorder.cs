@@ -32,6 +32,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.Views => m_view.Residency.SkyDetails.Labels,
         SdfWorldPackage.Parts.ViewsProbes => ProbeDetails,
         SdfWorldPackage.Parts.GlassProbes => GlassProbeDetails,
+        SdfWorldPackage.Parts.ViewsFilter => FilterDetails,
         SdfWorldPackage.Parts.ViewsBins => BinDetails,
         _ => [],
     };
@@ -42,6 +43,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         "history-no-camera-grid", "history-geometry", "history-reach", "history-plane", "history-facing",
         "history-window", "history-empty", "history-projection",
     ];
+    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights"];
     private static readonly string[] BinDetails = ["no-program", "program"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.
     private static readonly string[] ScratchMembers = [
@@ -544,7 +546,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             block: recording.PassBlock,
             frame: frame,
             height: height,
-            lightMask: tables.LightMaskOf(frame: frame, view: view),
             occluderMask: tables.OccluderMaskOf(frame: frame, view: view),
             tables: tables.PassValues,
             view: view,
@@ -694,12 +695,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             case SdfWorldPackage.Parts.Views: {
                     // The views kernels are the residency's shading selection, pinned for this recording's submission. A
                     // binned graph's plan is the one whose arguments its bins pass last wrote (ShadePlanOf).
-                    var lightMask = tables.LightMaskOf(frame: residency.Frame!, view: m_view.View);
+                    var selectedLights = tables.SelectedLightCountOf(frame: residency.Frame!, view: m_view.View);
 
                     m_shadePlan = (m_binned
-                        ? m_owner.ShadePlanOf(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count, lightMask: lightMask)
+                        ? m_owner.ShadePlanOf(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count, selectedLights: selectedLights)
                         : SdfShadeDispatch.For(previous: m_shadePlan, frame: residency.Frame!, width: recording.Width, height: recording.Height,
-                            tableLights: tables.Lights.Count, lightMask: lightMask, glass: false, tier: residency.ShadeTier));
+                            tableLights: tables.Lights.Count, selectedLights: selectedLights, glass: false, tier: residency.ShadeTier));
                     m_decided.Selection = m_shade.RecordSelection(plan: m_shadePlan, residency: residency, slot: recording.Slot);
                     break;
                 }
@@ -711,7 +712,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 }
             case SdfWorldPackage.Parts.ViewsBins: {
                     var plan = m_owner.CommitShadePlan(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count,
-                        lightMask: tables.LightMaskOf(frame: residency.Frame!, view: m_view.View));
+                        selectedLights: tables.SelectedLightCountOf(frame: residency.Frame!, view: m_view.View));
 
                     SdfFrameBlock.WriteShadeBins(block: recording.PassBlock, plan: plan);
                     break;

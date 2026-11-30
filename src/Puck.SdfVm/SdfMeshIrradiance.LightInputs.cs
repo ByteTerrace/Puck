@@ -73,8 +73,8 @@ public sealed partial class SdfMeshIrradiance {
             for (var i = 0; i < after.Directions.Length; i++) {
                 var light = after.Directions[i];
                 var index = lighting.LightIndices[i];
-                if (!light.CastsShadow || light.Direction == before.Directions[i].Direction || index >= 32 * SdfMeshIrradianceProbe.LightWords) { continue; }
-                var visible = (probe.Lights[index >> 5] & (1u << (index & 31))) != 0;
+                if (!light.CastsShadow || light.Direction == before.Directions[i].Direction) { continue; }
+                var visible = SdfMeshIrradianceProbe.SeesLight(probeLights: probe.Lights, lightIndex: index);
                 if (!visible || !scene.PointsOutside(center + probe.Offset, light.Direction)) {
                     chord = MathF.Max(chord, Vector3.DistanceSquared(before.Directions[i].Direction, light.Direction));
                 }

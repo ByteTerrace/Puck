@@ -150,7 +150,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         var frame = residency.Frame!;
         var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
         var plan = m_owner.CommitShadePlan(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
-            tableLights: tables.Lights.Count, lightMask: tables.GlassLightMaskOf(frame: frame, view: index), glass: true);
+            tableLights: tables.Lights.Count, selectedLights: tables.SelectedLightCountOf(frame: frame, view: index, glass: true), glass: true);
 
         WriteJobs(block: recording.PassBlock, width: plan.JobWidth, count: (uint)plan.Jobs.Count);
         BindPorts(recording: in recording, set: set, tables: tables, sums: tables.DummyBuffer, tiles: recording.Outputs[0].Buffer!, arguments: recording.Outputs[1].Buffer!,

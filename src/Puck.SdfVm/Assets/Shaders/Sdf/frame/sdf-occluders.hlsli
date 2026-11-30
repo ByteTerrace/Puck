@@ -2,8 +2,8 @@
 // capsule or box standing in for a creation, which takes away the share of a surface's ambient and indirect light its
 // covered hemisphere holds and casts a soft shadow toward a ranged light (a point, spot, line or face light). A view walks the
 // occluders of its mask (the pass block's occluderMask, SdfLightSelection), which a views tile narrows to those reaching
-// its hit points (sdfViewsTileLights) and glass to those reaching its wave's (sdfWaveLightMasks), by the set bits, as it
-// walks lights; a view whose mask is empty reads no record.
+// its clusters' hit points and kept light lists (sdfViewsTileLights) and glass to those reaching its tile's
+// (sdfGlassTileLights), by the set bits; a view whose mask is empty reads no record.
 //
 // The invariant every mask rests on: an occluder adds nothing at a point where neither of its terms reaches. Its ambient
 // term is scaled by the window a point light's falloff eases to zero by (sdfLightWindow over the distance to the center

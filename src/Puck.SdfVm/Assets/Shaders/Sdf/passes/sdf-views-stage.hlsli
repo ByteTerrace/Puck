@@ -74,7 +74,7 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     // The view's mode is uniform across the group, so every lane of an unsplit kernel reaches the tile's barriers or none
     // does. A screen's face walks no light (sdfLightStage), so it joins neither the tile's boxes nor its seen lights; the
     // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl).
-    SdfLightMasks lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+    SdfLightList lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
 
     // All lanes have passed the unsplit tile's barriers. Only the permutation owning this pixel may shade or store it.
     shadesPixel = shadesPixel && sdfShadeOwnsMaterial(s.hit ? material : -1);

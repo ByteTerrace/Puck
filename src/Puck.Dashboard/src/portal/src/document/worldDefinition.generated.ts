@@ -13760,7 +13760,7 @@ export type WorldRenderLightTube = {
 
 export type WorldRenderLighting = {
   /**
-   * The lights, at most SdfLights.MaxLights, in authored order; each view shades only those that can reach what it shows (SdfLightSelection). Shadow-capable directionals compete for the quality row's shadow slots by mode and tick-resolved luminance.
+   * The lights in authored order; each view shades only those that can reach what it shows (SdfLightGrid and SdfLightSelection). Shadow-capable directionals compete for the quality row's shadow slots by mode and tick-resolved luminance.
    */
   lights?: (WorldRenderLight | null)[] | null;
   /**

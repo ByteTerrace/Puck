@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Abstractions.Cameras;
+using Puck.Maths;
 using Xunit;
 
 namespace Puck.SignedDistance.Tests;
@@ -113,14 +114,21 @@ public sealed class SdfPhotometryLawTests {
         Point(index: 8, position: new Vector3(x: 0f, y: 0f, z: -10f), range: 0f);
         lights.Count = 9;
 
+        int[] SelectedAt(float exposure) {
+            var buffer = new int[lights.Count];
+            var count = SdfLightSelection.Select(camera: in camera, destination: buffer, exposure: exposure, far: 100f, lights: lights);
+
+            return buffer[..count];
+        }
+
         // Ahead, wrapping the eye, a directional and a light riding a transform are shaded; one behind past its range, a
         // dark directional, an occluder row's place, which lights nothing, and a light of no range are not.
-        Assert.Equal(expected: ((UInt128)0b0_0010_1101), actual: SdfLightSelection.Select(camera: in camera, exposure: 1f, far: 100f, lights: lights));
+        Assert.Equal(expected: [0, 2, 3, 5], actual: SelectedAt(exposure: 1f));
         // A far plane before a light's sphere leaves it out.
         Assert.False(condition: SdfLightSelection.Reaches(camera: in camera, exposure: 1f, far: 5f, light: lights[0]));
         // A view exposed so dimly that the light wrapping the eye gives a white surface past 1.6 m less than the cutoff
         // leaves it out: its reach there no longer holds the eye, and it lies behind the view.
-        Assert.Equal(expected: ((UInt128)0b0_0010_1001), actual: SdfLightSelection.Select(camera: in camera, exposure: 0.01f, far: 100f, lights: lights));
+        Assert.Equal(expected: [0, 3, 5], actual: SelectedAt(exposure: 0.01f));
         Assert.Equal(expected: (SdfPhotometry.RangeOf(exposure: 0.01f, weight: 1f) * (1f + SdfLightSelection.CutoffMargin)), actual: SdfLightSelection.ReachAt(exposure: 0.01f, light: lights[2]));
 
         void Point(int index, Vector3 position, float range) =>
@@ -139,7 +147,7 @@ public sealed class SdfPhotometryLawTests {
         // No strength, or no reach, adds nothing and is refused.
         Assert.False(condition: occluders.TryAdd(occluder: new SdfOccluder { Center = Vector3.Zero, Radius = 1f, Reach = 2f }));
         Assert.False(condition: occluders.TryAdd(occluder: new SdfOccluder { Center = Vector3.Zero, Radius = 1f, Strength = 1f }));
-        Assert.Equal(expected: ((UInt128)0b101), actual: SdfLightSelection.SelectOccluders(camera: in camera, exposure: 0f, far: 100f, lightMask: UInt128.Zero, lights: new SdfLights(), occluders: occluders));
+        Assert.Equal(expected: ((UInt128)0b101), actual: SdfLightSelection.SelectOccluders(camera: in camera, exposure: 0f, far: 100f, selectedLights: [], lights: new SdfLights(), occluders: occluders));
 
         // An occluder behind the view whose shadow toward a lamp behind it falls before the view is kept for that shadow,
         // and only while the view shades the lamp.
@@ -147,9 +155,10 @@ public sealed class SdfPhotometryLawTests {
         var behind = new SdfOccluders();
 
         lamp.Set(index: 0, light: new SdfLight(Color: Vector3.One, Direction: new Vector3(x: 0f, y: 0f, z: 12f), Kind: SdfLightKind.Point, Param: 30f, Shadows: false, Weight: 1f));
+        lamp.Count = 1;
         Assert.True(condition: behind.TryAdd(occluder: new SdfOccluder { Center = new Vector3(x: 0f, y: 0f, z: 10f), Radius = 1f, Reach = 2f, Shadow = 1f }));
-        Assert.Equal(expected: UInt128.Zero, actual: SdfLightSelection.SelectOccluders(camera: in camera, exposure: 0f, far: 100f, lightMask: UInt128.Zero, lights: lamp, occluders: behind));
-        Assert.Equal(expected: UInt128.One, actual: SdfLightSelection.SelectOccluders(camera: in camera, exposure: 0f, far: 100f, lightMask: UInt128.One, lights: lamp, occluders: behind));
+        Assert.Equal(expected: UInt128.Zero, actual: SdfLightSelection.SelectOccluders(camera: in camera, exposure: 0f, far: 100f, selectedLights: [], lights: lamp, occluders: behind));
+        Assert.Equal(expected: UInt128.One, actual: SdfLightSelection.SelectOccluders(camera: in camera, exposure: 0f, far: 100f, selectedLights: [0], lights: lamp, occluders: behind));
 
         Assert.Equal(expected: SdfOccluderShape.Sphere, actual: SdfOccluder.Fit(fit: SdfOccluderFit.Auto, high: new Vector3(x: 0.5f, y: 1.1f, z: 0.5f), low: new Vector3(x: -0.5f, y: 0f, z: -0.5f))!.Value.Shape);
         var capsule = SdfOccluder.Fit(fit: SdfOccluderFit.Auto, high: new Vector3(x: 0.4f, y: 2f, z: 0.25f), low: new Vector3(x: -0.4f, y: 0f, z: -0.25f))!.Value;
@@ -160,5 +169,92 @@ public sealed class SdfPhotometryLawTests {
         Assert.Equal(expected: (1f - capsule.Radius), actual: capsule.AxisX.Y, precision: 5);
         Assert.Equal(expected: SdfOccluderShape.Box, actual: SdfOccluder.Fit(fit: SdfOccluderFit.Auto, high: new Vector3(x: 0.32f, y: 0.14f, z: 0.24f), low: new Vector3(x: -0.32f, y: 0f, z: -0.24f))!.Value.Shape);
         Assert.Null(SdfOccluder.Fit(fit: SdfOccluderFit.Auto, high: Vector3.One, low: new Vector3(x: 0f, y: 1f, z: 0f)));
+    }
+    [Fact]
+    public void ALightGridBinsHundredsOfLightsAndVisitsEachMultiCellLightOnce() {
+        var lights = new SdfLights();
+
+        lights.Set(index: 0, light: new SdfLight(Color: Vector3.One, Direction: Vector3.UnitY, Kind: SdfLightKind.Directional, Param: 0f, Shadows: false, Weight: 1f));
+        lights.Set(index: 1, light: new SdfLight(Color: Vector3.One, Direction: new Vector3(x: 10f, y: 1f, z: 0f), DynamicSlot: 0, Kind: SdfLightKind.Point, Param: 4f, Shadows: false, Weight: 1f));
+        lights.Set(index: 2, light: new SdfLight(Color: Vector3.One, Direction: new Vector3(x: 128f, y: 4f, z: 0f), Kind: SdfLightKind.Point, Param: 500f, Shadows: false, Weight: 10f));
+        for (var i = 0; (i < 512); i++) {
+            lights.Set(index: (3 + i), light: new SdfLight(
+                Color: Vector3.One,
+                Direction: new Vector3(x: (i * 0.5f), y: 1.5f, z: ((i % 4) * 2f)),
+                Kind: SdfLightKind.Point,
+                Param: 3.5f,
+                Shadows: ((i % 8) == 0),
+                Weight: 5f
+            ));
+        }
+        lights.Count = 515;
+
+        Assert.Equal(expected: 515, actual: lights.Count);
+
+        var grid = new SdfLightGrid();
+        var words = grid.Build(lights: lights);
+
+        // Directional, dynamic-slot and wide fill lights stay in the global prefix; the 512 local lamps are binned.
+        Assert.Equal(expected: 3, actual: grid.GlobalCount);
+        Assert.Equal(expected: [0u, 1u, 2u], actual: words.Slice(start: SdfLightGrid.HeaderWords, length: 3).ToArray());
+
+        var origin = new Vector3(
+            x: BitConverter.UInt32BitsToSingle(value: words[2]),
+            y: BitConverter.UInt32BitsToSingle(value: words[3]),
+            z: BitConverter.UInt32BitsToSingle(value: words[4])
+        );
+        var invCellSize = new Vector3(
+            x: BitConverter.UInt32BitsToSingle(value: words[5]),
+            y: BitConverter.UInt32BitsToSingle(value: words[6]),
+            z: BitConverter.UInt32BitsToSingle(value: words[7])
+        );
+        var boxLow = new Vector3(x: 60f, y: 0f, z: -1f);
+        var boxHigh = new Vector3(x: 66f, y: 3f, z: 5f);
+        var queryLow = SdfLightGrid.QuantizeCell(point: boxLow, origin: origin, invCellSize: invCellSize, dims: grid.Dimensions);
+        var queryHigh = SdfLightGrid.QuantizeCell(point: boxHigh, origin: origin, invCellSize: invCellSize, dims: grid.Dimensions);
+        var cellsBase = (SdfLightGrid.HeaderWords + grid.GlobalCount);
+        var entriesBase = (cellsBase + (((grid.Dimensions.X * grid.Dimensions.Y) * grid.Dimensions.Z) + 1));
+        var visited = new List<int> { 0, 1, 2 };
+
+        for (var z = queryLow.Z; (z <= queryHigh.Z); z++) {
+            for (var y = queryLow.Y; (y <= queryHigh.Y); y++) {
+                for (var x = queryLow.X; (x <= queryHigh.X); x++) {
+                    var cell = (X: x, Y: y, Z: z);
+                    var cellIdx = BoxCells3.IndexOf(dims: grid.Dimensions, cell: cell);
+                    var start = (entriesBase + (int)words[cellsBase + cellIdx]);
+                    var end = (entriesBase + (int)words[(cellsBase + cellIdx) + 1]);
+
+                    for (var e = start; (e < end); e++) {
+                        var (lightIndex, itemLow) = SdfLightGrid.UnpackEntry(entry: words[e]);
+
+                        if (BoxCells3.IsFirstVisit(cell: cell, queryLow: queryLow, itemLow: itemLow)) {
+                            visited.Add(item: lightIndex);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Every visited candidate is unique, a small local fraction of the 515 lights, and is a superset of every light
+        // whose sphere meets the query box.
+        Assert.Equal(expected: visited.Distinct().Count(), actual: visited.Count);
+        Assert.InRange(actual: visited.Count, low: 10, high: 64);
+
+        var candidateSet = visited.ToHashSet();
+
+        for (var idx = 0; (idx < lights.Count); idx++) {
+            var light = lights[idx];
+
+            if (!light.IsRanged || light.RidesSlot) {
+                Assert.Contains(expected: idx, collection: candidateSet);
+                continue;
+            }
+
+            var nearest = Vector3.Max(value1: Vector3.Max(value1: (boxLow - light.Direction), value2: (light.Direction - boxHigh)), value2: Vector3.Zero);
+
+            if (nearest.LengthSquared() <= (light.Param * light.Param)) {
+                Assert.Contains(expected: idx, collection: candidateSet);
+            }
+        }
     }
 }

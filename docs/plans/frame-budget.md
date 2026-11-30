@@ -39,7 +39,7 @@ the debug world does not hold.
 The main view's rows are `world.gpu-timing` at the stage with the camera
 standing and the route's chapter means moving; the others are the route's.
 The `views-probes`, `surface` and `resolve` rows are readings of the kernels
-before steps 1, 3 and 5 changed them, and none has been read since.
+before steps 1 and 2 and the reconstruction changed them, and none has been read since.
 
 Ink's share is taken from shading, where the outline it replaced read its
 neighbours. Its row is the difference `SDF_VIEWS_OMIT_INK` makes
@@ -280,12 +280,12 @@ only some pixels need lies in a pool, not in every pixel's record.
 
 | Input | Resolved by | Record |
 |---|---|---|
-| Indirect light and traced-light visibility | `views-probes` | A slot: blended cubes, the lights' agreement, the lights the corners disagree on (`sdf-views-probes.hlsli`) |
+| Indirect light and traced-light visibility | `views-probes` | A slot: blended cubes, the corners' total weight, and the occluded traced lights (`sdf-views-probes.hlsli`) |
 | Lights that reach a sample | `views-filter`, by cluster | A list of light indices a cluster, any count |
 | Shadow visibility | `surface`, after a classification by each layer's block bounds, which the shadow upload reduces (`sdfMeshShadowClass`) | The record's shadow word |
 | The reflected scene on screen | `views-reflections`, in a reflecting temporal view | Four words a cell of one ray: the colour its mirror ray reached in the preceding frame's history colour with the air the composite added there, the shares the screen and the open sky answer, and the representative's tangent plane, by which views blends the cells about a pixel (`passes/sdf-views-reflections.hlsli`) |
 | The reflected environment | The environment node | A prefiltered map, one lookup a roughness |
-| Reconstruction's sample (motion, air) | The views pass's epilogue for the air, the surface pass for motion | One record a render pixel; the air is built (`SdfWorldPackage.SampleAir`), motion is step 6 |
+| Reconstruction's sample (motion, air) | The views pass's epilogue for the air, the surface pass for motion | One record a render pixel; the air is built (`SdfWorldPackage.SampleAir`), motion is step 5 |
 
 Indirect light is the first input built this way. Before it, 1.6 ms of the
 views pass at the stage was the code that read a gather's sixteen corners,
@@ -392,34 +392,31 @@ history colour's only writer.
 
 ### Lights at a city's scale
 
-The lights table holds `SdfLights.MaxLights` records, and every structure that
-selects lights is a mask of that many bits: a view's (`SdfWorldPackage.LightMask`),
-a tile's (`SdfWorldPackage.ShadeTileLightWords`), a probe's traced lights
-(`SdfMeshIrradianceProbe.LightWords`) and a slot's agreement. The resident
-screens' and emitter faces' face lights share the table after the frame's own
-(`SdfWorldTables.Lights`), so a slot past it lights nothing
-(`sdf.screens.face-lights-dropped`) and this replacement lifts their bound too.
-Cost follows the lights a tile keeps, which is the right shape, but nothing can
-name a light past the table. The replacement, in the order that keeps each step
-runnable:
+The lights table (`SdfLights`), the shadow selection (`WorldShadowAllocator`,
+`WorldShadowSelection`) and the resident screens' and emitter faces' face lights
+(`SdfWorldTables.Lights`) grow to any count without fixed-width masks:
 
-1. **Lists for the walk.** The filter pass writes each cluster's lights as
-   indices into a list buffer (a count and an offset a cluster, the entries
-   packed after a prefix sum, as `views-bins` does for tiles); the walk reads
-   the list. Clusters split a tile by depth, as the tile's two boxes do
-   (`sdfViewsTileLights`). The table grows to any size, and a cluster pays for
-   its own lights.
-2. **Selection ahead of the tiles.** At 500 lights a tile cannot test every
-   light. The host bins lights into a world grid as it stages them
-   (`SdfLightSelection`), and a tile tests the lights of the cells its boxes
-   meet.
-3. **Traced visibility without a bit a light.** A probe keeps the nearest
-   traced lights by index with a visibility each, and a slot's agreement
-   becomes the same list. A light past the list is unoccluded there and named
-   in the counters, never dropped silently
+1. **Lists for the walk.** The filter pass (and the unsplit views kernel in its
+   own group) writes each depth-split 8×8 cluster's lights as indices (`SdfLightList`,
+   packed into the view's light-index pool after a group prefix sum via
+   `Shared/prefix-sum.hlsli`); opaque and glass walks iterate the list directly,
+   with glass compacting its 8×8 tile's reaching lights below `frameLightCount`
+   (`sdfGlassTileLights`).
+2. **Selection ahead of the tiles.** As the host packs `SdfWorldTables.Lights`,
+   `SdfLightGrid` bins static and dynamic ranged lights into a bounded 3D CSR
+   world grid (`BoxCells3`), keeping directional, slot-carried and wide fill
+   lights in a global prefix; each tile tests only the global prefix and the
+   cells its boxes meet (`lights-dropped` and `cluster-lights` on
+   `sdf.world$views-filter`).
+3. **Traced visibility without a bit a light.** Each probe keeps up to
+   `SdfMeshIrradianceProbe.TracedLights` (16) nearest traced lights by index
+   with a visibility bit each, leaving any reaching light past the list
+   unoccluded and counted (`sdf.mesh-gi.traced-lights-overflow`), and each
+   lookup slot stores `allWeight` plus up to `SdfViewsProbeListedLights` (12)
+   occluded traced lights (`lights-rounded` on `sdf.world$views-probes`)
    ([the light lists decision](illumination.md#5-light-lists-area-lights-and-budgeted-local-shadows)).
-4. **Local shadows** for spot lights (headlights) from the budgeted atlas the
-   same decision describes.
+4. **Local shadows** (still to build) for spot lights (headlights) from the
+   budgeted atlas the same decision describes.
 
 ### Nested views by their footprint
 
@@ -485,22 +482,7 @@ pass's cost. Then the time:
    about 68 MiB at 2560 by 1440 by a reading of 21 MiB at 1280 by 900, and no
    cell shows in the hall or along the walk into it. Check, in the quiet
    window: `views-probes` under 0.8 ms at the stage and moving.
-2. **Light lists.** As above, as one change: a list in place of a tile's mask
-   moves nothing while the tile's test still fills a mask of the table's
-   width in group memory (`sdfViewsLightTile`), so the lists land with the
-   host's grid, which hands a tile the lights of the cells its boxes meet.
-   What holds the width today, each to be replaced in that change: the pass
-   block's `lightMask` and `SdfLightSelection`'s `UInt128`; a tile's eight
-   words (`SdfWorldPackage.ShadeTileLightWords`) and the walk's mask words
-   (`SdfLightWalk`); the unsplit kernels' group masks; a probe's four words of
-   traced bits and a slot's agreement (`SdfMeshIrradianceProbe.LightWords`,
-   `sdfMeshLightAgreement`); and the document's bound, the shadow
-   allocator's and the selection's fixed arrays (`WorldDefinitionValidator`,
-   `WorldShadowAllocator`, `WorldShadowSelection`). Check: the walk's visits
-   a pixel are unchanged in the debug world; `SdfLights.MaxLights` is gone; a
-   row of 512 point lights renders with each cluster's list holding only its
-   own.
-3. **The shadow classes' time.** A receiver's shadow is classified before it is
+2. **The shadow classes' time.** A receiver's shadow is classified before it is
    filtered ([the reference](../rendering/sdf/reference/shading-ao-shadows.md#shadows),
    `sdfMeshShadowClass`): each layer pair keeps, for every block of 32 texels a
    side, the layer's fitted plane and the least and greatest depth off it over
@@ -519,7 +501,7 @@ pass's cost. Then the time:
    `shadows` line, whose `blocks…in…` counts say how many blocks each entry
    reduced in how many dispatches, beside the pass's measured time under a
    turning sun.
-4. **A prefiltered environment, if its share is the environment's.** The
+3. **A prefiltered environment, if its share is the environment's.** The
    environment node writes the reflected sky, its panels included, at a few
    roughness levels; views takes one lookup. Read first what
    `SDF_VIEWS_OMIT_REFLECTION` removes, since the switch also compiles out the
@@ -535,7 +517,7 @@ pass's cost. Then the time:
    edge is then as sharp as a map texel, about three degrees, where views
    evaluates it exactly today, so a sky that authors panels keeps the loop
    for a mirror. Check: `SDF_VIEWS_OMIT_REFLECTION` removes under 0.4 ms.
-5. **The reflection pass's time.** `views-reflections` traces one mirror ray a
+4. **The reflection pass's time.** `views-reflections` traces one mirror ray a
    2 by 2 block of the render extent where the device table asks for half
    (`reflections { cell: 2 }`), its representative turning through the block's
    pixels, marched through the pyramid pass's nearest-depth chain
@@ -548,7 +530,7 @@ pass's cost. Then the time:
    bounded thickness, would skip more. Check, in the quiet window:
    `views-reflections` under 0.5 ms in the hall, and its `texels.written` and
    `march.steps` counts.
-6. **Motion in the sample record.** The history surface holds three words and
+5. **Motion in the sample record.** The history surface holds three words and
    the window nine ([reconstruction](#reconstruction)); the resolve reads one
    sample's air a pixel and no air in its tile. What is left: each render
    pixel's motion is written where the hit is resolved (the surface pass reads
@@ -633,22 +615,27 @@ pass's cost. Then the time:
    the glass's tiles, `slots-claimed` at the tiles it wrote in and
    `tiles-unslotted` at zero outside the frames just after
    `world.counters sdf.glass` counts a grow.
-9. **Read what the slots give up.** A slot lists at most eight lights its
-    corners disagree on, and the pool holds one extra slot a cell. The lookup
-    counts the lights rounded and the groups that kept no extra
-    (`lights-rounded` and `groups-without-extras` on
+9. **Read what the slots give up.** A slot lists at most twelve occluded
+    traced lights (`SdfViewsProbeListedLights`), and the pool holds one extra
+    slot a cell. The lookup counts the lights rounded and the groups that kept
+    no extra (`lights-rounded` and `groups-without-extras` on
     `world.counters gpu pass sdf.world$views-probes`). A slot lists only the
-    traced lights that can light a pixel reading it (`sdfViewsProbesStoreSlot`),
-    which took the hall's `lights-rounded` from 3.3 million a frame to 35. Check:
-    both read zero over the route, or the list and the pool grow.
+    occluded traced lights that can light a pixel reading it
+    (`sdfViewsProbesStoreSlot`). Check: both read zero over the route, or the
+    list and the pool grow.
 
 ## The invariant the slots rest on
 
 A views kernel reads only its pixel's slot, and a slot holds the answer the
-corners would give: its cubes are `sdfMeshProbeCube`'s, its agreement
-`sdfMeshLightAgreement`'s, and every light whose bit is in "any" and not in
-"all" is in its list with `sdfMeshLightVisibility`'s share. One function writes
-a slot (`sdfViewsProbesStoreSlot`) and the views kernels include no reader of a
-corner, so a slot cannot disagree with a second path. The guarantee stops at
-the two limits the last step counts: a light past the list is rounded to seen or
-unseen, and a group of cells past the pool reads its representatives' slots.
+corners would give: its cubes are `sdfMeshProbeCube`'s, its `allWeight` is the
+sum of the answering corners' weights (`sdfMeshProbeTotalWeight`), and every
+reaching traced light whose visible corner weight (`sdfMeshLightVisibleWeight`)
+is less than `allWeight` is in its list with its visible share (`0` when wholly
+occluded, `(0, 1)` when the corners disagree), while any unlisted light is
+unoccluded (`1`). One function writes a slot (`sdfViewsProbesStoreSlot`) and the
+views kernels include no reader of a corner, so a slot cannot disagree with a
+second path. The guarantee stops at the two limits the last step counts: a
+traced light past a probe's list (`sdf.mesh-gi.traced-lights-overflow`) is
+unoccluded at that probe, a slot past `SdfViewsProbeListedLights` rounds a
+partially occluded light to seen or unseen (`lights-rounded`), and a group of
+cells past the pool reads its representatives' slots.

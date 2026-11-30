@@ -120,8 +120,6 @@ public sealed class SdfShadowSlots {
         FadeCount = source.FadeCount;
     }
 
-    private static void ValidateLight(int light) {
+    private static void ValidateLight(int light) =>
         ArgumentOutOfRangeException.ThrowIfLessThan(value: light, other: -1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: light, other: SdfLights.MaxLights);
-    }
 }

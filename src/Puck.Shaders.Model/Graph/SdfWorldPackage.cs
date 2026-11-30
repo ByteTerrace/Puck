@@ -70,12 +70,12 @@ public static partial class SdfWorldPackage {
     /// <summary>The pass-group value holding the debug view mode, an index into the debug view names; zero renders the
     /// final image (<c>uint</c>).</summary>
     public const string DebugMode = "debugMode";
-    /// <summary>The pass-group value holding the lights the lights table holds this frame, at most its records
-    /// (<c>uint</c>).</summary>
+    /// <summary>The pass-group value holding the lights the lights table holds this frame, resident screen and emitter
+    /// face lights included (<c>uint</c>).</summary>
     public const string LightCount = "lightCount";
-    /// <summary>The pass-group value holding the lights the view shades, one bit a record of the lights table, which
-    /// <c>SdfLightSelection</c> chooses by whether each light can reach what the view shows (<c>uint4</c>).</summary>
-    public const string LightMask = "lightMask";
+    /// <summary>The pass-group value holding the frame's own lights before the resident screens' and emitter faces'
+    /// face lights (<c>uint</c>), where the glass light list stops.</summary>
+    public const string FrameLightCount = "frameLightCount";
     /// <summary>The pass-group value holding the analytic occluders the occluders table holds this frame, at most its
     /// records (<c>uint</c>).</summary>
     public const string OccluderCount = "occluderCount";
@@ -382,7 +382,7 @@ public static partial class SdfWorldPackage {
         Value(name: DebugMode, type: ShaderValueType.Uint),
         Value(name: DebugOptions, type: ShaderValueType.Float4),
         Value(name: LightCount, type: ShaderValueType.Uint),
-        Value(name: LightMask, type: ShaderValueType.Uint4),
+        Value(name: FrameLightCount, type: ShaderValueType.Uint),
         Value(name: OccluderCount, type: ShaderValueType.Uint),
         Value(name: OccluderMask, type: ShaderValueType.Uint4),
         Value(name: Exposure, type: ShaderValueType.Float),

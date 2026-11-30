@@ -937,9 +937,9 @@ builds on the shadow roles of the rendering plan's decision 6
 (`SdfLights.RoleSlot`): the distant map is built as the indexed cascade set's
 fourth entry of the primary role (`SdfMeshShadowCascades.DistantEntry`), and a
 point past it takes the probes' answer (`sdfShadowRoleAnswer`).
-Gap 12, that a frame holds at most 128 lights (`SdfLights.MaxLights`), blocks no
-place today, so it keeps its place in step 5: step 5's list measurement runs
-as soon as a place authors more lights than the cap.
+Gap 12, the former 128-light table cap, is closed by `SdfLights` and
+`SdfLightGrid` (`worlds/debug/labs/lights.puck`); step 5's LTC and local shadow
+residency remain.
 
 Steps 4 and 5 share no files with the others and run beside them; step 6 waits
 on steps 2 and 5; step 7 on the terrain pass's steps 1 and 7 and on step 6. What

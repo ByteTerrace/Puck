@@ -57,7 +57,7 @@ public enum SdfLightKind : uint {
 }
 /// <summary>
 /// One light of the lit path, and one record of the lights table the kernels read (<c>sdfLights</c>, a World-group
-/// structured buffer of <see cref="SdfLights.MaxLights"/> records): its public fields are the record's layout, whose HLSL
+/// structured buffer of the frame's active records): its public fields are the record's layout, whose HLSL
 /// declaration <c>puck shaders generate</c> writes from this type, so the kernels read each field by name and no lane is
 /// numbered by hand. The tables pack a frame's <see cref="SdfLights"/> record for record, with a directional's direction
 /// normalized (<see cref="SdfLights.Pack"/>). Every radiometric value is photometric and absolute: the frame shades in

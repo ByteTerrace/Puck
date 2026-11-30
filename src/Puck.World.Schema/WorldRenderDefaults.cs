@@ -673,8 +673,8 @@ public sealed record WorldRenderIndirectApply(
 /// a clock. The section may instead be
 /// keyed whole (<paramref name="Clock"/>, <paramref name="Keys"/>), each key a partial record addressing lights by
 /// name.</summary>
-/// <param name="Lights">The lights, at most <c>SdfLights.MaxLights</c>, in authored order; each view shades only those
-/// that can reach what it shows (<c>SdfLightSelection</c>). Shadow-capable directionals
+/// <param name="Lights">The lights in authored order; each view shades only those
+/// that can reach what it shows (<c>SdfLightGrid</c> and <c>SdfLightSelection</c>). Shadow-capable directionals
 /// compete for the quality row's shadow slots by mode and tick-resolved luminance.</param>
 /// <param name="Curvature">The stylized curvature enrichment — cavity darkening, curvature rim light, and an ink
 /// outline. Optional; absent (and all-zero) shades exactly as a world that declares none.</param>

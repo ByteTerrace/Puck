@@ -1,22 +1,22 @@
 using System.Numerics;
 using Puck.Abstractions.Cameras;
+using Puck.Abstractions.Memory;
 
 namespace Puck.SignedDistance;
 
 /// <summary>
-/// The lights one view shades: every light of the table that can reach a surface the view shows, one bit a record of
-/// <see cref="SdfLights"/> in a mask the view's pass block carries. A point or spot light reaches only the sphere of its
+/// The lights and analytic occluders one view shades. A point or spot light reaches only the sphere of its
 /// range (<see cref="SdfPhotometry.RangeOf"/>), where its windowed falloff ends exactly, and within it only as far as its
 /// light stays above the view's cutoff at the view's exposure (<see cref="ReachAt"/>), so a view whose frustum that
 /// sphere misses cannot show any of its light and skips it (a line light the capsule of its range about its segment, a
 /// screen's or an emitter face's light, <see cref="SdfLightKind.Face"/>, the sphere of its range about its center). A
 /// directional or rim light reaches every surface and is always kept; a light of no strength, a world occluder row's
 /// place among them included, is never kept. A positional light that rides a dynamic transform, whose position the host
-/// does not hold, is always kept. The views pass narrows this mask again for each tile it shades, by the same reaches
-/// against the tile's hit points (<c>sdfViewsTileLights</c> and <c>sdfLightReachesBox</c>, which holds a point light to
-/// the same cutoff). An analytic occluder (<see cref="SdfOccluder"/>) is selected into a mask of its own
-/// (<see cref="SelectOccluders"/>): by its <see cref="SdfOccluder.Reach"/>, past which its ambient term adds nothing, and
-/// by where its shadow toward a light the view shades can fall.
+/// does not hold, is always kept. On the GPU, tiles select lights directly from <see cref="SdfLightGrid"/> against each
+/// depth cluster's hit box (<c>sdfViewsTileLights</c> and <c>sdfLightReachesBox</c>). An analytic occluder
+/// (<see cref="SdfOccluder"/>) is selected into a mask of its own (<see cref="SelectOccluders"/>): by its
+/// <see cref="SdfOccluder.Reach"/>, past which its ambient term adds nothing, and by where its shadow toward a light the
+/// view shades can fall.
 /// </summary>
 public static class SdfLightSelection {
     /// <summary>The fraction the view's frustum sides are widened by: past any temporal jitter or render-scale rounding,
@@ -27,27 +27,47 @@ public static class SdfLightSelection {
     /// share (<c>SdfLightReachMargin</c>).</summary>
     public const float CutoffMargin = 1.0e-3f;
 
-    /// <summary>Returns the mask of the lights a view shades.</summary>
+    /// <summary>Writes the ascending indices of the lights a view shades into caller-owned scratch storage, growing it
+    /// when needed.</summary>
     /// <param name="lights">The frame's lights table.</param>
     /// <param name="camera">The view's camera.</param>
     /// <param name="far">The frame's far distance, in world units.</param>
     /// <param name="exposure">The view's exposure multiplier, the one its pass block carries
     /// (<c>passGroup.exposure</c>), past which a point light's light falls under the view's cutoff
     /// (<see cref="ReachAt"/>); a value that is not positive cuts nothing.</param>
-    /// <returns>Bit <c>i</c> set for each light <c>i</c> below <see cref="SdfLights.Count"/> the view shades.</returns>
+    /// <param name="destination">Scratch storage grown to at least <see cref="SdfLights.Count"/>.</param>
+    /// <returns>The number of selected light indices written from index zero.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="lights"/> is <see langword="null"/>.</exception>
-    public static UInt128 Select(SdfLights lights, in CameraSnapshot camera, float far, float exposure) {
+    public static int Select(SdfLights lights, in CameraSnapshot camera, float far, float exposure, ref int[] destination) {
         ArgumentNullException.ThrowIfNull(argument: lights);
+        _ = ArrayCapacity.EnsureScratch(array: ref destination, required: lights.Count);
 
-        var mask = UInt128.Zero;
+        return Select(lights: lights, camera: in camera, far: far, exposure: exposure, destination: destination.AsSpan());
+    }
+    /// <summary>Writes the ascending indices of the lights a view shades into <paramref name="destination"/>.</summary>
+    /// <param name="lights">The frame's lights table.</param>
+    /// <param name="camera">The view's camera.</param>
+    /// <param name="far">The frame's far distance, in world units.</param>
+    /// <param name="exposure">The view's exposure multiplier (<see cref="ReachAt"/>); a value that is not positive cuts nothing.</param>
+    /// <param name="destination">Destination span, at least <see cref="SdfLights.Count"/> elements long.</param>
+    /// <returns>The number of selected light indices written from index zero.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="lights"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than <see cref="SdfLights.Count"/>.</exception>
+    public static int Select(SdfLights lights, in CameraSnapshot camera, float far, float exposure, Span<int> destination) {
+        ArgumentNullException.ThrowIfNull(argument: lights);
+        if (destination.Length < lights.Count) {
+            throw new ArgumentException(message: $"Destination holds {destination.Length} indices; {lights.Count} lights may be selected.", paramName: nameof(destination));
+        }
+
+        var selected = 0;
 
         for (var index = 0; (index < lights.Count); index++) {
             if (Reaches(camera: in camera, exposure: exposure, far: far, light: lights[index])) {
-                mask |= (UInt128.One << index);
+                destination[selected++] = index;
             }
         }
 
-        return mask;
+        return selected;
     }
     /// <summary>Returns the mask of the analytic occluders a view shades: each whose sphere of reach
     /// (<see cref="SdfOccluder.Reach"/> about its center), past which its ambient term adds nothing, the view's frustum,
@@ -56,15 +76,15 @@ public static class SdfLightSelection {
     /// mask again for each tile, by the same two rules (<c>sdfOccluderReachesWalk</c>).</summary>
     /// <param name="occluders">The frame's occluders table.</param>
     /// <param name="lights">The frame's lights table.</param>
-    /// <param name="lightMask">The lights the view shades (<see cref="Select"/>).</param>
+    /// <param name="selectedLights">The ascending indices of the lights the view shades (<see cref="Select(SdfLights, in CameraSnapshot, float, float, Span{int})"/>).</param>
     /// <param name="camera">The view's camera.</param>
     /// <param name="far">The frame's far distance, in world units.</param>
-    /// <param name="exposure">The view's exposure multiplier the light mask was selected at (<see cref="ReachAt"/>).</param>
+    /// <param name="exposure">The view's exposure multiplier the light list was selected at (<see cref="ReachAt"/>).</param>
     /// <returns>Bit <c>i</c> set for each occluder <c>i</c> below <see cref="SdfOccluders.Count"/> the view
     /// shades.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="occluders"/> or <paramref name="lights"/> is
     /// <see langword="null"/>.</exception>
-    public static UInt128 SelectOccluders(SdfOccluders occluders, SdfLights lights, UInt128 lightMask, in CameraSnapshot camera, float far, float exposure) {
+    public static UInt128 SelectOccluders(SdfOccluders occluders, SdfLights lights, ReadOnlySpan<int> selectedLights, in CameraSnapshot camera, float far, float exposure) {
         ArgumentNullException.ThrowIfNull(argument: occluders);
         ArgumentNullException.ThrowIfNull(argument: lights);
 
@@ -73,14 +93,14 @@ public static class SdfLightSelection {
 
         for (var index = 0; (index < records.Length); index++) {
             if (camera.MaySee(center: records[index].Center, halfX: Vector3.Zero, halfY: Vector3.Zero, halfZ: Vector3.Zero, margin: Margin, far: far, reach: records[index].Reach)
-                || ShadowMaySee(camera: in camera, exposure: exposure, far: far, lightMask: lightMask, lights: lights, occluder: in records[index])) {
+                || ShadowMaySee(camera: in camera, exposure: exposure, far: far, selectedLights: selectedLights, lights: lights, occluder: in records[index])) {
                 mask |= (UInt128.One << index);
             }
         }
 
         return mask;
     }
-    /// <summary>Returns whether an occluder's shadow toward a ranged light of a view's light mask (a point, spot, line or
+    /// <summary>Returns whether an occluder's shadow toward a ranged light of a view's light list (a point, spot, line or
     /// face light) may fall where the view's frustum sees. <c>sdfOccludersShadow</c> darkens a point only where the segment from it to the
     /// light passes the occluder's bounding sphere by less than the penumbra's half width, the light's radius plus the
     /// segment's length times the occluder's <see cref="SdfOccluder.Softness"/> at most; a point the light reaches lies
@@ -90,12 +110,12 @@ public static class SdfLightSelection {
     /// whose position the host does not hold, keeps every occluder that casts a shadow.</summary>
     /// <param name="occluder">The occluder.</param>
     /// <param name="lights">The frame's lights table.</param>
-    /// <param name="lightMask">The lights the view shades.</param>
+    /// <param name="selectedLights">The indices of the lights the view shades.</param>
     /// <param name="camera">The view's camera.</param>
     /// <param name="far">The frame's far distance, in world units.</param>
     /// <param name="exposure">The view's exposure multiplier.</param>
     /// <returns><see langword="true"/> when the view must shade the occluder for its shadow.</returns>
-    public static bool ShadowMaySee(in SdfOccluder occluder, SdfLights lights, UInt128 lightMask, in CameraSnapshot camera, float far, float exposure) {
+    public static bool ShadowMaySee(in SdfOccluder occluder, SdfLights lights, ReadOnlySpan<int> selectedLights, in CameraSnapshot camera, float far, float exposure) {
         ArgumentNullException.ThrowIfNull(argument: lights);
 
         if (!(occluder.Shadow > 0f)) {
@@ -104,11 +124,9 @@ public static class SdfLightSelection {
 
         var bound = occluder.BoundingRadius;
 
-        for (var bits = lightMask; (bits != UInt128.Zero); bits &= (bits - UInt128.One)) {
-            var index = (int)UInt128.TrailingZeroCount(value: bits);
-
-            if (index >= lights.Count) {
-                break;
+        foreach (var index in selectedLights) {
+            if (((uint)index) >= ((uint)lights.Count)) {
+                continue;
             }
 
             var light = lights[index];

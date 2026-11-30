@@ -167,9 +167,11 @@ public sealed class SdfKernelInterfaces {
     /// <summary>The directory, repository-relative, the kernels' module tree lives in: the generated interface includes
     /// in its <c>isa</c> directory and the pass entry points in <c>passes</c>.</summary>
     public const string KernelDirectory = "src/Puck.SdfVm/Assets/Shaders/Sdf";
-    /// <summary>The lights table: <see cref="SdfLights.MaxLights"/> <see cref="SdfLight"/> records, read by the views
-    /// pass.</summary>
+    /// <summary>The lights table: the frame's active <see cref="SdfLight"/> records, read by the views and glass passes.</summary>
     public const string Lights = "sdfLights";
+    /// <summary>The spatial light grid (<see cref="SdfLightGrid"/>) indexing <see cref="Lights"/> for tile and cluster
+    /// selection.</summary>
+    public const string LightGrid = "sdfLightGrid";
     /// <summary>The analytic occluders table: <see cref="SdfOccluders.MaxOccluders"/> <see cref="SdfOccluder"/> records,
     /// read by the views and glass passes.</summary>
     public const string Occluders = "sdfOccluders";
@@ -361,6 +363,7 @@ public sealed class SdfKernelInterfaces {
         ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint2, group: ShaderInterfaceGroup.World, name: SkyEnvironment),
         ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Float4, group: ShaderInterfaceGroup.World, name: SdfWorldPackage.FieldEntries),
         ShaderInterfaceMember.ReadOnlyBuffer(group: ShaderInterfaceGroup.World, name: Occluders, structure: ShaderInterfaceStructure.From<SdfOccluder>()),
+        ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint, group: ShaderInterfaceGroup.World, name: LightGrid),
     ];
     /// <summary>Gets the shared environment producer's typed interface. The map writes through its UAV; the reduction
     /// reads the same allocation through a read-only descriptor, matching its declared graph input access. The screen

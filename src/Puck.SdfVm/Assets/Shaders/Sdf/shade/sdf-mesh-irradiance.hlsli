@@ -705,20 +705,29 @@ void sdfMeshProbeCube(SdfMeshProbes probes, out float sky[6], out float3 radianc
         skyLight[scaled] *= scale;
     }
 }
+// Whether a gathered probe at `address` sees `lightIndex`; a light past the probe's list is unoccluded (true).
+// KEEP IN SYNC with SdfMeshIrradianceProbe.SeesLight.
+bool sdfMeshProbeSeesLight(uint address, uint lightIndex) {
+    uint target = ((lightIndex + 1u) & SDF_MESH_IRRADIANCE_LIGHT_ID_MASK);
+    bool visible = true;
+
+    [unroll] for (uint w = 0u; (w < SDF_MESH_IRRADIANCE_LIGHT_WORDS); w++) {
+        uint entry = sdfMeshIrradiance[(address + SDF_MESH_IRRADIANCE_LIGHTS_WORD) + w];
+
+        if ((entry & SDF_MESH_IRRADIANCE_LIGHT_ID_MASK) == target) {
+            visible = ((entry & SDF_MESH_IRRADIANCE_LIGHT_VISIBLE) != 0u);
+        }
+    }
+
+    return visible;
+}
 // The visibility of a light of the lights table at the surface (a traced point or spot light, or a shadowing directional
 // in a view with no cascade): the weight of the gathered probes read bounded by their
 // measured reach whose centre sees it, so a fixture lights nothing through the wall or slab between them and its light
 // scales with the measured share of the answer; zero where no measured probe takes part. KEEP IN SYNC with
 // SdfMeshIrradiance.LightVisibility.
 float sdfMeshLightVisibility(SdfMeshProbes probes, uint lightIndex) {
-    uint word = (SDF_MESH_IRRADIANCE_LIGHTS_WORD + (lightIndex >> 5u));
-    uint bit = (1u << (lightIndex & 31u));
     float visible = 0.0;
-
-    if (lightIndex >= (32u * SDF_MESH_IRRADIANCE_LIGHT_WORDS)) {
-        return 1.0;
-    }
-
     SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
 
     [loop] for (uint corner = 0u; (corner < 16u); corner++) {
@@ -726,39 +735,12 @@ float sdfMeshLightVisibility(SdfMeshProbes probes, uint lightIndex) {
         if (!sdfMeshProbeAt(probes, stages, corner, address) || !((corner < 8u) ? probes.measured : probes.remainderMeasured)) {
             continue;
         }
-        if ((sdfMeshIrradiance[address + word] & bit) != 0u) {
-            visible += probes.weight[corner];
+        if (sdfMeshProbeSeesLight(address, lightIndex)) {
+            visible += sdfMeshProbeWeight(probes, corner);
         }
     }
 
     return visible;
-}
-// The traced lights the corners sdfMeshLightVisibility sums hold, over every light at once: in `all` the light bits
-// every measured answering corner holds (none where no such corner answers), in `any` those some such corner holds, and
-// in `weight` those corners' weights summed in corner order. sdfMeshLightVisibility of a light is `weight` where its bit
-// is in `all` and zero where it is not in `any`, to the bit.
-void sdfMeshLightAgreement(SdfMeshProbes probes, out uint4 all, out uint4 any, out float weight) {
-    SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
-    bool measured = false;
-
-    all = uint4(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);
-    any = uint4(0u, 0u, 0u, 0u);
-    weight = 0.0;
-    [loop] for (uint corner = 0u; (corner < 16u); corner++) {
-        uint address;
-        if (!sdfMeshProbeAt(probes, stages, corner, address) || !((corner < 8u) ? probes.measured : probes.remainderMeasured)) {
-            continue;
-        }
-
-        uint4 bits = uint4(sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_LIGHTS_WORD], sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_LIGHTS_WORD + 1u],
-            sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_LIGHTS_WORD + 2u], sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_LIGHTS_WORD + 3u]);
-
-        all &= bits;
-        any |= bits;
-        weight += sdfMeshProbeWeight(probes, corner);
-        measured = true;
-    }
-    all = (measured ? all : uint4(0u, 0u, 0u, 0u));
 }
 // The mesh path's indirect light at a surface point, in the views pass's units (the cosine-weighted mean radiance about
 // the normal): the sky light the probes' open rays carry and the surfaces' reflected radiance, whose sources and gains

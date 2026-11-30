@@ -384,9 +384,10 @@ past the slots a screen shades as one with no source, never refused). Every
 per-screen table and kernel read goes through the slot (`SlotOfScreen` on the
 host, `sdfScreenSlot` in the kernels, which reads the identity-to-slot map in
 the mapping table's tail); never index a table by identity. Every set of
-resident screens (bound, emitting, sampled, a tile's lit screens) is one
+resident screens (bound, emitting, sampled) is one
 `UInt128` slot mask walked by its set bits through `BitWords`, and the kernels
-read it as a `uint4`, as they read the light mask: never loop over every slot,
+read it as a `uint4` (in the lighting path, a resident screen's or emitter face's
+light is a `SDF_LIGHT_FACE` index in `SdfLightList`): never loop over every slot,
 and never add a `uint` screen mask. A screen's glyph grid claims its run from
 the shared cell pool (`SdfWorldTables.MaxScreenDecalScreens`). `SDF_MAX_INSTANCES` bounds
 one bake program, not a per-world render budget.
@@ -818,7 +819,7 @@ add the row you found.
 | Add a camera or another view of the world | the view types in `src/Puck.SdfVm/Views`, `WorldViewInstances` | [motion and views](../../../docs/rendering/sdf/handbook/motion-and-views.md) |
 | Run GPU work off the frame (a bake, a relight) | `SdfGpuWork` and its clients, `SdfMeshBakeGpuWork`. A client's per-slot buffers come from the recording (`SdfGpuWorkRecording.HostBuffer`, `DeviceBuffer`), never the buffer factory: that door reserves them (`SdfGpuWorkHold`). A client cuts each job to the allowance its take is handed (`SdfGpuWorkAllowance`: what the charged jobs in flight leave of `SdfGpuWorkBudget.FrameAllowanceSeconds`, the share the frame leaves free, which `WorldBackgroundAllowance` feeds from every node's timestamps) at its kind's `SdfGpuWorkRate`, and while work is queued takes no job priced past it, deciding before it takes anything; never a fixed share. A job past what is left holds the presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:`/`holding:` on `work-budget`): other services queue nothing new until it runs, and over the frame's period it waits for the share to pay its price, so a lattice past the allowance lands behind a busy queue or frames that stay over their period An arrival's bake work (a group drawing nothing yet, or the first detail over its floor) owes the frame and takes the GPU the frame leaves idle between frames, from a quarter of the period up to one period, under its own allowance, which presentation governs (it rises while frames present on time and halves on a refresh missed behind owed work, under a ceiling of the period less the frames' GPU time at full clock, `SdfGpuWorkBudget.OwedCeilingOf`) (`ISdfGpuWorkClient.TryTakeOwed`, `SdfGpuWorkBudget.OwedAllowance`), outside the credit, while ordinary background work keeps the frame allowance; so do the landing of a mesh a staged draw waits for and a seen irradiance volume's first light (`SdfMeshIrradiance.OwesFirstLight`) and the relights a lighting jump owes the probes a view may read (`OwesSeenRelight`, `SdfMeshIrradiance.OwedAfterJump`, ordered first in the worker's list), each a client whose every job is then owed (`ISdfGpuWorkClient.OwesAll`). The residencies' services divide the budget by their display share, never by pump order: each holds a turn (`SdfGpuWorkBudget.Join`, weighed by `SdfGpuWork.Weigh` from `SdfFrame.DisplayShare`) that every budgeted step, owed or not, asks first (`SdfGpuWorkBudget.Takes`, `work-turns` and `turn-holds` on `world.residency`). The budget counts frames background work may have cost (`FramesMissedBehind`, `frames-behind` on `world.residency`) | `src/Puck.SdfVm`, `src/Puck.World.Presentation/WorldBackgroundAllowance.cs`; [the bake's dispatch](#which-dispatch-owns-the-code) |
 | Have the frame thread take work up while it waits between frames, or wake it for a GPU completion | `HostWaits.Serve` (a `WaitService`, served by `HostWaits.Pace`) and `IGpuSubmissionFence.SignalOnCompletion`; never a poll loop or a thread of your own that records. A wait inside the frame's open batch (a residency's staging, `SdfGpuWork.Drive`) hands its submissions off first (`IGpuSubmissionFence.HandOff`), or the completion it sleeps on never comes before the flush | `src/Puck.Abstractions/Waiting`, `src/Puck.Abstractions/Gpu/Device` |
-| Darken what stands about a creation, or shadow a lamp, a tube, a screen or an emitter face by it, wherever it is on screen | The analytic occluders: `SdfOccluder` records (a sphere, capsule or box: a body's kit collider where one solid stands for it, `WorldCreationOccluders.BodyLocalOf`, else `SdfOccluder.Fit` from a creation's rest box, which counts a warped or swept shape by its cull sphere; `WorldCreationOccluders` posing one for each placement and body showing a creation with an `occlusion`), the frame's `SdfOccluders` table, culled into each view's, tile's and glass wave's third mask beside the lights' and screens' (`SdfLightSelection.SelectOccluders`, `sdfViewsTileLights`, `sdfWaveLightMasks`), read only by `sdfOccludersAmbient` and `sdfOccludersShadow`; `world.occluders` lists what the residency last packed and who cast each | `src/Puck.SignedDistance/SdfOccluder.cs`, `frame/sdf-occluders.hlsli`; [the handbook](../../../docs/rendering/sdf/handbook/lighting-and-shading.md#analytic-occlusion-proxy-spheres-capsules-and-boxes) |
+| Darken what stands about a creation, or shadow a lamp, a tube, a screen or an emitter face by it, wherever it is on screen | The analytic occluders: `SdfOccluder` records (a sphere, capsule or box: a body's kit collider where one solid stands for it, `WorldCreationOccluders.BodyLocalOf`, else `SdfOccluder.Fit` from a creation's rest box, which counts a warped or swept shape by its cull sphere; `WorldCreationOccluders` posing one for each placement and body showing a creation with an `occlusion`), the frame's `SdfOccluders` table, culled into each view's and 8×8 opaque or glass tile's occluder mask beside the light list (`SdfLightSelection.SelectOccluders`, `sdfViewsTileLights`, `sdfGlassTileLights`, `sdfClusterNarrowOccluders`), read only by `sdfOccludersAmbient` and `sdfOccludersShadow`; `world.occluders` lists what the residency last packed and who cast each | `src/Puck.SignedDistance/SdfOccluder.cs`, `frame/sdf-occluders.hlsli`; [the handbook](../../../docs/rendering/sdf/handbook/lighting-and-shading.md#analytic-occlusion-proxy-spheres-capsules-and-boxes) |
 | Compute irradiance, and check it on the CPU | `SdfMeshIrradiance`, whose CPU reference shares one probe lookup with the relight and the views shader | `src/Puck.SdfVm`; [mesh GI](references/mesh-gi.md) |
 | Meter a view's picture for its exposure (histogram, percentiles, dead band, cut snap) | the composite's histogram (`passes/sdf-composite.comp.hlsl`), read back by `SdfSkyRecorder`, reduced by `SdfExposure.Meter`, followed by `SdfViewExposures` | `src/Puck.SdfVm`, `src/Puck.SignedDistance`; [the decision](../../../docs/decisions/rendering.md#lights-screens-and-the-camera-are-photometric) |
 | Convert an image source's color or encode a display output | `ImageSourceConversion` and the display encode, each paired with its HLSL | `src/Puck.Abstractions/Sources`; [sync pairs](references/sync-pairs.md#image-sources) |
@@ -1142,19 +1143,20 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   light list: the frame's lights, then a face light (`SdfLightKind.Face`) at
   `SdfWorldTables.FaceLightBase` plus the slot for every resident screen slot,
   a screen and an emitter face alike (`SdfWorldTables.Lights`, packed by
-  `PackFaceLights` after the screens' slots and ranges settle); the view masks
-  (`LightMaskOf`), the pass block's count and the irradiance volume's traced
-  lights all read that one `SdfLights`. No screen mask or second walk exists:
-  never add one. Views and glass visit lights through one walk
-  (`sdfLightWalkStart`, `sdfLightNext`) over the set bits of the light mask
-  (`SdfLightMasks`), so a light a mask leaves out costs no iteration. Glass
-  walks its wave's lights but no face light: its pass block's mask leaves faces
-  out (`SdfWorldTables.GlassLightMaskOf`; a pane over a screen stands inside the
-  face's whole range), and its wave loop ends at the mask's highest light
-  (`sdfWaveLightMasks`, `sdfLightMaskEnd`); views walks each 8×8 tile's
-  (`sdfViewsTileLights`, `passes/sdf-views-lights.hlsli`): the view's lights
+  `PackFaceLights` after the screens' slots and ranges settle); the host spatial
+  grid (`SdfLightGrid`), the view's selected count (`SelectedLightCountOf`), the
+  pass block's counts (`lightCount`, `frameLightCount`) and the irradiance
+  volume's traced lights all read that one `SdfLights`. No screen mask or second
+  walk exists: never add one. Views and glass visit lights through one list
+  (`SdfLightList`, `sdfLightListAt`), so a light left out of a cluster's or
+  wave's list costs no iteration. Glass walks its wave's reaching lights below
+  `passGroup.frameLightCount` (leaving face lights out, since a pane over a
+  screen stands inside the face's whole range, compacted across the wave by
+  `sdfWaveLightList`); views walks each depth-split 8×8 cluster's list
+  (`sdfViewsTileLights`, `passes/sdf-views-lights.hlsli`): from the global prefix
+  and the cells of `sdfLightGrid` its near and far depth boxes meet, the lights
   whose range sphere (and spot cone, or a face's half space in front of it)
-  meets the boxes about the tile's hit points and whose bound there reaches the
+  meets each cluster's box and whose bound there reaches the
   cutoff (`sdfLightReachesBox`, `frame/sdf-lights.hlsli`, which the probe
   lookup's slots also judge their lights by, with a floor of zero; a face's
   bound reads its reduced luminance through `sdfFaceLight` and its own cosine
@@ -1169,13 +1171,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   (an occlusion, a material's receive), breaks the tile's guarantee; glass and
   the probe lookup take a floor of zero. Of the lights the volume traces
   (`sdfLightTraces`: a static point, spot, line or face light) only those the
-  probes about some shaded pixel of the tile see (`sdfViewsLightsSeen`). A mask
+  probes about some shaded pixel of the tile leave visible (`sdfViewsLightsSeen`)
+  enter the list. A cluster list
   may leave out only a light that adds nothing at the points its lanes shade,
   so a new light kind or reach (an authored falloff past `Param`, a face that
-  lights behind itself) widens the tile test in the same change, or tiles cut
-  its light off. `SdfLightMasks` carries a second mask, the analytic
-  occluders (`SdfOccluder`, `frame/sdf-occluders.hlsli`), culled by the same
-  boxes once a tile's walk stands, the probes' answer included
+  lights behind itself) widens `SdfLightGrid` and the tile test in the same change, or tiles cut
+  its light off. `SdfLightList` carries the analytic
+  occluders' mask beside the list (`SdfOccluder`, `frame/sdf-occluders.hlsli`), culled by the same
+  boxes once a cluster's list stands, the probes' answer included
   (`sdfOccluderReachesWalk`): its
   ambient adds nothing at or past its `Reach` from its centre
   (`sdfOccludersAmbient` multiplies by `sdfOccluderWindow`), and its shadow,
@@ -1189,10 +1192,10 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   surfaces (`SdfOccluder.OwnSlot` against the surface's frame slot); a light
   whose segment passes a box occluder's bounding sphere by the widest penumbra or
   more skips its golden-section gap search (`sdfOccludersShadow`). The probe
-  lookup resolves every listed disagreed light's share in one walk over the
+  lookup resolves every listed occluded light's share in one walk over the
   corners (`sdfViewsProbesStoreSlot`), not a corner walk a light. A binned
-  view's tile words hold the two masks (`SdfWorldPackage.ShadeTileLightWords`,
-  eight). The probes' half rests on one rule the light
+  view's tile words hold two depth clusters' offsets, counts and occluder masks plus the mid-depth split (`SdfWorldPackage.ShadeTileClusterWords`,
+  nine) and a shared pool of `SdfWorldPackage.ShadeTileLightPoolWords` words per tile for packed light indices (`sdfShadeTilePoolBaseWord`). The probes' half rests on one rule the light
   phase's door enforces: a traced light whose probe share is zero adds nothing,
   whatever the program (`SdfLightInputs.none` in the generated
   `sdfShadeLightPhase`, which also answers for a ranged light
@@ -1200,15 +1203,15 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   same rule `sdfLightReachesBox` bounds a tile's boxes by, so a change to one is
   a change to both), so a change that lets an unseen traced light add
   anything (a new response term, a door that skips the test) widens
-  `sdfViewsLightsSeen` in the same change. The unsplit kernels decide a tile in
-  their own group; a binned view's filter pass decides it and writes the masks
-  into the shade bins (`sdfShadeTileLightsWord`), which the binned kernels read,
+  `sdfViewsLightsSeen` in the same change. The unsplit kernels decide a tile's two clusters in
+  their own group (`sdfGroupClusterLights`); a binned view's filter pass decides them and writes the cluster headers
+  and packed pool entries into the shade bins (`sdfShadeTileLightsWord`), which the binned kernels read,
   so they hold no barrier and shade a pixel from its records alone. Beside the
-  masks it writes the tile's traced-light shares (`sdfShadeTileSharesWord`,
+  cluster headers it writes the tile's traced-light shares (`sdfShadeTileSharesWord`,
   `sdfViewsStoreTileShares`): for the first `SDF_SHADE_TILE_SHARED_LIGHTS`
-  traced lights the tile keeps, each cell's representative's share of the four
+  traced lights each cluster keeps, each cell's representative's share of the four
   by four cells the tile's pixels blend, which a binned pixel's walk reads in
-  place of its slots' agreement and list (`sdfViewsLightVisibility`, through the
+  place of its slots' occluded-light list (`sdfViewsLightVisibility`, through the
   slots' cells `sdfViewsProbesAt` records); a pixel that reads an extra, and a
   light past those, read the slots. A change to a slot's light words or to
   which cells a pixel blends changes the tile's shares with it. A face's
@@ -1223,9 +1226,10 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   168 ([frame budget](../../../docs/plans/frame-budget.md#where-the-time-goes)).
   The walks count their visits (`gpu.lights.visited`, and the face lights among
   them `gpu.lights.faces`, on `world.counters gpu pass sdf.world$views` and
-  `$glass-shade`, through `puckCountLights`). Glass, which has no tiles, walks the view's lights that
-  reach the box about its wave's active lanes' points (`sdfWaveLightMasks`,
-  joined across the wave with no barrier). Index a vector at run time only
+  `$glass-shade`, through `puckCountLights`), while `sdf.world$views-filter`
+  counts `lights-dropped` and `cluster-lights`. Glass, which has no tiles, walks the frame lights that
+  reach the box about its wave's active lanes' points (`sdfWaveLightList`,
+  compacted into group scratch). Index a vector at run time only
   through `sdfComponent`. A line (tube) light (`SdfLightKind.Line`, a world's
   `tube` light) is ranged like a point (`sdfLightRanged`, `SdfLight.IsRanged`):
   its record carries the midpoint in `Direction`, the half segment in
@@ -1325,9 +1329,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   nits under the window share of their exposure (`SdfViewSnapshot.Unexposed`,
   `SdfPhotometry.WindowAdaptation`), and the opening applies the rest of the
   viewer's. A point or spot light's falloff is exactly zero at its range, each
-  view shades only the lights its frustum may reach (`SdfLightSelection`, the
-  pass block's `lightMask`), and a static one is occluded by the irradiance
-  volume's visibility bits (`SdfLight.IsTraced`, `sdfMeshLightVisibility`): a
+  cluster shades only the lights from `SdfLightGrid` its depth box reaches (`SdfLightSelection`,
+  `sdfViewsTileLights`), and a static one is occluded by the irradiance
+  volume's nearest-traced-lights list (`SdfLight.IsTraced`, `SdfMeshIrradianceProbe.TracedLights`, `sdfMeshLightVisibility`): a
   fixture that lights through a slab is an anchored light or a volume that
   holds no probe there. `world.exposure` reads each view's EV, its image
   meter's reading, target and band state, and its camera sample's source. An

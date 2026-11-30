@@ -338,7 +338,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     // The directional light of a name (a disc's `follows`), or -1 when the section carries none, which draws no disc.
     private int NamedDirectional(string name) {
         if (m_lighting?.Lights is { } lights) {
-            for (var index = 0; (index < Math.Min(val1: lights.Count, val2: SdfLights.MaxLights)); index++) {
+            for (var index = 0; (index < lights.Count); index++) {
                 if ((lights[index] is WorldRenderLight.Directional) && string.Equals(a: lights[index].LightName, b: name, comparisonType: StringComparison.Ordinal)) {
                     return index;
                 }
@@ -655,10 +655,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         m_resolvedSky.CopyFrom(source: EmptySky);
 
         if (lighting?.Lights is { } lights) {
-            var count = Math.Min(
-                val1: lights.Count,
-                val2: SdfLights.MaxLights
-            );
+            var count = lights.Count;
 
             for (var index = 0; (index < count); index++) {
                 var authored = lights[index];
