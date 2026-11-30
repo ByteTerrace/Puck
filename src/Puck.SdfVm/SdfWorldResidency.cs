@@ -744,7 +744,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <returns><see langword="true"/> when the pack was handed to the lane.</returns>
     internal bool PackAhead() {
         if (m_packPosted || !PacksBeside) { return false; }
-        m_packLane ??= new JobLane(name: ("Puck pack: " + Name), priority: JobPool.WorkerPriority);
+        m_packLane ??= new JobLane(name: ("Puck pack: " + Name), threadClass: JobPool.WorkerClass);
         m_packLane.Post(unit: (m_packAheadUnit ??= new PackAheadUnit(owner: this)));
         m_packPosted = true;
         SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.PackedAhead);

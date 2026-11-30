@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
@@ -521,11 +522,7 @@ public sealed partial class SdfMeshPathBake {
         if (WorkerThreads is null) {
             WorkerThreads = new Thread[Workers];
             for (var index = 0; (index < WorkerThreads.Length); index++) {
-                WorkerThreads[index] = new Thread(start: Work) {
-                    IsBackground = true,
-                    Name = $"Puck mesh bake worker {index}",
-                };
-                WorkerThreads[index].Start();
+                WorkerThreads[index] = HostThreads.Start(start: Work, name: $"Puck mesh bake worker {index}", threadClass: HostThreadClass.Background);
             }
         }
 

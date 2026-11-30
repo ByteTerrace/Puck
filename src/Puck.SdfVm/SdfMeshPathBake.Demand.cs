@@ -285,7 +285,7 @@ public sealed partial class SdfMeshPathBake {
                 Prioritize();
                 return;
             }
-            m_measureLane ??= new JobLane(name: ("Puck demand measure: " + Residency), priority: JobPool.WorkerPriority);
+            m_measureLane ??= new JobLane(name: ("Puck demand measure: " + Residency), threadClass: JobPool.WorkerClass);
             m_measureLane.Post(unit: (m_measure ??= new DemandMeasure(owner: this)));
             m_measurePosted = true;
             m_groups.Frozen = true;
