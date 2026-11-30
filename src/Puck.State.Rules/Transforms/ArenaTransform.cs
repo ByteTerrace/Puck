@@ -40,6 +40,9 @@ public abstract record ArenaTransform {
     public sealed record SolveFormation(FormationAssignment Model, int OpenTiles, int Checkpoint, int WorkRow,
         IReadOnlyList<int> Units, CellKey Slot, int Budget, bool CheckOnly) : ArenaTransform;
 
+    internal sealed record SolveLoadout(LoadoutAssignment Model, int Capacity, IReadOnlyList<int> Groups,
+        CellKey Slot, int Budget, bool CheckOnly) : ArenaTransform;
+
     /// <summary>Reorders an ordered zone into the arrangement at a Lehmer rank read from an integer cell.</summary>
     /// <param name="RowOrdinal">The ordered zone's catalog ordinal.</param>
     /// <param name="DomainRowOrdinal">The zone's token-domain row's catalog ordinal.</param>

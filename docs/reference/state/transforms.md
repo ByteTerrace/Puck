@@ -303,7 +303,8 @@ matching for this shape and rejects relations between two selected tiles.
 Set `checkOnly: true` to check the current positions without optimizing
 them or writing outputs.
 
-For repair, give the solver a rule-owned text `checkpoint` slot. A single
+For repair, give the solver a text `checkpoint` slot with `ruleOwned: true`.
+World compilation rejects an unprotected checkpoint. A single
 closed tile uses the saved matching; broad edits and openings solve from
 scratch. An optional `work` integer slot records counted solver
 operations on success. The work count is not elapsed time and excludes
@@ -312,6 +313,21 @@ but the solve refuses, the previous positions are still in the arena;
 keep a separate applied-mask slot if readers need to know they are stale.
 See the [formation lab](../../../worlds/debug/labs/formation.puck) for the
 rule pattern.
+
+### Choose a loadout under a shared capacity
+
+Use `loadout` with an empty `relations` list when each variable chooses one
+item from its own group. Give the plan aligned `weights` and `values`
+vectors, plus the live integer `capacity` slot. Reusing an ordinal across
+different groups is allowed. The solver maximizes total value and chooses
+the lexicographically smallest item sequence on ties. Set
+`checkOnly: true` to test a manual choice against the same rules.
+
+This plan allows capacities from 0 through 1024 and uses bounded integer
+dynamic programming. It solves anew each time, without any retained
+certificate. A caller with too little work budget gets a work refusal
+rather than an infeasibility verdict. See the
+[loadout lab](../../../worlds/debug/labs/loadout.puck) for a complete rule.
 
 ## Rewrite a board
 

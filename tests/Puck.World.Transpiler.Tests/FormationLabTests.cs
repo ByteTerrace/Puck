@@ -1,5 +1,7 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using Puck.State.Rules;
+using Puck.World.Transpiler.Decompiler;
 using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
@@ -16,6 +18,7 @@ public sealed class FormationLabTests {
     [Fact]
     public void TheAuthoredLabChecksRepairsAndReplaysAgainstTheSameModel() {
         var definition = Compile(Source);
+        Assert.True(WorldDefinitionRows.FindStateRow(definition.State, "formationCertificate")!.RuleOwned);
         var (rules, _) = WorldFactsCompiler.CompileDocument(definition);
         Assert.IsType<ArenaTransform.SolveFormation>(Assert.IsType<TransformStateEffect>(rules[0].Effects[0]).Arena);
         var arena = Build();
@@ -59,13 +62,16 @@ public sealed class FormationLabTests {
         Advance();
         Assert.Equal(broadWork, Read(arena, "formationColdWork"));
 
-        Set(arena, "formationRequest", 2);
         var legal = Position();
+        Set(arena, "formationManualNorth", legal[0]);
+        Set(arena, "formationManualEast", legal[1]);
+        Set(arena, "formationManualSouth", legal[2]);
+        Set(arena, "formationRequest", 2);
         Advance();
         Assert.Equal(1L, Read(arena, "formationManualAccepted"));
         Assert.Equal(legal, Position());
 
-        Set(arena, "formationSouth", legal[0]);
+        Set(arena, "formationManualSouth", legal[0]);
         Set(arena, "formationManualAccepted", 0);
         Set(arena, "formationRequest", 2);
         Refuses(TransformRefusal.FiniteConstraintsInfeasible);
@@ -97,15 +103,39 @@ public sealed class FormationLabTests {
 
     [Fact]
     public void TheCompilerRejectsCouplingBetweenSelectedTiles() {
-        var source = Source.Replace("relations: []", "relations: [{ left: 0, right: 1, allowed: [3] }]", StringComparison.Ordinal);
+        Reject(Source.Replace("relations: []", "relations: [{ left: 0, right: 1, allowed: [3] }]", StringComparison.Ordinal),
+            "a relation between two selected tiles is not an assignment constraint");
+    }
+
+    [Fact]
+    public void TheCompilerRequiresAnAuthoritativelyOwnedCertificate() {
+        Reject(Source.Replace("ruleOwned: true", "ruleOwned: false", StringComparison.Ordinal),
+            "formation checkpoint must use an explicit ruleOwned text slot");
+    }
+
+    [Theory]
+    [InlineData("formation.puck")]
+    [InlineData("loadout.puck")]
+    public void DecompilingAndReauthoringPreservesTheModelAndWriteOwnership(string name) {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, name));
+        var first = WorldCompileSession.Shared.Compile(source: source, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(first.Diagnostics.HasErrors, first.Diagnostics.FormatReport(source));
+        var json = first.RequireJson();
+        var printed = WorldDecompiler.Decompile(json);
+        var second = WorldCompileSession.Shared.Compile(source: printed, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(second.Diagnostics.HasErrors, second.Diagnostics.FormatReport(printed));
+        Assert.True(JsonNode.DeepEquals(json, second.RequireJson()));
+        _ = Compile(printed);
+    }
+
+    private static void Reject(string source, string expected) {
         var output = WorldCompileSession.Shared.Compile(source: source, cancellationToken: TestContext.Current.CancellationToken);
-        const string Expected = "a relation between two selected tiles is not an assignment constraint";
         if (output.Diagnostics.HasErrors) {
-            Assert.Contains(Expected, output.Diagnostics.FormatReport(source), StringComparison.Ordinal);
+            Assert.Contains(expected, output.Diagnostics.FormatReport(source), StringComparison.Ordinal);
         } else {
             var json = Encoding.UTF8.GetBytes(output.RequireJson().ToJsonString());
             var ex = Assert.Throws<InvalidDataException>(() => WorldDefinitionSerialization.Deserialize(json));
-            Assert.Contains(Expected, ex.ToString(), StringComparison.Ordinal);
+            Assert.Contains(expected, ex.ToString(), StringComparison.Ordinal);
         }
     }
 }

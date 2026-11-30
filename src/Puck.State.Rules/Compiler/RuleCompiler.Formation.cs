@@ -7,14 +7,9 @@ public static partial class RuleCompiler {
         FormationModel formation, List<int> reads, List<int> writes, string ruleName) {
         RuleException Invalid(string detail) => new(detail: detail, refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
         int Slot(StateChannelRef? reference, CellKind kind, bool write) {
-            if (reference?.Name is not { } name || context.FindRow(name: name) is not {
-                IsSlot: true, IsDraw: false, HostOwned: false, Enum: null, Advance: null, Dynamics: null, Cycle: null, ValuesFrom: null
-            } row || row.Kind != kind) {
-                throw Invalid(detail: $"formation requires an ordinary {kind} slot, not '{reference?.Spelling}'");
-            }
-            var ordinal = ResolveRowOrdinal(context: context, name: name);
-            if (write && (writes.Contains(ordinal) || (reads.Contains(ordinal)))) {
-                throw Invalid(detail: $"formation repeats or aliases output '{name}'");
+            var (ordinal, row) = ResolveConstraintSlot(context, reference, kind, "formation", ruleName);
+            if (write && (writes.Contains(ordinal) || reads.Contains(ordinal))) {
+                throw Invalid(detail: $"formation repeats or aliases output '{row.Name}'");
             }
             (write ? writes : reads).Add(ordinal);
             return ordinal;
@@ -57,7 +52,12 @@ public static partial class RuleCompiler {
         }
 
         var checkpoint = formation.Checkpoint is null ? -1 : Slot(formation.Checkpoint, CellKind.Text, write: true);
-        if (checkpoint >= 0) { reads.Add(checkpoint); }
+        if (checkpoint >= 0) {
+            if (!context.AdmitsSolverCheckpoint(formation.Checkpoint!.Spelling)) {
+                throw Invalid(detail: "formation checkpoint must use an explicit ruleOwned text slot");
+            }
+            reads.Add(checkpoint);
+        }
         var work = formation.Work is null ? -1 : Slot(formation.Work, CellKind.Int, write: true);
         if (work >= 0) {
             var (low, high) = context.FindRowAt(rowOrdinal: work)!.AdmittedRange(symbols: null);

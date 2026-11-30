@@ -9,6 +9,8 @@ namespace Puck.State.Rules;
 /// rebuilding the rest of the matching. This planner kernel does not own world state.</remarks>
 public sealed class FormationAssignment {
     private const long Infinity = long.MaxValue / 4;
+    private const long MaxCheckpointLabel = 1L << 47;
+    private const byte CheckpointFormat = 1;
     private readonly int[,] m_costs;
     private readonly ulong[] m_allowed;
     private readonly int m_tiles;
@@ -66,6 +68,7 @@ public sealed class FormationAssignment {
     /// <returns>The optimum, if feasible.</returns>
     /// <param name="budget">Maximum counted solver operations.</param>
     public Solution? Solve(ulong available, out Work work, int budget = int.MaxValue) {
+        ArgumentOutOfRangeException.ThrowIfNegative(budget);
         var units = m_allowed.Length;
         var assignment = new int[units];
         var dualUnits = new long[units];
@@ -79,8 +82,11 @@ public sealed class FormationAssignment {
         // This label is feasible for every int cost without a matrix pass.
         Array.Fill(dualUnits, int.MinValue);
 
+        // Reuse the frontier across a cold solve's augmentations. It is local
+        // to this call so the immutable model can be used by multiple worlds.
+        var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
         for (var unit = 0; unit < units; unit++) {
-            if (!Augment(unit, available, assignment, owners, dualUnits, dualTiles, ref work, budget)) {
+            if (!Augment(unit, available, assignment, owners, dualUnits, dualTiles, queue, ref work, budget)) {
                 return null;
             }
         }
@@ -95,6 +101,7 @@ public sealed class FormationAssignment {
     /// <returns>A new optimum, or null if the reduced graph has no full assignment.</returns>
     /// <param name="budget">Maximum counted solver operations.</param>
     public Solution? Withdraw(Solution previous, int tile, out Work work, int budget = int.MaxValue) {
+        ArgumentOutOfRangeException.ThrowIfNegative(budget);
         ArgumentNullException.ThrowIfNull(previous);
         if (!ReferenceEquals(previous.Owner, this) || (uint)tile >= (uint)m_tiles) {
             throw new ArgumentException(message: "Expected this model's solution and an admitted tile.");
@@ -124,7 +131,8 @@ public sealed class FormationAssignment {
             }
         }
 
-        return Augment(displaced, available, assignment, owners, dualUnits, dualTiles, ref work, budget)
+        var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
+        return Augment(displaced, available, assignment, owners, dualUnits, dualTiles, queue, ref work, budget)
             ? new Solution(this, available, assignment, dualUnits, dualTiles)
             : null;
     }
@@ -191,22 +199,18 @@ public sealed class FormationAssignment {
 
     internal string Encode(Solution solution) {
         Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_tiles))];
-        bytes[0] = 1;
+        bytes[0] = CheckpointFormat;
         BinaryPrimitives.WriteUInt64LittleEndian(bytes[1..], solution.Available);
         var offset = 9;
         foreach (var tile in solution.Assignment) { bytes[offset++] = (byte)tile; }
-        foreach (var labels in new[] { solution.UnitPotential, solution.TilePotential }) {
-            foreach (var value in labels) {
-                BinaryPrimitives.WriteInt64LittleEndian(bytes[offset..], value);
-                offset += 8;
-            }
-        }
+        WriteLabels(bytes, ref offset, solution.UnitPotential);
+        WriteLabels(bytes, ref offset, solution.TilePotential);
         return Convert.ToBase64String(bytes);
     }
 
     internal Solution? Decode(string text) {
         Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_tiles))];
-        if (!Convert.TryFromBase64String(text, bytes, out var n) || n != bytes.Length || bytes[0] != 1) { return null; }
+        if (!Convert.TryFromBase64String(text, bytes, out var n) || n != bytes.Length || bytes[0] != CheckpointFormat) { return null; }
         var available = BinaryPrimitives.ReadUInt64LittleEndian(bytes[1..]);
         var assignment = new int[m_allowed.Length];
         var offset = 9;
@@ -214,32 +218,46 @@ public sealed class FormationAssignment {
         if ((available & ~TileMask) != 0 || !Satisfies(assignment, available)) { return null; }
         var u = new long[assignment.Length];
         var v = new long[m_tiles];
-        foreach (var labels in new[] { u, v }) {
-            for (var i = 0; i < labels.Length; i++) {
-                var value = BinaryPrimitives.ReadInt64LittleEndian(bytes[offset..]);
-                if (value is < -(1L << 47) or > (1L << 47)) { return null; }
-                labels[i] = value;
-                offset += 8;
-            }
-        }
+        if (!TryReadLabels(bytes, ref offset, u) || !TryReadLabels(bytes, ref offset, v)) { return null; }
         var result = new Solution(this, available, assignment, u, v);
         return Verify(result, available) ? result : null;
+    }
+
+    private static void WriteLabels(Span<byte> bytes, ref int offset, ReadOnlySpan<long> labels) {
+        foreach (var value in labels) {
+            BinaryPrimitives.WriteInt64LittleEndian(bytes[offset..], value);
+            offset += sizeof(long);
+        }
+    }
+
+    private static bool TryReadLabels(ReadOnlySpan<byte> bytes, ref int offset, Span<long> labels) {
+        for (var i = 0; i < labels.Length; i++) {
+            var value = BinaryPrimitives.ReadInt64LittleEndian(bytes[offset..]);
+            // Reject an out-of-range serialized label before it enters any
+            // summed verification or reduced-cost arithmetic.
+            if (value is < -MaxCheckpointLabel or > MaxCheckpointLabel) { return false; }
+            labels[i] = value;
+            offset += sizeof(long);
+        }
+        return true;
     }
 
     private ulong TileMask => m_tiles == 64 ? ulong.MaxValue : (1UL << m_tiles) - 1;
     internal ulong NormalizeTiles(ulong tiles) => tiles & TileMask;
 
-    private bool Augment(int start, ulong available, int[] assignment, int[] owners, long[] u, long[] v, ref Work work, int budget) {
+    private bool Augment(int start, ulong available, int[] assignment, int[] owners, long[] u, long[] v,
+        PriorityQueue<int, (long Distance, int Vertex)> queue, ref Work work, int budget) {
         var units = assignment.Length;
         Span<long> distance = stackalloc long[units + m_tiles];
         Span<int> parent = stackalloc int[m_tiles];
         distance.Fill(Infinity);
         distance[start] = 0;
-        var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
+        queue.Clear();
         queue.Enqueue(start, (0, start));
 
-        while (queue.TryDequeue(out var vertex, out var entry)) {
+        while (queue.Count != 0) {
             if (!Charge(ref work, budget, pops: 1)) { return false; }
+            if (!queue.TryDequeue(out var vertex, out var entry)) { break; }
             if (entry.Distance != distance[vertex]) {
                 continue;
             }

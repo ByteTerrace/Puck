@@ -7534,6 +7534,45 @@
       "additionalProperties": false,
       "title": "FormationModel"
     },
+    "LoadoutModel": {
+      "description": "Chooses one item per group under a shared nonnegative capacity and additive integer value.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "weights": {
+          "description": "Per-group weights indexed by item ordinal.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Int32List"
+          }
+        },
+        "values": {
+          "description": "Per-group values in the same order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Int32List"
+          }
+        },
+        "capacity": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The current integer capacity slot."
+        },
+        "checkOnly": {
+          "description": "Validate the saved choices without changing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "weights",
+        "values",
+        "capacity"
+      ],
+      "additionalProperties": false,
+      "title": "LoadoutModel"
+    },
     "StateTransformSolveFinite": {
       "description": "Finds and publishes a satisfying assignment to integer state slots as one firing.",
       "properties": {
@@ -7562,6 +7601,11 @@
         "formation": {
           "$ref": "#/$defs/FormationModel",
           "description": "Optional weighted distinct-tile model. It cannot be combined with binary relations.",
+          "default": null
+        },
+        "loadout": {
+          "$ref": "#/$defs/LoadoutModel",
+          "description": "Optional shared-capacity model. It cannot be combined with formation or binary relations.",
           "default": null
         }
       },

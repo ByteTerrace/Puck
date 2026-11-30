@@ -88,6 +88,12 @@ public static partial class ArenaTransforms {
                         if (formation.CheckOnly) { Read(row: unit); } else { Write(row: unit); }
                     }
                     break;
+                case ArenaTransform.SolveLoadout loadout:
+                    Read(row: loadout.Capacity);
+                    foreach (var group in loadout.Groups) {
+                        if (loadout.CheckOnly) { Read(row: group); } else { Write(row: group); }
+                    }
+                    break;
                 case ArenaTransform.Arrange value:
                     Write(row: value.RowOrdinal, read: true); Read(row: value.FromRowOrdinal); Read(row: value.DomainRowOrdinal); break;
                 case ArenaTransform.BoardCombine value:

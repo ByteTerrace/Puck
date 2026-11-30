@@ -1,0 +1,68 @@
+schema: "puck.world.definition.v1"
+documentId: "lab-loadout"
+
+// Three equipment groups share one weight cap. The last group is required.
+// Request 1 optimizes; request 2 checks the manual slots; request 3 gives
+// the same solver an insufficient work budget.
+state {
+  world {
+    slot loadoutCapacity = 7
+    slot loadoutRequest = 1
+    row { name: "loadoutTool", kind: Int, value: -1, ruleOwned: true }
+    row { name: "loadoutSuit", kind: Int, value: -1, ruleOwned: true }
+    row { name: "loadoutPack", kind: Int, value: -1, ruleOwned: true }
+    row { name: "loadoutSolvedCapacity", kind: Int, value: -1, ruleOwned: true }
+    slot loadoutManualTool = 1
+    slot loadoutManualSuit = 0
+    slot loadoutManualPack = 1
+    slot loadoutManualAccepted = 0
+  }
+}
+
+let choices = [
+  { into: loadoutTool, domain: 7 },
+  { into: loadoutSuit, domain: 7 },
+  { into: loadoutPack, domain: 6 }
+]
+let weights = [[0, 3, 6], [0, 4, 8], [0, 2, 5]]
+let scores = [[-1, 8, 13], [0, 9, 11], [-3, 6, 7]]
+
+rule "optimize-loadout" {
+  mode: Level
+  when loadoutRequest == 1
+  transform solveFinite(
+    budget: 512,
+    variables: choices,
+    relations: [],
+    loadout: { weights: weights, values: scores, capacity: loadoutCapacity }
+  )
+  loadoutSolvedCapacity = loadoutCapacity
+  loadoutRequest = 0
+}
+
+rule "check-manual-loadout" {
+  mode: Level
+  when loadoutRequest == 2
+  transform solveFinite(
+    variables: [
+      { into: loadoutManualTool, domain: 7 },
+      { into: loadoutManualSuit, domain: 7 },
+      { into: loadoutManualPack, domain: 6 }
+    ],
+    relations: [],
+    loadout: { weights: weights, values: scores, capacity: loadoutCapacity, checkOnly: true }
+  )
+  loadoutManualAccepted = 1
+  loadoutRequest = 0
+}
+
+rule "test-loadout-budget" {
+  when loadoutRequest == 3
+  transform solveFinite(
+    budget: 1,
+    variables: choices,
+    relations: [],
+    loadout: { weights: weights, values: scores, capacity: loadoutCapacity }
+  )
+  loadoutRequest = 0
+}

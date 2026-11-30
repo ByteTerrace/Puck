@@ -2488,6 +2488,28 @@ export type LatticeTopologyTiling = {
   cellSize: number;
 };
 
+/**
+ * Chooses one item per group under a shared nonnegative capacity and additive integer value.
+ */
+export type LoadoutModel = {
+  /**
+   * Per-group weights indexed by item ordinal.
+   */
+  weights: (Int32List | null)[];
+  /**
+   * Per-group values in the same order.
+   */
+  values: (Int32List | null)[];
+  /**
+   * The current integer capacity slot.
+   */
+  capacity: StateChannelRefNonNullable;
+  /**
+   * Validate the saved choices without changing them.
+   */
+  checkOnly?: boolean;
+};
+
 export type MemberRefKind = "Local" | "Verified";
 
 export type MotionMoveFrame = "Heading" | "World" | "Aim";
@@ -5805,6 +5827,10 @@ export type StateTransformSolveFinite = {
    * Optional weighted distinct-tile model. It cannot be combined with binary relations.
    */
   formation?: FormationModel | null;
+  /**
+   * Optional shared-capacity model. It cannot be combined with formation or binary relations.
+   */
+  loadout?: LoadoutModel | null;
 };
 
 /**
@@ -16619,6 +16645,10 @@ export type WorldStateRow = {
    * The integer values' symbolic domain.
    */
   enum?: CellName;
+  /**
+   * Whether writes are reserved for rules rather than external mutations.
+   */
+  ruleOwned?: boolean;
   /**
    * Whether this row is a drive-admission gate. When set, this must be a keyed row (IsKeyed) whose per-body cell — keyed by the body's 0-based entity index — is consulted before admitting a drive or action intent for that body: a nonzero cell refuses the body's intents until the cell reads zero again, checked fresh every tick. The engine does not interpret the row's name; several independently named gate rows may exist at once, any one of which can refuse. Legitimate only on a row declaring Capacity, and only for Int/Fixed/ Bool. Default false.
    */

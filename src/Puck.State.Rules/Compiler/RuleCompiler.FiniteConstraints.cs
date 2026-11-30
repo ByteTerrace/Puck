@@ -3,6 +3,17 @@ using System.Numerics;
 namespace Puck.State.Rules;
 
 public static partial class RuleCompiler {
+    private static (int Ordinal, StateRowDeclaration Row) ResolveConstraintSlot(RuleCompileContext context,
+        StateChannelRef? reference, CellKind kind, string model, string ruleName) {
+        if (reference?.Name is not { } name || context.FindRow(name: name) is not {
+            IsSlot: true, HostOwned: false, IsDraw: false, Enum: null,
+            Advance: null, Dynamics: null, Cycle: null, ValuesFrom: null
+        } row || row.Kind != kind) {
+            throw new RuleException(detail: $"{model} requires an ordinary {kind} slot, not '{reference?.Spelling}'",
+                refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
+        }
+        return (ResolveRowOrdinal(context, name), row);
+    }
     private static ArenaTransform.SolveFinite ResolveFiniteSolve(RuleCompileContext context, StateTransform.SolveFinite solve,
         List<int> reads, List<int> writes, string ruleName) {
         RuleException Invalid(string detail) => new(detail: detail, refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);

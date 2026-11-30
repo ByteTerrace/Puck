@@ -1095,6 +1095,12 @@ public sealed partial class WorldDocument {
                       name: m.Row.Name.Value
                   );
 
+                    if (previousRow is { RuleOwned: true }) {
+                        candidate = current;
+                        reason = WorldVerdict.RefuseWrite(row: previousRow);
+                        return false;
+                    }
+
                     if (StateRows.IsGeneratedRowName(name: m.Row.Name.Value, rows: current.State)) {
                         candidate = current;
                         reason = $"state row '{m.Row.Name}' is generated storage; mutate its owning declaration or use a typed instance effect";
@@ -1167,6 +1173,11 @@ public sealed partial class WorldDocument {
                     }
                 }
             case WorldMutation.RemoveStateRow m:
+                if (WorldDefinitionRows.FindStateRow(rows: current.State, name: m.Name) is { RuleOwned: true } owned) {
+                    candidate = current;
+                    reason = WorldVerdict.RefuseWrite(row: owned);
+                    return false;
+                }
                 if (!Remove(
                     list: current.AuthoredState,
                     key: m.Name,

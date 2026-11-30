@@ -1,6 +1,27 @@
 namespace Puck.State.Rules;
 
 public static partial class ArenaTransforms {
+    // The surrounding journal scope owns rollback. Check the stored value
+    // even after a successful write: a slot policy may clamp the operand.
+    private static bool TryPublishSolverCell(in ArenaTransformContext context, int row, CellKey key, long wanted,
+        out bool changed, out string reason) {
+        changed = false;
+        var arena = context.Arena;
+        var time = context.Time;
+        if (arena.TryReadLiveNumber(rowOrdinal: row, key: key, time: time, value: out var before) && before == wanted) {
+            reason = "";
+            return true;
+        }
+        if (!arena.TryWriteLive(rowOrdinal: row, key: key, operand: wanted, write: StateWriteKind.Set, time: time, reason: out reason)) {
+            return false;
+        }
+        if (!arena.TryReadLiveNumber(rowOrdinal: row, key: key, time: time, value: out var after) || after != wanted) {
+            reason = "solver destination did not retain the verified value";
+            return false;
+        }
+        changed = true;
+        return true;
+    }
     private static bool TrySolveFinite(in ArenaTransformContext context, ArenaTransform.SolveFinite solve, out bool moved,
         out EffectRefusal refusal) {
         moved = false;
@@ -39,23 +60,10 @@ public static partial class ArenaTransforms {
         try {
             var changed = false;
             for (var i = 0; i < assignment.Length; i++) {
-                var row = solve.Outputs[i];
-                var value = assignment[i];
-                if (arena.TryReadLiveNumber(rowOrdinal: row, key: solve.Slot, time: context.Time, value: out var before) && before == value) {
-                    continue;
-                }
-
-                if (!arena.TryWriteLive(rowOrdinal: row, key: solve.Slot, operand: value, write: StateWriteKind.Set,
-                    time: context.Time, reason: out var reason)) {
+                if (!TryPublishSolverCell(in context, solve.Outputs[i], solve.Slot, assignment[i], out var written, out var reason)) {
                     return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
                 }
-
-                if (!arena.TryReadLiveNumber(rowOrdinal: row, key: solve.Slot, time: context.Time, value: out var after) || after != value) {
-                    return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "solveFinite output did not retain the verified value",
-                        refusal: out refusal);
-                }
-
-                changed = true;
+                changed |= written;
             }
 
             commit = true;

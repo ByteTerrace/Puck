@@ -31,3 +31,15 @@ public sealed record FormationModel(
     bool CheckOnly = false,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Work = null
 );
+
+/// <summary>Chooses one item per group under a shared nonnegative capacity and additive integer value.</summary>
+/// <param name="Weights">Per-group weights indexed by item ordinal.</param>
+/// <param name="Values">Per-group values in the same order.</param>
+/// <param name="Capacity">The current integer capacity slot.</param>
+/// <param name="CheckOnly">Validate the saved choices without changing them.</param>
+public sealed record LoadoutModel(
+    IReadOnlyList<IReadOnlyList<int>> Weights,
+    IReadOnlyList<IReadOnlyList<int>> Values,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Read)] StateChannelRef Capacity,
+    bool CheckOnly = false
+);

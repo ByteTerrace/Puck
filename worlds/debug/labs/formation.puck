@@ -9,14 +9,22 @@ state {
   world {
     slot formationOpen = 255
     slot formationRequest = 1
-    slot formationNorth = -1
-    slot formationEast = -1
-    slot formationSouth = -1
-    slot formationCertificate = ""
+    row { name: "formationNorth", kind: Int, value: -1, ruleOwned: true }
+    row { name: "formationEast", kind: Int, value: -1, ruleOwned: true }
+    row { name: "formationSouth", kind: Int, value: -1, ruleOwned: true }
+    slot formationManualNorth = 0
+    slot formationManualEast = 1
+    slot formationManualSouth = 2
+    row {
+      name: "formationCertificate"
+      kind: Text
+      value: ""
+      ruleOwned: true
+    }
     slot formationWork = 0
     slot formationColdWork = 0
     slot formationManualAccepted = 0
-    slot formationSolvedOpen = -1
+    row { name: "formationSolvedOpen", kind: Int, value: -1, ruleOwned: true }
   }
 }
 
@@ -48,7 +56,11 @@ rule "optimize-or-repair-formation" {
 rule "check-manual-formation" {
   when formationRequest == 2
   transform solveFinite(
-    variables: units,
+    variables: [
+      { into: formationManualNorth, domain: 255 },
+      { into: formationManualEast, domain: 255 },
+      { into: formationManualSouth, domain: 255 }
+    ],
     relations: [],
     formation: { costs: costs, openTiles: formationOpen, checkOnly: true }
   )

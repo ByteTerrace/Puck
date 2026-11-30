@@ -55,12 +55,16 @@ public static partial class ArenaTransforms {
         var changed = false;
         try {
             for (var unit = 0; unit < solve.Units.Count; unit++) {
-                if (!WriteNumber(solve.Units[unit], result.Tiles[unit], out var reason)) {
+                if (!TryPublishSolverCell(in context, solve.Units[unit], solve.Slot, result.Tiles[unit], out var written, out var reason)) {
                     return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
                 }
+                changed |= written;
             }
-            if (solve.WorkRow >= 0 && !WriteNumber(solve.WorkRow, work.Total, out var workReason)) {
-                return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: workReason, refusal: out refusal);
+            if (solve.WorkRow >= 0) {
+                if (!TryPublishSolverCell(in context, solve.WorkRow, solve.Slot, work.Total, out var written, out var reason)) {
+                    return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
+                }
+                changed |= written;
             }
             if (solve.Checkpoint >= 0 && !ReferenceEquals(result, previous)) {
                 if (!arena.TryWriteText(rowOrdinal: solve.Checkpoint, key: solve.Slot, text: solve.Model.Encode(result), reason: out var checkpointReason)) {
@@ -75,20 +79,5 @@ public static partial class ArenaTransforms {
             if (commit) { arena.Commit(mark: mark); } else { arena.Rewind(mark: mark); }
         }
 
-        bool WriteNumber(int row, long wanted, out string reason) {
-            if (arena.TryReadLiveNumber(rowOrdinal: row, key: solve.Slot, time: time, value: out var before) && before == wanted) {
-                reason = "";
-                return true;
-            }
-            if (!arena.TryWriteLive(rowOrdinal: row, key: solve.Slot, operand: wanted, write: StateWriteKind.Set, time: time, reason: out reason)) {
-                return false;
-            }
-            if (!arena.TryReadLiveNumber(rowOrdinal: row, key: solve.Slot, time: time, value: out var after) || after != wanted) {
-                reason = "formation destination did not retain its value";
-                return false;
-            }
-            changed = true;
-            return true;
-        }
     }
 }
