@@ -76,13 +76,18 @@ public sealed partial class ShaderCompiler {
     /// <param name="toolchain">The toolchain.</param>
     /// <param name="processRunner">Runs every tool invocation, or <see langword="null"/> to start each as a child
     /// process.</param>
-    public ShaderCompiler(string cacheDirectory, ShaderToolchain toolchain, IShaderProcessRunner? processRunner = null) {
+    /// <param name="spirvOptimization">The DXC optimization level, 0 to 3, SPIR-V compiles at, or
+    /// <see langword="null"/> for <see cref="ConfiguredSpirvOptimization"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spirvOptimization"/> is not from 0 to 3.</exception>
+    /// <exception cref="InvalidOperationException">No level is given and the configured one is malformed.</exception>
+    public ShaderCompiler(string cacheDirectory, ShaderToolchain toolchain, IShaderProcessRunner? processRunner = null, int? spirvOptimization = null) {
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheDirectory);
         ArgumentNullException.ThrowIfNull(toolchain);
         m_cacheDirectory = Path.GetFullPath(path: cacheDirectory);
         Directory.CreateDirectory(path: m_cacheDirectory);
         m_processRunner = (processRunner ?? new ShaderProcessRunner());
         m_toolchain = toolchain;
+        SpirvOptimization = ((spirvOptimization is { } level) ? CheckedSpirvOptimization(level: level) : ConfiguredSpirvOptimization);
     }
 
     /// <summary>Gets the cache every compiler shares unless it is handed another: <c>shaders</c> in the per-user Puck
@@ -93,6 +98,9 @@ public sealed partial class ShaderCompiler {
     public string CacheDirectory => m_cacheDirectory;
     /// <summary>Gets the resolved toolchain configuration.</summary>
     public ShaderToolchain Toolchain => m_toolchain;
+    /// <summary>Gets the DXC optimization level, 0 to 3, this compiler's SPIR-V compiles at. It is part of every SPIR-V
+    /// output's options, so each level has its own cache entries.</summary>
+    public int SpirvOptimization { get; }
 
     public CompiledShader Compile(ShaderCompilationRequest descriptor) =>
         CompileAsync(descriptor).GetAwaiter().GetResult();
@@ -521,7 +529,7 @@ public sealed partial class ShaderCompiler {
     // Collects one stage's closure and the layout its snapshot gives it: every file by its path below the deepest
     // directory holding them all, with its content hash. The layout is what the stage's cache keys hash, so it names
     // nothing of where the checkout or the cache lies.
-    private static StageWork Prepare(ShaderStageSource stage, QualityTier? tier, IReadOnlyDictionary<string, string>? generated, Func<string, string?>? readInclude) {
+    private StageWork Prepare(ShaderStageSource stage, QualityTier? tier, IReadOnlyDictionary<string, string>? generated, Func<string, string?>? readInclude) {
         var closure = ShaderSourceClosure.Collect(
             generated: generated,
             includeDirectories: stage.IncludeDirectories,
@@ -573,6 +581,7 @@ public sealed partial class ShaderCompiler {
             Stage: stage,
             Steps: StepsOf(
                 entryPoint: stage.EntryPoint,
+                spirvOptimization: SpirvOptimization,
                 stage: stage.Stage,
                 tier: tier
             )

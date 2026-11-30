@@ -253,6 +253,7 @@ internal static class ShaderInterfaceSpike {
 
         var steps = ShaderCompiler.StepsOf(
             entryPoint: entryPoint,
+            spirvOptimization: ShaderCompiler.DefaultSpirvOptimization,
             stage: profile[..2] switch {
                 "vs" => ShaderStage.Vertex,
                 "ps" => ShaderStage.Fragment,

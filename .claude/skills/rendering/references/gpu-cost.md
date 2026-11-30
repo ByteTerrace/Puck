@@ -359,11 +359,12 @@ growth without a GPU, in seconds, and is the instrument for this rule.
   from 500 to 638: two loops run one after the other keep their live sets apart,
   and a branch inside one loop does not. Read the register line before landing
   a merge.
-- **Read register demand from DXC's SPIR-V level too.** The build compiles
-  SPIR-V at `-O0` (`ShaderCompiler.StepsOf`): at `-O3` DXC's SPIR-V optimizer
-  doubled the module and RADV's mapCore kernels needed up to twice the register
-  file (gradient bake kernel 500 pre-sched VGPRs and 2,128 spilled, against 242
-  and none). On RADV, `Pre-Sched VGPRs` above 256 is the demand ACO must spill;
+- **Read register demand at both DXC SPIR-V levels.** The build's
+  `PuckSpirvOptimization` property sets the level (`-O0` by default, on
+  measurement): build with `-p:PuckSpirvOptimization=3` and run
+  `puck kernel-statistics` on each build's deployed kernels to compare. DXC's
+  `-O3` raises some kernels' demand: on RADV it takes the two bake kernels from
+  168 VGPRs to 256. On RADV, `Pre-Sched VGPRs` above 256 is the demand ACO must spill;
   a reading of the code by ablation (stubbing a path, reloading, reading the
   line) finds where it comes from.
 

@@ -71,6 +71,8 @@ public sealed class PuckBuildTask : Task, ICancelableTask {
     public string DxcCommand { get; set; } = "";
     /// <summary>See <see cref="PuckShaderBuild.Host"/>.</summary>
     public string Host { get; set; } = "";
+    /// <summary>See <see cref="PuckShaderBuild.SpirvOptimization"/>.</summary>
+    public string SpirvOptimization { get; set; } = "";
     /// <summary>See <see cref="PuckShaderBuild.IncludeDirectory"/>.</summary>
     public string IncludeDirectory { get; set; } = "";
     /// <summary>See <see cref="PuckShaderBuild.InputsFile"/>.</summary>
@@ -130,6 +132,7 @@ public sealed class PuckBuildTask : Task, ICancelableTask {
                     Outputs = Outputs,
                     ProjectDirectory = ProjectDirectory,
                     RequestFile = RequestFile,
+                    SpirvOptimization = SpirvOptimization,
                     Tool = Tool,
                 };
 
@@ -732,6 +735,9 @@ public sealed class PuckShaderBuild : Task, ICancelableTask {
     public string InputsFile { get; set; } = "";
     /// <summary>The include directory every stage source resolves a shared header through, or empty for none.</summary>
     public string IncludeDirectory { get; set; } = "";
+    /// <summary>The DXC optimization level, 0 to 3, SPIR-V compiles at (<c>$(PuckSpirvOptimization)</c>), or empty for
+    /// the compiler's default.</summary>
+    public string SpirvOptimization { get; set; } = "";
 
     /// <inheritdoc/>
     public override bool Execute() {
@@ -785,6 +791,10 @@ public sealed class PuckShaderBuild : Task, ICancelableTask {
         if (!string.IsNullOrEmpty(value: IncludeDirectory)) {
             argumentList.Add(item: "--include");
             argumentList.Add(item: IncludeDirectory);
+        }
+        if (!string.IsNullOrEmpty(value: SpirvOptimization)) {
+            argumentList.Add(item: "--spirv-optimization");
+            argumentList.Add(item: SpirvOptimization);
         }
         foreach (var argument in argumentList) {
             arguments.Append(value: ((arguments.Length == 0) ? "" : " ")).Append(value: Quote(argument: argument));

@@ -20,3 +20,4 @@ that drops the workaround deletes the page.
 
 | Page | Component | Report |
 |---|---|---|
+| [ACO's scheduler miscompiles a spilling compute kernel](mesa-aco-gradient-spill.md) | Mesa RADV/ACO | Drafted, held for the owner |
