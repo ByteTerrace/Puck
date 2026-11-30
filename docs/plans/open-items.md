@@ -584,25 +584,6 @@ instance of an item below, so each fix also closes that item:
 
 **The foundation: measurement first, then what the measurements show.**
 
-1. [high] **Measurement reliability.** Every instrument gives a reading you can
-   trust, or says why it cannot
-   ([AGENTS.md](../../AGENTS.md#the-owners-velocity-rulings) holds the ruling).
-   `wip/tidy-18` holds a start, not merged: `host.frames` takes its service
-   overrun per iteration, so a reset clears it, and `IMeasurementState` and
-   `MeasurementState.Stamp` in `Puck.Abstractions.Counting` have no World
-   implementation, so the stamp prints `settled=unknown`. Merge that branch,
-   then:
-   - the World's one `settled` answer, which is
-     [verification](../../.claude/skills/verification/SKILL.md#readings-and-measurement)'s
-     definition computed by the World (its lighting term reads `settling=none`).
-     It stamps every timing, capture and benchmark reading `settled` or
-     `partial(<what is still moving>)`;
-   - `world.gpu-timing` labels which figure is per submission and which per
-     presented frame;
-   - per-residency change ledgers in place of the process-wide `world.cadence`
-     ledger, whose counts laws running beside each other move;
-   - frame-counted law rigs (`TemporalRig.StandConverged` is the model);
-   - a probe readout that picks the probe by its weight at a named receiver.
 2. [high] **The gallery benchmark routes.** A walkthrough is booted and
    measured, never hand-driven or generated
    ([AGENTS.md](../../AGENTS.md#the-owners-velocity-rulings) holds the
