@@ -37,7 +37,8 @@ public sealed partial class RenderGraphCadenceLawTests {
         using var node = Node(gpu, model);
 
         Assert.Throws<InvalidOperationException>(testCode: () => node.ProduceUntilInstalled());
-        // The refused frame reached no queue, and the staged copy it owed is still owed: the next frame records it once.
+        // The refused frame recorded the copy of what the writer staged, and reached no queue.
+        Assert.Single(collection: gpu.Dispatches);
         Assert.Equal(expected: 0, actual: gpu.Submissions);
         gpu.Dispatches.Clear();
         node.ProduceFrame(context: default);
