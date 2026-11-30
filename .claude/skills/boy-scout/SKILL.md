@@ -68,9 +68,11 @@ persistent checklist.
 
 - An owed or in-passing fix rides the primary change's verification: a doc fix
   its link check (`puck docs links`, which also checks heading anchors and
-  backticked file names), an XML comment the build, a code fix a build and a
-  run. `puck docs citations` checks the console-verb tokens that skills and XML
-  docs cite; it builds and boots `Puck.World` unless given `--enumeration`.
+  backticked file names), an XML comment the build, a code fix a build and the
+  lead's run of it. `puck docs citations` checks the console-verb tokens that
+  skills and XML docs cite; it builds and boots `Puck.World` unless given
+  `--enumeration`, so a lane, which boots no World, passes `--enumeration` or
+  asks the lead for the run.
 - **A fix that changes observable behavior is never incidental.** Exception
   types, return values, accepted inputs and formatted output are their own
   change. When a comment and the code disagree, correct the comment to the code
