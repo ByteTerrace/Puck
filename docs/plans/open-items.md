@@ -551,6 +551,15 @@ instance of an item below, so each fix also closes that item:
   pane), with no open edges. Fix it at its cause in the bake, owed a lane at
   the next free slot.
 - **Findings the walk's lanes handed back, each owed a lane at the next free slot:**
+  - the fixed-point twist (`SdfFieldFormulas.RotatePlanePoint`) now reduces its
+    angle twice, once for `Cos` and once for `Sin`, where `SinCos` did it once:
+    a vector-valued `SinCos` formula node lets every plain reader share one
+    reduction;
+  - the CPU dual answers `DualUncovered` for the primitives the GPU dual covers
+    by local taps (regular polygon, star, convex polygon, path, glyph, sampled
+    region, sweep search) or analytically (ellipse, cell noise), so CPU and GPU
+    gradients still differ near creases on those: give the fixed-point dual
+    the same local-tap rule, or exact duals;
   - the gallery's portal and sky sessions to debug-world places (sun, city,
     globe, night, the moon's sky) are still refused, now on
     `seatModes[1].states[1].possess` holding text where the schema takes a
