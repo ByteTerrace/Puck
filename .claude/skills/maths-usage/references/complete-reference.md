@@ -22,8 +22,8 @@ simulation value path with binary fixed-point scalars, vectors, rotations and
 world positions; reproducible randomness that can be saved mid-sequence and
 resumed; exact finite fields; exact integer and real-quadratic arithmetic; and a
 presented-algebra tier for graph, lattice and language questions. It is
-organized as **eight wings** — one folder and one README each — plus a set of
-root-level types. The **human** entry point (prose, worked examples, the full
+organized as **wings** (one folder and one README each, in the table below)
+plus a set of root-level types. The **human** entry point (prose, worked examples, the full
 root catalogue) is
 [Deterministic numerics](../../../../docs/reference/maths.md); this file is the
 agent's.
@@ -305,9 +305,9 @@ in a change loop.
 |---|---|---|---|
 | **Default** | *(a plain run — no filter)* | ordinary | the quick check for a change |
 | Deep | `--explicit on --filter-trait tier=Deep` | broader | optional breadth, worth it for a rounding change |
-| Exhaustive | `--explicit on --filter-trait tier=Exhaustive` | long | on demand or nightly; full-carrier sweeps and expensive finite combinatorial-prime checks, as classified by `maths-laws` |
+| Exhaustive | `--explicit on --filter-trait tier=Exhaustive` | long | on demand; full-carrier sweeps and expensive finite checks, as classified by `maths-laws` |
 
-**Do not run the `Exhaustive` tier reflexively.** It takes tens of minutes;
+**Do not run the `Exhaustive` tier reflexively.** It is long;
 narrow it with `--explicit on --filter-display-name '<law-id>*'` when one law is the question. Run it only
 when the member you touched names it as its gate of record, which
 the law declarations and `Coverage.cs`'s waiver reasons will tell you by
@@ -321,8 +321,6 @@ To find the cases that cover a member, search the declarations for its name:
 holds `algebra.*` cases. The wing READMEs' "Verifying changes" sections name the
 families that matter for each wing, for example
 [Algebra → Verifying changes](../../../../src/Puck.Maths/Algebra/README.md#verifying-changes).
-The `exhaustive.prime-selection-*` cases carry the published 10^15 and 10^16
-prime counts and ranks.
 
 **What green means, and does not.** A green battery means no probe failed. It
 does not by itself mean no probe *diverged*: a defect that turns a subject

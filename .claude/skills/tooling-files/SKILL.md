@@ -7,8 +7,6 @@ description: "Maps shared repository tooling for files, paths, Git queries, proj
 
 Search by capability before adding a helper ([AGENTS.md](../../../AGENTS.md#core-rules)).
 These are the shared homes; callers keep only their domain-specific decisions.
-Build architecture, compiler identities, candidate installation and admission route to
-[tooling](../tooling/SKILL.md).
 
 | Capability | Home |
 |---|---|
@@ -52,5 +50,12 @@ carried in the temporary's name.
 
 Batch writers own pending writes until each is committed or disposed. `PendingWrite.Commit(overwrite: false)`
 preserves a concurrent winner; replacing that with an existence check followed by an overwriting write does not.
-Run [verification](../verification/SKILL.md)'s focused builds and laws for the changed boundary. Deletion and
-persisted-data rewrites need the [hazards](../../../docs/development/hazards.md#silent-invariants) review.
+Deleting or rewriting files and persisted data is a review-only class in
+[hazards](../../../docs/development/hazards.md#silent-invariants): a change to these boundaries gets that review.
+
+## Route adjacent work
+
+| Skill | Route there for |
+|---|---|
+| [`tooling`](../tooling/SKILL.md) | Build architecture, compiler identities, candidate installation and host admission. |
+| [`verification`](../verification/SKILL.md) | Building the changed projects and any focused law for the boundary. |
