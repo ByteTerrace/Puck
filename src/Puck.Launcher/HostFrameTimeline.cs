@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
+using Puck.Abstractions.Waiting;
 using Puck.Hosting;
 using Puck.Maths;
 
@@ -48,6 +49,10 @@ public sealed class HostFrameTimeline {
     private readonly long[] m_pauses = new long[Capacity];
     private readonly int[] m_steps = new int[Capacity];
     private readonly long[] m_late = new long[Capacity];
+    // The Stopwatch ticks each iteration's thread spent running its registered services inside its serviced waits
+    // (HostWaits.ServicedTicks), and the reading the open iteration started from.
+    private readonly long[] m_serviced = new long[Capacity];
+    private long m_servicedStart;
     private readonly int[] m_collections = new int[(Capacity * 3)];
     private readonly long[] m_allocated = new long[Capacity];
     private readonly long[] m_threadAllocated = new long[Capacity];
@@ -184,6 +189,7 @@ public sealed class HostFrameTimeline {
             m_workParts[slot] = FrameWork.Times;
             m_steps[slot] = m_openSteps;
             m_late[slot] = m_openLate;
+            m_serviced[slot] = (HostWaits.ServicedTicks - m_servicedStart);
             m_controlGaps[slot] = m_openControlGap;
             m_besideStep[slot] = m_openBesideStep;
             m_collections[(slot * 3)] = (gen0 - m_gen0);
@@ -241,6 +247,7 @@ public sealed class HostFrameTimeline {
         m_allocatedStart = allocated;
         m_threadAllocatedStart = threadAllocated;
         m_blockedAtMark = GpuFenceBlocking.Blocked;
+        m_servicedStart = HostWaits.ServicedTicks;
     }
     /// <summary>Charges the time since the previous mark to <paramref name="phase"/>, and, for
     /// <see cref="HostFramePhase.Produce"/>, the part of it the thread spent blocked on submission fences
@@ -384,6 +391,9 @@ public sealed class HostFrameTimeline {
     // An iteration's work, in milliseconds: its interval less the pacer's wait. Every reading judges an iteration over
     // its budget by this, so a vsync-paced interval a few hundredths past the period is not counted as a slow frame.
     private double WorkOf(int slot) => (Milliseconds(ticks: m_intervals[slot]) - Milliseconds(ticks: m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))]));
+    // The milliseconds an iteration's pacer wait spent running the thread's registered services (HostWaits.ServicedTicks),
+    // which the wait's phase includes: background GPU work answered and taken inside the wait.
+    private double ServicedMilliseconds(int slot) => ((m_serviced[slot] * 1000.0) / Stopwatch.Frequency);
     /// <summary>Notes the period the host paces presented iterations to: the display's measured refresh period times the
     /// refreshes each present waits for, or the timer's target period, which <see cref="Describe"/> judges intervals
     /// against when no budget is given.</summary>
@@ -454,6 +464,9 @@ public sealed class HostFrameTimeline {
         var latest = 0.0;
         var collections = 0;
         var pause = 0L;
+        // The most any iteration's wait spent running services, and the most a missed refresh's did.
+        var mostServiced = 0.0;
+        var missedServiced = 0.0;
 
         for (var i = 0; (i < count); i++) {
             var slot = ((int)(indices[i] % Capacity));
@@ -479,8 +492,10 @@ public sealed class HostFrameTimeline {
             if (intervals[i] > (period + tolerance)) {
                 intervalsOver++;
             }
+            mostServiced = Math.Max(val1: mostServiced, val2: ServicedMilliseconds(slot: slot));
             if (intervals[i] >= ((2.0 * period) - tolerance)) {
                 missed++;
+                missedServiced = Math.Max(val1: missedServiced, val2: ServicedMilliseconds(slot: slot));
             }
         }
 
@@ -494,7 +509,7 @@ public sealed class HostFrameTimeline {
 
         builder.Append(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[host.frames: {count} iterations | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {period:0.00} ms: {intervalsOver} intervals past {(period + tolerance):0.00} ms, {over} of work, {missed} missed refreshes (intervals of two or more periods) | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
+            handler: $"[host.frames: {count} iterations | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {period:0.00} ms: {intervalsOver} intervals past {(period + tolerance):0.00} ms, {over} of work, {missed} missed refreshes (intervals of two or more periods) | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | serviced in the wait at most {mostServiced:0.00} ms, {missedServiced:0.00} in a missed refresh | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
         );
 
         // The frame thread's own work per iteration: produce and simulate, the two phases a frame's cost lives in.
@@ -533,7 +548,7 @@ public sealed class HostFrameTimeline {
             builder.Append(value: '\n');
             builder.Append(
                 provider: CultureInfo.InvariantCulture,
-                handler: $"  #{indices[i]} {intervals[i]:0.00} ms{((i == busiestAt) ? " (busiest)" : "")}: input={Milliseconds(ticks: m_phases[phases]):0.00} commands={Milliseconds(ticks: m_phases[(phases + 1)]):0.00} simulate={Milliseconds(ticks: m_phases[(phases + 2)]):0.00} ({m_steps[slot]} steps) begin={Milliseconds(ticks: m_phases[(phases + 3)]):0.00} (memory read {Milliseconds(ticks: m_memory[slot].Read):0.00} reserve {Milliseconds(ticks: m_memory[slot].Reserve):0.00} owners {Milliseconds(ticks: m_memory[slot].Owners):0.00} trim {Milliseconds(ticks: m_memory[slot].Trim):0.00}) produce={Milliseconds(ticks: m_phases[(phases + 4)]):0.00} (fence {Milliseconds(ticks: m_produceBlocked[slot]):0.00}) present={Milliseconds(ticks: m_phases[(phases + 5)]):0.00} wait={Milliseconds(ticks: m_phases[(phases + 6)]):0.00} (late {Milliseconds(ticks: m_late[slot]):0.00}) gc={m_collections[(slot * 3)]}/{m_collections[((slot * 3) + 1)]}/{m_collections[((slot * 3) + 2)]} pause={TimeSpan.FromTicks(value: m_pauses[slot]).TotalMilliseconds:0.00} allocated={m_allocated[slot]} thread-allocated={m_threadAllocated[slot]}"
+                handler: $"  #{indices[i]} {intervals[i]:0.00} ms{((i == busiestAt) ? " (busiest)" : "")}: input={Milliseconds(ticks: m_phases[phases]):0.00} commands={Milliseconds(ticks: m_phases[(phases + 1)]):0.00} simulate={Milliseconds(ticks: m_phases[(phases + 2)]):0.00} ({m_steps[slot]} steps) begin={Milliseconds(ticks: m_phases[(phases + 3)]):0.00} (memory read {Milliseconds(ticks: m_memory[slot].Read):0.00} reserve {Milliseconds(ticks: m_memory[slot].Reserve):0.00} owners {Milliseconds(ticks: m_memory[slot].Owners):0.00} trim {Milliseconds(ticks: m_memory[slot].Trim):0.00}) produce={Milliseconds(ticks: m_phases[(phases + 4)]):0.00} (fence {Milliseconds(ticks: m_produceBlocked[slot]):0.00}) present={Milliseconds(ticks: m_phases[(phases + 5)]):0.00} wait={Milliseconds(ticks: m_phases[(phases + 6)]):0.00} (late {Milliseconds(ticks: m_late[slot]):0.00}) serviced={ServicedMilliseconds(slot: slot):0.00} gc={m_collections[(slot * 3)]}/{m_collections[((slot * 3) + 1)]}/{m_collections[((slot * 3) + 2)]} pause={TimeSpan.FromTicks(value: m_pauses[slot]).TotalMilliseconds:0.00} allocated={m_allocated[slot]} thread-allocated={m_threadAllocated[slot]}"
             );
             AppendSlotParts(builder: builder, slot: slot);
         }

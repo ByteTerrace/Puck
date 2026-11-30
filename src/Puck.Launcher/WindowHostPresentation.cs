@@ -193,6 +193,17 @@ public sealed class WindowHostPresentation {
         );
     }
 
+    // The time from now within which the swap chain's wait may run the pump thread's background work: until one render
+    // period past the timestamp the swap chain last accepted a frame at, when it is expected to accept the next; one 60 Hz
+    // period from now while no period is known.
+    private TimeSpan ServiceWindow(long acceptedAt, long frequency, long renderPeriod) {
+        if (renderPeriod <= 0L) { return TimeSpan.FromSeconds(value: (1.0 / 60.0)); }
+
+        var left = ((acceptedAt + renderPeriod) - m_time.GetTimestamp());
+
+        return ((left > 0L) ? TimeSpan.FromSeconds(value: (left / ((double)frequency))) : TimeSpan.Zero);
+    }
+
     public void Run(HostLoop loop, CancellationToken stoppingToken) {
         try {
             using var window = m_windowFactory.Create();
@@ -673,10 +684,12 @@ public sealed class WindowHostPresentation {
                         // refreshes at its fixed signal the wait ends at or after each grid point and the timer adds nothing,
                         // and where it shows frames as they arrive the wait ends at once and the grid holds the target.
                         // An iteration that presented nothing (a minimized window) has no present for the swap chain to pace.
+                        // The wait services background work only until the refresh the swap chain is expected to accept the
+                        // next frame on, one period after it accepted this one, so no service holds the frame past it.
                         if (
                             presented &&
                             (swapPacing is not null) &&
-                            swapPacing.TryWaitForFrame(refreshesPerPresent: refreshesPerPresent) &&
+                            swapPacing.TryWaitForFrame(refreshesPerPresent: refreshesPerPresent, serviceFor: ServiceWindow(acceptedAt: nextRenderDeadline, frequency: frequency, renderPeriod: renderPeriod)) &&
                             !timerBoundsSwapChain
                         ) {
                             // The swap chain paced this iteration: the next one starts on a vertical blank. The timer's grid

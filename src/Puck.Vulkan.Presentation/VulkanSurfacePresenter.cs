@@ -86,10 +86,11 @@ public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceR
     /// <inheritdoc/>
     /// <remarks>Waits through <c>VK_KHR_present_wait</c> on a FIFO swapchain until the present before the last is
     /// visible, so one frame stays queued behind the display. FIFO presents on every vertical blank and has no sync
-    /// interval, so only one refresh per present paces.</remarks>
+    /// interval, so only one refresh per present paces. The present wait has no handle to sleep on beside the thread's wake,
+    /// so it runs no registered work, whatever <paramref name="serviceFor"/> allows.</remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="refreshesPerPresent"/> is above
     /// <see cref="ISwapChainPacing.MaxRefreshesPerPresent"/>.</exception>
-    public bool TryWaitForFrame(uint refreshesPerPresent) {
+    public bool TryWaitForFrame(uint refreshesPerPresent, TimeSpan serviceFor) {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(
             other: ISwapChainPacing.MaxRefreshesPerPresent,
             value: refreshesPerPresent

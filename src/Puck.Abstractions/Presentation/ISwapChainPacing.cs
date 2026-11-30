@@ -17,14 +17,18 @@ public interface ISwapChainPacing {
     /// present queue has room, or a bound a stalled or occluded display cannot exceed has passed. The wait is the host's
     /// pacer wait, so a backend whose present queue signals an operating-system handle services the calling thread's
     /// registered work while it waits (<see cref="Waiting.HostWaits.PaceOn"/>): Direct3D 12's frame-latency waitable does.
-    /// Vulkan's present wait has no such handle, and its host takes that work up at the next frame's pump.</summary>
+    /// Vulkan's present wait has no such handle, and its host takes that work up at the next frame's pump. Services run
+    /// only within <paramref name="serviceFor"/>, the time until the host expects the swap chain to accept the frame, so
+    /// none holds the frame past its refresh.</summary>
     /// <param name="refreshesPerPresent">The refreshes each present waits for: 1 presents on every vertical blank, 2 on
     /// every other one, at most <see cref="MaxRefreshesPerPresent"/>. Zero asks for no pacing: presents wait for one
     /// refresh, and the call returns <see langword="false"/> without waiting.</param>
+    /// <param name="serviceFor">The time, from the call, within which the wait may run the calling thread's registered
+    /// work; zero or less runs none.</param>
     /// <returns><see langword="true"/> when the swap chain paced this iteration: it waited for the display, or found the
     /// queue already had room. <see langword="false"/> when it did not, so the host paces the iteration by its own timer:
     /// no pacing was asked for, no swap chain exists, the swap chain does not present on vertical blank (a tearing or
     /// mailbox present mode), it cannot present at that many refreshes, nothing was presented since its last wait, or
     /// the bound passed.</returns>
-    bool TryWaitForFrame(uint refreshesPerPresent);
+    bool TryWaitForFrame(uint refreshesPerPresent, TimeSpan serviceFor);
 }
