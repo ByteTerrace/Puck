@@ -10,7 +10,7 @@ namespace Puck.SdfVm.Tests;
 /// records the tables write into the lights table and the sky's block and tables, with the host bakes.</summary>
 public sealed class PackLightsAndSkyLawTests {
     private static SdfLight[] Packed(SdfLights lights) {
-        var records = new SdfLight[SdfLights.MaxLights];
+        var records = new SdfLight[Math.Max(val1: 1, val2: lights.Count)];
 
         lights.Pack(records: records);
 

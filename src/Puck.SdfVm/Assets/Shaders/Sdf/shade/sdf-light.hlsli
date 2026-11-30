@@ -310,33 +310,40 @@ struct SdfLightResponse {
     float linework;
 };
 
-// The lights a shading walk visits: the lights table's, by the set bits of the light mask the walk starts with, the
-// screens' and emitter faces' area lights among them (SDF_LIGHT_FACE), so one mask culls every kind. The mask is the
-// view's (the pass block's lightMask, SdfLightSelection) or a subset of it no wider than a workgroup (views narrows it to
-// each tile's lights, sdfViewsTileLights; glass to each wave's, sdfWaveLightMasks), so every lane of a wave takes the same
-// steps, and a light a mask leaves out costs nothing: the walk never visits it. A mask may leave out only a light that
-// adds nothing where the walk's lanes shade. Beside it the analytic occluders that reach the same points (`occluders`,
-// one bit a record of sdfOccluders, frame/sdf-occluders.hlsli), which the light stage and the walk's shadows read by the
-// same rule: a mask may leave out only an occluder that adds nothing there.
-struct SdfLightMasks {
-    uint4 lights;
+// The lights a shading walk visits: an ascending list of indices into `sdfLights`, screens' and emitter faces' area
+// lights among them (`SDF_LIGHT_FACE`), so one list culls every kind without a table-width mask. In a binned view
+// (`SDF_VIEWS_BINNED`) `offset..offset + count` addresses the view's light-index pool in `sdfShadeTiles`; in an unsplit
+// view or glass tile (`SDF_CLUSTER_LIGHTS_BUFFER`) it addresses the workgroup's compacted cluster list; and when `direct`
+// is non-zero (unfiltered diagnostic fallback) the walk visits table indices `offset..offset + count` directly. Beside it
+// the analytic occluders reaching the same points (`occluders`, one bit a record of `sdfOccluders`,
+// `frame/sdf-occluders.hlsli`).
+struct SdfLightList {
+    uint offset;
+    uint count;
+    uint direct;
     uint4 occluders;
 };
-// One past the highest light a light mask holds, or zero for an empty mask.
-uint sdfLightMaskEnd(uint4 mask) {
-    if (mask.w != 0u) { return (97u + firstbithigh(mask.w)); }
-    if (mask.z != 0u) { return (65u + firstbithigh(mask.z)); }
-    if (mask.y != 0u) { return (33u + firstbithigh(mask.y)); }
-    return ((mask.x != 0u) ? (1u + firstbithigh(mask.x)) : 0u);
+// The view's whole light range and occluder mask, for modes that omit per-tile light clustering.
+SdfLightList sdfViewLightList() {
+    SdfLightList list;
+
+    list.offset = 0u;
+    list.count = worldLightCount();
+    list.direct = 1u;
+    list.occluders = passGroup.occluderMask;
+    return list;
 }
-// The view's masks: every light and occluder the view shades.
-SdfLightMasks sdfViewLightMasks() {
-    SdfLightMasks masks;
-
-    masks.lights = passGroup.lightMask;
-    masks.occluders = passGroup.occluderMask;
-
-    return masks;
+uint sdfLightListAt(uint entry, uint direct) {
+    if (direct != 0u) {
+        return entry;
+    }
+#if defined(SDF_VIEWS_BINNED)
+    return sdfShadeTiles[entry];
+#elif defined(SDF_CLUSTER_LIGHTS_BUFFER)
+    return SDF_CLUSTER_LIGHTS_BUFFER[entry];
+#else
+    return entry;
+#endif
 }
 // The disc an analytic occluder's shadow toward a ranged light is taken toward (sdfOccludersShadow), as sdfLightInputs
 // takes it: a line's half segment or radius, whichever is wider, a face's disc of its area, a point's none. KEEP IN SYNC
@@ -347,154 +354,175 @@ float sdfLightSourceRadius(SdfLight record) {
     }
     return ((record.Kind == SDF_LIGHT_FACE) ? sqrt(max(record.Weight, 0.0)) : 0.0);
 }
-// Whether an occluder can add anything at a point of the box `low`..`high` for a walk over `lights`: its ambient term
-// where its sphere of reach meets the box (sdfOccluderReachesBox), and its shadow toward any ranged light of `lights`
-// (sdfOccluderShadowsBox), each light's target and disc taken as sdfLightInputs takes them: a point or spot light's
-// position, a line's segment about its midpoint, a face's centre and the disc of its area.
-bool sdfOccluderReachesWalk(SdfOccluder occluder, uint4 lights, float3 low, float3 high) {
-    if (sdfOccluderReachesBox(occluder, low, high)) {
-        return true;
-    }
-    if (occluder.Shadow <= 0.0) {
+// Whether an occluder's shadow toward `record` can darken any point of the box `low`..`high` (sdfOccluderShadowsBox).
+bool sdfOccluderReachesLight(SdfOccluder occluder, SdfLight record, float3 low, float3 high) {
+    if ((occluder.Shadow <= 0.0) || !sdfLightRanged(record.Kind)) {
         return false;
     }
 
-    uint count = worldLightCount();
+    float extent = ((record.Kind == SDF_LIGHT_LINE) ? length(record.SpotAxis) : 0.0);
 
-    [loop] for (uint word = 0u; (word < 4u); word++) {
-        uint bits = sdfComponent(lights, word);
-
-        [loop] while (bits != 0u) {
-            uint index = ((word * 32u) + firstbitlow(bits));
-
-            bits &= (bits - 1u);
-            if (index >= count) {
-                break;
-            }
-
-            SdfLight record = sdfLights[index];
-
-            if (sdfLightRanged(record.Kind)) {
-                float extent = ((record.Kind == SDF_LIGHT_LINE) ? length(record.SpotAxis) : 0.0);
-
-                if (sdfOccluderShadowsBox(occluder, sdfLightPlace(record), extent, sdfLightSourceRadius(record), low, high)) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
+    return sdfOccluderShadowsBox(occluder, sdfLightPlace(record), extent, sdfLightSourceRadius(record), low, high);
 }
-// The view's masks narrowed to the lights that can reach a point any active lane of the wave shades, `position` this
-// lane's: the box about the active lanes' points, and every light of the view's mask that sdfLightReachesBox keeps over
-// it (a directional or a rim reaches everything and is kept), its lights shared out among the active lanes and their
-// answers joined across the wave, with no group memory and no barrier. Every active lane must call it, each with the
-// point its walk shades, and walk the masks it answers; the occluders narrow to those whose ambient or shadow toward a
-// kept light can reach the box (sdfOccluderReachesWalk). A light it leaves out adds nothing at any of those points, on
-// the rule a views tile leaves one out by (sdfViewsTileLights). Views' tiles bound their walks as tightly already, so
-// glass alone reads it. Glass takes no face light (SDF_LIGHT_FACE): its pass block's mask leaves faces out
-// (SdfWorldTables.GlassLightMaskOf), since a screen's or an emitter face's glow lights the opaque surfaces before it and
-// reaches a pane through the lit image behind it, and a pane over a screen, a display's cover, stands inside the face's
-// whole range, so walking faces there would cost every pane pixel a visit per screen.
-SdfLightMasks sdfWaveLightMasks(float3 position) {
-    SdfLightMasks masks = sdfViewLightMasks();
-    float3 low = WaveActiveMin(position);
-    float3 high = WaveActiveMax(position);
-    uint rank = WavePrefixCountBits(true);
-    uint active = WaveActiveCountBits(true);
-    // The walk past the view mask's highest light reads nothing: glass's mask holds no face light (SdfWorldTables'
-    // GlassLightMaskOf), which the table lays after the frame's own, so the loop stops at the frame's lights.
-    uint count = min(worldLightCount(), sdfLightMaskEnd(masks.lights));
-    uint4 kept = uint4(0u, 0u, 0u, 0u);
+#ifdef SDF_CLUSTER_LIGHTS_BUFFER
+groupshared uint sdfClusterSortDisordered;
+groupshared uint sdfClusterOccluders[4];
+
+// Sorts `SDF_CLUSTER_LIGHTS_BUFFER[base .. base + count - 1]` in ascending unsigned order across a 64-lane group.
+// Skips the rank pass when the entries are already ordered.
+void sdfClusterLightsSort(uint lane, uint base, uint count) {
+    if (count <= 1u) {
+        return;
+    }
+    if (lane == 0u) {
+        sdfClusterSortDisordered = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
 
     [loop]
-    for (uint first = 0u; (first < count); first += active) {
-        uint index = (first + rank);
-        uint4 bit = uint4(0u, 0u, 0u, 0u);
-
-        if (index < count) {
-            uint word = (index / 32u);
-            uint flag = (1u << (index % 32u));
-
-            if ((sdfComponent(masks.lights, word) & flag) != 0u) {
-                SdfLight light = sdfLights[index];
-
-                if (!sdfLightRanged(light.Kind) || sdfLightReachesBox(light, sdfLightPlace(light), low, high, 0.0)) {
-                    bit = uint4(((word == 0u) ? flag : 0u), ((word == 1u) ? flag : 0u), ((word == 2u) ? flag : 0u), ((word == 3u) ? flag : 0u));
-                }
-            }
+    for (uint check = lane; ((check + 1u) < count); check += 64u) {
+        if (SDF_CLUSTER_LIGHTS_BUFFER[base + check] > SDF_CLUSTER_LIGHTS_BUFFER[(base + check) + 1u]) {
+            InterlockedOr(sdfClusterSortDisordered, 1u);
+            break;
         }
-        kept |= WaveActiveBitOr(bit);
     }
-    masks.lights = kept;
+    GroupMemoryBarrierWithGroupSync();
 
-    // The occluders likewise, by their spheres of reach and their shadows toward the lights the wave keeps
-    // (sdfOccluderReachesWalk); a view with none reads no record.
-    if (any(masks.occluders != 0u)) {
-        uint occluderCount = worldOccluderCount();
-        uint4 reaching = uint4(0u, 0u, 0u, 0u);
-
-        [loop]
-        for (uint first = 0u; (first < occluderCount); first += active) {
-            uint index = (first + rank);
-            uint4 bit = uint4(0u, 0u, 0u, 0u);
-
-            if (index < occluderCount) {
-                uint word = (index / 32u);
-                uint flag = (1u << (index % 32u));
-
-                if (((sdfComponent(masks.occluders, word) & flag) != 0u) && sdfOccluderReachesWalk(sdfOccluders[index], masks.lights, low, high)) {
-                    bit = uint4(((word == 0u) ? flag : 0u), ((word == 1u) ? flag : 0u), ((word == 2u) ? flag : 0u), ((word == 3u) ? flag : 0u));
-                }
-            }
-            reaching |= WaveActiveBitOr(bit);
-        }
-        masks.occluders = reaching;
+    if (sdfClusterSortDisordered == 0u) {
+        return;
     }
 
-    return masks;
+    uint4 vals = uint4(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);
+    uint4 ranks = uint4(0u, 0u, 0u, 0u);
+
+    [unroll]
+    for (uint slot = 0u; (slot < 4u); slot++) {
+        uint idx = (lane + (64u * slot));
+
+        if (idx < count) {
+            vals[slot] = SDF_CLUSTER_LIGHTS_BUFFER[base + idx];
+        }
+    }
+
+    [loop]
+    for (uint j = 0u; (j < count); j++) {
+        uint other = SDF_CLUSTER_LIGHTS_BUFFER[base + j];
+
+        [unroll]
+        for (uint slot = 0u; (slot < 4u); slot++) {
+            uint myIdx = (lane + (64u * slot));
+
+            if ((myIdx < count) && ((other < vals[slot]) || ((other == vals[slot]) && (j < myIdx)))) {
+                ranks[slot]++;
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    [unroll]
+    for (uint slot = 0u; (slot < 4u); slot++) {
+        uint myIdx = (lane + (64u * slot));
+
+        if (myIdx < count) {
+            SDF_CLUSTER_LIGHTS_BUFFER[base + ranks[slot]] = vals[slot];
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
 }
+
+// Narrows `viewOccluders` across a 64-lane group to the analytic occluders whose ambient sphere or shadow toward a kept
+// cluster light reaches `nearLow..nearHigh` or `farLow..farHigh`.
+uint4 sdfClusterNarrowOccluders(uint lane, uint4 viewOccluders,
+    bool nearHeld, uint nearBase, uint nearCount, float3 nearLow, float3 nearHigh,
+    bool farHeld, uint farBase, uint farCount, float3 farLow, float3 farHigh,
+    uint indexShift) {
+    if (!any(viewOccluders != 0u) || (!nearHeld && !farHeld)) {
+        return uint4(0u, 0u, 0u, 0u);
+    }
+    if (lane < 4u) {
+        sdfClusterOccluders[lane] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint occluderCount = worldOccluderCount();
+
+    [loop]
+    for (uint occluder = lane; (occluder < occluderCount); occluder += 64u) {
+        uint word = (occluder / 32u);
+        uint bit = (1u << (occluder % 32u));
+
+        if ((sdfComponent(viewOccluders, word) & bit) == 0u) {
+            continue;
+        }
+
+        SdfOccluder record = sdfOccluders[occluder];
+        bool keep = ((nearHeld && sdfOccluderReachesBox(record, nearLow, nearHigh))
+            || (farHeld && sdfOccluderReachesBox(record, farLow, farHigh)));
+
+        if (!keep && (record.Shadow > 0.0)) {
+            if (nearHeld) {
+                [loop]
+                for (uint i = 0u; (i < nearCount); i++) {
+                    SdfLight light = sdfLights[SDF_CLUSTER_LIGHTS_BUFFER[nearBase + i] >> indexShift];
+
+                    if (sdfOccluderReachesLight(record, light, nearLow, nearHigh)) {
+                        keep = true;
+                        break;
+                    }
+                }
+            }
+            if (!keep && farHeld) {
+                [loop]
+                for (uint i = 0u; (i < farCount); i++) {
+                    SdfLight light = sdfLights[SDF_CLUSTER_LIGHTS_BUFFER[farBase + i] >> indexShift];
+
+                    if (sdfOccluderReachesLight(record, light, farLow, farHigh)) {
+                        keep = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (keep) {
+            InterlockedOr(sdfClusterOccluders[word], bit);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    return uint4(sdfClusterOccluders[0], sdfClusterOccluders[1], sdfClusterOccluders[2], sdfClusterOccluders[3]);
+}
+#endif
 struct SdfLightWalk {
-    uint4 mask;
-    // The mask word the walk is reading and its bits still to visit; past the last word, the table is done.
-    uint word;
-    uint bits;
+    uint cursor;
+    uint end;
+    uint direct;
 };
-SdfLightWalk sdfLightWalkStart(SdfLightMasks masks) {
+SdfLightWalk sdfLightWalkStart(SdfLightList list) {
     SdfLightWalk walk;
 
-    walk.mask = masks.lights;
-    walk.word = 0u;
-    walk.bits = sdfComponent(masks.lights, 0u);
-
+    walk.cursor = list.offset;
+    walk.end = (list.offset + list.count);
+    walk.direct = list.direct;
     return walk;
 }
-// A walk over the view's masks.
+// A walk over the view's whole light table.
 SdfLightWalk sdfLightWalkStart() {
-    return sdfLightWalkStart(sdfViewLightMasks());
+    return sdfLightWalkStart(sdfViewLightList());
 }
-// The walk's next light in `light`, or false once every light is visited.
+// The walk's next light in `light`, or false once every light in the list is visited.
 bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light) {
     light = (SdfLightSource)0;
     light.index = -1;
 
     uint tableCount = worldLightCount();
-    uint words = ((tableCount + 31u) / 32u);
 
     [loop]
-    while (walk.word < words) {
-        if (walk.bits == 0u) {
-            walk.word++;
-            walk.bits = ((walk.word < words) ? sdfComponent(walk.mask, walk.word) : 0u);
-            continue;
-        }
+    while (walk.cursor < walk.end) {
+        uint index = sdfLightListAt(walk.cursor, walk.direct);
 
-        uint index = ((walk.word * 32u) + firstbitlow(walk.bits));
-
-        walk.bits &= (walk.bits - 1u);
+        walk.cursor++;
         if (index >= tableCount) {
-            walk.word = words;
-            break;
+            continue;
         }
 
         SdfLight record = sdfLights[index];
@@ -565,11 +593,10 @@ struct SdfLightInputs { float3 direction; float reach; float probeShare; float v
 float sdfLightCutoffFade(float luminance, float floorNits) {
     return saturate((luminance / sdfLightCutoffNits(floorNits)) - 1.0);
 }
-// Whether the irradiance volume traces a light of the lights table at `index` for its occlusion (SdfLight.IsTraced): a
-// ranged light (a point, spot, line or face light) whose record asks for shadows, among the lights a probe's light bits
-// hold.
-bool sdfLightTraces(SdfLight record, uint index) {
-    return (sdfLightRanged(record.Kind) && (record.Shadows != 0u) && (index < (32u * SDF_MESH_IRRADIANCE_LIGHT_WORDS)));
+// Whether the irradiance volume may trace a light of the lights table for its occlusion (SdfLight.IsTraced): a ranged
+// light (a point, spot, line or face light) whose record asks for shadows.
+bool sdfLightTraces(SdfLight record) {
+    return (sdfLightRanged(record.Kind) && (record.Shadows != 0u));
 }
 // A line light's specular lobe: the direction toward the segment's point nearest the mirrored ray (Karis 2013's
 // representative point), and the scale its lobe takes in place of pi times the reach: the segment's whole intensity over

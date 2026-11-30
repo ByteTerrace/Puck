@@ -17,7 +17,7 @@ public sealed partial class SdfMeshIrradiance {
         Span<uint> visibility = stackalloc uint[SdfMeshIrradianceProbe.LightWords];
         using var hold = m_blocks.Enter();
         Relight(origin, hits, layout, lighting, lows, scene, lighting.Feedback && layout.Bounce,
-            radiance, local, sky, false, visibility, in hold, readback: readback);
+            radiance, local, sky, false, visibility, in hold, readback: readback, receiverReach: 0f, countOverflow: false);
         var localError = 0f;
         var relightError = 0f;
         var skyError = 0f;
@@ -31,7 +31,9 @@ public sealed partial class SdfMeshIrradiance {
                 skyError = MathF.Max(skyError, MathF.Abs(sky[i][c] - probe.SkyLight[i][c]) / MathF.Max(1, MathF.Abs(sky[i][c])));
             }
         }
-        for (var i = 0; i < visibility.Length; i++) { bits += BitOperations.PopCount(visibility[i] ^ probe.Lights[i]); }
+        for (var i = 0; i < visibility.Length; i++) {
+            if (visibility[i] != probe.Lights[i]) { bits++; }
+        }
         // The face the relights disagree on most, as each measured it: the cube face (+X, -X, +Y, -Y, +Z, -Z), the
         // probe's published radiance and the CPU reference's, so a disagreement names its direction and colour.
         var gpu = probe.Radiance[worstFace];
@@ -374,20 +376,26 @@ public sealed partial class SdfMeshIrradiance {
             row[2] = PackedIntPair.High(value: probe.GpuToken);
             row[3] = probe.GpuSlot;
             row[SdfMeshProbeRelight.PreviousWord] = (uint)(snapshot.Layout.OffsetOf(candidate.Level) + SlotOf(candidate.Cell.X, candidate.Cell.Y, candidate.Cell.Z, snapshot.Layout.DimsOf(candidate.Level)));
-            var record = row[SdfMeshProbeRelight.RecordInputWord..];
+            var record = row.Slice(start: SdfMeshProbeRelight.RecordInputWord, length: SdfMeshIrradianceProbe.ProbeWords);
             if (candidate.Trace) { Compose(in probe, candidate.Cell, record); }
             record[0] = SdfMeshIrradianceProbe.WrittenFlag | (probe.Invalid ? SdfMeshIrradianceProbe.InvalidFlag : 0u) | ((uint)probe.Epoch & SdfMeshIrradianceProbe.EpochMask);
             record[SdfMeshIrradianceProbe.CellWord] = (uint)candidate.Cell.X;
             record[SdfMeshIrradianceProbe.CellWord + 1] = (uint)candidate.Cell.Y;
             record[SdfMeshIrradianceProbe.CellWord + 2] = (uint)candidate.Cell.Z;
             var reuses = false;
+            var probeOrigin = new Vector3(origins[i].X, origins[i].Y, origins[i].Z);
             if (!candidate.Trace && m_levels[candidate.Level].Cache.TryGetValue(candidate.Cell, out var previous, hold: in hold) &&
-                ReusesLocal(changes: snapshot.Changes, geometry: snapshot.Geometry, lighting: lighting, origin: new Vector3(origins[i].X, origins[i].Y, origins[i].Z), previous: in previous, trace: false)) {
+                ReusesLocal(changes: snapshot.Changes, geometry: snapshot.Geometry, lighting: lighting, origin: probeOrigin, previous: in previous, trace: false)) {
                 row[0] |= 2;
                 reuses = true;
                 if (previous.Geometry != snapshot.Geometry) { Counters.Count(kind: LocalKept); }
             }
-            if (!probe.Invalid) { m_gpuRelightRays[i] = RelightRays(lighting: lighting, origin: new Vector3(origins[i].X, origins[i].Y, origins[i].Z), reuses: reuses); }
+            if (!probe.Invalid) {
+                var selected = row.Slice(start: SdfMeshProbeRelight.SelectedLightsWord, length: SdfMeshIrradianceProbe.LightWords);
+                var receiverReach = SurfaceReachOf(spacing: snapshot.Layout.SpacingOf(level: candidate.Level));
+                var centreRays = SelectProbeLights(lighting: lighting, origin: probeOrigin, receiverReach: receiverReach, reuseLocal: reuses, selectedRows: selected);
+                m_gpuRelightRays[i] = RelightRays(lighting: lighting, origin: probeOrigin, reuses: reuses, centreRays: centreRays);
+            }
         }
         int volumeWords;
         lock (m_gate) {
@@ -416,18 +424,19 @@ public sealed partial class SdfMeshIrradiance {
         }
         return true;
     }
-    // The rays sdfProbeShade traces from one valid probe, for each of its hit texels at most, and the light loop after
-    // them: one toward each shadowing directional light from each, and unless the probe reuses its local cube, one toward
-    // each point light whose range reaches the probe's origin from each hit (a hit's own distance is not known before the
-    // trace answers) and one toward every point light from the centre, for its visibility bit, and one toward each emitting
-    // patch in range of its centre (sdfProbeEmitters).
-    private static long RelightRays(Lighting lighting, Vector3 origin, bool reuses) {
+    // The rays sdfProbeShade traces from one valid probe, for each of its hit texels at most, and the selected centre
+    // visibility rays after them: one toward each shadowing directional light from each hit, and unless the probe reuses
+    // its local cube, one toward each point light whose range reaches the probe's origin from each hit, plus `centreRays`
+    // toward the probe's <= 16 selected traced lights, and one toward each emitting patch in range of its centre.
+    private static long RelightRays(Lighting lighting, Vector3 origin, bool reuses, int centreRays) {
         var lights = 0L;
         foreach (var light in lighting.Lights) { if (light.CastsShadow) { lights++; } }
-        var rays = (lights * (SdfMeshProbeDepth.HitCount + 1));
+        var rays = ((lights * SdfMeshProbeDepth.HitCount) + centreRays);
         if (!reuses) {
             foreach (var point in lighting.Points) {
-                rays += ((Vector3.DistanceSquared(point.Position, origin) < (point.Range * point.Range)) ? (SdfMeshProbeDepth.HitCount + 1) : 1);
+                if (Vector3.DistanceSquared(point.Position, origin) < (point.Range * point.Range)) {
+                    rays += SdfMeshProbeDepth.HitCount;
+                }
             }
             foreach (var emitter in lighting.Emitters) {
                 if (Vector3.DistanceSquared(emitter.Patch.Centroid, origin) < (emitter.Range * emitter.Range)) { rays++; }

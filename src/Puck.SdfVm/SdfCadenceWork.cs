@@ -22,7 +22,7 @@ public static class SdfCadenceWork {
     public static readonly WorkKind Blocks = new(name: "sdf.cadence.blocks", unit: "blocks", workClass: WorkClass.Pacing);
     /// <summary>Counts the shadow cascade sets fitted (<see cref="SdfMeshShadowCascades.Fit"/>).</summary>
     public static readonly WorkKind Fits = new(name: "sdf.cadence.fits", unit: "fits", workClass: WorkClass.Pacing);
-    /// <summary>Counts the per-view light selections run (<see cref="SignedDistance.SdfLightSelection.Select"/>).</summary>
+    /// <summary>Counts the per-view light selections run (<see cref="SignedDistance.SdfLightSelection"/>).</summary>
     public static readonly WorkKind LightSelections = new(name: "sdf.cadence.light-selections", unit: "selections", workClass: WorkClass.Pacing);
 
     /// <summary>Counts the motion scopes the tables held, summed over the stagings of their draw records

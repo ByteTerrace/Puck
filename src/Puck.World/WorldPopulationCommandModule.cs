@@ -388,7 +388,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         );
         var shadeMaterials = WorldRenderSettings.DeclaredShadeMaterials(definition: server.Definition, fallback: renderProbe?.Residency?.Frame?.ShadeDefault).ToArray();
         var shades = WorldRenderSettings.DeclaredShades(definition: server.Definition);
-        var worstShade = shades.MaxBy(keySelector: static program => program.PixelWork(lights: Puck.SignedDistance.SdfShadeProgram.MaxLights));
+        var worstShade = shades.MaxBy(keySelector: static program => program.PixelWork(lights: Puck.SignedDistance.SdfShadeProgram.MaxLightWalk));
 
         // The residency's execution states, over the programs it shades or compiles; a declared program none of its
         // frames activates is neither.
@@ -400,7 +400,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
 
         render += $", shading programs {shades.Count}, interpreted {interpreted}, specialized {specialized}, pending {pending}, plain {plain}, quarantined 0";
         if (worstShade is not null) {
-            render += $", worst static cost {worstShade.PixelWork(lights: Puck.SignedDistance.SdfShadeProgram.MaxLights)} ({worstShade.Name})";
+            render += $", worst static cost {worstShade.PixelWork(lights: Puck.SignedDistance.SdfShadeProgram.MaxLightWalk)} ({worstShade.Name})";
             var worstDemand = shadeMaterials.MinBy(keySelector: static material => material.Program.Demand.Cosine(baseWrap: material.Wrap));
 
             render += string.Create(CultureInfo.InvariantCulture, $", worst shadow demand {worstDemand.Program.Demand.Cosine(baseWrap: worstDemand.Wrap):G6} ({worstDemand.Program.Name})");

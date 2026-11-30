@@ -430,13 +430,17 @@ void sdfViewsFilterUnpack(uint2 words, out float ambient, out float4 shadows) {
 }
 
 // A view's shade bins (SdfWorldPackage.ShadeTiles), over its 8x8 tiles in row order from the render extent's corner: a
-// header of each bin's tile count, the bin's first entry in the tile list and the scatter's cursor, SDF_SHADE_BINS words
-// each; then each tile's program mask; then the tile list, every bin's tiles together in bin order; then each tile's light masks,
-// SDF_SHADE_TILE_LIGHT_WORDS words a tile (sdf-views-lights.hlsli). Bin zero holds the tiles no pixel of which has a
-// program, which the plain kernel shades; bin one every other tile, which the frame's shading selection shades.
+// header of each bin's tile count, the bin's first entry in the tile list, the scatter's cursor (SDF_SHADE_BINS words
+// each) and the view's light-index pool cursor; then each tile's program mask; then the tile list, every bin's tiles
+// together in bin order; then each tile's depth-cluster headers and occluder mask, SDF_SHADE_TILE_CLUSTER_WORDS words a
+// tile (sdf-views-lights.hlsli); then each tile's traced-light shares, SDF_SHADE_TILE_SHARE_WORDS words a tile; and last
+// the view's cluster light-index pool, SDF_SHADE_TILE_LIGHT_POOL_WORDS words a tile. Bin zero holds the tiles no pixel
+// of which has a program, which the plain kernel shades; bin one every other tile, which the frame's shading selection
+// shades.
 static const uint SdfShadeCountWord = 0u;
 static const uint SdfShadeOffsetWord = SDF_SHADE_BINS;
 static const uint SdfShadeCursorWord = (2u * SDF_SHADE_BINS);
+static const uint SdfShadeLightPoolCursorWord = (3u * SDF_SHADE_BINS);
 static const uint SdfShadeBinPlain = 0u;
 static const uint SdfShadeBinShaded = 1u;
 
@@ -447,7 +451,7 @@ uint sdfShadeTileCount() {
     return (sdfShadeTilesAcross() * ((passGroup.imageExtent.y + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE));
 }
 uint sdfShadeBinsBase(uint viewIndex) {
-    return (viewIndex * (SDF_SHADE_TILE_HEADER_WORDS + (((2u + SDF_SHADE_TILE_LIGHT_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount())));
+    return (viewIndex * (SDF_SHADE_TILE_HEADER_WORDS + ((((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) + SDF_SHADE_TILE_LIGHT_POOL_WORDS) * sdfShadeTileCount())));
 }
 uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
     return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + tile);
@@ -455,14 +459,23 @@ uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
 uint sdfShadeListWord(uint viewIndex, uint entry) {
     return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + sdfShadeTileCount()) + entry);
 }
-// The first word of a tile's light masks: the tile's light mask words, then its occluder mask.
+// The first word of a tile's depth-cluster headers and occluder mask: near (offset, count), far (offset, count), depth
+// split float bits, then four words of the analytic occluder mask.
 uint sdfShadeTileLightsWord(uint viewIndex, uint tile) {
-    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (2u * sdfShadeTileCount())) + (SDF_SHADE_TILE_LIGHT_WORDS * tile));
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (2u * sdfShadeTileCount())) + (SDF_SHADE_TILE_CLUSTER_WORDS * tile));
 }
-// The first word of a tile's traced-light shares (sdf-views-lights.hlsli), after every tile's light masks.
+// The first word of a tile's traced-light shares (sdf-views-lights.hlsli), after every tile's cluster headers.
 uint sdfShadeTileSharesWord(uint viewIndex, uint tile) {
-    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + ((2u + SDF_SHADE_TILE_LIGHT_WORDS) * sdfShadeTileCount()))
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + ((2u + SDF_SHADE_TILE_CLUSTER_WORDS) * sdfShadeTileCount()))
         + (SDF_SHADE_TILE_SHARE_WORDS * tile));
+}
+// The first word and word capacity of a view's cluster light-index pool, after every tile's traced-light shares.
+uint sdfShadeLightPoolBase(uint viewIndex) {
+    return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS)
+        + (((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()));
+}
+uint sdfShadeLightPoolCapacity() {
+    return (SDF_SHADE_TILE_LIGHT_POOL_WORDS * sdfShadeTileCount());
 }
 // The tile a pixel lies in, in the row order the bins count tiles in.
 uint sdfShadeTileOf(uint2 pixel) {

@@ -21,27 +21,29 @@ public static class SdfMeshProbeRelight {
     public const float ConvergedShare = 0.02f;
     /// <summary>Absolute convergence bound in nits shared by host and device.</summary>
     public const float ConvergedFloor = 1.0e-3f;
-    /// <summary>Six RGB radiance values, six local values, the visibility bits, then six RGB sky-light values.</summary>
+    /// <summary>Six RGB radiance values, six local values, the traced-light list entries, then six RGB sky-light values.</summary>
     public const int OutputWords = SkyOutputWord + 18;
     /// <summary>The first word of a relight output's six RGB sky-light values.</summary>
     public const int SkyOutputWord = 36 + SdfMeshIrradianceProbe.LightWords;
-    /// <summary>Flags, allocation token, cache slot, the previous output, then the geometric record.</summary>
-    public const int InputWords = RecordInputWord + SdfMeshIrradianceProbe.ProbeWords;
+    /// <summary>Flags, allocation token, cache slot, the previous output, the geometric record, then the selected light rows.</summary>
+    public const int InputWords = SelectedLightsWord + SdfMeshIrradianceProbe.LightWords;
     /// <summary>The first word of the previous output a relight that reuses its local cube reads.</summary>
     public const int PreviousWord = 4;
     /// <summary>The geometric record supplied beside the relight inputs.</summary>
     public const int RecordInputWord = PreviousWord + OutputWords;
+    /// <summary>The first word of a probe's pre-selected 1-based light row ordinals (<c>0</c> = none).</summary>
+    public const int SelectedLightsWord = RecordInputWord + SdfMeshIrradianceProbe.ProbeWords;
     /// <summary>Threads per selection group.</summary>
     public const int SelectGroupSize = 64;
     /// <summary>The thread groups one probe's relight spreads over, each shading <see cref="SdfMeshProbeTrace.GroupSize"/>
-    /// of its hit texels, one a lane, and every slice's share of the light visibility rays, so a probe takes one texel's
-    /// light loop rather than one lane's several.</summary>
+    /// of its hit texels, one a lane, and every slice's share of the probe's selected light visibility rays, so a probe
+    /// takes one texel's light loop rather than one lane's several.</summary>
     public const int Slices = ((SdfMeshProbeTrace.HitCount + SdfMeshProbeTrace.GroupSize) - 1) / SdfMeshProbeTrace.GroupSize;
     /// <summary>One slice's partial relight, which the combine pass sums: six RGB varying sums, six local sums, the
-    /// visibility bits the slice set and those it cleared, then six RGB sky-light sums.</summary>
+    /// slice's packed traced-light entries, then six RGB sky-light sums.</summary>
     public const int PartialWords = PartialSkyWord + 18;
     /// <summary>The first word of a partial relight's six RGB sky-light sums.</summary>
-    public const int PartialSkyWord = 36 + (2 * SdfMeshIrradianceProbe.LightWords);
+    public const int PartialSkyWord = 36 + SdfMeshIrradianceProbe.LightWords;
     /// <summary>The diagnostic lighting output followed by the GPU-packed publication record.</summary>
     public const int ResultWords = MovedWord + 1;
     /// <summary>The final result word: nonzero when either light cube moved beyond convergence.</summary>

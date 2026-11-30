@@ -325,6 +325,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PROBE_CAMERA_SAMPLE_OUTPUT_WORDS", value: SdfMeshProbeRelight.CameraSampleOutputWords);
         declarations.Count(name: "SDF_PROBE_CAMERA_SAMPLE_CLOSURE_PASSES", value: SdfMeshIrradianceProbe.CameraSampleClosurePasses);
         declarations.Count(name: "SDF_PROBE_RECORD_INPUT_WORD", value: SdfMeshProbeRelight.RecordInputWord);
+        declarations.Count(name: "SDF_PROBE_SELECTED_LIGHTS_WORD", value: SdfMeshProbeRelight.SelectedLightsWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_PREVIOUS_WORD", value: SdfMeshProbeRelight.PreviousWord);
         declarations.Count(name: "SDF_PROBE_SELECT_GROUP_SIZE", value: SdfMeshProbeRelight.SelectGroupSize);
         declarations.Count(name: "SDF_PROBE_RELIGHT_SLICES", value: SdfMeshProbeRelight.Slices);
@@ -357,7 +358,7 @@ public static class SdfIsaHlsl {
             name: "SDF_MAX_SCREEN_SURFACES",
             value: SdfProgramBuilder.MaxScreenSurfaces
         );
-        declarations.Count(name: "SDF_MAX_LIGHTS", value: SdfLights.MaxLights);
+        declarations.Count(name: "SDF_MAX_CLUSTER_LIGHTS", value: 256);
         declarations.Count(name: "SDF_MAX_SHADOW_SLOTS", value: SdfShadowSlots.MaxSlots);
         declarations.Count(name: "SDF_MAX_DISPATCH_GROUPS", value: checked((int)GpuRegion.CopyMaxGroupsPerDimension));
         declarations.Count(name: "SDF_SCREEN_EMISSION_EDGE", value: SdfScreenEmission.Edge);
@@ -392,7 +393,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SURFACE_TILE_EDGE", value: SdfWorldPackage.SurfaceTileEdge);
         declarations.Count(name: "SDF_SHADE_BINS", value: SdfWorldPackage.ShadeBins);
         declarations.Count(name: "SDF_SHADE_TILE_HEADER_WORDS", value: SdfWorldPackage.ShadeTileHeaderWords);
-        declarations.Count(name: "SDF_SHADE_TILE_LIGHT_WORDS", value: SdfWorldPackage.ShadeTileLightWords);
+        declarations.Count(name: "SDF_SHADE_TILE_CLUSTER_WORDS", value: SdfWorldPackage.ShadeTileClusterWords);
+        declarations.Count(name: "SDF_SHADE_TILE_LIGHT_POOL_WORDS", value: SdfWorldPackage.ShadeTileLightPoolWords);
         declarations.Count(name: "SDF_SHADE_TILE_SHARE_WORDS", value: SdfWorldPackage.ShadeTileShareWords);
         declarations.Count(name: "SDF_SHADE_TILE_SHARED_LIGHTS", value: SdfWorldPackage.ShadeTileSharedLights);
         declarations.Count(name: "SDF_VIEWS_FILTER_WORDS", value: SdfWorldPackage.ViewsFilterWords);
@@ -543,6 +545,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_IRRADIANCE_SKY_LIGHT_WORD", value: SdfMeshIrradianceProbe.SkyLightWord);
         declarations.Count(name: "SDF_MESH_IRRADIANCE_LIGHTS_WORD", value: SdfMeshIrradianceProbe.LightsWord);
         declarations.Count(name: "SDF_MESH_IRRADIANCE_LIGHT_WORDS", value: SdfMeshIrradianceProbe.LightWords);
+        declarations.Bits(name: "SDF_MESH_IRRADIANCE_LIGHT_VISIBLE", value: SdfMeshIrradianceProbe.LightVisibleFlag);
+        declarations.Bits(name: "SDF_MESH_IRRADIANCE_LIGHT_ID_MASK", value: SdfMeshIrradianceProbe.LightIdMask);
         declarations.Count(name: "SDF_MESH_IRRADIANCE_DEPTH_WORD", value: SdfMeshIrradianceProbe.DepthWord);
         declarations.Count(name: "SDF_MESH_IRRADIANCE_DEPTH_SIZE", value: SdfMeshIrradianceProbe.DepthSize);
         declarations.Count(name: "SDF_MESH_IRRADIANCE_OFFSET_WORD", value: SdfMeshIrradianceProbe.OffsetWord);

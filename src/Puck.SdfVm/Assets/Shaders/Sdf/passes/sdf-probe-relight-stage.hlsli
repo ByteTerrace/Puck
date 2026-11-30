@@ -6,8 +6,7 @@
 groupshared float3 probeVarying[6 * SDF_PROBE_GROUP_SIZE];
 groupshared float3 probeLocal[6 * SDF_PROBE_GROUP_SIZE];
 groupshared float3 probeSky[6 * SDF_PROBE_GROUP_SIZE];
-groupshared uint probeSet[SDF_MESH_IRRADIANCE_LIGHT_WORDS];
-groupshared uint probeCleared[SDF_MESH_IRRADIANCE_LIGHT_WORDS];
+groupshared uint probeLights[SDF_MESH_IRRADIANCE_LIGHT_WORDS];
 // KEEP IN SYNC with SdfMeshIrradiance.Shade and Relight. CPU is the diagnostic/reference path.
 // One group is one slice of one listed probe: its SDF_PROBE_GROUP_SIZE hit texels, one a lane (a hit shaded, a miss the
 // sky's radiance about its ray), and every
@@ -33,8 +32,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         probeSky[axis * SDF_PROBE_GROUP_SIZE + lane] = 0;
     }
     for (uint w = lane; w < SDF_MESH_IRRADIANCE_LIGHT_WORDS; w += SDF_PROBE_GROUP_SIZE) {
-        probeSet[w] = 0;
-        probeCleared[w] = 0;
+        probeLights[w] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     uint texel = slice * SDF_PROBE_GROUP_SIZE + lane;
@@ -59,14 +57,13 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             probeSky[axis * SDF_PROBE_GROUP_SIZE + lane] = sky * (ray.w * cosine);
         }
     }
-    for (uint light = slice * SDF_PROBE_GROUP_SIZE + lane; valid && light < lightCount; light += SDF_PROBE_RELIGHT_SLICES * SDF_PROBE_GROUP_SIZE) {
-        uint row = lightBase + light * SDF_PROBE_RELIGHT_LIGHT_ROWS;
+    for (uint slot = (slice + (lane * SDF_PROBE_RELIGHT_SLICES)); (valid && (slot < SDF_MESH_IRRADIANCE_LIGHT_WORDS)); slot += (SDF_PROBE_RELIGHT_SLICES * SDF_PROBE_GROUP_SIZE)) {
+        uint ordinalPlusOne = sdfProbeInput[(input + SDF_PROBE_SELECTED_LIGHTS_WORD) + slot];
+        if ((ordinalPlusOne == 0u) || ((ordinalPlusOne - 1u) >= lightCount)) { continue; }
+        uint row = (lightBase + ((ordinalPlusOne - 1u) * SDF_PROBE_RELIGHT_LIGHT_ROWS));
         float4 position = sdfProbeLighting[row];
         float4 mode = sdfProbeLighting[row + 3];
         uint index = (uint)mode.y;
-        if (index >= 32 * SDF_MESH_IRRADIANCE_LIGHT_WORDS || (reuse && mode.w != 0)) { continue; }
-        // A point light's bit is whether the probe sees its position, at any distance and whatever its power or range:
-        // geometry alone decides it, so a light switched on or brightened shows at once (KEEP IN SYNC with Relight).
         bool visible = true;
         float3 direction = position.xyz;
         float reach = counts.w;
@@ -77,9 +74,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             reach = length - SDF_MESH_IRRADIANCE_LIGHT_BIAS;
         }
         if (mode.z != 0 && reach > 0) { visible = probeClear(origin, direction, reach, lane, mode.w != 0); }
-        uint bit = 1u << (index & 31);
-        if (visible) { InterlockedOr(probeSet[index >> 5], bit); }
-        else { InterlockedOr(probeCleared[index >> 5], bit); }
+        probeLights[slot] = (((index + 1u) & SDF_MESH_IRRADIANCE_LIGHT_ID_MASK) | (visible ? SDF_MESH_IRRADIANCE_LIGHT_VISIBLE : 0u));
     }
     // The emitting patches, a share of them a lane as the lights are shared, into the lane's local sums at the weight the
     // combine divides by (the axis totals), so the combined local cube holds what they send the centre.
@@ -109,7 +104,6 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         }
     }
     for (uint v = lane; v < SDF_MESH_IRRADIANCE_LIGHT_WORDS; v += SDF_PROBE_GROUP_SIZE) {
-        sdfProbeHitsRW[partial + 36 + v] = probeSet[v];
-        sdfProbeHitsRW[partial + 36 + SDF_MESH_IRRADIANCE_LIGHT_WORDS + v] = probeCleared[v];
+        sdfProbeHitsRW[partial + 36 + v] = probeLights[v];
     }
 }

@@ -90,31 +90,28 @@ public sealed class SdfShadeDispatch {
 
     /// <summary>Returns a frame's plan for a pass of the given extent, reusing <paramref name="previous"/> without
     /// allocating whenever every input in the key still holds. Prices each pixel's walk at the view's light-walk
-    /// maximum: the lights its mask holds (<see cref="SdfLightSelection.Select"/>), which every tile's walk narrows and
-    /// never widens, rounded up to a multiple of <see cref="WalkStep"/> so camera motion across a light's range replans
-    /// only when the mask crosses a step. The table holds the screens' face lights beside the frame's own
-    /// (<see cref="SdfWorldTables.Lights"/>), so the mask bounds them too.</summary>
+    /// bound (<see cref="WalkBound"/>), clamped to <see cref="SdfShadeProgram.MaxLightWalk"/> and rounded up to a multiple
+    /// of <see cref="WalkStep"/>.</summary>
     /// <param name="previous">The prior plan to reuse on a key match, or <see langword="null"/>.</param>
     /// <param name="frame">The frame being shaded.</param>
     /// <param name="width">The extent's width, in pixels.</param>
     /// <param name="height">The extent's height, in pixels.</param>
     /// <param name="tableLights">The lights the shaded table holds (<see cref="SdfWorldTables.Lights"/>).</param>
-    /// <param name="lightMask">The view's light mask (<c>SdfWorldTables.LightMaskOf</c>), which bounds every walk the
-    /// pass's pixels take through the lights table.</param>
+    /// <param name="selectedLights">The count of lights the view selects (<see cref="SdfWorldTables.SelectedLightCountOf"/>).</param>
     /// <param name="glass">Whether the pass shades glass, pricing every interface a pixel shades (<see cref="SdfShadeProgram.GlassInterfaces"/>).</param>
     /// <param name="tier">The kernel tier the residency records the frame with.</param>
     /// <param name="binned">Whether to produce a binned plan when the tier runs programs.</param>
     /// <param name="glassPrograms">The narrowed list of shading programs referenced by glass materials, or <see langword="null"/> to price the full scene list.</param>
     /// <returns>The standing or newly built plan.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
-    public static SdfShadeDispatch For(SdfShadeDispatch? previous, SdfFrame frame, uint width, uint height, int tableLights, UInt128 lightMask, bool glass, SdfShadeTier tier, bool binned = false, IReadOnlyList<SdfShadeProgram>? glassPrograms = null) {
+    public static SdfShadeDispatch For(SdfShadeDispatch? previous, SdfFrame frame, uint width, uint height, int tableLights, int selectedLights, bool glass, SdfShadeTier tier, bool binned = false, IReadOnlyList<SdfShadeProgram>? glassPrograms = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
         // A pixel whose glass interfaces use different programs stays on the interpreter. Its work must remain
         // bounded even after every individual program's straight-line permutation is ready.
         if (glass && tier == SdfShadeTier.Straight) { tier = SdfShadeTier.Interpreted; }
 
-        var lights = WalkBound(lightMask: lightMask, tableLights: tableLights);
+        var lights = WalkBound(selectedLights: selectedLights, tableLights: tableLights);
         var glassNarrowed = (glass && (glassPrograms is not null));
         var key = new PlanKey(
             binned: binned,
@@ -182,16 +179,16 @@ public sealed class SdfShadeDispatch {
     /// <param name="width">The extent's width, in pixels.</param>
     /// <param name="height">The extent's height, in pixels.</param>
     /// <param name="programs">The admitted programs the frame runs.</param>
-    /// <param name="lights">The lights each pixel's walk may visit, at most <see cref="SdfShadeProgram.MaxLights"/>.</param>
+    /// <param name="lights">The lights each pixel's walk may visit, at most <see cref="SdfShadeProgram.MaxLightWalk"/>.</param>
     /// <param name="glass">Whether the pass shades glass, pricing every interface a pixel shades (<see cref="SdfShadeProgram.GlassInterfaces"/>).</param>
     /// <param name="straight">Whether a specialized selection records the plan, pricing its straight-line arms.</param>
     /// <returns>The plan.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="programs"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="lights"/> exceeds
-    /// <see cref="SdfShadeProgram.MaxLights"/>.</exception>
+    /// <see cref="SdfShadeProgram.MaxLightWalk"/>.</exception>
     public static SdfShadeDispatch Plan(uint width, uint height, IEnumerable<SdfShadeProgram> programs, uint lights, bool glass, bool straight = false) {
         ArgumentNullException.ThrowIfNull(programs);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, SdfShadeProgram.MaxLights);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, SdfShadeProgram.MaxLightWalk);
         var (pixelWork, identities) = Price(lights: lights, programs: programs, straight: straight);
 
         return BuildUnsplit(glass: glass, height: height, identities: identities, pixelWork: pixelWork, straight: straight, width: width);
@@ -204,15 +201,15 @@ public sealed class SdfShadeDispatch {
     /// <param name="width">The extent's width, in pixels.</param>
     /// <param name="height">The extent's height, in pixels.</param>
     /// <param name="programs">The admitted programs the frame runs.</param>
-    /// <param name="lights">The lights each pixel's walk may visit, at most <see cref="SdfShadeProgram.MaxLights"/>.</param>
+    /// <param name="lights">The lights each pixel's walk may visit, at most <see cref="SdfShadeProgram.MaxLightWalk"/>.</param>
     /// <param name="straight">Whether a specialized selection records the plan, pricing its straight-line arms.</param>
     /// <returns>The plan.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="programs"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="lights"/> exceeds
-    /// <see cref="SdfShadeProgram.MaxLights"/>.</exception>
+    /// <see cref="SdfShadeProgram.MaxLightWalk"/>.</exception>
     public static SdfShadeDispatch PlanBins(uint width, uint height, IEnumerable<SdfShadeProgram> programs, uint lights, bool straight = false) {
         ArgumentNullException.ThrowIfNull(programs);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, SdfShadeProgram.MaxLights);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, SdfShadeProgram.MaxLightWalk);
         var (shadedWork, identities) = Price(lights: lights, programs: programs, straight: straight);
 
         return BuildBins(height: height, identities: identities, lights: lights, shadedWork: shadedWork, straight: straight, width: width);
@@ -285,15 +282,17 @@ public sealed class SdfShadeDispatch {
     /// keeps its plan.</summary>
     public const uint WalkStep = 8u;
 
-    /// <summary>Returns the most lights of the lights table a walk under a view's mask visits: the mask's lights, rounded
-    /// up to a multiple of <see cref="WalkStep"/>, and never more than the table holds.</summary>
-    /// <param name="lightMask">The view's light mask.</param>
+    /// <summary>Returns the light-walk pricing bound for a view: <paramref name="selectedLights"/> clamped to
+    /// <paramref name="tableLights"/> and <see cref="SdfShadeProgram.MaxLightWalk"/>, rounded up to a multiple of
+    /// <see cref="WalkStep"/>.</summary>
+    /// <param name="selectedLights">The lights the view selects.</param>
     /// <param name="tableLights">The lights the frame's table holds.</param>
     /// <returns>The walk's bound, in lights.</returns>
-    public static uint WalkBound(UInt128 lightMask, int tableLights) {
-        var held = (uint)UInt128.PopCount(value: lightMask);
+    public static uint WalkBound(int selectedLights, int tableLights) {
+        var limit = Math.Min(val1: (uint)Math.Max(val1: tableLights, val2: 0), val2: SdfShadeProgram.MaxLightWalk);
+        var held = Math.Min(val1: limit, val2: (uint)Math.Max(val1: selectedLights, val2: 0));
 
-        return Math.Min(val1: (uint)Math.Max(val1: tableLights, val2: 0), val2: (held.CeilingDivide(divisor: WalkStep) * WalkStep));
+        return Math.Min(val1: limit, val2: (held.CeilingDivide(divisor: WalkStep) * WalkStep));
     }
 
     // The light walk's and composition's default work beside the stage's fixed work: a pixel with no program.
@@ -315,7 +314,7 @@ public sealed class SdfShadeDispatch {
         return (pixelWork, DistinctSorted(identities: ((collected.Count == 0) ? [] : collected.ToArray())));
     }
     private static (ulong PixelWork, string[] Identities) PriceList(IReadOnlyList<SdfShadeProgram> appearancePrograms, SdfShadeProgram? fallback, uint lights, bool straight) {
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, SdfShadeProgram.MaxLights);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, SdfShadeProgram.MaxLightWalk);
 
         var count = (appearancePrograms.Count + ((fallback is not null) ? 1 : 0));
         var pixelWork = DefaultWork(lights: lights);

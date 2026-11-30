@@ -19,7 +19,7 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         var copy = new SdfLights();
 
         copy.CopyFrom(source: resolved.Lights);
-        Span<SdfLight> packed = stackalloc SdfLight[SdfLights.MaxLights];
+        Span<SdfLight> packed = stackalloc SdfLight[copy.Count];
 
         copy.Pack(records: packed);
         var words = MemoryMarshal.Cast<SdfLight, float>(span: packed);

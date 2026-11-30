@@ -14,9 +14,8 @@ public sealed partial class SdfShadeProgram {
     public const int MaxRegisters = 16;
     /// <summary>The maximum number of runtime slots; slots are data, not simultaneously live registers.</summary>
     public const int MaxParameters = 256;
-    /// <summary>The maximum light walk admitted by the work model: the lights table's records, whose face lights are the
-    /// screens and emitter faces (<see cref="SdfLightKind.Face"/>).</summary>
-    public const uint MaxLights = SdfLights.MaxLights;
+    /// <summary>The maximum per-pixel light walk priced by admission and the dispatch planner.</summary>
+    public const uint MaxLightWalk = 128;
     /// <summary>Fixed stage work: filtering, probe gather, output sanitization and composition plumbing.</summary>
     public const uint EngineWork = 4096;
     /// <summary>Work of the default wrapped Lambert and GGX light response.</summary>
@@ -111,13 +110,13 @@ public sealed partial class SdfShadeProgram {
     public ReadOnlySpan<uint> ParameterWords => m_parameters;
 
     /// <summary>Returns logical work per pixel with checked arithmetic, including default phases and engine work.</summary>
-    /// <param name="lights">The lights each pixel's walk may visit, at most <see cref="MaxLights"/>.</param>
+    /// <param name="lights">The lights each pixel's walk may visit, at most <see cref="MaxLightWalk"/>.</param>
     /// <param name="straight"><see langword="true"/> to price the specialized kernel's straight-line arm
     /// (<see cref="SdfShadeStraight.Costs"/>), <see langword="false"/> to price the interpreter (<see cref="Costs"/>).</param>
     /// <returns>The work.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="lights"/> exceeds <see cref="MaxLights"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="lights"/> exceeds <see cref="MaxLightWalk"/>.</exception>
     public ulong PixelWork(uint lights, bool straight = false) {
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, MaxLights);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, MaxLightWalk);
         var costs = (straight ? Straight.Costs : Costs);
         // The stage computes the default terms for the outputs a phase leaves unassigned too.
         return PixelWork(costs: costs, lights: lights);

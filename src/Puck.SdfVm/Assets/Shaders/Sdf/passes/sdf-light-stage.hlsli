@@ -12,6 +12,10 @@
 #define PASSES_SDF_LIGHT_STAGE_HLSLI
 #include "../shade/sdf-environment.hlsli"
 #include "../shade/sdf-surface-shading.hlsli"
+#if defined(SDF_VIEWS_PASS) && !defined(SDF_VIEWS_BINNED)
+groupshared uint sdfViewsClusterLights[2u * SDF_MAX_CLUSTER_LIGHTS];
+#define SDF_CLUSTER_LIGHTS_BUFFER sdfViewsClusterLights
+#endif
 #include "../shade/sdf-light.hlsli"
 #include "../isa/sdf-shade.hlsli"
 #include "../shade/sdf-grid.hlsli"
@@ -52,9 +56,9 @@ float3 sdfScreenImagePoint(SdfPixel p, int material, float3 surfacePoint, out fl
 }
 
 // The stage shades with what the views stage resolved before it (sdfViewsStage): the hit the mesh hit door resolved,
-// the hit's surface point, whether the view shades finally, the material the pixel shades with, the masks of the
-// lights its walk visits (sdfViewsTileLights), and the pixel's edges (sdf-views-filter.hlsli).
-float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 surfacePoint, bool useFinalShading, bool curvatureShading, int material, SdfLightMasks lights, SdfShadeEdges edges, out float coverage, out float reactivity) {
+// the hit's surface point, whether the view shades finally, the material the pixel shades with, the cluster light list
+// its walk visits (sdfViewsTileLights), and the pixel's edges (sdf-views-filter.hlsli).
+float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 surfacePoint, bool useFinalShading, bool curvatureShading, int material, SdfLightList lights, SdfShadeEdges edges, out float coverage, out float reactivity) {
     float3 color = float3(0.0, 0.0, 0.0);
 
     coverage = 0.0;

@@ -1,15 +1,16 @@
+using Puck.Abstractions.Memory;
 using Puck.Hosting;
 using Puck.SignedDistance;
 
 namespace Puck.World.Client;
 
 /// <summary>Reduces delivered light samples to bounded named slot assignments, independently of rendered frames.</summary>
-/// <remarks>A session may advance this on its delivery thread. The lock protects the bounded candidate and slot
+/// <remarks>A session may advance this on its delivery thread. The lock protects the candidate and slot
 /// storage; no state mirror is retained or read outside the delivery callback.</remarks>
 public sealed class WorldShadowSelection {
     private readonly Lock m_gate = new();
     private readonly WorldShadowAllocator m_allocator = new();
-    private readonly WorldShadowCandidate[] m_candidates = new WorldShadowCandidate[SdfLights.MaxLights];
+    private WorldShadowCandidate[] m_candidates = [];
 
     private WorldRenderLighting? m_authored;
     private WorldRenderLighting? m_lighting;
@@ -63,6 +64,7 @@ public sealed class WorldShadowSelection {
                 // The light table scales the light's colour to unit luminance, so its luminance is its illuminance.
                 var luminance = (double)((light.Illuminance is { } lux) ? mirror.Scalar(lux, SdfLights.DefaultSunIlluminance, delivered: true) : SdfLights.DefaultSunIlluminance);
 
+                ArrayCapacity.EnsureLength(array: ref m_candidates, required: checked(m_count + 1));
                 m_candidates[m_count++] = new WorldShadowCandidate(light.Name!, index, index, light.Shadow.Value,
                     (double.IsFinite(d: luminance) ? Math.Max(val1: 0, val2: luminance) : 0));
             }
@@ -103,10 +105,10 @@ public sealed class WorldShadowSelection {
     }
 
     private static bool OnlyLightOrderChanged(WorldRenderLighting? before, WorldRenderLighting? after) {
-        if ((before?.Lights is not { } oldLights) || (after?.Lights is not { } newLights) || (oldLights.Count != newLights.Count) || (newLights.Count > SdfLights.MaxLights) ||
+        if ((before?.Lights is not { } oldLights) || (after?.Lights is not { } newLights) || (oldLights.Count != newLights.Count) ||
             (before with { Lights = null } != after with { Lights = null })) { return false; }
         var changed = false;
-        Span<bool> matched = stackalloc bool[SdfLights.MaxLights];
+        var matched = ((newLights.Count <= 256) ? stackalloc bool[newLights.Count] : new bool[newLights.Count]);
 
         matched.Clear();
 

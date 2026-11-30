@@ -10,8 +10,8 @@
 // - when every glass material in the scene resolves to one specialized shade program (`SdfFrameBlock.SetGlassSingleShade`),
 //   that single permutation owns the tile's shown bit, skips the interpreter dispatch and the 5-layer program-ownership
 //   scan, and copies non-glass tile pixels directly;
-// - active glass lanes narrow the view's light and occluder masks once per wave (sdfWaveLightMasks) over the ray's glass
-//   interval before entering the interface loop;
+// - active glass tiles query `sdfLightGrid` once per 8x8 workgroup (`sdfGlassTileLights`) over the owned pixels' glass
+//   ray intervals and compact an ascending light-index list into `sdfGlassClusterLights` before entering the interface loop;
 // - every interface and any starting medium reuse the nearest interface's spatially resolved probe slots (`nearProbes` from
 //   glass-probes, falling back to the camera probe when unanswered), eliminating per-interface volume gathers;
 // - parallel far interfaces sharing the nearest interface's shade program (including world-default `cel+ink`) and roughness
@@ -34,6 +34,10 @@
 #include "../frame/sdf-glass.hlsli"
 #include "../frame/sdf-glass-sky-filter.hlsli"
 #include "../shade/sdf-sky-reflection.hlsli"
+#include "Shared/ordered-float.hlsli"
+#include "Shared/prefix-sum.hlsli"
+groupshared uint sdfGlassClusterLights[SDF_MAX_CLUSTER_LIGHTS];
+#define SDF_CLUSTER_LIGHTS_BUFFER sdfGlassClusterLights
 #include "../shade/sdf-light.hlsli"
 #include "../shade/shade-flow.hlsli"
 #include "../field/sdf-point.hlsli"
@@ -184,16 +188,16 @@ SdfShadeStamp sdfGlassShadeStamp(SdfMaterialData material, float3 position, floa
     return stamp;
 }
 
-// Evaluates direct + indirect lighting and specular highlights using the wave's precomputed `masks` and resolved `probes`.
+// Evaluates direct + indirect lighting and specular highlights using the tile's precomputed `lights` list and resolved `probes`.
 float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes,
-    SdfLightMasks masks, SdfShadeBinding shadeBinding, SdfShadeStamp shadeStamp, out float3 highlights, out float incoming,
+    SdfLightList lights, SdfShadeBinding shadeBinding, SdfShadeStamp shadeStamp, out float3 highlights, out float incoming,
     out float3 radiance, out float3 indirect, out float3 rim, out float attenuation, out float linework) {
-    SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, masks.occluders);
-    float analyticOcclusion = sdfOccludersAmbient(masks.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE);
+    SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, lights.occluders);
+    float analyticOcclusion = sdfOccludersAmbient(lights.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE);
     bool indirectSky = ((passGroup.indirectSources & SDF_INDIRECT_SOURCES_SKY) != 0u);
 
     radiance = (indirectSky ? float3(0.0, 0.0, 0.0) : (worldSkyIrradiance(normal) * analyticOcclusion));
-    SdfLightWalk walk = sdfLightWalkStart(masks);
+    SdfLightWalk walk = sdfLightWalkStart(lights);
     SdfLightSource light;
     SdfShadeCarry shadeCarry = sdfShadeLightPrologue(shadeBinding, shadeStamp);
     bool bound = sdfShadeBound(shadeBinding);
@@ -221,11 +225,11 @@ float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal
     return (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
 }
 
-// Walks specular highlights alone over `masks` for a curved or tilted inner glass interface that reuses the nearest
+// Walks specular highlights alone over `lights` for a curved or tilted inner glass interface that reuses the nearest
 // interface's diffuse lighting and resolved probes.
-float3 sdfGlassSpecularHighlights(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes, SdfLightMasks masks) {
-    SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, masks.occluders);
-    SdfLightWalk walk = sdfLightWalkStart(masks);
+float3 sdfGlassSpecularHighlights(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes, SdfLightList lights) {
+    SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, lights.occluders);
+    SdfLightWalk walk = sdfLightWalkStart(lights);
     SdfLightSource light;
     float3 highlights = float3(0.0, 0.0, 0.0);
 
@@ -340,7 +344,7 @@ int sdfGlassProgramMaterial(uint2 pixel, uint2 extent) {
     return owner;
 }
 
-void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, out uint farLightWalks) {
+void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, SdfLightList tileLights, out uint farReused, out uint farLightWalks) {
     farReused = 0u;
     farLightWalks = 0u;
 
@@ -415,14 +419,6 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, ou
     float start = ((winding > 0) ? startRay : nearT);
     float thickness = (glass ? clamp(sdfGlassThicknessAt(word, start, opaque) - insideDistance, 0.0, opaque - nearT) : 0.0);
     bool hasInsideScatter = ((insideDistance > 0.0) && any(insideScattered > 0.0));
-
-    // One wave light and occluder cull shared across all interfaces and any starting medium on this ray.
-    SdfLightMasks waveMasks = (SdfLightMasks)0;
-    if (glass || hasInsideScatter) {
-        float cullT = (glass ? (nearT + (0.5 * thickness)) : (startRay + (0.5 * insideDistance)));
-
-        waveMasks = sdfWaveLightMasks(origin + (rayDirection * cullT));
-    }
 
     bool hasNearLight = false;
     uint4 nearShadeRange = uint4(0u, 0u, 0u, 0u);
@@ -559,7 +555,7 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, ou
             bool needsEnv = (revealed < 0.999);
 
             if (isNear) {
-                received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, nearProbes, waveMasks, shadeBinding, shadeStamp,
+                received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, nearProbes, tileLights, shadeBinding, shadeStamp,
                     highlights, incoming, radiance, indirect, rim, attenuation, linework);
                 if (needsEnv) {
                     environment = sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness);
@@ -579,7 +575,7 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, ou
                 nearLightLinework = linework;
                 nearEnvironment = (needsEnv ? environment : sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness));
                 nearIncoming = incoming;
-                nearAnalyticOcclusion = sdfOccludersAmbient(waveMasks.occluders, surfacePoint, normal, SDF_TRANSFORM_SLOT_NONE);
+                nearAnalyticOcclusion = sdfOccludersAmbient(tileLights.occluders, surfacePoint, normal, SDF_TRANSFORM_SLOT_NONE);
             } else {
                 float alignment = dot(normal, nearNormal);
                 bool sameProgram = (!sdfShadeHas(shadeBinding, 0u) && all(shadeBinding.range == nearShadeRange));
@@ -610,7 +606,7 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, ou
                     }
                     if (!boundShade && (passedWeight >= 0.02) && (roughness < 0.65)) {
                         farLightWalks++;
-                        highlights = sdfGlassSpecularHighlights(material, surfacePoint, normal, rayDirection, nearProbes, waveMasks);
+                        highlights = sdfGlassSpecularHighlights(material, surfacePoint, normal, rayDirection, nearProbes, tileLights);
                     } else {
                         highlights = (nearHighlights * ((f0 / nearSpecular) * saturate(alignment)));
                         rim = (nearRim * saturate(alignment));
@@ -620,7 +616,7 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, ou
                     received = (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
                 } else {
                     farLightWalks++;
-                    received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, nearProbes, waveMasks, shadeBinding, shadeStamp,
+                    received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, nearProbes, tileLights, shadeBinding, shadeStamp,
                         highlights, incoming, radiance, indirect, rim, attenuation, linework);
                     if (needsEnv) {
                         environment = sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness);
@@ -718,7 +714,7 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, ou
                 float3 highlights, radiance, indirect, rim;
                 float attenuation, linework;
 
-                received = sdfGlassReceived(insideMaterial, scatterPoint, normal, rayDirection, nearProbes, waveMasks,
+                received = sdfGlassReceived(insideMaterial, scatterPoint, normal, rayDirection, nearProbes, tileLights,
                     (SdfShadeBinding)0, (SdfShadeStamp)0, highlights, incoming, radiance, indirect, rim, attenuation, linework);
             }
             added = (insideScattered * received * sdfLocalAdaptationGain(incoming));
@@ -740,7 +736,174 @@ void sdfGlassPixel(uint2 pixel, SdfMeshProbes nearProbes, out uint farReused, ou
     sdfWorkTexels = 1u;
 }
 
+PUCK_DECLARE_GROUP_SCAN(sdfGlassGroupScan, sdfGlassScanScratch, 64u)
 groupshared uint sdfGlassTileNeeded;
+groupshared uint sdfGlassLightBox[6];
+
+bool sdfGlassPixelLightBounds(uint2 pixel, uint2 extent, out float3 low, out float3 high) {
+    low = float3(0.0, 0.0, 0.0);
+    high = float3(0.0, 0.0, 0.0);
+    if (!sdfDebugComposesFinal(passGroup.debugMode)) {
+        return false;
+    }
+
+    ViewportData view = worldView();
+    float4 front = glassVisibility.Load(int3(pixel, 0));
+    SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
+    float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
+    uint nearDraw = ((uint)front.y - 1u);
+    uint nearTriangle = (uint)front.z;
+    SdfMeshHit nearHit = (SdfMeshHit)0;
+    bool seen = ((front.y >= 1.0) && (front.x < opaque));
+
+    if (seen) {
+        seen = sdfMeshResolveHit(nearDraw, nearTriangle, nearHit);
+    }
+
+    uint word = sdfGlassSumWord(pixel, extent);
+    int winding = sdfGlassWindingAt(word);
+
+    if (!seen && (winding <= 0)) {
+        return false;
+    }
+
+    float3 origin = view.position.xyz;
+    float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
+    float startRay = (worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz));
+    float insideDistance = 0.0;
+
+    if (winding > 0) {
+        float end = (seen ? front.x : opaque);
+        float back = sdfGlassNearestBackAt(word);
+
+        insideDistance = max((min(back, end) - startRay), 0.0);
+    }
+    if (!seen && !(insideDistance > 0.0)) {
+        return false;
+    }
+
+    float nearT = front.x;
+    float start = ((winding > 0) ? startRay : nearT);
+    float thickness = (seen ? clamp((sdfGlassThicknessAt(word, start, opaque) - insideDistance), 0.0, (opaque - nearT)) : 0.0);
+    float firstT = ((insideDistance > 0.0) ? (startRay + (0.5 * insideDistance)) : nearT);
+    float lastT = (seen ? (nearT + thickness) : firstT);
+    float3 p0 = (origin + (rayDirection * firstT));
+    float3 p1 = (origin + (rayDirection * lastT));
+
+    low = min(p0, p1);
+    high = max(p0, p1);
+    return true;
+}
+
+// Queries sdfLightGrid uniformly across all 64 lanes of an 8x8 glass tile over the owned glass pixels' ray intervals,
+// omitting screen and emitter face lights (worldFrameLightCount), and narrows the view's analytic occluder mask.
+SdfLightList sdfGlassTileLights(uint2 pixel, uint2 extent, uint lane, bool ownsPixel) {
+    if (lane < 6u) {
+        sdfGlassLightBox[lane] = ((lane < 3u) ? PuckOrderedHighest : PuckOrderedLowest);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    float3 rayLow;
+    float3 rayHigh;
+
+    if (ownsPixel && sdfGlassPixelLightBounds(pixel, extent, rayLow, rayHigh)) {
+        [unroll]
+        for (uint axis = 0u; (axis < 3u); axis++) {
+            InterlockedMin(sdfGlassLightBox[axis], puckOrderedFromFloat(rayLow[axis]));
+            InterlockedMax(sdfGlassLightBox[3u + axis], puckOrderedFromFloat(rayHigh[axis]));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    bool boxHeld = (sdfGlassLightBox[0] <= sdfGlassLightBox[3]);
+    uint lightLimit = worldFrameLightCount();
+    uint clusterCount = 0u;
+    float3 low = float3(puckFloatFromOrdered(sdfGlassLightBox[0]), puckFloatFromOrdered(sdfGlassLightBox[1]), puckFloatFromOrdered(sdfGlassLightBox[2]));
+    float3 high = float3(puckFloatFromOrdered(sdfGlassLightBox[3]), puckFloatFromOrdered(sdfGlassLightBox[4]), puckFloatFromOrdered(sdfGlassLightBox[5]));
+
+    if (boxHeld && (lightLimit > 0u)) {
+        SdfLightGridInfo grid = sdfLightGridLoad();
+
+        [loop]
+        for (uint gBase = 0u; (gBase < grid.globalCount); gBase += 64u) {
+            uint gIdx = (gBase + lane);
+            bool keep = false;
+            uint lightIndex = 0u;
+
+            if (gIdx < grid.globalCount) {
+                lightIndex = sdfLightGrid[8u + gIdx];
+                if (lightIndex < lightLimit) {
+                    SdfLight light = sdfLights[lightIndex];
+
+                    keep = (!sdfLightRanged(light.Kind) || sdfLightReachesBox(light, sdfLightPlace(light), low, high, 0.0));
+                }
+            }
+
+            uint chunkCount;
+            uint rank = sdfGlassGroupScan(lane, (keep ? 1u : 0u), chunkCount);
+
+            if (keep && ((clusterCount + rank) < SDF_MAX_CLUSTER_LIGHTS)) {
+                sdfGlassClusterLights[clusterCount + rank] = lightIndex;
+            }
+            clusterCount += chunkCount;
+        }
+
+        uint3 queryLow = sdfLightGridCellOf(grid, low);
+        uint3 queryHigh = sdfLightGridCellOf(grid, high);
+
+        [loop]
+        for (uint z = queryLow.z; (z <= queryHigh.z); z++) {
+            [loop]
+            for (uint y = queryLow.y; (y <= queryHigh.y); y++) {
+                uint row = (((z * grid.dims.y) + y) * grid.dims.x);
+                uint start;
+                uint end;
+
+                sdfLightGridCellRangeSpan(grid, (row + queryLow.x), (row + queryHigh.x), start, end);
+                [loop]
+                for (uint chunk = start; (chunk < end); chunk += 64u) {
+                    uint entryWord = (chunk + lane);
+                    bool keep = false;
+                    uint lightIndex = 0u;
+
+                    if ((entryWord < end)
+                        && sdfLightGridEntryFirstInRow(grid, entryWord, sdfLightGrid[entryWord], queryLow, y, z, lightIndex)
+                        && (lightIndex < lightLimit)) {
+                        SdfLight light = sdfLights[lightIndex];
+
+                        keep = sdfLightReachesBox(light, sdfLightPlace(light), low, high, 0.0);
+                    }
+
+                    uint chunkCount;
+                    uint rank = sdfGlassGroupScan(lane, (keep ? 1u : 0u), chunkCount);
+
+                    if (keep && ((clusterCount + rank) < SDF_MAX_CLUSTER_LIGHTS)) {
+                        sdfGlassClusterLights[clusterCount + rank] = lightIndex;
+                    }
+                    clusterCount += chunkCount;
+                }
+            }
+        }
+    }
+
+    uint buffered = min(clusterCount, SDF_MAX_CLUSTER_LIGHTS);
+
+    sdfClusterLightsSort(lane, 0u, buffered);
+
+    SdfLightList outList;
+
+    outList.offset = 0u;
+    outList.count = buffered;
+    outList.direct = 0u;
+    outList.occluders = sdfClusterNarrowOccluders(
+        lane,
+        passGroup.occluderMask,
+        boxHeld, 0u, buffered, low, high,
+        false, 0u, 0u, low, high,
+        0u
+    );
+    return outList;
+}
 
 [numthreads(8, 8, 1)]
 void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
@@ -776,13 +939,14 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     uint farReused = 0u;
     uint farLightWalks = 0u;
     bool ownsPixel = (covered && (singleShade || sdfShadeOwnsMaterial(sdfGlassProgramMaterial(pixel, extent))));
+    SdfLightList tileLights = sdfGlassTileLights(pixel, extent, place, ownsPixel);
     if (ownsPixel) {
         SdfMeshProbes probes = sdfMeshProbesNone();
         if (gathers) {
             probes = sdfViewsProbesAt(sdfPixelAt(worldView(), pixel, 0u));
             puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
         }
-        sdfGlassPixel(pixel, probes, farReused, farLightWalks);
+        sdfGlassPixel(pixel, probes, tileLights, farReused, farLightWalks);
     }
     if (WaveActiveAnyTrue(farReused != 0u)) {
         puckCountDetail(SdfGlassFarReusedDetail, farReused, 0u, 0u, 0u, 0u);

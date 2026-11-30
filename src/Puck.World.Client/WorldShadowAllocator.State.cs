@@ -1,4 +1,4 @@
-using Puck.SignedDistance;
+using Puck.Abstractions.Memory;
 
 namespace Puck.World.Client;
 
@@ -11,16 +11,14 @@ public sealed partial class WorldShadowAllocator {
     }
 
     private sealed class State {
-        // Current candidates plus the held and incoming names that can outlive a delivery.
-        private const int LightCapacity = ((SdfLights.MaxLights + MaxSlots) + MaxFadeSlots);
-
         public readonly WorldShadowSlot?[] Held = new WorldShadowSlot?[MaxSlots];
-        public readonly WorldShadowCandidate?[] Lights = new WorldShadowCandidate?[LightCapacity];
+        public WorldShadowCandidate?[] Lights = [];
         public readonly WorldShadowFade[] Fades = new WorldShadowFade[MaxFadeSlots];
         public readonly WorldShadowQueued[] Queued = new WorldShadowQueued[MaxSlots];
         public readonly WorldShadowQueued[] PriorQueue = new WorldShadowQueued[MaxSlots];
 
-        private readonly WorldShadowCandidate?[] m_scratch = new WorldShadowCandidate?[LightCapacity];
+        private WorldShadowCandidate?[] m_scratch = [];
+        private int[] m_positions = [];
 
         public int QueuedCount;
 
@@ -62,6 +60,8 @@ public sealed partial class WorldShadowAllocator {
         }
         public void CopyFrom(State source) {
             source.Held.CopyTo(array: Held, index: 0);
+            ArrayCapacity.EnsureLength(array: ref Lights, required: source.Lights.Length);
+            Array.Clear(array: Lights);
             source.Lights.CopyTo(array: Lights, index: 0);
             source.Fades.CopyTo(array: Fades, index: 0);
             source.Queued.CopyTo(array: Queued, index: 0);
@@ -69,16 +69,33 @@ public sealed partial class WorldShadowAllocator {
             QueuedCount = source.QueuedCount;
         }
         public void UpdateLights(ReadOnlySpan<WorldShadowCandidate> candidates) {
-            Lights.CopyTo(array: m_scratch, index: 0);
+            var oldLength = Lights.Length;
+
+            _ = ArrayCapacity.EnsureScratch(array: ref m_scratch, required: oldLength);
+            Lights.AsSpan().CopyTo(destination: m_scratch);
+
+            var maxLightIndex = -1;
+
+            foreach (var candidate in candidates) {
+                if (candidate.LightIndex > maxLightIndex) { maxLightIndex = candidate.LightIndex; }
+            }
+
+            var tableSlots = (maxLightIndex + 1);
+            var required = checked((tableSlots + MaxSlots) + MaxFadeSlots);
+
+            ArrayCapacity.EnsureLength(array: ref Lights, required: required);
             Array.Clear(array: Lights);
             foreach (var candidate in candidates) { Lights[candidate.LightIndex] = candidate; }
-            var retained = SdfLights.MaxLights;
 
-            for (var index = 0; (index < m_scratch.Length); index++) {
+            var retained = tableSlots;
+
+            for (var index = 0; (index < oldLength); index++) {
                 if ((m_scratch[index] is not { } old) || (Index(candidate: old) >= 0) || !Referenced(candidate: old, index: index)) { continue; }
+                ArrayCapacity.EnsureLength(array: ref Lights, required: checked(retained + 1));
                 Lights[retained++] = old with { LightIndex = -1 };
             }
-            Span<int> positions = stackalloc int[LightCapacity];
+            _ = ArrayCapacity.EnsureScratch(array: ref m_positions, required: oldLength);
+            var positions = m_positions.AsSpan(start: 0, length: oldLength);
 
             for (var index = 0; (index < positions.Length); index++) {
                 positions[index] = ((m_scratch[index] is { } old) ? Index(candidate: old) : -1);
@@ -95,7 +112,8 @@ public sealed partial class WorldShadowAllocator {
         }
 
         public void Remap(IReadOnlyList<WorldRenderLight> lights) {
-            Span<int> positions = stackalloc int[LightCapacity];
+            _ = ArrayCapacity.EnsureScratch(array: ref m_positions, required: Lights.Length);
+            var positions = m_positions.AsSpan(start: 0, length: Lights.Length);
 
             for (var old = 0; (old < Lights.Length); old++) {
                 positions[old] = old;

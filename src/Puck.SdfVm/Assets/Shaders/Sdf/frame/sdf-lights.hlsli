@@ -14,7 +14,100 @@ uint worldLightCount() {
     uint count;
     uint stride;
     sdfLights.GetDimensions(count, stride);
-    return min(passGroup.lightCount, min(count, SDF_MAX_LIGHTS));
+    return min(passGroup.lightCount, count);
+}
+// The frame's authored lights, before the resident screens' and emitter faces' area lights (SDF_LIGHT_FACE).
+uint worldFrameLightCount() {
+    return min(passGroup.frameLightCount, worldLightCount());
+}
+
+// The spatial light directory (sdfLightGrid, built by Puck.SignedDistance.SdfLightGrid): an 8-word header, ascending
+// 32-bit global light indices, (cells + 1) exclusive prefix-sum offsets, and packed cell entries carrying an 18-bit
+// light index in bits 0..17 and itemLow.(x, y, z) in bits 18..22, 23..26 and 27..31. KEEP IN SYNC with SdfLightGrid.
+struct SdfLightGridInfo {
+    uint wordCount;
+    uint globalCount;
+    uint3 dims;
+    float3 origin;
+    float3 invCellSize;
+    uint cellsBase;
+    uint entriesBase;
+};
+SdfLightGridInfo sdfLightGridLoad() {
+    SdfLightGridInfo grid = (SdfLightGridInfo)0;
+    uint words;
+    uint stride;
+
+    sdfLightGrid.GetDimensions(words, stride);
+    grid.wordCount = words;
+    if (words < 10u) {
+        grid.dims = uint3(1u, 1u, 1u);
+        return grid;
+    }
+
+    uint rawGlobals = sdfLightGrid[0u];
+    uint packedDims = sdfLightGrid[1u];
+
+    grid.globalCount = min(rawGlobals, (words - 8u));
+    grid.dims = max(uint3((packedDims & 0xFFu), ((packedDims >> 8u) & 0xFFu), ((packedDims >> 16u) & 0xFFu)), uint3(1u, 1u, 1u));
+    grid.origin = float3(asfloat(sdfLightGrid[2u]), asfloat(sdfLightGrid[3u]), asfloat(sdfLightGrid[4u]));
+    grid.invCellSize = float3(asfloat(sdfLightGrid[5u]), asfloat(sdfLightGrid[6u]), asfloat(sdfLightGrid[7u]));
+    grid.cellsBase = (8u + rawGlobals);
+    grid.entriesBase = (grid.cellsBase + (((grid.dims.x * grid.dims.y) * grid.dims.z) + 1u));
+    return grid;
+}
+uint sdfLightGridFloorClamp(float value, uint maxCell) {
+    if (!(value > 0.0)) {
+        return 0u;
+    }
+    if (value >= float(maxCell)) {
+        return maxCell;
+    }
+    return uint(floor(value));
+}
+uint3 sdfLightGridCellOf(SdfLightGridInfo grid, float3 position) {
+    float3 scaled = ((position - grid.origin) * grid.invCellSize);
+    uint3 maxCell = (grid.dims - 1u);
+
+    return uint3(
+        sdfLightGridFloorClamp(scaled.x, maxCell.x),
+        sdfLightGridFloorClamp(scaled.y, maxCell.y),
+        sdfLightGridFloorClamp(scaled.z, maxCell.z)
+    );
+}
+void sdfLightGridCellRangeSpan(SdfLightGridInfo grid, uint firstCell, uint lastCellInclusive, out uint start, out uint end) {
+    uint startWord = (grid.cellsBase + firstCell);
+    uint endWord = ((grid.cellsBase + lastCellInclusive) + 1u);
+
+    if ((grid.entriesBase > grid.wordCount) || (endWord >= grid.entriesBase)) {
+        start = 0u;
+        end = 0u;
+        return;
+    }
+    start = min((grid.entriesBase + sdfLightGrid[startWord]), grid.wordCount);
+    end = min((grid.entriesBase + sdfLightGrid[endWord]), grid.wordCount);
+}
+void sdfLightGridUnpackEntry(uint entry, out uint lightIndex, out uint3 itemLow) {
+    lightIndex = (entry & 0x3FFFFu);
+    itemLow = uint3(((entry >> 18u) & 31u), ((entry >> 23u) & 15u), ((entry >> 27u) & 31u));
+}
+// Whether `entryWord` in row `(y, z)` is the unique canonical visit of its light inside `queryLow .. queryHigh`
+// (BoxCells3.IsFirstVisit): `y` and `z` match `max(queryLow.yz, itemLow.yz)`, and `entryWord` lies in cell
+// `(max(queryLow.x, itemLow.x), y, z)`'s slice of the contiguous X-row.
+bool sdfLightGridEntryFirstInRow(SdfLightGridInfo grid, uint entryWord, uint packedEntry, uint3 queryLow, uint y, uint z, out uint lightIndex) {
+    uint3 itemLow;
+
+    sdfLightGridUnpackEntry(packedEntry, lightIndex, itemLow);
+    if ((y != max(queryLow.y, itemLow.y)) || (z != max(queryLow.z, itemLow.z))) {
+        return false;
+    }
+
+    uint firstCell = ((((z * grid.dims.y) + y) * grid.dims.x) + max(queryLow.x, itemLow.x));
+    uint cellStart;
+    uint cellEnd;
+
+    sdfLightGridCellRangeSpan(grid, firstCell, firstCell, cellStart, cellEnd);
+    return ((entryWord >= cellStart) && (entryWord < cellEnd));
 }
 uint worldShadowStableCount() { return min(passGroup.shadowSlotCount, SDF_MAX_SHADOW_SLOTS); }
 // The active handoffs, at most the fade capacity the handoff table holds.

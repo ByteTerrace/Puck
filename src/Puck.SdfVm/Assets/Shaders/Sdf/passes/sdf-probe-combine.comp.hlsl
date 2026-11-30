@@ -42,14 +42,12 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     uint record = output + SDF_PROBE_RELIGHT_OUTPUT_WORDS;
     for (uint w = lane; w < SDF_MESH_IRRADIANCE_LIGHT_WORDS; w += SDF_PROBE_GROUP_SIZE) {
-        uint set = 0, cleared = 0;
+        uint packed = 0u;
         for (uint slice = 0; slice < SDF_PROBE_RELIGHT_SLICES; slice++) {
-            uint at = partials + slice * SDF_PROBE_RELIGHT_PARTIAL_WORDS + 36 + w;
-            set |= sdfProbeHitsRW[at];
-            cleared |= sdfProbeHitsRW[at + SDF_MESH_IRRADIANCE_LIGHT_WORDS];
+            packed |= sdfProbeHitsRW[partials + slice * SDF_PROBE_RELIGHT_PARTIAL_WORDS + 36 + w];
         }
         uint keptVisibility = device ? sdfProbeCache[cache + 36 + w] : sdfProbeInput[input + SDF_PROBE_RELIGHT_PREVIOUS_WORD + 36 + w];
-        uint visible = ((reuse ? keptVisibility : 0) | set) & ~cleared;
+        uint visible = (packed != 0u) ? packed : (reuse ? keptVisibility : 0u);
         sdfProbeHitsRW[output + 36 + w] = visible;
         sdfProbeHitsRW[record + SDF_MESH_IRRADIANCE_LIGHTS_WORD + w] = visible;
     }

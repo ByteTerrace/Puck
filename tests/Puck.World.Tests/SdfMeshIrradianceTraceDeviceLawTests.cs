@@ -197,8 +197,8 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
         output.WriteLine($"{extension}: {origins.Length * SdfMeshProbeDepth.HitCount} rays, {hits} hits, {backFaces} backs, {ties} ties, max error {maximumError:R} m, max bound {maximumBound:R} m.");
     }
 
-    // Exercise the production any-hit door through the relight kernel's actual directional-light bits.
-    // Miss-only cached hits suppress shading: each bit is solely an exact segment visibility query.
+    // Exercise the production any-hit door through the relight kernel's selected traced-light list.
+    // Miss-only cached hits suppress shading: each entry is solely an exact segment visibility query.
     private void CompareLightBits(GpuDeviceServices gpu, string extension, SdfMeshIrradianceScene scene, uint[] hierarchy, uint[] meshes, Vector4[] origins) {
         const int LightCount = 32;
         const float Reach = 30;
@@ -233,6 +233,7 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
         var combine = owned.Own(gpu.PipelineFactory.Create(computeShaderModule: combineModule, description: description with { Name = "sdf-probe-combine" }, name: default));
         var cacheBuffer = Host(cache);
         var workBuffer = Host(work);
+        var inputBuffer = Host(inputs);
         var payload = origins.Length * SdfMeshProbeRelight.ResultWords;
         var resultReset = Host(new uint[payload + 1 + (origins.Length * SdfMeshProbeRelight.Slices * SdfMeshProbeRelight.PartialWords)]);
         var resultBuffer = owned.Own(gpu.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: resultReset.SizeBytes, usage: GpuBufferUsage.Storage));
@@ -242,7 +243,7 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
             [SdfKernelInterfaces.ProbeOrigins] = Host(origins),
             [SdfKernelInterfaces.ProbeDirections] = Host(SdfMeshProbeDepth.RayDirections.ToArray().Select(static ray => new Vector4(ray, 0)).ToArray()),
             [SdfKernelInterfaces.ProbeLighting] = Host(rows),
-            [SdfKernelInterfaces.ProbeInput] = Host(inputs),
+            [SdfKernelInterfaces.ProbeInput] = inputBuffer,
             [SdfWorldPackage.MeshIrradiance] = Host(new uint[1]),
             [SdfKernelInterfaces.ProbeHitsWritten] = resultBuffer,
             [SdfKernelInterfaces.ProbeWorkWritten] = owned.Own(gpu.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: workBuffer.SizeBytes, usage: GpuBufferUsage.Storage)),
@@ -262,47 +263,60 @@ public sealed class SdfMeshIrradianceTraceDeviceLawTests(ITestOutputHelper outpu
         var commands = owned.Own(gpu.CommandPoolFactory.Create(name: default));
         var recorder = gpu.Recorder;
         var command = commands.CommandBufferHandle;
-        recorder.BeginCommandBuffer(command);
-        recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resultBuffer.BufferHandle,
-            sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe,
-            destinationAccessMask: GpuAccess.CopyWrite, destinationStageMask: GpuStage.Transfer);
-        recorder.CopyBuffer(command, resultReset.BufferHandle, resultBuffer.BufferHandle, resultReset.SizeBytes);
-        recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resultBuffer.BufferHandle,
-            sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer,
-            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-        recorder.BindPipeline(commandBufferHandle: command, bindPoint: GpuBindPoint.Compute, pipelineHandle: pipeline.Handle);
-        recorder.BindDescriptorSet(commandBufferHandle: command, bindPoint: GpuBindPoint.Compute, descriptorSetHandle: set,
-            group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: pipeline.LayoutHandle);
-        // ExportGpu lays its root words at word zero: the root word base the kernel is pushed.
-        recorder.PushConstants(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, data: stackalloc byte[sizeof(uint)], offset: 0, pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-        recorder.Dispatch(command, (uint)(origins.Length * SdfMeshProbeRelight.Slices), 1, 1);
-        recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resultBuffer.BufferHandle,
-            sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-        recorder.BindPipeline(commandBufferHandle: command, bindPoint: GpuBindPoint.Compute, pipelineHandle: combine.Handle);
-        recorder.BindDescriptorSet(commandBufferHandle: command, bindPoint: GpuBindPoint.Compute, descriptorSetHandle: set,
-            group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: combine.LayoutHandle);
-        recorder.Dispatch(command, (uint)origins.Length, 1, 1);
-        recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resultBuffer.BufferHandle,
-            sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-            destinationAccessMask: GpuAccess.TransferRead, destinationStageMask: GpuStage.Transfer);
-        recorder.CopyBuffer(command, resultBuffer.BufferHandle, readback.BufferHandle, resultBuffer.SizeBytes);
-        recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: readback.BufferHandle,
-            sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer,
-            destinationAccessMask: GpuAccess.HostRead, destinationStageMask: GpuStage.Host);
-        recorder.EndCommandBuffer(command);
-        gpu.QueueSubmitter.SubmitAndWait([command]);
         var result = new uint[resultReset.SizeBytes / 4];
-        readback.Read(MemoryMarshal.AsBytes(result.AsSpan()));
-        Assert.Equal(0u, result[payload]);
-        for (var probe = 0; probe < origins.Length; probe++) {
-            var position = new Vector3(origins[probe].X, origins[probe].Y, origins[probe].Z);
-            for (var light = 0; light < LightCount; light++) {
-                var visible = (result[probe * SdfMeshProbeRelight.ResultWords + 36] & (1u << light)) != 0;
-                Assert.Equal(scene.Unblocked(position, SdfMeshProbeDepth.RayDirections[light], Reach), visible);
+        Span<byte> rootBasePush = stackalloc byte[sizeof(uint)];
+
+        for (var batchFirst = 0; (batchFirst < LightCount); batchFirst += SdfMeshIrradianceProbe.TracedLights) {
+            for (var probe = 0; (probe < origins.Length); probe++) {
+                var selBase = ((probe * SdfMeshProbeRelight.InputWords) + SdfMeshProbeRelight.SelectedLightsWord);
+                for (var w = 0; (w < SdfMeshIrradianceProbe.TracedLights); w++) {
+                    inputs[selBase + w] = (uint)((batchFirst + w) + 1);
+                }
+            }
+            inputBuffer.Write<uint>(inputs);
+            recorder.BeginCommandBuffer(command);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resultBuffer.BufferHandle,
+                sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe,
+                destinationAccessMask: GpuAccess.CopyWrite, destinationStageMask: GpuStage.Transfer);
+            recorder.CopyBuffer(command, resultReset.BufferHandle, resultBuffer.BufferHandle, resultReset.SizeBytes);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resultBuffer.BufferHandle,
+                sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer,
+                destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+            recorder.BindPipeline(commandBufferHandle: command, bindPoint: GpuBindPoint.Compute, pipelineHandle: pipeline.Handle);
+            recorder.BindDescriptorSet(commandBufferHandle: command, bindPoint: GpuBindPoint.Compute, descriptorSetHandle: set,
+                group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: pipeline.LayoutHandle);
+            // ExportGpu lays its root words at word zero: the root word base the kernel is pushed.
+            recorder.PushConstants(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, data: rootBasePush, offset: 0, pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
+            recorder.Dispatch(command, (uint)(origins.Length * SdfMeshProbeRelight.Slices), 1, 1);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resultBuffer.BufferHandle,
+                sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+            recorder.BindPipeline(commandBufferHandle: command, bindPoint: GpuBindPoint.Compute, pipelineHandle: combine.Handle);
+            recorder.BindDescriptorSet(commandBufferHandle: command, bindPoint: GpuBindPoint.Compute, descriptorSetHandle: set,
+                group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: combine.LayoutHandle);
+            recorder.Dispatch(command, (uint)origins.Length, 1, 1);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resultBuffer.BufferHandle,
+                sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                destinationAccessMask: GpuAccess.TransferRead, destinationStageMask: GpuStage.Transfer);
+            recorder.CopyBuffer(command, resultBuffer.BufferHandle, readback.BufferHandle, resultBuffer.SizeBytes);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: readback.BufferHandle,
+                sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer,
+                destinationAccessMask: GpuAccess.HostRead, destinationStageMask: GpuStage.Host);
+            recorder.EndCommandBuffer(command);
+            gpu.QueueSubmitter.SubmitAndWait([command]);
+            readback.Read(MemoryMarshal.AsBytes(result.AsSpan()));
+            Assert.Equal(0u, result[payload]);
+            for (var probe = 0; probe < origins.Length; probe++) {
+                var position = new Vector3(origins[probe].X, origins[probe].Y, origins[probe].Z);
+                for (var w = 0; (w < SdfMeshIrradianceProbe.TracedLights); w++) {
+                    var light = (batchFirst + w);
+                    Assert.True(SdfMeshIrradianceProbe.TryUnpackLight(result[(probe * SdfMeshProbeRelight.ResultWords) + 36 + w], out var unpacked, out var visible));
+                    Assert.Equal(light, unpacked);
+                    Assert.Equal(scene.Unblocked(position, SdfMeshProbeDepth.RayDirections[light], Reach), visible);
+                }
             }
         }
-        output.WriteLine($"{extension}: {origins.Length * LightCount} any-hit light bits match CPU visibility exactly; zero stack overflow.");
+        output.WriteLine($"{extension}: {origins.Length * LightCount} any-hit traced-light entries match CPU visibility exactly; zero stack overflow.");
 
         IGpuStorageBuffer Host<T>(T[] values) where T : unmanaged {
             var buffer = owned.Own(gpu.BufferFactory.CreateHostVisible(name: default,

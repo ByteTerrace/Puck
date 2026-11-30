@@ -312,6 +312,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Counts each relight of a probe relit before under another geometry that kept the cube its point and
     /// spot lights send, since no change since reached the shadow segments of its hits.</summary>
     public static readonly WorkKind LocalKept = Registry.Declare(name: "sdf.mesh-gi.local-kept", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts reaching traced lights past a probe's <see cref="SdfMeshIrradianceProbe.TracedLights"/> list, which
+    /// evaluate unoccluded at that probe rather than dropping silently.</summary>
+    public static readonly WorkKind TracedLightsOverflow = Registry.Declare(name: "sdf.mesh-gi.traced-lights-overflow", unit: "lights", workClass: WorkClass.Pacing);
     /// <summary>Counts rays in completed GPU trace jobs, including placement trials and subsequently invalidated batches.</summary>
     public static readonly WorkKind GpuRays = Registry.Declare(name: "sdf.mesh-gi.gpu-rays", unit: "rays", workClass: WorkClass.Pacing);
     /// <summary>Measured GPU time of completed trace submissions, including their hierarchy upload and readback copy.</summary>
@@ -3226,8 +3229,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 previous.Local.CopyTo(destination: lights.Local(index: index));
                 previous.Lights.CopyTo(destination: lights.Lights(index: index));
             }
+            var spacing = layout.SpacingOf(level: candidate.Level);
             Relight(feedback: feedback, hits: probe.HitWords, layout: layout, lighting: lighting, lights: lights.Lights(index: index), local: lights.Local(index: index),
-                lows: lows, origin: origin, radiance: lights.Radiance(index: index), reuseLocal: reuseLocal, scene: scene, sky: lights.SkyLight(index: index), hold: in hold);
+                lows: lows, origin: origin, radiance: lights.Radiance(index: index), reuseLocal: reuseLocal, scene: scene, sky: lights.SkyLight(index: index), hold: in hold,
+                receiverReach: SurfaceReachOf(spacing: spacing));
             probe = (probe with { Moved = Moves(trace: candidate.Trace, previous: previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index)) });
         }
         return probe;
@@ -3300,7 +3305,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // radiance about it into `sky`. The same quadrature weighs the cubes as weighed its sky shares. When `open` is not
     // empty it receives each texel's reflectance its bounce leaves open (Shade's Open, zero for a miss or a back face).
     private void Relight(Vector3 origin, ReadOnlySpan<uint> hits, Layout layout, Lighting lighting, (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene,
-        bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default) {
+        bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default, float receiverReach = 0f, bool countOverflow = true) {
         var directions = SdfMeshProbeDepth.RayDirections;
         var weights = SdfMeshProbeDepth.RayWeights;
 
@@ -3341,32 +3346,130 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             sky[axis] /= AxisTotals[axis];
         }
         if (lights.IsEmpty) { return; }
-        if (!reuseLocal) {
-            lights.Clear();
-            // A point light's bit is whether the probe sees its position, at any distance and whatever its power or range,
-            // so a light switched on or brightened shows at once; one at the probe's origin is seen.
-            foreach (var point in lighting.Points) {
+
+        Span<uint> selectedRows = stackalloc uint[SdfMeshIrradianceProbe.LightWords];
+        _ = SelectProbeLights(lighting: lighting, origin: origin, receiverReach: receiverReach, reuseLocal: reuseLocal, selectedRows: selectedRows, countOverflow: countOverflow);
+        if (!reuseLocal) { lights.Clear(); }
+        var dirTotal = lighting.Lights.Length;
+
+        for (var slot = 0; (slot < SdfMeshIrradianceProbe.LightWords); slot++) {
+            var ordinalPlusOne = selectedRows[slot];
+
+            if (ordinalPlusOne == 0u) { continue; }
+            var ordinal = ((int)ordinalPlusOne - 1);
+
+            if (ordinal < dirTotal) {
+                var dir = lighting.Lights[ordinal];
+                var visible = (!dir.CastsShadow || scene.Unblocked(direction: dir.Direction, maximum: layout.Reach, origin: origin));
+
+                lights[slot] = SdfMeshIrradianceProbe.PackLight(lightIndex: lighting.LightIndices[ordinal], visible: visible);
+            } else {
+                var point = lighting.Points[ordinal - dirTotal];
                 var toward = (point.Position - origin);
                 var length = toward.Length();
+                var visible = (!(length > SdfMeshIrradianceProbe.LightBias) || scene.ReachesLight(direction: (toward / length), maximum: (length - SdfMeshIrradianceProbe.LightBias), origin: origin));
 
-                if ((length > SdfMeshIrradianceProbe.LightBias) && !scene.ReachesLight(direction: (toward / length), maximum: (length - SdfMeshIrradianceProbe.LightBias), origin: origin)) { continue; }
-                lights[(point.Index >> 5)] |= (1u << (point.Index & 31));
+                lights[slot] = SdfMeshIrradianceProbe.PackLight(lightIndex: point.Index, visible: visible);
             }
         }
-        // A shadowing directional's bit is the probe's own ray toward it, at the hits' reach, and a moving sun moves it, so it
-        // is marked on every relight, a reused local part's bits included: a view with no cascade reads it for the light's
-        // visibility (sdfLightResponse, through sdfMeshLightVisibility).
-        for (var light = 0; (light < lighting.Lights.Length); light++) {
-            var index = lighting.LightIndices[light];
+    }
+    // Selects up to SdfMeshIrradianceProbe.LightWords light rows for a probe at `origin`: directionals first in table
+    // order, then the nearest traced positional/face lights by squared distance (tie-broken by light index) sorted into
+    // ascending light-index order. Any reaching light past the list increments TracedLightsOverflow and evaluates
+    // unoccluded at this probe. Returns the number of centre shadow rays the selected entries trace.
+    private int SelectProbeLights(Lighting lighting, Vector3 origin, float receiverReach, bool reuseLocal, Span<uint> selectedRows, bool countOverflow = true) {
+        selectedRows.Clear();
+        var dirTotal = lighting.Lights.Length;
+        var dirCount = Math.Min(val1: dirTotal, val2: SdfMeshIrradianceProbe.LightWords);
+        var centreRays = 0;
 
-            if (((uint)index) >= (32u * SdfMeshIrradianceProbe.LightWords)) { continue; }
-
-            var bit = (1u << (index & 31));
-
-            lights[(index >> 5)] &= ~bit;
-            if (lighting.Lights[light].CastsShadow && !scene.Unblocked(direction: lighting.Lights[light].Direction, maximum: layout.Reach, origin: origin)) { continue; }
-            lights[(index >> 5)] |= bit;
+        for (var d = 0; (d < dirCount); d++) {
+            selectedRows[d] = (uint)(d + 1);
+            if (lighting.Lights[d].CastsShadow) { centreRays++; }
         }
+
+        var overflow = 0;
+
+        for (var d = dirCount; (d < dirTotal); d++) {
+            if (lighting.Lights[d].CastsShadow) { overflow++; }
+        }
+
+        if (!reuseLocal) {
+            var pointCap = (SdfMeshIrradianceProbe.LightWords - dirCount);
+            var points = lighting.Points;
+
+            if (points.Length <= pointCap) {
+                for (var p = 0; (p < points.Length); p++) {
+                    selectedRows[dirCount + p] = (uint)(dirTotal + p + 1);
+                    centreRays++;
+                }
+            } else {
+                Span<(float DistSq, int PointOrdinal, int LightIndex)> best = stackalloc (float, int, int)[SdfMeshIrradianceProbe.LightWords];
+                var kept = 0;
+
+                for (var p = 0; (p < points.Length); p++) {
+                    var toward = (points[p].Position - origin);
+                    var distSq = ((toward.X * toward.X) + (toward.Y * toward.Y) + (toward.Z * toward.Z));
+
+                    if (kept < pointCap) {
+                        best[kept++] = (distSq, p, points[p].Index);
+                        continue;
+                    }
+                    if (pointCap == 0) {
+                        if (ReachesProbeReceivers(point: in points[p], distSq: distSq, receiverReach: receiverReach)) { overflow++; }
+                        continue;
+                    }
+
+                    var worstSlot = 0;
+
+                    for (var s = 1; (s < kept); s++) {
+                        if ((best[s].DistSq > best[worstSlot].DistSq) ||
+                            ((best[s].DistSq == best[worstSlot].DistSq) && (best[s].LightIndex > best[worstSlot].LightIndex))) {
+                            worstSlot = s;
+                        }
+                    }
+
+                    if ((distSq < best[worstSlot].DistSq) ||
+                        ((distSq == best[worstSlot].DistSq) && (points[p].Index < best[worstSlot].LightIndex))) {
+                        var evicted = best[worstSlot];
+
+                        if (ReachesProbeReceivers(point: in points[evicted.PointOrdinal], distSq: evicted.DistSq, receiverReach: receiverReach)) { overflow++; }
+                        best[worstSlot] = (distSq, p, points[p].Index);
+                    } else if (ReachesProbeReceivers(point: in points[p], distSq: distSq, receiverReach: receiverReach)) {
+                        overflow++;
+                    }
+                }
+
+                // Insertion sort the selected <= 16 entries by LightIndex ascending.
+                for (var i = 1; (i < kept); i++) {
+                    var current = best[i];
+                    var j = (i - 1);
+
+                    while ((j >= 0) && (best[j].LightIndex > current.LightIndex)) {
+                        best[j + 1] = best[j];
+                        j--;
+                    }
+                    best[j + 1] = current;
+                }
+                for (var i = 0; (i < kept); i++) {
+                    selectedRows[dirCount + i] = (uint)(dirTotal + best[i].PointOrdinal + 1);
+                    centreRays++;
+                }
+            }
+        }
+
+        if (countOverflow && (overflow > 0)) {
+            Counters.Add(kind: TracedLightsOverflow, amount: overflow);
+        }
+
+        return centreRays;
+    }
+    private static bool ReachesProbeReceivers(in TracedLight point, float distSq, float receiverReach) {
+        if (!(point.VisibilityReach > 0f)) { return false; }
+        if (float.IsPositiveInfinity(f: point.VisibilityReach)) { return true; }
+        var limit = (point.VisibilityReach + receiverReach);
+
+        return (distSq < (limit * limit));
     }
     // Adds the light the scene's emitting patches send the probe's centre to its local cube, in the cube's units (the
     // light a surface facing each axis receives, over pi). A patch is sampled where it stands rather than met by the
@@ -3547,7 +3650,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <param name="lightIndex">The lights-table index.</param>
     /// <returns>The weighted visible share, or zero while the receiver's bounded readback is pending.</returns>
     public float LightVisibility(Vector3 point, Vector3 normal, int lightIndex) {
-        if (((uint)lightIndex) >= (32u * SdfMeshIrradianceProbe.LightWords)) { return 1f; }
+        if (lightIndex < 0) { return 1f; }
         if (!CpuQueryReady(point, normal)) { return 0f; }
         lock (m_gate) {
             Span<(int X, int Y, int Z)> cells = stackalloc (int, int, int)[GatherSlots];
@@ -3560,7 +3663,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             for (var corner = 0; (corner < GatherSlots); corner++) {
                 if ((weights[corner] <= 0f) || !((corner < 8) ? selection.Measured : selection.RemainderMeasured)) { continue; }
-                if ((probes[corner].Lights[(lightIndex >> 5)] & (1u << (lightIndex & 31))) != 0u) { visible += weights[corner]; }
+                if (SdfMeshIrradianceProbe.SeesLight(probeLights: probes[corner].Lights, lightIndex: lightIndex)) { visible += weights[corner]; }
             }
             return visible;
         }
@@ -4151,7 +4254,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // A static point or spot light the probes trace: its index in the lights table, and its record's position, colour,
     // intensity over pi, range, cone and bounce gain.
-    private readonly record struct TracedLight(int Index, Vector3 Position, Vector3 Color, float Weight, float Range, Vector3 SpotAxis, float SpotOffset, float Bounce);
+    private readonly record struct TracedLight(int Index, Vector3 Position, Vector3 Color, float Weight, float Range, float VisibilityReach, Vector3 SpotAxis, float SpotOffset, float Bounce);
     // An emitting patch of the scene under a lighting: the patch, the radiance it emits in nits (its material's albedo
     // times emissive and bleed, times the emission gain), and its range, past which it gives a white surface facing it
     // less than SdfPhotometry.RangeThreshold of display white at the world's brightest exposure, as a point light's and a
@@ -4318,17 +4421,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     lights.Add(item: light with { Direction = SdfLights.UnitDirection(direction: light.Direction) });
                     indices.Add(item: index);
                 } else if (light.IsTraced && (light.Kind == SdfLightKind.Face)) {
-                    // A face is traced for its visibility bits alone: no range, weight or bounce, so no hit is shaded by
-                    // it (Shade, sdfProbeShade) and its bit is the probe's view of its center (Relight).
-                    points.Add(item: new TracedLight(Bounce: 0f, Color: Vector3.Zero, Index: index, Position: light.Direction, Range: 0f, SpotAxis: Vector3.Zero, SpotOffset: 1f, Weight: 0f));
+                    // A face is traced for its visibility entry alone: no bounce range, weight or bounce, so no hit is shaded by
+                    // it (Shade, sdfProbeShade) and its visibility entry is the probe's view of its center (Relight).
+                    points.Add(item: new TracedLight(Bounce: 0f, Color: Vector3.Zero, Index: index, Position: light.Direction, Range: 0f, VisibilityReach: light.Param, SpotAxis: Vector3.Zero, SpotOffset: 1f, Weight: 0f));
                 } else if (light.IsTraced) {
-                    // Every traced light, a dark one included: its visibility bits are the geometry's (Relight), and its
+                    // Every traced light, a dark one included: its visibility entry is the geometry's (Relight), and its
                     // range, zero while it is dark, bounds only its bounce. A line is traced as a point at its midpoint
                     // carrying its whole intensity, shining alike every way, its range widened by its half length so the
                     // point's sphere holds the line's capsule (SdfLightKind.Line).
+                    var lineReach = (light.Param + (0.5f * light.LineLength));
+
                     points.Add(item: ((light.Kind == SdfLightKind.Line)
-                        ? new TracedLight(Bounce: light.Bounce, Color: light.Color, Index: index, Position: light.Direction, Range: (light.Param + (0.5f * light.LineLength)), SpotAxis: Vector3.Zero, SpotOffset: 1f, Weight: (light.Weight * light.LineLength))
-                        : new TracedLight(Bounce: light.Bounce, Color: light.Color, Index: index, Position: light.Direction, Range: light.Param, SpotAxis: light.SpotAxis, SpotOffset: light.SpotOffset, Weight: light.Weight)));
+                        ? new TracedLight(Bounce: light.Bounce, Color: light.Color, Index: index, Position: light.Direction, Range: lineReach, VisibilityReach: lineReach, SpotAxis: Vector3.Zero, SpotOffset: 1f, Weight: (light.Weight * light.LineLength))
+                        : new TracedLight(Bounce: light.Bounce, Color: light.Color, Index: index, Position: light.Direction, Range: light.Param, VisibilityReach: light.Param, SpotAxis: light.SpotAxis, SpotOffset: light.SpotOffset, Weight: light.Weight)));
                 }
             }
 

@@ -921,8 +921,15 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         var upper = Probe(parameters: in parameters, words: words, x: 0, y: 5, z: 0);
         var lower = Probe(parameters: in parameters, words: words, x: 0, y: 1, z: 0);
 
-        Assert.Equal(expected: 1u, actual: upper[SdfMeshIrradianceProbe.LightsWord] & 1u);
-        Assert.Equal(expected: 0u, actual: lower[SdfMeshIrradianceProbe.LightsWord] & 1u);
+        Assert.Equal(expected: SdfMeshIrradianceProbe.PackLight(lightIndex: 0, visible: true), actual: upper[SdfMeshIrradianceProbe.LightsWord]);
+        Assert.Equal(expected: SdfMeshIrradianceProbe.PackLight(lightIndex: 0, visible: false), actual: lower[SdfMeshIrradianceProbe.LightsWord]);
+        var upperLights = upper.Slice(start: SdfMeshIrradianceProbe.LightsWord, length: SdfMeshIrradianceProbe.LightWords);
+        var lowerLights = lower.Slice(start: SdfMeshIrradianceProbe.LightsWord, length: SdfMeshIrradianceProbe.LightWords);
+
+        Assert.True(condition: SdfMeshIrradianceProbe.SeesLight(probeLights: upperLights, lightIndex: 0));
+        Assert.False(condition: SdfMeshIrradianceProbe.SeesLight(probeLights: lowerLights, lightIndex: 0));
+        // Any light absent from a probe's nearest-traced list (including indices well past 128) evaluates unoccluded.
+        Assert.True(condition: SdfMeshIrradianceProbe.SeesLight(probeLights: lowerLights, lightIndex: 300));
         // The slab's lit top sends light up to the upper probe's -Y face; the floor under the slab sends the lower
         // probe's only what spills round the slab's open edges and bounces back in, under a hundredth of it.
         var upperLuminance = Luminance(face: 3, probe: upper);
@@ -1253,5 +1260,46 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         Assert.Equal(expected: 8f, actual: SdfExposure.Settled(covered: 1f, local: 0.5f, reading: ReadingAt(reference: 10f), reference: 10f), precision: 5);
         Assert.Equal(expected: 7f, actual: SdfExposure.Settled(covered: 1f, local: 0.5f, reading: 7f, reference: float.NaN));
         Assert.Equal(expected: 7f, actual: SdfExposure.Settled(covered: 0f, local: 0.5f, reading: 7f, reference: 6f));
+    }
+    [Fact]
+    public void AProbeSelectsItsNearestSixteenTracedLightsAndCountsAnyOverflowUnoccluded() {
+        var lights = new SdfLights();
+
+        // Place 20 shadowing point lights at indices 200..219 (all past 128) at descending distances from (0.5, 5.5, 0.5)
+        // so the 16 nearest are indices 204..219 and the 4 farthest reaching lights are indices 200..203.
+        for (var i = 0; (i < 20); i++) {
+            var distance = (1.5f + ((19 - i) * 0.2f));
+
+            lights.Set(index: (200 + i), light: new SdfLight(
+                Color: Vector3.One,
+                Direction: new Vector3(x: (0.5f + distance), y: 5.5f, z: 0.5f),
+                Kind: SdfLightKind.Point,
+                Param: 20f,
+                Shadows: true,
+                Weight: 25f
+            ));
+        }
+        lights.Count = 220;
+
+        var volume = Volume();
+        var frame = Frame() with { ConvergesLighting = true, IndirectBounces = 0, Lights = lights };
+        var (parameters, words) = Trace(frame: frame, volume: volume);
+        var upper = Probe(parameters: in parameters, words: words, x: 0, y: 5, z: 0);
+        var lower = Probe(parameters: in parameters, words: words, x: 0, y: 1, z: 0);
+        var lowerLights = lower.Slice(start: SdfMeshIrradianceProbe.LightsWord, length: SdfMeshIrradianceProbe.LightWords);
+
+        Assert.True(condition: (volume.Counters.Read(kind: SdfMeshIrradiance.TracedLightsOverflow) > 0));
+        for (var w = 0; (w < SdfMeshIrradianceProbe.TracedLights); w++) {
+            var expectedIndex = (204 + w);
+
+            Assert.True(condition: SdfMeshIrradianceProbe.TryUnpackLight(word: upper[SdfMeshIrradianceProbe.LightsWord + w], lightIndex: out var unpacked, visible: out var visible));
+            Assert.Equal(expected: expectedIndex, actual: unpacked);
+            Assert.True(condition: visible);
+            Assert.False(condition: SdfMeshIrradianceProbe.SeesLight(probeLights: lowerLights, lightIndex: expectedIndex));
+        }
+        // The 4 farther lights past the probe's 16-entry list remain unoccluded rather than silently dropped.
+        for (var overflowIndex = 200; (overflowIndex < 204); overflowIndex++) {
+            Assert.True(condition: SdfMeshIrradianceProbe.SeesLight(probeLights: lowerLights, lightIndex: overflowIndex));
+        }
     }
 }

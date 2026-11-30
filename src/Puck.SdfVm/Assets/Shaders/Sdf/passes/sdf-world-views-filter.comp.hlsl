@@ -70,26 +70,17 @@ void sdfViewsFilterStage(SdfPixel p) {
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // The tile's light masks, which the binned views kernels walk by: every lane joins the tile's boxes with the point
-    // and the material the views stage shades its pixel by. The view's mode is uniform across the group, so every lane
-    // reaches the tile's barriers.
-    SdfLightMasks lights = sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+    // The tile's depth-clustered light lists and occluder mask, which sdfViewsTileLights stores into the shade bins and
+    // the binned views kernels walk by: every lane joins the tile's boxes with the point and the material the views stage
+    // shades its pixel by. The view's mode is uniform across the group, so every lane reaches the tile's barriers.
+    (void)sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
 
     if (first) {
         uint tileBin = (sdfViewsTilePrograms == 0u ? SdfShadeBinPlain : SdfShadeBinShaded);
         uint tile = sdfShadeTileOf(p.pixel);
-        uint word = sdfShadeTileLightsWord(p.viewIndex, tile);
 
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
         InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
-        sdfShadeTilesRW[word] = lights.lights.x;
-        sdfShadeTilesRW[word + 1u] = lights.lights.y;
-        sdfShadeTilesRW[word + 2u] = lights.lights.z;
-        sdfShadeTilesRW[word + 3u] = lights.lights.w;
-        sdfShadeTilesRW[word + 4u] = lights.occluders.x;
-        sdfShadeTilesRW[word + 5u] = lights.occluders.y;
-        sdfShadeTilesRW[word + 6u] = lights.occluders.z;
-        sdfShadeTilesRW[word + 7u] = lights.occluders.w;
     }
 }
 
