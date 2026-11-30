@@ -56,8 +56,25 @@ public sealed class SdfTemporalHistory {
     // The temporal inputs the latest completed render fed its passes, which its output stands for.
     private bool m_rendered;
     private Inputs m_standing;
-    // The renders since the inputs the instance's view is rendered from last changed (Changed).
+    // The renders since the inputs the instance's view is rendered from last changed (Changed), and the renders it takes
+    // from that change to stand: a period, or after a change of the draws its view shows alone, MovedRenders, whichever
+    // an earlier change still owes more of.
     private uint m_settled;
+    private uint m_settling = SdfWorldPackage.TemporalPeriod;
+    // Whether the renders m_settling counts are a moved change's (MovedRenders) and no other change still owes more.
+    private bool m_settlingMoved;
+
+    /// <summary>Gets whether the view settles from a change that moved only draws it shows: it has rendered fewer than
+    /// <see cref="MovedRenders"/> since, and no earlier change still owes renders. Its resolve then restarts a still
+    /// pixel whose phase changed (<c>SdfWorldPackage.TemporalMoved</c>).</summary>
+    public bool Moving => (m_settlingMoved && (m_settled < m_settling));
+
+    /// <summary>The renders a temporally resolved view takes to stand after its inputs changed only by draws its view shows
+    /// moving (<see cref="Changed"/>): the render that reprojects their pixels' history, which carries each pixel's
+    /// gathered weight across the move, and one more, since the screen-space reflections read the preceding render's
+    /// resolved light. Every other change takes a <see cref="SdfWorldPackage.TemporalPeriod"/>, which replaces every
+    /// phase of each still pixel's window.</summary>
+    public const uint MovedRenders = 2;
     private SdfReprojectionView m_previousView;
     private bool m_hasPreviousView;
     // Whether the prepared render renders a held frame again with the temporal inputs of its latest completed render.
@@ -152,9 +169,20 @@ public sealed class SdfTemporalHistory {
         m_rebase = true;
     }
     /// <summary>Records that the view's rendered inputs changed this frame (a moved pose, camera or frame value): a
-    /// temporally resolved view renders one more period of samples before it stands again.</summary>
-    public void Changed() =>
+    /// temporally resolved view renders one more period of samples before it stands again, or, when only draws its view
+    /// shows moved, <see cref="MovedRenders"/>. The resolve keeps the rest honest per pixel: a moved pixel carries its
+    /// reprojected history, a disoccluded one restarts from its samples, and a still pixel whose phase changed restarts
+    /// its window, so no pixel shows the draw where it stood.</summary>
+    /// <param name="moved">Whether the change was of draws the view shows alone: the camera, the frame's values, the
+    /// lighting and the grid all stood.</param>
+    public void Changed(bool moved = false) {
+        var owed = ((m_settled < m_settling) ? (m_settling - m_settled) : 0U);
+        var needs = (moved ? MovedRenders : SdfWorldPackage.TemporalPeriod);
+
+        m_settlingMoved = (moved && ((owed == 0U) || m_settlingMoved) && (owed <= needs));
+        m_settling = Math.Max(val1: owed, val2: needs);
         m_settled = 0;
+    }
     /// <summary>Accounts for one rendered frame. A held frame rendered again under the motion view commits no
     /// temporal inputs (<see cref="Prepare"/>).</summary>
     public void Rendered() {
@@ -181,9 +209,8 @@ public sealed class SdfTemporalHistory {
     /// <summary>Returns whether a render taken now would feed the instance's passes the temporal inputs its latest
     /// completed render fed them, so that render's output may stand: the same jitter, and, where the pass reads motion
     /// (<see cref="ReadsMotion"/>), the same previous view and previous poses. A temporally resolved view instead stands
-    /// once its history holds <see cref="SdfWorldPackage.ConvergedRenders"/> samples and it has rendered a
-    /// <see cref="SdfWorldPackage.TemporalPeriod"/> since its inputs last changed (<see cref="Changed"/>): its converged
-    /// output stands, whatever jitter would come next.</summary>
+    /// once its history holds <see cref="SdfWorldPackage.ConvergedRenders"/> samples and it has rendered what its latest
+    /// change takes since (<see cref="Changed"/>): its converged output stands, whatever jitter would come next.</summary>
     /// <param name="epoch">The epoch a render taken now would be prepared in.</param>
     /// <param name="previousPoses">The pose revision the residency's previous transform tables would hold for that
     /// render: its current tables' revision before the frame's upload.</param>
@@ -196,7 +223,7 @@ public sealed class SdfTemporalHistory {
         var continues = Continues(epoch: epoch, previousPoses: previousPoses);
 
         if (epoch.Temporal && Sampling(epoch: epoch)) {
-            return (continues && (Frames >= SdfWorldPackage.ConvergedRenders) && (m_settled >= SdfWorldPackage.TemporalPeriod));
+            return (continues && (Frames >= SdfWorldPackage.ConvergedRenders) && (m_settled >= m_settling));
         }
         if (JitterAt(epoch: epoch, frames: (continues ? Frames : 0U)) != m_standing.Jitter) {
             return false;

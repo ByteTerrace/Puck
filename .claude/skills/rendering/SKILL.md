@@ -1773,7 +1773,15 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   restarted the epoch is one unjittered sample, aliased and with no screen-space
   reflection. `ConvergedRenders` is a period and one more because the epoch's
   first render reads no preceding frame, so it reflects nothing on screen; a
-  temporal view stands only after that many renders too.
+  temporal view stands only after that many renders too. After its inputs
+  change it settles again over a period (`SdfTemporalHistory.Changed`), or over
+  `SdfTemporalHistory.MovedRenders` when only draws it shows moved (the views
+  signature without its motion scope's revision stood, `PassSignature`'s
+  `motionless`): the resolve carries each moved pixel's reprojected history,
+  restarts a disoccluded one, and while `passGroup.temporalMoved` is set
+  restarts the window and history of a still pixel whose phase changed past
+  `SdfResolvePhaseChange` (a shadow or a body the draws carried across it), so
+  a held-rate pose step costs two renders, not a period.
 - **A named-camera layout slot reconstructs; a screen's camera does not.**
   `world.temporal` reaches every view `WorldFramePresenter.ViewQuality()`
   dresses: seat views, the operator pose and `views.layouts` slots that name a

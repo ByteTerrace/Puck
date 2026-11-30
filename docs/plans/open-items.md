@@ -3444,33 +3444,6 @@ Owner: integration rendering follow-up · medium · Next: the still-view burst
 on Vulkan and at 2560 by 1440 ([verification debts](#verification-debts),
 item 1).
 
-- [high] A held-rate pose step restarts the whole temporal period. The settled
-  Moth lab misses 10 to 14 refreshes a 600 frames because its world view
-  renders 19 of every 22 frames at about 13.6 ms and stands the other 3 at
-  about 1.3 ms, and the GPU clock drops across the idle frames. `world.cadence`
-  status names the cause: `emitter.WorldSceneEmitter[0+220]` moves every 11
-  frames, a frame later `tables.dynamicTransforms` does, and each move restarts
-  the view's 8-sample period. The cadence is the authored rest rate: the Moth's
-  creation holds `restRate: 10` (`worlds/debug/avatars/moth/body.puck`), and
-  `WorldCreationInstances.BodyHertz` takes the slowest tier the measured part
-  speed allows under it, which steps a pose by at most two pixels
-  (`SdfUpdateRateTiers.PerceptibleStepPixels`); which tier the Moth holds is
-  unverified here (the 11-frame period reads as about 5 Hz, and `world.rates`
-  names it). The ledger now counts the slots a move changed
-  (`emitter.WorldSceneEmitter[0+220] changed=N`), which says whether the 220
-  is the slice's size or the number moved. The step is imperceptible by
-  design, but `SdfTemporalHistory.Continues` refuses history across any change
-  of the instance's pose revision, and `Stands` then needs a full
-  `ConvergedRenders` again, so a two-pixel step costs a period of full renders
-  at every step. Next: let history continue across a pose change (reproject the
-  moved draws' pixels by the previous poses the pass already reads, reject
-  history only where a pixel's draw moved), so a step renders once, not eight
-  times, and a body held at a reduced rate costs what it saves. Until then a
-  temporal view shows a reduced-rate body at a loss; setting the Moth's
-  `restRate` to every frame renders the view every frame at a steady load,
-  which stops the clock falling but keeps the period reset (every frame),
-  so it trades the idle for aliasing while she breathes.
-
 - [medium] A one-output-pixel bright vertical line inside a floor
   reflection, tied to the scene: the light lab mirror room's grazing view
   (`view.override camera look -46 0.75 -10.5 -36 0.75 -12.5 60`, EV 12.5),
