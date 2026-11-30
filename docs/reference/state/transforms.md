@@ -293,6 +293,49 @@ distinct: exhaustion does not prove impossibility. See
 `StateTransform.SolveFinite`, `FiniteUnknown`, and `FiniteRelation` for the
 model, and `FiniteConstraintPlan.Solve` for the work units.
 
+### Record a refusal instead of refusing the firing
+
+A refused firing rewinds whole, so a rule that wants to show why a solve found
+nothing needs a second rule behind the same gate. Give any `solveFinite` model a
+`refusal` integer slot instead: the solver then records its verdict there and the
+firing carries on, so one rule branches on it.
+
+```puck
+rule "assign-relay-frequencies" {
+  when requested == 1
+  transform solveFinite(
+    budget: 40,
+    variables: [
+      { into: north, domain: 7, from: northAllowed },
+      { into: east, domain: 7 },
+      { into: south, domain: 7 }
+    ],
+    relations: [
+      { left: 0, right: 1, allowed: [6, 5, 3] },
+      { left: 1, right: 2, allowed: [6, 5, 3] },
+      { left: 2, right: 0, allowed: [6, 5, 3] }
+    ],
+    refusal: verdict
+  )
+  if verdict == 0 {
+    status = "ASSIGNED"
+  } else {
+    status = "NO ASSIGNMENT"
+  }
+  requested = 0
+}
+```
+
+The slot reads 0 when the solver answered (and published its answer), 1 when it
+proved that no legal answer exists, or, for a `checkOnly` model, that the
+checked choice is illegal, and 2 when the work budget ran out before it could
+say. The previous answer and every other output slot stand unless the solve
+answered. A verdict is a statement about the problem. A state fault (an absent
+mask or capacity, a proposal that fails verification, a destination that does
+not keep a value) still refuses the firing, because no verdict about the problem
+can be recorded then. The slot is an ordinary integer slot that admits 0 through
+2, named by nothing else in the solve.
+
 ### Find or check a minimum-cost assignment
 
 Use `assignment` with an empty `relations` list when each variable (a source)
@@ -308,7 +351,11 @@ World compilation rejects an unprotected checkpoint. A single
 closed target uses the saved matching; broad edits and openings solve from
 scratch. An optional `work` integer slot records counted solver
 operations on success. The work count is not elapsed time and excludes
-decoding, verification and arena publication. If the target mask changes
+decoding, verification and arena publication. An optional `optimum` integer
+slot records the least total cost, which a repair and a cold solve of one mask
+always agree on whichever equally good targets they place. Both slots must
+admit every value the solver can store: `work` 0 through the budget, `optimum`
+the cheapest through the dearest total the cost matrix allows. If the target mask changes
 but the solve refuses, the previous choices are still in the arena;
 keep a separate applied-mask slot if readers need to know they are stale.
 See the [formation lab](../../../worlds/debug/labs/formation.puck) for the
@@ -322,6 +369,15 @@ vectors, plus the live integer `capacity` slot. Reusing an ordinal across
 different groups is allowed. The solver maximizes total value and chooses
 the lexicographically smallest item sequence on ties. Set
 `checkOnly: true` to test a manual choice against the same rules.
+
+Three optional slots read and report the ties. `optimum` receives the greatest
+total value. `ties` receives how many different choices reach it (clamped at
+the largest integer, and at least 1 after an answer). `variant` is an input: it
+names which of those choices the solve reads back, counted from 0 in item order
+and taken modulo the tie count, so 0 is the default smallest and any seeded draw
+selects one of the equally good choices. The count and the read-back come from
+the one table the solver already fills, which carries the number of choices
+beside each best value.
 
 This plan allows capacities from 0 through 1024 and uses bounded integer
 dynamic programming. It solves anew each time, without any retained

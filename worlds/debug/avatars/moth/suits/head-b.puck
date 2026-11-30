@@ -1,0 +1,101 @@
+// Suit B Head component (suit-b.png): the round lavender helmet with a dark vent slit at its crown, a lavender cup
+// standing out of each ivory ear mount, and an ivory cheek guard down each side of the face aperture carrying a cyan diamond
+// light. The hood, its cuts and the ear mounts are the frame's (frame.puck); the cheek guards are pieces riding the hood.
+// ID range: 1400..1499. Pure library.
+import "../../../../standard/mirror"
+import "../../../../standard/rig"
+import "../head"
+import "chassis"
+import "frame"
+
+// Paints contributed by Head B: the crown's vent slit and the helmet's two seams, in the hood's frame (local +Z is the front).
+function headBPaints(colors) = suitNoPaints with {
+  lavender [
+    {
+      parent: "helmetShell"
+      type: "Prism"
+      position [0, 0.19, 0.085]
+      rotation: rotate([1, 0, 0], 24)
+      scale [0.03, 0.005, 0.03]
+      profile { kind: "RoundedRectangle", cornerRadius: 0.4 }
+      color: suitVentSlot
+    }
+    // The meridian seam and the ring round the crown, which a plane through the dome leaves as a line.
+    { parent: "helmetShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.3, 0.3], color: colors.lavenderSeam }
+    { parent: "helmetShell", type: "Box", position [0, 0.12, 0], scale [0.3, 0.0035, 0.3], color: colors.lavenderSeam }
+  ]
+  lights: true
+}
+
+function headBCheekAt(isRight) = mirrorX(isRight, [-0.142, 1.648, -0.094])
+function headBCheekTurn(isRight) = compose(
+  suitHalfTurn,
+  mirrorRotation(isRight, rotate([0, 1, 0], 66)),
+  mirrorRotation(isRight, rotate([0, 0, 1], 10)),
+  rotate([1, 0, 0], 8)
+)
+
+// Emits the Suit B head: the frame's hood and ear mounts, a lavender cup and cap on each mount, and the cheek guards.
+template headBShapes() {
+  suitHoodFrame()
+  suitEarMounts()
+
+  for (side, isRight) in ["left", "right"] {
+    shape Cylinder $"earCup-{side}" {
+      id: 1410 + isRight
+      position: mirrorX(isRight, [-0.206, 1.702, -0.022])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [0.062, 0.03, 0.062]
+      rounding: 0.012
+      material: matLavender
+      group: grpHoodShell
+      parent: "helmetShell"
+    }
+
+    shape Superellipsoid $"earCap-{side}" {
+      id: 1412 + isRight
+      position: mirrorX(isRight, [-0.232, 1.702, -0.022])
+      scale [0.024, 0.04, 0.04]
+      material: matLavender
+      group: grpHoodShell
+      parent: "helmetShell"
+      exponent: 2.1
+    }
+
+    // The cheek guard and its light are one piece, in a group of their own.
+    shape Prism $"cheekGuard-{side}" {
+      id: 1450 + isRight
+      position: headBCheekAt(isRight)
+      rotation: headBCheekTurn(isRight)
+      scale [0.06, 0.062, 0.03]
+      material: matPlainIvory
+      group: grpHelmetCheeks
+      parent: "helmetShell"
+      piece {
+        layer: 2
+        lane: suitDamageLane
+        at: 4
+      }
+      profile {
+        kind: "Convex"
+        vertices [[-1, 1], [1, 1], [0.9, -0.4], [0, -1], [-0.9, -0.4]]
+        cornerRadius: 0.2
+      }
+      rounding: 0.008
+    }
+
+    shape Prism $"cheekLight-{side}" {
+      id: 1452 + isRight
+      position: headBCheekAt(isRight) + rotatePoint(headBCheekTurn(isRight), [0, -0.006, 0.03])
+      rotation: headBCheekTurn(isRight)
+      scale [0.016, 0.026, 0.008]
+      material: matAccent
+      group: grpHelmetCheeks
+      parent: $"cheekGuard-{side}"
+      profile {
+        kind: "Polygon"
+        sides: 4
+      }
+    }
+  }
+}

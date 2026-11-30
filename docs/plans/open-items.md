@@ -156,6 +156,13 @@ the lead machine's own work as well gets a lane at once. Its display is an
 external 2560 by 1440 panel, not the Deck's own, so its readings are judged
 against no device bar until it runs the Deck's native configuration.
 
+On the lead machine, Antigravity is a partner beside Claude's agents (the
+owner's ruling, while Codex is unavailable there; the partner machines have only
+Claude): its coding lanes are used liberally, because it often brings its own
+ideas, and it takes the hazard reviews where a review pays, without a review of
+every change. A wave the lead briefs mostly to Claude is a routing lapse to
+correct at the next launch.
+
 What worked with a partner this round: hand it a pushed branch and a brief with
 the exact checks and conditions, and have it report before and after under the
 same conditions with the clock and render scale recorded. A partner pushes only
@@ -169,14 +176,9 @@ The queue, ranked by what limits the bars:
 1. **The per-pixel pipeline** (below, and the [frame budget](frame-budget.md)): the gallery's world node is 20 to 27 ms against 16.7 ms whatever content is shown. Measure on a partner with the clock and render scale recorded.
 2. **Continuity across a program restart** (below): the stand-in that draws through its own material table.
 3. **Memory** (below): the ranked byte audit, none landed.
-4. **One suit system that keeps both lines of work.** Two efforts built the Moth's suits side by side, and the module system the owner chose holds only the first:
-   - *The modules* (`worlds/debug/avatars/moth/suits/`): a suit composed from parts, `suitPrototype(id, colors, head, chest, legs, jetpack)` over a shared chassis, with Suit C built that way. They replace the prototype suits.
-   - *The bell suit and armour layers*, built in the prototype on the `moth/suit-b` and `moth/armor-pieces` branches: Suit B's central bell jetpack (egg shell and dome on a charcoal yoke of straps, a bulging ivory collar over a steel bell nozzle with a cyan glow, steel fins in cyan side vents, the pack on one slot of its own), its chest, waist, thigh and knee plates, round chrome heel nozzles and oval-panel boots, all tuned so the stride clears the pack; and the armour-piece authoring, `piece { layer, lane, at }` on a shape, which sheds layer by layer (pack and pauldrons first, the hood last), lets a child piece ride its parent off and part in flight, and takes single pieces off by a body lane such as `armourDamage` without taking limbs.
-   - *What main holds:* the modules, with `moth-bell` standing on the Suit C parts; the armour-piece engine (`ShapePieceDocument`, `CreationPieceSlots`, `WorldFormPieces`, `WorldCreationInstances.Detach`, `pieceLayerSeconds`, the `forms-held-on` readout) and the head's eye fix (the eye white and its opening no longer move, so blinks and swaps start no operand bakes), all live. The bell's geometry and the piece declarations themselves live only on those two branches.
-   - *The work:* port Suit B as its own head, chest, legs and jetpack modules, and give every module part its `piece` layer and lane, so each suit sheds in layers and takes damage piece by piece. Keep the rules the bell was built to: no cutter on its own moving slot, one slot per rigid plate, and a warm swap with no operand bakes and no frame-thread allocation storm.
-5. **Constraint solvers follow-ups:** a shared publish helper for the three solver transforms (about 30 duplicated lines), an optional output slot for an optimum's cost, an option to record a refusal without a second rule, wing doors for the formation, loadout and seating labs, and the counting and optimization algebras for "legal, best, another equally good" queries.
-6. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
-7. **Tooling:** `tests/Puck.World.Server.Tests` does not compile (`WorldRuleMixedDocumentTransactionLawTests` passes floats where a newer signature takes another type); `world.gpu-timing` records no clock; `world.reload` reports "source unchanged" after some lab edits.
+4. **Constraint solvers follow-ups:** the knapsack counts its best choices and reads another back; what remains is the [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model), each with the check named there. The lab wing has no free bay left for another door: the assignment lab's stands on a pier between two bays, so another lab needs a second row or a wider wing.
+5. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
+6. **Tooling:** one observed case is the source watch: a World that watches its sources reloads an edit on its own, and an explicit `world.reload` after it answers "source unchanged", which is true but reads as a failure; the answer should name the loop (`world.iteration` #n) that already took the edit. `world.reload` reports "source unchanged" after some lab edits. A probe over the Moth lab's import closure (a numeric edit to each source, with the compile cache directory named as the World names it) found no edit that moved the composed document without moving the content pin `WorldReloadDoor` compares, so the cause is not in the compile or composition proofs (`CompileInputs`, `WorldCompileSession`, `WorldDefinitionFileSource.TryComposeChainBytes`). What it leaves: an edit to a file no compile reads (a comment, an unused `let`, a document the running World never started), a reload that reads another checkout's file than the one edited, or a file the loaded definition reads beside the document (machine content, voice sets) that the pin does not cover. The next occurrence should record the edited file and whether the importer's compile reads it.
 
 ### The gallery frame: where the next push starts
 
@@ -242,17 +244,21 @@ structural answers. The Moth's eyes are the white intersected with an eye
 opening on its own slot, which makes every eye a moving-cutter group; a cut
 that moves often belongs at render time, not in a re-meshed bake.
 
-**The Moth's suits are being rebuilt as a module system** (the owner's ruling): a suit is composed from components (chassis, head, chest, legs, jetpack, each its own file under `worlds/debug/avatars/moth/suits/`), and it replaces the prototype suits in `suits.puck` entirely; the old mech and scout carry no weight. The bell suit (Suit B) and the head's eye fix (the eye white and its opening no longer move, so blinks and swaps start no operand bakes) were built in the prototype and are ported into the module system, not dropped, when the module branch merges.
-
-**Engine flaws seen this round, all open:** a lighting rebuild is shown while
-in progress (the whole ground brightens and turns bluer for two frames on a
-suit swap with the sky unchanged; the live-scale floor shift and the camera-cut
-flash are the same class); the whole scene brightens and fades back over about
-four frames after a camera reframe; the gallery entrance's haze, the blocky
-reflection inside its doorway and a floating black blob seen through it; a
-shimmer around both glass lifts seen from the tree; live scale still drops a
-frame of 70 to 100 ms on each change because indirect light and shadow
-cascades are world-space.
+**Engine flaws seen this round, still open:** the gallery entrance's haze, the
+blocky reflection inside its doorway and a floating black blob seen through
+it; a shimmer around both glass lifts seen from the tree, unnamed: if a
+presented burst from the tree with `world.temporal off` shows it gone, it is
+the resolve's eight-frame window at the lifts' thin glass silhouettes (each
+jitter phase covers other pixels of glass and of what stands behind), and
+otherwise the glass lookup, whose interfaces past the nearest gather afresh at
+each frame's jittered receiver; the views reading the irradiance volume's
+relights before they finish ([illumination](illumination.md#after-the-gpu-trace)
+owes the published table); and a live render-scale change still costs every
+view's probe lookup its history, since `sdfProbeHistoryReads` reads the
+preceding render's entries only at an equal grid, so each cell gathers afresh
+in the frame after any grid change, a likely share of the 70 to 100 ms frame
+(unmeasured) and of the floor's shift. The probe histories are moving to one
+world-space cache a residency, which ends the grid's part.
 
 **Continuity across a program restart (open, unmerged work on `codex/restart-continuity`).** A suit swap or a reload is a program change, and the frames after it can draw less than the frame before: on main the Moth lab's look-stage walls vanish for a frame or two about 1.2 s after a swap, when the leaving form retires and the program recomposes. Static groups are keyed by `-(first instance + 1)`, so a change in the worn creation's instance count shifts every later selector, and the restart paired old and new groups by selector. The branch pairs by geometry and holds a stand-in until a tier at least as fine lands. Its first form kept the walls but drew stand-ins through the new group's material table (walls orange, floor teal, skin purple for 3-10 ticks); requiring equal materials and the same surface then left groups with no stand-in at all (bell to mech blanked the walls and the body for 2 frames) while one mis-coloured case remained. Neither form is mergeable. The design the review pointed to: a stand-in keeps drawing the old group's mesh through the old group's own material table until the new group's product lands, so continuity never depends on the new group's table. The review evidence is in the branch's and the partner's reports; a coarse box on the first bake after a reload did not reproduce there.
 
@@ -642,8 +648,11 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
-**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign; it
-leads the list below until the owner changes it.
+**The current focus** (the owner's ruling, which overrides the order below until the owner changes it): the engine's
+flaws and performance, with the avatar's module work and the state system's solvers, which they are tied to. The visual
+pass waits; no pairing session runs on the RTX 4070 for now.
+
+**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign.
 The owner sequenced it on the next session's start: item 4 runs on the RTX 4070 first, item 2 on the RTX 2060 beside it, then
 item 3 with the board games' performance and memory solved; item 1 starts only after that, and item 5 waits.
 

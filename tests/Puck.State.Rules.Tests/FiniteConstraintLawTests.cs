@@ -126,4 +126,59 @@ public sealed class FiniteConstraintLawTests {
         Assert.Equal(0L, Read("east"));
         Assert.Equal(2L, Read("south"));
     }
+
+    [Fact]
+    public void AVerdictSlotRecordsEachRefusalAndTheOptimumSlotTheBestValue() {
+        StateRow Slot(string name, long value) => new(Name: TransformFixture.Name(value: name), Kind: CellKind.Int,
+            Cells: [new StateCell(Key: StateRow.SlotKey, Value: CellValue.Int(value: value))]);
+
+        var section = new StateSection(Rows: [Slot("capacity", 5), Slot("first", -1), Slot("second", -1), Slot("best", -1), Slot("verdict", -1)]);
+        var context = TransformFixture.Context(section: section);
+        var host = TransformFixture.Host(section: section, context: context);
+        var arena = host.Arena;
+        var key = arena.Keys.Intern(name: StateRow.SlotKey);
+        var knapsack = new StateTransform.SolveFinite(
+            Variables: [new("first", 3), new("second", 2)],
+            Relations: [],
+            Budget: 64,
+            Knapsack: new KnapsackModel(Weights: [[0, 2], [0, 3]], Values: [[0, 5], [0, 4]], Capacity: "capacity", Optimum: "best"),
+            Refusal: "verdict"
+        );
+
+        long Read(string name) {
+            Assert.True(arena.TryReadLiveNumber(rowOrdinal: TransformFixture.Ordinal(context: context, name: name),
+                key: key, time: ArenaTime.Origin, value: out var result));
+            return result;
+        }
+
+        void Write(string name, long value) => Assert.True(arena.TryWriteLive(rowOrdinal: TransformFixture.Ordinal(context: context, name: name),
+            key: key, operand: value, write: StateWriteKind.Set, time: ArenaTime.Origin, reason: out var reason), reason);
+
+        bool Apply(StateTransform.SolveFinite transform) {
+            Assert.True(RuleCompiler.TryResolveTransform(context: context, transform: transform, resolved: out var compiled,
+                reason: out var reason), reason);
+            var applied = host.TryTransform(binding: ArenaTransformBinding.None, moved: out _, refusal: out var refusal, transform: compiled!);
+            Assert.True(applied, refusal.Reason);
+            return applied;
+        }
+
+        // The second group must take its one item (3 of the capacity 5), so the first takes its item (2) and the value is 9.
+        Apply(knapsack);
+        Assert.Equal([1L, 1L, 9L, 0L], [Read("first"), Read("second"), Read("best"), Read("verdict")]);
+
+        // Capacity 2 cannot hold the required second item: the firing is not refused, the verdict says so, and the
+        // picks and best value stand.
+        Write("capacity", 2);
+        Apply(knapsack);
+        Assert.Equal([1L, 1L, 9L, 1L], [Read("first"), Read("second"), Read("best"), Read("verdict")]);
+
+        // A budget too small for the table is a different verdict from an impossible one.
+        Write("capacity", 5);
+        Apply(knapsack with { Budget = 1 });
+        Assert.Equal([1L, 1L, 9L, 2L], [Read("first"), Read("second"), Read("best"), Read("verdict")]);
+
+        // Answering again clears the verdict.
+        Apply(knapsack);
+        Assert.Equal(0L, Read("verdict"));
+    }
 }

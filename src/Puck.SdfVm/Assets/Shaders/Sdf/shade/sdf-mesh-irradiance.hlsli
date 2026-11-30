@@ -10,17 +10,24 @@
 #include "../field/sdf-octahedral.hlsli"
 #include "../field/sdf-component.hlsli"
 
-// Whether a slot holds a written probe of `cell`. A reader that defines SDF_MESH_IRRADIANCE_EPOCH (the relight's bounce
-// and the camera sample, sdf-probe-lighting.hlsli) takes only a probe relit under that lighting epoch, so no light from
-// before a jump reaches a probe relit after it; the views take every written probe. KEEP IN SYNC with
-// SdfMeshIrradiance.Holds and Current.
-bool sdfMeshIrradianceHolds(uint address, uint flags, int3 cell) {
+// Whether a slot holds a written probe of `cell`, whatever lighting epoch it was relit under: what every reader of the
+// published light takes (the views, the glass and the camera sample's corners), so a lighting jump keeps showing the
+// light a probe last measured until its relight lands rather than a stand-in for it.
+bool sdfMeshIrradianceWritten(uint address, uint flags, int3 cell) {
     uint at = address + SDF_MESH_IRRADIANCE_CELL_WORD;
     return (flags & SDF_MESH_IRRADIANCE_WRITTEN) != 0u &&
-#if defined(SDF_MESH_IRRADIANCE_EPOCH)
-        ((flags & SDF_MESH_IRRADIANCE_EPOCH_MASK) == SDF_MESH_IRRADIANCE_EPOCH) &&
-#endif
         all(uint3(sdfMeshIrradiance[at], sdfMeshIrradiance[at + 1], sdfMeshIrradiance[at + 2]) == asuint(cell));
+}
+// Whether a slot holds a written probe of `cell` a reading may take. A reader that defines SDF_MESH_IRRADIANCE_EPOCH (the
+// relight's bounce and the light a camera sample's own trace reflects, sdf-probe-lighting.hlsli) takes only a probe relit
+// under that lighting epoch, so no light from before a jump reaches a probe relit after it; every other reader takes
+// every written probe (sdfMeshIrradianceWritten). KEEP IN SYNC with SdfMeshIrradiance.Holds and Current.
+bool sdfMeshIrradianceHolds(uint address, uint flags, int3 cell) {
+    return sdfMeshIrradianceWritten(address, flags, cell)
+#if defined(SDF_MESH_IRRADIANCE_EPOCH)
+        && ((flags & SDF_MESH_IRRADIANCE_EPOCH_MASK) == SDF_MESH_IRRADIANCE_EPOCH)
+#endif
+        ;
 }
 // Floor modulo with unsigned remainder, including at INT_MIN.
 uint3 sdfMeshIrradianceWrapped(int3 cell, int3 dims) {

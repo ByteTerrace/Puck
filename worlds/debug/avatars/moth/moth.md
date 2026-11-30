@@ -132,7 +132,7 @@ everything parented beneath them, still posed and animated by the hidden body;
 
 ## Geometry and motion
 
-The suits ([suits.puck](suits.puck)) use superellipsoids for smooth volumes,
+The suits ([suits.puck](suits.puck) and its `suits/` parts) use superellipsoids for smooth volumes,
 convex extrusions for armor plates and quadratic sweeps for digits, the braid's
 three twisted strands and facial lines. Plates that flare or arch are prisms
 whose outlines carry the shape (a greave is its front outline clipped by its side
@@ -281,17 +281,49 @@ run's pose as she lands.
 
 ## The bell suit
 
-The bell suit (`moth-bell`, suit register 3) is [Suit B](../../../../docs/game/art/moth-concept-pack/suit-b.png) on the
-same frame: `suitPrototype(bell: true)` in [suits.puck](suits.puck) keeps the body, head, rig and greaves, and refits
-the chest (a broad ivory plate and three waist plates), the pauldrons (a lavender dome over a rounded ivory rim, a cyan
-light under it), the thighs (lavender plates with an ivory plate and cyan light above each knee), the gauntlets
-(lavender under an ivory outer panel), the helmet (lavender ear cups, ivory cheek guards with cyan diamonds) and the
-heels (round chrome nozzles facing back). In place of the pods it carries one bell jetpack (`bellJetpack`): a lavender
-egg slung from a charcoal yoke, a bulging ivory collar, a recessed steel nozzle with a cyan glow and three steel rings in
-a cyan vent on each side. Every piece of the pack rides the shell's one slot, so a suit swap blows it off and gathers it
-back whole. `moth.suit` steps her through the mech, scout and bell suits and her own body. A live edit to a suit she is
-wearing does not show until she changes form (the held form keeps its meshes), so edit with another form worn and swap
-back.
+The suits are built from parts, not drawn whole: `suitPrototype(id, colors, head, chest, legs, jetpack)` in
+[suits.puck](suits.puck) joins a head, chest, legs and jetpack part, each named by its suit's letter, over the chassis
+(`suits/chassis.puck`: the bone pivots, swings, drivers, effectors and the 32-slot palette) and the body every suit wears
+(`suits/frame.puck`: the bones, the hood, the knee guards, the greaves with their ankle collars and boots, the back
+plates, the belt and the gauntlet). A part adds only what makes its suit that suit, and gives the palette its paints
+through `suitNoPaints with { ... }`. `moth` is Suit C (`head-c`, `chest-c`, `legs-c`, `jetpack-c`: the swept moth-wing
+pods) and `moth-scout` is C in its bone colourway with no jetpack.
+
+The bell suit (`moth-bell`, suit register 3) is [Suit B](../../../../docs/game/art/moth-concept-pack/suit-b.png) in
+`head-b`, `chest-b`, `legs-b` and `jetpack-b`: a round lavender helmet with a lavender cup on each ivory ear mount and
+ivory cheek guards carrying cyan diamonds; a broad ivory chest plate over a lavender band and three ivory waist plates
+stepping down it; a lavender dome over a rounded ivory rim on each shoulder with a cyan light under it; lavender
+gauntlets under an ivory outer panel; lavender plates over the thighs with an ivory plate and a cyan light above each
+knee; and round chrome heel nozzles facing straight back in rounded lavender heel blocks. In place of the pods it carries
+one bell jetpack: a lavender egg slung from a charcoal yoke of straps, a bulging ivory collar over a steel bell nozzle
+with a cyan glow, and three steel fins in a cyan-lit vent on each side. The pack is set back from the back plates and the
+thigh plates are kept shallow, so that the trailing thigh and the swinging hands clear its collar; judge it in a run seen
+from the side. Its cyan lights are the accent slot, which a suit that
+asks for `lights` makes a constant glow.
+
+## Armour pieces
+
+Every plate of both suits is a piece (`piece { layer, lane, at }` on a shape): it owns a transform slot, follows its bone
+exactly, and the shapes parented to it, its cuts and trims included, ride the same slot, so a cutter is never on a slot
+of its own and a plate meshes once. A form change sheds pieces by layer, layer 0 first and each later one
+`pieceLayerSeconds` after it, and assembles them in the reverse order; a piece rides its parent off while its own layer is
+later than the parent's and parts from it in flight otherwise. The layers (`suitDamageLane` in `suits/chassis.puck`):
+
+| Layer | Pieces |
+|---|---|
+| 0 | the jetpack, the pauldrons |
+| 1 | the chest plate or yoke, the back plates, the gauntlets, the belt |
+| 2 | the sternum shield, the waist plates, the pelvic plates, the thigh plates, the knee guards, the ankle collars, the helmet's brow and cheek guards |
+| 3 | the hood, and a plate that rides another piece (the ivory plate on a thigh plate, the thigh vents) |
+
+The body lane `armourDamage` (the suits' look lane 0, `moth.damage <0 to 5>`) takes single pieces off by their step and
+puts them back when it falls: 1 the waist plates and belt, 2 the pauldrons and the sternum shield, 3 the chest and back
+plates, the gauntlets, the pelvic plates and the ankle collars, 4 the pack, the thigh and knee plates and the brow and
+cheek guards, 5 the hood. Her bones, limbs and face are never pieces, so no limb goes with them, and the hood is a piece
+riding a small head bone (`helmet`), so it leaves and her head stays. Every piece is one more slot and bake group, so a
+part marks only what really separates. `moth.suit` steps her through the mech, scout and bell suits and her own body. A
+live edit to a suit she is wearing does not show until she changes form (the held form keeps its meshes), so edit with
+another form worn and swap back.
 
 ## Verify edits
 

@@ -120,7 +120,7 @@ let cy = 0.03 in
   }
 ]
 
-function jetpackCPaints(colors) = {
+function jetpackCPaints(colors) = suitNoPaints with {
   podLeft: jetpackCWingPaints("left", 0, colors)
   podRight: jetpackCWingPaints("right", 1, colors)
 }
@@ -166,6 +166,11 @@ template jetpackCShapes() {
       material: bySide(isRight, matPodLeft, matPodRight)
       group: grpPod(isRight)
       parent: "torso"
+      piece {
+        layer: 0
+        lane: suitDamageLane
+        at: 4
+      }
       profile {
         kind: "Path"
         cornerRadius: 0

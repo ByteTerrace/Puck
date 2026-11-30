@@ -14,44 +14,49 @@ public static partial class ArenaTransforms {
             for (var i = 0; i < items.Length; i++) {
                 if (!arena.TryReadLiveNumber(rowOrdinal: solve.Groups[i], key: solve.Slot, time: context.Time, value: out var item) ||
                     item is < 0 or > 63) {
-                    return Refuse(code: TransformRefusal.FiniteConstraintsInfeasible, reason: "knapsack choice is illegal", refusal: out refusal);
+                    return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                        reason: "knapsack choice is illegal", moved: out moved, refusal: out refusal);
                 }
                 items[i] = (int)item;
             }
-            return solve.Model.Satisfies(items, (int)capacity)
-                ? Applied(refusal: out refusal)
-                : Refuse(code: TransformRefusal.FiniteConstraintsInfeasible, reason: "knapsack choice is illegal", refusal: out refusal);
+            if (!solve.Model.Satisfies(items, (int)capacity)) {
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                    reason: "knapsack choice is illegal", moved: out moved, refusal: out refusal);
+            }
+            if (solve.Refusal < 0) { return Applied(refusal: out refusal); }
+            using var check = new SolverPublication(in context, solve.Slot);
+            return check.TryOptionalCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal) &&
+                check.Commit(moved: out moved, refusal: out refusal);
         }
         var limit = (int)capacity;
         if (solve.Model.FillWork(limit) > solve.Budget) {
-            return Refuse(code: TransformRefusal.FiniteConstraintsUnknown, reason: "knapsack budget exhausted before filling the table", refusal: out refusal);
+            return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+                reason: "knapsack budget exhausted before filling the table", moved: out moved, refusal: out refusal);
+        }
+        var variant = 0L;
+        if (solve.Variant >= 0 && !arena.TryReadLiveNumber(rowOrdinal: solve.Variant, key: solve.Slot, time: context.Time, value: out variant)) {
+            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "knapsack variant is absent", refusal: out refusal);
         }
         using var table = arena.Scratch.Rent<long>(length: solve.Model.TableLength(limit));
-        switch (solve.Model.Solve(limit, items, solve.Budget, table.Span)) {
+        switch (solve.Model.Solve(limit, items, solve.Budget, variant, table.Span, out var ties)) {
             case FiniteConstraintResult.WorkLimit:
-                return Refuse(code: TransformRefusal.FiniteConstraintsUnknown, reason: "knapsack budget exhausted", refusal: out refusal);
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+                    reason: "knapsack budget exhausted", moved: out moved, refusal: out refusal);
             case FiniteConstraintResult.Unsatisfiable:
-                return Refuse(code: TransformRefusal.FiniteConstraintsInfeasible, reason: "no legal knapsack choice", refusal: out refusal);
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                    reason: "no legal knapsack choice", moved: out moved, refusal: out refusal);
         }
         if (!solve.Model.Satisfies(items, limit)) {
             return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "knapsack proposal failed verification", refusal: out refusal);
         }
 
-        var mark = arena.BeginScope();
-        var commit = false;
-        var changed = false;
-        try {
-            for (var i = 0; i < items.Length; i++) {
-                if (!TryPublishSolverCell(in context, solve.Groups[i], solve.Slot, items[i], out var written, out var reason)) {
-                    return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
-                }
-                changed |= written;
-            }
-            commit = true;
-            moved = changed;
-            return Applied(refusal: out refusal);
-        } finally {
-            if (commit) { arena.Commit(mark: mark); } else { arena.Rewind(mark: mark); }
+        using var publish = new SolverPublication(in context, solve.Slot);
+        for (var i = 0; i < items.Length; i++) {
+            if (!publish.TryCell(row: solve.Groups[i], wanted: items[i], refusal: out refusal)) { return false; }
         }
+        return publish.TryOptionalCell(row: solve.Optimum, wanted: solve.Model.ValueOf(items), refusal: out refusal) &&
+            publish.TryOptionalCell(row: solve.Ties, wanted: ties, refusal: out refusal) &&
+            publish.TryOptionalCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal) &&
+            publish.Commit(moved: out moved, refusal: out refusal);
     }
 }

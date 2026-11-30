@@ -1,8 +1,8 @@
 // The compatibility lab (README.md): `solveFinite`'s general model, which gives every unknown one value from its own
 // domain so that every pairwise compatibility table holds. It narrows the domains by propagation, then searches in a fixed
 // order and returns the first assignment it finds (not the best one), within a counted work budget. It is booted alone on
-// the stage so the solver and its console verbs iterate without the gallery. The lab will be reached from the gallery's lab
-// wing; the document stands alone until its door is added.
+// the stage so the solver and its console verbs iterate without the gallery. The gallery's lab wing reaches it through its
+// door `lab-seating`, and the `arrival` frame 8 m behind where the seat boots leads back there.
 //
 // The authored game here is a dinner's seating: six guests (the unknowns) each take one of three tables (the domain). Some
 // pairs must share a table, some must not. A pin restricts one guest to the tables a mask names, and a table mask closes
@@ -16,11 +16,14 @@ documentId: "lab-seating"
 
 import "../still-noon"
 import "lab-standard"
+import "lab-kit"
 
 metadata {
   title: "Compatibility lab"
   description: "Six guests at up to three tables under pairwise rules: pins, closed tables, refusals by proof and by budget."
 }
+
+labWayBack(id: "seating", at: [0, 0, 8], yaw: 0)
 
 let guests = [
   { name: "Ada", initial: 65 }
@@ -64,6 +67,8 @@ state {
     slot seatingKey = 0
     row { name: "seatingSolvedKey", kind: Int, value: -1, ruleOwned: true }
     row { name: "seatingRefusedKey", kind: Int, value: -1, ruleOwned: true }
+    // What the solver last said: 0 answered, 1 no legal seating, 2 work budget exhausted. The solve records it itself.
+    row { name: "seatingVerdict", kind: Int, value: 0, ruleOwned: true }
     // The answer: each guest's table, -1 before the first solve.
     for g in range(0, guestCount) {
       row { name: $"seatingSeat{g}", kind: Int, value: -1, ruleOwned: true }
@@ -85,45 +90,42 @@ rule "seating-allow" {
 }
 
 // Solves on request, and whenever the allowed masks move past what the seating was solved for, unless they were already
-// refused. A firing the solver refuses rewinds whole, so the previous seating stands.
+// refused. The solve names a `refusal` slot, so a solver that finds no seating records its verdict there (1 the search
+// covered everything and none exists, a proof; 2 it ran out of budget, which proves nothing) and the firing carries on,
+// with no second rule. The previous seating stands unless the solve answered.
 rule "seating-solve" {
   when seatingRequest == 1 or (seatingRequest == 0 and seatingKey != seatingSolvedKey and seatingKey != seatingRefusedKey)
   transform solveFinite(
     budget: 256,
     variables: seatUnknowns,
-    relations: rules
+    relations: rules,
+    refusal: seatingVerdict
   )
-  seatingSolvedKey = seatingKey
-  seatingRefusedKey = -1
-  seatingStatusText = "SOLVED"
+  if seatingVerdict == 0 {
+    seatingSolvedKey = seatingKey
+    seatingRefusedKey = -1
+    seatingStatusText = "SOLVED"
+  } else if seatingVerdict == 1 {
+    seatingRefusedKey = seatingKey
+    seatingStatusText = "REFUSED NO LEGAL SEATING, PREVIOUS SEATING STANDS"
+  } else {
+    seatingRefusedKey = seatingKey
+    seatingStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS SEATING STANDS"
+  }
   seatingEpoch += 1
   seatingRequest = 0
 }
 
-// The same gate. It runs only when the solve was refused: with this budget the solver searched everything and found no
-// seating, which is a proof that none exists.
-rule "seating-refused" {
-  when seatingRequest == 1 or (seatingRequest == 0 and seatingKey != seatingSolvedKey and seatingKey != seatingRefusedKey)
-  seatingRefusedKey = seatingKey
-  seatingStatusText = "REFUSED NO LEGAL SEATING, PREVIOUS SEATING STANDS"
-  seatingEpoch += 1
-  seatingRequest = 0
-}
-
-// The same problem with a budget too small to finish. The refusal says only that the search ran out, never that no
+// The same problem with a budget too small to finish. The verdict says only that the search ran out, never that no
 // seating exists.
 rule "seating-starved" {
   when seatingRequest == 2
   transform solveFinite(
     budget: 1,
     variables: seatUnknowns,
-    relations: rules
+    relations: rules,
+    refusal: seatingVerdict
   )
-  seatingRequest = 0
-}
-
-rule "seating-starved-refused" {
-  when seatingRequest == 2
   seatingRefusedKey = seatingKey
   seatingStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS SEATING STANDS"
   seatingEpoch += 1
