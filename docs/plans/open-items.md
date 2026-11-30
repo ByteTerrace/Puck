@@ -49,12 +49,12 @@ can act from this section and [Next](#next) alone.
    checkout to `origin/lead/next` (the session-start provenance hook names a
    mismatch), and work from a worktree on `lead/next`.
 2. Check in on the work in flight, which the last lead left running:
-   - **The RTX 2060 session** (`puck-mmo-rtx2060-remote`) is on [Next](#next)
-     item 15, the rules engine, writing code on its own branch
+   - **The consumer-class partner** ([the partners](#the-partners)) is on
+     [Next](#next) item 15, the rules engine, writing code on its own branch
      ([AGENTS.md](../../AGENTS.md#the-bars)). After it come the 26 lighting
      laws (item 11).
-   - **The Steam Machine session** (`puck-mmo-steam-deck-remote`) is on item
-     13's RADV spill question, one step at a time with a report after each.
+   - **The Linux bring-up partner** is on item 13's RADV spill question, one
+     step at a time with a report after each.
    - **The Antigravity crease lane** (`agy/crease`, in the main checkout's
      `.tmp/wt/agy-crease`; brief in that worktree's scratch folder): a union
      crease contoured as one clean line instead of a row of teeth
@@ -62,7 +62,7 @@ can act from this section and [Next](#next) alone.
      has committed, merge `agy/crease` after a build. If it stopped with work
      uncommitted, relaunch it from its worktree.
    - Ask each partner for its state with `SendMessage`, and merge what they
-     have pushed (`p2060/walls`, `steam/bringup`).
+     have pushed.
 3. Run the [verification debts](#verification-debts) that run now, in one
    windowed pass of the labs and the gallery root, and send each failure to a
    lane.
@@ -74,8 +74,8 @@ can act from this section and [Next](#next) alone.
 **Focus.** The CPU, GPU and memory foundation and what the owner has placed
 within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
 (engine flaws and performance, the avatar modules, the state solvers and the
-rules engine, client/server play, the Steam Machine's hurdles, clean small
-labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), which
+rules engine, client/server play, the hurdles a platform bring-up meets, clean
+small labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), which
 puts proof on the gallery root and the labs. Reliable measurement and booted
 gallery benchmark routes lead [Next](#next).
 
@@ -150,15 +150,16 @@ shows whether it is connected):
 
 | Session | Machine | Use it for |
 |---|---|---|
-| `puck-mmo-rtx2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([the bars](../../AGENTS.md#the-bars)) |
+| `puck-mmo-rtx2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
 | `puck-mmo-steam-deck-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | first, bringing Puck's GPU path up on it; then runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
-and on RADV, and the hurdles it meets come first
-([AGENTS.md](../../AGENTS.md#change-is-the-default)). Each one is an engine or
-tooling defect fixed at its cause. Its display is an external 2560 by 1440 panel, not the
-Deck's own, so its readings are judged against no device bar until it runs the
-Deck's native configuration with its own device profile.
+and on RADV, so the hurdles it meets come first
+([AGENTS.md](../../AGENTS.md#the-bars) holds the rule for any platform
+bring-up). Each one is an engine or tooling defect fixed at its cause. Its
+display is an external 2560 by 1440 panel, not the Deck's own, so its readings
+are judged against no device bar until it runs the Deck's native configuration
+with its own device profile.
 
 Hand a partner a pushed branch and a brief with the exact checks and
 conditions, and have it report before and after under the same conditions,
@@ -286,9 +287,10 @@ serves instead. A deploy recovers from whatever its predecessor left
    withheld readiness names its reason) and publish the player channel. A red
    step is fixed on `lead/next` as ordinary work. The hosted dev store is
    scratch and resets at this deploy.
-4. Tell the RTX 2060 session to install the release through the launcher from
-   the player channel and to run its two legs at 1920 by 1080 on both
-   backends: local, and against the hosted authority. Its readings are
+4. Tell the consumer-class partner session to install the release through the
+   launcher from the player channel and to run its two legs at its device's
+   bar size on both backends: local, and against the hosted authority. Its
+   readings are
    `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`,
    `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace,
    over a benchmark route. `world.benchmark run debug` is held while the debug
@@ -528,7 +530,7 @@ order until the owner changes it. Work whose correctness rests on an invariant
 gets a short written design that names the invariant and what enforces it, and
 is built through to working; the one review that pays, by a family other than
 the author's, runs beside the build
-([orchestration](../../.claude/skills/orchestration/SKILL.md#invariants-and-design)).
+([orchestration](../../.claude/skills/orchestration/SKILL.md#write-and-track-assignments)).
 
 Two milestones the owner set run through the list, and an item that serves
 one says so:
@@ -590,8 +592,8 @@ one says so:
    packets below, each keeping its own next step, and the gallery routes of
    item 2 are its first benchmark:
    - [Delivery](#delivery-launcher-and-ci): [the release](#the-release), then
-     the RTX 2060's hosted leg, the first reading of either bar against a
-     hosted authority;
+     the consumer-class partner's hosted leg, the first reading of either bar
+     against a hosted authority;
    - [a hosted world on a client](#a-hosted-world-on-a-client): machines and
      windows, without which a delivered world shows no text, no machines and
      no session screens;
@@ -644,8 +646,8 @@ one says so:
     (`SdfMeshProbeGpuWork.Rays.cs`). A per-frame budget for the bake's GPU
     work belongs here too: a rebake after a window resize holds the GPU about
     30 ms a frame on the Steam Machine.
-11. [high] **The lighting laws:** 26 `SdfMeshIrradianceLawTests` failures (the
-    RTX 2060 session has them). They split into reflection breaks
+11. [high] **The lighting laws:** 26 `SdfMeshIrradianceLawTests` failures (a
+    partner session has them). They split into reflection breaks
     (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`), a stale budget law
     (the 8,192-probe arrival batch against 1–500), and the `Trace` helper
     waiting on `!Settling`, which no longer waits on the history fill.
@@ -654,8 +656,8 @@ one says so:
     receiver's offset tangent plane weighs zero when any probe in front carries
     weight; then probe classification. Check at the corner and at a pillar
     silhouette, at both qualities.
-13. [high] **The Steam Machine** ([Linux bring-up](#linux-bring-up)), which
-    the Steam Machine session has. First, the RADV spill question: does the
+13. [high] **The Linux and RADV bring-up** ([Linux bring-up](#linux-bring-up)),
+    which a partner session has. First, the RADV spill question: does the
     surface-slope bake kernel's wrong output at SPIR-V `-O3` come from Mesa's
     ACO compiler or from undefined behaviour in our shader? Settle it with a
     one-kernel harness checked against the CPU oracle, and with `spirv-val`,
@@ -677,7 +679,7 @@ one says so:
     RTX 2060.
 15. [high] **The rules engine, rock solid and fast** (it runs in every world;
     [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the ruling). The
-    RTX 2060 session has it, in this order:
+    consumer-class partner session has it, in this order:
     - **The constraint solvers** and their labs (formation, loadout, seating,
       board-games, board-games-stress): every answer checked against an
       independent computation, cost per solve against the declared work price,
@@ -710,7 +712,7 @@ measured.**
 
 18. [high, M1] [The player build's cache sets](#the-player-builds-cache-sets):
     a complete set of both backends and both targets is produced; its push
-    and the RTX 2060's own boots are owed.
+    and the consumer-class partner's own boots are owed.
 19. [high] [The debug world at MMO scale](#the-debug-world-at-mmo-scale): the
     verb that connects a crowd of bot peers, which measures replication and
     egress. Beside it, [replication](replication.md#the-build-order)'s step

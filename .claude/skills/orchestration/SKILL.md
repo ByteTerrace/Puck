@@ -32,10 +32,10 @@ on another:
    the end. A red pipeline is fixed on the integration branch as ordinary work, and the pipeline is
    kept fast. While the gallery is the focus, the release still builds the debug world, and a red
    release run is not chased (AGENTS.md, "Puck's purpose").
-4. **The consumer machine.** Each release's player build goes to the RTX 2060 machine, which plays it
-   locally and against the hosted server as a player meets the game: local games first, then the
-   MMO they reveal. Its readings come back through its session, judged against the 2060's own bar,
-   and go to fix lanes.
+4. **The consumer machine.** Each release's player build goes to a partner machine that stands in for
+   a consumer, which plays it locally and against the hosted server as a player meets the game: local
+   games first, then the MMO they reveal. Its readings come back through its session, judged against
+   its own device's bar, and go to fix lanes.
 
 ## Plan from the milestone
 
@@ -217,8 +217,8 @@ close ([CLI reference](../../../docs/reference/cli.md#puck-measurequeued-measure
 
 **Work in flight is bounded by what the leads can verify.** The lead keeps a ranked queue of written
 briefs within AGENTS.md's lane cap and starts the next as a lane hands back; a lane resumed for a fix
-counts while it runs. The partner session on the RTX 2060 machine is a peer lead that sizes its own
-lanes. The owner's intent is cooperation, not parallel effort: the partner measures and judges what
+counts while it runs. A partner session is a peer lead that sizes its own lanes and writes code on its
+own branch (AGENTS.md, "Partner machines are peer leads"). The owner's intent is cooperation, not parallel effort: the partner measures and judges what
 the lead's lanes build, the lanes fix what the partner's readings find, and whoever needs a shared
 tool (the CLI, the `puck` MCP server, the benchmark) to work better improves it.
 
@@ -1009,6 +1009,15 @@ allocation counters for an allocation law).
 
 Cross-session messaging is Claude-only. Codex and Antigravity use a shared lane-named file, the
 hand-back and the `Brief:` trailer.
+
+AGENTS.md names roles, never machines, so this is where today's partner machines are listed (the
+hand-off in [open items](../../../docs/plans/open-items.md#the-partners) keeps the matching table
+and what each is working on). Update both when the team changes.
+
+| Session | Machine | For |
+|---|---|---|
+| `puck-mmo-rtx2060-remote` | the RTX 2060 machine | stands in for a consumer: the clean player install, readings against the 2060's bar, a second judge of looks, and code on its own branch |
+| `puck-mmo-steam-deck-remote` | the Steam Machine (SteamOS, AMD, Vulkan only) | the Linux and RADV bring-up, then runs and benchmarks on that platform |
 
 Keep messages short, with a self-contained first line:
 

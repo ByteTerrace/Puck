@@ -304,7 +304,7 @@ hold are held by a check; the rest are procedure.
   - scratch paths;
   - branch names that no longer exist.
 - **Every wave closes with a corpus sweep**, which the lead runs
-  ([orchestration](../../.claude/skills/orchestration/SKILL.md#settle-windows)
+  ([orchestration](../../.claude/skills/orchestration/SKILL.md#schedule-machines)
   holds the procedure).
 
 ## Prose rules for every surface
