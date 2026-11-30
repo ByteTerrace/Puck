@@ -26,6 +26,9 @@ public sealed partial class SdfWorldTables {
     // One more each time a pack moved a word of the table: the cadence signature folds it as geometry, so a frame whose
     // displacements moved renders.
     private ulong m_frameSampledRevision;
+    // One more each time a pack moved a displacement's values or changed which displacements the table holds: what the
+    // pose kernel reads of the table, which its form bands and the previous frame's copies of the values are not.
+    private ulong m_displacementRevision;
     // The form bands the table was last packed from, their live part sorted by first slot, the word they start at and
     // how many there are, whether their draw rows are still owed this frame, and the rows each names.
     private IReadOnlyList<SdfFormBand>? m_frameSampledBands;
@@ -149,6 +152,7 @@ public sealed partial class SdfWorldTables {
         m_formBandRowsOwed = (bandCount > 0);
         // A field that moved this pack owes its previous values again at the next, when this pack's become them.
         m_frameSampledMoving = moving;
+        if (moving || programMoved) { m_displacementRevision++; }
         if (moved > 0) { NoteDisplacedRows(); }
     }
     // Copies the frame's live form bands into the scratch, at most SdfFormBand.MaxBands of them: the bands keyed by slots

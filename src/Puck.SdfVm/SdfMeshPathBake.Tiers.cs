@@ -598,7 +598,7 @@ public sealed partial class SdfMeshPathBake {
             foreach (var (saving, index, tier) in spare) {
                 if ((inFlight >= SdfMeshTier.MaxInFlight) || (expected <= target)) { break; }
 
-                var started = Retier(delta: -saving, frame: frame, index: index, old: m_groups[index], tier: tier);
+                var started = Retier(delta: -saving, frame: frame, index: index, old: m_groups[index], pressed: true, tier: tier);
 
                 if (started == TierStart.None) { continue; }
                 if (started == TierStart.Baking) { inFlight++; }
@@ -618,7 +618,8 @@ public sealed partial class SdfMeshPathBake {
         } else {
             // A tier no demand has asked for SdfMeshTier.SpareKeptFrames is given back though the budget has room: a
             // viewer who comes back within that time finds it, and past it the detail is unobserved storage, which the
-            // library or the store brings again.
+            // library or the store brings again. Nothing presses, so it lands no coarser than the tier asked (DemandRung):
+            // a rung past the demand would owe the finer tier back, and the two would cycle.
             foreach (var (saving, index, tier) in spare) {
                 if (inFlight >= SdfMeshTier.MaxInFlight) { break; }
 
@@ -846,8 +847,9 @@ public sealed partial class SdfMeshPathBake {
     // Plans a group again at another tier, as Plan would plan it at this frame, and starts it in the group's place: the
     // library's mesh of that geometry lands at once, and otherwise the group bakes (or loads from the store) while the
     // mesh it replaces keeps drawing. The delta is the bytes of mesh region the replacement is expected to add; a first
-    // detail replaces a floor planned on arrival, outside the budget.
-    private TierStart Retier(SdfFrame frame, int index, Group old, int tier, long delta, bool first = false) {
+    // detail replaces a floor planned on arrival, outside the budget. `pressed` lets a coarser tier land on a stored rung
+    // coarser than the one asked, for a budget that presses for the bytes (DemandRung).
+    private TierStart Retier(SdfFrame frame, int index, Group old, int tier, long delta, bool first = false, bool pressed = false) {
         var plans = new List<Group> { old };
 
         _ = SdfMeshBakeGroup.Refresh(
@@ -874,13 +876,13 @@ public sealed partial class SdfMeshPathBake {
         group.OwedFrames = old.OwedFrames;
         group.DemandedTier = old.DemandedTier;
         group.DemandPixel = old.DemandPixel;
-        return StartReplacement(group: group, index: index, old: old);
+        return StartReplacement(group: group, index: index, old: old, pressed: pressed);
     }
     // Starts a replacement planned for a landed group in that group's place: the library's mesh of its geometry is its
     // product at once, and otherwise it bakes (or loads from the store); the mesh it replaces keeps drawing until the
     // product stands in the mesh region. FinishReplacements retires the replaced group once the product has the draws.
-    // Under the gate.
-    private TierStart StartReplacement(Group group, Group old, int index) {
+    // Under the gate. `pressed` as Retier takes it.
+    private TierStart StartReplacement(Group group, Group old, int index, bool pressed = false) {
         var eviction = group.Evicted;
         var fill = group.Fill;
         // A tier of a live group is live: its tiers bake as its steps do, and no cache holds them.
@@ -892,7 +894,7 @@ public sealed partial class SdfMeshPathBake {
         }
         // A bake takes a stored rung that answers the tier asked before it bakes one the store lacks.
         var floor = old.AcquireFloorFor(planned: group);
-        if (floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group) is { } rung) {
+        if (floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group, pressed: pressed) is { } rung) {
             rung.FirstDetail = group.FirstDetail;
             rung.RetierDeltaBytes = group.RetierDeltaBytes;
             rung.OwedFrames = group.OwedFrames;

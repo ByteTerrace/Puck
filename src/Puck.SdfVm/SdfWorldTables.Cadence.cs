@@ -324,7 +324,22 @@ public sealed partial class SdfWorldTables {
     /// <param name="scopeLighting">The lighting revision of the pass's motion scope (<see cref="SdfMotionScope.Lighting"/>),
     /// which stands for the screens' emission the pass can show; folded by the passes that shade.</param>
     /// <returns>The pass group's input identity.</returns>
-    public ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting = 0L) {
+    public ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting = 0L) =>
+        PassSignature(frame: frame, view: view, part: part, motion: motion, scopeLighting: scopeLighting, motionless: out _, still: false);
+    /// <summary>Returns a pass's input identity (<see cref="PassSignature(SdfFrame, int, string, long, long)"/>), and the
+    /// identity it would have with its motion scope's revision left out: equal across two frames whose only change the
+    /// pass can show is a draw or slot its scope keeps moving.</summary>
+    /// <param name="frame">The packed frame.</param>
+    /// <param name="view">The view index.</param>
+    /// <param name="part">The fragment pass name.</param>
+    /// <param name="motion">The revision of the pass's motion scope.</param>
+    /// <param name="scopeLighting">The lighting revision of the pass's motion scope.</param>
+    /// <param name="motionless">Receives the identity without <paramref name="motion"/>.</param>
+    /// <returns>The pass group's input identity.</returns>
+    public ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless) =>
+        PassSignature(frame: frame, view: view, part: part, motion: motion, scopeLighting: scopeLighting, motionless: out motionless, still: true);
+
+    private ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless, bool still) {
         SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Signatures);
         var inputs = InputsOf(frame: frame, view: view);
         var lighting = Fnv1aHash.Create();
@@ -347,15 +362,22 @@ public sealed partial class SdfWorldTables {
 
         geometry.Add(value: m_geometrySignature);
         geometry.Add(value: inputs.Geometry);
+        var unmoved = geometry;
+
         geometry.Add(value: unchecked((ulong)motion));
+        motionless = (still ? ComposeSignature(frame: frame, view: view, part: part, inputs: inputs, lighting: lighting.Value, shadow: shadow.Value, geometry: unmoved.Value) : 0UL);
+        return ComposeSignature(frame: frame, view: view, part: part, inputs: inputs, lighting: lighting.Value, shadow: shadow.Value, geometry: geometry.Value);
+    }
+    // A pass's identity from its parts: the geometry first, then what the part reads of the shadows and the lighting.
+    private ulong ComposeSignature(SdfFrame frame, int view, string part, in ViewInputs inputs, ulong lighting, ulong shadow, ulong geometry) {
         var hash = Fnv1aHash.Create();
 
-        hash.Add(value: geometry.Value);
+        hash.Add(value: geometry);
         switch (part) {
             // The surface pass writes each pixel's shadow visibility from the world's shared cascades, which draw along
             // the shadowed lights.
             case SdfWorldPackage.Parts.Surface:
-                hash.Add(value: shadow.Value);
+                hash.Add(value: shadow);
                 // The surface pass queries the cascades wherever a material's wrap carries its light, so a palette's wraps
                 // decide which pixels it measures.
                 hash.Add(value: m_wrapSignature);
@@ -387,7 +409,7 @@ public sealed partial class SdfWorldTables {
             case SdfWorldPackage.Parts.GlassProbes:
             case SdfWorldPackage.Parts.GlassShade:
             case SdfWorldPackage.Resolve:
-                hash.Add(value: lighting.Value);
+                hash.Add(value: lighting);
                 if (part == SdfWorldPackage.Resolve) {
                     hash.AddBits(value: frame.Views[view].UpscaleSharpness);
                 }
@@ -397,7 +419,7 @@ public sealed partial class SdfWorldTables {
                 break;
             case SdfWorldPackage.Parts.Sky:
             case SdfWorldPackage.Parts.Composite:
-                hash.Add(value: lighting.Value);
+                hash.Add(value: lighting);
                 hash.Add(value: m_visualSignature);
                 if (part == SdfWorldPackage.Parts.Composite) {
                     hash.Add(value: inputs.Composite);

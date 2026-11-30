@@ -4,7 +4,7 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// The work the cadence does to decide whether a pass stands, process-wide: the pass signatures read
-/// (<see cref="SdfWorldTables.PassSignature"/>, <see cref="SdfWorldTables.ViewSignature"/>), the pass blocks written
+/// (<see cref="SdfWorldTables.PassSignature(SdfFrame, int, string, long, long)"/>, <see cref="SdfWorldTables.ViewSignature"/>), the pass blocks written
 /// (<see cref="SdfFrameBlock.Write"/>) and the shadow cascade sets fitted (<see cref="SdfMeshShadowCascades.Fit"/>). Over
 /// the same frames, <c>blocks</c> and <c>fits</c> against <c>signatures</c> is how much of each signature's input was
 /// built again rather than read. Counts of work, never compared with a wall clock.

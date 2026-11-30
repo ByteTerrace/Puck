@@ -706,6 +706,8 @@ public sealed partial class SdfWorldPassesLawTests {
         public void RefuseRenderSubmission() => m_gpu.FencedSubmissionsBeforeRefusal = 1;
         public uint HistoryFrames() => BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.HistoryFrames));
         public bool Temporal() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.Temporal)) != 0u);
+        // Whether the latest render settled from a moved change, the resolve's phase restart armed (passGroup.temporalMoved).
+        public bool TemporalMoved() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.TemporalMoved)) != 0u);
         public Vector2 Jitter() {
             var block = Block();
             var jitter = Offset(member: SdfWorldPackage.Jitter);

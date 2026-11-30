@@ -63,6 +63,10 @@ static const uint SdfWindowAirWord = SDF_TEMPORAL_PERIOD;
 static const float SdfResolveFilterFalloff = 4.08;
 // The most, in output pixels, a pixel's history may have moved and still count as standing on its own pixel.
 static const float SdfResolveStillTravel = 0.05;
+// The share of a stationary phase's light, or of its coverage, it may change by from the window's stored phase and still
+// be the same picture: a phase is one eighth of the window, so a change below it moves the window's mean by under a
+// sixty-fourth of the light.
+static const float SdfResolvePhaseChange = 0.125;
 
 uint2 sdfResolveClamp(int2 pixel, uint2 dims) {
     return (uint2)clamp(pixel, int2(0, 0), (int2(dims) - 1));
@@ -104,6 +108,17 @@ float3 sdfFromYCoCg(float3 color) {
 // difference into a luminance change: moving toward the box's center couples those otherwise independent corrections.
 float3 sdfClipToBox(float3 color, float3 boxMin, float3 boxMax) {
     return clamp(color, boxMin, boxMax);
+}
+// Whether a phase's gather (its coverage code and its color over its coverage) changed from the window's stored phase past
+// SdfResolvePhaseChange, in coverage or in the light of its premultiplied term.
+bool sdfResolvePhaseChanged(uint code, uint packed, uint storedCode, uint storedColor) {
+    float coverage = sdfHistoryPhaseCoverage(code);
+    float storedCoverage = sdfHistoryPhaseCoverage(storedCode);
+    float light = sdfToYCoCg(coverage * puckUnpackSharedExponent(packed)).x;
+    float storedLight = sdfToYCoCg(storedCoverage * puckUnpackSharedExponent(storedColor)).x;
+
+    return ((abs(coverage - storedCoverage) > SdfResolvePhaseChange) ||
+        (abs(light - storedLight) > (SdfResolvePhaseChange * max(max(light, storedLight), 1.0e-4))));
 }
 // What the resolve reads of one render sample, at a render-grid position clamped to the grid, formed once a sample for
 // every footprint that reads it: its lit color, its reactivity, and its surface (the identity, zero for a sample with no
@@ -535,6 +550,18 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         uint packed = puckPackSharedExponent((sum.a > 1.0e-6) ? (sum.rgb / sum.a) : float3(0.0, 0.0, 0.0));
         uint storedCode = sdfHistoryPhaseCode(storedPhases, phase);
         uint storedColor = ((storedCode != 0u) ? historyWindowRW[sdfHistoryWindowWord(id, phase, extent)] : 0u);
+
+        // While the view settles from a change that moved only draws (passGroup.temporalMoved), which it stands on after two
+        // renders rather than a period, a still pixel whose phase changed past SdfResolvePhaseChange (a shadow edge a moved
+        // draw carried across it, a body that left it) holds what stood there in every other phase: its window and its
+        // history restart from this frame's samples, as a disoccluded pixel's do. A phase that holds its bits, as every
+        // phase of a still pixel under steady light does, keeps both; any other change replaces the phases over a period.
+        if ((passGroup.temporalMoved != 0u) && (storedCode != 0u) && sdfResolvePhaseChanged(code, packed, storedCode, storedColor)) {
+            storedPhases = 0u;
+            storedCode = 0u;
+            storedColor = 0u;
+            result.accepted = false;
+        }
 
         result.phases = ((storedPhases & ~(0xFu << (4u * phase))) | (code << (4u * phase)));
         if ((storedCode == 0u) || (storedColor != packed)) {

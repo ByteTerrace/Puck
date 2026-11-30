@@ -23,8 +23,16 @@ public sealed partial class SdfWorldTables {
 
     // Each staged row the pose kernel poses, with its mesh's vertex count, and the rows in staged order, whose runs lie
     // in that order in every set.
-    private readonly Dictionary<int, int> m_posedRows = [];
+    private readonly Dictionary<int, PosedRow> m_posedRows = [];
     private readonly List<int> m_posedOrder = [];
+    // One more each time a posed row, its slots or a transform one reads moved (NotePoseSlotMoves), the revision the pose
+    // stamp folds in place of the whole transform table's.
+    private ulong m_poseSlotRevision;
+    // One more each time a posed row's record words changed or a row began to be posed (NotePosedRow).
+    private ulong m_poseRecordRevision;
+
+    // A posed row's vertex count and the slots the kernel reads for it (PoseSlotsOf; a zero count names none).
+    private readonly record struct PosedRow(int Vertices, int FirstSlot, int SlotCount);
     // The pose table as the next write sends it, and what it was laid out for: the staged draws, the jobs, the vertices
     // one set holds and the sets; whether a row's posed run changed since.
     private uint[] m_poseTableWords = [];
@@ -63,22 +71,48 @@ public sealed partial class SdfWorldTables {
         (((record[SdfMeshRecord.FlagsWord] & SdfMeshRecord.SkinFlag) != 0u) || (record[SdfMeshRecord.DisplacementWord] != SdfFrameSampled.None));
 
     // Notes a staged row's record: a row that starts or stops being posed, or whose mesh's vertex count changed, owes the
-    // layout again.
-    private void NotePosedRow(int row, ReadOnlySpan<uint> record, SdfMesh? mesh) {
+    // layout again, and a posed row whose record words changed moves the revision the pose stamp folds for the records
+    // (a record no posed draw owns, a body's matrix, leaves the posed vertices standing).
+    private void NotePosedRow(int row, ReadOnlySpan<uint> record, in SdfMeshDraw draw, bool recordChanged) {
+        var mesh = draw.Mesh;
         var posed = ((mesh is not null) && Posed(record: record));
-        var held = m_posedRows.TryGetValue(key: row, value: out var vertices);
+        var held = m_posedRows.TryGetValue(key: row, value: out var before);
 
         if (posed) {
-            if (!held || (vertices != mesh!.VertexCount)) {
-                m_posedRows[row] = mesh!.VertexCount;
-                m_posedOwed = true;
-            }
+            var (first, count) = PoseSlotsOf(draw: in draw);
+            var now = new PosedRow(Vertices: mesh!.VertexCount, FirstSlot: first, SlotCount: count);
+
+            if (!held || (before.Vertices != now.Vertices)) { m_posedOwed = true; }
+            if (!held || (before != now)) { m_posedRows[row] = now; }
+            if (recordChanged || !held) { m_poseRecordRevision++; }
         } else if (held) {
             ForgetPosedRow(row: row);
         }
     }
     private void ForgetPosedRow(int row) {
         if (m_posedRows.Remove(key: row)) { m_posedOwed = true; }
+    }
+
+    // The dynamic-transform slots the pose kernel reads for a posed draw: a skinned draw's root and members, a draw riding
+    // its frame slot's one row, and none for a draw placed by its record's matrix, which a displacement alone deforms.
+    private static (int First, int Count) PoseSlotsOf(in SdfMeshDraw draw) => ((draw.Mesh is { Members.IsEmpty: false })
+        ? SkinSlotsOf(draw: in draw)
+        : ((draw.FrameSlot is >= 0 and { } slot) ? (slot, 1) : (0, 0)));
+
+    // Moves the revision the pose stamp folds for the transforms when a row the frame's packs changed, or a view's overlay
+    // row that replaces one, is a slot some posed draw reads: a transform no posed draw reads (a body breathing across the
+    // room) leaves the posed vertices standing. A previous table seeded whole names no row, so it moves it.
+    private void NotePoseSlotMoves() {
+        if (m_posedRows.Count == 0) { return; }
+
+        var moved = (m_seedDynamicHistory || m_overlaysChanged);
+
+        if (!moved) {
+            foreach (var row in m_posedRows.Values) {
+                if ((row.SlotCount > 0) && SkinSlotsMoved(count: row.SlotCount, first: row.FirstSlot)) { moved = true; break; }
+            }
+        }
+        if (moved) { m_poseSlotRevision++; }
     }
 
     // Lays the posed vertices out for a staging, on the frame thread: when a row's run or the staged draws changed, each
@@ -99,7 +133,7 @@ public sealed partial class SdfWorldTables {
             var vertices = 0L;
 
             foreach (var row in m_posedOrder) {
-                var count = m_posedRows[row];
+                var count = m_posedRows[row].Vertices;
 
                 jobs += ((count + (SdfMeshPosed.GroupSize - 1L)) / SdfMeshPosed.GroupSize);
                 vertices += count;
@@ -126,7 +160,7 @@ public sealed partial class SdfWorldTables {
             var first = 0u;
 
             foreach (var row in m_posedOrder) {
-                var count = (uint)m_posedRows[row];
+                var count = (uint)m_posedRows[row].Vertices;
 
                 table[row] = first;
                 for (var vertex = 0u; (vertex < count); vertex += SdfMeshPosed.GroupSize) {
@@ -189,12 +223,12 @@ public sealed partial class SdfWorldTables {
             Pipeline: pipeline.Handle,
             Posed: posed,
             Program: m_programRevision,
-            Records: m_meshRegion.ContentRevision,
-            Sampled: m_frameSampledRevision,
+            Records: m_poseRecordRevision,
+            Sampled: m_displacementRevision,
             Sets: m_poseSets,
             Store: m_meshStore.Buffer,
             Table: m_poseTableRegion.ContentRevision,
-            Transforms: m_dynamicTransformRevision
+            Transforms: m_poseSlotRevision
         );
 
         // A landing in flight writes mesh words no record names yet, so nothing stands until the store is quiet.
@@ -206,6 +240,7 @@ public sealed partial class SdfWorldTables {
         }
         m_work.EnterPass(pass: PosePass);
         SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseDispatches, amount: m_poseSets);
+        if (m_meshStore.LandingCount > 0) { SdfCadenceMoves.Note(input: "pose.landing"); } else { reads.NoteMoves(posed: m_poseStood[slot]); }
 
         var recorder = m_gpu.Recorder;
         var set = PoseKernelSet(pipeline: pipeline, slot: slot);

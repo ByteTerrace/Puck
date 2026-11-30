@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/02f178685d6c331f9b47db24fb1d36746e997282ed5370eb1a8bed0f825424bf). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/5b6cd992380a8f16d73a89e6a8233de4ab5d9850015038821395049a809d130d). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -262,25 +262,29 @@ struct SdfWorldPass {
     [[vk::offset(3360)]] uint4 surfaceQuality;
     [[vk::offset(3376)]] float tanHalfFieldOfView;
     [[vk::offset(3380)]] uint temporal;
-    [[vk::offset(3384)]] float toonMode;
-    [[vk::offset(3388)]] uint viewBase;
-    [[vk::offset(3392)]] float3 viewForward;
+    [[vk::offset(3384)]] uint temporalMoved;
+    [[vk::offset(3388)]] float toonMode;
+    [[vk::offset(3392)]] uint viewBase;
+    [[vk::offset(3396)]] uint _pad3396;
+    [[vk::offset(3400)]] uint _pad3400;
     [[vk::offset(3404)]] uint _pad3404;
-    [[vk::offset(3408)]] float3 viewPosition;
+    [[vk::offset(3408)]] float3 viewForward;
     [[vk::offset(3420)]] uint _pad3420;
-    [[vk::offset(3424)]] float3 viewRight;
+    [[vk::offset(3424)]] float3 viewPosition;
     [[vk::offset(3436)]] uint _pad3436;
-    [[vk::offset(3440)]] float3 viewUp;
-    [[vk::offset(3452)]] uint viewportCount;
-    [[vk::offset(3456)]] uint4 viewsRate;
-    [[vk::offset(3472)]] uint workCounterRow;
-    [[vk::offset(3476)]] uint workCounterRowDetail;
-    [[vk::offset(3480)]] uint _pad3480;
-    [[vk::offset(3484)]] uint _pad3484;
-    [[vk::offset(3488)]] float4 worldLanes;
+    [[vk::offset(3440)]] float3 viewRight;
+    [[vk::offset(3452)]] uint _pad3452;
+    [[vk::offset(3456)]] float3 viewUp;
+    [[vk::offset(3468)]] uint viewportCount;
+    [[vk::offset(3472)]] uint4 viewsRate;
+    [[vk::offset(3488)]] uint workCounterRow;
+    [[vk::offset(3492)]] uint workCounterRowDetail;
+    [[vk::offset(3496)]] uint _pad3496;
+    [[vk::offset(3500)]] uint _pad3500;
+    [[vk::offset(3504)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa6554F823 : register(b0, space3);
-#define passGroup passGroupIsa6554F823
+[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsaCCE1534A : register(b0, space3);
+#define passGroup passGroupIsaCCE1534A
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfVisibilityRecordsRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<float> reactivityRW : register(u3, space3);

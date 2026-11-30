@@ -16,9 +16,13 @@ namespace Puck.SdfVm;
 /// </para>
 /// </summary>
 /// <param name="Program">The program revision (<c>SdfWorldTables</c>' program words, which the kernel's set binds).</param>
-/// <param name="Transforms">The dynamic transforms' revision: the shared rows and the overlay rows a pose set reads.</param>
-/// <param name="Sampled">The sampled values' revision: a height field's heights and a sheet's node offsets.</param>
-/// <param name="Records">The draw records' content revision.</param>
+/// <param name="Transforms">The revision of the posed draws and the transform rows they read: it moves with a posed draw's
+/// slots and with a change to a row one reads (a skin's members, a draw riding a slot, an overlay row replacing one), and
+/// stands for a transform no posed draw reads.</param>
+/// <param name="Sampled">The displacements' revision: a height field's heights and a sheet's node offsets, and which
+/// displacements the table holds. The form bands the table also carries do not move it.</param>
+/// <param name="Records">The revision of the posed draws' records: it moves when a posed draw's record words change or a
+/// draw begins to be posed, and stands for the records of draws the kernel does not pose.</param>
 /// <param name="Table">The pose table's content revision: the draws' first vertices, the jobs and each set's overlay.</param>
 /// <param name="Placement">The mesh store's placement version: where each mesh's vertices, indices and members lie.</param>
 /// <param name="Store">The mesh store's buffer.</param>
@@ -30,7 +34,7 @@ public readonly record struct SdfPoseStanding(
     ulong Program,
     ulong Transforms,
     ulong Sampled,
-    long Records,
+    ulong Records,
     long Table,
     long Placement,
     IGpuBuffer? Store,
@@ -44,4 +48,20 @@ public readonly record struct SdfPoseStanding(
     /// <param name="posed">The stamp of the slot's last published posing.</param>
     /// <returns><see langword="true"/> when the slot's posed vertices stand for these inputs.</returns>
     public bool Stands(in SdfPoseStanding posed) => ((Posed is not null) && Equals(other: posed));
+
+    /// <summary>Names each input that differs from <paramref name="posed"/> in <see cref="SdfCadenceMoves"/> as
+    /// <c>pose.&lt;input&gt;</c>, so <c>world.cadence status</c> says what made a dispatch run. A slot never posed names
+    /// <c>pose.first</c>.</summary>
+    /// <param name="posed">The stamp of the slot's last published posing.</param>
+    public void NoteMoves(in SdfPoseStanding posed) {
+        if (posed.Posed is null) { SdfCadenceMoves.Note(input: "pose.first"); return; }
+        if (Program != posed.Program) { SdfCadenceMoves.Note(input: "pose.program"); }
+        if (Transforms != posed.Transforms) { SdfCadenceMoves.Note(input: "pose.slots"); }
+        if (Sampled != posed.Sampled) { SdfCadenceMoves.Note(input: "pose.displacements"); }
+        if (Records != posed.Records) { SdfCadenceMoves.Note(input: "pose.records"); }
+        if (Table != posed.Table) { SdfCadenceMoves.Note(input: "pose.table"); }
+        if (Placement != posed.Placement) { SdfCadenceMoves.Note(input: "pose.placement"); }
+        if (!ReferenceEquals(objA: Store, objB: posed.Store) || !ReferenceEquals(objA: Posed, objB: posed.Posed) || (Pipeline != posed.Pipeline)) { SdfCadenceMoves.Note(input: "pose.buffers"); }
+        if ((Sets != posed.Sets) || (Draws != posed.Draws)) { SdfCadenceMoves.Note(input: "pose.layout"); }
+    }
 }
