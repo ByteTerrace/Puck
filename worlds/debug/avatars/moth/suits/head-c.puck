@@ -1,24 +1,20 @@
-// Suit C Head component (V4 helmet #02): ~5.1-head hero scale (headCScale=0.74), exposed dark
-// swept forehead/temple bangs inside face aperture, sleek faired Side brow visor with centered
-// vent & dashes, jaw-hugging angled cheek guards with centered cheek vents (no jaw gap or notch),
-// concentric ear-pods, bold #02 back dome meridian seams, and slender dark neck column with zero
-// Front nape-lobe peek or Back orange skin leak. ID range: 400..499. Pure library.
+// Suit C Head component (V4 helmet #02): exposed dark swept forehead/temple bangs inside the
+// face aperture, a sleek faired brow visor with centered vent & dashes, jaw-hugging angled cheek
+// guards with centered cheek vents, concentric ear-pods, bold #02 back dome meridian seams. The
+// hood, its cuts and the ear mounts are the frame's (frame.puck); the brow and cheek guards are
+// pieces riding the hood. ID range: 400..499. Pure library.
 import "../../../../standard/mirror"
 import "../../../../standard/rig"
 import "../head"
 import "chassis"
-
-let headCScale = 0.74
-let headCAt = [0, 1.715, -0.172]
-let headCDomeAt = [0, 1.752, -0.022]
+import "frame"
 
 // Paints contributed by Head C (#02 brow vents, cheek vents, ear groove & bold back dome meridians).
-function headCPaints(colors) = {
-  ivory []
+function headCPaints(colors) = suitNoPaints with {
   lavender [
     // Bold symmetric #02 inner & outer rear dome meridian seams + horizontal crown seam
     {
-      parent: "helmet"
+      parent: "helmetShell"
       type: "Box"
       position [-0.056, 0.045, -0.015]
       rotation: rotate([0, 0, 1], 8)
@@ -26,7 +22,7 @@ function headCPaints(colors) = {
       color: "#2B1438"
     }
     {
-      parent: "helmet"
+      parent: "helmetShell"
       type: "Box"
       position [0.056, 0.045, -0.015]
       rotation: rotate([0, 0, 1], -8)
@@ -34,7 +30,7 @@ function headCPaints(colors) = {
       color: "#2B1438"
     }
     {
-      parent: "helmet"
+      parent: "helmetShell"
       type: "Box"
       position [-0.118, 0.045, -0.105]
       rotation: rotate([0, 0, 1], 18)
@@ -42,7 +38,7 @@ function headCPaints(colors) = {
       color: "#2B1438"
     }
     {
-      parent: "helmet"
+      parent: "helmetShell"
       type: "Box"
       position [0.118, 0.045, -0.105]
       rotation: rotate([0, 0, 1], -18)
@@ -50,7 +46,7 @@ function headCPaints(colors) = {
       color: "#2B1438"
     }
     {
-      parent: "helmet"
+      parent: "helmetShell"
       type: "Box"
       position [0, -0.058, -0.105]
       rotation: rotate([1, 0, 0], -4)
@@ -59,14 +55,14 @@ function headCPaints(colors) = {
     }
     // Smooth occipital cream lower rim band & bold upper seam across rear dome (#02)
     {
-      parent: "helmet"
+      parent: "helmetShell"
       type: "Box"
       position [0, -0.098, -0.116]
       scale [0.22, 0.022, 0.105]
       color: colors.ivory
     }
     {
-      parent: "helmet"
+      parent: "helmetShell"
       type: "Box"
       position [0, -0.076, -0.116]
       scale [0.22, 0.0046, 0.105]
@@ -154,96 +150,12 @@ function headCPaints(colors) = {
   )
 }
 
-// Emits V4 Suit C Head shapes, parented to "torso".
+// Emits the Suit C head: the frame's hood and ear mounts, the ear bezels and caps, and the brow and cheek guards.
 template headCShapes() {
-  // ---- Group: grpHood (proportional ~5.1-head dome + exposed forehead bangs + slender dark back neck) ----
-  shape Superellipsoid "helmet" {
-    id: 400
-    position: headCDomeAt
-    rotation: suitHalfTurn
-    scale [0.194, 0.208, 0.206]
-    material: matLavender
-    group: grpHood
-    parent: "torso"
-    exponent: 2.15
-    swings: suitHelmetSwings
-  }
-
-  shape Superellipsoid "helmetInner" {
-    id: 401
-    position [0, 1.736, -0.064]
-    scale [0.154, 0.164, 0.166]
-    material: matHoodLining
-    blend: "CubicSmoothSubtraction"
-    smooth: 0.014
-    group: grpHood
-    parent: "helmet"
-    exponent: 2.15
-  }
-
-  // Raised aperture cleanly exposing Moth's dark swept forehead & temple bangs beneath brow!
-  shape Prism "helmetFaceOpening" {
-    id: 402
-    position [0, 1.72, -0.21]
-    scale [0.126, 0.122, 0.18]
-    material: matHoodLining
-    blend: "CubicSmoothSubtraction"
-    smooth: 0.014
-    group: grpHood
-    parent: "helmet"
-    profile {
-      kind: "Ellipse"
-    }
-  }
-
-  shape Box "helmetThroatOpening" {
-    id: 403
-    position [0, 1.462, -0.05]
-    rotation: rotate([1, 0, 0], 14)
-    scale [0.44, 0.155, 0.44]
-    material: matHoodLining
-    blend: "CubicSmoothSubtraction"
-    smooth: 0.012
-    group: grpHood
-    parent: "helmet"
-  }
-
-  // Widened dark charcoal occipital cushion sealing Back/Side rear nape cleanly.
-  shape Superellipsoid "helmetNape" {
-    id: 404
-    position [0, 1.625, 0.038]
-    rotation: suitHalfTurn
-    scale [0.146, 0.072, 0.105]
-    material: matCharcoal
-    group: grpHood
-    parent: "helmet"
-    exponent: 2.3
-  }
-
-  // Cylindrical charcoal back neck column shielding skin 100% in Back/Side.
-  shape Cylinder "neckBackSleeve" {
-    id: 406
-    position [0, 1.568, -0.014]
-    rotation: suitHalfTurn
-    scale [0.07, 0.066, 0.066]
-    rounding: 0.012
-    material: matCharcoal
-    group: grpHood
-    parent: "helmet"
-  }
+  suitHoodFrame()
+  suitEarMounts()
 
   for (side, isRight) in ["left", "right"] {
-    shape Cylinder $"earMount-{side}" {
-      id: 408 + isRight
-      position: mirrorX(isRight, [-0.178, 1.702, -0.022])
-      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
-      scale [0.074, 0.036, 0.074]
-      rounding: 0.01
-      material: matPlainIvory
-      group: grpHood
-      parent: "helmet"
-    }
-
     shape Cylinder $"earBezel-{side}" {
       id: 410 + isRight
       position: mirrorX(isRight, [-0.204, 1.702, -0.022])
@@ -251,8 +163,8 @@ template headCShapes() {
       scale [0.058, 0.018, 0.058]
       rounding: 0.005
       material: matCharcoal
-      group: grpHood
-      parent: "helmet"
+      group: grpHoodShell
+      parent: "helmetShell"
     }
 
     shape Superellipsoid $"earCap-{side}" {
@@ -260,8 +172,8 @@ template headCShapes() {
       position: mirrorX(isRight, [-0.214, 1.702, -0.022])
       scale [0.022, 0.048, 0.048]
       material: matLavender
-      group: grpHood
-      parent: "helmet"
+      group: grpHoodShell
+      parent: "helmetShell"
       exponent: 2.1
     }
   }
@@ -269,13 +181,14 @@ template headCShapes() {
   // ---- Group: grpHelmetBrow (SLEEK faired #02 brow visor exposing bangs below & sweeping back cleanly in Side!) ----
   shape Superellipsoid "helmetBrowShell" {
     id: 440
-    position: headCDomeAt
+    position: suitHeadDomeAt
     rotation: suitHalfTurn
     scale [0.203, 0.216, 0.22]
     material: matPlainIvory
     group: grpHelmetBrow
-    parent: "helmet"
+    parent: "helmetShell"
     exponent: 2.15
+    piece { layer: 2, lane: suitDamageLane, at: 4 }
   }
 
   shape Prism "helmetBrowMask" {
@@ -287,7 +200,7 @@ template headCShapes() {
     blend: "CubicSmoothIntersection"
     smooth: 0.01
     group: grpHelmetBrow
-    parent: "helmet"
+    parent: "helmetBrowShell"
     profile {
       kind: "Convex"
       cornerRadius: 0.3
@@ -309,7 +222,8 @@ template headCShapes() {
       scale [0.088, 0.044, 0.032]
       material: matPlainIvory
       group: grpHelmetCheeks
-      parent: "helmet"
+      parent: "helmetShell"
+      piece { layer: 2, lane: suitDamageLane, at: 4 }
       profile {
         kind: "Convex"
         vertices [[-1, -0.75], [-0.95, 0.82], [0.88, 1], [1, -0.65]]
@@ -318,6 +232,4 @@ template headCShapes() {
       rounding: 0.012
     }
   }
-
-  mothHead(headCScale, headCAt, "helmet", matSkin, matLip, matEyeWhite, matIris, matPupil, matCatchlight, matHair)
 }

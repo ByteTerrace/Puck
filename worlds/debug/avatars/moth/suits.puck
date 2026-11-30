@@ -19,32 +19,13 @@ exports {
   reads [moth, $"moth-scout", $"moth-bell"]
 }
 
-// Merges per-component paint tables into the single 32-slot suit palette map.
-function mergeSuitPaints(headP, chestP, legsP, jetpackP) = {
-  ivory: concat(headP.ivory, legsP.ivory)
-  lavender: concat(headP.lavender, chestP.lavender, legsP.lavender)
-  pauldronLeft: chestP.pauldronLeft
-  pauldronRight: chestP.pauldronRight
-  podLeft: jetpackP.podLeft
-  podRight: jetpackP.podRight
-  chest: chestP.chest
-  plainIvory: concat(headP.plainIvory, legsP.plainIvory)
-  greave: legsP.greave
-  gunmetal: legsP.gunmetal
-  gauntletLeft: chestP.gauntletLeft
-  gauntletRight: chestP.gauntletRight
-  accent: legsP.accent
-}
-
-let noJetpackPaints = { podLeft [], podRight [] }
-
 // Modular suit assembler: composes any head, chest, legs, and jetpack component into one prototype.
 template suitPrototype(id, colors = suitColorsDefault, head = "C", chest = "C", legs = "C", jetpack = "C") {
   let hasJetpack = jetpack != "none"
   let headP = headCPaints(colors)
   let chestP = chestCPaints(colors)
   let legsP = legsCPaints(colors)
-  let jetpackP = hasJetpack ? jetpackCPaints(colors) : noJetpackPaints
+  let jetpackP = hasJetpack ? jetpackCPaints(colors) : suitNoPaints
 
   prototypes {
     allow PUCK133 "her wall toes solve after her ground feet on the same legs: on a face the ground feet have let go, and at a wall's foot the toes are meant to win"
@@ -56,8 +37,8 @@ template suitPrototype(id, colors = suitColorsDefault, head = "C", chest = "C", 
         behavior {
           restRate: 10
         }
-        frames [mothBlinkFrame(headCAt, headCScale)]
-        palette: buildSuitPalette(colors, headCScale, mergeSuitPaints(headP, chestP, legsP, jetpackP))
+        frames [mothBlinkFrame(suitHeadAt, suitHeadScale)]
+        palette: buildSuitPalette(colors, suitHeadScale, mergeSuitPaints(headP, chestP, legsP, jetpackP))
 
         // Topological emission order:
         // 1. Pelvis root + Legs

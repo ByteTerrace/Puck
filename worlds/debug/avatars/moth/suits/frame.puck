@@ -1,0 +1,664 @@
+// The body every suit wears: the shapes that stand the same whichever head, chest, legs and jetpack a suit is built from.
+// Each template is one region's bones and the plates that do not differ between suits, so a suit's own part adds only
+// what makes it that suit. The hood is a piece (`helmetShell`) riding the head's bone, so it leaves and her head stays; so
+// are the knee guards and the greave collars. Pure library: emits no document.
+import "../../../../standard/mirror"
+import "../../../../standard/rig"
+import "../../../../standard/worn-screen"
+import "../head"
+import "../contract"
+import "chassis"
+
+// ---- The hood ----
+
+// The head's bone is a small knot hidden in her head; the hood is a piece riding it, its cuts in its own group, so the hood
+// can leave without the face. The neck's nape and sleeve stay on the bone. The suit's own head part adds what it wears on
+// the hood (a brow, cheek guards, ear caps), each parented to `helmetShell`.
+template suitHoodFrame() {
+  shape Superellipsoid "helmet" {
+    id: 400
+    position: suitHeadDomeAt
+    rotation: suitHalfTurn
+    scale [0.04, 0.04, 0.04]
+    material: matHair
+    group: grpHood
+    parent: "torso"
+    exponent: 2.15
+    swings: suitHelmetSwings
+  }
+
+  shape Superellipsoid "helmetShell" {
+    id: 405
+    position: suitHeadDomeAt
+    rotation: suitHalfTurn
+    scale [0.194, 0.208, 0.206]
+    material: matLavender
+    group: grpHoodShell
+    parent: "helmet"
+    exponent: 2.15
+    piece { layer: 3, lane: suitDamageLane, at: 5 }
+  }
+
+  shape Superellipsoid "helmetInner" {
+    id: 401
+    position [0, 1.736, -0.064]
+    scale [0.154, 0.164, 0.166]
+    material: matHoodLining
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.014
+    group: grpHoodShell
+    parent: "helmetShell"
+    exponent: 2.15
+  }
+
+  // Raised aperture exposing the Moth's dark swept forehead and temple bangs beneath the brow.
+  shape Prism "helmetFaceOpening" {
+    id: 402
+    position [0, 1.72, -0.21]
+    scale [0.126, 0.122, 0.18]
+    material: matHoodLining
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.014
+    group: grpHoodShell
+    parent: "helmetShell"
+    profile {
+      kind: "Ellipse"
+    }
+  }
+
+  shape Box "helmetThroatOpening" {
+    id: 403
+    position [0, 1.462, -0.05]
+    rotation: rotate([1, 0, 0], 14)
+    scale [0.44, 0.155, 0.44]
+    material: matHoodLining
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.012
+    group: grpHoodShell
+    parent: "helmetShell"
+  }
+
+  // The charcoal occipital cushion and neck column seal the nape from the back and the side.
+  shape Superellipsoid "helmetNape" {
+    id: 404
+    position [0, 1.625, 0.038]
+    rotation: suitHalfTurn
+    scale [0.146, 0.072, 0.105]
+    material: matCharcoal
+    group: grpHood
+    parent: "helmet"
+    exponent: 2.3
+  }
+
+  shape Cylinder "neckBackSleeve" {
+    id: 406
+    position [0, 1.568, -0.014]
+    rotation: suitHalfTurn
+    scale [0.07, 0.066, 0.066]
+    rounding: 0.012
+    material: matCharcoal
+    group: grpHood
+    parent: "helmet"
+  }
+
+  mothHead(suitHeadScale, suitHeadAt, "helmet", matSkin, matLip, matEyeWhite, matIris, matPupil, matCatchlight, matHair)
+}
+
+// The hood's ear mount: the ivory plate on each side of the helmet, a piece of the hood.
+template suitEarMounts() {
+  for (side, isRight) in ["left", "right"] {
+    shape Cylinder $"earMount-{side}" {
+      id: 408 + isRight
+      position: mirrorX(isRight, [-0.178, 1.702, -0.022])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [0.074, 0.036, 0.074]
+      rounding: 0.01
+      material: matPlainIvory
+      group: grpHoodShell
+      parent: "helmetShell"
+    }
+  }
+}
+
+// ---- The torso and its arms ----
+
+template suitTorsoFrame() {
+  shape Prism "torso" {
+    id: 700
+    lift: "Revolve"
+    position [0, 1.32, 0]
+    rotation: suitHalfTurn
+    scale [0.154, 0.195, 0]
+    material: matTorsoSuit
+    group: grpTorso
+    parent: "pelvis"
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.15
+      vertices: latheProfile([
+        [0.92, 1]
+        [1, 0.44]
+        [0.86, -0.28]
+        [0.68, -1]
+      ])
+    }
+    swings: suitTorsoSwings
+    slides: suitTorsoSlides
+  }
+
+  shape Cylinder "neckCollarRim" {
+    id: 701
+    position [0, 1.518, -0.032]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
+    scale [0.098, 0.02, 0.09]
+    rounding: 0.009
+    material: matCharcoal
+    group: grpTorso
+    parent: "torso"
+  }
+
+  shape Cylinder "neckSocketCut" {
+    id: 703
+    position [0, 1.534, -0.042]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
+    scale [0.072, 0.026, 0.068]
+    material: matCharcoal
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.008
+    group: grpTorso
+    parent: "torso"
+  }
+
+  shape Superellipsoid "neckYoke" {
+    id: 702
+    position [0, 1.498, -0.006]
+    scale [0.188, 0.04, 0.11]
+    material: matCharcoal
+    group: grpTorso
+    parent: "torso"
+    exponent: 2.3
+  }
+
+  shape Superellipsoid "spine" {
+    id: 705
+    position [0, 1.32, 0.146]
+    scale [0.046, 0.18, 0.028]
+    material: matSpine
+    group: grpTorso
+    parent: "torso"
+    exponent: 3
+  }
+
+  shape Superellipsoid "spineTopMount" {
+    id: 707
+    position [0, 1.498, 0.152]
+    scale [0.06, 0.038, 0.032]
+    material: matCharcoal
+    group: grpTorso
+    parent: "torso"
+    exponent: 2.6
+  }
+}
+
+// One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen and the gloved hand. The suit's own
+// chest part hangs its pauldron and gauntlet on `upperArm` and `forearm`.
+template suitArmFrame(side, isRight) {
+  let base = 750 + isRight * 75
+
+  shape Sweep $"upperArm-{side}" {
+    id: base
+    position: mirrorX(isRight, [-0.228, 1.455, 0])
+    rotation: suitHalfTurn
+    material: matCharcoal
+    group: grpUpperArm(isRight)
+    parent: "torso"
+    curve {
+      a [0, 0, 0]
+      b: mirrorX(isRight, [0.03, -0.115, 0])
+      c: mirrorX(isRight, [0.06, -0.23, 0])
+      radiusStart: 0.056
+      radiusEnd: 0.056
+    }
+    swings: suitUpperArmSwings(side, isRight)
+  }
+
+  shape Superellipsoid $"shoulderPivot-{side}" {
+    id: base + 1
+    position: mirrorX(isRight, [-0.228, 1.455, 0])
+    scale [0.052, 0.052, 0.052]
+    material: matCharcoal
+    group: grpUpperArm(isRight)
+    parent: $"upperArm-{side}"
+    exponent: 2.3
+  }
+
+  shape Superellipsoid $"elbow-{side}" {
+    id: base + 2
+    position: mirrorX(isRight, [-0.288, 1.225, 0])
+    rotation: suitHalfTurn
+    scale [0.058, 0.058, 0.058]
+    material: matCharcoal
+    group: grpUpperArm(isRight)
+    parent: $"upperArm-{side}"
+    exponent: suitSoftness
+  }
+
+  shape Superellipsoid $"forearm-{side}" {
+    id: base + 25
+    position: mirrorX(isRight, [-0.302, 1.112, -0.004])
+    rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+    scale [0.05, 0.122, 0.052]
+    material: matCharcoal
+    group: grpForearm(isRight)
+    parent: $"upperArm-{side}"
+    exponent: 2.3
+    swings: suitForearmSwings(side, isRight)
+  }
+
+  shape Cylinder $"cuff-{side}" {
+    id: base + 26
+    position: mirrorX(isRight, [-0.312, 1, -0.007])
+    rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+    scale [0.044, 0.016, 0.044]
+    material: matCharcoal
+    group: grpForearm(isRight)
+    parent: $"forearm-{side}"
+  }
+
+  wornScreen(
+    mount: mothWristMount,
+    side: side,
+    isRight: isRight,
+    ids: [2000 + isRight * 68, 2001 + isRight * 68, 2002 + isRight * 68],
+    materials: {
+      bezel: matCharcoal
+      cover: matLavender
+      screen: bySide(isRight, matWornScreenLeft, matWornScreenRight)
+    },
+    shape: mothSuitScreenShape
+  )
+
+  // The gloved hand reaches the bottom of the thigh plates.
+  shape Superellipsoid $"palm-{side}" {
+    id: base + 30
+    position: mirrorX(isRight, [-0.318, 0.924, -0.003])
+    rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 3)))
+    scale [0.044, 0.056, 0.058]
+    material: matCharcoal
+    group: grpForearm(isRight)
+    parent: $"forearm-{side}"
+    exponent: 2.3
+  }
+
+  shape Sweep $"wrist-{side}" {
+    id: base + 31
+    position: mirrorX(isRight, [-0.312, 0.996, -0.007])
+    rotation: suitHalfTurn
+    material: matCharcoal
+    group: grpForearm(isRight)
+    parent: $"forearm-{side}"
+    curve {
+      a [0, 0, 0]
+      b: mirrorX(isRight, [0.002, -0.022, 0.002])
+      c: mirrorX(isRight, [0.005, -0.044, 0.004])
+      radiusStart: 0.046
+      radiusEnd: 0.042
+    }
+  }
+
+  for (finger, i) in [
+    { at [-0.32, 0.884, -0.03], b [0.003, -0.034, 0.005], c [-0.014, -0.068, 0.005] }
+    { at [-0.321, 0.88, -0.006], b [0.003, -0.036, 0.004], c [-0.016, -0.074, 0.001] }
+    { at [-0.32, 0.882, 0.018], b [0.002, -0.034, 0.003], c [-0.017, -0.068, -0.003] }
+    { at [-0.317, 0.888, 0.038], b [0.001, -0.028, 0], c [-0.016, -0.056, -0.005] }
+  ] {
+    shape Sweep $"finger-{side}-{i}" {
+      id: base + 32 + i
+      position: mirrorX(isRight, finger.at)
+      rotation: suitHalfTurn
+      material: matCharcoal
+      group: grpForearm(isRight)
+      parent: $"forearm-{side}"
+      curve {
+        a [0, 0, 0]
+        b: mirrorX(isRight, finger.b)
+        c: mirrorX(isRight, finger.c)
+        radiusStart: 0.0195
+        radiusEnd: 0.016
+      }
+    }
+  }
+
+  shape Sweep $"thumb-{side}" {
+    id: base + 36
+    position: mirrorX(isRight, [-0.292, 0.938, -0.03])
+    rotation: suitHalfTurn
+    material: matCharcoal
+    group: grpForearm(isRight)
+    parent: $"forearm-{side}"
+    curve {
+      a [0, 0, 0]
+      b: mirrorX(isRight, [-0.006, -0.028, 0.018])
+      c: mirrorX(isRight, [-0.014, -0.056, 0.02])
+      radiusStart: 0.0195
+      radiusEnd: 0.016
+    }
+  }
+}
+
+// ---- The pelvis and its legs ----
+
+template suitPelvisFrame() {
+  shape Superellipsoid "pelvis" {
+    id: 500
+    position [0, 1.055, 0]
+    scale [0.104, 0.088, 0.09]
+    material: matCharcoal
+    group: grpPelvis
+    exponent: 2.25
+    swings: suitPelvisSwings
+    slides: suitPelvisSlides
+  }
+}
+
+let suitBootPlan = [
+  [-0.66, -1], [-0.94, -0.72], [-1, -0.25], [-0.94, 0.44], [-0.72, 0.82], [-0.38, 0.97], [0, 1],
+  [0.38, 0.97], [0.72, 0.82], [0.94, 0.44], [1, -0.25], [0.94, -0.72], [0.66, -1]
+]
+
+// Sweeping bell greave profile.
+let suitGreaveLathe = latheProfile([
+  [0.44, 1]
+  [0.6, 0.62]
+  [0.79, 0.15]
+  [0.95, -0.35]
+  [1, -0.74]
+  [0.9, -1]
+])
+
+// One leg's bones and the plates every suit wears on it: the charcoal thigh and knee, the knee guard, the greave (the shin's
+// own shape, in the suit's lavender) with the arch its boot passes through, the ankle hubs, the ivory ankle collar, and the
+// boot on its sole. `backArch` cuts the greave and its collar at the heel for a suit whose heel nozzle sits in it, and the
+// boot and sole take the suit's `bootMaterial` and `soleMaterial`.
+template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
+  let base = 550 + isRight * 75
+
+  shape Sweep $"thigh-{side}" {
+    id: base
+    position: mirrorX(isRight, [-0.122, 1.045, 0])
+    rotation: suitHalfTurn
+    material: matCharcoal
+    group: grpThigh(isRight)
+    parent: "pelvis"
+    curve {
+      a [0, -0.02, 0]
+      b: mirrorX(isRight, [0.023, -0.185, 0.003])
+      c: mirrorX(isRight, [0.046, -0.37, 0.006])
+      radiusStart: 0.05
+      radiusEnd: 0.064
+    }
+    swings: suitThighSwings(isRight)
+  }
+
+  shape Superellipsoid $"knee-{side}" {
+    id: base + 1
+    position: mirrorX(isRight, [-0.168, 0.675, -0.006])
+    scale [0.064, 0.064, 0.066]
+    material: matCharcoal
+    group: grpThigh(isRight)
+    parent: $"thigh-{side}"
+    exponent: suitSoftness
+  }
+
+  shape Prism $"kneeGuard-{side}" {
+    id: base + 15
+    position: mirrorX(isRight, [-0.168, 0.66, -0.068])
+    rotation: suitHalfTurn
+    scale [0.064, 0.066, 0.034]
+    material: matPlainIvory
+    group: grpThigh(isRight)
+    parent: $"thigh-{side}"
+    piece { layer: 2, lane: suitDamageLane, at: 4 }
+    profile {
+      kind: "Convex"
+      vertices [[-0.82, 0.95], [0.82, 0.95], [0.96, 0.1], [0.58, -1], [-0.58, -1], [-0.96, 0.1]]
+      cornerRadius: 0.14
+    }
+    rounding: 0.008
+  }
+
+  // The greave is the shin's own shape; its cuts ride it.
+  shape Prism $"shin-{side}" {
+    id: base + 25
+    lift: "Revolve"
+    position: mirrorX(isRight, [-0.21, 0.36, -0.004])
+    rotation: suitHalfTurn
+    scale [0.16, 0.285, 0]
+    material: matGreave
+    group: grpGreave(isRight)
+    parent: $"thigh-{side}"
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.14
+      vertices: suitGreaveLathe
+    }
+    swings: suitShinSwings(isRight)
+  }
+
+  shape Superellipsoid $"shinKneeNotch-{side}" {
+    id: base + 32
+    position: mirrorX(isRight, [-0.17, 0.638, -0.06])
+    scale [0.086, 0.066, 0.084]
+    material: matGreave
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.012
+    group: grpGreave(isRight)
+    parent: $"shin-{side}"
+    exponent: 2.2
+  }
+
+  shape Cylinder $"shinArch-{side}" {
+    id: base + 26
+    position: mirrorX(isRight, [-0.21, 0.092, -0.14])
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
+    scale [0.1, 0.145, 0.056]
+    material: matGreave
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.016
+    group: grpGreave(isRight)
+    parent: $"shin-{side}"
+  }
+
+  if backArch {
+    shape Cylinder $"shinArchBack-{side}" {
+      id: base + 27
+      position: mirrorX(isRight, [-0.21, 0.094, 0.135])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
+      scale [0.1, 0.13, 0.058]
+      material: matGreave
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.008
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+    }
+  }
+
+  // The ankle hubs: a proud ivory boss on each side of the greave's foot, a gunmetal hub and a lavender cap.
+  for hub in [
+    {
+      name: "ankle"
+      x: -0.36
+      hubX: -0.378
+      capX: -0.388
+      bossR: 0.052
+      bossH: 0.03
+      hubR: 0.044
+      capR: 0.031
+      ids [30, 34, 28]
+    }
+    {
+      name: "ankleInner"
+      x: -0.052
+      hubX: -0.036
+      capX: -0.028
+      bossR: 0.048
+      bossH: 0.026
+      hubR: 0.04
+      capR: 0.028
+      ids [31, 35, 29]
+    }
+  ] {
+    shape Cylinder $"{hub.name}Boss-{side}" {
+      id: base + hub.ids[0]
+      position: mirrorX(isRight, [hub.x, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [hub.bossR, hub.bossH, hub.bossR]
+      material: matPlainIvory
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.008
+    }
+
+    shape Cylinder $"{hub.name}Hub-{side}" {
+      id: base + hub.ids[1]
+      position: mirrorX(isRight, [hub.hubX, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [hub.hubR, 0.018, hub.hubR]
+      material: matGunmetal
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.005
+    }
+
+    shape Cylinder $"{hub.name}HubCap-{side}" {
+      id: base + hub.ids[2]
+      position: mirrorX(isRight, [hub.capX, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [hub.capR, 0.012, hub.capR]
+      material: matLavender
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.004
+    }
+  }
+
+  // The ankle collar: an ivory shell over the greave's foot, a piece of its own, with the boot's arch cut through it.
+  shape Prism $"shinCollarShell-{side}" {
+    id: base + 36
+    lift: "Revolve"
+    position: mirrorX(isRight, [-0.21, 0.36, -0.004])
+    rotation: suitHalfTurn
+    scale [0.174, 0.285, 0]
+    material: matPlainIvory
+    group: grpGreaveCollar(isRight)
+    parent: $"shin-{side}"
+    piece { layer: 2, lane: suitDamageLane, at: 3 }
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.14
+      vertices: suitGreaveLathe
+    }
+  }
+
+  shape Prism $"shinCollarTopArch-{side}" {
+    id: base + 39
+    position: mirrorX(isRight, [-0.21, 0.168, -0.014])
+    rotation: rotate([0, 1, 0], 90)
+    scale [0.195, 0.098, 0.245]
+    material: matPlainIvory
+    blend: "CubicSmoothIntersection"
+    smooth: 0.016
+    group: grpGreaveCollar(isRight)
+    parent: $"shinCollarShell-{side}"
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.3
+      vertices [[-1, -1], [-1, 0], [-0.35, 0.48], [0.4, 1], [1, 0.92], [1, -1]]
+    }
+  }
+
+  shape Cylinder $"shinCollarFrontArch-{side}" {
+    id: base + 37
+    position: mirrorX(isRight, [-0.21, 0.094, -0.14])
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
+    scale [0.104, 0.16, 0.052]
+    material: matPlainIvory
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.014
+    group: grpGreaveCollar(isRight)
+    parent: $"shinCollarShell-{side}"
+  }
+
+  if backArch {
+    shape Cylinder $"shinCollarBackArch-{side}" {
+      id: base + 38
+      position: mirrorX(isRight, [-0.21, 0.094, 0.135])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
+      scale [0.104, 0.145, 0.058]
+      material: matPlainIvory
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.008
+      group: grpGreaveCollar(isRight)
+      parent: $"shinCollarShell-{side}"
+    }
+  }
+
+  shape Prism $"boot-{side}" {
+    id: base + 45
+    position: mirrorX(isRight, [-0.21, 0.088, -0.004])
+    rotation: compose(suitHalfTurn, [0, -suitDiagonal, 0, suitDiagonal])
+    scale [0.256, 0.114, 0.136]
+    material: bootMaterial
+    group: grpBoot(isRight)
+    parent: $"shin-{side}"
+    swings: suitBootSwings(isRight)
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.24
+      vertices [[-0.36, -0.34], [-0.36, 0.42], [0.06, 0.52], [0.46, 0.34], [0.78, 0.08], [1, -0.18], [1, -0.34]]
+    }
+  }
+
+  shape Prism $"bootPlan-{side}" {
+    id: base + 46
+    position: mirrorX(isRight, [-0.21, 0.126, -0.094])
+    rotation: compose(suitHalfTurn, [suitDiagonal, 0, 0, suitDiagonal])
+    scale [0.138, 0.214, 0.2]
+    material: bootMaterial
+    blend: "CubicSmoothIntersection"
+    smooth: 0.022
+    group: grpBoot(isRight)
+    parent: $"boot-{side}"
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.28
+      vertices: suitBootPlan
+    }
+  }
+
+  shape Superellipsoid $"ankle-{side}" {
+    id: base + 47
+    position: mirrorX(isRight, [-0.21, 0.142, -0.026])
+    scale [0.102, 0.052, 0.074]
+    material: matCharcoal
+    group: grpBoot(isRight)
+    parent: $"boot-{side}"
+    exponent: 2
+  }
+
+  shape Prism $"soleWall-{side}" {
+    id: base + 49
+    position: mirrorX(isRight, [-0.21, 0.022, -0.094])
+    rotation: compose(suitHalfTurn, [suitDiagonal, 0, 0, suitDiagonal])
+    scale [0.142, 0.214, 0.022]
+    rounding: 0.004
+    material: soleMaterial
+    group: grpBoot(isRight)
+    parent: $"boot-{side}"
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.1
+      vertices: suitBootPlan
+    }
+  }
+}
