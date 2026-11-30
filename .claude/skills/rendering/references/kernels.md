@@ -221,7 +221,7 @@ include closure holds no other pass's stage; the surface wrapper defines
 metadata. Opaque occlusion retains its two phases; glass uses one. Each shadow
 cascade selects into entry and solid/thin exit phases, with one counted
 call per phase, one entry phase under a light-box cull. Exit and optical phases read
-only box classification and run after entry is final; see [the world's shadows](../SKILL.md#the-worlds-shadows).
+only box classification and run after entry is final; see [the world's shadows](contracts.md#the-worlds-shadows).
 Per-pass GPU state retains level and mesh identity across frames and
 buffer growth. The raster passes draw with their own
 `sdf-mesh` interface, one set per frame slot from a pool of their own, push the

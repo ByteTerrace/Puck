@@ -131,7 +131,11 @@ temporary is reused. Excess held operands or work are refused, never spilled int
 an interpreter array. The generated stamp,
 registers and outputs are named fields selected by constant-index helpers; every
 decoded register field is masked. CPU compilation does not prove zero driver
-spill; a driver's pipeline statistics do, read per device.
+spill; a driver's pipeline statistics do, read per device. A register reading
+names its kernel: Vulkan's `[pipeline-statistics]` lines print
+`sdf-world-views`, `sdf-world-views-plain` and `sdf-world-views.shade-<set>`
+apart. Neither CPU admission nor these readings prove the measured dispatch
+margin; that stays open in the [author-shader plan](../../../../docs/plans/open-items.md#author-shaders).
 
 `SdfShadeOps.Table` owns the op names, arities, helper-closed work and HLSL
 templates. `SdfShadeHlsl` derives both the interpreter switch and straight-line
