@@ -19868,6 +19868,53 @@
       "additionalProperties": false,
       "title": "FiniteRelation"
     },
+    "FormationModel": {
+      "description": "Specializes a finite solve to distinct tiles and additive integer costs.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "costs": {
+          "description": "One tile-cost vector per variable.",
+          "type": "array",
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "openTiles": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The scalar integer mask of currently open tiles."
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional rule-owned text slot for the authoritative matching certificate.",
+          "default": null
+        },
+        "checkOnly": {
+          "description": "Check the chosen slots for legality without changing them.",
+          "type": "boolean",
+          "default": false
+        },
+        "work": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot recording successful solver work, excluding verification.",
+          "default": null
+        }
+      },
+      "required": [
+        "costs",
+        "openTiles"
+      ],
+      "additionalProperties": false,
+      "title": "FormationModel"
+    },
     "StateTransformSolveFinite": {
       "description": "Finds and publishes a satisfying assignment to integer state slots as one firing.",
       "properties": {
@@ -19889,9 +19936,14 @@
           }
         },
         "budget": {
-          "description": "Maximum search nodes plus propagation steps for this firing.",
+          "description": "Maximum work units for the selected solver.",
           "type": "integer",
           "default": 128
+        },
+        "formation": {
+          "$ref": "#/$defs/FormationModel",
+          "description": "Optional weighted distinct-tile model. It cannot be combined with binary relations.",
+          "default": null
         }
       },
       "required": [

@@ -76,13 +76,15 @@ scene where the same constraints validate a manual placement, suggest an
 automatic one, and repair it after the map changes proves more than three
 separate solver demos.
 
-## What the formation proof establishes
+## What the formation lab establishes
 
-`FormationAssignment` implements the kernel, not a new `.puck` construct.
-It checks manual placements, solves from scratch, and repairs a certified
-answer after one tile is withdrawn. It accepts independent integer
-unit-to-tile costs. Opening tiles, changing costs, and constraints between
-two selected tiles are outside the repair contract.
+`FormationAssignment` is the kernel selected by the `formation` model in
+`solveFinite`. The [formation lab](../../worlds/debug/labs/formation.puck)
+uses one domain and cost model to check a manual placement, solve from
+scratch, and repair after a tile is withdrawn. It accepts independent
+integer unit-to-tile costs. Opening tiles or replacing several tiles
+triggers a fresh solve. Constraints between selected tiles receive a
+compile diagnostic rather than silently dropping the constraint.
 
 **Optimality.** Give every unit a label `u` and every tile a label `v`.
 For each allowed edge require `u[i] + v[j] <= cost[i,j]`, and require every
@@ -105,8 +107,30 @@ tile labels still zero. If no free tile is reachable, the reachable
 units have fewer neighboring tiles than units, so no full assignment
 exists.
 
-**Limits.** The same optimum cost does not imply the same placement. A
-warm solve can choose different equally good tiles than a cold solve.
-World integration must choose and test one contract: checkpoint the
-matching and replay its edit history, or canonicalize the optimum before
-publication. Do not let an optional cache decide authoritative state.
+**Replay.** The same optimum cost does not imply the same placement. The
+warm path can choose different equally good tiles from the cold path.
+Here the matching and its labels are authoritative text state, not an
+optional cache. Record the edit inputs and restore that state to repeat
+the same path. Do not grant participants writes to the certificate slot.
+On load the solver checks a certificate against the declared model before
+reusing it. It checks current availability before publishing and commits
+the positions, work readout and certificate together. If a solve fails,
+the lab retains the last answer and leaves `formationSolvedOpen` unchanged;
+consumers must compare it with `formationOpen` before treating those
+positions as current.
+
+This lab does not settle general constraint syntax, other specialized
+models, async solving, or distributed scheduling.
+
+**Evidence.** The headless `WorldServer` probe drives the authored rule
+through `Advance`. It encodes and decodes a real authority checkpoint,
+replays the edit on a fresh server, and checks the resulting authority
+hash. The same-rule timing comparison changes only whether the initial
+snapshot holds the saved certificate. It alternates order over 120
+measured pairs after 24 warm-up pairs. The measured tick includes
+processing the two console writes, checking the result, and committing
+the rule, but excludes setup and checkpoint restoration. The small lab
+does three times less solver work and shows essentially no tick-time win.
+A dense 16-unit, 64-tile example shows a tick-time improvement on the
+test host. The archived probe and raw counts accompany the handoff;
+neither result is a claim about rendering, Steam Deck, or the wider MMO.

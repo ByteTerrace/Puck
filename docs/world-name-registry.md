@@ -1244,6 +1244,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[sort].by[].row` | State | Names | Read | `SortKey.Row` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[solveFinite].variables[].into` | State | Names | Action | `FiniteUnknown.Into` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[solveFinite].variables[].from` | State | Names | Read | `FiniteUnknown.From` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[solveFinite].formation.openTiles` | State | Names | Read | `FormationModel.OpenTiles` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[solveFinite].formation.checkpoint` | State | Names | Action | `FormationModel.Checkpoint` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[solveFinite].formation.work` | State | Names | Action | `FormationModel.Work` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[writeSet].row` | State | Names | Action | `StateTransform.WriteSet.Row` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[writeSet].set` | Positions | Names | Read | `StateTransform.WriteSet.Set` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[writeSet].setKey` | State | Key | Read | `StateTransform.WriteSet.SetKey` |
@@ -1862,6 +1865,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[sort].by[].row` | State | Names | Read | `SortKey.Row` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[solveFinite].variables[].into` | State | Names | Action | `FiniteUnknown.Into` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[solveFinite].variables[].from` | State | Names | Read | `FiniteUnknown.From` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[solveFinite].formation.openTiles` | State | Names | Read | `FormationModel.OpenTiles` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[solveFinite].formation.checkpoint` | State | Names | Action | `FormationModel.Checkpoint` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[solveFinite].formation.work` | State | Names | Action | `FormationModel.Work` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[writeSet].row` | State | Names | Action | `StateTransform.WriteSet.Row` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[writeSet].set` | Positions | Names | Read | `StateTransform.WriteSet.Set` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[writeSet].setKey` | State | Key | Read | `StateTransform.WriteSet.SetKey` |
@@ -2480,6 +2486,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[sort].by[].row` | State | Names | Read | `SortKey.Row` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[solveFinite].variables[].into` | State | Names | Action | `FiniteUnknown.Into` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[solveFinite].variables[].from` | State | Names | Read | `FiniteUnknown.From` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[solveFinite].formation.openTiles` | State | Names | Read | `FormationModel.OpenTiles` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[solveFinite].formation.checkpoint` | State | Names | Action | `FormationModel.Checkpoint` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[solveFinite].formation.work` | State | Names | Action | `FormationModel.Work` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[writeSet].row` | State | Names | Action | `StateTransform.WriteSet.Row` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[writeSet].set` | Positions | Names | Read | `StateTransform.WriteSet.Set` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[writeSet].setKey` | State | Key | Read | `StateTransform.WriteSet.SetKey` |
@@ -3794,6 +3803,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][transformState].transform[sort].by[].row` | State | Names | Read | `SortKey.Row` |
 | `rules[].effects[][transformState].transform[solveFinite].variables[].into` | State | Names | Action | `FiniteUnknown.Into` |
 | `rules[].effects[][transformState].transform[solveFinite].variables[].from` | State | Names | Read | `FiniteUnknown.From` |
+| `rules[].effects[][transformState].transform[solveFinite].formation.openTiles` | State | Names | Read | `FormationModel.OpenTiles` |
+| `rules[].effects[][transformState].transform[solveFinite].formation.checkpoint` | State | Names | Action | `FormationModel.Checkpoint` |
+| `rules[].effects[][transformState].transform[solveFinite].formation.work` | State | Names | Action | `FormationModel.Work` |
 | `rules[].effects[][transformState].transform[writeSet].row` | State | Names | Action | `StateTransform.WriteSet.Row` |
 | `rules[].effects[][transformState].transform[writeSet].set` | Positions | Names | Read | `StateTransform.WriteSet.Set` |
 | `rules[].effects[][transformState].transform[writeSet].setKey` | State | Key | Read | `StateTransform.WriteSet.SetKey` |
@@ -4430,6 +4442,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][transformState].transform[sort].by[].row` | State | Names | Read | `SortKey.Row` |
 | `rules[].decision.options[].effects[][transformState].transform[solveFinite].variables[].into` | State | Names | Action | `FiniteUnknown.Into` |
 | `rules[].decision.options[].effects[][transformState].transform[solveFinite].variables[].from` | State | Names | Read | `FiniteUnknown.From` |
+| `rules[].decision.options[].effects[][transformState].transform[solveFinite].formation.openTiles` | State | Names | Read | `FormationModel.OpenTiles` |
+| `rules[].decision.options[].effects[][transformState].transform[solveFinite].formation.checkpoint` | State | Names | Action | `FormationModel.Checkpoint` |
+| `rules[].decision.options[].effects[][transformState].transform[solveFinite].formation.work` | State | Names | Action | `FormationModel.Work` |
 | `rules[].decision.options[].effects[][transformState].transform[writeSet].row` | State | Names | Action | `StateTransform.WriteSet.Row` |
 | `rules[].decision.options[].effects[][transformState].transform[writeSet].set` | Positions | Names | Read | `StateTransform.WriteSet.Set` |
 | `rules[].decision.options[].effects[][transformState].transform[writeSet].setKey` | State | Key | Read | `StateTransform.WriteSet.SetKey` |
@@ -5089,6 +5104,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][transformState].transform[sort].by[].row` | State | Names | Read | `SortKey.Row` |
 | `rules[].decision.onNoChoice[][transformState].transform[solveFinite].variables[].into` | State | Names | Action | `FiniteUnknown.Into` |
 | `rules[].decision.onNoChoice[][transformState].transform[solveFinite].variables[].from` | State | Names | Read | `FiniteUnknown.From` |
+| `rules[].decision.onNoChoice[][transformState].transform[solveFinite].formation.openTiles` | State | Names | Read | `FormationModel.OpenTiles` |
+| `rules[].decision.onNoChoice[][transformState].transform[solveFinite].formation.checkpoint` | State | Names | Action | `FormationModel.Checkpoint` |
+| `rules[].decision.onNoChoice[][transformState].transform[solveFinite].formation.work` | State | Names | Action | `FormationModel.Work` |
 | `rules[].decision.onNoChoice[][transformState].transform[writeSet].row` | State | Names | Action | `StateTransform.WriteSet.Row` |
 | `rules[].decision.onNoChoice[][transformState].transform[writeSet].set` | Positions | Names | Read | `StateTransform.WriteSet.Set` |
 | `rules[].decision.onNoChoice[][transformState].transform[writeSet].setKey` | State | Key | Read | `StateTransform.WriteSet.SetKey` |
@@ -5690,6 +5708,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][transformState].transform[sort].by[].row` | State | Names | Read | `SortKey.Row` |
 | `interactions.interactions[].effects[][transformState].transform[solveFinite].variables[].into` | State | Names | Action | `FiniteUnknown.Into` |
 | `interactions.interactions[].effects[][transformState].transform[solveFinite].variables[].from` | State | Names | Read | `FiniteUnknown.From` |
+| `interactions.interactions[].effects[][transformState].transform[solveFinite].formation.openTiles` | State | Names | Read | `FormationModel.OpenTiles` |
+| `interactions.interactions[].effects[][transformState].transform[solveFinite].formation.checkpoint` | State | Names | Action | `FormationModel.Checkpoint` |
+| `interactions.interactions[].effects[][transformState].transform[solveFinite].formation.work` | State | Names | Action | `FormationModel.Work` |
 | `interactions.interactions[].effects[][transformState].transform[writeSet].row` | State | Names | Action | `StateTransform.WriteSet.Row` |
 | `interactions.interactions[].effects[][transformState].transform[writeSet].set` | Positions | Names | Read | `StateTransform.WriteSet.Set` |
 | `interactions.interactions[].effects[][transformState].transform[writeSet].setKey` | State | Key | Read | `StateTransform.WriteSet.SetKey` |

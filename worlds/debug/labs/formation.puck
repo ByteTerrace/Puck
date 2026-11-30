@@ -1,0 +1,79 @@
+schema: "puck.world.definition.v1"
+documentId: "lab-formation"
+
+// In the world console, set formationRequest to 1 to optimize, 2 to check a
+// manual placement, or 3 for the cold comparison. Setting formationOpen
+// to 254 closes tile 0 and triggers repair on the next tick. A formation
+// is current only while formationSolvedOpen equals formationOpen.
+state {
+  world {
+    slot formationOpen = 255
+    slot formationRequest = 1
+    slot formationNorth = -1
+    slot formationEast = -1
+    slot formationSouth = -1
+    slot formationCertificate = ""
+    slot formationWork = 0
+    slot formationColdWork = 0
+    slot formationManualAccepted = 0
+    slot formationSolvedOpen = -1
+  }
+}
+
+let units = [
+  { into: formationNorth, domain: 255 },
+  { into: formationEast, domain: 255 },
+  { into: formationSouth, domain: 255 }
+]
+
+let costs = [
+  [0, 5, 8, 2, 9, 10, 11, 12],
+  [7, 0, 5, 7, 8, 10, 10, 11],
+  [8, 9, 0, 7, 3, 7, 11, 12]
+]
+
+rule "optimize-or-repair-formation" {
+  mode: Level
+  when formationRequest == 1 or (formationRequest == 0 and formationOpen != formationSolvedOpen)
+  transform solveFinite(
+    budget: 512,
+    variables: units,
+    relations: [],
+    formation: { costs: costs, openTiles: formationOpen, checkpoint: formationCertificate, work: formationWork }
+  )
+  formationSolvedOpen = formationOpen
+  formationRequest = 0
+}
+
+rule "check-manual-formation" {
+  when formationRequest == 2
+  transform solveFinite(
+    variables: units,
+    relations: [],
+    formation: { costs: costs, openTiles: formationOpen, checkOnly: true }
+  )
+  formationManualAccepted = 1
+  formationRequest = 0
+}
+
+rule "solve-cold-formation" {
+  when formationRequest == 3
+  transform solveFinite(
+    budget: 512,
+    variables: units,
+    relations: [],
+    formation: { costs: costs, openTiles: formationOpen, work: formationColdWork }
+  )
+  formationRequest = 0
+}
+
+rule "try-insufficient-formation-budget" {
+  when formationRequest == 4
+  transform solveFinite(
+    budget: 1,
+    variables: units,
+    relations: [],
+    formation: { costs: costs, openTiles: formationOpen, work: formationColdWork }
+  )
+  formationRequest = 0
+}

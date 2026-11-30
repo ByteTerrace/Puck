@@ -17,3 +17,17 @@ public sealed record FiniteUnknown(
 /// <param name="Right">The right unknown's ordinal in the solve's variable list.</param>
 /// <param name="Allowed">One right-value mask per left value; omitted entries support nothing.</param>
 public sealed record FiniteRelation(int Left, int Right, IReadOnlyList<long> Allowed);
+
+/// <summary>Specializes a finite solve to distinct tiles and additive integer costs.</summary>
+/// <param name="Costs">One tile-cost vector per variable.</param>
+/// <param name="OpenTiles">The scalar integer mask of currently open tiles.</param>
+/// <param name="Checkpoint">An optional rule-owned text slot for the authoritative matching certificate.</param>
+/// <param name="CheckOnly">Check the chosen slots for legality without changing them.</param>
+/// <param name="Work">An optional integer slot recording successful solver work, excluding verification.</param>
+public sealed record FormationModel(
+    IReadOnlyList<IReadOnlyList<int>> Costs,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Read)] StateChannelRef OpenTiles,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Checkpoint = null,
+    bool CheckOnly = false,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Work = null
+);

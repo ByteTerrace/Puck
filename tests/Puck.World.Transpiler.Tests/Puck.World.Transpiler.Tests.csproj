@@ -14,6 +14,7 @@
         <Compile Include="../Shared/IdentifierCorpus.cs" Link="IdentifierCorpus.cs" />
         <Compile Include="../Shared/ShippedWorldDocuments.cs" Link="ShippedWorldDocuments.cs" />
         <Compile Include="../Shared/SpellingLaws.cs" Link="SpellingLaws.cs" />
+        <None Include="../../worlds/debug/labs/formation.puck" Link="formation.puck" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <ItemGroup>
         <Using Include="Puck.State" />

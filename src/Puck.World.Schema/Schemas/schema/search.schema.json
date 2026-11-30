@@ -116,13 +116,7 @@
                             "description": "The offsets along the topology\u0027s own axes (CompiledTopology.TryOffset): [dx, dz] on a grid or ring, [dq, dr] on a hex, plus a third layer step on a box. At least one, none all zero.",
                             "type": "array",
                             "items": {
-                              "type": [
-                                "array",
-                                "null"
-                              ],
-                              "items": {
-                                "type": "integer"
-                              }
+                              "$ref": "./common.schema.json#/$defs/Int32List"
                             }
                           },
                           "codes": {

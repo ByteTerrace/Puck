@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 
 namespace Puck.State.Rules;
@@ -13,7 +14,7 @@ public sealed class FormationAssignment {
     private readonly int m_tiles;
 
     /// <summary>Counts residual edges inspected, priority queue removals, and potential entries updated.</summary>
-    public readonly record struct Work(int Edges, int Pops, int Potentials) {
+    public readonly record struct Work(int Edges, int Pops, int Potentials, bool Exhausted = false) {
         /// <summary>Gets the sum of these three counts, not an estimate in CPU cycles.</summary>
         public int Total => Edges + Pops + Potentials;
     }
@@ -63,7 +64,8 @@ public sealed class FormationAssignment {
     /// <param name="available">The enabled tile bits.</param>
     /// <param name="work">The operations performed by the solver.</param>
     /// <returns>The optimum, if feasible.</returns>
-    public Solution? Solve(ulong available, out Work work) {
+    /// <param name="budget">Maximum counted solver operations.</param>
+    public Solution? Solve(ulong available, out Work work, int budget = int.MaxValue) {
         var units = m_allowed.Length;
         var assignment = new int[units];
         var dualUnits = new long[units];
@@ -78,7 +80,7 @@ public sealed class FormationAssignment {
         Array.Fill(dualUnits, int.MinValue);
 
         for (var unit = 0; unit < units; unit++) {
-            if (!Augment(unit, available, assignment, owners, dualUnits, dualTiles, ref work)) {
+            if (!Augment(unit, available, assignment, owners, dualUnits, dualTiles, ref work, budget)) {
                 return null;
             }
         }
@@ -91,7 +93,8 @@ public sealed class FormationAssignment {
     /// <param name="tile">The tile ordinal to close.</param>
     /// <param name="work">The operations performed by the repair.</param>
     /// <returns>A new optimum, or null if the reduced graph has no full assignment.</returns>
-    public Solution? Withdraw(Solution previous, int tile, out Work work) {
+    /// <param name="budget">Maximum counted solver operations.</param>
+    public Solution? Withdraw(Solution previous, int tile, out Work work, int budget = int.MaxValue) {
         ArgumentNullException.ThrowIfNull(previous);
         if (!ReferenceEquals(previous.Owner, this) || (uint)tile >= (uint)m_tiles) {
             throw new ArgumentException(message: "Expected this model's solution and an admitted tile.");
@@ -121,7 +124,7 @@ public sealed class FormationAssignment {
             }
         }
 
-        return Augment(displaced, available, assignment, owners, dualUnits, dualTiles, ref work)
+        return Augment(displaced, available, assignment, owners, dualUnits, dualTiles, ref work, budget)
             ? new Solution(this, available, assignment, dualUnits, dualTiles)
             : null;
     }
@@ -186,9 +189,47 @@ public sealed class FormationAssignment {
         return dual == solution.Cost;
     }
 
-    private ulong TileMask => m_tiles == 64 ? ulong.MaxValue : (1UL << m_tiles) - 1;
+    internal string Encode(Solution solution) {
+        Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_tiles))];
+        bytes[0] = 1;
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes[1..], solution.Available);
+        var offset = 9;
+        foreach (var tile in solution.Assignment) { bytes[offset++] = (byte)tile; }
+        foreach (var labels in new[] { solution.UnitPotential, solution.TilePotential }) {
+            foreach (var value in labels) {
+                BinaryPrimitives.WriteInt64LittleEndian(bytes[offset..], value);
+                offset += 8;
+            }
+        }
+        return Convert.ToBase64String(bytes);
+    }
 
-    private bool Augment(int start, ulong available, int[] assignment, int[] owners, long[] u, long[] v, ref Work work) {
+    internal Solution? Decode(string text) {
+        Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_tiles))];
+        if (!Convert.TryFromBase64String(text, bytes, out var n) || n != bytes.Length || bytes[0] != 1) { return null; }
+        var available = BinaryPrimitives.ReadUInt64LittleEndian(bytes[1..]);
+        var assignment = new int[m_allowed.Length];
+        var offset = 9;
+        for (var i = 0; i < assignment.Length; i++) { assignment[i] = bytes[offset++]; }
+        if ((available & ~TileMask) != 0 || !Satisfies(assignment, available)) { return null; }
+        var u = new long[assignment.Length];
+        var v = new long[m_tiles];
+        foreach (var labels in new[] { u, v }) {
+            for (var i = 0; i < labels.Length; i++) {
+                var value = BinaryPrimitives.ReadInt64LittleEndian(bytes[offset..]);
+                if (value is < -(1L << 47) or > (1L << 47)) { return null; }
+                labels[i] = value;
+                offset += 8;
+            }
+        }
+        var result = new Solution(this, available, assignment, u, v);
+        return Verify(result, available) ? result : null;
+    }
+
+    private ulong TileMask => m_tiles == 64 ? ulong.MaxValue : (1UL << m_tiles) - 1;
+    internal ulong NormalizeTiles(ulong tiles) => tiles & TileMask;
+
+    private bool Augment(int start, ulong available, int[] assignment, int[] owners, long[] u, long[] v, ref Work work, int budget) {
         var units = assignment.Length;
         Span<long> distance = stackalloc long[units + m_tiles];
         Span<int> parent = stackalloc int[m_tiles];
@@ -198,14 +239,14 @@ public sealed class FormationAssignment {
         queue.Enqueue(start, (0, start));
 
         while (queue.TryDequeue(out var vertex, out var entry)) {
-            work = work with { Pops = work.Pops + 1 };
+            if (!Charge(ref work, budget, pops: 1)) { return false; }
             if (entry.Distance != distance[vertex]) {
                 continue;
             }
             if (vertex < units) {
                 for (var legal = m_allowed[vertex] & available; legal != 0; legal &= legal - 1) {
                     var tile = BitOperations.TrailingZeroCount(legal);
-                    work = work with { Edges = work.Edges + 1 };
+                    if (!Charge(ref work, budget, edges: 1)) { return false; }
                     if (assignment[vertex] == tile) {
                         continue;
                     }
@@ -223,7 +264,7 @@ public sealed class FormationAssignment {
             var column = vertex - units;
             var owner = owners[column];
             if (owner >= 0) {
-                work = work with { Edges = work.Edges + 1 };
+                if (!Charge(ref work, budget, edges: 1)) { return false; }
                 // A matched reverse arc is tight, so it adds zero reduced cost.
                 if (entry.Distance < distance[owner]) {
                     distance[owner] = entry.Distance;
@@ -232,6 +273,7 @@ public sealed class FormationAssignment {
                 continue;
             }
 
+            if (!Charge(ref work, budget, potentials: distance.Length)) { return false; }
             var shortest = entry.Distance;
             for (var i = 0; i < units; i++) {
                 u[i] += shortest - Math.Min(shortest, distance[i]);
@@ -239,7 +281,6 @@ public sealed class FormationAssignment {
             for (var i = 0; i < m_tiles; i++) {
                 v[i] -= shortest - Math.Min(shortest, distance[units + i]);
             }
-            work = work with { Potentials = work.Potentials + distance.Length };
 
             while (column >= 0) {
                 var unit = parent[column];
@@ -252,5 +293,14 @@ public sealed class FormationAssignment {
         }
 
         return false;
+    }
+
+    private static bool Charge(ref Work work, int limit, int edges = 0, int pops = 0, int potentials = 0) {
+        if (work.Total > limit - (edges + pops + potentials)) {
+            work = work with { Exhausted = true };
+            return false;
+        }
+        work = new Work(work.Edges + edges, work.Pops + pops, work.Potentials + potentials);
+        return true;
     }
 }

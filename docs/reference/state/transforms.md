@@ -293,6 +293,26 @@ distinct: exhaustion does not prove impossibility. See
 `StateTransform.SolveFinite`, `FiniteUnknown`, and `FiniteRelation` for the
 model, and `FiniteConstraintPlan.Solve` for the work units.
 
+### Find or check a weighted formation
+
+Use `formation` with an empty `relations` list when each unit must take a
+distinct tile, its domain is fixed, and the goal is to minimize the sum of
+its tile costs. Give it one cost vector per unit and an `openTiles` slot
+whose bits say which tiles are available. The compiler selects weighted
+matching for this shape and rejects relations between two selected tiles.
+Set `checkOnly: true` to check the current positions without optimizing
+them or writing outputs.
+
+For repair, give the solver a rule-owned text `checkpoint` slot. A single
+closed tile uses the saved matching; broad edits and openings solve from
+scratch. An optional `work` integer slot records counted solver
+operations on success. The work count is not elapsed time and excludes
+decoding, verification and arena publication. If the tile mask changes
+but the solve refuses, the previous positions are still in the arena;
+keep a separate applied-mask slot if readers need to know they are stale.
+See the [formation lab](../../../worlds/debug/labs/formation.puck) for the
+rule pattern.
+
 ## Rewrite a board
 
 These transforms write a board row: a row over a topology's cells. The cell and

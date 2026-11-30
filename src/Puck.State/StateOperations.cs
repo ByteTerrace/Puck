@@ -87,17 +87,25 @@ public abstract record StateTransform {
     /// <summary>Finds and publishes a satisfying assignment to integer state slots as one firing.</summary>
     /// <param name="Variables">Unknowns in deterministic tie-break order.</param>
     /// <param name="Relations">Binary compatibility tables, all required to hold.</param>
-    /// <param name="Budget">Maximum search nodes plus propagation steps for this firing.</param>
+    /// <param name="Budget">Maximum work units for the selected solver.</param>
+    /// <param name="Formation">Optional weighted distinct-tile model. It cannot be combined with binary relations.</param>
     public sealed record SolveFinite(
         IReadOnlyList<FiniteUnknown> Variables,
         IReadOnlyList<FiniteRelation> Relations,
-        int Budget = 128
+        int Budget = 128,
+        FormationModel? Formation = null
     ) : StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(
-            writes: (Variables ?? []).Where(static variable => variable?.Into is not null).Select(static variable => variable.Into.Spelling),
+            writes: (Formation is { CheckOnly: true } ? [] : Destinations()).Concat(
+                Named(name: Formation?.Checkpoint?.Spelling).Concat(Named(name: Formation?.Work?.Spelling))),
             reads: (Variables ?? []).Where(static variable => variable?.From is not null).Select(static variable => variable.From!.Spelling)
+                .Concat(Named(name: Formation?.OpenTiles?.Spelling))
+                .Concat(Formation is { CheckOnly: true } ? Destinations() : [])
         );
+
+        private IEnumerable<string> Destinations() =>
+            (Variables ?? []).Where(static variable => variable?.Into is not null).Select(static variable => variable.Into.Spelling);
     }
 
     // Lists the written names, then each read name not already listed.

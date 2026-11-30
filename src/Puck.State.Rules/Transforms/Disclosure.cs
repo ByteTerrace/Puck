@@ -80,6 +80,14 @@ public static partial class ArenaTransforms {
                     foreach (var input in solve.Inputs) { Read(row: input); }
                     foreach (var output in solve.Outputs) { Write(row: output); }
                     break;
+                case ArenaTransform.SolveFormation formation:
+                    Read(row: formation.OpenTiles);
+                    Write(row: formation.Checkpoint, read: true);
+                    Write(row: formation.WorkRow);
+                    foreach (var unit in formation.Units) {
+                        if (formation.CheckOnly) { Read(row: unit); } else { Write(row: unit); }
+                    }
+                    break;
                 case ArenaTransform.Arrange value:
                     Write(row: value.RowOrdinal, read: true); Read(row: value.FromRowOrdinal); Read(row: value.DomainRowOrdinal); break;
                 case ArenaTransform.BoardCombine value:

@@ -2074,6 +2074,32 @@ export type FiniteUnknown = {
   from?: StateChannelRefNonNullable;
 };
 
+/**
+ * Specializes a finite solve to distinct tiles and additive integer costs.
+ */
+export type FormationModel = {
+  /**
+   * One tile-cost vector per variable.
+   */
+  costs: (Int32List | null)[];
+  /**
+   * The scalar integer mask of currently open tiles.
+   */
+  openTiles: StateChannelRefNonNullable;
+  /**
+   * An optional rule-owned text slot for the authoritative matching certificate.
+   */
+  checkpoint?: StateChannelRefNonNullable;
+  /**
+   * Check the chosen slots for legality without changing them.
+   */
+  checkOnly?: boolean;
+  /**
+   * An optional integer slot recording successful solver work, excluding verification.
+   */
+  work?: StateChannelRefNonNullable;
+};
+
 export type FrameDocument = {
   /**
    * The frame's name (rest is the live pose).
@@ -5772,9 +5798,13 @@ export type StateTransformSolveFinite = {
    */
   relations: (FiniteRelation | null)[];
   /**
-   * Maximum search nodes plus propagation steps for this firing.
+   * Maximum work units for the selected solver.
    */
   budget?: number;
+  /**
+   * Optional weighted distinct-tile model. It cannot be combined with binary relations.
+   */
+  formation?: FormationModel | null;
 };
 
 /**
@@ -15560,7 +15590,7 @@ export type WorldSearchMove = {
   /**
    * The offsets along the topology's own axes (CompiledTopology.TryOffset): [dx, dz] on a grid or ring, [dq, dr] on a hex, plus a third layer step on a box. At least one, none all zero.
    */
-  offsets: (number[] | null)[];
+  offsets: (Int32List | null)[];
   /**
    * The token codes the pattern applies to; absent or empty, every token.
    */
