@@ -750,8 +750,8 @@ holds the companion's use for a review-and-fix pass).
   code is a correctness review: say what the code intends, ask whether it does it, keep "attack"
   and "exploit" out of the brief, and ask for the findings file to be written as it goes. A session
   the filter ends hands its probes and log to a Claude lane rather than a rerun.
-- A run that ends `Selected model is at capacity` is retried once on the other Codex model (Sol to
-  Astra or back). Stopping a Codex lane means stopping its `codex.exe` process tree and the builds it
+- A run that ends `Selected model is at capacity` is retried once on Sol a few minutes later, then
+  goes to Antigravity, since Astra is not routed for now (AGENTS.md). Stopping a Codex lane means stopping its `codex.exe` process tree and the builds it
   started; stopping the background task that launched it leaves them running.
 - The owner's own Codex Desktop thread holds a writer lock while it is open, so the lead never
   resumes it with `codex exec resume`; the lead and that thread talk through the owner, or through a
@@ -940,11 +940,11 @@ specified result goes to `implementer` even when it is large, since length alone
 stronger role. Escalate when quality or progress calls for it: a stalled lane moves to a stronger
 role or the other family, never to a third attempt on the same footing.
 
-`principal` (Fable) is not routed for now (AGENTS.md): Astra takes the work where the strongest
+`principal` (Fable) and Astra are not routed for now (AGENTS.md): the work where the strongest
 judgement changes the outcome (designs, architectures, design reviews, breaking a spiral, hard
-diagnoses). Where Astra is unavailable (the lead machine and the Claude-only partner machines), that
-work goes to a `specialist` at `xhigh` or `max` effort, or to Antigravity's Carbon, and the brief says
-why. Spread implementer briefs across `implementer` and the other family, so both families' slots
+diagnoses) goes to a `specialist` at `xhigh` or `max` effort, or to Antigravity's Carbon, and the
+brief says why. On the lead machine the non-Claude slots go to Codex (Sol) and Antigravity in turn,
+round-robin (AGENTS.md). Spread implementer briefs across `implementer` and the other family, so both families' slots
 stay busy, and give the other family specialist work whenever its slot is free (a diagnosis, an
 invariant-heavy implementation, and, when cross-family passes run, a fresh-eyes area fix pass over
 another family's recent work), not only the leftovers.
