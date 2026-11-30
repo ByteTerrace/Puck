@@ -8,12 +8,15 @@
 #include "../isa/sdf-field-blend-dual.hlsli"
 #endif
 // operand is a scope pop's own lane (a stairs pop's step count, a morph pop's weight), zero at a shape's join.
+// Every blend, field walk helper and shape dispatch on the walk returns from one place: an early return inside a helper
+// the walk inlines leaves its return value live around every enclosing loop once a SPIR-V optimizer merges the returns,
+// which doubled the gradient kernel's registers.
 float blendShape(float current, float candidate, uint blendOp, float smoothRadius, float operand) {
-    float result;
+    float result = asfloat(0x7fc00000u);
 
     switch (blendOp) {
 #include "../isa/sdf-field-blends.hlsli"
-        default: return asfloat(0x7fc00000u);
+        default: break;
     }
 
     return result;
@@ -47,11 +50,11 @@ void sdfComposeCandidate(inout SdfHit result, float candidate, uint blend, int m
 
 #ifdef SDF_FIELD_DUAL
 SdfDual blendShape(SdfDual current, SdfDual candidate, uint blendOp, float smoothRadius, float operand) {
-    SdfDual result;
+    SdfDual result = sdfdLift(asfloat(0x7fc00000u));
 
     switch (blendOp) {
 #include "../isa/sdf-field-blends.hlsli"
-        default: return sdfdLift(asfloat(0x7fc00000u));
+        default: break;
     }
 
     return result;

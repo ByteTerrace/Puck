@@ -1,5 +1,5 @@
 ---
-description: "orchestration 'Land in batches' and 'Schedule the shared machine': a ready lane (merged tip, build) joins the next batch and is held for nothing else; the lead runs windowed boots and the benchmark route once per batch on the merged tip, never once per lane, and a landing never waits for the window."
+description: "orchestration 'Land in batches' and 'Schedule machines': a ready lane (merged tip, build) joins the next batch and is held for nothing else; the lead runs windowed boots and the benchmark route once per batch on the merged tip, never once per lane, and a landing never waits for the window."
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]
 tags: [capability]

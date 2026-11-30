@@ -10,6 +10,7 @@
 // more.
 import "../standard/bounds"
 import "../standard/contexts/terminal"
+import "../standard/displays"
 import "gallery/layout"
 
 // The capture's output extent and cadence, the pane's and the monitor's alike: the primary display at its own size and
@@ -434,6 +435,7 @@ screens [
     source: producer(id: "capture", settings: desktopCapture)
     // A desktop monitor's 250 nits.
     luminance: 250nit
+    adaptation: displayAdaptation
     filter: Linear
     // A terminal with a full view, engaged on the context button like a device: the camera frames its picture as large
     // as the World's window holds, on the fill, and a click on the picture lands on the desktop where the picture

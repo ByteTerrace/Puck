@@ -102,7 +102,7 @@ public readonly record struct EntitySnapshot(
     Vector3 BodyColor,
     bool Active,
     byte Kit,
-    byte Look,
+    ushort Look,
     EntityContinuity Continuity,
     int Generation = 0,
     string? PlacementId = null,

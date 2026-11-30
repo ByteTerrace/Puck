@@ -140,8 +140,8 @@
 #define SDF_SURFACE_TILE_EDGE               16u
 #define SDF_SHADE_BINS                      2u
 #define SDF_SHADE_TILE_HEADER_WORDS         7u
+#define SDF_SHADE_LIGHT_POOL_CURSOR_WORD    6u
 #define SDF_SHADE_TILE_CLUSTER_WORDS        9u
-#define SDF_SHADE_TILE_LIGHT_POOL_WORDS     32u
 #define SDF_SHADE_TILE_SHARE_WORDS          68u
 #define SDF_SHADE_TILE_SHARED_LIGHTS        8u
 #define SDF_VIEWS_FILTER_WORDS              4u
@@ -333,20 +333,20 @@
 #define SDF_TEMPORAL_PERIOD        8u
 #define SDF_HISTORY_WEIGHT_CAP     8.0
 
-// The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile and the tile's edge in pixels.
-#define SDF_FIELD_ENTRY_ROWS   4u
-#define SDF_FIELD_TILE_ENTRIES 512u
-#define SDF_FIELD_TILE_EDGE    16u
+// The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile, the tile's edge in pixels and the words of the evaluation count past the field colours.
+#define SDF_FIELD_ENTRY_ROWS    4u
+#define SDF_FIELD_TILE_ENTRIES  512u
+#define SDF_FIELD_TILE_EDGE     16u
+#define SDF_FIELD_COUNTER_WORDS 2u
 
 // The glass sums the glass raster pass accumulates and the glass shading pass reads, the glass pool's slots (frame/sdf-glass.hlsli) and the glass tiles' layout (frame/sdf-glass-tiles.hlsli).
-#define SDF_GLASS_SUM_WORDS            18u
+#define SDF_GLASS_SUM_WORDS            20u
 #define SDF_GLASS_TILE_HEADER_WORDS    4u
 #define SDF_GLASS_TILE_WORDS           7u
 #define SDF_GLASS_SLOT_HEADER_WORDS    2u
-#define SDF_GLASS_SLOT_WORDS           1154u
+#define SDF_GLASS_SLOT_WORDS           1282u
 #define SDF_GLASS_IMAGE_SLOT_WORDS     192u
 #define SDF_GLASS_LAYERS               4u
-#define SDF_GLASS_SUM_SCALE            4096.0
 #define SDF_GLASS_DEPTH_DISTANCE_SCALE 32768.0
 #define SDF_GLASS_ABSORPTION_SCALE     65536.0
 

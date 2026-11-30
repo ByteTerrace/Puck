@@ -300,13 +300,16 @@ and which a game's own rule collects. The games in [`../games/`](../games/README
 
 `architecture.puck` is a library of building pieces in the canyon-workshop language, each a template a creation
 expands with the palette slot its materials start at: the display plinth, the branched pier, the window bay, the fan
-shade (leaves on one driver that follows a state cell), the balustrade, the planter, the bench and the banner. Its toy
+shade (leaves on one driver that follows a state cell), the balustrade (a length of evenly spaced posts that closes
+with a post at each end that stops, and shares one where another length carries on), the planter, the bench and the
+banner. Its toy
 pieces are the arcade cabinet (for one player or two), the television set (a television on a low stand, a console on
 its shelf and a cabled pad for each player) and the lounge (a rug and two beanbags). The debug world's gallery is built
 from it (`../debug/gallery.md`), and `../debug/gallery-kit.puck` holds one of each canyon piece for `puck mesh preview`.
 
 `climbing.puck` is a library of climbing-wall pieces: a face of canyon-plane plates over seams whose flat backing is
-the one surface a world makes holdable, the frame a face stands in with the ledge a climb tops out on, the hold families
+the one surface a world makes holdable, the frame a face stands in, with the ledge a climb tops out on or none where
+the wall runs up under a ceiling, the hold families
 (jug, crimp, sloper, pinch, foot chip and volume, each with a recessed bolt), a segmented landing pad, and
 `climbRoute`, which lays a route's holds along a line of points on a face so a world places one copy of a family's
 prototype per hold. The debug world's gallery climbs one with `climbAction` (`../debug/gallery.md`).

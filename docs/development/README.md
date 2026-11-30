@@ -10,7 +10,8 @@ deploying Puck.
   come from, with real instances, the fix that closes each, and the analyzer or
   `puck scan` heuristic that detects it.
 - [Writing documentation](documentation.md) describes the shared prose, naming,
-  navigation, README ownership, and example conventions.
+  navigation, README ownership, and example conventions, how documents are kept
+  from rotting, and how agent skills are written and evaluated.
 - [Security review](security-review.md) gives an external researcher the context,
   first priorities, known gaps, and runnable checks, with a detailed reference.
 - [Branding](../../branding/README.md) identifies the maintained logo, visual

@@ -85,13 +85,8 @@ against a threshold, never by bytes.
 This boots a World, which only the lead does (AGENTS.md, "Code first,
 verification after"): a lane hands the script back as a verification request.
 Boot a gallery root or a lab, never `worlds/debug/debug.puck` while the
-gallery is the focus.
-
-```bash
-dotnet run --project src/Puck.World -c Release -- \
-  --world <path> --devices none --exit-after-seconds N --state-dir <tmp> \
-  < script.txt > out.log 2> err.log
-```
+gallery is the focus. The command is the by-hand recipe in
+[puck-world](../../puck-world/SKILL.md#running-it).
 
 `<path>` may be a `.world.json` file or a `.puck` source — `PuckWorldLoader`
 transpiles a `.puck` path in memory at this one boot, transparently to

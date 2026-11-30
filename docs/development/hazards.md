@@ -37,10 +37,10 @@ finds the next instance, while a structure leaves it no representation.
 
 ## Silent invariants
 
-Running the debug world shows most defects. These classes break without a
+Running the World shows most defects. These classes break without a
 visible symptom, so a change in a class marked review-only gets an adversarial
-review ([orchestration](../../.claude/skills/orchestration/SKILL.md#spend-verification-not-writing));
-every other change is checked by running it and by the area fix passes. A class
+review ([review-passes](../../.claude/skills/review-passes/SKILL.md#when-a-lane-gets-a-review)
+holds who runs it); every other change is checked by running it. A class
 leaves the review column when a check or a structure covers it, which is the
 preferred outcome.
 
@@ -141,11 +141,10 @@ A method reports failure beside its value (an `out` flag, a register, a `bool`)
 and a caller discards it, or a nested call's success overwrites an outer
 failure.
 
-- The retired gate protocol allowed `GateOpen(faulted: out _)` to discard a
-  fault on the strength of an enclosing scope.
-- The retired token interpreter's protocol handed a nested call its caller's
-  fault variable, so a nested success could clear an outer fault
-  ([Rule faults](../decisions/state-and-language.md#rule-faults)).
+- A gate call of the form `GateOpen(faulted: out _)` discarded a fault on the
+  strength of an enclosing scope.
+- A nested call handed its caller's fault variable could clear an outer fault
+  by succeeding ([Rule faults](../decisions/state-and-language.md#rule-faults)).
 - `out _` on a key's `Resolved<T>` or `TryNamed` drops whether an address named anything.
 
 **Closed by** carrying the fault in the value: `Outcome`, `Resolved<T>` and

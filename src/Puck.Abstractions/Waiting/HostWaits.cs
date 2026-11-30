@@ -238,7 +238,7 @@ public static class HostWaits {
     /// now it wants to run again whether or not it is woken (at least <see cref="LeastServiceDelay"/> is waited), or
     /// <see langword="null"/> to run only when woken. It must not throw, and must not finish past the time it was
     /// handed: it splits its work to fit it, or declines a unit the time cannot hold (<see cref="WaitServiceUnit"/>).
-    /// <see cref="MostServiceOverrun"/> reports a service that did.</param>
+    /// <see cref="TakeServiceOverrun"/> reports a service that did.</param>
     /// <returns>The registration; disposing it ends it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="service"/> is <see langword="null"/>.</exception>
     public static WaitService Serve(in WaitReason reason, Func<TimeSpan, TimeSpan?> service) {
@@ -317,12 +317,14 @@ public static class HostWaits {
     /// <summary>Gets how many services are registered on the calling thread (<see cref="Serve"/>): each one keeps what its
     /// owner captured alive until it is disposed, since the thread's registry lives as long as the process.</summary>
     public static int RegisteredServices => (CurrentSlot?.Served?.Count ?? 0);
-    /// <summary>Gets the most any registered service has finished past the deadline its run was handed, over every
-    /// serving thread: a service must decline or split its work to fit the time it is handed (<see cref="Serve"/>), so a
-    /// value above zero names a defect, and the reason says whose.</summary>
+    /// <summary>Takes the most any registered service has finished past the deadline its run was handed since the last
+    /// take, over every serving thread, and clears it: a service must decline or split its work to fit the time it is
+    /// handed (<see cref="Serve"/>), so a value above zero names a defect, and the reason says whose. A reader that
+    /// reports a window takes once per iteration and keeps what it took with that iteration, so the figure it prints
+    /// belongs to the window and not to the process.</summary>
     /// <param name="reason">The overrunning service's reason, or <see langword="null"/> when none has overrun.</param>
-    /// <returns>The overrun, zero when no service has overrun.</returns>
-    public static TimeSpan MostServiceOverrun(out string? reason) {
+    /// <returns>The overrun since the last take, zero when no service has overrun.</returns>
+    public static TimeSpan TakeServiceOverrun(out string? reason) {
         ServedThread[] served;
 
         lock (RegistryGate) { served = [.. ServedThreads]; }
@@ -331,9 +333,11 @@ public static class HostWaits {
 
         reason = null;
         foreach (var thread in served) {
-            if (thread.MostOverrun > most) {
-                most = thread.MostOverrun;
-                reason = thread.MostOverrunReason;
+            var overrun = thread.TakeOverrun(reason: out var why);
+
+            if (overrun > most) {
+                most = overrun;
+                reason = why;
             }
         }
         return most;
@@ -714,12 +718,16 @@ public static class HostWaits {
         public long ServicedTicks { get; private set; }
 
         // The most a service's run finished past the deadline it was handed, as TimeSpan ticks, and whose it was.
-        // Written only on the serving thread; read on any (HostWaits.MostServiceOverrun).
+        // Written on the serving thread; taken and cleared on any (HostWaits.TakeServiceOverrun).
         private long m_mostOverrunTicks;
         private string? m_mostOverrunReason;
 
-        public TimeSpan MostOverrun => TimeSpan.FromTicks(value: Volatile.Read(location: ref m_mostOverrunTicks));
-        public string? MostOverrunReason => Volatile.Read(location: ref m_mostOverrunReason);
+        public TimeSpan TakeOverrun(out string? reason) {
+            var ticks = Interlocked.Exchange(location1: ref m_mostOverrunTicks, value: 0L);
+
+            reason = Interlocked.Exchange(location1: ref m_mostOverrunReason, value: null);
+            return TimeSpan.FromTicks(value: ticks);
+        }
 
         // Records a run that finished past `deadlineTimestamp`, which no service may do: a service is handed the time left
         // and declines or splits its work to fit it.

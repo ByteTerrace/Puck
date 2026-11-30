@@ -29,9 +29,9 @@
 // height) and the chase camera's clearance keeps the eye inside the rooms. ../shapes.md says how to get around and what
 // each level shows.
 //
-// Creation shapes are authored in a frame turned 180 degrees about up from the world's, so a shape at author position
-// (x, y, z) in a placement with no yaw stands at (-x, y, -z) of the placement's frame. `boundsBox`
-// (standard/bounds.puck) takes bounds in that frame and writes the author-frame row.
+// A creation's frame is the plan's for a placement with no yaw, so the shell's creations stand at the root's origin and
+// `boundsBox` (standard/bounds.puck) writes a box straight from its bounds in the building's frame; a kit piece is
+// placed and turned by its own row.
 
 import "../../standard/bounds"
 import "../../standard/kits"

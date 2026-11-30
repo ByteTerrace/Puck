@@ -55,13 +55,9 @@ is on.
 
 ### Scalars
 
-| The quantity is… | Use | Not |
-|---|---|---|
-| Signed, has an integer part — position, velocity, accumulated advance | `FixedQ4816` (Q48.16, `long` carrier) | a `float`/`double`; a bare `long` scaled by hand |
-| The same, but genuinely cannot be negative | `UFixedQ4816` (UQ48.16) | `FixedQ4816` plus an assertion |
-| A fraction in `[0, 1)` — blend factor, normalized coordinate, sub-pixel offset | `UnitFraction16` (2⁻¹⁶) or `UnitFraction32` (2⁻³²) | a Q48.16 you promise stays under one |
-| A value that must be able to *reach* 1 — probability, certainty, membership, a weight meaning "all the way" | `UnitInterval32` (closed `[0, 1]`, `ulong` carrier) | `UnitFraction32` — it has **no** `One`, no `MultiplicativeIdentity`, no `++`, by design |
-| A count, an index, a tick, a bitfield, a raw carrier you are about to reinterpret | a plain integer | a fixed-point type |
+The scalar rows of the [skill's table](../SKILL.md#choose) pick the type. A
+count, an index, a tick, a bitfield or a raw carrier about to be reinterpreted
+stays a plain integer.
 
 **Choose signedness deliberately.** Helpers constrained to `IUnsignedNumber<T>`
 accept only the non-negative types, so the choice propagates. The full decision
@@ -85,17 +81,17 @@ carries it back whenever it is still below one.
 
 ### Vectors, rotations, transforms, positions
 
+The skill's table covers displacements, rotations, positions, rate
+accumulators, lerp and clamp. Beyond those:
+
 | You need | Use |
 |---|---|
-| A 2D/3D displacement | `FixedVector2` / `FixedVector3` |
-| A 2D rotation | `FixedComplex` (`FromAngle`, `*` composes, `Rotate` applies) |
-| A 3D rotation | `FixedQuaternion` (`FromAxisAngle`, `Slerp`, `FromTo`) |
+| A 2D rotation's operations | `FixedComplex` (`FromAngle`, `*` composes, `Rotate` applies) |
+| A 3D rotation's operations | `FixedQuaternion` (`FromAxisAngle`, `Slerp`, `FromTo`) |
 | A rotation *and* a translation as one object | `FixedRigidTransform` (a unit dual quaternion; `ScLerp` interpolates the screw) |
-| A world position beyond a small scene | `FixedPosition` — 64-bit cell indices plus a centred local offset, the floating-origin coordinate. A `FixedVector3` alone is a **displacement**, not a position |
+| A world position's layout | `FixedPosition` is 64-bit cell indices plus a centred local offset, the floating-origin coordinate |
 | A scaling / rate-composition flow | `FixedSplit` (`j² = +1`, `FromRapidity`) |
 | A forward-mode sensitivity | `FixedDual<FixedQ4816>` (`FixedDual.Variable` seeds it) |
-| Rate → quantity over ticks, with no drift | `FixedRateAccumulator` / `FixedVector3RateAccumulator` — the sub-unit division remainder carries across calls, and **is authoritative snapshot state** |
-| To interpolate or clamp | `FixedQ4816.Lerp` / `.Clamp`, `FixedVector2.Lerp` / `FixedVector3.Lerp`, `FixedQuaternion.Slerp`, `FixedRigidTransform.ScLerp`. Never a hand-rolled `a + (b − a)·t` |
 | A pole-matched second-order response (a target that eases, overshoots, or anticipates rather than snapping) | `SecondOrderDynamics` (`FixedPoint/SecondOrderDynamics.cs`) — `Create(f, ζ, r)` derives the coefficients once, `Compile(stepTicks, ticksPerSecond)` gives a `SecondOrderStep` for a per-tick/per-frame `Step`, `Evaluate(y0, v0, target, elapsedTicks, ticksPerSecond)` is the closed form for a lazily-read state cell. A float twin ([SecondOrderFollower](../../../../src/Puck.SdfVm/Views/SecondOrderFollower.cs)) exists for presentation-only followers (camera booms, stamped parts); never feed it back into simulation state |
 
 Products in this family are **fused**: the whole expression accumulates exactly
@@ -119,13 +115,8 @@ out, no state). The net's guarantee is strictly stronger: the additive
 recurrences equidistribute asymptotically and stratify *nothing* exactly. Reach
 for the net only when the estimator's error actually depends on stratification.
 
-**One stream per system**, derived from the run's master seed with a small
-consecutive id (`Pcg32XshRr.Create(state: masterSeed, stream: id)`); persist
-`State`/`Increment`/`Multiplier` with the world and restore through
-`FromRawBits`; never build `Advance`-based seeking on a rejection-sampling draw
-(`NextUInt32(min, max)`, `Shuffle`). Those three, and the fourth beside them
-(alias tables are order-sensitive), are the wing's own contract; the argument
-for each is at
+The stream, persistence, seeking and alias-order rules are in the skill's
+[contracts](../SKILL.md#contracts-that-bite); the argument for each is at
 [the rules a consumer inherits](../../../../src/Puck.Maths/Sampling/README.md#the-rules-a-consumer-inherits).
 
 ### Grids, index spaces, hashing, exact integers
@@ -195,11 +186,10 @@ wraps is immutable and shareable.
 
 ## 2. Obey the determinism contract
 
-**Determinism pins the mapping, not the values.** Same document + same input →
-bit-identical state on every run, machine and backend *at a fixed code version*.
-It is not output stability across versions: a deliberate correction to maths is
-*expected* to move state hashes. Never preserve a wrong result to keep a hash
-stable, and never add a path that reproduces old-wrong behaviour.
+AGENTS.md rule 4 states the contract, and the skill's
+[contracts](../SKILL.md#contracts-that-bite) state wrap, ties-to-even and
+reassociation. This section adds the arguments behind them and the rules the
+skill leaves out.
 
 - **No floating point in simulation state.** Two boundaries only: authoring in
   (`FromDouble`, a run-document weight) and presentation out (`(double)`,
@@ -216,33 +206,21 @@ stable, and never add a path that reproduces old-wrong behaviour.
   That is not floating point in state, provided the result is
   exact for every input in the stated domain and the error bound that makes
   it so is written beside the code, with a law at the bound's edges.
-- **Wrap is the default; saturation and refusal are named.** Bare operators are
-  unchecked; `checked` forms throw *after* the operation's rounding;
-  `AddSaturating`/`SubtractSaturating` clamp on the unsigned and unit types and
-  `FixedSaturate` clamps `FixedQ4816` and vectors. Some saturators have **no**
-  `Try…` sibling, so do not assume a member reports its boundary — the unpaired
-  ones are enumerated at
-  [load-bearing invariants](../../../../src/Puck.Maths/FixedPoint/README.md#load-bearing-invariants).
-- **Ties go to even, and there are exactly three exceptions** — `Exp2`,
-  `Log2` and `Atan2`, which narrow half up. Each says so at the member and the
-  wing argues why (`SinCos` is ties-to-even). Assume ties-to-even everywhere
-  else; do not invent a fourth exception, and do not "correct" one of the three.
-- **Do not reassociate a rounded product.** `INumber<T>` grants capabilities,
-  not a proof that multiplication is associative: `(a·b)·c ≠ a·(b·c)` at some
-  operands over `FixedQ4816`. The fused kernels exist so a whole expression
-  rounds once, and the suite's divergence canaries fail if one is decomposed.
-  Finite-field products are the exception — exact, therefore reassociable.
-- **Do not hand-roll what the library provides.** A second implementation can
-  silently diverge in rounding, overflow, or floor/ceiling convention. Before
-  writing a lerp, clamp, integer square root, GCD, floor division, bit mixer,
-  2×2 integer matrix, continued-fraction step, or rate/remainder carrier,
-  search for it (route through `content-search` in the main `SKILL.md`). If the
-  shape genuinely is missing, add it to the library rather than beside it.
-  Signed floor/ceiling division is the one this tree has re-grown most often,
-  and a hash-bearing caller makes the divergence class determinism-adjacent:
-  route every one through `BinaryIntegerFunctions.FloorDivide`/`CeilingDivide`,
-  which are correct for a negative dividend where the built-in `/` truncates
-  toward zero.
+- **The unpaired saturators** (those with no `Try…` sibling) are enumerated at
+  [load-bearing invariants](../../../../src/Puck.Maths/FixedPoint/README.md#load-bearing-invariants);
+  do not assume a member reports its boundary.
+- **Ties-to-even's three exceptions** (`Exp2`, `Log2`, `Atan2`) each say so at
+  the member, and the wing argues why; `SinCos` is ties-to-even.
+- **`INumber<T>` grants capabilities, not associativity.** The suite's
+  divergence canaries fail if a fused kernel is decomposed into pairwise
+  operations.
+- **Search before hand-rolling** an integer square root, a 2×2 integer matrix
+  or a continued-fraction step as well as the helpers the skill names, and add
+  a missing shape to the library rather than beside it. Signed floor and
+  ceiling division is the helper most often re-grown, and a hash-bearing caller
+  makes a divergence determinism-adjacent: route every one through
+  `BinaryIntegerFunctions.FloorDivide`/`CeilingDivide`, which are correct for a
+  negative dividend where the built-in `/` truncates toward zero.
 - **Bound an unbounded search from inside it, with two clauses.** A search whose
   termination rests on a theorem rather than on a validation — the Selfridge
   parameter walk, the descent to the smallest non-residue — fails by HANGING,
@@ -276,45 +254,12 @@ stable, and never add a path that reproduces old-wrong behaviour.
 
 ## 3. Verify
 
-`tests/Puck.Maths.Tests` is the machine-checked story a `src/Puck.Maths` change
-gets: a three-tier suite of law cases.
-
-**Is a contract claim actually tested?** Every case is declared in
-`tests/Puck.Maths.Tests/laws/<family>.json` with the public members it covers
-and the legs it stands on, and `LawRegistry.cs` (with its per-family partials)
-binds each id to the code that runs it. Member coverage is declared in those rows and waivers live in `Coverage.cs`.
-
-**The quick check: one command.** It is the cheapest way to see a change under
-`src/Puck.Maths` working, whichever wing it touched. The whole run is the
-lead's batch pass; a lane runs one law its brief names
-(`--explicit on --filter-display-name '<law-id>*'`) and otherwise files the run
-as a verification request ([Verify](../SKILL.md#verify)):
-
-```text
-dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release -nodeReuse:false
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build
-```
-
-(The build is its own command: [verification](../../verification/SKILL.md#build-before-you-test)
-says why.) That is the Default tier, the ordinary run. It is
-where structural completeness and evidence declarations are checked directly,
-without any recorded artifact.
-
-**The tier ladder.** Higher tiers are explicit, opted into per run, and are *not* to be
-fired on every change. Their cost is the point: they buy breadth you do not need
-in a change loop.
-
-| Tier | Command | Budget | When |
-|---|---|---|---|
-| **Default** | *(a plain run — no filter)* | ordinary | the quick check for a change |
-| Deep | `--explicit on --filter-trait tier=Deep` | broader | optional breadth, worth it for a rounding change |
-| Exhaustive | `--explicit on --filter-trait tier=Exhaustive` | long | on demand; full-carrier sweeps and expensive finite checks, as classified by `maths-laws` |
-
-**Do not run the `Exhaustive` tier reflexively.** It is long;
-narrow it with `--explicit on --filter-display-name '<law-id>*'` when one law is the question. Run it only
-when the member you touched names it as its gate of record, which
-the law declarations and `Coverage.cs`'s waiver reasons will tell you by
-name. When in doubt, check the waiver rather than running the tier.
+The commands, who runs which tier and when Exhaustive is worth asking for are
+in the skill's [Verify](../SKILL.md#verify); how the law suite is shaped,
+what green means and how documentation gaps are recorded are in
+[`maths-laws`](../../maths-laws/SKILL.md). Every case is declared in
+`tests/Puck.Maths.Tests/laws/<family>.json` with the public members it covers,
+and waivers live in `Coverage.cs`.
 
 To find the cases that cover a member, search the declarations for its name:
 `puck search -M 0 '"Name": "<Member>"' tests/Puck.Maths.Tests/laws`. The row's
@@ -324,28 +269,6 @@ To find the cases that cover a member, search the declarations for its name:
 holds `algebra.*` cases. The wing READMEs' "Verifying changes" sections name the
 families that matter for each wing, for example
 [Algebra → Verifying changes](../../../../src/Puck.Maths/Algebra/README.md#verifying-changes).
-
-**What green means, and does not.** A green battery means no probe failed. It
-does not by itself mean no probe *diverged*: a defect that turns a subject
-predicate uniformly false can spin a search helper rather than trip an
-assertion, which is why every unbounded search whose predicate is a subject
-carries a step budget whose exhaustion is a named failure. Read the exit code
-*and* the section output.
-
-**Land a new public member with its classification.** A law case (a
-`laws/<family>.json` declaration naming the member, bound in `LawRegistry.cs`)
-or a waiver with a reason in `Coverage.WaiverDeclarations`.
-`LawCompletenessTests` validates declared references and waiver reasons without
-a recorded baseline; `LawDeclarationTests` holds declaration/binding parity.
-Authoring the case or the waiver itself belongs to
-[`maths-laws`](../../maths-laws/SKILL.md).
-
-**When documentation and behaviour disagree, correct their owning sources.**
-A structural leg whose citation opens `DOC GAP:` records the precise mismatch
-in its authored law declaration; close it by correcting the doc or code and the leg.
-
-**A changed hash after a deliberate correction is not a failure.** Re-record a
-persisted replay or baseline the correction invalidates when you next run it.
 
 ---
 

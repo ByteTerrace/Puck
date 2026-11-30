@@ -1185,6 +1185,9 @@ public static partial class WorldDefinitionValidator {
 
             return kitNames;
         }
+        if (kits.Count > WorldDefinitionRows.MaxKitRows) {
+            errors.Add(item: $"kits holds {kits.Count} rows, more than the {WorldDefinitionRows.MaxKitRows} a body's kit index can name.");
+        }
 
         for (var index = 0; (index < kits.Count); index++) {
             var kit = kits[index];
@@ -1397,6 +1400,9 @@ public static partial class WorldDefinitionValidator {
     // The look assignment policy (PRESENTATION-ONLY): a table needs a non-empty cycle whose every entry resolves to a
     // declared look name. Reuses the shared row-assignment gate verbatim.
     private static void ValidateLookAssignment(WorldDefinition definition, WorldRowAssignment assignment, HashSet<string> lookNames, List<string> errors) {
+        if (definition.Looks.Count > WorldDefinitionRows.MaxLookRows) {
+            errors.Add(item: $"looks holds {definition.Looks.Count} rows, more than the {WorldDefinitionRows.MaxLookRows} a body's look index can name.");
+        }
         ValidateRowAssignment(
             assignment: assignment,
             definition: definition,

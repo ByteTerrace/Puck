@@ -48,6 +48,10 @@ namespace Puck.World.Authoring;
 /// <param name="CastsShadow">Whether the slot's shapes cast shadows (null = true). A shape whose every slot says false
 /// casts none (<see cref="SdfMaterial.CastsNoShadow"/>): a body that stands between the surfaces and its own light, a
 /// star's ball or a lamp's bulb, lights them instead of shadowing them.</param>
+/// <param name="EmissiveAdaptation">The share, in [0, 1], of the viewing eye's adaptation the slot's emission follows as
+/// it is seen (null = 0, a lamp's emission): one shows the colour at display white under every exposure, as a display's
+/// face reads the same by day and by night. The light the slot casts follows the same share (see
+/// <see cref="SdfMaterial.EmissiveAdaptation"/>).</param>
 public sealed record PaletteEntryDocument(
     [property: DocumentText("a color literal")] string Color,
     float? Emissive,
@@ -73,7 +77,8 @@ public sealed record PaletteEntryDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteToonSelectDocument? ToonSelect = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteFlowDocument? Flow = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShadeReference? Shade = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CastsShadow = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CastsShadow = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? EmissiveAdaptation = null
 ) {
     /// <summary>Gets up to <see cref="CreationDocument.MaxPalettePaints"/> paints, each drawn over the one before; null or
     /// empty paints none. The list is owned (a lattice field's material sits in a cached state row).</summary>

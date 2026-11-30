@@ -594,6 +594,11 @@ public sealed record WorldScreenCarry(
 /// <c>screenMaterials</c>) the face draws its picture through, or <see langword="null"/> for none: the picture as its
 /// source made it, filling the face. Refused on a window, which is an opening rather than a display. Omitted from the wire
 /// when null.</param>
+/// <param name="Adaptation">The share, in [0, 1], of the viewing eye's adaptation the display's picture follows: zero
+/// shows a white picture at <paramref name="Luminance"/> under every exposure, so a dark scene's exposure blows it out as
+/// a camera does; one shows it at display white whatever the exposure, so the display reads the same by day and by
+/// night. The light the picture casts follows the same share, so it keeps its proportion to the picture. Absent is zero.
+/// A screen whose source is a window onto another world ignores it. Omitted from the wire when null.</param>
 public sealed record WorldScreen(
     int Index,
     DocumentVector3 Origin,
@@ -615,7 +620,8 @@ public sealed record WorldScreen(
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null,
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Parent = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Parent = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Adaptation = null
 ) {
     /// <summary>Gets the authored slab from a resolved screen in a placement frame.</summary>
     [JsonIgnore] public WorldScreen? Local { get; private init; }

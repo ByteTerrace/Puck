@@ -364,7 +364,7 @@ public static class SdfIsaHlsl {
             name: "SDF_MAX_SCREEN_SURFACES",
             value: SdfProgramBuilder.MaxScreenSurfaces
         );
-        declarations.Count(name: "SDF_MAX_CLUSTER_LIGHTS", value: 256);
+        declarations.Count(name: "SDF_MAX_CLUSTER_LIGHTS", value: SdfWorldPackage.ClusterLights);
         declarations.Count(name: "SDF_MAX_SHADOW_SLOTS", value: SdfShadowSlots.MaxSlots);
         declarations.Count(name: "SDF_MAX_DISPATCH_GROUPS", value: checked((int)GpuRegion.CopyMaxGroupsPerDimension));
         declarations.Count(name: "SDF_SCREEN_EMISSION_EDGE", value: SdfScreenEmission.Edge);
@@ -399,8 +399,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SURFACE_TILE_EDGE", value: SdfWorldPackage.SurfaceTileEdge);
         declarations.Count(name: "SDF_SHADE_BINS", value: SdfWorldPackage.ShadeBins);
         declarations.Count(name: "SDF_SHADE_TILE_HEADER_WORDS", value: SdfWorldPackage.ShadeTileHeaderWords);
+        declarations.Count(name: "SDF_SHADE_LIGHT_POOL_CURSOR_WORD", value: SdfWorldPackage.ShadeLightPoolCursorWord);
         declarations.Count(name: "SDF_SHADE_TILE_CLUSTER_WORDS", value: SdfWorldPackage.ShadeTileClusterWords);
-        declarations.Count(name: "SDF_SHADE_TILE_LIGHT_POOL_WORDS", value: SdfWorldPackage.ShadeTileLightPoolWords);
         declarations.Count(name: "SDF_SHADE_TILE_SHARE_WORDS", value: SdfWorldPackage.ShadeTileShareWords);
         declarations.Count(name: "SDF_SHADE_TILE_SHARED_LIGHTS", value: SdfWorldPackage.ShadeTileSharedLights);
         declarations.Count(name: "SDF_VIEWS_FILTER_WORDS", value: SdfWorldPackage.ViewsFilterWords);
@@ -586,10 +586,11 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_HISTORY_WINDOW_WORDS", value: SdfWorldPackage.HistoryWindowWords);
         declarations.Count(name: "SDF_TEMPORAL_PERIOD", value: SdfWorldPackage.TemporalPeriod);
         declarations.Tuning(name: "SDF_HISTORY_WEIGHT_CAP", value: SdfWorldPackage.TemporalPeriod);
-        declarations.Section(title: "The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile and the tile's edge in pixels.");
+        declarations.Section(title: "The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile, the tile's edge in pixels and the words of the evaluation count past the field colours.");
         declarations.Count(name: "SDF_FIELD_ENTRY_ROWS", value: SdfWorldPackage.FieldEntryRows);
         declarations.Count(name: "SDF_FIELD_TILE_ENTRIES", value: SdfWorldPackage.FieldTileEntries);
         declarations.Count(name: "SDF_FIELD_TILE_EDGE", value: SdfWorldPackage.FieldTileEdge);
+        declarations.Count(name: "SDF_FIELD_COUNTER_WORDS", value: SdfWorldPackage.FieldCounterWords);
         declarations.Section(title: "The glass sums the glass raster pass accumulates and the glass shading pass reads, the glass pool's slots (frame/sdf-glass.hlsli) and the glass tiles' layout (frame/sdf-glass-tiles.hlsli).");
         declarations.Count(name: "SDF_GLASS_SUM_WORDS", value: SdfWorldPackage.GlassSumWords);
         declarations.Count(name: "SDF_GLASS_TILE_HEADER_WORDS", value: SdfWorldPackage.GlassTileHeaderWords);
@@ -606,7 +607,6 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_GLASS_LAYERS", value: SdfWorldPackage.GlassLayers);
         // Raster encodes these integers and compute decodes them. Raster pipelines are composition-owned and do not
         // hot reload with the compute kernels, so their shared encoding scale must remain in the interface stamp.
-        declarations.Real(name: "SDF_GLASS_SUM_SCALE", value: SdfWorldPackage.GlassSumScale);
         declarations.Real(name: "SDF_GLASS_DEPTH_DISTANCE_SCALE", value: SdfWorldPackage.GlassDepthDistanceScale);
         declarations.Real(name: "SDF_GLASS_ABSORPTION_SCALE", value: SdfWorldPackage.GlassAbsorptionScale);
         declarations.Section(title: "The flow layer's clock period in seconds (SdfFlow.ClockPeriodSeconds) and its control word (SdfAppearance.FlowLaneMask, SdfAppearance.FlowWorldFrame, SdfAppearance.FlowCoverageLaneShift).");

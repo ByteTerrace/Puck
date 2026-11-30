@@ -9,6 +9,7 @@
 | `color` | `#RRGGBB` or `state.<row>[.<key>]` | required | linear-RGB albedo; also the metallic reflectance tint |
 | `emissive` | finite ≥ 0 | 0 | `albedo × emissive` added after shading, so it glows through shadow |
 | `emissiveLane` | [0, 7] or a world lane's name | absent | scales `emissive` by `saturate(lane)` at shading time ([render lanes](#render-lanes): 0 to 3 a body's own, 4 to 7 the world's); absent keeps `emissive` static. A body lane on a placement without lanes reads zero and stays dark |
+| `emissiveAdaptation` | [0, 1] | 0 | the share of the eye's adaptation the seen emission follows (`sdfEmissionAdaptationGain`): 0 a lamp's nits under every exposure, 1 the colour at display white whatever the exposure, so a display's glass reads alike by day and night. The light it casts follows the same share, keeping its proportion to what the glass shows. The standard's displays take `displayAdaptation` (`worlds/standard/displays.puck`) |
 | `specular` | finite ≥ 0 | 0 | dielectric reflectance at normal incidence. With `metal` also 0 the GGX term is skipped entirely |
 | `roughness` | [0, 1] | 0.202 | 0 is a mirror-tight highlight, 1 the broadest lobe |
 | `sheen` | [0, 1] | 0 | fresnel edge lift multiplied into the lit color — a painted catch along a bevel, never a halo |
@@ -24,7 +25,7 @@
 | `inset` | see below | absent | |
 | `paints` | see below | absent | |
 
-`roughness`, `sheen`, `metal`, `coat`, `wrap`, and `soften` are refused **by
+`roughness`, `sheen`, `metal`, `coat`, `wrap`, `soften` and `emissiveAdaptation` are refused **by
 name** outside [0, 1], and `emissiveLane` outside [0, 7]. There is no `shininess` member; it is refused as unmapped.
 A palette slot has no `bounce` member either; it is refused as unmapped, and
 `fill` is the artistic tint. A light's `bounce` is a separate transport gain.

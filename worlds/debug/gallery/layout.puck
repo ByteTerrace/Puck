@@ -30,7 +30,7 @@ function galleryWorld(x, y, z) = galleryAt(galleryFrame, [x, y, z])
 //   lifts         the two glass lifts, their shafts, cars and landings (lifts.puck)
 //   displays      the shape displays on level 0, their consoles and the exhibit tour (../shapes.puck)
 //   tree          the central tree, its walkway and where its branches land (tree.puck)
-//   climbingWall  the east wall's climb from the nave to level 3's ledge (climbing-wall.puck)
+//   climbingWall  the east wall's climb from the nave's floor to the ceiling (climbing-wall.puck)
 //   stewards      the four crew on level 0 who give a visitor its size back (stewards.puck)
 //   holiday       the holiday firs on the showcase rows (holiday.puck)
 //   toybox        level 1's twelve deck stations (toybox.puck)
@@ -259,7 +259,9 @@ let archXs = map(range(0, 7), i => (15 + ((2 * archSpan) * i)))
 // balcony on every level, from the hall's floor to level 3. The shaft fills the bay between its two piers' feet
 // (`liftShaftHalf` either side of the bay's centre) and reaches `liftShaftBack` behind the car's centre; the car's
 // centre stands `liftCarFromEdge` in from the edge, so its platform's front lies a few centimetres short of the landing's
-// sill. Each row is a car: `key` its cells' key in the lift's rows (gallery.puck), `edge` and `out` the balcony edge it
+// sill. The east wall steps forward to meet each shaft's side as a core `liftShaftDeep` deep (`liftCoreBox`), so a shaft
+// stands flush against the building on two sides: the balcony edge its doors open onto and the core beside it.
+// Each row is a car: `key` its cells' key in the lift's rows (gallery.puck), `edge` and `out` the balcony edge it
 // opens onto and the way out across it (+1 north, -1 south), and `yaw` the car's turn, which faces its door out.
 // Riding to level 1 shrinks a rider and riding away grows it back: each shaft is a stretch of level 1's size field
 // (wonder.puck). A point of a car's own frame (x across the cab, z toward its back, y up from the ground) is stood in
@@ -267,6 +269,7 @@ let archXs = map(range(0, 7), i => (15 + ((2 * archSpan) * i)))
 let liftShaftHalf = ((3 * galleryTile) / 2)
 let liftCarFromEdge = 1.74
 let liftShaftBack = 2.01
+let liftShaftDeep = (liftCarFromEdge + liftShaftBack)
 let liftBay = (galleryBays - 1)
 let galleryLifts = [
   { id: "north", key: 0, x: bayX(liftBay), z: (naveNorth - liftCarFromEdge), edge: naveNorth, out: 1, yaw: 180 }
@@ -280,6 +283,8 @@ function liftShaftBox(car) = {
   z0: minimum(liftPoint(car, [0, 0, (0 - liftCarFromEdge)])[2], liftPoint(car, [0, 0, liftShaftBack])[2])
   z1: maximum(liftPoint(car, [0, 0, (0 - liftCarFromEdge)])[2], liftPoint(car, [0, 0, liftShaftBack])[2])
 }
+// A shaft's core: the plan rectangle between its side and the east wall, as deep as the shaft.
+function liftCoreBox(car) = (liftShaftBox(car) with { x0: (car.x + liftShaftHalf), x1: galleryEast })
 // The controls' hooks: one control point a car and landing, where a lift's panel stands and a press calls the car
 // there. Each is in the car's own frame beside its landing door, on the shaft's front facing the landing, at
 // `liftPanelHeight` over the floor: `at` its plan point, `yaw` the way it faces, and `reach` the box before it a body
@@ -347,17 +352,17 @@ function galleryPortalClear(at) = (count(
 let bayWidth = 3.2
 let bayHeight = 3.1
 let baySill = 0.6
-// The nave's end wall is the tallest, most glazed wall (the owner's ruling): the climbing wall rises up its middle bay
-// from the floor to the ceiling, and either side of it a wide, tall bay of clear glass passes through levels 0 and 1
-// and a stained-glass bay through levels 2 and 3, a slim pier between each lower pair.
-let tallBayWidth = 5
+// The nave's end wall is the tallest, most glazed wall (the owner's ruling), in five parts across the nave that never
+// overlap: a lift's shaft in each corner, the climbing wall up the middle from the floor to the ceiling, and between
+// each shaft and the wall a tall bay one window bay wide, clear glass through levels 0 and 1 and stained glass through
+// levels 2 and 3. `tallBayZs` are the two bays' centres, each midway between its shaft's back and the wall's frame, and
+// `tallBayTiers` the levels each tier of them starts on.
+let tallBayWidth = bayWidth
 let tallBayHeight = 7.3
-// The end wall is an arcade of its own: three bays of six tiles span it exactly from the south arcade's row to the
-// north's, the middle one on the nave's axis and the climbing wall's, so its corner piers are the side arcades' last.
-// `tallBayZs` are the two side bays' centres, and `tallBayTiers` the levels each tier of them starts on: clear glass
-// on level 0 and stained glass on level 2.
-let tallBayPitch = ((arcadeNorth - arcadeSouth) / 3)
-let tallBayZs = [(naveMid - tallBayPitch), (naveMid + tallBayPitch)]
+let tallBayZs = map(
+  [-1, 1],
+  side => (naveMid + (side * (((climbWallFrameHalf + ((naveNorth - naveSouth) / 2)) - liftShaftDeep) / 2)))
+)
 let tallBayTiers = [{ level: 0, stained: false }, { level: 2, stained: true }]
 
 // The bays of each face by level, as the centre of each along its face. The south face's are the west wing's (the
@@ -373,15 +378,23 @@ function northBays(level) = filter(
   map(range(0, 15), i => (2 + (4 * i))),
   at => ((level != galleryPortalLevel) or galleryPortalClear(at))
 )
-// The west face's level 0 holds the entrance across the nave's middle; above it the bridge's bays run the nave's width.
-let bridgeBays = map(range(0, 4), i => (naveSouth + 2.5 + (5 * i)))
+// The end faces' bays. A corner stair's window stands on the middle of its well (`stairBay`), so the stair climbs past
+// its own window and the two of an end face mirror each other about the nave's axis; the plain wall between a well and
+// the nave's edge holds the level's light switch and takes a well's rail. The west face's level 0 holds the entrance
+// across the nave's middle, with one bay north of it; above it the bridge's four bays stand 5 m apart about the nave's
+// axis, so they sit square over the entrance and that bay.
+function stairBay(id) = stairCentreZ(galleryStair(id))
+let bridgeBays = map(range(0, 4), i => (naveMid + (5 * (i - 1.5))))
 let westBays = [
-  [3.2, (naveNorth - 2.5), northAisleMid]
-  concat([3.2], bridgeBays, [northAisleMid])
-  concat([3.2], bridgeBays, [northAisleMid])
-  concat(bridgeBays, [northAisleMid])
+  [stairBay("south-west"), bridgeBays[3], stairBay("north-west")]
+  concat([stairBay("south-west")], bridgeBays, [stairBay("north-west")])
+  concat([stairBay("south-west")], bridgeBays, [stairBay("north-west")])
+  concat(bridgeBays, [stairBay("north-west")])
 ]
-let eastBays = [[northAisleMid], [4.4, northAisleMid], [4.4, northAisleMid], [4.4, northAisleMid]]
+let eastBays = concat(
+  [[stairBay("north-east")]],
+  map(range(1, 4), k => [stairBay("south-east"), stairBay("north-east")])
+)
 
 // The painting wing: level 0's south aisle from x 30 to the east wall. Three fins stand out from
 // the south wall, each 4.2 m long: at x 30, at x 44.3, and against the west side of the south-east stair's well, which
@@ -419,7 +432,7 @@ let labWingPlan = [
   }
   {
     id: "climbing", bay: 2, row: labWingRow, open: true, document: "labs/climbing"
-    title: "CLIMBING LAB", note: "The Moth's climb on holdable faces, the gallery's rope net, and its climbing wall from the floor to a ledge."
+    title: "CLIMBING LAB", note: "The Moth's climb on holdable faces, the gallery's rope net, and its climbing wall as far up as a ledge to pull onto."
   }
   {
     id: "light", bay: 3, row: labWingRow, open: true, document: "labs/light"
@@ -770,13 +783,12 @@ let toyboxMothValley = toyboxTitleOf("moth-valley.hgd.puck")
 
 // The central tree (tree.puck): a giant tree at the hall's exact centre, bay 6 (the middle rest bay) on the nave's
 // centre row, its trunk filling the nine tiles a display's pad does. A spiral of treads climbs its trunk, and two
-// branches reach each of levels 1 to 3, one to each balcony edge in the tree's bay: level 1's through a gate in that
-// bay's lattice panel (shell.puck), level 2's through a gap in its balustrade, level 3's onto its open edge.
+// branches reach each of levels 1 to 3, one to each balcony edge: level 1's to the magic barrier in its bay's arch, and
+// levels 2 and 3's each through a doorway in its bay's balustrade (shell.puck).
 // Each branch lands at its own place along its edge (`x` in each `treeLimbs` row), so the canopy reaches out across the
 // hall instead of every branch meeting the trunk's bay: a symmetric asymmetry, each level's pair a half turn of the
 // other about the tree (one lands west of the trunk on one side, the other as far east on the other), and the levels
-// alternating which side reaches west, so the canopy spirals. Level 2's land on a balustrade length's middle (shell.puck's
-// 4 m lengths centre on 14 + 4i), so each gap leaves a tile of balustrade either side.
+// alternating which side reaches west, so the canopy spirals.
 let treeBay = 6
 let treeX = bayX(treeBay)
 let treeZ = naveMid
@@ -823,10 +835,10 @@ let treeLimbs = [
 function treeLanding(level, side) = filter(treeLimbs, b => ((b.level == level) and (b.side == side)))[0].x
 function bayOf(x) = floor(((x - pierX(0)) / arcadePitch))
 // Every branch lands at a bay's centre, midway between two piers, so it never meets a pier and its doorway (levels 2 and
-// 3) or magic barrier (level 1) fills the bay. A doorway's clear opening, metres, and the balustrade either side of it.
+// 3) or magic barrier (level 1) fills the bay. A doorway's clear opening and its posts, metres; the balustrade either
+// side of it runs from the doorway's post to the bay's pier's foot (shell.puck's `shellDoorRuns`).
 let treeDoorWidth = 2
 let treeDoorPost = 0.22
-let treeDoorSide = (((arcadePitch - 1) - (treeDoorWidth + (2 * treeDoorPost))) / 2)
 let treeTreadCount = (treeLimbs[(length(treeLimbs) - 1)].tread + 1)
 // Level 1's walk ends on the balcony strip between the edge and the branch's magic barrier in the arcade's plane
 // (shell.puck), which holds a body without a pass; levels 2 and 3 walk on through their doorways into the aisle.
@@ -887,62 +899,35 @@ function treeBranchAt(b, t) = (let p = quadraticPoint(treeBranchA(b), treeBranch
   (treeZ - p[2])
 ])
 
-// The climbing wall (climbing-wall.puck): a face `climbWallWidth` across in the middle bay of the nave's east end wall
-// (the owner's ruling), on the nave's axis, facing west down the hall with the whole nave open before it, so a visitor
-// walking in at the entrance looks straight at it. It rises from the nave's floor to level `climbWallLevel`, where its
-// ledge is the east walkway, and its sandstone carries on above the ledge to the ceiling as a headwall nothing holds. The
-// lifts' shafts stand either side of it at the balcony edges, and the stained-glass bays high either side of it.
+// The climbing wall (climbing-wall.puck): a face `climbWallWidth` across in the middle of the nave's east end wall (the
+// owner's ruling), on the nave's axis, facing west down the hall with the whole nave open before it, so a visitor
+// walking in at the entrance looks straight at it. It rises from the nave's floor to the ceiling as one face nothing
+// crosses, a tall bay either side of it and a lift's shaft in the corner beyond each.
 //
-// The wall stands `climbWallDepth` deep in front of the east wall, its back against it, so its ledge (the frame's
-// coping, level with the floor it tops out at) is deep enough for a mantle to set a body down on it whole: the climb's
-// mantle carries a body 0.8 m in from where it hangs, one body radius off the face, so it lands 0.45 m past the face
-// with its capsule reaching 0.35 m either side, all of it on the ledge and clear of the headwall. Before the face a pad
+// The wall stands `climbWallDepth` deep in front of the east wall, its back against it. Before the face a pad
 // `climbWallPad.depth` deep catches a fall, reaching past the frame on each side; the face stands on the pad, and the
 // frame on the floor. A point on the face is `u` metres across from its middle toward the face's own right (south, as a
 // climber facing the wall sees it on the left) and `v` up from its foot.
-let climbWallLevel = 3
 let climbWallZ = naveMid
 let climbWallYaw = 90
 let climbWallWidth = 4
 let climbWallDepth = 1.1
 let climbWallThickness = 0.2
-let climbWallCoping = 0.3
+let climbWallCheek = 0.2
 let climbWallPad = { width: 5, depth: 2.5, height: 0.25 }
 // The climbing plane's line in the plan (the face's front along x, where a climber's hands go), the pad's top, the
-// ledge's top and the face's height from the pad to the coping.
+// wall's top under the ceiling and the face's height between the two.
 let climbWallFace = (galleryEast - climbWallDepth)
 let climbWallFoot = (galleryFloor[0] + climbWallPad.height)
-let climbWallTop = galleryFloor[climbWallLevel]
-let climbWallFaceHeight = ((climbWallTop - climbWallFoot) - climbWallCoping)
-// The headwall over the ledge, from the ledge to level 3's ceiling, flat against the east wall.
-let climbWallHeadwall = (galleryCeiling[climbWallLevel] - climbWallTop)
-// The frame's half width across the face: the face, its cheeks and the coping's nose (the standard's climbingFrame).
-let climbWallFrameHalf = ((climbWallWidth / 2) + 0.26)
+let climbWallTop = galleryCeiling[3]
+let climbWallFaceHeight = (climbWallTop - climbWallFoot)
+// The frame's half width across the face: the face and its cheeks (the standard's climbingFrame).
+let climbWallFrameHalf = ((climbWallWidth / 2) + climbWallCheek)
 // A point `out` metres in front of the face at face coordinate (u, v), in the plan.
 function climbWallOff(u, v, out) = [(climbWallFace - out), (climbWallFoot + v), (climbWallZ - u)]
 function climbWallAt(u, v) = climbWallOff(u, v, 0)
-// Where a climb starts and ends: on the pad before the face's middle, a step out from it; on the ledge, a body's stance
-// in from the face where the climb's mantle sets it down; and on level 3's north gallery, along the walkway past the
-// north lift's shaft.
+// Where a climb starts: on the pad before the face's middle, a step out from it.
 let climbWallStart = climbWallOff(0, 0, 0.7)
-let climbWallSummit = [(climbWallFace + 0.5), climbWallTop, climbWallZ]
-let climbWallLanding = [(galleryEast - (climbWallDepth / 2)), climbWallTop, (naveNorth + 1.2)]
-// The east walkway on level 3 the ledge belongs to: a strip `climbWallDepth` deep along the east wall across the nave's
-// end, from the south gallery to the north one behind the lifts' shafts, its void edge railed but where the climb tops
-// out over the frame's coping. `climbWalkPieces` are its two stretches either side of the frame, and `climbWalkRails`
-// its balustrade's lengths along them, laid from the frame outward, the last a tile's length at the gallery's edge.
-let climbWalkPieces = [
-  { id: "walk-south", x0: climbWallFace, x1: galleryEast, z0: naveSouth, z1: (climbWallZ - climbWallFrameHalf) }
-  { id: "walk-north", x0: climbWallFace, x1: galleryEast, z0: (climbWallZ + climbWallFrameHalf), z1: naveNorth }
-]
-let climbWalkRails = flatMap([-1, 1], side => concat(
-  map(range(0, 2), i => {
-    id: $"walk-{side}-{i}"
-    z: (climbWallZ + (side * (climbWallFrameHalf + 2 + (4 * i))))
-    short: 0
-  }),
-  [{ id: $"walk-{side}-end", z: (climbWallZ + (side * (((naveNorth - naveSouth) / 2) - (galleryTile / 2)))), short: 3 }]
-))
 
 // The doorways in the balustrades of levels 2 and 3, each filling a bay's balcony edge where something meets the floor
 // from over the void: the tree's branches on those levels (`treeLimbs`). Each is { level, side, x }, `x` the bay's

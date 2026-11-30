@@ -240,7 +240,7 @@ public static partial class WorldFederationCodec {
         var bodyColor = reader.ReadFiniteVector(field: $"snapshot entity {ordinal} body color");
         var active = reader.ReadBoolean();
         var kit = reader.ReadByte();
-        var look = reader.ReadByte();
+        var look = reader.ReadUInt16();
         var continuityHead = reader.ReadByte();
         var continuityKind = ContinuityKindOf(head: continuityHead);
 
@@ -935,7 +935,7 @@ public static partial class WorldFederationCodec {
         writer.WriteFixedQuaternion(value: route.Orientation);
         writer.WriteVector(value: route.BodyColor);
         writer.WriteByte(value: route.Kit);
-        writer.WriteByte(value: route.Look);
+        writer.WriteUInt16(value: route.Look);
         writer.WriteFixed(value: route.TravelTurn);
         writer.WriteNullableString(value: route.PlacementId);
         writer.WriteBlock(value: DocumentLeaf(payload: [], tier: tier, version: route.Version));
@@ -1018,7 +1018,7 @@ public static partial class WorldFederationCodec {
         writer.WriteVector(value: entry.BodyColor);
         writer.WriteBoolean(value: entry.Active);
         writer.WriteByte(value: entry.Kit);
-        writer.WriteByte(value: entry.Look);
+        writer.WriteUInt16(value: entry.Look);
         var continuityHead = ContinuityHead(continuity: entry.Continuity);
 
         writer.WriteByte(value: continuityHead);
@@ -1668,7 +1668,7 @@ public static partial class WorldFederationCodec {
         var orientation = reader.ReadFixedQuaternion();
         var bodyColor = reader.ReadFiniteVector(field: "route body color");
         var kit = reader.ReadByte();
-        var look = reader.ReadByte();
+        var look = reader.ReadUInt16();
         var travelTurn = WorldWireLeaves.ReadTravelTurn(
             field: "route travel turn",
             reader: ref reader

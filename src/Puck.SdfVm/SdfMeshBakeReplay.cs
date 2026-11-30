@@ -1,0 +1,267 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Puck.Abstractions.Gpu;
+using Puck.Shaders;
+
+namespace Puck.SdfVm;
+
+/// <summary>
+/// Runs the mesh bake's gradient kernel again on a captured batch (<see cref="SdfMeshBakeCapture"/>) and compares its
+/// samples with the CPU's: the one-kernel harness that tells a kernel's own error from a compiler's. Every buffer the
+/// kernel reads is the captured one, bound where the bake interface (<see cref="SdfWorldInterfaces.MeshBakeLayout"/>)
+/// places it; every other member binds a zeroed buffer, a cleared 1×1 image or a nearest sampler, which the gradient
+/// kernel does not read except the glyph atlas a glyph's lattice samples (the capture's note says whether the World bound
+/// one), and no lattice the CPU answers holds a glyph.
+/// </summary>
+public static class SdfMeshBakeReplay {
+    // The bytes of each buffer a member the kernel does not read binds, and of the work counters, which the captured
+    // pass block disables.
+    private const ulong FillerBytes = 1UL << 16;
+    // The poisoned tail after each buffer's bound range.
+    private const ulong PoisonBytes = 1UL << 20;
+
+    /// <summary>Dispatches the gradient kernel once over the captured batch and reads back the samples it wrote.</summary>
+    /// <param name="services">The device's services.</param>
+    /// <param name="capture">The captured batch.</param>
+    /// <param name="bytecode">The gradient kernel's bytecode for the device's backend, compiled against this build's
+    /// bake interface.</param>
+    /// <param name="poison">The word every buffer the kernel reads is followed by, past the range bound to it, so a read
+    /// past a binding's end reads it; <see langword="null"/> allocates each buffer at its bound size alone.</param>
+    /// <returns>The samples, in the capture's <see cref="SdfMeshBakeCapture.DeviceSamples"/> layout; a lattice the kernel
+    /// does not write (one without gradients) reads zero.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="services"/>, <paramref name="capture"/> or
+    /// <paramref name="bytecode"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidDataException">The capture lacks a section the dispatch reads.</exception>
+    public static byte[] Run(GpuDeviceServices services, SdfMeshBakeCapture capture, byte[] bytecode, uint? poison = null) {
+        ArgumentNullException.ThrowIfNull(argument: services);
+        ArgumentNullException.ThrowIfNull(argument: capture);
+        ArgumentNullException.ThrowIfNull(argument: bytecode);
+
+        var layout = SdfWorldInterfaces.MeshBakeLayout;
+        var description = SdfWorldTables.PipelineLayouts.Specs[((int)SdfKernel.MeshBakeGradient)].Description;
+        var sampleBytes = (ulong)capture[SdfMeshBakeCapture.DeviceSamples].LongLength;
+        var groups = BinaryPrimitives.ReadUInt32LittleEndian(source: capture[SdfMeshBakeCapture.Groups]);
+        var owned = new List<IDisposable>();
+        var bindings = services.Bindings;
+        var sampler = (nint)0;
+        var pool = (nint)0;
+
+        // The bytes each buffer binds, which a poisoned buffer's allocation runs past.
+        var bound = new Dictionary<IGpuBuffer, ulong>(comparer: ReferenceEqualityComparer.Instance);
+
+        IGpuStorageBuffer Upload(byte[] bytes, string part) {
+            var size = Math.Max(val1: (ulong)bytes.LongLength, val2: 16UL);
+            var buffer = services.BufferFactory.CreateHostVisible(name: Name(part: part), sizeBytes: (size + ((poison is null) ? 0UL : PoisonBytes)), usage: GpuBufferUsage.Storage);
+
+            owned.Add(item: buffer);
+            bound[buffer] = size;
+            buffer.Write<byte>(data: bytes);
+            if (poison is { } word) {
+                var tail = new uint[((buffer.SizeBytes - (ulong)bytes.LongLength) / sizeof(uint))];
+
+                Array.Fill(array: tail, value: word);
+                buffer.Write<uint>(data: tail, destinationOffsetBytes: (ulong)bytes.LongLength);
+            }
+            return buffer;
+        }
+
+        try {
+            var buffers = new Dictionary<string, IGpuBuffer>(comparer: StringComparer.Ordinal) {
+                [SdfWorldPackage.ProgramWords] = Upload(bytes: capture[SdfMeshBakeCapture.ProgramWords], part: "program-words"),
+                [SdfWorldPackage.DynamicTransforms] = Upload(bytes: capture[SdfMeshBakeCapture.DynamicTransforms], part: "dynamic-transforms"),
+                [SdfWorldPackage.SampledValues] = Upload(bytes: capture[SdfMeshBakeCapture.SampledValues], part: "sampled-values"),
+                [SdfWorldPackage.MeshBakePoints] = Upload(bytes: capture[SdfMeshBakeCapture.Points], part: "points"),
+                [SdfWorldPackage.InstanceMasks] = Upload(bytes: capture[SdfMeshBakeCapture.InstanceMasks], part: "instance-masks"),
+                [ShaderWorkCounters.Buffer] = Upload(bytes: new byte[FillerBytes], part: "work-counters"),
+            };
+            var samples = services.BufferFactory.CreateHostVisible(name: Name(part: "samples"), sizeBytes: Math.Max(val1: sampleBytes, val2: 16UL), usage: GpuBufferUsage.Storage);
+
+            var readback = services.BufferFactory.CreateReadback(name: Name(part: "samples readback"), sizeBytes: Math.Max(val1: sampleBytes, val2: 16UL));
+
+            owned.Add(item: samples);
+            owned.Add(item: readback);
+            samples.Write<byte>(data: new byte[samples.SizeBytes]);
+            buffers[SdfWorldPackage.MeshBakeSamplesWritten] = samples;
+
+            var filler = Upload(bytes: new byte[FillerBytes], part: "filler");
+            // A constant buffer's view is a whole number of 256-byte rows.
+            var passBlock = capture[SdfMeshBakeCapture.PassBlock];
+            var block = Upload(bytes: [.. passBlock, .. new byte[((passBlock.Length + 255) & ~255) - passBlock.Length]], part: "pass-block");
+            var image = services.ImageFactory.Create(format: GpuPixelFormat.R8G8B8A8Unorm, height: 1, name: Name(part: "image-filler"), usage: (GpuImageUsage.Sampled | GpuImageUsage.Storage), width: 1);
+
+            owned.Add(item: image);
+            sampler = bindings.CreateSampler(filter: GpuSamplerFilter.Nearest);
+            pool = bindings.CreatePool(name: Name(part: "sets"), sizes: GpuDescriptorPoolSizes.ForGroups(groups: [.. description.Layout!.Groups]));
+
+            using var module = services.ShaderModuleFactory.Create(bytecode: bytecode, stage: GpuShaderStage.Compute);
+            using var pipeline = services.PipelineFactory.Create(computeShaderModule: module, description: description, name: Name(part: "gradient"));
+            using var commands = services.CommandPoolFactory.Create(name: Name(part: "commands"));
+            var recorder = services.Recorder;
+            var command = commands.CommandBufferHandle;
+            var sets = new List<(uint Set, nint Handle)>();
+
+            foreach (var group in layout.Groups) {
+                var set = bindings.AllocateSet(descriptorSetLayoutHandle: pipeline.GroupLayoutHandles[((int)group.Set)], name: Name(part: $"set {group.Set}"), poolHandle: pool);
+
+                sets.Add(item: (group.Set, set));
+                if (group.BlockTypeName is not null) {
+                    var blockBuffer = ((group.Group == ShaderInterfaceGroup.Pass) ? block : filler);
+
+                    bindings.WriteConstantBuffer(arrayElement: 0, binding: group.Bindings[0].Binding, bufferHandle: blockBuffer.BufferHandle, bufferSize: Math.Min(val1: blockBuffer.SizeBytes, val2: ((group.BlockSizeBytes + 255UL) & ~255UL)), descriptorSetHandle: set);
+                }
+                foreach (var resource in group.Resources) {
+                    var count = group.Bindings.First(predicate: binding => (binding.Binding == resource.Binding)).Count;
+
+                    for (var element = 0U; (element < Math.Max(val1: count, val2: 1U)); element++) {
+                        switch (resource.Kind) {
+                            case GpuBindingKind.ReadOnlyBuffer or GpuBindingKind.ReadWriteBuffer:
+                                var buffer = buffers.GetValueOrDefault(key: resource.Member.Name, defaultValue: filler);
+
+                                bindings.WriteBuffer(arrayElement: element, binding: resource.Binding, bufferHandle: buffer.BufferHandle, bufferSize: bound.GetValueOrDefault(key: buffer, defaultValue: buffer.SizeBytes), descriptorSetHandle: set,
+                                    elementStride: (resource.Member.Structure?.SizeBytes ?? resource.Member.Type!.Value.SizeBytes()), kind: resource.Kind);
+                                break;
+                            case GpuBindingKind.ConstantBuffer:
+                                bindings.WriteConstantBuffer(arrayElement: element, binding: resource.Binding, bufferHandle: filler.BufferHandle, bufferSize: filler.SizeBytes, descriptorSetHandle: set);
+                                break;
+                            case GpuBindingKind.SampledImage:
+                                bindings.WriteSampledImage(arrayElement: element, binding: resource.Binding, descriptorSetHandle: set, imageViewHandle: image.ImageViewHandle);
+                                break;
+                            case GpuBindingKind.StorageImage:
+                                bindings.WriteStorageImage(arrayElement: element, binding: resource.Binding, descriptorSetHandle: set, imageViewHandle: image.ImageViewHandle);
+                                break;
+                            case GpuBindingKind.Sampler:
+                                bindings.WriteSampler(arrayElement: element, binding: resource.Binding, descriptorSetHandle: set, samplerHandle: sampler);
+                                break;
+                            default:
+                                throw new NotSupportedException(message: $"The bake interface's member '{resource.Member.Name}' binds a {resource.Kind}, which the replay does not fill.");
+                        }
+                    }
+                }
+            }
+
+            recorder.BeginCommandBuffer(commandBufferHandle: command);
+            // The image is General for a storage binding and read as sampled there too, as the tables' fillers are.
+            recorder.TransitionImageLayout(commandBufferHandle: command, destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
+                imageHandle: image.ImageHandle, newLayout: GpuImageLayout.General, oldLayout: GpuImageLayout.Undefined, sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe);
+            recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: pipeline.Handle);
+            foreach (var (group, set) in sets) {
+                recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: group, pipelineLayoutHandle: pipeline.LayoutHandle);
+            }
+            recorder.Dispatch(commandBufferHandle: command, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
+            GpuReadbackCopy.Record(recorder: recorder, commandBuffer: command, source: samples, sourceAccess: GpuAccess.ShaderWrite, sourceStage: GpuStage.ComputeShader, destination: readback, sizeBytes: sampleBytes);
+            recorder.EndCommandBuffer(commandBufferHandle: command);
+            services.QueueSubmitter.SubmitAndWait(commandBufferHandles: [command]);
+
+            var result = new byte[sampleBytes];
+
+            readback.Read(destination: result);
+            return result;
+        } finally {
+            if (pool != 0) { bindings.DestroyPool(poolHandle: pool); }
+            if (sampler != 0) { bindings.DestroySampler(samplerHandle: sampler); }
+            for (var index = (owned.Count - 1); (index >= 0); index--) { owned[index].Dispose(); }
+        }
+    }
+
+    /// <summary>Compares a run's samples with the CPU's over every lattice of the capture the CPU answered. A sample
+    /// mismatches when it is not finite, when its distance misses by more than <paramref name="distanceTolerance"/>, when
+    /// it is an error sample (a distance of exactly +0 with a zero gradient where the CPU's is not), or when its
+    /// gradient's direction misses the CPU's by more than <paramref name="gradientTolerance"/>. The kernel's gradient is
+    /// exact (forward mode) where the CPU's is a four-tap difference, so near a crease their directions part by the
+    /// taps' blend; the direction tolerance absorbs that, the distance and error-sample counts do not need to.</summary>
+    /// <param name="capture">The captured batch.</param>
+    /// <param name="samples">The run's samples, in the capture's layout.</param>
+    /// <param name="distanceTolerance">The largest distance miss that matches, in metres.</param>
+    /// <param name="gradientTolerance">The largest distance between the two gradients' unit directions that matches.</param>
+    /// <returns>The comparison.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="capture"/> or <paramref name="samples"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="samples"/> is not as long as the capture's samples.</exception>
+    public static SdfMeshBakeReplayComparison Compare(SdfMeshBakeCapture capture, byte[] samples, float distanceTolerance = 1e-3f, float gradientTolerance = 0.05f) {
+        ArgumentNullException.ThrowIfNull(argument: capture);
+        ArgumentNullException.ThrowIfNull(argument: samples);
+
+        var oracle = capture[SdfMeshBakeCapture.OracleSamples];
+
+        if (samples.Length != oracle.Length) { throw new ArgumentException(message: $"The run wrote {samples.Length} bytes where the capture holds {oracle.Length}.", paramName: nameof(samples)); }
+
+        var rows = capture[SdfMeshBakeCapture.Lattices];
+        var (compared, mismatched, distances, gradients, nonFinite, errors) = (0L, 0L, 0L, 0L, 0L, 0L);
+        var (worstDistance, worstGradient) = (0f, 0f);
+        var lattices = new List<string>();
+
+        for (var row = 0; ((row + 20) <= rows.Length); row += 20) {
+            var offset = BinaryPrimitives.ReadInt32LittleEndian(source: rows.AsSpan(start: row));
+            var count = BinaryPrimitives.ReadInt32LittleEndian(source: rows.AsSpan(start: (row + 4)));
+            var mode = BinaryPrimitives.ReadInt32LittleEndian(source: rows.AsSpan(start: (row + 8)));
+            var answered = (BinaryPrimitives.ReadInt32LittleEndian(source: rows.AsSpan(start: (row + 12))) != 0);
+            var selector = BinaryPrimitives.ReadInt32LittleEndian(source: rows.AsSpan(start: (row + 16)));
+
+            if (!answered || (mode != 3)) { continue; }
+
+            var bytes = (count * 4 * sizeof(float));
+            var device = MemoryMarshal.Cast<byte, float>(span: samples.AsSpan(start: offset, length: bytes));
+            var cpu = MemoryMarshal.Cast<byte, float>(span: oracle.AsSpan(start: offset, length: bytes));
+            var deviceGradients = MemoryMarshal.Cast<float, Vector3>(span: device[count..]);
+            var cpuGradients = MemoryMarshal.Cast<float, Vector3>(span: cpu[count..]);
+            var missed = 0;
+
+            for (var local = 0; (local < count); local++) {
+                var distanceMiss = MathF.Abs(x: (device[local] - cpu[local]));
+                var axisMiss = Vector3.Distance(value1: Direction(gradient: deviceGradients[local]), value2: Direction(gradient: cpuGradients[local]));
+                var finite = (float.IsFinite(f: device[local]) && float.IsFinite(f: deviceGradients[local].X) && float.IsFinite(f: deviceGradients[local].Y) && float.IsFinite(f: deviceGradients[local].Z));
+                var error = ((BitConverter.SingleToUInt32Bits(value: device[local]) == 0U) && (deviceGradients[local] == Vector3.Zero) && (cpuGradients[local] != Vector3.Zero));
+
+                compared++;
+                if (!finite) { nonFinite++; }
+                if (error) { errors++; }
+                if (!finite || !(distanceMiss <= distanceTolerance)) { distances++; }
+                if (!finite || !(axisMiss <= gradientTolerance)) { gradients++; }
+                if (!finite || error || !(distanceMiss <= distanceTolerance) || !(axisMiss <= gradientTolerance)) {
+                    mismatched++;
+                    missed++;
+                }
+                if (finite) {
+                    worstDistance = MathF.Max(x: worstDistance, y: distanceMiss);
+                    worstGradient = MathF.Max(x: worstGradient, y: axisMiss);
+                }
+            }
+            lattices.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"selector={selector} samples={count} mismatched={missed}"));
+        }
+
+        return new SdfMeshBakeReplayComparison(
+            Compared: compared,
+            Mismatched: mismatched,
+            DistanceMisses: distances,
+            GradientMisses: gradients,
+            NonFinite: nonFinite,
+            ErrorSamples: errors,
+            WorstDistance: worstDistance,
+            WorstGradient: worstGradient,
+            Lattices: lattices
+        );
+    }
+
+    // A gradient's unit direction, or zero for a zero gradient.
+    private static Vector3 Direction(Vector3 gradient) {
+        var length = gradient.Length();
+
+        return ((length > 0f) ? (gradient / length) : Vector3.Zero);
+    }
+    private static GpuObjectName Name(string part) => new(index: GpuObjectName.NoIndex, owner: "mesh-bake-replay", part: part);
+}
+
+/// <summary>A replay's samples against the CPU's (<see cref="SdfMeshBakeReplay.Compare"/>).</summary>
+/// <param name="Compared">The samples compared: every sample of every lattice the CPU answered.</param>
+/// <param name="Mismatched">The samples that missed in any way <see cref="SdfMeshBakeReplay.Compare"/> counts.</param>
+/// <param name="DistanceMisses">The samples whose distance missed or is not finite.</param>
+/// <param name="GradientMisses">The samples whose gradient direction missed or is not finite.</param>
+/// <param name="NonFinite">The samples the device wrote a NaN or infinity in.</param>
+/// <param name="ErrorSamples">The samples the device wrote as a distance of exactly +0 with a zero gradient where the
+/// CPU's gradient is not zero.</param>
+/// <param name="WorstDistance">The largest finite distance miss, in metres.</param>
+/// <param name="WorstGradient">The largest finite distance between the two gradients' unit directions.</param>
+/// <param name="Lattices">One line a compared lattice: its selector, samples and mismatches.</param>
+public sealed record SdfMeshBakeReplayComparison(long Compared, long Mismatched, long DistanceMisses, long GradientMisses, long NonFinite, long ErrorSamples, float WorstDistance, float WorstGradient, IReadOnlyList<string> Lattices);

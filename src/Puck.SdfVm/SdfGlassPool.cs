@@ -49,7 +49,7 @@ internal sealed class SdfGlassPool {
     private ulong[] m_bits = [];
     // The capacity the pool is held at, in tiles, before the floor and the grid clamp it; zero before it is first fitted.
     private ulong m_desired;
-    private int m_lowRenders;
+    private GpuCapacityHysteresis m_moves;
     private long m_preferredRevision;
 
     /// <summary>Gets the revision of the capacity <see cref="CapacityAt"/> holds: it moves each time the pool grows or
@@ -75,19 +75,9 @@ internal sealed class SdfGlassPool {
             var bound = CountAt(width: width, height: height);
             var floor = StepOf(tiles: tiles);
             var held = Math.Clamp(value: Math.Max(val1: m_desired, val2: floor), min: 1UL, max: tiles);
-            var fitted = held;
-
-            if ((bound > (held / 2UL)) && (held < tiles)) {
-                fitted = Fit(bound: bound, tiles: tiles);
-                m_lowRenders = 0;
-            } else if ((bound < (held / 4UL)) && (held > floor)) {
-                if (++m_lowRenders >= ShrinkRenders) {
-                    fitted = Fit(bound: bound, tiles: tiles);
-                    m_lowRenders = 0;
-                }
-            } else {
-                m_lowRenders = 0;
-            }
+            var fitted = (m_moves.Moves(after: ShrinkRenders, grows: ((bound > (held / 2UL)) && (held < tiles)), shrinks: ((bound < (held / 4UL)) && (held > floor)))
+                ? Fit(bound: bound, tiles: tiles)
+                : held);
             SdfGlassWork.ProcessWork.Count(kind: SdfGlassWork.Decisions);
             SdfGlassWork.ProcessWork.Add(amount: (long)bound, kind: SdfGlassWork.Bound);
             SdfGlassWork.ProcessWork.Add(amount: (long)fitted, kind: SdfGlassWork.Capacity);
@@ -109,7 +99,7 @@ internal sealed class SdfGlassPool {
             m_whole = false;
             m_decision++;
             m_desired = 0UL;
-            m_lowRenders = 0;
+            m_moves.Reset();
         }
     }
     /// <summary>Returns the slots the pool holds for a graph allocated at a render extent: the fitted capacity, at least one

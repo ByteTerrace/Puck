@@ -57,7 +57,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
         public readonly int[] Generation = new int[length];
         public readonly float[] Heading = new float[length];
         public readonly byte[] Kit = new byte[length];
-        public readonly byte[] Look = new byte[length];
+        public readonly ushort[] Look = new ushort[length];
         // One more than the index of the body ridden, so a slot never delivered reads as riding nothing.
         public readonly int[] Rides = new int[length];
 
@@ -891,7 +891,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldInhabitants {
         Vector3 CurrentPosition,
         Quaternion CurrentOrientation,
         Vector3 Color,
-        byte Look,
+        ushort Look,
         byte Kit,
         float Heading,
         BodyFacts Facts

@@ -16,10 +16,10 @@ Creation authoring (shapes, profiles, panels, folds, contact tuning) belongs to
 `rendering`.
 
 **Bare-metal hosting.** Puck's own freestanding runtime and platform host are
-the target; do not propose hosting stock .NET as a fallback. Treat missing
-contracts as porting work in that host or the engine
-([owner ruling](../../../docs/decisions/runtime-and-delivery.md#the-runtime)).
-The archived BareMetal experiment remains read-only prior art.
+the target; do not propose hosting stock .NET as a fallback. A missing contract
+is porting work in that host or the engine
+([the owner's ruling](../../../docs/decisions/runtime-and-delivery.md#the-runtime)).
+The archived BareMetal experiment is read-only prior art.
 
 **Host pacing and console holds.** Every boot shape uses `Puck.Launcher.HostLoop`
 and the single `WorldSimulation` shell. The live `HostPacing` is shared with
@@ -33,40 +33,60 @@ shed` reads the same host-lifetime counter. `host.frames ticks begin` and
 object (ticks, rate, shed, tick cost, named tick parts); `puck benchmark` reads
 a headless remote authority this way.
 
-**One live world.** The debug world, the asset package `worlds/debug/` (entry
-`debug.puck`, basis `stage`), is the only live world, with the
-garden (`garden.puck`) and the night field (`night.puck`) its painting wing's portals open onto
-(`paintings.puck`, in the gallery hall); `debug.md` and `paintings.md` beside them are the
-portal demo and its inspection verbs. It boots on the player's seat chase
-camera: the first authored `views` layout is what a boot shows, and the player
-module's is `play`, followed by the stage's inspection layouts (`three-quarter`,
-`front`, …) that `view.override layout <name>` selects. Three documents split
-what one Moth basis used to hold: `stage.puck` is the set's world settings
-(floor, sun, sky, air, gravity, bodies, spawn points, inspection cameras) and
-imports `player.puck`, which expands the standard player module
+## The live world and where proof runs
+
+**One live world.** The debug world, the package `worlds/debug/` (entry
+`debug.puck`, basis `stage`), is the only live world. Its painting wing
+(`paintings.puck`, in the gallery hall) opens portals onto the garden
+(`garden.puck`) and the night field (`night.puck`); `debug.md` and
+`paintings.md` describe the portal demo and its inspection verbs. Every other
+world (the island `puck.world.json`, its districts, the games) and their
+canary, parity and verdict fixtures are quarantined under `experimental/`: do
+not boot, repair or retarget them, and read the references' mentions of them as
+prior art
+([decision](../../../docs/decisions/engine-design.md#one-live-world-while-the-campaign-runs)).
+
+**Proof runs on the gallery root and the labs, never the debug world.** Until
+the owner lifts the ruling (AGENTS.md, "Puck's purpose"), no agent compiles,
+validates, boots, benchmarks or tests `worlds/debug/debug.puck` or a test world
+with `basis: "debug"`. Proof runs on `worlds/debug/gallery-root.puck`, its
+variant roots (`gallery-shell.puck`, `gallery-half.puck`,
+`gallery-double.puck`), the labs (`worlds/debug/labs/`) and test worlds based
+on those. A new rule or feature is authored in the debug world package, in the
+place that uses it, and proved in its lab or a gallery root. A new test fixture
+takes the smallest basis its subject needs: the bare `stage`, a lab, or a
+gallery root. This file calls the fixtures and tools that need the debug world
+"held"; they wait for the ruling to lift. A held fixture keeps
+`documentId: "debug"` when it expects the debug world's same-world portals to
+stay in its boot instance: another identity can open a second `debug` instance
+through a return portal, whose machines the fixture's overrides do not stop.
+
+**Who boots a World.** A delegated lane boots no World, headless or windowed
+(AGENTS.md, "Code first, verification after"): it builds what it touched, runs
+the checks that only read its tree (`puck compile --validate`), and hands every
+run, look or feel check back as a verification request
+([delegate](../delegate/SKILL.md#build-and-run)). The lead boots Worlds through
+the `puck` MCP server ([below](#the-live-world-is-shared)); a windowed start is
+a GPU leg under `puck lease gpu`.
+
+**The debug set's documents.** A boot shows the first authored `views` layout:
+the player module's `play` (the seat's chase camera), followed by the stage's
+inspection layouts (`three-quarter`, `front`, …) that `view.override layout
+<name>` selects. `stage.puck` holds the set's world settings (floor, sun, sky,
+air, gravity, bodies, spawn points, inspection cameras) and imports
+`player.puck`, which expands the standard player module
 (`worlds/standard/player/player.puck`, `player(avatar)`) with the Moth's
 contract (`avatars/moth/contract.puck`: her body and her suits, each a form with
-its kit tuning, camera offsets and granted actions). The stamp pool keeps every
-form a body's look selectors can choose resident beside the one it wears
-(`WorldCreationInstances.Forms.cs`), so a switch composes no program and bakes
-nothing; each selectable look is that much resident geometry, shared where the
-forms share parts. Her avatar document
+its kit tuning, camera offsets and granted actions). The player module owns the
+kits, the `suit` register's switch, the chase camera (rig `moth-camera`) and the
+play layout; an avatar or suit authors no world setting. Her avatar document
 (`avatars/moth/moth.puck`) holds her look rows, gait curves, followers and the
-rules that ease her actions' hooks into poses, beside `suits.puck`, `body.puck`
-and `head.puck`, her creations. The player module owns the kits, the `suit`
-register's switch, the chase camera (rig `moth-camera`) and the play layout; an
-avatar or suit authors no world setting. A new rule or feature for
-the live world is authored in the debug world package, in the place that uses it,
-and proved in its lab (`worlds/debug/labs/`) or a gallery root. While the
-gallery ruling stands, no agent compiles, validates, boots, benchmarks or tests
-`worlds/debug/debug.puck` or a test world with `basis: "debug"` (AGENTS.md,
-"Puck's purpose"): proof runs on `worlds/debug/gallery-root.puck`, its variant
-roots (`gallery-shell.puck`, `gallery-half.puck`, `gallery-double.puck`), the
-labs and test worlds based on those. Every other world (the island
-`puck.world.json`, its districts, the games) and their canary, parity and
-verdict fixtures are quarantined under `experimental/`; do not boot, repair or
-retarget them, and read the references' mentions of them as prior art
-([decision](../../../docs/decisions/engine-design.md#one-live-world-while-the-campaign-runs)).
+rules that ease her actions' hooks into poses, beside her creations
+(`suits.puck`, `body.puck`, `head.puck`). The stamp pool keeps every form a
+body's look selectors can choose resident beside the one it wears
+(`WorldCreationInstances.Forms.cs`), so a switch composes no program and bakes
+nothing; each selectable look costs that much resident geometry, shared where
+the forms share parts.
 
 ## Live state reads and writes
 
@@ -96,21 +116,18 @@ pin. A host epoch timeout freezes the affected authority and refuses a checkpoin
 of its incomplete tick; it is not a timing-dependent simulated fault. See
 [`WorldAddonRuntime`'s contract](../../../src/Puck.World.Addons/README.md#durable-guest-state).
 
-**The standard is authored, and organized by context.** `worlds/standard/standard.puck`
-composes the optional controls and skin. Shared cursor, icons, binding-bar
-designs, pages and wheel belong there, and so does each context's set of
-controls, camera and rules (`worlds/standard/contexts/`: on foot, piloting,
-swimming, at a tabletop, at a terminal), named for what it is and does, never
-for the world, character or exhibit that first used it. The debug world set
-(the debug world, the garden, the night field, the moon) refines the standard in
-`worlds/debug/set-controls.puck`, and the debug world's Go/Tour pages and Places
-ring refine that in `worlds/debug/controls.puck`. Add mechanisms to the engine
-and concrete design to the standard, with avatar tuning and rig animation in the
-avatar document. Authors
-override rows by id in the importing document's own body, or replace/omit the
-package through the existing composition path; do not copy a second standard
-into a world. [The package README](../../../worlds/standard/README.md) owns the
-import and override examples.
+**The standard is authored, and organized by context** (AGENTS.md, "The Puck
+standard is authored"). `worlds/standard/standard.puck` composes the optional
+controls and skin; each context's controls, camera and rules live in
+`worlds/standard/contexts/` (on foot, piloting, swimming, at a tabletop, at a
+terminal). The debug world set (the debug world, the garden, the night field,
+the moon) refines the standard in `worlds/debug/set-controls.puck`, and the
+debug world's Go/Tour pages and Places ring refine that in
+`worlds/debug/controls.puck`. Avatar tuning and rig animation live in the avatar
+document. Authors override rows by id in the importing document's own body, or
+replace or omit the package through the composition path; never copy a second
+standard into a world. [The package README](../../../worlds/standard/README.md)
+owns the import and override examples.
 
 **Replay one scope while the world lives on.** An authored `replays` row names its
 document rows, stable body ordinals, input principals, control row and timed
@@ -142,8 +159,8 @@ as `physics(quiescent, "pieceCode")`); its cell values do not filter
 membership. A state row and replay scope sharing that name are ambiguous and
 refused. Both selections require rigid bodies to rest uncarried, while the
 global `physics(quiescent)` couples a table to unrelated rigid bodies. The
-debug world's scoped-replay exhibit went with its chess table; the open item
-"A scoped replay exhibit" names its replacement.
+control cells and the open exhibit are in
+[replay](references/replay.md#scoped-live-replays).
 
 **A board's tokens can be a holodeck.** `worlds/standard/holodeck.puck` is a
 pool of bodies a game materializes while it is shown and releases when it is
@@ -176,27 +193,20 @@ leaves a remnant copy that names no body). Presentation only: seeds come from
 the body, nothing reaches state, and a shed piece's bounces read the static
 query field (`IWorldStampSource.StaticField`). The renderer side is the
 rendering skill's form bands and motes.
-See [replay](references/replay.md#scoped-live-replays) for the control cells.
 
-While the gallery ruling stands, a new test fixture is never based on the debug
-world: it takes the smallest basis its subject needs (the bare `stage`, a lab,
-or a gallery root when it needs the gallery). A fixture based on the debug world (held, not run) keeps
-`documentId: "debug"` when it expects the debug world's same-world portals to
-remain in its boot instance: another identity can open a second `debug` instance
-through a return portal, whose machines the fixture's overrides do not stop.
-
-A fixture none of whose claims reads a machine imports
-`stopped-machines` (`worlds/debug/stopped-machines.puck`, which names the
-gallery's toybox and rental machines too): every device stays
-mounted and engageable but the host does not advance it, so the scenario does
-not pay for emulating cartridges it never reads. Emulation and continuation
-hashing are most of such a scenario's tick cost. A fixture that reads some
-machines stops the rest by name (`machine-debugger-tests.puck`), and a machine
-added to the debug world is added to that fragment. A machine that runs only
-while some state holds (a rented handheld) authors `runsWhen`, a state condition
-the tick decides before the machines step (`WorldTick.GateMachines`), rather than
-a rule toggling `running` through a document edit; `rentals-tests.puck` reads one
-start and stop. A machine that should run only while someone can see or play it
+**Machines a scenario does not read stand still.** A fixture none of whose
+claims reads a machine imports `stopped-machines`
+(`worlds/debug/stopped-machines.puck`, which names the gallery's toybox and
+rental machines too): every device stays mounted and engageable but the host
+does not advance it, so the scenario does not pay for emulating cartridges it
+never reads (emulation and continuation hashing are most of such a scenario's
+tick cost). A fixture that reads some machines stops the rest by name (the held
+`machine-debugger-tests.puck` is the pattern), and a machine added to the debug
+world is added to that fragment. A machine that runs only while some state
+holds (a rented handheld) authors `runsWhen`, a state condition the tick decides
+before the machines step (`WorldTick.GateMachines`), rather than a rule toggling
+`running` through a document edit; the held `rentals-tests.puck` reads one start
+and stop. A machine that should run only while someone can see or play it
 authors `attention { within: <metres>, behind: <metres> }`: the same door
 suspends it on every tick no body a human occupies stands within that distance of
 a screen that shows it (on the side the screen faces, where `behind` is authored)
@@ -284,123 +294,102 @@ for capture names and current coverage boundaries.
 
 The `puck` MCP server is the agents' own debugging instrument (the owner's
 ruling): agents fix and improve it as ordinary work, without asking first,
-within reason, keeping it lean in what it returns and complete in what it
-reports.
+keeping it lean in what it returns and complete in what it reports.
 
-The World the owner pairs in runs the main
-checkout's build and sources, not a worktree's. Reach it through the `puck` MCP
-tools (in Claude, ToolSearch `select:mcp__puck__puck_adapter,mcp__puck__puck_worlds,mcp__puck__puck_world_start,mcp__puck__puck_world_start_wait,mcp__puck__puck_world_stop,mcp__puck__puck_exec,mcp__puck__puck_capture_frame,mcp__puck__puck_state_vector_write`):
-`puck_worlds` lists the running Worlds, and `puck_exec`, `puck_capture_frame`
-and `puck_state_vector_write` take a `world` argument (attachment id or
-process id) that reaches exactly that World; name it whenever more than one
-runs. Reads and captures are free. A mutation (`world.row.set`, `world.reload`,
-`body.*`, `player.*`, `view.override`) changes what the owner sees: make one
-only when the task allows it, and restore what you changed.
+**Reaching a World.** The World the owner pairs in runs the main checkout's
+build and sources, not a worktree's. Reach it through the `puck` MCP tools (in
+Claude, ToolSearch `select:mcp__puck__puck_adapter,mcp__puck__puck_worlds,mcp__puck__puck_world_start,mcp__puck__puck_world_start_wait,mcp__puck__puck_world_stop,mcp__puck__puck_exec,mcp__puck__puck_capture_frame,mcp__puck__puck_state_vector_write`;
+Antigravity names the server `puck_operator` and loads each tool's schema
+lazily, [orchestration](../orchestration/SKILL.md#launch-capabilities)).
+`puck_worlds` lists the running Worlds; `puck_exec`, `puck_capture_frame` and
+`puck_state_vector_write` take a `world` argument (attachment id or process id)
+that reaches exactly that World, so name it whenever more than one runs. Reads
+and captures change nothing the owner sees; a lane still files its looks and
+captures as verification requests, since only the lead and the owner capture to
+judge. A mutation (`world.row.set`, `world.reload`,
+`body.*`, `player.*`, `view.override`, a `world.window` resize) changes what the
+owner sees: make one only when the task allows it, and restore what you
+changed. Use the tools before writing a stdin process wrapper.
 
-To run edits, start a World with `puck_world_start` (`checkout`: the worktree's
-absolute path; `windowed: true` only for a granted GPU leg). The lead does this
-for its own work and for lanes' verification requests; a delegated lane boots
-no World. The
-call returns `pending` and a `startId` promptly. Inspect the connected tool's
-schema before using optional arguments: the checkout's current implementation can
-accept capabilities absent from an older connected adapter. A windowed start's
-`width` and `height` set the window's client size (`--width`, `--height`) without
-touching the document's `host` block, and `frameBar: "auto"` (or a device profile's
-name) opens it at that device's frame-bar size instead (`--frame-bar`, from
-`render.devices`' `frameBar`: 2560x1440 on the RTX 4070, 1920x1080 on the RTX 2060).
-A running window changes size and place without a restart, its session, seats and
-camera untouched: `puck_exec` sends `world.window size <w> <h>`, `world.window
-frame-bar [auto|<profile>]`, `world.window center`, `world.window move <x> <y>` or
-`world.window fullscreen [on|off]`, and a bare `world.window` reads the client size,
-its desktop position, the monitor and its work area
-([host pacing](../../../docs/reference/hosting.md#host-pacing)). A resize there is a
-mutation of what the owner sees, as `view.override` is. A restart that should keep the
-session (window, levers, camera, held cells, seat registers such as noclip, seat poses)
-passes `pins: true` to `puck_world_stop` (it runs `world.pins save` before `quit`) and
-to the next `puck_world_start` of the same document (it runs `world.pins restore` once
-attached); each answer is the result's `output`.
-Where advertised,
-`captureTool: "pix"` forwards `--capture-tool pix` before device creation (windowed
-Direct3D 12); `"renderdoc"` selects RenderDoc. Both enable existing GPU object names.
-`withholdGpu: ["mapped-buffers"]` (or `"ray-query"`) creates the device without that
-optional capability, so the path it replaces runs on the same device, and
-`debugLayers: "basic"` (or `"full"`) creates it under the backend's validation, whose
-`[vulkan-debug]` and `[d3d12-debug]` lines `host.log` reads; both require windowed.
-Otherwise use `puck sweep --tour --backend directx --capture-tool pix` with a plan
-that invokes `gpu.capture` after settlement. A capture retains labels that an
-attached timing trace without the capture runtime may lack.
-Poll `puck_world_start_wait` with the admitted id. In `OperatorWorlds.StartAsync`,
-`timeoutSeconds` bounds the entire admitted start, including build and GPU-lease
-waits, not only boot. Queue limits do not extend that deadline. Select a deadline
-that covers cold compilation and contention; a short start can expire during a
-cold build under contention. Each wait defaults to 20 seconds; `timeoutMs` allows up to 120000 in one
-call, so a cold build needs few polls. Never repeat the start while pending. A pending
-answer names its `stage` (`building` the World from the checkout's sources, `host-admission`
-then the admission's own `waiting for memory headroom: commit 82% of limit` (the commit-charge
-and memory admission every start passes; a windowed start waits for it before `gpu-lease` and
-is judged again once the lease is held), or `booting`, with the World's
-last stderr line in `output`) and the seconds `elapsedSeconds`
-since admission. A cold build continues between calls and across adapter updates.
-`cancel: true` on the wait cancels an unfinished start. A cancelled poll only
-ends that poll. Session shutdown cancels starts and stops its Worlds.
-The tool resolves the World build of the checkout's current sources from the same
-content-keyed store `puck test` and `puck canary` use, building it first when
-no run has built that source state (an unchanged tree reuses its build), so it
-never boots a binary older than the sources and documents you edited; a
-failed build refuses the start with its first errors. Builds of different source
-states queue on the machine's `build` lease, one at a time, and `backend: vulkan`
-builds with SPIR-V (a separate build in the store) and passes `--backend vulkan`,
-which the default Direct3D 12 build refuses. Its build is not the
-worktree's `bin/Release`, so no manual build is needed first. Never hand-write that boot
-line: the tool passes `--devices none` ([the ruling](#an-agents-world-opens-no-physical-device)),
-a state directory of its own and `--control`, takes and holds the GPU lease
-for a windowed World. A completed wait returns its `processId`. Name that World on
-every call, read its stdout and stderr with `host.log` (`host.log category
-sdf.mesh-bake`, `host.log since <seq>`, `host.log ticks <from>..<to>`), and end
-it with `puck_world_stop`, which refuses any World the adapter did not start.
-The World runs from the store's build, which holds it while the World runs and
-leaves your `bin/Release` free to rebuild
-([references/hosting-and-release.md](references/hosting-and-release.md)).
-Finish staging source files before the start. `WorldArtifactKey` reads Git
-status as well as file contents, so staging during the build-lease wait can
-invalidate the start even when no file bytes change.
+**Starting a World (the lead).** `puck_world_start` takes `checkout` (the
+worktree's absolute path; without it the server boots its own checkout) and
+`windowed: true` only for a granted GPU leg. It resolves the World build of the
+checkout's current sources from the content-keyed store `puck test` and
+`puck canary` use, building it first when no run has built that source state,
+so it never boots a binary older than the sources; a failed build refuses the
+start with its first errors. Builds of different source states queue on the
+machine's `build` lease, and `backend: vulkan` builds with SPIR-V (a separate
+build in the store) and passes `--backend vulkan`. The store's build is not the
+worktree's `bin/Release`, so no manual build is needed first, and your
+`bin/Release` stays free to rebuild while the World runs
+([hosting and release](references/hosting-and-release.md)). Finish staging
+source files before the start: `WorldArtifactKey` reads Git status as well as
+file contents, so staging during the build-lease wait can invalidate the start.
+Never hand-write the boot line: the tool passes `--devices none`
+([below](#an-agents-world-opens-no-physical-device)), a state directory of its
+own and `--control`, and takes and holds the GPU lease for a windowed World.
 
-Antigravity names the same server `puck_operator` (its workspace plugin `puck`
-registers the server `operator`), so its tools appear as `puck_operator/*`; it
-loads their schemas lazily, so its brief says to read each tool's schema first
-([orchestration](../orchestration/SKILL.md#launch-capabilities)).
-Use the tools directly before writing a stdin process wrapper.
-The hook installs completed CLI builds through the launcher's signed local
-development channel under `.claude/mcp-install`. A persistent front follows
-activated builds without reconnecting the client. The front and the install's
-stub outlive every build, so a build always activates itself: on a new
-`puck-build-ready` stamp the front runs that build's own `--prepare-install`,
-which also installs the stub the build carries (moving a running stub's image
-aside), so the release record, the stub and the next worker come from one
-build. A worker that dies before it answers names its exit code and last
-stderr lines in the call's error. Earlier backends retain
-their World processes and route their stops until those Worlds and pending
-starts end, then retire once their in-flight calls finish. Session shutdown
-drains every remaining backend. Rebuild
-`src/Puck.Cli` to publish adapter changes, then use `puck_adapter` to inspect
-the answering backend's module id and installed directory. No publisher key,
-Azure release or application-copy staging is involved. The main checkout's
-`.claude/mcp-install` serves every session on the machine, the lead's
-included: a lane proving an adapter change publishes into an install root in
-its own worktree (`puck mcp --prepare-install --install-root <worktree>/.claude/mcp-install`)
-and runs that front, never the main checkout's: activating an unfinished
-adapter there breaks every session's tool results until the stub rolls back to a
-proven version. The stub counts each launch of a payload and, after three
-unproven ones, rejects it and rolls back; a client's protocol probe plus its
-connect launch the front twice, so the front and its worker both record health
-as they start. A build the stub rejected stays rejected and has spent its replay
-sequence: `--prepare-install` then keeps the installed version and says
-`kept …`, and rebuilding `src/Puck.Cli` publishes a newer one. An install root
-from before the release record (`state/release-policy.json`) starts empty: the
-next activation installs over it, and its old version directories, which carry
-no valid install record, are kept until the root is deleted. Every prune pass
-hashes each such directory under the install's leases, so delete that root once
-every session's front has stopped rather than keep it.
+The call returns `pending` and a `startId` at once; poll `puck_world_start_wait`
+with that id and never repeat the start while it is pending. `timeoutSeconds`
+bounds the whole admitted start (build and GPU-lease waits included, which queue
+limits do not extend), so choose one that covers a cold build under contention.
+Each wait defaults to 20 seconds and `timeoutMs` allows up to 120000. A pending
+answer names its `stage` (`building`, `host-admission` with the admission's
+memory reason, `gpu-lease`, `booting`) with the World's last stderr line in
+`output` and `elapsedSeconds` since admission. A cold build continues between
+polls and across adapter updates. `cancel: true` on the wait cancels an
+unfinished start, while a cancelled poll only ends that poll; session shutdown
+cancels starts and stops its Worlds. A completed wait returns the `processId`: name that World on every
+call, read its stdout and stderr with `host.log` (below), and end it with
+`puck_world_stop`, which refuses any World the adapter did not start. Inspect
+the connected tool's schema before using an optional argument, since an older
+connected adapter can lack one the checkout's implementation accepts.
+
+Optional start arguments, where advertised:
+
+- `width` and `height` set a windowed start's client size without touching the
+  document's `host` block; `frameBar: "auto"` (or a device profile's name)
+  opens it at that device's frame-bar size (`render.devices`' `frameBar`). A
+  running window changes size and place without a restart: `world.window size
+  <w> <h>`, `frame-bar [auto|<profile>]`, `center`, `move <x> <y>`,
+  `fullscreen [on|off]`, and a bare `world.window` reads the client size,
+  position, monitor and work area
+  ([host pacing](../../../docs/reference/hosting.md#host-pacing)).
+- `pins: true` on `puck_world_stop` runs `world.pins save` before `quit`, and on
+  the next `puck_world_start` of the same document runs `world.pins restore`,
+  so a restart keeps the window, levers, camera, held cells, seat registers and
+  seat poses.
+- `captureTool: "pix"` (windowed Direct3D 12) or `"renderdoc"` attaches a
+  capture tool before device creation. `withholdGpu: ["mapped-buffers"]` (or
+  `"ray-query"`) creates the device without that optional capability, so the
+  path it replaces runs on the same device. `debugLayers: "basic"` (or
+  `"full"`) runs under the backend's validation, whose `[vulkan-debug]` and
+  `[d3d12-debug]` lines `host.log` reads. All three require windowed. Without
+  them, `puck sweep --tour --backend directx --capture-tool pix` with a plan
+  that invokes `gpu.capture` after settlement takes a capture.
+
+**Changing the adapter.** A hook installs completed CLI builds through the
+launcher's signed local development channel under `.claude/mcp-install`
+([CI](../../../docs/development/ci.md)). A persistent front follows activated
+builds without reconnecting the client: on a new `puck-build-ready` stamp it
+runs that build's own `--prepare-install`, which also installs the stub the
+build carries, so the release record, the stub and the next worker come from
+one build. Earlier backends keep routing their own Worlds and pending starts
+until those end. Rebuild `src/Puck.Cli` to publish an adapter change, then
+`puck_adapter` names the answering backend's module id and installed directory.
+The main checkout's `.claude/mcp-install` serves every session on the machine,
+so a lane proving an adapter change publishes into an install root in its own
+worktree (`puck mcp --prepare-install --install-root <worktree>/.claude/mcp-install`)
+and runs that front: an unfinished adapter activated in the main checkout
+breaks every session's tool results until the stub rolls back. The stub rejects
+a payload after three unproven launches and rolls back (the front and its worker
+both record health as they start, since a client's probe and connect launch the
+front twice); a rejected build stays rejected, `--prepare-install` then answers
+`kept …`, and a rebuild publishes a newer one. A worker that dies before it
+answers names its exit code and last stderr lines in the call's error. An
+install root from before the release record (`state/release-policy.json`)
+starts empty and keeps its old version directories, which every prune pass
+hashes, so delete that root once every session's front has stopped.
 
 `puck_exec.command` also accepts a newline-separated script: at most 64
 nonblank, noncomment lines and 8192 characters total. The entire script reaches
@@ -541,13 +530,9 @@ machine host in the control phase, never through the binder.
 
 ## Contracts that bite
 
-**Native capture stays (owner ruling).** Gameplay video/audio clips and microphone
-input are product capabilities even without a current world caller. Keep the
-windowed `capture.start/status/stop` surface, `--recording`, recording document
-loader/format, Windows encoder and loopback/microphone capture, and Linux
-factories/registration. Capture and deterministic `replay.*` serve different
-outputs; scheduler consolidation does not remove capture. Headless Worlds do
-not compose these capture verbs. See [recording](../../../docs/reference/recording.md).
+**Native capture stays.** Gameplay clips and microphone input are product
+capabilities even with no current world caller; the `media` skill lists what
+stays ([capture](../media/SKILL.md#contracts-that-bite)).
 
 **Determinism** is AGENTS.md rule 4. Here the simulation rate is a document field
 (`WorldDefinition.Simulation.RateHz`, dividing 50400 exactly). Every
@@ -682,11 +667,10 @@ and survives a later reload that does not change the same row.
 [The authoring loop](../../../docs/plans/iteration/authoring-loop.md) holds the
 measurements and the design that joins the two doors.
 
-**An import names; the named file decides what it brings.** `import "skies"`,
-never `import "skies.puck"` (PUCK121). A module library (a source emitting no
-document) hands its `let`s and templates to the compile; anything else is a
-document composed into the importer at load. A library imports only libraries
-([composition](references/documents-composition.md#document-composition-basis-and-imports)).
+**An import names; the named file decides what it brings** (a library hands
+over its `let`s and templates, a document composes into the importer at load;
+[puck-dsl](../puck-dsl/SKILL.md#grammar-that-bites),
+[composition](references/documents-composition.md#document-composition-basis-and-imports)).
 
 **A composed console operation is a `commands` row, not a C# verb.** The
 owner's ruling: console commands are easy to author and compose for safe
@@ -827,65 +811,73 @@ model, then rebuild); never hand-edit those outputs.
 
 ## Running it
 
-`host.frames` reads both windowed and headless host iterations. A headless `--unpaced` run takes one fixed tick
-per iteration, so `world.wait 1` followed by `host.frames 1` isolates that tick's simulate time; warm the ordinary
-simulation first when measuring a guest's first write separately from whole-engine cold boot. Check the reported
-step count. In a paced run the pump can drain a released command between steps of the current iteration, while
-`host.frames` reads only completed iterations: an echo immediately before the reading need not belong to that row.
-Use the unpaced recipe for individual ticks; its machine-queue backpressure still contributes to simulate time.
-Rendered phases are zero. Each slow iteration's line ends with `parts=(…)`, the produce and tick parts
-(`HostFrameWorkPart`) that took at least half a millisecond in it, so a boot's first frames name their work. The
-header's `over <bar> ms: N intervals, M of work` counts both: an interval over the bar with little work is a
-missed refresh (the wait), work over it a frame-thread overrun.
+Everything in this section boots a World, so it is the lead's work; a lane
+names the run in a verification request ([who boots a World](#the-live-world-and-where-proof-runs)).
 
-**Test a feature in its lab.** Boot the lab that holds the feature (`worlds/debug/labs/<lab>.puck`, also reached through the gallery's lab wing; [the lab book](../../../worlds/debug/labs/README.md) says what each tests and how to boot it), not the whole debug world (AGENTS.md, the labs ruling). A lab bakes in minutes and settles. Judge a look only once the bake's `[sdf.mesh-bake] done` line has printed, `world.residency` reads `all-landed`, `world.shaders.tier` shows no program `compiling`, and the lighting counters hold steady across two reads. Mark any earlier capture partial. Composition and seams run on `worlds/debug/gallery-root.puck` while the gallery ruling stands; the whole debug world (`worlds/debug`) is booted for composition, seams and the benchmark route only once the owner lifts it.
+**Test a feature in its lab.** Boot the lab that holds the feature
+(`worlds/debug/labs/<lab>.puck`, also reached through the gallery's lab wing;
+[the lab book](../../../worlds/debug/labs/README.md) says what each tests and
+how to boot it). A lab imports only what its subject needs, so it bakes in
+minutes and settles. Composition and seams run on
+`worlds/debug/gallery-root.puck`; the whole debug world is booted for
+composition, seams and the benchmark route only once the owner lifts the
+gallery ruling.
 
-A World you drive call by call is a `puck_world_start` World
+**Drive it.** A World driven call by call is a `puck_world_start` World
 ([above](#the-live-world-is-shared)). A whole script piped through stdin, with
-its streams captured, is this recipe:
+both streams captured, is this recipe (add `--headless` for no window and no
+GPU; a windowed boot is a GPU leg under `puck lease gpu`):
 
 ```text
 dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --devices none --exit-after-seconds N --state-dir <tmp> < script.txt > out.log 2> err.log
 ```
 
-Add `--headless` for a boot with no window and no GPU. A delegated lane boots
-no World, headless or windowed (AGENTS.md, "Code first, verification after"):
-the lead runs these recipes, and a lane's check goes to the lead as a
-verification request ([delegate](../delegate/SKILL.md#build-and-run)). A
-windowed boot is a GPU leg under `puck lease gpu`.
+**Read host iterations.** `host.frames` reads windowed and headless host
+iterations. A headless `--unpaced` run takes one fixed tick per iteration, so
+`world.wait 1` then `host.frames 1` isolates that tick's simulate time (check
+the reported step count; machine-queue backpressure still counts toward it, and
+rendered phases are zero). In a paced run the pump can drain a released command
+between steps, while `host.frames` reads only completed iterations, so an echo
+just before the reading need not belong to that row. Warm the simulation first
+when measuring a guest's first write apart from cold boot. A slow iteration's
+line ends with `parts=(…)`, the produce and tick parts (`HostFrameWorkPart`)
+that took at least half a millisecond. The header's `over <bar> ms: N
+intervals, M of work` separates a missed refresh (an interval over the bar with
+little work) from a frame-thread overrun (work over the bar).
 
 ### An agent's World opens no physical device
 
-A World the owner plays in boots from the main checkout (`puck_world_start` with
-`checkout` set to it, synced to the integration tip), never a worktree. Local,
-uncommitted content lives only there, such as the commercial ROMs under `roms/`
-that the devices' `contentFolders` name. A worktree boot falls back to the
-committed test cartridges.
-
-The owner's ruling: any World an agent boots passes `--devices none`; a World the
-owner asked to play in passes `--devices all` explicitly, and the
-`world-devices` hook refuses a boot that names neither. Without the flag
-a windowed World opens every physical controller (GameInput, XInput, HID pads)
+The owner's ruling: any World an agent boots passes `--devices none`; a World
+the owner asked to play in passes `--devices all` explicitly, and the
+`world-devices` hook refuses a boot that names neither. Without the flag a
+windowed World opens every physical controller (GameInput, XInput, HID pads)
 and keeps reading them while its window is in the background, so the owner's
-pad presses drive the agent's test World (one boot opened the owner's Xbox pad
-as player 1). Focus gating is rejected: the owner's whole-desktop feature needs
-the pad read while another window is in front, so the default stays `all`, and
-the choice is the operator's per run, never a document member (a document must
-not decide whose hardware a run reads). `--devices none` opens no pad, registers
-no gamepad manager, arbiter or capture, and drops every OS key, text and pointer
-event the window receives before a seat sees it
-(`WorldWindowInputFilters.ConsumesEveryEvent`). A framed desktop screen claims no
-system-wide hotkey either (`WorldSourcePassthrough.ClaimsSystemChord`), so the
-owner's Control+Alt+Escape never reaches the World. stdin, the console,
-`player.signal`, `body.*`, schedule rows and MCP still drive the World. The
-boot says `[world.host] physical input devices are off` on stderr; a stderr with
-a `[gamepad]` or `[gameinput]` line means the flag was missed. A headless or
-offscreen boot opens no device either way, and the flag is harmless there. Every
-World a verb or `puck_world_start` boots for you passes it through the one launch
-(`WorldLaunchRequest.CommandLine`), which also takes the GPU lease for a windowed
-or offscreen World; only an owner-play start opens the devices. The owner's own World
-(`.claude/launch.json`'s `debug-world`) explicitly passes `--devices all`. Never inject real input to
-check the flag: the owner may be holding the pad.
+pad presses would drive an agent's test World. Focus gating is rejected: the
+owner's whole-desktop feature needs the pad read while another window is in
+front, so the default stays `all`, and the choice is the operator's per run,
+never a document member (a document must not decide whose hardware a run
+reads).
+
+`--devices none` opens no pad, registers no gamepad manager, arbiter or
+capture, and drops every OS key, text and pointer event before a seat sees it
+(`WorldWindowInputFilters.ConsumesEveryEvent`); a framed desktop screen claims
+no system-wide hotkey (`WorldSourcePassthrough.ClaimsSystemChord`). stdin, the
+console, `player.signal`, `body.*`, schedule rows and MCP still drive the World.
+The boot prints `[world.host] physical input devices are off` on stderr; a
+`[gamepad]` or `[gameinput]` line means the flag was missed. A headless or
+offscreen boot opens no device either way. Every World a verb or
+`puck_world_start` boots passes the flag through the one launch
+(`WorldLaunchRequest.CommandLine`), which also takes the GPU lease for a
+windowed or offscreen World. Never inject real input to check the flag: the
+owner may be holding the pad.
+
+A World the owner plays in (`.claude/launch.json`'s `debug-world`, which passes
+`--devices all`) boots from the main checkout synced to the integration tip,
+never a worktree: local, uncommitted content such as the commercial ROMs under
+`roms/` that the devices' `contentFolders` name lives only there, and a
+worktree boot falls back to the committed test cartridges.
+
+### Habits that keep a run honest
 
 - **The edit loop is hot reload.** The owner's C# loop runs the World under
   `dotnet watch` with the edited projects unoptimized
@@ -900,25 +892,24 @@ check the flag: the owner may be holding the pad.
   `CodeRevision.AppliedTo` (over the types it reads) into its identity. A new
   such cache does the same; a raw `ConditionalWeakTable` field fails the build
   (CACHE001) unless it carries `[SideTable(reason)]` for values no code derives. Laws that apply an update call `AppliedCodeUpdate`
-  (`tests/Shared`) inside `AppliedCodeUpdateCollection`, which runs alone. An
-  agent's verification still boots a fresh World.
+  (`tests/Shared`) inside `AppliedCodeUpdateCollection`, which runs alone. A
+  verification still boots a fresh World.
 - **Build first.** A failed build leaves the previous binaries in place, so a
-  run after it exercises old code and shows nothing about the change, however
-  well it behaves. The change is not verified until the build exits 0 after the
-  last edit and the same script, rerun through this recipe with its own
-  `--state-dir`, shows the behavior. Report what ran (build, command, script,
-  what it showed); the commit body carries it.
+  run after it exercises old code and shows nothing about the change. A change
+  is verified only when the build exits 0 after the last edit and the same
+  script, rerun with its own `--state-dir`, shows the behavior. Report what ran
+  (build, command, script, what it showed); the commit body carries it.
 - **Keep a windowed World's life short.** A windowed World of the debug set holds
-  gigabytes of working set once booted, most of it the baked meshes' managed
-  arrays and the irradiance scene's hierarchy; read it with `host.memory` (`host.memory collect` for the reachable
-  managed part) beside `Get-Process`. Several GB of those private bytes are the
-  device's own heaps mapped into the process (write-combined pages with no
-  residency), not system memory. Two windowed Worlds and a couple of builds
-  strain a development machine. Boot, pose, capture and stop in one
-  batch of under 10 minutes; tune light values on a headless World or with
-  `world.reload` inside a batch, never by holding a World open between steps.
-  Arm a whole batch with `world.rate pause`, `world.at` scripts at absolute
-  ticks and `world.rate resume`, since the World steps on between calls.
+  gigabytes of working set, most of it the baked meshes' managed arrays and the
+  irradiance scene's hierarchy; read it with `host.memory` (`host.memory
+  collect` for the reachable managed part). Part of the private bytes a process
+  monitor shows is the device's own heaps mapped into the process
+  (write-combined pages with no residency), not system memory. Boot, pose,
+  capture and stop in one short batch; tune light values on a headless World or
+  with `world.reload` inside a batch, never by holding a World open between
+  steps. Arm a whole batch with `world.rate pause`, `world.at` scripts at
+  absolute ticks and `world.rate resume`, since the World steps on between
+  calls.
 - `--exit-after-seconds` of 0 or less disables the auto-exit; absent uses the
   document's `host.exitAfterSeconds`. `--world`
   is required: a package folder (its `manifest.json` names the entry), a
@@ -1004,16 +995,16 @@ check the flag: the owner may be holding the pad.
   `world.screenshot <path.png> presented 8`, which report each frame's changed
   pixels and luma change against the one before
   ([console](references/console.md#settled-stills-and-presented-bursts)).
-- **A look judgement states its conditions** (the owner's ruling, after a lead
-  read sunset light as a defect, and after lanes judged a camera aimed into a
-  wall). A debug-set world's day runs (the gallery roots import `day-alone`), its
-  bakes and lighting settle while it runs, and its camera follows the body. So before comparing captures: pin the
-  time (debug.md's "Time of day" holds the console lines) and report it with
-  every capture; wait until `world.residency` reads `all-landed` and the
-  lighting counters hold steady across two reads, or mark the capture partial;
-  and read what the camera sees (the `view.override` echo, `world.view.camera`,
-  `world.view.pick` on the subject) before naming anything in the frame. A
-  reading the console cannot give is a tooling gap, fixed in the same work.
+- **A look judgement states its conditions** (the owner's ruling). A debug-set
+  world's day runs (the gallery roots import `day-alone`), its bakes and
+  lighting settle while it runs, and its camera follows the body. Before
+  comparing captures, pin the time (debug.md's "Time of day" holds the console
+  lines) and report it with every capture. Judge only a
+  [settled scene](../verification/SKILL.md#readings-and-measurement), and
+  mark any earlier capture partial. Read what the camera sees (the `view.override` echo,
+  `world.view.camera`, `world.view.pick` on the subject) before naming anything
+  in the frame. A reading the console cannot give is a tooling gap, fixed in the
+  same work.
 - **Patrol an area to see the body.** `world.patrol <x0> <z0> <x1> <z1> <step>
   [yawDegrees|-] [settleTicks] [y|-]` on a windowed World poses body 0 at each grid
   point of its current level (`y` names another level's floor height) and picks the centre of the first seat's rendered view
@@ -1025,11 +1016,9 @@ check the flag: the owner may be holding the pad.
   `materialName=` palette entry). `world.patrol stop` clears every armed
   `world.at` line, not only the patrol's.
 - **Capture motion on exact ticks.** `puck motion` does it for the Moth in one
-  command (scenario file `worlds/debug/motion.scenarios.json`, contact sheets,
-  `--reproduce`), but it boots the debug world (its `motion` layout is
-  `studio.puck`'s), so it waits while the gallery ruling stands; the rest of this
-  item is the procedure under it, which runs on any World. Calls over MCP land wherever the World
-  has stepped to, so a script whose inputs and stills must land on exact ticks
+  command, but it boots the debug world (its `motion` layout is
+  `studio.puck`'s), so it is held; the procedure under it runs on any World.
+  Calls over MCP land wherever the World has stepped to, so a script whose inputs and stills must land on exact ticks
   is armed in one line with `world.at` and waited for with `world.wait until
   <tick>`; `world.lockstep on` makes a windowed World's presentation repeat
   with the ticks, and `view.reseed <body>` beside a `body.pose` restarts its
@@ -1045,16 +1034,16 @@ check the flag: the owner may be holding the pad.
 - **Pixels are not a replay proof.** `replay.verify` MATCH proves the hashed
   authoritative state trajectory, not the HUD or the image
   ([references/replay.md](references/replay.md)).
-- **The benchmark route plays as a player.** `world.benchmark run debug` (or `seams`) plays a `routes` row of the
-  document (`worlds/debug/benchmark-route.puck`): each chapter a list of places and how to reach them, played by the
-  standard's `walker` seat program through seat 1's own controls (`WorldSeatDriver`), which reads only what the seat's
-  authority delivered, so the same driver plays against a remote authority. A chapter's `pose` step sets the body down
-  at the size it spawns at (once the pose lands the driver sends `body.pose size <seat>`, which returns the register
-  `bodies.scale` names to its initial value), so a chapter that ended small does not start the next one small. A chapter fails, naming the kind,
-  the tick and the place, on a stick held while the body goes nowhere or a step out of its path's places; `puck benchmark --headless --route
-  debug --loops 2` is the headless proof ([the plan](../../../docs/plans/benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)).
-  The `debug` and `seams` routes are the debug world's, so they wait while the gallery ruling stands; a lab carries
-  its own routes (`labs/climbing.puck`'s `climb-wall` and `climb-net`, `labs/tree.puck`'s `tree-walk`).
+- **The benchmark route plays as a player.** `world.benchmark run <route>` plays a `routes` row of the document:
+  each chapter a list of places and how to reach them, played by the standard's `walker` seat program through seat
+  1's own controls (`WorldSeatDriver`), which reads only what the seat's authority delivered, so the same driver plays
+  against a remote authority. A chapter's `pose` step sets the body down at the size it spawns at (the driver sends
+  `body.pose size <seat>`, which returns the register `bodies.scale` names to its initial value). A chapter fails,
+  naming the kind, the tick and the place, on a stick held while the body goes nowhere or a step out of its path's
+  places ([the plan](../../../docs/plans/benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)).
+  Run a lab's own routes (`labs/climbing.puck`'s `climb-wall` and `climb-net`, `labs/tree.puck`'s `tree-walk`), for
+  example `puck benchmark --headless --world worlds/debug/labs/tree.puck --route tree-walk`; the debug world's `debug`
+  and `seams` routes (`worlds/debug/benchmark-route.puck`) are held.
 - **A device profile is data, selected by adapter.** A world's `render.devices` rows (the standard's, in
   `worlds/standard/quality.puck`) each name a device's quality tier, an optional `table` of its own in place of that
   tier's preset (`WorldDeviceProfile.TableIn`), and memory bars. A windowed or offscreen boot selects the row whose
@@ -1075,26 +1064,24 @@ check the flag: the owner may be holding the pad.
   A feature or exhibit (a lift's schedule, a lever's values, a companion's
   flight, a tool's report) gets no scenario by default, and a brief asks for one
   only by naming its invariant (AGENTS.md lifts test requirements for the
-  refactoring campaign); a feature is shown by
-  running it, and the debug world's sweep is its signal once the gallery ruling
-  lifts ([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
+  refactoring campaign); a feature is shown by running it
+  ([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
   `puck sweep` and `puck benchmark` boot `worlds/debug` unless `--world` names
-  another, and `--world` alone is not enough while the ruling stands. The
-  default plan, `worlds/debug/sweep.json`, runs every `worlds/debug/*-tests.puck`
-  (debug-based fixtures among them) and tours `debug.go` stops that only the
-  debug world defines, so a sweep of a gallery root or a lab also takes a
-  `--plan` written for that world, or `--no-scenarios` with only the tools and
-  stops it defines. `puck benchmark` without `--route` plays the standing set
-  (the debug route, the moon trip), and no gallery root carries a route, so it
-  takes `--world` with a lab and `--route` naming one of the lab's routes. `puck sweep` reads the tools, reports, budgets and counters on a headless
+  another, and `--world` alone is not enough: the default sweep plan,
+  `worlds/debug/sweep.json`, runs every `worlds/debug/*-tests.puck` (held
+  fixtures among them) and tours `debug.go` stops only the debug world defines,
+  so a sweep of a gallery root or a lab also takes a `--plan` written for that
+  world, or `--no-scenarios` with only the tools and stops it defines.
+  `puck benchmark` without `--route` plays the held standing set (the debug
+  route, the moon trip), and no gallery root carries a route, so it takes a
+  lab's `--world` and one of that lab's routes. `puck sweep` reads the tools, reports, budgets and counters on a headless
   World (booted with `--paused` before its first tick and held between calls,
   so its ticks repeat), `--tour` (or `--attach <world>`) the rendered signals
   and the capture tour (each still pinned to a named tick, lockstep on,
   framing and reseeding pinned beside the motion with `world.at`, and every
   eventual answer checked), and a new signal or tour stop is a row of
   `worlds/debug/sweep.json`. The walkthrough is route stops: a stop's `route`
-  plays a `test` block of `worlds/debug/walkthrough-tests.puck` (based on the
-  debug world, so held with it; seat 1's
+  plays a `test` block of the held `worlds/debug/walkthrough-tests.puck` (seat 1's
   controller program, in first person, from a spawn point to an arrival box)
   and its `captures` take a still at each exhibit beside its plaque and its
   prototype's mesh audit; `puck test --reproduce` plays the same block headless
@@ -1119,12 +1106,9 @@ body consumers share this guard so stopped attachments stay still.
 Verify game behavior by running the game (`AGENTS.md` rule 3); standalone
 runners, record directories and `--validate-*` flags are banned.
 
-Smoke session:
-
-```text
-printf 'world.status\nbody.where 0\nworld.grants console\n' |
-  dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --headless --devices none --exit-after-seconds 6 --state-dir "$TMP/puck-state"
-```
+A smoke session is the by-hand recipe under [running it](#running-it) with a
+short script (`world.status`, `body.where 0`, `world.grants console`) and
+`--headless`.
 
 ## Subsystem index
 
@@ -1160,57 +1144,34 @@ printf 'world.status\nbody.where 0\nworld.grants console\n' |
   come last, just above the seats' reserve (`worlds/debug/pond.puck`).
 - A destination whose frames show another world through a session source boots
   and ticks that world beside it: booting `garden.puck` alone runs the debug
-  world too. A scenario or measurement that reads none of it drops the frames
+  world too, so a garden boot is held unless it drops those frames, as a
+  scenario or measurement that reads none of it does
   (`worlds/debug/garden-tests.puck`).
 - The debug world uses the analytic contact provider (`collision.requirements`
-  empty): spheres, circular cylinders and Boxes have surface contact. A Box
-  collides with its authored `rounding` (sharp without one); chamfered Boxes use
-  their exact lifted-profile support map, including deep bevels and the
-  cap/profile corner. Superellipsoids use their Lp surface (the chair seat
-  and back are exponent 4, not Boxes). Rounded/chamfered circular rims use
-  contained cylinder cores with a computed inward-error bound; diagnostics
-  name errors within it as known approximations, red beyond it, and never
-  apply that bound to outward error. Other finite primitives use
-  oriented bounds. A creation with relief (`noise`) collides as its drawn
-  surface, as does a solid carrying twist or bend: one field collider per copy over the creation's own fixed-point
-  program, the valley's walls included
-  ([sdf-authoring](../sdf-authoring/references/shapes.md#contact-admission)).
-  The Moth's capsule is set per form (`height` and `radius` of each `playerForm`
-  in `worlds/debug/avatars/moth/contract.puck`); sharp and rounded boxes use closest segment/box features. Lateral edge/rim
-  approach requires enough step height to clear the local touched edge plus
-  its fillet radius, never the distant apex of a tilted ramp; an edge witness
-  at or below the pre-move foot remains walkable support;
-  resting and falling still meet the rounded surface. A creation whose contact
-  shapes blend other than by hard union (a subtraction, an intersection, a smooth
-  blend) collides as its composed field, as a relieved one does
-  (`WorldColliderSet.CollidesAsField`), so a carve collides as drawn and a river's
-  channel is cut with subtractions (`riverChannel`, `worlds/standard/water.puck`).
-  A field collider costs a certified field solve a query only where a carve can
-  reach the body: an unrelieved creation whose shapes join only by hard union or
-  hard subtraction carries a `FixedFieldPartition` (its union pieces with their
-  exact analytic colliders, and each operand's reach: its
-  `SdfSolidGeometry.LocalBox`, the one rule for a shape's extent, grown by its
-  margin times `SdfSolidGeometry.DilationGain`), and a query whose region meets
-  no carve and one exact piece reads that piece's analytic collider
-  (`FixedStaticCollider.Narrow`, behind `TryGetPush`, the support descent and
-  rigid contact collection, whose support witness and edge witness name the
-  piece; `world.counters physics.contact` counts them as `field-narrowed`), so
-  the river's whole ground patch costs no more than a box away from the channel.
-  A smooth or other blend, or relief, leaves every query on the field, and so
-  does a region meeting a piece whose collider only bounds it (an ellipsoid
-  stone). A projection from a point (`FixedSurfaceQuery`'s nearest point for a
-  hold or an anchor) has no bounded region to narrow and reads the field, within
-  its bracket of the piece; the world-wide field provider
-  (`FixedFieldContactSolver`) carries no partition. The hall builds a doorway, window or stairwell as a union of
-  boxes around the opening, and keeps 2.4 m of headroom over every tread and landing (her
-  height plus the 0.3 m step-up raise). `worlds/debug/gallery/building.puck` is the
-  worked building, its modules composed per floor under one root frame (position, yaw and uniform scale,
-  `worlds/standard/frame.puck`; [gallery.md](../../../worlds/debug/gallery.md#the-modules)): a stair in each corner of 0.25 m risers, finer toward level 1 where a body shrinks (the standard's `switchbackStair` and `spiralStair`
-  kit pieces, one copy a storey), slabs holed over each well by `boundsCutAll` (`worlds/standard/bounds.puck`), and
-  two glass lifts.
-- Input (channel budgets, modes and their release barrier, timed history,
-  input patterns, bindings, devices) belongs to the [`input`](../input/SKILL.md)
-  skill.
+  empty). Which primitive collides how (rounded and chamfered boxes,
+  superellipsoids, rims and their inward-error bound, oriented bounds) is the
+  [physics reference](../../../docs/reference/physics.md#contact-and-rigid-body-kernels)'s;
+  which creation shapes contact admits is
+  [sdf-authoring's](../sdf-authoring/references/shapes.md#contact-admission); and
+  how a relieved, twisted, bent or carved creation collides as its drawn field,
+  narrowed to exact pieces away from a carve, is
+  [physics'](../physics/SKILL.md#contracts-that-bite).
+  So a river's channel is cut with subtractions (`riverChannel`,
+  `worlds/standard/water.puck`) and its ground patch away from the channel costs
+  no more than a box. The Moth's capsule is set per form (`height` and `radius`
+  of each `playerForm` in `worlds/debug/avatars/moth/contract.puck`); an edge's
+  step-up clearance is measured at the local touched edge plus its fillet
+  ([physics](../../../docs/reference/physics.md)).
+- The hall builds a doorway, window or stairwell as a union of boxes around the
+  opening, and keeps 2.4 m of headroom over every tread and landing (her height
+  plus the 0.3 m step-up raise). `worlds/debug/gallery/building.puck` is the
+  worked building, its modules composed per floor under one root frame
+  (position, yaw and uniform scale, `worlds/standard/frame.puck`;
+  [gallery.md](../../../worlds/debug/gallery.md#the-modules)): a stair in each
+  corner of 0.25 m risers, finer toward level 1 where a body shrinks (the
+  standard's `switchbackStair` and `spiralStair` kit pieces, one copy a storey),
+  slabs holed over each well by `boundsCutAll` (`worlds/standard/bounds.puck`),
+  and two glass lifts.
 - A kit whose collider differs from the body's last one (a kit `select` by a
   body register: the suit, noclip) steps the body to the nearest pose up its
   axis or along world X or Z where the new volume is not embedded

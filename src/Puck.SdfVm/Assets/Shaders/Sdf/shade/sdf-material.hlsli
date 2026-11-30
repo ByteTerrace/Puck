@@ -238,6 +238,13 @@ float3 sdfMaterialPaints(int material, out uint paintFirst, out uint paintCount)
 
     return asfloat(sdfWords[materialBase]).rgb;
 }
+// A material's emissive adaptation (row 22's y, SdfMaterial.EmissiveAdaptation), loaded alone where the emission is
+// exposed rather than held across the light walk: zero for a material the table does not hold.
+float sdfMaterialEmissiveAdaptation(int material) {
+    uint materialBase;
+
+    return (sdfMaterialBase(material, materialBase) ? asfloat(sdfWords[materialBase + 22u]).y : 0.0);
+}
 // Scales a lane-driven emissive by its render lane (sdfLane), saturated; `slotLanes` are the shaded surface's frame-slot
 // lanes. A static emissive (lane 0 in the packed word, which holds the lane plus one) is untouched.
 void sdfApplyEmissiveLane(float4 slotLanes, inout SdfMaterialData material) {

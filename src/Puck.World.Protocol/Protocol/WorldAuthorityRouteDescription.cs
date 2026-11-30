@@ -18,7 +18,7 @@ public readonly record struct WorldAuthorityRouteDescription(
     FixedQuaternion Orientation,
     Vector3 BodyColor,
     byte Kit,
-    byte Look,
+    ushort Look,
     FixedQ4816 TravelTurn,
     string? PlacementId,
     WorldDefinition Definition,

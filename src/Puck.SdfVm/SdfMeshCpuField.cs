@@ -23,6 +23,43 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
     /// <summary>Pairs an evaluator with its distance reader once per worker.</summary>
     public static (SdfFieldEvaluator Field, Func<Vector3, float> Read) Tapped(SdfFieldEvaluator field) => (field, point => Sample(field: field, material: out _, point: point));
 
+    /// <summary>Answers one bake lattice on the CPU as the bake kernel answers it: every sample's distance and material,
+    /// and for a points lattice that asks for gradients the gradient from four taps at <see cref="TapSpacing"/> of the
+    /// lattice's spacing, written in the kernel's output layout (<see cref="SdfMeshBakeRequest.WriteSample"/>). Samples are
+    /// answered in parallel, an evaluator a worker.</summary>
+    /// <param name="field">The field the lattice samples, in the lattice's frame (<see cref="SdfMeshAudit.Field"/>).</param>
+    /// <param name="lattice">The lattice.</param>
+    /// <param name="output">The buffer the answer is written into.</param>
+    /// <param name="offset">The byte offset of the lattice's output in <paramref name="output"/>; its
+    /// <see cref="SdfMeshBakeRequest.OutputBytes"/> must fit.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> or <paramref name="output"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The lattice's output does not fit <paramref name="output"/> at
+    /// <paramref name="offset"/>.</exception>
+    public static void Answer(SdfProgram field, SdfMeshBakeRequest lattice, byte[] output, int offset) {
+        ArgumentNullException.ThrowIfNull(argument: field);
+        ArgumentNullException.ThrowIfNull(argument: output);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(value: (long)offset + lattice.OutputBytes, other: output.LongLength);
+
+        var spacing = TapSpacing(requested: lattice.TapSpacing);
+        var gradients = (lattice.Gradients && !lattice.Points.IsEmpty);
+
+        _ = Parallel.For(
+            fromInclusive: 0,
+            toExclusive: lattice.Samples,
+            localInit: () => Tapped(field: new SdfFieldEvaluator(program: field, reading: SdfFieldReading.Render)),
+            body: (local, _, tapped) => {
+                var position = lattice.SampleAt(local: local);
+                var value = Sample(field: tapped.Field, material: out var material, point: position);
+                var gradient = (gradients ? SdfMeshBakeTaps.Gradient(field: tapped.Read, point: position, spacing: spacing) : Vector3.Zero);
+
+                lattice.WriteSample(output.AsSpan(start: offset, length: lattice.OutputBytes), local, value, material, gradient);
+                return tapped;
+            },
+            localFinally: static _ => { }
+        );
+    }
+
     private const int Serial = 256;
 
     private readonly ThreadLocal<(SdfFieldEvaluator Field, Func<Vector3, float> Read)> m_evaluators;

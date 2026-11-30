@@ -188,7 +188,7 @@ public sealed class SdfKernelSetLawTests {
             Assert.Contains(actualString: render, expectedSubstring: ("#define " + tuning));
             Assert.DoesNotContain(actualString: layout, expectedSubstring: ("#define " + tuning));
         }
-        foreach (var stamped in ((ReadOnlySpan<string>)["SDF_MESH_IRRADIANCE_DEPTH_WORD", "SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE", "SDF_VISIBILITY_NORMAL_SCALE", "SDF_MESH_DRAW_WORDS", "SDF_WINDOW_ADAPTATION", "SDF_DEBUG_VIEW_COUNT", "SDF_GLASS_SUM_SCALE"])) {
+        foreach (var stamped in ((ReadOnlySpan<string>)["SDF_MESH_IRRADIANCE_DEPTH_WORD", "SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE", "SDF_VISIBILITY_NORMAL_SCALE", "SDF_MESH_DRAW_WORDS", "SDF_WINDOW_ADAPTATION", "SDF_DEBUG_VIEW_COUNT", "SDF_GLASS_DEPTH_DISTANCE_SCALE"])) {
             Assert.Contains(actualString: layout, expectedSubstring: ("#define " + stamped));
         }
 

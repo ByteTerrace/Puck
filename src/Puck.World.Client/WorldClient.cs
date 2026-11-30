@@ -401,7 +401,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private byte[] m_kit = [];
     // The LOOK row index per entity — the frame source reads it to resolve each body's appearance (catalog rig vs.
     // creation stamp), scale, and gait amplitude. PRESENTATION-ONLY.
-    private byte[] m_look = [];
+    private ushort[] m_look = [];
     private BodyFacts[] m_facts = [];
     // The occupant-owned procedural rig. This is deliberately distinct from the authority-local entity index: a
     // seamless transfer may move the occupant to another slot without changing its implicit shape.
@@ -1647,7 +1647,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <summary>The entity's resolved look row index from the latest snapshot — the frame source's appearance selector
     /// (presentation-only).</summary>
     /// <param name="index">The 0-based entity index.</param>
-    public byte LookIndex(int index) => ArrayCapacity.ElementOr(array: m_look, index: index);
+    public ushort LookIndex(int index) => ArrayCapacity.ElementOr(array: m_look, index: index);
     /// <summary>The entity's per-frame render attitude (interpolated and correction-eased).</summary>
     /// <param name="index">The 0-based entity index.</param>
     public Quaternion Orientation(int index) => ArrayCapacity.ElementOr(array: m_renderOrientation, index: index, fallback: Quaternion.Identity);

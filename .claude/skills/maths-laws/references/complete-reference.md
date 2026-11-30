@@ -172,15 +172,10 @@ explicit, so plain `dotnet test` runs the Default tier.
 | Deep | `--explicit on --filter-trait tier=Deep` | broader | a rounding change or a domain Default cannot reach |
 | Exhaustive | `--explicit on --filter-trait tier=Exhaustive` | long | full-carrier sweeps and explicitly selected expensive finite checks |
 
-No change owes a tier while the campaign suspends test requirements. A lane
-runs a filtered law when its brief names one; the whole Default run and the
-Deep and Exhaustive tiers are the lead's batch pass
-([Run a tier](../SKILL.md#run-a-tier)).
+No change owes a tier while the campaign suspends test requirements; who runs
+which tier, and the commands, are in [Run a tier](../SKILL.md#run-a-tier).
 
-Explicit cases never fire on a plain `dotnet test`, and without
-`--explicit on` a `tier=Exhaustive` filter selects no test. Select an opt-in
-tier with `--explicit on` and its trait, and narrow it with
-`--filter-display-name <law-id>`. **Tier by COST, not by
+**Tier by COST, not by
 the word "exhaustive."** `Exhaustive` is for sweeping every value of a carrier —
 a 2³² word sweep qualifies; a 240×240 pair sweep is milliseconds and belongs at
 `Default` or `Deep`. Parking a cheap case in an opt-in tier silently costs it its
@@ -346,10 +341,9 @@ independent oracles when changing a domain.
 
 `LawCompletenessTests.EveryDeclaredMemberAndWaiverResolves` checks declared
 references and waiver reasons against the current public surface.
-`LawDeclarationTests` checks declaration/binding completeness. No check reads or
-writes a recorded artifact (AGENTS.md, no recorded ledgers). Nothing checks the
-whole public surface yet: that needs the uncovered API classified first. A new
-member is classified by a law or a precise waiver when the change needs one
+`LawDeclarationTests` checks declaration/binding completeness. Neither reads a
+recorded artifact. Nothing checks the whole public surface yet, because the
+uncovered API has to be classified first
 ([what a law is for](../SKILL.md#what-a-law-is-for)). A rename updates every
 law `Members` entry and waiver that names the old member in the same change, since
 `EveryDeclaredMemberAndWaiverResolves` fails on a reference that resolves to
@@ -439,9 +433,9 @@ is decorative and its text must say so as an `ENVELOPE`.
 
 **The mutation probe** — the empirical version, an optional tool:
 
-1. Work in an **isolated worktree** (`EnterWorktree`, or `git worktree add`; a
-   lane's own worktree already is one, and the lead creates any other), so the
-   broken kernel never meets another session's build. Commit your work first.
+1. Work in your own worktree (a lane's already is one; the lead creates any
+   other), never a shared tree, so the broken kernel never meets another
+   session's build. Commit your work first.
 2. Break the kernel the case claims to pin, **one line**.
 3. Run the tier the case lives in.
 4. **The new case should go red.** If it stays green, it does not bite — the
@@ -452,23 +446,12 @@ is decorative and its text must say so as an `ENVELOPE`.
 5. Restore the kernel from your commit. Never commit the mutation or probe
    artifacts.
 
-Commands (`maths-usage` owns the routing; these are the ones a probe needs).
-Build first with `dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj
--c Release -nodeReuse:false`, then run the tests with `--no-build`
-([why](../../verification/SKILL.md#build-before-you-test)):
-
-```text
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build --explicit on --filter-trait tier=Deep
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build --explicit on --filter-trait tier=Exhaustive
-```
-
-For a fast single-case loop, filter on the display name — which *is* the law
-id (`--filter-display-name '<law-id>*'`, with `--explicit on` for an opt-in tier).
-The wildcard includes the runner's appended argument display; an exact bare id
-selects no row. Confirm from the run output
-what actually executed rather than assuming a filter composed with the tier
-gate the way you expected. Run the unfiltered Default tier for structural checks.
+The commands are in [Run a tier](../SKILL.md#run-a-tier). For a fast
+single-case loop, filter on the display name, which is the law id followed by
+the runner's argument display, so the trailing wildcard is required. Confirm
+from the run output what actually executed rather than assuming a filter
+composed with the tier gate the way you expected. Run the unfiltered Default
+tier for structural checks.
 
 **Reading a failure.** The enriched message carries the domain key, the derived
 seed, the frontier index `k` and the raw operands, so it reproduces without

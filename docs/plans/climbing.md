@@ -173,12 +173,13 @@ the toybox is not reached round its lattice, and the others until the tree gives
 walls are window bays, which are not holdable; the plain stretches are the south face either side of the entrance
 and the west wall.
 
-The gallery's climbing wall is the climb built for it: a 12.95 m face from the nave's floor to a ledge level with
-level 3, in front of the north balcony edge ([gallery.md](../../worlds/debug/gallery.md#the-climbing-wall)). Only its
-face is holdable, a flat backing under drawn plates and holds, so the climb tracks one plane, stops at the face's
-edges and ends in a mantle onto the ledge, which is deep enough to set her down whole. Its holds are drawn only: the
-hold system climbs a face, not individual holds, so a route's holds guide the eye and the rig's hands rather than
-gate where she can climb.
+The gallery's climbing wall is the climb built for it: one face from the nave's floor to the ceiling, in the middle
+of the nave's east end wall ([gallery.md](../../worlds/debug/gallery.md#the-climbing-wall)). Only its face is
+holdable, a flat backing under drawn plates and holds, so the climb tracks one plane and stops at the face's edges
+and under the ceiling, where she hangs until she lets go. The climbing lab's copy of the wall stops at a ledge the
+height of level 3, deep enough to set her down whole, so the climb's mantle is proved there
+([the lab book](../../worlds/debug/labs/README.md#climbing)). The holds are drawn only: the hold system climbs a
+face, not individual holds, so a route's holds guide the eye and the rig's hands rather than gate where she can climb.
 
 ## Open work
 

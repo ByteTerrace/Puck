@@ -456,7 +456,7 @@ reading that says whether a restarted window reads as clean or as shimmer.
 
 ## The lanes
 
-One owner holds the feature: a feature lead lane (a `principal`, since the
+One owner holds the feature: a feature lead lane (a `specialist` or Carbon, since the
 judgement that matters is whether the stages add up to what the owner asked
 for). It briefs the lanes below, holds each to its stage's checks and takes the
 end-to-end series. The engine-gap lanes run first and in parallel. World
@@ -465,9 +465,9 @@ stop at a gap.
 
 | Lane | Delivers | Model class | Why that class | Starts |
 |---|---|---|---|---|
-| Research round | The six topics in [research owed](#research-owed), one researcher a topic across the families, one synthesis, one adversarial review | Researchers: Sol, Neon, an Opus `specialist`. Synthesis: `principal`. Review: Astra. | A round wants divergent sources and a reviewer from another family than the author | Now |
+| Research round | The six topics in [research owed](#research-owed), one researcher a topic across the families, one synthesis, one adversarial review | Researchers: Sol, Neon, an Opus `specialist`. Synthesis: a `specialist` or Carbon. Review: a family other than the synthesis author's. | A round wants divergent sources and a reviewer from another family than the author | Now |
 | Concept art | The pack in [the brief](#the-concept-art-brief) | Codex art lane (Sol with `image_generation`), a Claude partner checking constraints | Codex is the primary artist and judge by ruling | Now |
-| Pose clips (gaps A, B, C) | [A design memo](instrument-play/pose-clips.md), reviewed, then the mechanism: interpolated key poses played by a driver with a weight and a shape mask; an effector target on the creation's own shape; the decision on a presentation-side input signal | Design: `principal`. Review: Astra. Build: an Opus `specialist`. | The rig's layering is invariant-heavy (the skin envelope and the bounds read swings), and a wrong design costs every later stage | Now |
+| Pose clips (gaps A, B, C) | [A design memo](instrument-play/pose-clips.md), reviewed, then the mechanism: interpolated key poses played by a driver with a weight and a shape mask; an effector target on the creation's own shape; the decision on a presentation-side input signal | Design: a `specialist` or Carbon. Review: a family other than the author's. Build: an Opus `specialist`. | The rig's layering is invariant-heavy (the skin envelope and the bounds read swings), and a wrong design costs every later stage | Now |
 | Delivered cues and music that follows rules (gaps I, J, K) | A design memo, reviewed, then: rule cues in the delivered tick, with a numeric argument a patch reads as pitch; one lane feeding sound and pose cues; score conditions on rule cues; layer gain in the mix; a voice-stealing rule | Design and build: Sol at `high`. Review: an Opus `specialist`. | It changes what crosses the wire, which is a disclosure question; another family reviews | Now |
 | Body lanes (gap D) | More per-body carriers for shading-time values, or a second carrier, as the design finds | An Opus `specialist` | A C# and HLSL layout pair with a generated side | After the rendering wave's lanes that edit the same pass block land |
 | Haptics (gap L) | A world-authored pulse on a seat's pad, driven by state (`haptics`, `WorldHapticDirector`, `haptics.state`, and `instrument-beat-{seat}` in `worlds/standard/instrument.puck`) | Hydrogen | A specified wiring of an existing output interface | Built; windowed physical-pad check is the lead's |

@@ -4,8 +4,8 @@
 // below is in the building's frame, and every placement stands under the root placement `gallery`, so the shell stands,
 // turns and scales with the frame the building is given. The shell takes the modules its floors enable (layout.puck's
 // `galleryModulesOf`) where a module changes what the shell itself must be: a balcony edge whose floor has no nets is
-// railed, a bay no lift shaft closes is railed, an arch or a doorway no tree branch lands at is railed or netted, and a
-// level-3 walkway with no climbing wall is railed where the wall would top out.
+// railed, a bay no lift shaft closes is railed, the east wall steps forward as a core beside each lift's shaft, and an
+// arch or a doorway no tree branch lands at is railed or netted.
 //
 // A creation bakes on a lattice its own size sets, so the shell is cut where detail needs a finer one: each storey's
 // walls and each floor are a flat creation of boxes, and whatever carries small form (a window bay, a pier, a length of
@@ -160,19 +160,18 @@ function shellFaceBays(level, face) = map(
   filter(shellBays, bay => ((bay.level == level) and (bay.face == face))),
   bay => bay.at
 )
-function bayOpening(at) = {
-  a0: (at - (bayWidth / 2))
-  a1: (at + (bayWidth / 2))
-  y0: (baySill + 0.05)
-  y1: ((baySill + 0.05) + bayHeight)
+// Cut the rough opening behind the surround. The kit's head, sill and jambs overlap the wall and own the visible reveal.
+let bayClearance = 0.05
+function bayOpening(at, width = bayWidth, height = bayHeight) = {
+  a0: (at - ((width / 2) + bayClearance))
+  a1: (at + ((width / 2) + bayClearance))
+  y0: ((galleryFloor[0] + baySill) - bayClearance)
+  y1: ((galleryFloor[0] + baySill) + height + bayClearance)
 }
 // A tall bay crosses two storeys: the lower storey's wall opens from the sill to its top, the upper's from its base.
-function tallOpening(level, at) = {
-  a0: (at - (tallBayWidth / 2))
-  a1: (at + (tallBayWidth / 2))
-  y0: (((level % 2) == 0) ? (baySill + 0.05) : 0)
-  y1: (((level % 2) == 0) ? galleryStorey : (((baySill + 0.05) + tallBayHeight) - galleryStorey))
-}
+function tallOpening(level, at) = let opening = bayOpening(at, tallBayWidth, tallBayHeight) in
+let offset = ((level % 2) * galleryStorey) in
+(opening with { y0: maximum(0, (opening.y0 - offset)), y1: minimum(galleryStorey, (opening.y1 - offset)) })
 // Where a bay's kit piece stands in plan, `out` metres outside its wall's centre plane, and the yaw that turns its
 // outside out of each face.
 function shellBayAt(face, at, out) = (
@@ -195,6 +194,8 @@ let entranceDoorway = { a0: entranceSouth, a1: entranceNorth, y0: 0, y1: entranc
 let shellSkin = 0.12
 // How far under an upper level's floor the fascia round its balcony edges hangs, in metres.
 let shellFascia = 0.6
+// A doorway's width in the terrace's walls, in metres.
+let terraceDoor = 2.2
 
 // One storey's walls. The west face holds the entrance on level 0; the south face, on the projecting wing's storeys,
 // stops at the wing, whose own south face stands 4 m out, and on the top storey it starts where the terrace ends.
@@ -202,7 +203,21 @@ function shellSouthWall(level) = {
   x0: ((level == 3) ? (terraceEast - galleryWall) : galleryWestOut)
   x1: ((level >= wingLevel) ? wingWest : galleryWidth)
 }
-template shellWalls(level) {
+template shellWalls(level, has) {
+  // Beside each lift's shaft the east wall steps forward to the shaft's side (layout.puck's liftCoreBox), in the
+  // storey's own wall finish, so the shaft stands against the building and no slot lies behind it.
+  for car in (has.lifts ? galleryLifts : []) {
+    boundsBox(
+      label: $"lift-core-{car.id}",
+      x0: liftCoreBox(car).x0,
+      x1: liftCoreBox(car).x1,
+      y0: (galleryStorey * level),
+      y1: (galleryStorey * (level + 1)),
+      z0: liftCoreBox(car).z0,
+      z1: liftCoreBox(car).z1,
+      slot: shellWall
+    )
+  }
   for skin in [
     { name: "out", near: 0, far: shellSkin, slot: shellOchre }
     { name: "in", near: shellSkin, far: galleryWall, slot: shellWall }
@@ -237,11 +252,13 @@ template shellWalls(level) {
       y1: (galleryStorey * (level + 1)),
       z0: ((level == 3) ? terraceNorth : galleryWall),
       z1: galleryNorth,
-      openings: concat(
+      // Level 0's bays stand either side of the entrance; every bay of the levels above it opens, the bridge's over the
+      // entrance among them.
+      openings: ((level == 0) ? concat(
         map(filter(shellFaceBays(level, "west"), at => (at < entranceSouth)), at => bayOpening(at)),
-        ((level == 0) ? [entranceDoorway] : []),
+        [entranceDoorway],
         map(filter(shellFaceBays(level, "west"), at => (at > entranceNorth)), at => bayOpening(at))
-      ),
+      ) : map(shellFaceBays(level, "west"), at => bayOpening(at))),
       slot: skin.slot
     )
     wallAlongZ(
@@ -283,9 +300,10 @@ template shellWalls(level) {
       )
     }
     // The top storey's walls round the terrace: one between the nave's bridge and the terrace and one between the
-    // terrace and the south gallery, each with a doorway onto it. The bridge's wall stands just north of the south-west
-    // stair's well, so a second doorway there takes the stair's last flight on through to the bridge, east of the end
-    // pier's tile.
+    // terrace and the south gallery. The bridge's wall stands on the south arcade's line, its piers the wall's
+    // pilasters, so its two doorways open in the middle of the arcade's first two bays, each under its bay's arch and
+    // clear of the piers' feet: the first before the south-west stair's arriving flight, which it takes on through to
+    // the bridge. The south gallery's doorway stops short of the corner pier's foot.
     if (level == 3) {
       wallAlongX(
         label: $"terrace-{skin.name}",
@@ -295,10 +313,10 @@ template shellWalls(level) {
         y1: (galleryStorey * (level + 1)),
         z0: ((terraceNorth - galleryWall) + skin.near),
         z1: ((terraceNorth - galleryWall) + skin.far),
-        openings: [
-          { a0: tileEdgeX(1), a1: (tileEdgeX(1) + 2), y0: 0, y1: 2.75 }
-          { a0: 5, a1: 7.2, y0: 0, y1: 2.75 }
-        ],
+        openings: map(
+          range(0, 2),
+          b => { a0: (bayX(b) - (terraceDoor / 2)), a1: (bayX(b) + (terraceDoor / 2)), y0: 0, y1: 2.75 }
+        ),
         slot: skin.slot
       )
       wallAlongZ(
@@ -309,7 +327,7 @@ template shellWalls(level) {
         y1: (galleryStorey * (level + 1)),
         z0: galleryWall,
         z1: (terraceNorth - galleryWall),
-        openings: [{ a0: (terraceNorth - 2.7), a1: (terraceNorth - 0.5), y0: 0, y1: 2.75 }],
+        openings: [{ a0: ((arcadeSouth - shellTileHalf) - (0.15 + terraceDoor)), a1: ((arcadeSouth - shellTileHalf) - 0.15), y0: 0, y1: 2.75 }],
         slot: skin.slot
       )
     }
@@ -323,9 +341,8 @@ template shellSlab(label, x0, x1, y0, y1, z0, z1, top = shellFloor) {
   boundsBox(label: label, x0: x0, x1: x1, y0: (y0 + 0.02), y1: y1, z0: z0, z1: z1, slot: top)
 }
 
-// An upper level's floor as the boxes of its plan: the north gallery, the bridge west of the nave, the south gallery,
-// on the wing's levels the floor of the projection, and on level 3 the east walkway the climbing wall's ledge belongs
-// to, holed by a well over each stair, on level 1 by one over the
+// An upper level's floor as the boxes of its plan: the north gallery, the bridge west of the nave, the south gallery
+// and, on the wing's levels, the floor of the projection, holed by a well over each stair, on level 1 by one over the
 // endless fall's ceiling painting, and by a small square wherever the flaw passes through (layout.puck's
 // `flawCrossings`), which the flaw's collar (flaw.puck) fills and rounds.
 let fallWell = { x0: (fallPlan[0] - fallHole), x1: (fallPlan[0] + fallHole), z0: (fallPlan[1] - fallHole), z1: (fallPlan[1] + fallHole) }
@@ -343,13 +360,13 @@ function shellFloorPieces(level, flaw) = boundsCutAll(
       { id: "south", x0: galleryWestIn, x1: wingWest, z0: galleryWall, z1: naveSouth }
       { id: "east", x0: wingWest, x1: galleryEast, z0: galleryWall, z1: naveSouth }
     ],
-    ((level >= wingLevel) ? [{ id: "wing", x0: wingWest, x1: galleryWidth, z0: wingSouth, z1: galleryWall }] : []),
-    ((level == climbWallLevel) ? climbWalkPieces : [])
+    ((level >= wingLevel) ? [{ id: "wing", x0: wingWest, x1: galleryWidth, z0: wingSouth, z1: galleryWall }] : [])
   ),
   concat(galleryStairWells, (((level == 1) and fallOpen) ? [fallWell] : []), flawOpenings(level, flaw))
 )
 // The roof: the same plan without the wells and the terrace, the nave closed over between three skylights, each
-// 2.5 m in from the balcony edges.
+// 2.5 m in from the balcony edges. West of the wing the roof starts at the terrace's wall, which stands a wall's
+// thickness south of the nave's edge, so the bridge's piece reaches south to that wall's inner face.
 let skylights = [{ x0: 16, x1: 26 }, { x0: 30, x1: 40 }, { x0: 44, x1: 54 }]
 let skylightSouth = (naveSouth + 2.5)
 let skylightNorth = (naveNorth - 2.5)
@@ -357,7 +374,7 @@ let skylightHalf = ((skylightNorth - skylightSouth) / 2)
 let shellRoofPieces = concat(
   [
     { id: "north", x0: galleryWestIn, x1: galleryEast, z0: naveNorth, z1: galleryNorth }
-    { id: "bridge", x0: galleryWestIn, x1: skylights[0].x0, z0: naveSouth, z1: naveNorth }
+    { id: "bridge", x0: galleryWestIn, x1: skylights[0].x0, z0: terraceNorth, z1: naveNorth }
     { id: "east", x0: wingWest, x1: galleryEast, z0: galleryWall, z1: naveSouth }
     { id: "wing", x0: wingWest, x1: galleryWidth, z0: wingSouth, z1: galleryWall }
     { id: "nave-south", x0: skylights[0].x0, x1: galleryEast, z0: naveSouth, z1: skylightSouth }
@@ -373,7 +390,8 @@ let shellRoofPieces = concat(
 // The stairs: each corner's stair (layout.puck's `galleryStairs`) is the standard's kit piece, one copy a storey from
 // level 0 to level 2 standing at its well's centre, the switchbacks' top copy guarding its well on level 3. A spiral's
 // well is the square round its turn, so each floor above it rails the well's open sides but for the two tiles of its
-// front the stair arrives through, and its back where the south wall stops short of it (the wing's storeys).
+// front the stair arrives through, and its back where the south wall stops short of it (the wing's storeys): the runs
+// of `shellWellRuns`, below the balustrades' other runs.
 // Each storey's piece is its own creation, since the storeys either side of level 1 are shaped for a body changing size
 // on them: a body is the toybox's size (look.puck's `lookWonderSize`) on level 1 and full size on every other floor,
 // the toybox's size field (wonder.puck) carrying it between on the standard's curve, so a piece's foot and head take
@@ -385,38 +403,15 @@ function shellStairPiece(stair, k) = $"gallery-{stair.form}-{k}"
 function shellWellBackOpen(stair, k) = (
   (stair.yaw == 180) and ((stair.well.x0 < shellSouthWall(k).x0) or (stair.well.x1 > shellSouthWall(k).x1))
 )
-function shellWellRails(stair, k) = concat(
-  map(
-    filter(range(0, stairTiles), t => ((t < ((stairTiles / 2) - 1)) or (t > (stairTiles / 2)))),
-    t => {
-      id: $"front-{t}"
-      x: (stair.well.x0 + ((t + 0.5) * galleryTile))
-      z: ((stair.yaw == 180) ? (stair.well.z1 + 0.08) : (stair.well.z0 - 0.08))
-      yaw: ((stair.yaw + 180) % 360)
-    }
-  ),
-  map(range(0, stairTiles), t => {
-    id: $"side-{t}"
-    x: ((stair.yaw == 180) ? (stair.well.x0 - 0.08) : (stair.well.x1 + 0.08))
-    z: (stair.well.z0 + ((t + 0.5) * galleryTile))
-    yaw: ((stair.yaw + 90) % 360)
-  }),
-  map(
-    (shellWellBackOpen(stair, k) ? range(0, stairTiles) : []),
-    t => { id: $"back-{t}", x: (stair.well.x0 + ((t + 0.5) * galleryTile)), z: (stair.well.z0 - 0.08), yaw: 180 }
-  )
-)
-let shellTileRails = flatMap(
-  filter(galleryStairs, stair => (stair.form == "spiral")),
-  stair => flatMap(range(1, 4), k => map(shellWellRails(stair, k), rail => (rail with { id: $"{stair.id}-{k}-{rail.id}", y: galleryFloor[k] })))
-)
 
 // A lift's glass shaft (layout.puck's galleryLifts), in its car's own frame: x across, z from the landing side (-z, the
 // shaft's front on the balcony edge) to its back, y up from the hall's floor to level 3's ceiling. Teal posts stand at
-// its four corners and a ring beam at each floor and at its head, glass closes its back and sides from the floor to the
-// ceiling, and its front holds a landing on every level: a door opening between teal jambs under a header, glass
+// its four corners and a ring beam at each floor and at its head; glass closes its back and its open side from the
+// floor to the ceiling, and the east wall's core (shellWalls) closes the other, which its posts and beams stand
+// against; and its front holds a landing on every level: a door opening between teal jambs under a header, glass
 // either side of it, a teal panel above it to the next floor, and a sill reaching from the balcony's edge to the car's
-// platform. The shaft is solid, so nothing walks or flies into it but through an open landing door.
+// platform. `wall` is the side of the car's frame the core stands on (-1 or 1 along x), so the two shafts mirror each
+// other. The shaft is solid, so nothing walks or flies into it but through an open landing door.
 let shaftPost = 0.16
 let shaftGlass = 0.06
 let shaftDoorHalf = 0.9
@@ -427,7 +422,8 @@ let shaftBeam = 0.3
 let shaftTop = galleryCeiling[3]
 let shaftHalf = liftShaftHalf
 let shaftWing = (galleryTile / 2)
-template shellLiftShaft() {
+template shellLiftShaft(wall) {
+  let open = (0 - wall)
   for post in [
     { name: "front-w", x: (0 - shaftHalf), z: liftFront }
     { name: "front-e", x: (shaftHalf - shaftPost), z: liftFront }
@@ -437,14 +433,10 @@ template shellLiftShaft() {
     boundsBox(label: $"post-{post.name}", x0: post.x, x1: (post.x + shaftPost), y0: 0, y1: shaftTop, z0: post.z, z1: (post.z + shaftPost), slot: shellTrim, bevel: 0.03)
   }
   boundsBox(label: "glass-back", x0: (shaftPost - shaftHalf), x1: (shaftHalf - shaftPost), y0: 0, y1: shaftTop, z0: (liftShaftBack - (shaftPost / 2) - (shaftGlass / 2)), z1: (liftShaftBack - (shaftPost / 2) + (shaftGlass / 2)), slot: shellGlass)
-  // A glass wing either side of the front, from the shaft out to the arcade's pier, closing the balcony edge between
-  // them on every level but the walkway's.
-  for side in [-1, 1] {
-    boundsBox(label: $"glass-wing-{side}", x0: ((side == -1) ? (0 - (shaftHalf + shaftWing)) : shaftHalf), x1: ((side == -1) ? (0 - shaftHalf) : (shaftHalf + shaftWing)), y0: 0, y1: (galleryFloor[3] - shaftBeam), z0: liftFront, z1: (liftFront + shaftGlass), slot: shellGlass)
-  }
-  for side in [-1, 1] {
-    boundsBox(label: $"glass-side-{side}", x0: ((side * (shaftHalf - (shaftPost / 2))) - (shaftGlass / 2)), x1: ((side * (shaftHalf - (shaftPost / 2))) + (shaftGlass / 2)), y0: 0, y1: shaftTop, z0: (liftFront + shaftPost), z1: (liftShaftBack - shaftPost), slot: shellGlass)
-  }
+  // A glass wing on the open side of the front, from the shaft out to the arcade's pier, closing the slit of balcony
+  // edge between the two on every upper level; the core closes the other side.
+  boundsBox(label: "glass-wing", x0: ((open == -1) ? (0 - (shaftHalf + shaftWing)) : shaftHalf), x1: ((open == -1) ? (0 - shaftHalf) : (shaftHalf + shaftWing)), y0: (galleryFloor[1] - shaftBeam), y1: shaftTop, z0: liftFront, z1: (liftFront + shaftGlass), slot: shellGlass)
+  boundsBox(label: "glass-side", x0: ((open * (shaftHalf - (shaftPost / 2))) - (shaftGlass / 2)), x1: ((open * (shaftHalf - (shaftPost / 2))) + (shaftGlass / 2)), y0: 0, y1: shaftTop, z0: (liftFront + shaftPost), z1: (liftShaftBack - shaftPost), slot: shellGlass)
   // A ring beam round the back and sides at each upper floor's slab and at the shaft's head, and a kerb at its foot.
   for (ring, n) in concat([[0, 0.12]], map(range(1, 4), k => [(galleryFloor[k] - shaftBeam), galleryFloor[k]]), [[(shaftTop - shaftBeam), shaftTop]]) {
     boundsBox(label: $"ring-back-{n}", x0: (0 - shaftHalf), x1: shaftHalf, y0: ring[0], y1: ring[1], z0: (liftShaftBack - shaftPost), z1: liftShaftBack, slot: shellTrim)
@@ -613,60 +605,163 @@ let shellPierEnds = [
 function shellPierEnd(b, yaw) = ((b == 0) ? ((yaw == 0) ? "-neg" : "-pos") : ((b == galleryBays) ? ((yaw == 0) ? "-pos" : "-neg") : ""))
 function shellPierKind(k, b) = ((k == 1) ? $"gallery-pier-toy-{(b % length(lookToyPiers))}" : "gallery-pier")
 function shellPierPrototype(k, b, yaw) = $"{shellPierKind(k, b)}{shellPierEnd(b, yaw)}"
-// On level 3 the east walkway runs where the arcades' last piers would stand, so they stop a pier short there.
 let shellPiers = flatMap(range(0, 4), k => flatMap(
-  filter(range(0, length(arcadeXs)), b => ((k != climbWallLevel) or (b != galleryBays))),
+  range(0, length(arcadeXs)),
   b => [
     { id: $"pier-south-{k}-{arcadeXs[b]}", x: arcadeXs[b], y: galleryFloor[k], z: arcadeSouth, yaw: 180, prototype: shellPierPrototype(k, b, 180) }
     { id: $"pier-north-{k}-{arcadeXs[b]}", x: arcadeXs[b], y: galleryFloor[k], z: arcadeNorth, yaw: 0, prototype: shellPierPrototype(k, b, 0) }
   ]
 ))
-// A length of balustrade: its centre, the yaw that turns its drop side to the void, and whether it is the 2 m piece. Level
-// 2's balcony edges take them; level 1's are its lattice (below).
-// Levels 2 and 3's edges take one length per bay between their piers, centred on the bay, except where a doorway stands
-// (layout.puck's galleryEdgeDoors: a tree branch's landing); there the bay takes the doorway (below) with a short length
-// either side of it. The lifts' bay takes none while the lifts stand: its shafts' fronts close the edges there. Level
-// 1's edges take the same while its floor has no nets. Level 3's east walkway is railed along its void edge but where
-// the climbing wall's frame tops it. `has` is the building's modules (layout.puck's `galleryModulesOf`).
+// The balustrades (architecture.puck's `balustrade`). Every railing is a run along a real drop between two things that
+// end it: a pier's foot, a wall, a doorway's post or the corner post of the run it meets. A run is
+// `{ id, from, to, y, ends, pieces }`: `from` and `to` its two ends on a line of the plan square to the grid ([x, z]),
+// `y` what it stands on, `ends` whether a post closes it at `from` and at `to` (a run that starts at another's corner
+// post, or stops at a doorway's post, takes none there), and `pieces` the equal lengths it is laid in.
+// `shellRailPieces` lays a run out as its pieces, each closing its own start and only the last the run's end, so a run
+// keeps one even rhythm of posts however many pieces it takes and no post stands doubled; a piece's creation is one
+// per length and pair of ends (`shellRailPrototype`), however many runs stamp it.
+function shellRailRun(id, from, to, y, ends = [1, 1], pieces = 1) = {
+  id: id, from: from, to: to, y: y, ends: ends, pieces: pieces
+}
+function shellRailLength(run) = ((absolute((run.to[0] - run.from[0])) + absolute((run.to[1] - run.from[1]))) / run.pieces)
+// The yaw that lays a piece's +X from a run's `from` toward its `to`: a placement's yaw turns a creation's +X from the
+// plan's +x toward -z.
+function shellRailYaw(run) = (
+  (run.to[0] > run.from[0]) ? 0 : (run.to[0] < run.from[0]) ? 180 : (run.to[1] > run.from[1]) ? 270 : 90
+)
+function shellRailPieces(run) = map(range(0, run.pieces), i => {
+  id: ((run.pieces == 1) ? run.id : $"{run.id}-{i}")
+  x: (run.from[0] + ((run.to[0] - run.from[0]) * ((i + 0.5) / run.pieces)))
+  y: run.y
+  z: (run.from[1] + ((run.to[1] - run.from[1]) * ((i + 0.5) / run.pieces)))
+  yaw: shellRailYaw(run)
+  length: (round((shellRailLength(run) * shellRailGrain)) / shellRailGrain)
+  ends [((i == 0) ? run.ends[0] : 1), ((i == (run.pieces - 1)) ? run.ends[1] : 0)]
+})
+// A piece's length is kept to a tenth of a millimetre, so two runs of one length name one creation: its length in
+// those tenths, then its two ends.
+let shellRailGrain = 10000
+function shellRailPrototype(piece) = $"gallery-rail-{round((piece.length * shellRailGrain))}-{piece.ends[0]}{piece.ends[1]}"
+// A balcony edge's balustrade line, `balconyInset` behind the edge on its floor; and how far a pier's foot reaches
+// along an edge from its centre, where a bay's run starts and stops.
+function shellEdgeZ(side) = ((side == "south") ? (naveSouth - balconyInset) : (naveNorth + balconyInset))
+let shellPierFoot = shellTileHalf
+// Levels 2 and 3's edges take one run per bay, from one pier's foot to the next, except where a doorway stands
+// (layout.puck's galleryEdgeDoors: a tree branch's landing); there the bay takes the doorway (below) and a short run
+// either side of it, from each pier's foot to the doorway's post. The lifts' bay takes none while the lifts stand: its
+// shafts' fronts close the edges there. Level 1's edges take the same while its floor has no nets. The bridge's edge is
+// one run from the south arcade's corner pier to the north's, in as many pieces as level 1's lattice lays there. `has`
+// is the building's modules (layout.puck's `galleryModulesOf`).
 function shellBalconyBays(has) = filter(range(arcadeWestBays, galleryBays), b => ((b != liftBay) or not has.lifts))
 function shellRailedLevels(has) = concat((has.nets ? [] : [1]), [2, 3])
 function shellEdgeRailed(has, k, side, x) = ((not has.tree) or galleryEdgeRailed(k, side, x))
-function shellDoorSides(has, k, side, z, yaw) = flatMap((has.tree ? galleryEdgeDoorsOn(k, side) : []), d => map([-1, 1], s => {
-  id: $"rail-door-{side}-{k}-{bayOf(d.x)}-{s}"
-  x: (d.x + (s * (((treeDoorWidth / 2) + treeDoorPost) + (treeDoorSide / 2))))
-  y: galleryFloor[k]
-  z: z
-  yaw: yaw
-  short: 2
-}))
+function shellBayRuns(has, k, side) = map(
+  filter(shellBalconyBays(has), b => shellEdgeRailed(has, k, side, bayX(b))),
+  b => shellRailRun(
+    $"rail-{side}-{k}-{b}",
+    [(pierX(b) + shellPierFoot), shellEdgeZ(side)],
+    [(pierX((b + 1)) - shellPierFoot), shellEdgeZ(side)],
+    galleryFloor[k]
+  )
+)
+function shellDoorRuns(has, k, side) = flatMap((has.tree ? galleryEdgeDoorsOn(k, side) : []), d => map([-1, 1], s => shellRailRun(
+  $"rail-door-{side}-{k}-{bayOf(d.x)}-{s}",
+  [(d.x + (s * ((arcadePitch / 2) - shellPierFoot))), shellEdgeZ(side)],
+  [(d.x + (s * ((treeDoorWidth / 2) + treeDoorPost))), shellEdgeZ(side)],
+  galleryFloor[k],
+  [1, 0]
+)))
+// A spiral stair's well on an upper floor (the stairs, above): a run down its open side from its back to its front, a
+// run across its front either side of the two tiles the stair arrives through, and one across its back where the south
+// wall stops short of it. The side's run carries the corner posts, so the runs that meet it take none there.
+// `shellWellLines` are the lines those runs follow: the open `side` and the `wall` across from it along x, the `front`
+// and `back` along z, and the arrival's two edges, `near` the side and `far` from it.
+function shellWellLines(stair, k) = ((stair.yaw == 180) ? {
+  side: (stair.well.x0 - balconyInset)
+  wall: stair.well.x1
+  front: (stair.well.z1 + balconyInset)
+  back: (stair.well.z0 - (shellWellBackOpen(stair, k) ? balconyInset : 0))
+  near: (stair.well.x0 + galleryTile)
+  far: (stair.well.x1 - galleryTile)
+} : {
+  side: (stair.well.x1 + balconyInset)
+  wall: stair.well.x0
+  front: (stair.well.z0 - balconyInset)
+  back: stair.well.z1
+  near: (stair.well.x1 - galleryTile)
+  far: (stair.well.x0 + galleryTile)
+})
+function shellWellRuns(stair, k) = (let well = shellWellLines(stair, k) in
+concat(
+  [
+    shellRailRun($"rail-{stair.id}-{k}-side", [well.side, well.back], [well.side, well.front], galleryFloor[k])
+    shellRailRun($"rail-{stair.id}-{k}-front-near", [well.side, well.front], [well.near, well.front], galleryFloor[k], [0, 1])
+    shellRailRun($"rail-{stair.id}-{k}-front-far", [well.far, well.front], [well.wall, well.front], galleryFloor[k])
+  ],
+  (shellWellBackOpen(stair, k) ? [
+    shellRailRun($"rail-{stair.id}-{k}-back", [well.side, well.back], [well.wall, well.back], galleryFloor[k], [0, 1])
+  ] : [])
+))
+// The terrace's balustrade stands on the top of level 2's outer wall, which the terrace's floor stops at, along its
+// south edge from the corner to the south gallery's wall and along its west edge from the corner to the bridge's wall.
+let shellTerraceRail = { x: (galleryWestOut + (galleryWall / 2)), y: (galleryStorey * 3), z: (galleryWall / 2) }
 function shellRails(has) = concat(
   flatMap(shellRailedLevels(has), k => concat(
-    map(filter(shellBalconyBays(has), b => shellEdgeRailed(has, k, "south", bayX(b))), b => {
-      id: $"rail-south-{k}-{b}", x: bayX(b), y: galleryFloor[k], z: (naveSouth - balconyInset), yaw: 180, short: 0
-    }),
-    map(filter(shellBalconyBays(has), b => shellEdgeRailed(has, k, "north", bayX(b))), b => {
-      id: $"rail-north-{k}-{b}", x: bayX(b), y: galleryFloor[k], z: (naveNorth + balconyInset), yaw: 0, short: 0
-    }),
-    shellDoorSides(has, k, "south", (naveSouth - balconyInset), 180),
-    shellDoorSides(has, k, "north", (naveNorth + balconyInset), 0),
-    map(range(0, 5), i => { id: $"rail-bridge-{k}-{i}", x: (naveWest - balconyInset), y: galleryFloor[k], z: (naveSouth + 2 + (4 * i)), yaw: 270, short: 0 })
+    shellBayRuns(has, k, "south"),
+    shellBayRuns(has, k, "north"),
+    shellDoorRuns(has, k, "south"),
+    shellDoorRuns(has, k, "north"),
+    [shellRailRun(
+      $"rail-bridge-{k}",
+      [(naveWest - balconyInset), naveSouth],
+      [(naveWest - balconyInset), naveNorth],
+      galleryFloor[k],
+      [1, 1],
+      shellBridgePanels
+    )]
   )),
-  map(climbWalkRails, rail => { id: $"rail-{rail.id}", x: (climbWallFace + balconyInset), y: climbWallTop, z: rail.z, yaw: 90, short: rail.short }),
-  // Without the climbing wall, a length across where its frame would top the walkway.
-  (has.climbingWall ? [] : [{ id: "rail-walk-frame", x: (climbWallFace + balconyInset), y: climbWallTop, z: climbWallZ, yaw: 90, short: 0 }]),
-  (fallOpen ? [
-    { id: "rail-fall-south", x: fallPlan[0], y: galleryFloor[1], z: ((fallPlan[1] - fallHole) - 0.08), yaw: 180, short: 1 }
-    { id: "rail-fall-north", x: fallPlan[0], y: galleryFloor[1], z: ((fallPlan[1] + fallHole) + 0.08), yaw: 0, short: 1 }
-    { id: "rail-fall-west", x: ((fallPlan[0] - fallHole) - 0.08), y: galleryFloor[1], z: fallPlan[1], yaw: 270, short: 1 }
-    { id: "rail-fall-east", x: ((fallPlan[0] + fallHole) + 0.08), y: galleryFloor[1], z: fallPlan[1], yaw: 90, short: 1 }
-  ] : []),
-  map(range(0, 4), i => { id: $"rail-terrace-south-{i}", x: ((galleryWestOut + 2.2) + (4 * i)), y: galleryFloor[3], z: 0.15, yaw: 0, short: 0 }),
-  map(range(0, 2), i => { id: $"rail-terrace-west-{i}", x: (galleryWestOut + 0.15), y: galleryFloor[3], z: (2.3 + (4 * i)), yaw: 90, short: 0 })
+  flatMap(
+    filter(galleryStairs, stair => (stair.form == "spiral")),
+    stair => flatMap(range(1, 4), k => shellWellRuns(stair, k))
+  ),
+  (fallOpen ? map(
+    [
+      { id: "south", from: [-1, -1], to: [1, -1] }
+      { id: "east", from: [1, -1], to: [1, 1] }
+      { id: "north", from: [1, 1], to: [-1, 1] }
+      { id: "west", from: [-1, 1], to: [-1, -1] }
+    ],
+    edge => shellRailRun(
+      $"rail-fall-{edge.id}",
+      [(fallPlan[0] + (edge.from[0] * (fallHole + balconyInset))), (fallPlan[1] + (edge.from[1] * (fallHole + balconyInset)))],
+      [(fallPlan[0] + (edge.to[0] * (fallHole + balconyInset))), (fallPlan[1] + (edge.to[1] * (fallHole + balconyInset)))],
+      galleryFloor[1],
+      [1, 0]
+    )
+  ) : []),
+  [
+    shellRailRun(
+      "rail-terrace-south",
+      [shellTerraceRail.x, shellTerraceRail.z],
+      [(terraceEast - galleryWall), shellTerraceRail.z],
+      shellTerraceRail.y,
+      [1, 1],
+      3
+    )
+    shellRailRun(
+      "rail-terrace-west",
+      [shellTerraceRail.x, shellTerraceRail.z],
+      [shellTerraceRail.x, (terraceNorth - galleryWall)],
+      shellTerraceRail.y,
+      [0, 1]
+    )
+  ]
 )
+function shellRailsLaid(has) = flatMap(shellRails(has), run => shellRailPieces(run))
 // Level 1's lattice (layout.puck's toyLattice values), every opening onto the void filled by a rope net sized to it: a
 // four-tile panel in each arcade bay along the void's south and north edges, from pier to pier, but the lifts' bay,
 // whose shafts' fronts close it while the lifts stand, and the tree's gate bay while the tree stands; a half-tile one
-// from the last pier to the east wall; and the
+// from the last pier to the east wall, which the lifts' cores close while the lifts stand; and the
 // bridge's edge, the nave's width, in four equal panels meeting on the nave's axis. Each panel stands on level 1's
 // floor and reaches into the fascia hanging under level 2's balcony edge, neighbouring panels' posts overlap at every
 // joint and corner, and its net's mesh (layout.puck's `toyLatticeNet`, laid over its width and height by
@@ -701,10 +796,10 @@ let shellGateEdges = [
 let shellLatticeGates = map(shellGateEdges, e => { id: $"barrier-{e.edge}", x: bayX(e.bay), y: 0, z: e.arch, prototype: "gallery-barrier" })
 function shellLatticeOpen(has, b, e) = ((b != shellGateEdges[e].bay) or not has.tree)
 function shellLattices(has) = concat(
-  map(filter(shellLatticeBays(has), b => shellLatticeOpen(has, b, 0)), b => shellLatticeBay(b, "south", (naveSouth - balconyInset))),
-  map(filter(shellLatticeBays(has), b => shellLatticeOpen(has, b, 1)), b => shellLatticeBay(b, "north", (naveNorth + balconyInset))),
-  map(["south", "north"], edge => {
-    id: $"east-{edge}", x: ((pierX(galleryBays) + galleryEast) / 2), z: ((edge == "south") ? (naveSouth - balconyInset) : (naveNorth + balconyInset))
+  map(filter(shellLatticeBays(has), b => shellLatticeOpen(has, b, 0)), b => shellLatticeBay(b, "south", shellEdgeZ("south"))),
+  map(filter(shellLatticeBays(has), b => shellLatticeOpen(has, b, 1)), b => shellLatticeBay(b, "north", shellEdgeZ("north"))),
+  map((has.lifts ? [] : ["south", "north"]), edge => {
+    id: $"east-{edge}", x: ((pierX(galleryBays) + galleryEast) / 2), z: shellEdgeZ(edge)
     yaw: 0, kind: "half", n: shellHalfNet, cells: (shellLatticeTileCells / 2)
   }),
   map(range(0, shellBridgePanels), k => {
@@ -714,9 +809,6 @@ function shellLattices(has) = concat(
 )
 // Each lattice panel's frame prototype: one per width and strand pair the panels use.
 function shellLatticePrototype(panel) = $"gallery-lattice-{panel.kind}-{panel.n}"
-// The piers of the nave's end wall stand either side of each of its three bays, the climbing wall's in the middle.
-let naveEndSpan = (tallBayPitch / 2)
-let naveEndPiers = map(range(0, 4), i => ((tallBayZs[0] - naveEndSpan) + ((2 * naveEndSpan) * i)))
 // The planters keep the benches' rhythm on the tile grid: each is two tiles long, centred on a tile, against a long wall
 // in the first tile row. On level 0 one stands against each wall in every bay a pair of displays fills, so walking an
 // aisle meets a planter across from each display and a bench in each bay between them; a south bay stays bare where
@@ -745,7 +837,8 @@ let shellPlanters = filter(concat(
 // centres of the tiles either side (the placements snap each to its nearest tile centre). On level 0 they keep the
 // displays' rhythm: the displays' pairs fill every other arcade bay, and in each bay between them a bench stands against
 // each long wall, in the first tile row. A south bay is left bare where its bench would stand across a fin of the
-// painting wing.
+// painting wing. The terrace's two keep clear of its doorways and the stair's head: one under the arch of its north
+// wall's third bay and one against its east wall, south of that wall's doorway.
 let shellBenchBays = map(restBays, b => bayX(b))
 let shellBenchBlocked = [[courtWest, (courtWest + galleryWall)], [courtFin, (courtFin + galleryWall)]]
 function shellBenchClear(x) = (count(shellBenchBlocked, span => overlaps([(x - galleryTile), (x + galleryTile)], span)) == 0)
@@ -755,7 +848,7 @@ let shellBenches = filter(concat(
   [
     { x: 6, y: 1, z: 5, yaw: 0 }, { x: 6, y: 1, z: naveMid, yaw: 90 }
     { x: 6, y: 2, z: 5, yaw: 0 }, { x: 6, y: 2, z: naveMid, yaw: 90 }
-    { x: 4, y: 3, z: 5.4, yaw: 0 }, { x: 9, y: 3, z: 5.4, yaw: 0 }, { x: 6, y: 3, z: naveMid, yaw: 90 }, { x: 38, y: 3, z: (arcadeSouth - 1.35), yaw: 0 }
+    { x: bayX(2), y: 3, z: 5.4, yaw: 0 }, { x: pierX(arcadeWestBays), y: 3, z: 2.2, yaw: 90 }, { x: 6, y: 3, z: naveMid, yaw: 90 }, { x: 38, y: 3, z: (arcadeSouth - 1.35), yaw: 0 }
   ]
 ), bench => shellFurnitureClear(bench))
 // The shell's creations, in the frame the building stands in (`frame`) and for the modules its floors enable (`has`).
@@ -767,7 +860,7 @@ template shellPrototypes(frame, has) {
         name: $"gallery-walls-{k}"
         schema: "puck.creation.v2"
         palette: shellPalette(frame, [], k, k)
-        shellWalls(level: k)
+        shellWalls(level: k, has: has)
       }
     }
   }
@@ -803,9 +896,6 @@ template shellPrototypes(frame, has) {
         boundsBox(label: "fascia-south", x0: naveWest, x1: galleryEast, y0: ((galleryStorey * k) - shellFascia), y1: galleryFloor[k], z0: (naveSouth - 0.2), z1: naveSouth, slot: shellCream)
         boundsBox(label: "fascia-north", x0: naveWest, x1: galleryEast, y0: ((galleryStorey * k) - shellFascia), y1: galleryFloor[k], z0: naveNorth, z1: (naveNorth + 0.2), slot: shellCream)
         boundsBox(label: "fascia-bridge", x0: (naveWest - 0.2), x1: naveWest, y0: ((galleryStorey * k) - shellFascia), y1: galleryFloor[k], z0: naveSouth, z1: naveNorth, slot: shellCream)
-        for piece in ((k == climbWallLevel) ? climbWalkPieces : []) {
-          boundsBox(label: $"fascia-{piece.id}", x0: climbWallFace, x1: (climbWallFace + 0.2), y0: ((galleryStorey * k) - shellFascia), y1: galleryFloor[k], z0: piece.z0, z1: piece.z1, slot: shellCream)
-        }
       }
     }
   }
@@ -872,13 +962,15 @@ template shellPrototypes(frame, has) {
       }
     }
   }
-  if has.lifts {
-    prototype "gallery-lift-shaft" {
+  // Each lift's shaft, its core side the one toward the east wall: +x of the plan is -x of a car that opens north and
+  // +x of one that opens south (layout.puck's liftPoint).
+  for car in (has.lifts ? galleryLifts : []) {
+    prototype $"gallery-lift-shaft-{car.id}" {
       document {
-        name: "gallery-lift-shaft"
+        name: $"gallery-lift-shaft-{car.id}"
         schema: "puck.creation.v2"
         palette: shellPlain
-        shellLiftShaft()
+        shellLiftShaft(wall: (0 - car.out))
       }
     }
   }
@@ -927,15 +1019,6 @@ template shellPrototypes(frame, has) {
           branchedPier(base: 0, height: (galleryCeiling[0] - galleryFloor[0]), span: (arcadePitch / 2), foot: [shellTileHalf, shellTileHalf], reach: end.reach)
         }
       }
-    }
-  }
-  // The nave's end: a slim pier either side of each tall bay, whose branches arch over the bay's head.
-  prototype "gallery-nave-pier" {
-    document {
-      name: "gallery-nave-pier"
-      schema: "puck.creation.v2"
-      palette: shellStructure
-      branchedPier(base: 0, height: (tallBayHeight + 1.1), span: naveEndSpan, depth: 0.26, shaft: 0.22, foot: [shellTileHalf, shellTileHalf])
     }
   }
   prototype "gallery-arch" {
@@ -1002,36 +1085,15 @@ template shellPrototypes(frame, has) {
       }
     }
   }
-  prototype "gallery-rail" {
-    document {
-      name: "gallery-rail"
-      schema: "puck.creation.v2"
-      palette: shellKit
-      balustrade(base: 0, length: 4, posts: 3)
-    }
-  }
-  prototype "gallery-rail-tile" {
-    document {
-      name: "gallery-rail-tile"
-      schema: "puck.creation.v2"
-      palette: shellKit
-      balustrade(base: 0, length: galleryTile, posts: 1)
-    }
-  }
-  prototype "gallery-rail-door-side" {
-    document {
-      name: "gallery-rail-door-side"
-      schema: "puck.creation.v2"
-      palette: shellKit
-      balustrade(base: 0, length: treeDoorSide, posts: 1)
-    }
-  }
-  prototype "gallery-rail-short" {
-    document {
-      name: "gallery-rail-short"
-      schema: "puck.creation.v2"
-      palette: shellKit
-      balustrade(base: 0, length: 2, posts: 2)
+  // The balustrades' pieces: one creation for each length and pair of ends the runs lay (shellRailPieces).
+  for kind in distinct(map(shellRailsLaid(has), piece => { id: shellRailPrototype(piece), length: piece.length, ends: piece.ends })) {
+    prototype $"{kind.id}" {
+      document {
+        name: kind.id
+        schema: "puck.creation.v2"
+        palette: shellKit
+        balustrade(base: 0, length: kind.length, spans: balustradeSpans(kind.length), ends: kind.ends)
+      }
     }
   }
   // Level 1's lattice frames, one for each width and strand pair the panels use (look.puck's lookToyNet), each strung
@@ -1136,15 +1198,6 @@ template shellPlacements(has) {
       }
     }
   }
-  for rail in shellTileRails {
-    placement $"gallery-rail-{rail.id}" {
-      prototype: "gallery-rail-tile"
-      parent: "gallery"
-      position [rail.x, rail.y, rail.z]
-      yawDegrees: rail.yaw
-      solid
-    }
-  }
   for id in ["gallery-forecourt", "gallery-entrance"] {
     placement $"{id}" {
       prototype: id
@@ -1175,16 +1228,6 @@ template shellPlacements(has) {
       position [pier.x, pier.y, pier.z]
       yawDegrees: pier.yaw
       solid
-    }
-  }
-  for tier in [0] {
-    for (z, n) in naveEndPiers {
-      placement $"gallery-nave-pier-{tier}-{n}" {
-        prototype: "gallery-nave-pier"
-        parent: "gallery"
-        position [(galleryEast - shellTileHalf), galleryFloor[tier], z]
-        yawDegrees: 90
-      }
     }
   }
   for (x, n) in archXs {
@@ -1241,12 +1284,12 @@ template shellPlacements(has) {
   if has.tree {
     shellTreeEdges()
   }
-  for rail in shellRails(has) {
-    placement $"gallery-{rail.id}" {
-      prototype: ((rail.short == 3) ? "gallery-rail-tile" : ((rail.short == 2) ? "gallery-rail-door-side" : ((rail.short == 1) ? "gallery-rail-short" : "gallery-rail")))
+  for piece in shellRailsLaid(has) {
+    placement $"gallery-{piece.id}" {
+      prototype: shellRailPrototype(piece)
       parent: "gallery"
-      position [rail.x, rail.y, rail.z]
-      yawDegrees: rail.yaw
+      position [piece.x, piece.y, piece.z]
+      yawDegrees: piece.yaw
       solid
     }
   }

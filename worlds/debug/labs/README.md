@@ -110,15 +110,9 @@ state {
 
 ## What a settled judgement needs
 
-A look in a lab is judged only once the scene has settled; a capture taken
-earlier is marked partial and carries no verdict:
-
-- the bake's `[sdf.mesh-bake] done` line has printed (`host.log category sdf.mesh-bake`);
-- `world.residency` reads `all-landed`;
-- `world.shaders.tier` shows no program `compiling`;
-- the lighting counters hold steady across two reads (`world.counters sdf.mesh-gi`).
-
-Pin the time where the subject depends on it (each lab boots in its sky's day
+A look in a lab is judged only once the scene has settled
+([the definition](../../../.claude/skills/verification/SKILL.md#readings-and-measurement));
+a capture taken earlier is marked partial and carries no verdict. Pin the time where the subject depends on it (each lab boots in its sky's day
 mode, `labTime` 0, and a `world.state` read of `day` confirms it) and read what the camera sees before
 naming anything in a frame (`world.view.camera`, `world.view.pick`).
 
@@ -137,11 +131,13 @@ facing +Z ([climbing-plan.puck](climbing-plan.puck) holds the plan):
   the standard's rope net (the placement's `net` facet), 5 m across and 4 m
   tall, which a body takes by walking into it, climbs and sets swinging;
 - `climb-wall`: the gallery's climbing wall at the gallery's size
-  ([climbing.md](../../../docs/plans/climbing.md)): the standard's kit
-  (`worlds/standard/climbing.puck`) as the hall stands it, with the same routes
-  ([gallery/climbing-routes.puck](../gallery/climbing-routes.puck)): a face
-  from the floor to the height of level 3, its frame and ledge, the holds, the
-  pad, and a landing past the ledge where level 3's floor stands in the hall.
+  ([climbing.md](../../../docs/plans/climbing.md)) as far up as the height of
+  level 3: the standard's kit (`worlds/standard/climbing.puck`) as the hall
+  stands it, with the same routes
+  ([gallery/climbing-routes.puck](../gallery/climbing-routes.puck)) to that
+  height, its frame, the holds and the pad. The hall's wall runs on to its
+  ceiling with no ledge; the lab's ends in a coping whose top is a ledge, with
+  a landing past it, so a climb here ends in the climb's mantle.
 
 Places: `hero` (12 m before the faces), `climb-practice`, `climb-net`,
 `climb-wall` (3 m before each); `debug.go <place>` poses a body there, facing the
@@ -286,6 +282,10 @@ is judged in stills, everything else in motion.
 on its turntable, the blends and the cubic blends among them, and
 `gallery.go <exhibit>` stands a body before it. The `arrival` frame stands 8 m
 before the console, facing it.
+
+The lab opens on `motion-nod`. Watch the throat flex as the head nods. Once
+`world.residency` reports `all-landed`, `skinned-rows` should be positive and
+`world.counters sdf.mesh-skin` should report blended vertices.
 
 Places: `hero` and `gallery` at the console, and a spawn point per exhibit.
 

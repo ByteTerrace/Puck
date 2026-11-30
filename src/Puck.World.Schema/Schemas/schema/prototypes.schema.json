@@ -536,6 +536,14 @@
                   ],
                   "default": null
                 },
+                "emissiveAdaptation": {
+                  "description": "The share, in [0, 1], of the viewing eye\u0027s adaptation the slot\u0027s emission follows as it is seen (null = 0, a lamp\u0027s emission): one shows the colour at display white under every exposure, as a display\u0027s face reads the same by day and by night. The light the slot casts follows the same share (see EmissiveAdaptation).",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "default": null
+                },
                 "paints": {
                   "description": "Gets up to MaxPalettePaints paints, each drawn over the one before; null or empty paints none. The list is owned (a lattice field\u0027s material sits in a cached state row).",
                   "type": [

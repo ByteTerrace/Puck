@@ -169,10 +169,10 @@ restore, which then restores its own); a `world.reload` is an edit of the rows
 its source changed
 ([what an install rebuilds](../../../../src/Puck.World.Server/README.md#what-an-install-rebuilds)).
 
-The debug world's live example, its chess table's idle demonstration, was
-retired with the table; the open item "A scoped replay exhibit" in
+No live exhibit shows a scoped replay yet; the open item "A scoped replay
+exhibit" in
 [the open items](../../../../docs/plans/open-items.md#card-tables-in-the-board-game-room)
-names its replacement.
+holds it.
 [WorldScopedReplayTests](../../../../tests/Puck.World.Server.Tests/WorldScopedReplayTests.cs)
 covers row isolation, divergence, body input doors, checkpoint continuation and
 a whole-session tape controlling a scoped replay without doubling its derived inputs.

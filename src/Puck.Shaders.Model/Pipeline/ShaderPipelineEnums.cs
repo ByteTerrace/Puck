@@ -115,4 +115,7 @@ public enum ShaderPipelineCountBasis : byte {
     /// <summary>Per slot of the glass pool: the tiles of the render grid the view's glass draws can cover, as the host
     /// bounds them and holds headroom over the bound, never more than <see cref="RenderExtentTiles"/>.</summary>
     GlassTiles = 13,
+    /// <summary>Per word of one viewport's light-index pool in a binned view's shade bins, as the host fits it to the words
+    /// the pool's tiles last asked for.</summary>
+    ShadeLightPool = 14,
 }

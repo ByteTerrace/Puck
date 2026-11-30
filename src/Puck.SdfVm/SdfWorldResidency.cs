@@ -1294,6 +1294,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// pointer a pointer plane follows. They outlive the tables, so a parked residency shows them again when it
     /// wakes.</summary>
     public SdfFieldView FieldView { get; } = new();
+    /// <summary>Gets the capture a console may arm of the residency's next mesh bake batch with gradients
+    /// (<see cref="SdfMeshBakeCapture"/>).</summary>
+    public SdfMeshBakeCaptureArm BakeCapture { get; } = new();
     /// <summary>Gets whether the residency's views show a field view: a slicing plane is set, or the debug mode is the
     /// proximity view. Only then do its views run the field pass and its tables stage the field entries.</summary>
     public bool ShowsField => ((FieldView.Plane is not null) || (DebugMode == DebugViewModes.Proximity));
@@ -1549,7 +1552,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_clock = tables.Grant.Selector.Time;
         m_observedAt = m_clock.GetTimestamp();
         Wake();
-        tables.GpuWork.Add(client: new SdfMeshBakeGpuWork(bake: MeshPathBake, tables: tables));
+        tables.GpuWork.Add(client: new SdfMeshBakeGpuWork(bake: MeshPathBake, capture: BakeCapture, tables: tables));
         MeshPathBake.DispatchReport = tables.GpuWork.Describe;
         // A lattice a worker readies is taken when it is ready, not at the next frame.
         MeshPathBake.Offered = tables.GpuWork.Wake;
@@ -1666,8 +1669,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 screenIndex: screen,
                 treatment: bound.TreatmentOf(screen: screen)
             );
-            tables.SetScreenLuminance(
-                luminance: bound.LuminanceOf(screen: screen),
+            tables.SetScreenBrightness(
+                brightness: bound.BrightnessOf(screen: screen),
                 screenIndex: screen
             );
             tables.SetScreenRate(

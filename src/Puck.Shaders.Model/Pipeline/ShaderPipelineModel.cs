@@ -302,6 +302,8 @@ public readonly record struct ShaderPipelineStorageCounts(uint Width, uint Heigh
     public ulong InstanceMaskWords { get; init; }
     /// <summary>Gets the slots of the glass pool: the render grid's tiles the view's glass can cover, with headroom.</summary>
     public ulong GlassTiles { get; init; }
+    /// <summary>Gets the words of one viewport's light-index pool in a binned view's shade bins.</summary>
+    public ulong ShadeLightPool { get; init; }
 
     /// <summary>Returns the units a basis counts.</summary>
     /// <param name="basis">The basis.</param>
@@ -318,6 +320,7 @@ public readonly record struct ShaderPipelineStorageCounts(uint Width, uint Heigh
         ShaderPipelineCountBasis.DynamicTransforms => DynamicTransforms,
         ShaderPipelineCountBasis.InstanceMaskWords => InstanceMaskWords,
         ShaderPipelineCountBasis.GlassTiles => GlassTiles,
+        ShaderPipelineCountBasis.ShadeLightPool => ShadeLightPool,
         _ => throw new ArgumentOutOfRangeException(
             actualValue: basis,
             message: "Unknown count basis.",

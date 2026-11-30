@@ -16,20 +16,20 @@ TPoint sdfRigidFoldPoint(TPoint p, uint extensionOffset, uint dataOffset) {
     }
     uint first = (prefix.w & SDF_RIGID_LEAF_SHAPE_MASK);
     uint count = min(sdfProgramWord(extensionOffset + 2u).x, SDF_RIGID_LEAF_MAX_FOLD_RUN);
-    if ((first > sdfProgramLayout.instructionCount) || (count > (sdfProgramLayout.instructionCount - first))) {
-        return sdfTranslatePoint(p, asfloat(0x7fc00000u).xxx);
-    }
+    bool malformed = ((first > sdfProgramLayout.instructionCount) || (count > (sdfProgramLayout.instructionCount - first)));
+    // One return (field/sdf-blend.hlsli says why): a malformed run stops the loop and answers its NaN point after it.
     [loop]
-    for (uint step = 0u; (step < count); step++) {
+    for (uint step = 0u; (!malformed && (step < count)); step++) {
         uint index = (first + step);
         uint op = SDF_INSTRUCTION_OP(sdfFieldHeader(index));
         float4 data0 = sdfFieldData(dataOffset, index, 0u);
         float4 data1 = sdfFieldData(dataOffset, index, 1u);
         switch (op) {
 #include "../isa/sdf-field-rigid.hlsli"
-            default: return sdfTranslatePoint(p, asfloat(0x7fc00000u).xxx);
+            default: malformed = true; break;
         }
     }
+    if (malformed) { p = sdfTranslatePoint(p, asfloat(0x7fc00000u).xxx); }
     return p;
 }
 // Region admission and the primitive action both come from the shape catalogue.
@@ -128,16 +128,18 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
     // before blending. A separate candidate clamp applies in hard fields with no magnitude readers.
     float distanceScale = 1.0;
     int currentSlot = SDF_TRANSFORM_SLOT_NONE;
+#ifdef SDF_FIELD_DUAL
+    // The local point's Jacobian over the world point. The gradient walk keeps no frame cache: a cached frame would carry
+    // a second point and Jacobian live across the whole walk, past the register file, so a repeated frame's prefix
+    // runs again (SDF_OP_RESET_POINT).
+    float3x3 localJacobian = SDF_DUAL_IDENTITY;
+#else
     uint frameKey = 0u;
     uint framePending = SDF_SEGMENT_NONE;
     float3 framePosition = worldPosition;
     float frameScale = 1.0;
-#ifdef SDF_FIELD_DUAL
-    // The local point's Jacobian over the world point, and the frame cache's copy of it.
-    float3x3 localJacobian = SDF_DUAL_IDENTITY;
-    float3x3 frameJacobian = SDF_DUAL_IDENTITY;
-#endif
     int frameSlot = SDF_TRANSFORM_SLOT_NONE;
+#endif
     SdfDynamicRoot dynamicRoot;
     dynamicRoot.slot = SDF_TRANSFORM_SLOT_NONE;
     dynamicRoot.localPosition = worldPosition;
@@ -161,11 +163,9 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
     result.gradient = float3(0.0, 0.0, 0.0);
 #endif
 
-    // Each validated scope saves its immediate parent's complete field.
-#if SDF_MAX_FIELD_SCOPE_DEPTH != 4
-#error Update the switched parent slots for the new scope depth.
-#endif
-    SdfHit parent0 = result, parent1 = result, parent2 = result, parent3 = result;
+    // Each validated scope saves its immediate parent's complete field. Indexed by the scope depth, the stack stays in
+    // memory, read and written only at a scope's push and pop, rather than live in registers across the walk.
+    SdfHit parents[SDF_MAX_FIELD_SCOPE_DEPTH];
     uint fieldDepth = 0u;
     // Walk ResetPoint segments in directory order, merging world and visible-instance ranges in ascending order.
     // A Union chain can be skipped when its sphere's lower bound cannot beat the running minimum; the next ResetPoint
@@ -369,15 +369,14 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 
         [loop]
         for (uint index = segmentMeta.z; index < min(segmentMeta.w, sdfProgramLayout.instructionCount); index++) {
+#ifndef SDF_FIELD_DUAL
             if (index == framePending) {
                 framePosition = localPosition;
                 frameScale = distanceScale;
-#ifdef SDF_FIELD_DUAL
-                frameJacobian = localJacobian;
-#endif
                 frameSlot = currentSlot;
                 framePending = SDF_SEGMENT_NONE;
             }
+#endif
 
             // The validated layout spans and this loop's index bound admit direct header and payload reads.
             uint4 instructionHeader = sdfFieldHeader(index);

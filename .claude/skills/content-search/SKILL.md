@@ -14,21 +14,11 @@ uses. Use `symbol-analysis` when the question is semantic rather than textual.
 
 ## Start the CLI from a clean checkout
 
-Run from the repository root with the checkout's own CLI build, never a
-published copy or the global `puck` tool, both of which lag the head. Copy
-`src/Puck.Cli/bin/Release/net11.0/` to a scratch directory named for your lane
-and run the copy, so the running tool never locks the build output another
-build needs:
-
-```text
-dotnet <lane>-cli/Puck.Cli.dll search <pattern> [path] [options]
-```
-
-If that build is absent, build it (`dotnet build src/Puck.Cli -c Release
--nodeReuse:false`) and copy it
-([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)); `dotnet
-run` on the project runs the build in place and locks its output, so it is not a
-substitute for the copy.
+Run `dotnet <lane>-cli/Puck.Cli.dll search <pattern> [path] [options]` from
+the repository root, through your own copy of the checkout's CLI build
+([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)
+says how and why). `dotnet run` on the project locks its build output, so it is
+not a substitute for the copy.
 
 If the copy cannot run, fall back to the host's literal or regex search.
 Say in the result that it came from a degraded fallback, keep the requested

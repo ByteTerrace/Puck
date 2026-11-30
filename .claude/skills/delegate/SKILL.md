@@ -24,10 +24,9 @@ a defect at its named cause (rule 7 and "the proper fix").
 - Before writing any helper, type or method that implements a general technique, search for the
   technique as well as the name (AGENTS.md, vigilance against duplication): the formula, a constant,
   the BCL call it rests on, and the shared home first (`Puck.Maths` for numerics, hashing and
-  comparers). The bake-collapse lane searched for "divisor", found none, and wrote a private
-  reciprocal divisor that `PrimeExtensions` already carried privately under another name; a search
-  for `ulong.MaxValue /` or `Math.BigMul` now finds their shared `ReciprocalDivisor32`. A general technique
-  you do write goes in its shared home, public, not `private` beside your caller.
+  comparers). A search for "divisor" misses `ReciprocalDivisor32`; a search for `ulong.MaxValue /` or
+  `Math.BigMul` finds it. A general technique you do write goes in its shared home, public, not
+  `private` beside your caller.
 
 ## Build and run
 
@@ -48,9 +47,21 @@ a defect at its named cause (rule 7 and "the proper fix").
   `bash` is WSL's and has no .NET. Keep working while a ticket waits.
 - Your finish line is the build and the checks that read your tree. The GPU, the machine's memory
   and quiet time are shared and scheduled by the lead, so every run, look or feel check (a headless
-  boot, a windowed view, a capture, a benchmark) goes in your hand-back as a **verification request**
-  (the World, the view or stop, the commands, the settle state, what you expect to see and what
-  decides it), and the lead runs it in its live World.
+  boot, a windowed view, a capture, a benchmark, a look critic, broad testing) goes in your hand-back
+  under **Needs you** as a **verification request** (the World, the view or stop, the commands, the
+  settle state, what you expect to see and what decides it), and the lead runs it in its live World.
+- Evidence is load-independent ([the phases](../orchestration/SKILL.md#spend-verification-not-writing)):
+  counters, hashes, bytes, executes, laws, captures. Report no timing as a result: a timing question
+  goes in your hand-back as a measurement request (frozen before and after builds, the command, what
+  decides it); the lead files it with `puck measure request` and runs it in its quiet window. Where your brief asks for a check beyond the build, use
+  filtered laws; the lead runs the suites once per batch. Never re-run the same check to gain
+  confidence.
+- A build takes no lease beyond the build lease a `puck` verb takes itself. Every build a `puck`
+  verb starts in your checkout (the World build store publishes from its `bin` and `obj`) queues on
+  `obj/puck-build.lock` (`CliCheckoutBuildLock`); a hand `dotnet build` does not, so never run one
+  while the lead's `puck_world_start` of your checkout is building, or run it as
+  `puck lease build -- dotnet build …`. Two builds writing one checkout at once leave a half-written
+  reference assembly (`CS0009`).
 
 ## Shell under the worktree guard
 
@@ -68,8 +79,7 @@ a defect at its named cause (rule 7 and "the proper fix").
 - Before anything takes uncommitted work out of the tree (showing a check fail on the old code,
   trying another approach), commit it as WIP or copy it to a path your brief allows, then bring the
   old code back from a commit. Never let `git checkout --`, `git restore` or a script that runs on
-  past a failed copy be what removes uncommitted edits: a fault-injection round wiped a lane's own
-  unsaved file that way.
+  past a failed copy be what removes uncommitted edits.
 
 ## Evidence
 
@@ -104,39 +114,22 @@ a defect at its named cause (rule 7 and "the proper fix").
   admission refusal, a door that now answers "no") removes a capability, even when it closes a real
   defect (AGENTS.md "Unreached is not unwanted"). Fix the cause so the capability keeps working; if
   that is out of your scope, land the refusal only with an open item for the cause fix, and name it
-  first under **Needs you** with the author or player case it blocks. Two lanes in one batch closed
-  defects this way (non-operator row declaration, a solid creation's `sizeBy`), each noted only in
-  passing, and the owner had to ask.
-- Done is a state: every job you started has exited, its watcher is stopped,
-  your leases are released and the output that must survive is preserved. A pending run is in
-  progress or blocked, never done. Every hand-back reaches this state, a blocked one and one a stop
-  order forces included: stopping means your own jobs and watchers stop too, not that they
-  are left running for the lead. Keep one watcher per running job, ending on success, failure or
-  exit; no `sleep` timers and no polling a job that reports its own exit
-  ([your harness](../orchestration/references/lane-work.md#running-long-tasks)). A foreground wait
-  loop (`until grep …; do sleep …; done`) that outlives the tool's timeout is not killed with it: its
-  shell is orphaned and keeps polling, and rerunning the wait adds another copy every ten minutes.
-  Wait in the background with one notification, or bound a foreground loop below the tool's timeout
-  (`timeout 590 bash -c 'until …'`). One waiter per condition: never start a wait on a file or job
-  while an earlier wait on it is still running (three bounded copies on one log is still three
-  copies); a background wait notifies once, so take the next step on its notification instead of
-  arming another. Prefer a bounded foreground wait for a run under about ten minutes; it leaves
-  nothing behind. No agent can list its own background tasks, so when the lead resumes you for a
-  next step, first stop every background task and monitor your previous step started.
-- Evidence is load-independent ([the phases](../orchestration/SKILL.md#spend-verification-not-writing)):
-  counters, hashes, bytes, executes, laws, captures. Report no timing as a result. A timing
-  question goes in your hand-back as a measurement request (frozen before and after builds, the
-  command, what decides it) for the lead's quiet window. Where your brief asks for a check beyond
-  the build, use filtered laws; the lead runs the suites once per batch.
-- A build takes no lease beyond the build lease a `puck` verb takes itself. Every build a `puck`
-  verb starts in your checkout (the World build store publishes from its `bin` and `obj`) queues on
-  `obj/puck-build.lock` (`CliCheckoutBuildLock`); a hand `dotnet build` does not, so never run one
-  while the lead's `puck_world_start` of your checkout is building, or run it as
-  `puck lease build -- dotnet build …`. Two builds writing one checkout at once leave a half-written
-  reference assembly (`CS0009`).
-- Boots, windowed runs, benchmarks, look critics and broad testing are the lead's passes after
-  landing, not your gate (AGENTS.md, "Code first, verification after"): ask for them under
-  **Needs you** as verification requests. Never re-run the same check to gain confidence.
+  first under **Needs you** with the author or player case it blocks, not in passing.
+- Done is a state: every job you started has exited, its watcher is stopped, your leases are
+  released and the output that must survive is preserved. A pending run is in progress or blocked,
+  never done. Every hand-back reaches this state, a blocked one and one a stop order forces included:
+  stopping means your own jobs and watchers stop too, not that they are left running for the lead.
+- Wait on a job without polling (the lead follows the same rules). A background command reports its
+  own exit, so take the next step on that notification; no `sleep` timers and no second job that
+  only waits for the first. Keep at most one watcher per job or condition, ending on success, failure
+  or exit, and never start a wait while an earlier one on the same file or job still runs (three
+  bounded copies on one log are still three copies). A foreground wait loop
+  (`until grep …; do sleep …; done`) that outlives the tool's timeout is not killed with it: its shell
+  is orphaned and keeps polling. Bound a foreground loop below the tool's timeout
+  (`timeout 590 bash -c 'until …'`), and prefer that for a run under about ten minutes, since it
+  leaves nothing behind. No agent can list its own background tasks, so when the lead resumes you for
+  a next step, first stop every background task and monitor your previous step started. How Codex and
+  Antigravity wait is in [lane work](../orchestration/references/lane-work.md#running-long-tasks).
 - Code first defers verification, never code quality. Writing the change properly includes the
   search before you build a mechanism (Start, and AGENTS.md rule 7) and fixing the duplicates you
   read or write in the same change (AGENTS.md, vigilance against duplication); one too large for
@@ -177,8 +170,8 @@ a defect at its named cause (rule 7 and "the proper fix").
   you stay staged and uncommitted: name your own paths to `git commit` rather than unstaging,
   resetting or committing theirs. Never build a commit from plumbing (`git commit-tree`,
   `git read-tree`, or anything else that could write an empty or unrelated tree); the lane guard
-  refuses both. ASP.NET's agent effort (dotnet/aspnetcore#70219) pushed five
-  empty-tree retrigger commits that deleted the whole repository. An `--allow-empty` hand-back commit
+  refuses both, because a plumbing commit can record an empty tree that deletes the whole repository
+  (dotnet/aspnetcore#70219). An `--allow-empty` hand-back commit
   on your own tree stays allowed.
 - Hand back under **Needs you** (decisions you could not make, and verification requests and GPU
   legs you need, with options and their cost), **Changed** (what landed and what you ran; a read-only lane gives its findings in full, or names the findings file its brief gave it)

@@ -289,21 +289,28 @@ public sealed partial class SdfWorldTables {
             run: cellWords
         );
     }
-    /// <summary>Sets the luminance a screen's picture shows at: a picture value of one is a display's peak luminance, in
-    /// nits, which scales both its face and the light its GPU reduction casts into the room. A screen whose face is an
-    /// opening (<see cref="SdfScreenFace.Opening"/>) shows the luminance of the world beyond it as it is, so it takes one
-    /// whatever <paramref name="luminance"/> says. Call it after <see cref="SetScreenMapping"/>, whose face it reads.</summary>
+    /// <summary>Sets how bright a screen's picture shows: a picture value of one is a display's peak luminance, in nits,
+    /// which scales both its face and the light its GPU reduction casts into the room, and its face follows the
+    /// brightness's share of the viewing eye's adaptation (<see cref="SdfScreenBrightness.Adaptation"/>). A screen whose face
+    /// is an opening (<see cref="SdfScreenFace.Opening"/>) shows the luminance of the world beyond it as it is, so it takes
+    /// a luminance of one and no adaptation whatever <paramref name="brightness"/> says. Call it after
+    /// <see cref="SetScreenMapping"/>, whose face it reads.</summary>
     /// <param name="screenIndex">The screen's identity, a program's declared <see cref="SdfScreenSurface.ScreenIndex"/>; a
     /// screen holding no slot this frame (<see cref="SettleScreenSlots"/>) takes no write.</param>
-    /// <param name="luminance">The display's peak luminance, in nits; zero or less, or not finite, shows its default.</param>
+    /// <param name="brightness">The display's brightness; a luminance of zero or less, or not finite, shows its default,
+    /// and the adaptation is held to [0, 1], zero where it is not finite.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="screenIndex"/> is negative or past <see cref="SdfProgramBuilder.MaxScreenIdentities"/>.</exception>
-    public void SetScreenLuminance(int screenIndex, float luminance) {
+    public void SetScreenBrightness(int screenIndex, SdfScreenBrightness brightness) {
         if (!TryScreenSlot(screen: screenIndex, slot: out var slot)) { return; }
         var row = (slot * ScreenMappingStride);
-        var value = ((m_screenFaces[slot] == SdfScreenFace.Opening) ? 1f : ((float.IsFinite(f: luminance) && (luminance > 0f)) ? luminance : SdfScreenEmission.DefaultLuminance));
+        var opening = (m_screenFaces[slot] == SdfScreenFace.Opening);
+        var luminance = (opening ? 1f : ((float.IsFinite(f: brightness.Luminance) && (brightness.Luminance > 0f)) ? brightness.Luminance : SdfScreenEmission.DefaultLuminance));
+        var adaptation = ((opening || !float.IsFinite(f: brightness.Adaptation)) ? 0f : Math.Clamp(value: brightness.Adaptation, min: 0f, max: 1f));
 
-        _ = m_screenMappingRegion.Write(bytes: MemoryMarshal.AsBytes(span: new ReadOnlySpan<float>(reference: in value)),
+        _ = m_screenMappingRegion.Write(bytes: MemoryMarshal.AsBytes(span: new ReadOnlySpan<float>(reference: in luminance)),
             offset: ((row + ScreenBoundOffset) + (sizeof(float) * 2)));
+        _ = m_screenMappingRegion.Write(bytes: MemoryMarshal.AsBytes(span: new ReadOnlySpan<float>(reference: in adaptation)),
+            offset: (row + ScreenDisplayOffset));
     }
     /// <summary>States whether a declared screen surface (see <see cref="SdfProgramBuilder"/>'s screen-surface
     /// <c>ScreenSlab</c> overload) at <paramref name="screenIndex"/> shows a source this frame: its row's bound flag, which

@@ -74,20 +74,14 @@ author-facing DSL syntax — it has no DSL spelling to give.
   arrays start above it). `CartridgeLimits.RuleCount` is generous: rules cost
   CODE, which capacity refuses, and `scene` is what keeps per-frame work flat as
   the count grows.
-- Cost is advice, not a gate. Validation refuses what makes an image wrong — a
-  shape the hardware has no room for — never what merely makes it slow: a
-  cartridge that misses frames still runs, and the emulator already absorbs that
-  worst case. `CartridgeDocuments.Estimate` reports the per-frame work and the
-  target's reservation; nothing refuses on it. Do not reintroduce a cost
-  refusal.
-- The one hard refusal is capacity. Every way an image can outgrow its machine —
-  the Color image's bank windows, the advanced image's code and data windows,
-  and the Thumb literal pool's reach — raises `CartridgeCapacityException` with a
-  message naming what overran.
-- Cost weights are per machine, on `CartridgeCostProfile`, not shared. A shared
-  table has to take the worse of the two machines' ratios for every shape, which
-  fits neither; each machine's weights and reservation are solved from its own
-  capacity table. Units are not comparable between the two.
+- Cost is advice ([the skill](../SKILL.md#cost-is-measured-never-estimated)):
+  a cartridge that misses frames still runs. Capacity is the one hard refusal,
+  and every way an image can outgrow its machine (the Color image's bank
+  windows, the advanced image's code and data windows, the Thumb literal pool's
+  reach) raises `CartridgeCapacityException` naming what overran.
+- Cost weights are per machine, on `CartridgeCostProfile`: a shared table would
+  take the worse of the machines' ratios for every shape and fit none. Each
+  machine's weights and reservation are solved from its own capacity table.
 - Both machines run their processors at full speed: the Color one switches to
   double speed at boot (arm KEY1 bit 0 with interrupts off, then `stop`), and the
   advanced one sets WAITCNT to 0x4017 (prefetch on, first wait state 3/1, save

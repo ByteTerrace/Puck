@@ -260,6 +260,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         Refresh(instance).PortalSight.Occluded(screen, new(camera, center, halfX, halfY, halfZ));
 
     internal SdfPortalSight PortalSightOf(string instance) => Refresh(instance).PortalSight;
+    internal SdfShadeLightPool LightPoolOf(string instance) => Refresh(instance).LightPool;
     /// <summary>Finds the picker of an instance whose SDF package the runtime has requested.</summary>
     /// <param name="instance">The rendered instance name.</param>
     /// <returns>The picker, or null when no SDF package is registered for the instance.</returns>
@@ -1210,9 +1211,12 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             width: width
         )) with {
             GlassTiles = Glass.CapacityAt(height: height, width: width),
+            ShadeLightPool = LightPool.CapacityAt(height: height, width: width),
         };
-        // The glass pool's moves rebuild the graph beside the installed one, which renders until the rebuild lands
-        // (SdfGlassPool).
-        public long PreferredRevision => Glass.PreferredRevision;
+        // The glass pool's and the light pool's moves rebuild the graph beside the installed one, which renders until the
+        // rebuild lands (SdfGlassPool, SdfShadeLightPool). Each revision only rises, so their sum moves whenever either does.
+        public long PreferredRevision => (Glass.PreferredRevision + LightPool.PreferredRevision);
+        // The view's shade bins' light-index pool, fitted to what its filter pass's tiles ask for.
+        public SdfShadeLightPool LightPool { get; } = new();
     }
 }

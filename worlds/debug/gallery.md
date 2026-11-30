@@ -95,12 +95,12 @@ at `gallerySite`.
   z 36.85 +-------------------------------------------------------------------+
           | (@) |  north aisle (level 0) and north gallery (1 to 3)     | Z  |
           | NW  |  displays                                             | NE |
-  z 29    |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]- o-|
-          |  bridge |                                                 C   |
-  ======> |  on     |   NAVE: a void from level 0's floor to the skylights, L C |
- entrance |  1 to 3 |   the tree at its centre, the climbing wall (C) on     L C |
-  ======> |         |   the east wall between the lifts (L)                  C |
-  z  7.8  |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]- o-|
+  z 29    |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]#o-|
+          |  bridge |                                                     W |
+  ======> |  on     |   NAVE: a void from level 0's floor to the skylights,  C |
+ entrance |  1 to 3 |   the tree at its centre, the climbing wall (C) on     C |
+  ======> |         |   the east wall between its tall bays (W)              W |
+  z  7.8  |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]#o-|
           | Z  |  west hall          |  painting wing (level 0)        | (@) |
           | SW |                     |  board game room (2)            | SE  |
   z  0    +----+---------------------+---------------------------------+-----+
@@ -109,22 +109,22 @@ at `gallerySite`.
 
 `Z` is a switchback stair and `(@)` a spiral stair, one in each corner of the
 aisles; `L` a lift's glass shaft in the last arcade bay, its door onto the
-balcony edge, and `C` the climbing wall.
+balcony edge, and `#` the core the east wall steps forward as beside it; `C` the
+climbing wall and `W` a tall window bay either side of it.
 
 | What | Where | Size |
 |---|---|---|
 | Footprint | x -3.75 to 63.1, z 0 to 36.85 | walls 0.3 m thick |
 | Storeys | level k's floor top at 4.5k + 0.05 | slab 0.3 m, ceiling 4.2 m over the floor, roof at 18.05 |
 | Nave | x 12.2 to the east wall, z 7.8 to 29.05 | 21 m wide, 50.6 m long, open from level 0 to three skylights |
-| Arcades | piers every 5 m, 0.4 m behind each balcony edge | a branched pier on every level, 4.2 m tall, one wide bay between each pair; level 3's stop a pier short of the east wall, where the east walkway runs |
-| Balcony edges | round the nave's void on levels 1 to 3 | level 1: a toy lattice from floor to fascia ([the lattice](#the-lattice)); levels 2 and 3: glass balustrade, brass rail 1.1 m up. A doorway opens each bay where [the central tree](#the-central-tree)'s branches land on levels 2 and 3; the lifts' shafts close the last bay of each edge |
+| Arcades | piers every 5 m, 0.4 m behind each balcony edge | a branched pier on every level, 4.2 m tall, one wide bay between each pair |
+| Balcony edges | round the nave's void on levels 1 to 3 | level 1: a toy lattice from floor to fascia ([the lattice](#the-lattice)); levels 2 and 3: glass balustrade, brass rail 1.1 m up, one run a bay from pier foot to pier foot and one across the bridge ([the balustrades](#the-balustrades)). A doorway opens each bay where [the central tree](#the-central-tree)'s branches land on levels 2 and 3; the lifts' shafts close the last bay of each edge |
 | Stairs | one in each corner of the aisles, in the end bays (0 and 12), every one serving every storey: switchbacks south-west and north-east, spirals south-east and north-west, so the plan reads the same turned half round | eighteen 0.25 m risers a storey, but for the two storeys either side of level 1, whose risers grow finer toward it (see "The size of level 1"). Both forms fill 4 by 4 tiles (5 by 5 m) and arrive on the aisle's tile row in front of the arcade, clear of its end pier. A switchback has two 2.4 m flights of eight 0.47 m treads either side of a spine and a 1.25 m half landing against the long wall. A spiral climbs one turn a storey round a 0.5 m newel, its treads 0.52 m deep 1.5 m out; each floor rails its well but where the stair arrives |
-| Lifts | two glass shafts in the nave's last arcade bay (`galleryLifts`), one against each balcony edge, filling the bay between its piers' feet | shaft 3.75 by 3.75 m, car 2.8 by 3.1 m, landing door 1.8 m wide in the shaft's front on every level |
+| Lifts | two glass shafts in the nave's last arcade bay (`galleryLifts`), one against each balcony edge, filling the bay between its piers' feet, each flush against the core the east wall steps forward as beside it (`liftCoreBox`) | shaft 3.75 by 3.75 m, car 2.8 by 3.1 m, landing door 1.8 m wide in the shaft's front on every level; core 1.25 m thick, as deep as the shaft |
 | Entrance | x -3.75 in the west wall, across the nave's middle five tiles | 6.25 m wide, 3.4 m high under the bridge, a teal portal and a lettered canopy on two columns over the west forecourt |
 | Projecting wing | x 12.8 to 63.1, levels 2 and 3, 4 m south of the wall | on seven arches 7.5 m apart over the south forecourt |
-| Terrace | x -3.75 to 12.8, z 0 to 7.5, off level 3 | the roof of the west wing's south aisle; the south-west stair arrives on it inside a guarded well |
-| Window bays | one every 4 m along a face, but level 3's portal bays | opening 3.2 by 3.1 m, sill 0.6 m; the nave's end wall holds a 5 by 7.3 m bay of clear glass through levels 0 and 1 and one of stained glass through levels 2 and 3 either side of the climbing wall |
-| East walkway | level 3, along the east wall across the nave's end | 1.1 m deep, its middle the climbing wall's ledge, railed along the void elsewhere |
+| Terrace | x -3.75 to 12.8, z 0 to 7.5, off level 3 | the roof of the west wing's south aisle; the south-west stair arrives on it inside a guarded well. Its north wall stands on the south arcade's line, a doorway to the bridge in the middle of each of the arcade's first two bays, and its east wall holds one to the south gallery |
+| Window bays | one every 4 m along a face, but level 3's portal bays | opening 3.2 by 3.1 m, sill 0.6 m; the nave's end wall holds a 3.2 by 7.3 m bay of clear glass through levels 0 and 1 and one of stained glass through levels 2 and 3 either side of the climbing wall, each midway between the wall and a lift's shaft |
 | Display stations | the nave's two lines, 4.5 m in from each balcony edge, and along the middle of each gallery | a display plinth 2.5 m wide with its cap 1.05 m up, staged 12 m or more apart on a cream pad |
 
 The Moth is 2.06 m tall in her suit, so a door is 2.7 m or more, every
@@ -138,7 +138,7 @@ of headroom over every tread.
 | 0 | The south-west stair; the west hall and its lobby inside the entrance (in the debug world, the desktop and the typesetter's bench); the painting wing from x 30; the south-east stair and the south lift's landing | The showcase: twelve displays, a pair across the nave in each odd arcade bay, the central tree at its centre, and the climbing wall on the east wall between the lifts | The north aisle between the north-west and north-east stairs, holding the lab wing ([the labs](labs/README.md)): a door onto each lab, either side of the tree's bay; the north lift's landing |
 | 1 | The toybox: a lounge beside the south-west stair; its game stations; the south-east rental stall; the south lift's landing | void | The toybox's other game stations, facing the south ones across the void; the north lift's landing |
 | 2 | The board game room, the south gallery from x 12.8 and the projecting wing, its stations in two rows | void | the north lift's landing (every display is on level 0) |
-| 3 | The terrace, with the south-west stair's head; the south gallery, its outer wall the six south portals' ([the portals](#the-portals)) | void, and the east walkway along the east wall | The north gallery, open, its outer wall the six north portals' |
+| 3 | The terrace, with the south-west stair's head; the south gallery, its outer wall the six south portals' ([the portals](#the-portals)) | void | The north gallery, open, its outer wall the six north portals' |
 
 [shapes.md](shapes.md) lists the displays and what each exhibit shows,
 [paintings.md](paintings.md) the wing, and the tables' own pages their games.
@@ -238,9 +238,14 @@ the balcony, so every level's landing opens onto that edge's balcony: on level
 0 into the aisle before the north-east (or south-east) stair, on level 1 through
 the toybox's lattice line, on levels 2 and 3 through the balustrade's line. The
 shaft is teal posts, ring beams at each floor and glass from the floor to the
-ceiling, so a rider sees the whole hall and an observer sees the car and the
-rider in it. Each car is the hall's lift mechanism, one set of rules over both
-cars ([shapes.md](shapes.md) gives the panel and the queue).
+ceiling on its back and on the side toward the hall, so a rider sees the whole
+hall and an observer sees the car and the rider in it. Its other side stands
+flush against a core: the east wall steps forward beside each shaft, from the
+shaft's side to the wall and as deep as the shaft, in each storey's own wall
+finish (layout.puck's `liftCoreBox`, shell.puck's `shellWalls`), so no slot
+lies between a shaft and the building. Each car is the hall's lift mechanism,
+one set of rules over both cars ([shapes.md](shapes.md) gives the panel and the
+queue).
 
 Riding to level 1 shrinks a rider and riding away grows it back: each shaft is a
 stretch of level 1's size field ("The size of level 1", below), so the car's
@@ -670,40 +675,40 @@ The tree's colours, bark relief and leaf clumping are look.puck's `lookTree`.
 
 ## The climbing wall
 
-A sandstone climbing wall rises the full height of the hall in the middle bay
-of the nave's east end wall, on the nave's axis, facing west down the whole
-hall ([gallery/climbing-wall.puck](gallery/climbing-wall.puck), layout.puck's
+A sandstone climbing wall rises the full height of the hall in the middle of
+the nave's east end wall, on the nave's axis, facing west down the whole hall
+([gallery/climbing-wall.puck](gallery/climbing-wall.puck), layout.puck's
 `climbWall*` values), so a visitor walking in at the entrance looks straight at
-it. A player who walks into it climbs past the toybox's level and the board
-game room's, pulls up onto a ledge 13.5 m over the floor with the nave, the
-tree and the galleries below her, and walks off along the east walkway to level
-3's north or south gallery, behind the lifts' shafts. Above the ledge its
-sandstone carries on to the ceiling as a headwall nothing holds. A fall lands on
-the sage pad at its foot. It answers the tree pack's
+it. It is one face from the pad at its foot to the ceiling: no ledge, band or
+walkway crosses it. A player who walks into it climbs past the toybox's level,
+the board game room's and the portals', to the ceiling 17.7 m over the floor,
+with the nave, the tree and the galleries below her; there the face ends and
+she hangs until she lets go. A fall, or letting go at the top, lands on the
+sage pad at its foot. It answers the tree pack's
 [climbing pier](../../docs/game/art/gallery-tree-pack/07-climbing-pier.png),
 grown from a bouldering face into a climb of the whole hall.
 
-The glass lifts stand either side of it at the balcony edges, the clear glass
-bays either side of it on levels 0 and 1, and the stained-glass bays high either
-side of it on levels 2 and 3; a slim pier stands either side of its bay.
+The end wall is five parts across the nave that never overlap: a glass lift in
+each corner against its core, the wall in the middle, and between each lift and
+the wall one tall bay, clear glass on levels 0 and 1 and stained glass on
+levels 2 and 3.
 
 | Part | What it is | Size |
 |---|---|---|
-| Face | Sandstone plates in four tones from sand to coral over teal seams, each plate a canyon plane leaning a few degrees | 4 m across, 12.95 m from the pad to the coping |
-| Frame | Cream cheeks either side, its body back to the east wall, and a warm timber coping whose top is the ledge, level with level 3's floor | 4.4 m across, 1.1 m deep |
+| Face | Sandstone plates in four tones from sand to coral over teal seams, each plate a canyon plane leaning a few degrees | 4 m across, 17.45 m from the pad to the ceiling |
+| Frame | Cream cheeks either side and its body back to the east wall, floor to ceiling | 4.4 m across, 1.1 m deep |
 | Pad | Three sage foam blocks, a step up from the floor | 5 m across, reaching 2.5 m out from the face, 0.25 m tall |
-| Headwall | The face's sandstone from the ledge to the ceiling, flat against the east wall, not holdable | 4 m across, 4.2 m tall |
-| East walkway | The rest of the ledge's strip along the east wall at level 3, from the south gallery to the north, railed along the void | 1.1 m deep |
 
 **What can be held.** Only the face: its placement alone carries
 `grip { holdable: true }`, so the standard's `climbAction` takes it and nothing
 else of the wall. A climber stops at the face's edges, since the cheeks beside
-them cannot be held, and the climb ends at the coping, where the climb's mantle
-proves the ledge and sets her down on it. The face's plates and every hold are
-drawn only. Her contact is the face's flat backing, so the hold system reads one
-plane and she climbs anywhere on it at the ability's pace and stamina; the
-hands and feet her rig plants on the drawn surface find the holds. A climb of
-the wall takes about half her stamina wheel.
+them cannot be held, and under the ceiling, where the face ends with nowhere to
+stand. The face's plates and every hold are drawn only. Her contact is the
+face's flat backing, so the hold system reads one plane and she climbs anywhere
+on it at the ability's pace and stamina; the hands and feet her rig plants on
+the drawn surface find the holds. By the climb's own figures (the standard's
+`climbAction`: 2.2 m a second against a wheel that lasts ten seconds of
+climbing) the whole wall takes about four fifths of her stamina wheel.
 
 **The routes.** Three lines of holds climb the face, each one saturated colour
 (look.puck's `lookClimb`), so a route reads from across the nave:
@@ -714,12 +719,12 @@ the wall takes about half her stamina wheel.
 | Teal | Up the north side, a climber's right | Crimps, pinches and foot chips, 0.72 m apart |
 | Berry | Up the south side, a climber's left, the hardest | Slopers, pinches, crimps and foot chips, 0.8 m apart |
 
-Every route ends just under the coping. Four pastel volumes,
+Every route ends just under the ceiling. Six pastel volumes,
 mint and butter, stand on the face between the routes, and a hold that lands on
 one stands on its front. Each hold carries a recessed bolt. A route is a line of
 points on the face (`climbRoutes`), along which the standard's `climbRoute`
 lays a hold every pitch, stepping to either side in turn; each hold is a copy of
-its family's prototype, so the wall's 55 holds bake as ten small creations.
+its family's prototype, so the wall's 75 holds bake as ten small creations.
 
 The pieces are the standard's
 ([climbing.puck](../standard/climbing.puck)): the face, the frame, the hold
@@ -732,10 +737,12 @@ which any world can stand.
 | `gallery.shot climbing-wall` | Looks up the wall from the nave's floor |
 | `gallery.shot climbing-wall-across` | Looks at the wall from level 2's south gallery, across the void |
 | `gallery.shot east-end` | Looks at the whole east end from the nave: the wall, the lifts and the glass |
-| `world.benchmark run climbing-wall` | Climbs it through seat 1's own controls: onto the pad, up the face, over the ledge and along the walkway onto level 3's north gallery |
+| `world.benchmark run climbing-wall` | In the debug world, climbs it through seat 1's own controls: onto the pad, up the face to the ceiling, then lets go and lands on the pad |
 
-`puck test worlds/debug/climbing-wall-tests.puck` plays the same climb headless on the
-[climbing lab](labs/README.md#climbing)'s copy of the wall
+The [climbing lab](labs/README.md#climbing) stands the same wall as far up as a
+ledge the height of level 3, so a climb there ends in the climb's mantle, which
+the hall's wall has no ledge for.
+`puck test worlds/debug/climbing-wall-tests.puck` plays that climb headless
 and checks that the body held the face past the heights of levels 1 and 2, stood on the ledge
 and on the landing past it, never ran out of stamina, never fell and never ended a step
 inside a surface, and that a climber who lets go lands on the pad.
@@ -971,8 +978,8 @@ into one flag a module, and brings with a module what it rests on: the toybox's
 decks with the rentals or the time puzzles, the size field with the little house,
 and the rentals and the nets with the time puzzles. The shell itself follows the
 flags where a module changes it: a level-1 edge with no nets is railed, a bay no
-lift shaft closes is railed, a branch landing with no tree is netted or railed,
-and the level-3 walkway is railed across where no climbing wall tops it.
+lift shaft closes is railed, the east wall steps forward as a core beside each
+lift's shaft, and a branch landing with no tree is netted or railed.
 
 [`gallery/gallery.puck`](gallery/gallery.puck) is the debug world's composition:
 the building at `galleryFrame` with `galleryFloorsDebug`, imported by
@@ -1032,12 +1039,32 @@ them.
 The end wall's upper tier of tall bays, high either side of the climbing wall
 on levels 2 and 3, which no fan shade covers, is stained glass (the standard's
 `stainedGlassBay`, the `gallery-bay-stained` prototype): the bay's surround
-about a leaded light of 117 coloured panes held by lead came, a sun rising over
+about a leaded light of 119 coloured panes held by lead came, a sun rising over
 green hills under a blue sky in a ruby border (look.puck's `lookStained`, the
 pattern written as rows of palette indices). Each pane is glass that tints what
-is seen through it; the morning sun puts the came's grid on the walkway and
-the nave's far wall, but the light through the panes is not yet coloured there
+is seen through it; the morning sun puts the came's grid on the nave's floor
+and far wall, but the light through the panes is not yet coloured there
 ([open items](../../docs/plans/open-items.md#lighting-and-gi)).
+
+### The balustrades
+
+Every railing is a run of the standard's `balustrade` along a real drop,
+between two things that end it: a pier's foot, a wall, a doorway's post or the
+corner post of the run it meets (shell.puck's `shellRails`). A run closes with a
+post at each end that stops in the open or against a wall, where half the post
+is engaged, and its other posts stand one even bay apart between them, about
+1.3 m. A run is laid in equal pieces that share the post at each joint, so no
+post stands doubled, and a piece's creation is one per length and pair of ends
+however many runs stamp it.
+
+| Run | From | To |
+|---|---|---|
+| A balcony bay, levels 2 and 3 (and level 1 without its nets) | One pier's foot | The next pier's foot |
+| Either side of a branch's doorway | The pier's foot | The doorway's post |
+| The bridge's edge, in four pieces | The south arcade's corner pier | The north arcade's corner pier |
+| A spiral stair's well: its side | The wall behind it, or the back run's line where the wing's floor lies behind | The front's corner |
+| A spiral stair's well: its front, either side of the two tiles the stair arrives through | The side's corner post, and the far edge of the arrival | The near edge of the arrival, and the wall |
+| The terrace's south and west edges, on the top of level 2's outer wall | The terrace's corner | The south gallery's wall, and the bridge's wall |
 
 ## The look
 

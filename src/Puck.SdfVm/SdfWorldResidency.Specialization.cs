@@ -49,7 +49,9 @@ public sealed partial class SdfWorldResidency {
     public bool InterpretShade { get => m_interpretShade; set => m_interpretShade = value; }
     /// <summary>Enables the views filter and tile bins.</summary>
     public bool BinShade { get => m_binShade; set => m_binShade = value; }
-    internal bool ShadesInBins => m_shadesInBins;
+    /// <summary>Gets whether the views shade in bins now: <see cref="BinShade"/> is on and an authored program is
+    /// active, so the views filter pass and its light pool run.</summary>
+    public bool ShadesInBins => m_shadesInBins;
     /// <summary>Gets a thread-safe snapshot of individual build states.</summary>
     public IReadOnlyList<SdfShadeStatus> ShadeStatus => Volatile.Read(ref m_shadeStatus);
     /// <summary>Gets whether every active program has its kernels, or the interpreter was explicitly selected.</summary>

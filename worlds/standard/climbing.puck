@@ -122,6 +122,7 @@ template climbingFace(base, width, height, columns = 3, rows = 10, wobble = 0.22
 // along the top whose upper face is the ledge a climb tops out on, `depth` deep from a rounded nose `lip` proud of the
 // face. Its back and the ledge's back edge are square, so a frame stood against a floor's edge with its ledge level
 // with the floor carries a walker straight from one onto the other. `width` is the face's; the frame adds its cheeks.
+// A `coping` of 0 is a frame with no ledge, its cheeks and body square to `height`: a wall that runs up under a ceiling.
 template climbingFrame(base, width, height, depth, cheek = 0.2, coping = 0.3, lip = 0.06, thickness = 0.2) {
   shape Box "frame-body" {
     material: (base + climbFrameBody)
@@ -136,16 +137,18 @@ template climbingFrame(base, width, height, depth, cheek = 0.2, coping = 0.3, li
       rounding: 0.03
     }
   }
-  shape Box "frame-coping" {
-    material: (base + climbCoping)
-    position [0, (height - (coping / 2)), ((depth + (2 * lip)) / 2)]
-    scale [((width / 2) + cheek), (coping / 2), ((depth - (2 * lip)) / 2)]
-  }
-  shape Box "frame-nose" {
-    material: (base + climbCoping)
-    position [0, (height - (coping / 2)), (2 * lip)]
-    scale [(((width / 2) + cheek) + lip), (coping / 2), (3 * lip)]
-    rounding: (lip * 0.8)
+  if coping > 0 {
+    shape Box "frame-coping" {
+      material: (base + climbCoping)
+      position [0, (height - (coping / 2)), ((depth + (2 * lip)) / 2)]
+      scale [((width / 2) + cheek), (coping / 2), ((depth - (2 * lip)) / 2)]
+    }
+    shape Box "frame-nose" {
+      material: (base + climbCoping)
+      position [0, (height - (coping / 2)), (2 * lip)]
+      scale [(((width / 2) + cheek) + lip), (coping / 2), (3 * lip)]
+      rounding: (lip * 0.8)
+    }
   }
 }
 

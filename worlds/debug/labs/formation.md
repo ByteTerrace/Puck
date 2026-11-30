@@ -48,7 +48,7 @@ barn, the guards not on the ridge or the tower, the medics not on the field.
 | Try | Verb | What to look for |
 |---|---|---|
 | The first answer | none, it boots solved | `P0 A5 S6 G7 M1 H2`, work 188. |
-| Repair | `formation.close 0` | Only the squad on the ford moves: `P6 A5 S4 G7 M1 H2`, `w066`. |
+| Repair | `formation.close 0` | Only the squad on the ford moves: `P6 A5 S4 G7 M1 H2`, `w065`. |
 | Repair against cold | `formation.cold` | `c222` for the same open positions, so the repair did under a third of a fresh solve's work. The cold answer lands in separate rows and may place squads differently at the same cost. |
 | A broad change | `formation.open 0` | Opening is not a withdrawal, so it solves from scratch: back to `P0 A5 S6 G7 M1 H2`, `w188`. |
 | Eligibility at work | `formation.close 5` | The archers were on the tower, may use only the barn, and move there: `A7`. |

@@ -190,11 +190,12 @@ routes [
     )
   }
   // The gallery's climbing wall (gallery/climbing-wall.puck), climbed as a player climbs it: from the place before its
-  // pad onto the pad, then straight at the face with the stick held forward, which takes the face, climbs it and,
-  // where it ends under the ledge, pulls up onto the ledge, and along the east walkway onto level 3's north gallery. The climb is
-  // a crossing whose arrival is the ledge's place, since a body on a face gains no ground toward any point.
-  // The climbing lab's `climb-wall` route (labs/climbing.puck) plays the same climb on the lab's copy, headless in
-  // climbing-wall-tests.puck.
+  // pad onto the pad, then straight at the face with the stick held forward, which takes the face and climbs it the
+  // whole height of the hall to where it ends under the ceiling (`place-climbing-wall-top`, places.puck); she hangs
+  // there a moment, then runs back, which lets go, drops her onto the pad and walks her to where she started. The climb
+  // is a crossing whose arrival is the top's place, since a body on a face gains no ground toward any point.
+  // The climbing lab's `climb-wall` route (labs/climbing.puck) plays the climb on the lab's copy as far as its ledge
+  // and over it, headless in climbing-wall-tests.puck.
   {
     name: "climbing-wall"
     program: "walker"
@@ -218,21 +219,23 @@ routes [
         ]
       }
       {
-        name: "the face to the ledge"
+        name: "the face to the ceiling"
         steps [
           { $type: "cross", headingDegrees: 270, until: "place-climbing-wall-top", pace: "walk", metres: 3 }
+          stand(1.5)
         ]
       }
       {
-        name: "the ledge onto level 3"
+        name: "the drop onto the pad"
         steps [
           {
             $type: "go"
-            point: galleryWorld(climbWallLanding[0], climbWallLanding[1], climbWallLanding[2])
-            pace: "walk"
+            point: galleryWorld(((climbWallFace - climbWallPad.depth) - 2.5), floor0, climbWallZ)
+            pace: "run"
             direct: true
             within: 0.4
           }
+          stand(2)
         ]
       }
     ]

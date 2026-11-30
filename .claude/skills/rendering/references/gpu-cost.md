@@ -3,7 +3,7 @@
 Read this before changing a kernel's live state, a groupshared layout, a
 dispatch shape, a submission, a fence wait or a GPU allocation, or when a pass
 reads slow in `world.gpu-timing`. Back to [../SKILL.md](../SKILL.md). The
-skill's [performance and cost](../SKILL.md#performance-and-cost) section owns
+[performance and cost](contracts.md#performance-and-cost) section owns
 the live levers and counters; this page owns what a kernel costs on the
 hardware and how to read it. Each rule names the Puck kernel or host code and
 the measurement behind it; a general claim cites two public sources
@@ -277,7 +277,7 @@ the kernel waits on memory.
   ([rendering plan](../../../../docs/plans/rendering.md#gpu-submission-and-routed-worlds)).
 - **Shorten live ranges, not instruction counts.** Load a value where it is
   used, finish one stage's state before the next loads, and keep the one
-  `mapCore` call site ([SKILL](../SKILL.md#editing-kernels)): each copy adds its
+  `mapCore` call site ([contracts](contracts.md#editing-kernels)): each copy adds its
   whole live state.
 - **Judge by time at locked clocks beside the register count,** never the
   count alone.
@@ -290,7 +290,7 @@ also thrash the caches ([AMD-OCC]).
 
 A dynamically indexed local array can live in per-thread local memory, which is
 device memory behind the caches, as register spills are ([NV-BP], [AMD-OCC]).
-The [SKILL](../SKILL.md#editing-kernels) owns the rule; read "Local Memory
+[Editing kernels](contracts.md#editing-kernels) owns the rule; read "Local Memory
 Size" to confirm it. On Vulkan, RenderDoc's executable statistics showed local
 memory in the views kernel (the material's paint stops and weathering stages,
 the volume ramp) and the sky kernel (its upper-run summaries and the star
@@ -347,7 +347,7 @@ growth without a GPU, in seconds, and is the instrument for this rule.
   once into the tile. The views kernels carried the irradiance gather
   (`sdfMeshProbesAt`) for the pixels the probe lookup's representative could
   not serve, half their code; it now runs in the probe lookup
-  ([SKILL](../SKILL.md#which-dispatch-owns-the-code)).
+  ([contracts](contracts.md#which-dispatch-owns-the-code)).
 - **Static size is not the cost by itself.** Compiling the views gather behind a
   branch no pixel takes kept views' size and registers and cost little; the
   gathers it executed, a quarter of foliage pixels with each warp holding one
@@ -379,7 +379,7 @@ lanes masked. Control flow that ends at a barrier must be reached by every lane.
   (the lattice search in [`sdf-mesh-bake-stage.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-stage.hlsli)),
   so a wave's instance masks and `mapCore` walks agree where the field is
   coherent.
-- **One walk in `mapCore`** ([SKILL](../SKILL.md#editing-kernels)): a second
+- **One walk in `mapCore`** ([contracts](contracts.md#editing-kernels)): a second
   walk behind a uniform flag cost every bake group the whole program on Turing
   under Direct3D 12.
 
@@ -471,7 +471,7 @@ and no kernel declares a 16-bit arithmetic type.
 
 - Packing is lossy at the edges: a coverage just under one rounds to 0.9995 in
   half and invents background on an opaque surface, so the resolve bounds a
-  constant component before packing ([SKILL](../SKILL.md#which-dispatch-owns-the-code)).
+  constant component before packing ([contracts](contracts.md#which-dispatch-owns-the-code)).
 - 16-bit arithmetic in a register-limited pass (views, resolve) is a candidate
   to measure, not a rule.
 
@@ -511,7 +511,7 @@ large blocks.
   `WaitIdle` stays for a resize, a reload's install, a capture's readback and
   device loss.
 - **Read back late.** The kernel counters arrive a few frames after their frame
-  ([SKILL](../SKILL.md#performance-and-cost)), and the background GPU work
+  ([contracts](contracts.md#performance-and-cost)), and the background GPU work
   polls each slot's fence at the top of each frame and after each upload and
   never waits on one ([mesh bake](mesh-bake.md#the-library-and-the-store)).
 - **Bind read-only where a pass only reads,** or Direct3D 12 keeps the buffer in
