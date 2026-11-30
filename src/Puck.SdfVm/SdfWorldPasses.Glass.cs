@@ -54,7 +54,7 @@ public sealed partial class SdfWorldPasses {
 
         bounds.Clear();
         if ((frame is null) || (frame.Views.Count == 0) || (entry.GlassWidth == 0) || (entry.GlassHeight == 0)) {
-            entry.Glass.Decide(bounds: bounds, height: 0u, whole: true, width: 0u);
+            entry.Glass.Decide(bounds: bounds, height: 0u, pressed: false, whole: true, width: 0u);
             return true;
         }
 
@@ -64,7 +64,7 @@ public sealed partial class SdfWorldPasses {
             : SdfMeshCull.Of(camera: camera, far: frame.FarDistance, height: entry.GlassHeight, width: entry.GlassWidth));
         var seen = residency.Staged(context: in context).GlassBounds(bounds: bounds, camera: in camera, cull: in cull, whole: out var whole);
 
-        entry.Glass.Decide(bounds: bounds, height: entry.GlassHeight, whole: whole, width: entry.GlassWidth);
+        entry.Glass.Decide(bounds: bounds, height: entry.GlassHeight, pressed: entry.DevicePressed, whole: whole, width: entry.GlassWidth);
         return seen;
     }
 
@@ -78,5 +78,14 @@ public sealed partial class SdfWorldPasses {
         // The view's glass pool, and the parts of the image its latest decision found (DecideGlass's scratch).
         public SdfGlassPool Glass { get; } = new();
         public List<Vector4> GlassBounds { get; } = [];
+        // Whether the device's pool stands past its limit this frame, the one signal the pool shrinks under, as the
+        // allocation ceiling does (Ceiling, DeviceExcess).
+        public bool DevicePressed {
+            get {
+                lock (m_allocationGate) {
+                    return (DeviceExcess() > 0L);
+                }
+            }
+        }
     }
 }

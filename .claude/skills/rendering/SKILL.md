@@ -1762,7 +1762,12 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   and a pin move the grid as dynamic resolution does. Only a ceiling raised past the
   allocation, one that moves a view that does not reconstruct over time across native
   (its fragment changes), or a shrink under pressure rebuilds: a rebuild allocates
-  every storage again and restarts the view's history, a GPU stall of a frame or two. A grid change still costs every view's probe lookup its
+  every storage again and restarts the view's history, a GPU stall of a frame or two.
+  The glass pool (`SdfGlassPool`) gives slots back under the same signal only. Its
+  rebuilds keep the extent, so the new graph carries the view's history and every
+  storage of unchanged size that only the view's graph reads
+  (`ShaderPipelineRenderNode.CarriedStoragesOf`), and allocates the glass sums and
+  image anew. A grid change still costs every view's probe lookup its
   history (`sdfProbeHistoryReads` needs the preceding render's grid), so each cell
   gathers afresh that frame.
 - **A settled capture cannot show what changes between frames.** Flicker

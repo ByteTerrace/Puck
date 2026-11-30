@@ -582,15 +582,20 @@ pass's cost. Then the time:
      can write in: each kept glass draw's box clipped to the near plane and
      bounded in the image (`CameraSnapshot.TryBound`), the parts' tiles united
      at the grid the frame records at (`SdfGlassPool.TilesAt`). The capacity is
-     held at twice the bound, grown once the bound passes three quarters of it
-     and shrunk once it has stood below a quarter for `SdfGlassPool.ShrinkRenders`
-     renders, within a floor of a sixteenth of the tiles
-     (`SdfWorldPackage.GlassPoolFloorDivisor`) and all of them; a move rebuilds
-     the graph beside the installed one, which keeps rendering
-     (`IShaderPipelineStorageCounter.PreferredRevision`). A frame whose bound
-     exceeds the installed pool holds the view's last image until a pool that
-     holds it installs (`IShaderPipelineStorageCounter.Renders`), so no tile goes
-     without a slot.
+     held at twice the bound and grown once the bound passes three quarters of
+     it. It shrinks to fit a bound below a quarter of it only while the device's
+     pool stands past its limit (`SdfResidencySelector.Excess`), the signal a
+     view's allocation ceiling shrinks under, since a larger pool costs nothing
+     until the device needs its bytes. It stays within a floor of a sixteenth of
+     the tiles (`SdfWorldPackage.GlassPoolFloorDivisor`) and all of them. A move
+     rebuilds the graph beside the installed one, which keeps rendering
+     (`IShaderPipelineStorageCounter.PreferredRevision`); the new graph carries
+     the history and the storages whose size did not change.
+     A frame whose bound exceeds the installed pool holds the view's last image
+     until a pool that holds it installs (`IShaderPipelineStorageCounter.Renders`),
+     and the check that holds it grows the pool when the bound at the frame's grid
+     is past it, so no tile goes without a slot and a grid that grows under the
+     glass cannot hold every frame after it.
    - The glass target and depth are gone: the layer list's first entry names the
      nearest visible front face, and the passes after the raster take its
      distance from its triangle's plane along the pixel's ray

@@ -937,7 +937,8 @@ the render grid the view's glass can cover, not for every tile
 first writes in the tile, without waiting on another lane, and the tile's slot
 word in the glass tiles names it for every later pass. The host bounds the tiles
 the frame's glass draws can cover from their boxes as it prepares the frame, and
-holds the pool at twice the bound (`SdfGlassPool`); a frame whose bound passes the
+holds the pool at twice the bound (`SdfGlassPool`), giving slots back only while
+the device's memory stands past its limit; a frame whose bound passes the
 installed pool holds the view's last image until a larger pool installs, so no
 glass is left out. `world.counters gpu pass sdf.world$glass-tiles` counts the
 pool's slots, those the frame claimed and the tiles it found no slot for.

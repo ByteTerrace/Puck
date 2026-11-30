@@ -167,7 +167,8 @@
                       "InstanceMaskWords",
                       "RenderExtent",
                       "ExtentTiles",
-                      "RenderExtentTiles"
+                      "RenderExtentTiles",
+                      "GlassTiles"
                     ],
                     "title": "ShaderPipelineCountBasis",
                     "x-enumDescriptions": {
@@ -179,7 +180,8 @@
                       "InstanceMaskWords": "Per word of one instance mask, which the host derives from its instances.",
                       "RenderExtent": "Per pixel of the package\u0027s allocated render extent.",
                       "ExtentTiles": "Per tile of the frame extent: TileEdge pixels a side, each axis rounded up.",
-                      "RenderExtentTiles": "Per tile of the package\u0027s allocated render extent, as ExtentTiles counts them."
+                      "RenderExtentTiles": "Per tile of the package\u0027s allocated render extent, as ExtentTiles counts them.",
+                      "GlassTiles": "Per slot of the glass pool: the tiles of the render grid the view\u0027s glass draws can cover, as the host bounds them and holds headroom over the bound, never more than RenderExtentTiles."
                     }
                   }
                 },

@@ -325,7 +325,11 @@ public readonly record struct ShaderPipelineStorageCounts(uint Width, uint Heigh
         ),
     };
 
-    private static ulong Tiles(uint width, uint height) =>
+    /// <summary>Returns the tiles of an extent: <see cref="TileEdge"/> pixels a side, each axis rounded up.</summary>
+    /// <param name="width">The pixels across the extent.</param>
+    /// <param name="height">The pixels down the extent.</param>
+    /// <returns>The tiles, zero for an empty extent.</returns>
+    public static ulong Tiles(uint width, uint height) =>
         (((ulong)width).CeilingDivide(divisor: TileEdge) * ((ulong)height).CeilingDivide(divisor: TileEdge));
 }
 /// <summary>How a compute or package pass chooses its workgroup counts.</summary>
