@@ -309,7 +309,7 @@ public sealed class WorldRuleMixedDocumentTransactionLawTests {
             actual: Placement(
                 definition: observed,
                 id: PlacementId
-            ).Scale
+            ).Scale.Value
         );
         Assert.Equal(
             actual: installs,
@@ -359,7 +359,7 @@ public sealed class WorldRuleMixedDocumentTransactionLawTests {
             actual: Placement(
                 definition: observed,
                 id: PlacementId
-            ).Scale
+            ).Scale.Value
         );
     }
     [Fact]
@@ -409,7 +409,7 @@ public sealed class WorldRuleMixedDocumentTransactionLawTests {
             actual: Placement(
                 definition: observed,
                 id: PlacementId
-            ).Scale
+            ).Scale.Value
         );
         Assert.DoesNotContain(
             expected: "missing",
@@ -452,7 +452,7 @@ public sealed class WorldRuleMixedDocumentTransactionLawTests {
             actual: Placement(
                 definition: observed,
                 id: PlacementId
-            ).Scale
+            ).Scale.Value
         );
         Assert.Equal(
             expected: 1L,
