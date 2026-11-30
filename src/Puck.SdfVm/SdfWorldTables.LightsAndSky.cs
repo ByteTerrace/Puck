@@ -102,12 +102,34 @@ public sealed partial class SdfWorldTables {
             layers: m_skyLayerRecords,
             lights: frame.Lights
         );
+        NoteSkyMoves();
         frame.Occluders.Pack(records: m_occluderRecords);
         _ = m_occluderRegion.Write(bytes: MemoryMarshal.AsBytes(span: m_occluderRecords.AsSpan()), offset: 0);
         _ = m_skyRegion.Write(bytes: MemoryMarshal.AsBytes(span: m_skyRecord.AsSpan()), offset: 0);
         _ = m_skyLayerRegion.Write(bytes: MemoryMarshal.AsBytes(span: m_skyLayerRecords.AsSpan()), offset: 0);
         // The irradiance volume lights by the physical environment when its sky source is on.
         PrepareSkyEnvironment(physical: ((frame.IndirectSources & SdfIndirectSources.Sky) != 0));
+    }
+    // The sky's block and layers as the frame before packed them, which name what moved in them (SdfCadenceMoves).
+    private SdfSkyBlock m_ledgerSkyBlock;
+    private readonly SdfSkyLayer[] m_ledgerSkyLayers = new SdfSkyLayer[SdfSky.MaxLayers];
+    private bool m_ledgerSky;
+
+    // Names the sky's block, and each authored layer whose packed record, differs from the frame before's.
+    private void NoteSkyMoves() {
+        if (m_ledgerSky) {
+            if (!MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyBlock>(in m_skyRecord[0])).SequenceEqual(other: MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyBlock>(in m_ledgerSkyBlock)))) {
+                SdfCadenceMoves.Note(input: "sky.block");
+            }
+            for (var layer = 0; (layer < SdfSky.MaxLayers); layer++) {
+                if (!MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyLayer>(in m_skyLayerRecords[layer])).SequenceEqual(other: MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfSkyLayer>(in m_ledgerSkyLayers[layer])))) {
+                    SdfCadenceMoves.Note(input: $"sky.layer[{m_skyAuthoredIndices[layer]}]");
+                }
+            }
+        }
+        m_ledgerSkyBlock = m_skyRecord[0];
+        m_skyLayerRecords.CopyTo(array: m_ledgerSkyLayers, index: 0);
+        m_ledgerSky = true;
     }
     // Writes the generated record buffers and the shared sky environment map into a ring slot's World set.
     private void WriteLightAndSkySet(nint set, int slot) {

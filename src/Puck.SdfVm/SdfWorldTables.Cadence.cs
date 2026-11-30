@@ -114,6 +114,9 @@ public sealed partial class SdfWorldTables {
     // the shading demand, the view's bloom and tone) is read afresh on every call, never memoized.
     private sealed class ViewInputs {
         public readonly byte[] Block = new byte[SdfFrameBlock.SizeBytes];
+        // The block as the frame before built it, which names what moved (SdfCadenceMoves).
+        public byte[] Previous = [];
+        public bool PreviousValid;
         public SdfFrame? Frame;
         public long Epoch = -1;
         public SdfFrame? MaskFrame;
@@ -272,6 +275,7 @@ public sealed partial class SdfWorldTables {
 
         SdfFrameBlock.Write(block: block, frame: frame, height: 0u, occluderMask: occluderMask, tables: (values with { MeshDraws = Math.Min(val1: values.MeshDraws, val2: 1u) }), view: clamped, width: 0u);
         SdfFrameBlock.WriteMeshShadows(block: block, cascades: in cascades);
+        NoteBlockMoves(inputs: inputs, block: block);
         inputs.Whole = Fnv1aHash.Compute(values: block);
 
         var owners = Fnv1aHash.Create();
@@ -507,10 +511,56 @@ public sealed partial class SdfWorldTables {
         }
     }
 
+    // The inputs the tables' signature folds, in the order of its values (UpdateTablesSignature), and the sky environment's
+    // render count, which the passes' signatures fold apart from it: what SdfCadenceMoves names a move by.
+    private static readonly string[] SignatureInputs = [
+        "tables.program", "tables.decals", "tables.dynamicTransforms", "tables.meshes", "tables.meshDraws", "tables.frameSampled",
+        "tables.boundScreens", "tables.volumes", "tables.lights", "tables.lightGrid", "tables.skies", "tables.skyLayers",
+        "tables.shadowHandoffs", "tables.screenSurfaces", "tables.screenMappings", "tables.meshIrradiance", "tables.fieldViews",
+        "tables.skyEnvironmentRenders",
+    ];
+    private ulong[] m_movedValues = [];
+
+    // Names each input the tables' signature folds that differs from the frame before.
+    private void NoteMoves(ReadOnlySpan<ulong> values) {
+        Span<ulong> now = stackalloc ulong[SignatureInputs.Length];
+
+        values.CopyTo(destination: now);
+        now[values.Length] = unchecked((ulong)m_skyEnvironment.Publication.Renders);
+        if (m_movedValues.Length == now.Length) {
+            for (var input = 0; (input < now.Length); input++) {
+                if (m_movedValues[input] != now[input]) { SdfCadenceMoves.Note(input: SignatureInputs[input]); }
+            }
+        } else {
+            m_movedValues = new ulong[now.Length];
+        }
+        now.CopyTo(destination: m_movedValues);
+    }
+    // Every value of a view's pass block with where it lies, which a frame's block is compared with the frame before's by.
+    private static readonly (string Name, int Offset, int Length)[] BlockInputs = [.. SdfWorldPackage.Values
+        .Where(predicate: static value => (value.Type is not null))
+        .Select(selector: static value => ($"block.{value.Name}", ((int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: value.Name)), checked((int)(value.Type!.Value.SizeBytes() * (value.Length ?? 1)))))];
+
+    // Names each value of a view's pass block that differs from the frame before's.
+    private static void NoteBlockMoves(ViewInputs inputs, ReadOnlySpan<byte> block) {
+        if (inputs.Previous.Length == block.Length) {
+            if (inputs.PreviousValid) {
+                foreach (var (name, offset, length) in BlockInputs) {
+                    if (!block.Slice(length: length, start: offset).SequenceEqual(other: inputs.Previous.AsSpan(length: length, start: offset))) { SdfCadenceMoves.Note(input: name); }
+                }
+            }
+        } else {
+            inputs.Previous = new byte[block.Length];
+        }
+        block.CopyTo(destination: inputs.Previous);
+        inputs.PreviousValid = true;
+    }
+
     /// <summary>Folds everything every view reads of the tables besides its pass block into the tables' signature, once
     /// the frame is packed and its screens are bound.</summary>
     public void UpdateTablesSignature() {
         ForgetViewInputs();
+        SdfCadenceMoves.EndFrame();
         // A region's write already compares its bytes with the host copy, so the signatures fold the revision that
         // comparison moves (GpuRegion.ContentRevision) rather than hashing the same bytes again.
         var volumes = unchecked((ulong)m_volumeRegion.ContentRevision);
@@ -543,6 +593,7 @@ public sealed partial class SdfWorldTables {
             m_fieldViewRevision,
         ];
 
+        NoteMoves(values: values);
         hash.Add(values: MemoryMarshal.AsBytes(span: values));
         m_tablesSignature = hash.Value;
         // As a pass signs, the draw count stands as none or some, and the poses and records as the view's scopes.

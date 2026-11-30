@@ -575,6 +575,41 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         }
         _ = m_meshDraws.End();
     }
+    // The table as the frame before left it, which names the emitters whose slots moved (SdfCadenceMoves).
+    private DynamicTransform[] m_ledgerTransforms = [];
+    private bool m_ledgerValid;
+
+    // Names each emitter whose slots differ from the frame before's, with the rows they cover, so a still scene whose
+    // transforms keep moving names who moves them.
+    private void NoteEmitterMoves() {
+        if (m_ledgerValid && (m_ledgerTransforms.Length == m_transforms.Length)) {
+            for (var index = 0; (index < m_emitters.Count); index++) {
+                var emitter = m_emitters[index];
+                var start = m_slotBases[index];
+                var count = Math.Min(val1: emitter.DynamicSlotCount, val2: (m_transforms.Length - start));
+
+                if (count > 0) {
+                    var now = m_transforms.AsSpan(start: start, length: count);
+                    var before = m_ledgerTransforms.AsSpan(start: start, length: count);
+
+                    if (!now.SequenceEqual(other: before)) {
+                        // Whether the slice moved whole or a few slots did names where the repack's cost sits.
+                        var changed = 0;
+
+                        for (var slot = 0; (slot < count); slot++) {
+                            changed += ((now[slot] != before[slot]) ? 1 : 0);
+                        }
+
+                        SdfCadenceMoves.Note(input: $"emitter.{emitter.GetType().Name}[{start}+{emitter.DynamicSlotCount}] changed={((changed <= 8) ? changed.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}");
+                    }
+                }
+            }
+        } else {
+            m_ledgerTransforms = new DynamicTransform[m_transforms.Length];
+        }
+        m_transforms.CopyTo(array: m_ledgerTransforms, index: 0);
+        m_ledgerValid = true;
+    }
     // The first frame and a moved park position owe the whole table, and a frame that adopts a rebuilt program repacks
     // it, since every slot's owner may have changed, owing only the rows the repack moved (SdfMovedTransforms.BeginRepack);
     // either way the table is parked first so a slot no owner claims reads hidden. Any other frame repacks only the
@@ -631,6 +666,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             );
         }
 
+        NoteEmitterMoves();
         // The template slots first: a frame whose slots moved owes every copy, since a copy's group membership reads them.
         var slots = 0;
         var slotsMoved = false;
