@@ -164,7 +164,7 @@ public sealed class HostLoop(
         // capture, as a later step of a burst does in the step section. The pacing wait begins no step, since no control
         // phase can run inside it. A step it completes is counted, and its time charged, in the iteration that
         // collected it.
-        void ResumeOpenStep(HostFramePhase charged, ulong continueBurst = 0UL) {
+        void ResumeOpenStep(HostFramePhase charged, ulong continueBurst = 0UL, bool waitsForFrame = true) {
             if (!beside || (resumeFault is not null) || (pump is not { StepPending: true })) {
                 return;
             }
@@ -172,7 +172,7 @@ public sealed class HostLoop(
             timeline.Mark(phase: charged);
             try {
                 using (timeline.FrameWork.Bind()) {
-                    var collected = ((continueBurst != 0UL) ? pump.ContinueBurst(stepTicks: continueBurst) : (pump.Resume() ? 1 : 0));
+                    var collected = ((continueBurst != 0UL) ? pump.ContinueBurst(stepTicks: continueBurst) : (pump.Resume(waitsForFrame: waitsForFrame) ? 1 : 0));
 
                     timeline.NoteSteps(steps: collected);
                     frameSteps += collected;
@@ -182,10 +182,19 @@ public sealed class HostLoop(
             }
             timeline.Mark(phase: HostFramePhase.Simulate);
         }
-        var resume = ((pump is null) ? null : HostWaits.Serve(reason: in ResumeReason, service: _ => {
-            if (Interlocked.Exchange(location1: ref progressed, value: 0) != 0) {
-                ResumeOpenStep(charged: HostFramePhase.Wait);
-            }
+        // What resuming the open step has lately cost, the least time the wait's service needs: a resumption collects the
+        // finished slice and runs what follows it on this thread, which cannot be cut short, so it runs only when the time
+        // the wait hands it holds one, and never waits for a frame the step owes. A resumption it declines stays flagged
+        // (`progressed`) for the wait's next run or the frame's own resumption after produce.
+        var resumeUnit = new WaitServiceUnit();
+        var resume = ((pump is null) ? null : HostWaits.Serve(reason: in ResumeReason, service: remaining => {
+            if ((Volatile.Read(location: ref progressed) == 0) || !resumeUnit.Fits(remaining: remaining)) { return null; }
+            _ = Interlocked.Exchange(location1: ref progressed, value: 0);
+
+            var began = time.GetTimestamp();
+
+            ResumeOpenStep(charged: HostFramePhase.Wait, waitsForFrame: false);
+            resumeUnit.Note(took: time.GetElapsedTime(startingTimestamp: began));
 
             return null;
         }));

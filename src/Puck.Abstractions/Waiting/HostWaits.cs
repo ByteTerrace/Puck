@@ -236,7 +236,9 @@ public static class HostWaits {
     /// turn comes after the deadline waits for the next wait, whose turn starts with it), each time the thread's wake is
     /// set or the time a service asked for has come. It returns how long from
     /// now it wants to run again whether or not it is woken (at least <see cref="LeastServiceDelay"/> is waited), or
-    /// <see langword="null"/> to run only when woken. It must not throw.</param>
+    /// <see langword="null"/> to run only when woken. It must not throw, and must not finish past the time it was
+    /// handed: it splits its work to fit it, or declines a unit the time cannot hold (<see cref="WaitServiceUnit"/>).
+    /// <see cref="MostServiceOverrun"/> reports a service that did.</param>
     /// <returns>The registration; disposing it ends it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="service"/> is <see langword="null"/>.</exception>
     public static WaitService Serve(in WaitReason reason, Func<TimeSpan, TimeSpan?> service) {
@@ -312,6 +314,27 @@ public static class HostWaits {
     /// counted since the thread first served: a host that reads it each iteration splits its pacer's wait into the
     /// services' work and the sleep. Zero for a thread that serves nothing.</summary>
     public static long ServicedTicks => (CurrentSlot?.Served?.ServicedTicks ?? 0L);
+    /// <summary>Gets the most any registered service has finished past the deadline its run was handed, over every
+    /// serving thread: a service must decline or split its work to fit the time it is handed (<see cref="Serve"/>), so a
+    /// value above zero names a defect, and the reason says whose.</summary>
+    /// <param name="reason">The overrunning service's reason, or <see langword="null"/> when none has overrun.</param>
+    /// <returns>The overrun, zero when no service has overrun.</returns>
+    public static TimeSpan MostServiceOverrun(out string? reason) {
+        ServedThread[] served;
+
+        lock (RegistryGate) { served = [.. ServedThreads]; }
+
+        var most = TimeSpan.Zero;
+
+        reason = null;
+        foreach (var thread in served) {
+            if (thread.MostOverrun > most) {
+                most = thread.MostOverrun;
+                reason = thread.MostOverrunReason;
+            }
+        }
+        return most;
+    }
     // The serviced wait both pacer forms share (Pace, PaceOn): runs the thread's services as the wait begins, then
     // whenever its wake is set or the time a service asked for comes, until `serviceDeadlineTimestamp`, sleeping between
     // runs on the deadline and the wake together, and with `handle` on that too, which is tried before each run and
@@ -667,8 +690,12 @@ public static class HostWaits {
 
                         break;
                     }
-                    if (services[index].Run(remaining: TimeSpan.FromSeconds(value: (remaining / frequency))) is { } delay) {
-                        var budget = delay < LeastServiceDelay ? LeastServiceDelay : delay;
+                    var service = services[index];
+                    var delay = service.Run(remaining: TimeSpan.FromSeconds(value: (remaining / frequency)));
+
+                    NoteOverrun(service: service, deadlineTimestamp: deadlineTimestamp, time: time);
+                    if (delay is { } asked) {
+                        var budget = asked < LeastServiceDelay ? LeastServiceDelay : asked;
                         var due = Stopwatch.GetTimestamp().AddSaturating(WaitDeadline.TicksOf(budget));
 
                         next = Math.Min(next, due);
@@ -682,6 +709,24 @@ public static class HostWaits {
         // The Stopwatch ticks this thread's runs took in all (HostWaits.ServicedTicks); read and written only on the
         // serving thread.
         public long ServicedTicks { get; private set; }
+
+        // The most a service's run finished past the deadline it was handed, as TimeSpan ticks, and whose it was.
+        // Written only on the serving thread; read on any (HostWaits.MostServiceOverrun).
+        private long m_mostOverrunTicks;
+        private string? m_mostOverrunReason;
+
+        public TimeSpan MostOverrun => TimeSpan.FromTicks(value: Volatile.Read(location: ref m_mostOverrunTicks));
+        public string? MostOverrunReason => Volatile.Read(location: ref m_mostOverrunReason);
+
+        // Records a run that finished past `deadlineTimestamp`, which no service may do: a service is handed the time left
+        // and declines or splits its work to fit it.
+        private void NoteOverrun(WaitService service, long deadlineTimestamp, TimeProvider time) {
+            var over = time.GetElapsedTime(startingTimestamp: deadlineTimestamp).Ticks;
+
+            if (over <= m_mostOverrunTicks) { return; }
+            Volatile.Write(location: ref m_mostOverrunReason, value: service.Reason.ToString());
+            Volatile.Write(location: ref m_mostOverrunTicks, value: over);
+        }
     }
 
     private interface IBlockingWait {

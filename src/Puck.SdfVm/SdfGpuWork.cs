@@ -732,7 +732,10 @@ public sealed class SdfGpuWork : IDisposable {
     private Stop Step(SdfWorldTables tables, TimeSpan? within) {
         m_pumps++;
         Volatile.Write(location: ref m_woken, value: 0);
-        Poll();
+
+        var began = m_time.GetTimestamp();
+
+        Poll(within: within);
         if (m_clients.Count == 0) {
             Rest(resting: true, tables: tables);
             return Stop.None;
@@ -741,7 +744,8 @@ public sealed class SdfGpuWork : IDisposable {
         var stop = Stop.None;
 
         m_refillRested = false;
-        if (tables.BindsBackgroundWork) { stop = Refill(budgeted: !m_driven, tables: tables, within: within); } else { m_unbound++; }
+        // What the completions left of the time the host handed this step is what the refill may spend.
+        if (tables.BindsBackgroundWork) { stop = Refill(budgeted: !m_driven, tables: tables, within: (within - m_time.GetElapsedTime(startingTimestamp: began))); } else { m_unbound++; }
         Rest(resting: ((stop == Stop.None) && m_refillRested), tables: tables);
         ReleaseIdle();
         return stop;
@@ -857,11 +861,20 @@ public sealed class SdfGpuWork : IDisposable {
 
     // Hands each job whose fence signaled to its client: its timestamps settle its charge, and the client reads what it
     // copied back, keeping the slot until it releases the readback.
-    private void Poll() {
+    // Answers the jobs whose fences have signaled. Inside a time the host handed the step (`within`) it answers a job only
+    // while the time left holds a unit of the service's work (m_unit), since a client's completion runs on this thread whole;
+    // a signaled job it leaves stays in its slot, and the next step answers it.
+    private void Poll(TimeSpan? within) {
+        var began = m_time.GetTimestamp();
+
         for (var index = 0; (index < SlotCount); index++) {
             var slot = m_slots[index];
 
             if ((slot.Job is not { } job) || !slot.Fence.IsSignaled) { continue; }
+            if ((within is { } left) && !m_unit.Fits(remaining: (left - m_time.GetElapsedTime(startingTimestamp: began)))) { continue; }
+
+            var unitBegan = m_time.GetTimestamp();
+
             slot.Fence.Wait();
             // The fence proves the job's region copies read what they staged: each region gives that staging back now,
             // not at its slot's next flush.
@@ -895,8 +908,14 @@ public sealed class SdfGpuWork : IDisposable {
                 client.Abandon(job: job);
                 throw;
             }
+            NoteUnit(began: unitBegan);
         }
     }
+    // The host time one unit of this service's work (a job's completion, or its take, recording and submission) lately took
+    // on the recording thread. A step inside a time the host handed it starts a unit only when the time left holds this
+    // much, so no unit runs past the time it was given.
+    private readonly WaitServiceUnit m_unit = new();
+    private void NoteUnit(long began) => m_unit.Note(took: m_time.GetElapsedTime(startingTimestamp: began));
     // Gives back each buffer of a free slot that no job in the last window needed at its size: one no job used, and a
     // granular one whose largest use fits fewer granules, which the next job that needs it creates at its own size. A
     // free slot is the one Refill would reuse: no job in flight and its last readback released (Slot.IsFree), so no job
@@ -988,6 +1007,14 @@ public sealed class SdfGpuWork : IDisposable {
             var slot = m_slots[index];
 
             if (!slot.IsFree) { continue; }
+            // Inside a time the host handed the step, a job starts only when what is left holds a unit of this service's
+            // work (m_unit), since its take, recording and submission run here whole.
+            if ((within is { } window) && !m_unit.Fits(remaining: (window - m_time.GetElapsedTime(startingTimestamp: began)))) {
+                if (budgeted) { m_budgetHolds++; }
+                return Stop.Host;
+            }
+
+            var unitBegan = m_time.GetTimestamp();
             // Work the frame owes comes first, under its own allowance and outside the credit: a job that waits
             // for room holds the step as a deadline hold, since the ordinary allowance it would fall back to is smaller.
             if (budgeted) {
@@ -1010,7 +1037,10 @@ public sealed class SdfGpuWork : IDisposable {
                         var owedUpload = owedClient.UploadBytes(job: owedJob);
 
                         // A job handed back for want of room leaves its slot to the other clients.
-                        if (!Submit(allowance: owed.Seconds, charged: true, client: owedClient, estimate: owedEstimate, index: index, job: owedJob, owed: true, slot: slot, tables: tables)) { index--; continue; }
+                        var owedSubmitted = Submit(allowance: owed.Seconds, charged: true, client: owedClient, estimate: owedEstimate, index: index, job: owedJob, owed: true, slot: slot, tables: tables);
+
+                        NoteUnit(began: unitBegan);
+                        if (!owedSubmitted) { index--; continue; }
                         m_budget.ChargeUpload(bytes: owedUpload);
                         m_owedJobs++;
                         continue;
@@ -1061,7 +1091,10 @@ public sealed class SdfGpuWork : IDisposable {
             var uploadBytes = (budgeted ? client.UploadBytes(job: job) : 0);
 
             // A job handed back for want of room leaves its slot to the other clients.
-            if (!Submit(allowance: fit.Seconds, charged: budgeted, client: client, estimate: estimate, index: index, job: job, owed: false, slot: slot, tables: tables)) { index--; continue; }
+            var submitted = Submit(allowance: fit.Seconds, charged: budgeted, client: client, estimate: estimate, index: index, job: job, owed: false, slot: slot, tables: tables);
+
+            NoteUnit(began: unitBegan);
+            if (!submitted) { index--; continue; }
             if (budgeted) { m_budget.ChargeUpload(bytes: uploadBytes); }
         }
         // Every slot is busy: only a completion or a slot given back moves the service.

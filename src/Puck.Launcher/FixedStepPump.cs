@@ -388,9 +388,12 @@ public sealed class FixedStepPump {
     /// finished and hands over what follows in the same step. It starts no new step, so it closes no input: a host
     /// calls it after it produces its frame and from its pacing wait, where no input capture or console drain has
     /// run.</summary>
+    /// <param name="waitsForFrame">Whether a step that will owe the host a frame
+    /// (<see cref="IFixedStepSimulation.NextStepOwesFrame"/>) is waited for, up to the pump's allowance; <see langword="false"/>
+    /// for a caller inside a time it was handed (a serviced wait), which never blocks.</param>
     /// <returns><see langword="true"/> when the step in progress completed; <see langword="false"/> when none is in
     /// progress or it is still pending.</returns>
-    public bool Resume() {
+    public bool Resume(bool waitsForFrame = true) {
         if (!StepPending) {
             return false;
         }
@@ -398,7 +401,7 @@ public sealed class FixedStepPump {
         var width = m_pendingContext.StepTicks;
         var rate = m_simulation.RatePerSecond;
 
-        if (!Step(collection: StepCollection.Polls, stepTicks: width)) {
+        if (!Step(collection: (waitsForFrame ? StepCollection.Polls : StepCollection.Peeks), stepTicks: width)) {
             return false;
         }
         _ = FinishPacedStep(width: width, stepTicks: width, rate: rate, spent: 0UL);
@@ -467,6 +470,8 @@ public sealed class FixedStepPump {
         // Not at all: the step is left executing unless it will owe the host a frame, which is waited for as
         // WaitsAllowance does.
         Polls,
+        // Not at all, whether or not the step owes the host a frame.
+        Peeks,
     }
 
     // What the steps of the open burst cost, in engine ticks: the simulation thread's execution time where it reports
@@ -498,7 +503,7 @@ public sealed class FixedStepPump {
             if ((collection == StepCollection.Polls) && m_pendingOwesFrame) { collection = StepCollection.WaitsAllowance; }
 
             var completed = (collection switch {
-                StepCollection.Polls => m_simulation.TryStep(in m_pendingContext, in m_pendingCommands, default(WaitDeadline)),
+                StepCollection.Polls or StepCollection.Peeks => m_simulation.TryStep(in m_pendingContext, in m_pendingCommands, default(WaitDeadline)),
                 StepCollection.WaitsAllowance => m_simulation.TryStep(in m_pendingContext, in m_pendingCommands, WaitDeadline.In(budget: (HostWaits.PumpAllowance ?? WaitDeadline.SynchronousBudget))),
                 _ => m_simulation.TryStep(in m_pendingContext, in m_pendingCommands),
             });
