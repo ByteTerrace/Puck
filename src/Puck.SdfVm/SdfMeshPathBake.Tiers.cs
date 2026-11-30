@@ -16,13 +16,18 @@ public sealed partial class SdfMeshPathBake {
     private readonly List<Group> m_replacing = [];
 
     // The groups whose demanded tier is finer than the one they draw, as of the latest frame, the worst owed error among
-    // them in display pixels and the longest owed interval in frames; the worst of each since the bake started; and the
-    // finer tiers that landed, those the library already held among them.
+    // them in display pixels and the longest owed interval in frames; the worst of each before every group first landed
+    // (the warm-up, NoteOwed) and since; and the finer tiers that landed, those the library already held among them.
     private int m_tiersOwed;
     private float m_owedError;
     private int m_owedFrames;
+    private float m_warmupWorstOwedError;
+    private int m_warmupWorstOwedFrames;
     private float m_worstOwedError;
     private int m_worstOwedFrames;
+    // Whether every group has landed once: the reading's all-landed, after which the worst owed figures are the settled
+    // scene's.
+    private bool m_landedAll;
     private int m_retiers;
     private int m_retiersReused;
 
@@ -114,6 +119,27 @@ public sealed partial class SdfMeshPathBake {
     }
     // Whether a group planned past its floor tier finished with no surface and nothing else to show: its lattice's cells
     // are wider than the group's parts, which a finer rung, at the latest its floor, resolves.
+    // Takes an owed error and interval into the warm-up's worst until every group has landed once, and into the settled
+    // worst after: a coarse floor drawing beside the camera while its first detail bakes says nothing of the scene once
+    // it has landed. The scan runs only until the first time it finds every group landed.
+    private void NoteOwed(float error, int frames) {
+        if (!m_landedAll) {
+            m_landedAll = true;
+            foreach (var group in m_groups) {
+                if (group.LandedAt == 0) {
+                    m_landedAll = false;
+                    break;
+                }
+            }
+        }
+        if (m_landedAll) {
+            m_worstOwedError = MathF.Max(x: m_worstOwedError, y: error);
+            m_worstOwedFrames = Math.Max(val1: m_worstOwedFrames, val2: frames);
+        } else {
+            m_warmupWorstOwedError = MathF.Max(x: m_warmupWorstOwedError, y: error);
+            m_warmupWorstOwedFrames = Math.Max(val1: m_warmupWorstOwedFrames, val2: frames);
+        }
+    }
     private static bool MeshedNothingPastFloor(Group group) =>
         (group.Done && !group.Failed && (group.Mesh is null) && (group.Replaces is null) && (group.Tier > group.FloorTier));
     // Whether a group the bake held has nothing to draw: none, or one still bringing its floor with nothing shown yet. A
@@ -271,7 +297,7 @@ public sealed partial class SdfMeshPathBake {
             group.FirstDetail = false;
             if (group.Stored) { m_retiersReused++; }
             group.RetierDeltaBytes = 0L;
-            m_worstOwedFrames = Math.Max(val1: m_worstOwedFrames, val2: group.OwedFrames);
+            NoteOwed(error: 0f, frames: group.OwedFrames);
             group.OwedFrames = 0;
         }
     }
@@ -508,8 +534,7 @@ public sealed partial class SdfMeshPathBake {
         m_tiersOwed = owed;
         m_owedError = error;
         m_owedFrames = frames;
-        m_worstOwedError = MathF.Max(x: m_worstOwedError, y: error);
-        m_worstOwedFrames = Math.Max(val1: m_worstOwedFrames, val2: frames);
+        NoteOwed(error: error, frames: frames);
         m_tiersSpare = spares;
         candidates.Sort(comparison: static (left, right) => ((left.Pixel.CompareTo(value: right.Pixel) is var order and not 0) ? order : left.Index.CompareTo(value: right.Index)));
 
