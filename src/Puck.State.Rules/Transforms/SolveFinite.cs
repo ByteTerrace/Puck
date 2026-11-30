@@ -15,23 +15,23 @@ public static partial class ArenaTransforms {
             } else if (arena.TryReadLiveNumber(rowOrdinal: input, key: solve.Slot, time: context.Time, value: out var mask)) {
                 restrictions[i] = unchecked((ulong)mask);
             } else {
-                return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: $"solveFinite input {i} is absent", refusal: out refusal);
+                return Refuse(code: TransformRefusal.SolveFiniteState, reason: $"solveFinite input {i} is absent", refusal: out refusal);
             }
         }
 
         switch (solve.Plan.Solve(restrictions: restrictions, assignment: assignment, workLimit: solve.Budget, workUsed: out _)) {
             case FiniteConstraintResult.Unsatisfiable:
-                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteInfeasible,
                     reason: "solveFinite found no satisfying assignment", moved: out moved, refusal: out refusal);
             case FiniteConstraintResult.WorkLimit:
-                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteUnknown,
                     reason: "solveFinite exhausted its budget without a verdict", moved: out moved, refusal: out refusal);
             case FiniteConstraintResult.Solved:
                 break;
         }
 
         if (!solve.Plan.Satisfies(restrictions: restrictions, assignment: assignment)) {
-            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "solveFinite assignment failed verification", refusal: out refusal);
+            return Refuse(code: TransformRefusal.SolveFiniteState, reason: "solveFinite assignment failed verification", refusal: out refusal);
         }
 
         var count = 0L;

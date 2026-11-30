@@ -8,9 +8,15 @@ namespace Puck.State.Rules.Tests;
 /// refusal codes are enumerated. Every member is catalogued under the <c>state.transform</c> door, every member
 /// belongs to a transform the union declares, and every case of the union either has codes named after it or is one
 /// of the vector transforms, whose catalogued codes travel out of
-/// <see cref="ArenaVectorTransforms"/> unchanged.</summary>
+/// <see cref="ArenaVectorTransforms"/> unchanged. A kernel the authored <c>solveFinite</c> transform lowers to (the
+/// assignment and knapsack models) shares <c>solveFinite</c>'s verdict codes, since one refusal slot records them all.</summary>
 public sealed class TransformRefusalLawTests {
     private static readonly string[] Vectors = ["Copy", "Mean", "Mix", "Nearest", "Remember"];
+    // Each case that lowers from another transform, by the transform whose codes it reports.
+    private static readonly Dictionary<string, string> LoweredFrom = new(comparer: StringComparer.Ordinal) {
+        ["SolveAssignment"] = nameof(ArenaTransform.SolveFinite),
+        ["SolveKnapsack"] = nameof(ArenaTransform.SolveFinite),
+    };
 
     private static string[] Cases() => [.. typeof(ArenaTransform)
         .GetNestedTypes(bindingAttr: BindingFlags.Public)
@@ -42,7 +48,9 @@ public sealed class TransformRefusalLawTests {
         var names = Enum.GetNames<TransformRefusal>();
 
         Assert.NotEmpty(collection: cases);
-        foreach (var name in cases) {
+        foreach (var authored in cases) {
+            var name = LoweredFrom.GetValueOrDefault(key: authored, defaultValue: authored);
+
             Assert.True(
                 condition: (Vectors.Contains(
                     comparer: StringComparer.Ordinal,
@@ -51,7 +59,7 @@ public sealed class TransformRefusalLawTests {
                     comparisonType: StringComparison.Ordinal,
                     value: name
                 ))),
-                userMessage: $"transform case '{name}' has no refusal code named after it"
+                userMessage: $"transform case '{authored}' has no refusal code named after '{name}'"
             );
         }
     }

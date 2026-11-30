@@ -9,7 +9,7 @@ public static partial class ArenaTransforms {
         var arena = context.Arena;
         var time = context.Time;
         if (!arena.TryReadLiveNumber(rowOrdinal: solve.OpenTargets, key: solve.Slot, time: time, value: out var input)) {
-            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "assignment target mask is absent", refusal: out refusal);
+            return Refuse(code: TransformRefusal.SolveFiniteState, reason: "assignment target mask is absent", refusal: out refusal);
         }
         var targets = unchecked((ulong)input);
         if (solve.CheckOnly) {
@@ -17,13 +17,13 @@ public static partial class ArenaTransforms {
             for (var i = 0; i < manual.Length; i++) {
                 if (!arena.TryReadLiveNumber(rowOrdinal: solve.Sources[i], key: solve.Slot, time: time, value: out var value) ||
                     value is < 0 or > 63) {
-                    return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                    return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteInfeasible,
                         reason: "assignment is illegal", moved: out moved, refusal: out refusal);
                 }
                 manual[i] = (int)value;
             }
             if (!solve.Model.Satisfies(manual, targets)) {
-                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteInfeasible,
                     reason: "assignment is illegal", moved: out moved, refusal: out refusal);
             }
             if (solve.Refusal < 0) { return Applied(refusal: out refusal); }
@@ -48,26 +48,26 @@ public static partial class ArenaTransforms {
 
         if (result is null) {
             return work.Exhausted
-                ? SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+                ? SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteUnknown,
                     reason: "assignment work budget exhausted", moved: out moved, refusal: out refusal)
-                : SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                : SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteInfeasible,
                     reason: "no legal assignment", moved: out moved, refusal: out refusal);
         }
         if (!arena.TryReadLiveNumber(rowOrdinal: solve.OpenTargets, key: solve.Slot, time: time, value: out var current) ||
             current != input || (!ReferenceEquals(result, previous) && !solve.Model.Verify(result, targets))) {
-            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "assignment proposal is stale or not certified", refusal: out refusal);
+            return Refuse(code: TransformRefusal.SolveFiniteState, reason: "assignment proposal is stale or not certified", refusal: out refusal);
         }
 
         // The checkpoint keeps the solver's own answer; the turns a variant asks for are taken from it on every firing,
         // so a repair always starts from the same certificate and a changed variant needs no fresh solve.
         var turns = 0L;
         if (solve.Variant >= 0 && !arena.TryReadLiveNumber(rowOrdinal: solve.Variant, key: solve.Slot, time: time, value: out turns)) {
-            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "assignment variant is absent", refusal: out refusal);
+            return Refuse(code: TransformRefusal.SolveFiniteState, reason: "assignment variant is absent", refusal: out refusal);
         }
         var published = solve.Model.Turn(result, turns, probe: solve.Alternatives >= 0, out var turnWork, out var alternative,
             budget: solve.Budget - work.Total);
         if (published is null) {
-            return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+            return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteUnknown,
                 reason: "assignment work budget exhausted", moved: out moved, refusal: out refusal);
         }
 

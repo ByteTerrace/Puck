@@ -725,11 +725,10 @@ public static partial class RuleCompiler {
 
                         var sourceName = source.Spelling;
                         LiveRow? sourceLive = null;
-                        var sourceOrdinal = ((member == "left")
-                            ? LiveEnd(name: sourceName, live: out sourceLive, where: "boardCombine 'left'")
-                            : -1);
-
-                        var sourceRow = (((sourceLive is not null) ? context.FindRowAt(rowOrdinal: sourceOrdinal) : context.FindRow(name: sourceName))
+                        // Only the left source may name a live row; any other name is a row or a refusal by name.
+                        var sourceRow = ((((member == "left") && TryResolveLiveRow(context: context, name: sourceName, row: out sourceLive, ruleName: ruleName, where: "boardCombine 'left'"))
+                            ? context.FindRowAt(rowOrdinal: FirstCandidate(row: sourceLive!))
+                            : context.FindRow(name: sourceName))
                             ?? throw Invalid(message: $"boardCombine '{member}' names '{sourceName}', which is neither a state row nor a declared set"));
 
                         if (

@@ -108,7 +108,7 @@ public sealed class FiniteConstraintLawTests {
         }
 
         Assert.False(Apply(input with { Budget = 1 }, out var exhausted));
-        Assert.Equal(TransformRefusal.FiniteConstraintsUnknown, Assert.IsType<TransformRefusal>(exhausted.Code));
+        Assert.Equal(TransformRefusal.SolveFiniteUnknown, Assert.IsType<TransformRefusal>(exhausted.Code));
         Assert.Equal(-1L, Read("north"));
         Assert.Equal(-1L, Read("east"));
         Assert.Equal(-1L, Read("south"));
@@ -121,7 +121,7 @@ public sealed class FiniteConstraintLawTests {
         Assert.True(arena.TryWriteLive(rowOrdinal: source, key: key, operand: 0, write: StateWriteKind.Set,
             time: ArenaTime.Origin, reason: out var refused), refused);
         Assert.False(Apply(input, out var impossible));
-        Assert.Equal(TransformRefusal.FiniteConstraintsInfeasible, Assert.IsType<TransformRefusal>(impossible.Code));
+        Assert.Equal(TransformRefusal.SolveFiniteInfeasible, Assert.IsType<TransformRefusal>(impossible.Code));
         Assert.Equal(1L, Read("north"));
         Assert.Equal(0L, Read("east"));
         Assert.Equal(2L, Read("south"));
