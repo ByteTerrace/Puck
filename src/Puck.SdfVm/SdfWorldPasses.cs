@@ -1210,10 +1210,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         )) with {
             GlassTiles = Glass.CapacityAt(height: height, width: width),
         };
-        // The glass pool's moves rebuild the graph beside the installed one (SdfGlassPool), and a frame its installed pool
-        // cannot hold holds the last image.
+        // The glass pool's moves rebuild the graph beside the installed one, which renders until the rebuild lands
+        // (SdfGlassPool).
         public long PreferredRevision => Glass.PreferredRevision;
-        public bool Renders(in ShaderPipelineStorageCounts installed, uint width, uint height) =>
-            Glass.Holds(height: height, installed: installed.GlassTiles, width: width);
     }
 }

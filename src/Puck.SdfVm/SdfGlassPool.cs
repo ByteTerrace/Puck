@@ -6,27 +6,27 @@ using Puck.Shaders;
 namespace Puck.SdfVm;
 
 /// <summary>
-/// The glass pool's capacity for one view: the slots of the glass sums and the glass image
+/// The glass pool's capacity for one view: the slots of every storage the pool holds a tile's run in
 /// (<see cref="SdfWorldPackage.WithGlass"/>, counted by <see cref="ShaderPipelineCountBasis.GlassTiles"/>), one a tile of the
 /// render grid the view's glass writes in. Each prepared render decides the parts of the image the frame's glass draws can
-/// cover (<see cref="SdfWorldTables.GlassBounds"/>), and the bound is the union of those parts' tiles at a grid
-/// (<see cref="TilesAt"/>), which every tile the raster can write in lies inside. The capacity is held at twice the bound,
-/// grown once the bound passes three quarters of it, and shrunk to fit a bound below a quarter of it only while the
-/// device's pool stands past its limit (<see cref="SdfResidencySelector.Excess"/>), as a view's allocation ceiling is: a
-/// larger pool costs nothing until the device needs its bytes, and a shrink is a rebuild. It is never below
-/// <see cref="SdfWorldPackage.GlassPoolFloorDivisor"/>'s share of the grid's tiles nor above all of them; each move is a
-/// new preferred revision, which rebuilds the view's graph beside the installed one
-/// (<see cref="IShaderPipelineStorageCounter.PreferredRevision"/>).
+/// cover (<see cref="SdfWorldTables.GlassBounds"/>), and the bound is the union of those parts' tiles at the grid the view
+/// last recorded at, which every tile the raster can write in lies inside. The capacity is fitted to twice the bound in
+/// steps of a <see cref="SdfWorldPackage.GlassPoolFloorDivisor"/>th of the grid's tiles, one step at the least and every
+/// tile at the most: grown once the bound passes half of it, so the raster's claim walks a table at most half full, whose
+/// longest runs (about the natural log of the slots over 0.19 at half load) stay well inside its bounded walk; and shrunk
+/// once the bound has stood below a quarter of it for <see cref="ShrinkRenders"/> decisions in a row. Each move is a new
+/// preferred revision, which rebuilds the
+/// view's graph beside the installed one while the installed one renders
+/// (<see cref="IShaderPipelineStorageCounter.PreferredRevision"/>), carrying the view's history and every other storage of
+/// unchanged size. The first graph of a view is fitted to the latest decision when one exists as it is counted, and is
+/// one step otherwise; nothing hands a view every tile it has no glass in.
 /// <para>
-/// Invariant: no frame rasterizes glass into a pool with fewer slots than the tiles it can write in. Enforced at one door,
-/// <see cref="Holds"/>, which the view's node asks before every frame it records (<c>ShaderPipelineRenderNode.CountsChanged</c>):
-/// a frame whose bound exceeds the installed pool holds the view's last image until a pool that holds it installs, and
-/// the door grows the pool's capacity to that bound when it is short of it, so no tile goes without a slot, no glass is
-/// missing, and a hold lasts only until the grown pool's graph installs. The raster's claim spends a slot only on the
-/// tile that owns it (<c>frame/sdf-glass.hlsli</c>), so a pool of at least the bound never refuses one. The guarantee stops at the frame's
-/// decision: a render the frame's preparation did not reach decides late, after the node chose to render, and is held to
-/// the previous decision's bound. The pool starts at every tile, so the first graph of a view, which no preparation
-/// reaches, holds every tile the glass can write in; a refused claim is counted on the GPU (<c>tiles-unslotted</c>).
+/// Invariant: a tile the raster writes in holds a slot of the installed pool, or it shows no glass this frame and the glass
+/// tiles pass counts it (<c>tiles-unslotted</c>). Enforced on the GPU at one door, the raster's claim
+/// (<c>sdfGlassClaimTile</c> in <c>frame/sdf-glass.hlsli</c>), which every sums write passes through and which refuses a
+/// tile it finds no slot for within its walk. Below every tile the pool holds at least twice the bound, so a frame refuses
+/// a tile only while its glass has grown past half the installed pool before the grown graph installs: a local miss of a
+/// frame or two, never a held view. At every tile a tile's slot is its own number and nothing is refused.
 /// </para>
 /// Presentation only: nothing here reaches simulation state.
 /// </summary>
@@ -34,8 +34,9 @@ internal sealed class SdfGlassPool {
     /// <summary>The render pixels each part of the image is widened by on every side before it is counted in tiles: the
     /// raster's temporal jitter (under a pixel) and its coverage of pixel centers along a part's edge.</summary>
     internal const double BoundPadPixels = 2.0;
-    // The share of the grid's tiles one step of a fitted capacity is, so a bound that moves a little fits the same size.
-    private const ulong CapacityGranules = 64UL;
+    /// <summary>The decisions in a row a bound must stand below a quarter of the capacity before the pool shrinks to fit it:
+    /// about a second at the frame bar's sixty frames, so glass that leaves the view for a moment keeps its pool.</summary>
+    internal const int ShrinkRenders = 60;
 
     private readonly Lock m_gate = new();
     // The latest decision: the parts of the image the kept glass draws can cover, in normalized device coordinates (the
@@ -46,52 +47,74 @@ internal sealed class SdfGlassPool {
     // The latest union counted, at the grid and decision it was counted for, and the rows of tiles it was counted in.
     private (long Decision, uint Width, uint Height, ulong Tiles) m_counted = (-1L, 0u, 0u, 0UL);
     private ulong[] m_bits = [];
-    // The capacity the pool is held at, in tiles, before the floor and the grid clamp it: every tile until a decision
-    // fits it.
-    private ulong m_desired = ulong.MaxValue;
+    // The capacity the pool is held at, in tiles, before the floor and the grid clamp it; zero before it is first fitted.
+    private ulong m_desired;
+    private int m_lowRenders;
     private long m_preferredRevision;
-    private long m_heldDecision = -1L;
 
     /// <summary>Gets the revision of the capacity <see cref="CapacityAt"/> holds: it moves each time the pool grows or
     /// shrinks.</summary>
     public long PreferredRevision => Interlocked.Read(location: ref m_preferredRevision);
 
     /// <summary>Records a prepared render's decision and moves the capacity by it: the parts of the image the frame's kept
-    /// glass draws can cover, measured against the grid the glass pass last recorded at.</summary>
+    /// glass draws can cover, counted at the grid the view last recorded at.</summary>
     /// <param name="bounds">The parts, as <see cref="SdfWorldTables.GlassBounds"/> writes them.</param>
     /// <param name="whole">Whether a kept draw can cover every tile.</param>
-    /// <param name="width">The pixels across the grid the glass pass last recorded at, zero before it has.</param>
+    /// <param name="width">The pixels across the grid the view last recorded at, zero before it has, when the capacity
+    /// waits for the graph that counts it (<see cref="CapacityAt"/>).</param>
     /// <param name="height">The pixels down that grid, zero before it has.</param>
-    /// <param name="pressed">Whether the device's pool stands past its limit this frame, which alone lets the pool
-    /// shrink.</param>
-    public void Decide(List<Vector4> bounds, bool whole, uint width, uint height, bool pressed) {
+    public void Decide(List<Vector4> bounds, bool whole, uint width, uint height) {
         lock (m_gate) {
             m_bounds.Clear();
             m_bounds.AddRange(collection: bounds);
-            m_whole = (whole || ((width == 0u) || (height == 0u)));
+            m_whole = whole;
             m_decision++;
             if ((width == 0u) || (height == 0u)) { return; }
 
             var tiles = ShaderPipelineStorageCounts.Tiles(width: width, height: height);
             var bound = CountAt(width: width, height: height);
-            var floor = FloorOf(tiles: tiles);
+            var floor = StepOf(tiles: tiles);
             var held = Math.Clamp(value: Math.Max(val1: m_desired, val2: floor), min: 1UL, max: tiles);
-            var grows = ((bound > (held - (held / 4UL))) && (held < tiles));
-            var shrinks = (pressed && (bound < (held / 4UL)) && (held > floor));
-            var fitted = ((grows || shrinks) ? Fit(bound: bound, floor: floor, tiles: tiles) : held);
+            var fitted = held;
 
+            if ((bound > (held / 2UL)) && (held < tiles)) {
+                fitted = Fit(bound: bound, tiles: tiles);
+                m_lowRenders = 0;
+            } else if ((bound < (held / 4UL)) && (held > floor)) {
+                if (++m_lowRenders >= ShrinkRenders) {
+                    fitted = Fit(bound: bound, tiles: tiles);
+                    m_lowRenders = 0;
+                }
+            } else {
+                m_lowRenders = 0;
+            }
             SdfGlassWork.ProcessWork.Count(kind: SdfGlassWork.Decisions);
             SdfGlassWork.ProcessWork.Add(amount: (long)bound, kind: SdfGlassWork.Bound);
             SdfGlassWork.ProcessWork.Add(amount: (long)fitted, kind: SdfGlassWork.Capacity);
-            if (fitted != held) {
+            if (m_desired == 0UL) {
+                // Nothing has counted the pool yet, so no graph holds another capacity to rebuild from.
+                m_desired = fitted;
+            } else if (fitted != held) {
                 SdfGlassWork.ProcessWork.Count(kind: ((fitted > held) ? SdfGlassWork.Grows : SdfGlassWork.Shrinks));
                 m_desired = fitted;
                 _ = Interlocked.Increment(location: ref m_preferredRevision);
             }
         }
     }
-    /// <summary>Returns the slots the pool holds for a graph allocated at a render extent: the fitted capacity, at least
-    /// the floor's share of the extent's tiles and at most all of them.</summary>
+    /// <summary>Forgets the decisions, for an instance whose program holds no glass: a view that gains glass again fits its
+    /// pool afresh rather than to a bound its glass left.</summary>
+    public void Forget() {
+        lock (m_gate) {
+            m_bounds.Clear();
+            m_whole = false;
+            m_decision++;
+            m_desired = 0UL;
+            m_lowRenders = 0;
+        }
+    }
+    /// <summary>Returns the slots the pool holds for a graph allocated at a render extent: the fitted capacity, at least one
+    /// step of the extent's tiles and at most all of them. A pool not yet fitted is fitted here, to the latest decision
+    /// counted at this extent, or to one step where no decision has been made.</summary>
     /// <param name="width">The pixels across the allocated render extent.</param>
     /// <param name="height">The pixels down the allocated render extent.</param>
     /// <returns>The slots, at least one.</returns>
@@ -99,51 +122,16 @@ internal sealed class SdfGlassPool {
         var tiles = Math.Max(val1: 1UL, val2: ShaderPipelineStorageCounts.Tiles(width: width, height: height));
 
         lock (m_gate) {
-            return Math.Clamp(value: Math.Max(val1: m_desired, val2: FloorOf(tiles: tiles)), min: 1UL, max: tiles);
-        }
-    }
-    /// <summary>Returns whether a pool of <paramref name="installed"/> slots holds every tile the latest decision's glass
-    /// can write in at the grid a frame records at; a frame it does not hold is counted once a decision
-    /// (<see cref="SdfGlassWork.Holds"/>), and grows the pool to fit the bound at that grid when its capacity is short of
-    /// it. A decision measures against the grid the glass pass last recorded at, and a held frame records nothing, so a
-    /// grid that grew under the glass would otherwise hold every frame after it.</summary>
-    /// <param name="installed">The slots the installed graph's pool holds.</param>
-    /// <param name="width">The pixels across the grid the frame records at.</param>
-    /// <param name="height">The pixels down the grid the frame records at.</param>
-    /// <returns>Whether the pool holds the frame's glass.</returns>
-    public bool Holds(ulong installed, uint width, uint height) {
-        lock (m_gate) {
-            var bound = CountAt(width: width, height: height);
+            var floor = StepOf(tiles: tiles);
 
-            if (installed >= bound) { return true; }
-            if (m_heldDecision != m_decision) {
-                m_heldDecision = m_decision;
-                SdfGlassWork.ProcessWork.Count(kind: SdfGlassWork.Holds);
+            if (m_desired == 0UL) {
+                m_desired = ((m_decision > 0L) ? Fit(bound: CountAt(width: width, height: height), tiles: tiles) : floor);
             }
-
-            var tiles = ShaderPipelineStorageCounts.Tiles(width: width, height: height);
-            var floor = FloorOf(tiles: tiles);
-
-            if (Math.Max(val1: m_desired, val2: floor) < bound) {
-                m_desired = Fit(bound: bound, floor: floor, tiles: tiles);
-                SdfGlassWork.ProcessWork.Count(kind: SdfGlassWork.Grows);
-                _ = Interlocked.Increment(location: ref m_preferredRevision);
-            }
-            return false;
-        }
-    }
-    /// <summary>Returns the tiles of a grid the latest decision's glass can write in: the union of its parts' tiles,
-    /// each part widened by <see cref="BoundPadPixels"/>, or every tile where a kept draw can cover them all.</summary>
-    /// <param name="width">The pixels across the grid.</param>
-    /// <param name="height">The pixels down the grid.</param>
-    /// <returns>The tiles.</returns>
-    public ulong TilesAt(uint width, uint height) {
-        lock (m_gate) {
-            return CountAt(width: width, height: height);
+            return Math.Clamp(value: Math.Max(val1: m_desired, val2: floor), min: 1UL, max: tiles);
         }
     }
 
-    // The union at a grid, counted once a decision and grid (the node asks before every frame it records).
+    // The union at a grid, counted once a decision and grid.
     private ulong CountAt(uint width, uint height) {
         if ((m_counted.Decision == m_decision) && (m_counted.Width == width) && (m_counted.Height == height)) {
             return m_counted.Tiles;
@@ -192,11 +180,13 @@ internal sealed class SdfGlassPool {
     // The tile a pixel coordinate lies in, held to the grid's tiles.
     private static int TileOf(double pixel, int tiles) =>
         (int)Math.Clamp(value: Math.Floor(d: (pixel / ShaderPipelineStorageCounts.TileEdge)), min: 0.0, max: (tiles - 1));
-    private static ulong FloorOf(ulong tiles) =>
+    // One step of a fitted capacity, which is also its least: a share of the grid's tiles, so a bound that moves a little
+    // fits the same size.
+    private static ulong StepOf(ulong tiles) =>
         Math.Max(val1: 1UL, val2: tiles.CeilingDivide(divisor: SdfWorldPackage.GlassPoolFloorDivisor));
-    // The capacity fitted to a bound: twice it, in steps of a share of the grid's tiles, within the floor and the grid.
-    private static ulong Fit(ulong bound, ulong floor, ulong tiles) => Math.Max(
-        val1: floor,
-        val2: (ulong)GpuCapacity.Headroom(ceiling: (long)tiles, divisor: 1L, granule: (long)Math.Max(val1: 1UL, val2: (tiles / CapacityGranules)), required: (long)Math.Min(val1: bound, val2: tiles))
+    // The capacity fitted to a bound: twice it, in whole steps, within one step and the grid.
+    private static ulong Fit(ulong bound, ulong tiles) => Math.Max(
+        val1: StepOf(tiles: tiles),
+        val2: (ulong)GpuCapacity.Headroom(ceiling: (long)tiles, divisor: 1L, granule: (long)StepOf(tiles: tiles), required: (long)Math.Min(val1: bound, val2: tiles))
     );
 }
