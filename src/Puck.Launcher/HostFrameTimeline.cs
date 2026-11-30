@@ -106,6 +106,8 @@ public sealed class HostFrameTimeline {
 
     /// <summary>Creates a timeline over the given clock.</summary>
     /// <param name="time">The host loop's clock.</param>
+    /// <param name="measurement">The source of the World's measurement state, which stamps each reading settled or
+    /// partial; <see langword="null"/> when no World supplies one, and the stamp then reads unknown.</param>
     public HostFrameTimeline(TimeProvider time, Func<IMeasurementState?>? measurement = null) {
         ArgumentNullException.ThrowIfNull(time);
 
