@@ -914,25 +914,36 @@ through the pavilion's pane shows its surface, waterline, medium and flow under
 the pane's tint; the light of the interfaces behind one, transmission included,
 is what it transmits. A slot with neither is the clear absorbing glass above.
 
-**The layer list.** The glass target holds one record, the nearest front face
-its depth test keeps; a depth test keeps one extremum, so the faces behind it
-come from the sums' layer list (`frame/sdf-glass.hlsli`). Every visible front
-face enters it as one 64-bit key, its distance's code above its draw and
-triangle, stored inverted so the cleared zero is empty: at each of the list's
-`SdfWorldPackage.GlassLayers` entries a 64-bit atomic maximum keeps the nearer
-key and hands the one it displaced on to the next entry. Whatever order the
+**The layer list.** The interfaces a pixel shades come from the sums' layer list
+(`frame/sdf-glass.hlsli`), and its first entry is the nearest front face, so the
+glass raster draws with no attachment (`frame/sdf-glass-front.hlsli`). Every
+visible front face enters it as one 64-bit key, its distance's code above its
+draw and triangle, stored inverted so the cleared zero is empty: at each of the
+list's `SdfWorldPackage.GlassLayers` entries a 64-bit atomic maximum keeps the
+nearer key and hands the one it displaced on to the next entry. Whatever order the
 faces rasterize in, the list ends holding the nearest that many in distance
 order, ties going to the lower draw and triangle, so a pixel's words are
-identical for every raster order (`SdfGlassSumsDeviceLawTests`). The shading
-pass walks it after the target's face (`sdfGlassNextLayer`), placing each face
-at its triangle's plane. A face past the list's length absorbs through the sums
-but is not shaded, and a face whose draw or triangle passes its field of the key
-takes no entry. The key's atomics need 64-bit buffer atomics, which every device
-Puck creates has: Vulkan's `shaderInt64` and `shaderBufferInt64Atomics`, and
-Direct3D 12's shader model 6.6.
+identical for every raster order (`SdfGlassSumsDeviceLawTests`). The probe lookup
+and the shading pass take the first entry as the near interface and walk the rest
+after it (`sdfGlassNextLayer`), placing each face at its triangle's plane. A face
+past the list's length absorbs through the sums but is not shaded; the key's draw
+and triangle fields hold every draw and triangle the mesh region holds. The key's
+atomics need 64-bit buffer atomics, which every device Puck creates has: Vulkan's
+`shaderInt64` and `shaderBufferInt64Atomics`, and Direct3D 12's shader model 6.6.
+
+**The glass pool.** The sums and the glass image hold a slot for each tile of
+the render grid the view's glass can cover, not for every tile
+(`ShaderPipelineCountBasis.GlassTiles`). The raster claims a tile's slot as it
+first writes in the tile, without waiting on another lane, and the tile's slot
+word in the glass tiles names it for every later pass. The host bounds the tiles
+the frame's glass draws can cover from their boxes as it prepares the frame, and
+holds the pool at twice the bound (`SdfGlassPool`); a frame whose bound passes the
+installed pool holds the view's last image until a larger pool installs, so no
+glass is left out. `world.counters gpu pass sdf.world$glass-tiles` counts the
+pool's slots, those the frame claimed and the tiles it found no slot for.
 
 **The cost of a layer.** Nothing runs for glass while no glass draw's box meets
-a view's frustum (`SdfWorldPasses.GlassSeen` skips the three passes). Each
+a view's frustum (`SdfWorldPasses.GlassSeen` skips every glass pass). Each
 glass fragment pays its sums' atomics as before and, if it is a visible front
 face, at most `GlassLayers` 64-bit atomic maximums, fewer once the list is
 full of nearer faces. Each interface the shading pass shades pays one surface
@@ -966,7 +977,7 @@ surface reads no screen-space occlusion and no cascade, its shadowing coming
 from the probes alone; and glass in the irradiance volume is an open item ([lighting and GI](../../../plans/open-items.md#lighting-and-gi)).
 A world with no glass shape allocates and runs none of this; `world.budget`
 prints the glass storages' bytes and the glass draw count, and
-`world.counters gpu` the three passes' work.
+`world.counters gpu` the glass passes' work.
 
 ## Temporal reconstruction
 

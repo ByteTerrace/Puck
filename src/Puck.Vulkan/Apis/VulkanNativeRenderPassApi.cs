@@ -36,18 +36,8 @@ public unsafe sealed class VulkanNativeRenderPassApi : IVulkanRenderPassApi {
             paramName: nameof(request)
         );
 
+        // A render pass with no attachment is one subpass referencing none: its draws write only through bindings.
         var colorAttachments = (request.ColorAttachments ?? []);
-
-        if (
-            (0 == colorAttachments.Count) &&
-            (request.DepthAttachment is null)
-        ) {
-            throw new ArgumentException(
-                message: "A render pass requires at least one attachment.",
-                paramName: nameof(request)
-            );
-        }
-
         var dependencies = (request.Dependencies ?? []);
         var createRenderPass = request.Device.CreateRenderPass;
 

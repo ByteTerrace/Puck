@@ -630,17 +630,17 @@ internal sealed class FakeGpuDevice :
             )
         );
     }
-    IGpuFramebuffer IGpuRenderPassFactory.CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) {
+    IGpuFramebuffer IGpuRenderPassFactory.CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent) {
         Hit(key: "IGpuRenderPassFactory.CreateFramebuffer");
 
-        // A depth-only framebuffer takes its extent from the depth attachment.
-        var extent = ((colors.Count > 0) ? colors[0] : depth);
+        // A depth-only framebuffer takes its extent from the depth attachment, and one with no attachment states its own.
+        var image = ((colors.Count > 0) ? colors[0] : depth);
 
         return new Resource(
             creation: Track(kind: "framebuffer"),
             gpu: this,
-            height: (extent?.Height ?? 1U),
-            width: (extent?.Width ?? 1U)
+            height: (image?.Height ?? extent?.Height ?? 1U),
+            width: (image?.Width ?? extent?.Width ?? 1U)
         );
     }
     IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) {

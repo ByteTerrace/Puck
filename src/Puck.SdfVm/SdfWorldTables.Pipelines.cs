@@ -9,8 +9,8 @@ public sealed partial class SdfWorldTables {
     // The pass pipelines a view's passes record with, each read only once built (SdfPassPipelineSlot.Built), which
     // FrameWaiting finds before any view records: the mesh pass's (and the render pass it draws in), the shadow cascades'
     // (and their depth-only render pass), the cascades' exit layer, drawing the faces turned from the light in the same
-    // render pass, and their glass extinction, the glass pass's, drawing in the mesh render pass, and the mesh pass's
-    // occlusion kernel, which binds the mesh pass's set.
+    // render pass, and their glass extinction, the glass pass's, drawing in a render pass with no attachment, and the
+    // mesh pass's occlusion kernel, which binds the mesh pass's set.
     private readonly SdfPassPipelineSlot m_meshRaster;
     private readonly SdfPassPipelineSlot m_shadowRaster;
     private readonly SdfPassPipelineSlot m_shadowEntryRaster;
@@ -22,9 +22,10 @@ public sealed partial class SdfWorldTables {
     // The mesh pass's occlusion kernel (SdfMeshOcclusion).
     internal IGpuComputePipeline OcclusionPipeline => (m_occlusion.Built.Compute ?? throw new InvalidOperationException(message: "The mesh pass occlusion kernel is not a compute pipeline."));
 
-    // The glass pass's graphics pipeline: the mesh pass's layout, vertex stage and render pass with the glass fragment
-    // stage.
+    // The glass pass's graphics pipeline: the mesh pass's layout and vertex stage with the glass fragment stage, and the
+    // render pass with no attachment it draws in, which a view's glass framebuffer is created for.
     internal IGpuPipeline GlassPipeline => GraphicsOf(slot: m_glassRaster);
+    internal IGpuRenderPass GlassRenderPass => RenderPassOf(slot: m_glassRaster);
 
     // The mesh pass's graphics pipeline.
     internal IGpuPipeline MeshPipeline => GraphicsOf(slot: m_meshRaster);
@@ -91,6 +92,10 @@ public sealed partial class SdfWorldTables {
                 ReferenceEquals(
                     objA: ShadowRenderPass,
                     objB: other.ShadowRenderPass
+                ) &&
+                ReferenceEquals(
+                    objA: GlassRenderPass,
+                    objB: other.GlassRenderPass
                 )
             )
         );

@@ -3914,12 +3914,6 @@ P1 last. The plan owns the feature end to end; these are the defects it does not
   window; if the 2060 misses its bar there, give the device quality table a
   glass-layers lever the shading loop stops at, with the storage left at the
   list's length.
-- [low] The glass target and its depth duplicate the layer list's nearest face
-  (the target's reversed-Z test keeps the same face the list's first entry
-  holds, `sdf-mesh-glass.frag.hlsl`). The shading pass could take its near face
-  from the list and the raster drop both attachments, a render-sized float4 image
-  and a depth the size of the view, once the list's draw and triangle fields
-  are wide enough for every draw (a face past them takes no entry today).
 - [low] Edge shimmer: `sdfGlassLitAt` takes one bilinear refracted sample and
   marks refraction displacement as reactive in a stationary scene, so the
   resolve suppresses history at the silhouette. Give refraction motion,

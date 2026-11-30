@@ -1,3 +1,5 @@
+using System.Numerics;
+using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 
@@ -333,22 +335,38 @@ public sealed partial class SdfWorldTables {
     // The staging door maintains exactly the live glass rows; a pose or landing needs no glass roster scan.
     private readonly HashSet<int> m_glassIndices = [];
 
-    /// <summary>Returns whether the glass pass would draw any glass draw of the staged list under a cull: the test the
-    /// pass's own selection applies to the box each draw's record holds (<see cref="SdfMeshCull.Keeps"/>), so a draw no
-    /// host box bounds counts as drawn and an absent one does not.</summary>
+    /// <summary>Returns whether the glass pass would draw any glass draw of the staged list under a cull, and writes the
+    /// parts of a camera's image the kept draws can cover: the test the pass's own selection applies to the box each
+    /// draw's record holds (<see cref="SdfMeshCull.Keeps"/>), so a draw no host box bounds counts as drawn and an absent
+    /// one does not, then each kept box's bounds in the image (<see cref="CameraSnapshot.TryBound"/>). A kept draw no host
+    /// box bounds can cover the whole image, which <paramref name="whole"/> says.</summary>
     /// <param name="cull">The glass pass's cull.</param>
+    /// <param name="camera">The camera the pass draws through.</param>
+    /// <param name="bounds">Receives each kept box's bounds in normalized device coordinates, up positive: the lower
+    /// corner in X and Y, the upper in Z and W. Cleared first.</param>
+    /// <param name="whole">Whether a kept draw has no host box.</param>
     /// <returns><see langword="false"/> when the pass keeps no glass draw, so it rasterizes nothing.</returns>
-    public bool GlassMaySee(in SdfMeshCull cull) {
+    public bool GlassBounds(in SdfMeshCull cull, in CameraSnapshot camera, List<Vector4> bounds, out bool whole) {
+        var seen = false;
+
+        bounds.Clear();
+        whole = false;
         if (m_glassDrawCount == 0) {
             return false;
         }
         foreach (var index in m_glassIndices) {
-            if (RowSelection(row: index, box: out var box, glass: out _) && cull.Keeps(box: in box)) {
-                return true;
+            if (!RowSelection(row: index, box: out var box, glass: out _) || !cull.Keeps(box: in box)) {
+                continue;
+            }
+            seen = true;
+            if (box is not { } bounded) {
+                whole = true;
+            } else if (camera.TryBound(center: bounded.Center, halfX: bounded.HalfX, halfY: bounded.HalfY, halfZ: bounded.HalfZ, high: out var high, low: out var low)) {
+                bounds.Add(item: new Vector4(x: low.X, y: low.Y, z: high.X, w: high.Y));
             }
         }
 
-        return false;
+        return seen;
     }
 
     // Grows the draw region to hold a list's records: doubled, at least the list and MinimumDrawCapacity, at most

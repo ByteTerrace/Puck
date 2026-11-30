@@ -23,7 +23,9 @@ public readonly record struct GpuDepthAttachment(GpuPixelFormat Format, GpuAttac
 }
 /// <summary>
 /// The attachments one render pass draws into, as formats and load and store operations: what a graphics pipeline is
-/// created against (<see cref="IGpuPipelineFactory"/>). The images come later, in an <see cref="IGpuFramebuffer"/>.
+/// created against (<see cref="IGpuPipelineFactory"/>). The images come later, in an <see cref="IGpuFramebuffer"/>. A
+/// pass with no attachment rasterizes over its framebuffer's extent and writes only through its pipelines' read-write
+/// bindings, so it must allow shader writes (<see cref="ShaderWrites"/>), as the glass sums' raster does.
 /// </summary>
 /// <param name="Colors">The color attachments, in shader output order (<c>SV_Target0</c> first); at most
 /// <see cref="MaxColorAttachments"/>.</param>
@@ -36,19 +38,20 @@ public sealed record GpuRenderPassDescription(IReadOnlyList<GpuColorAttachment> 
     /// <summary>The most color attachments a render pass may have on every backend.</summary>
     public const int MaxColorAttachments = 8;
 
-    /// <summary>Refuses a render pass with no attachment, too many color attachments, a color attachment in a depth format
-    /// or a depth attachment in a color format, an undefined operation, a color final layout other than
-    /// <see cref="GpuImageLayout.RenderTarget"/> or <see cref="GpuImageLayout.ShaderReadOnly"/>, or a depth clear value
-    /// outside [0, 1].</summary>
+    /// <summary>Gets whether the pass has no attachment at all: its draws write only through bindings, and its
+    /// framebuffers state their extent (<see cref="IGpuRenderPassFactory.CreateFramebuffer"/>).</summary>
+    public bool HasNoAttachment => ((Colors.Count == 0) && (Depth is null));
+
+    /// <summary>Refuses a render pass with no attachment that does not allow shader writes, too many color attachments, a
+    /// color attachment in a depth format or a depth attachment in a color format, an undefined operation, a color final
+    /// layout other than <see cref="GpuImageLayout.RenderTarget"/> or <see cref="GpuImageLayout.ShaderReadOnly"/>, or a
+    /// depth clear value outside [0, 1].</summary>
     /// <exception cref="ArgumentException">The description breaks one of those rules.</exception>
     public void Validate() {
         ArgumentNullException.ThrowIfNull(Colors);
 
-        if (
-            (Colors.Count == 0) &&
-            (Depth is null)
-        ) {
-            throw new ArgumentException(message: "A render pass needs at least one attachment.");
+        if (HasNoAttachment && !ShaderWrites) {
+            throw new ArgumentException(message: "A render pass with no attachment draws nothing unless its shaders write through bindings (ShaderWrites).");
         }
 
         if (Colors.Count > MaxColorAttachments) {

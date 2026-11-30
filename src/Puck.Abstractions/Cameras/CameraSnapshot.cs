@@ -188,19 +188,15 @@ public readonly record struct CameraSnapshot {
             return false;
         }
 
-        ndc = new Vector2(
-            x: ((Vector3.Dot(
-                vector1: delta,
-                vector2: Right
-            ) - (depth * FrustumOffset.X)) / ((depth * TanHalfFieldOfView) * AspectRatio)),
-            y: ((Vector3.Dot(
-                vector1: delta,
-                vector2: Up
-            ) - (depth * FrustumOffset.Y)) / (depth * TanHalfFieldOfView))
-        );
+        ndc = NdcOf(delta: delta, depth: depth);
 
         return true;
     }
+    // The image point of an eye-relative point at a positive forward depth, the inverse of RayThrough.
+    private Vector2 NdcOf(Vector3 delta, float depth) => new(
+        x: ((Vector3.Dot(vector1: delta, vector2: Right) - (depth * FrustumOffset.X)) / ((depth * TanHalfFieldOfView) * AspectRatio)),
+        y: ((Vector3.Dot(vector1: delta, vector2: Up) - (depth * FrustumOffset.Y)) / (depth * TanHalfFieldOfView))
+    );
     /// <summary>Returns whether any of a box may lie in the camera's frustum: its near plane, its four sides, each side
     /// widened by a fraction of the half extents, and a far plane. A box is unseen only when it lies wholly past one of
     /// those planes, so the test is conservative: a box it keeps may still be unseen behind a corner of the frustum, and a
@@ -287,6 +283,65 @@ public readonly record struct CameraSnapshot {
         }
 
         return turn;
+    }
+
+    /// <summary>The forward distance, in world units, <see cref="TryBound"/> clips a box at when the camera's own near
+    /// plane stands nearer: a point this near the eye projects past the edge of any image.</summary>
+    public const float NearestBoundDepth = 1e-4f;
+
+    /// <summary>Returns the rectangle of the camera's image a box can cover: the bounds, in the normalized device
+    /// coordinates <see cref="TryProject"/> gives, of the box clipped to the near plane (<see cref="Near"/>, or
+    /// <see cref="NearestBoundDepth"/> where that is farther) and projected. The projection of a convex body lying
+    /// wholly before the eye is the convex hull of its vertices' projections, and the clipped box's vertices are its
+    /// corners at or past the plane and the points where its edges cross it, so every image point any part of the box
+    /// reaches lies in the rectangle. The rectangle is not clamped to the image.</summary>
+    /// <param name="center">The box's center, in world space.</param>
+    /// <param name="halfX">The box's first half axis.</param>
+    /// <param name="halfY">The box's second half axis.</param>
+    /// <param name="halfZ">The box's third half axis; the axes need not be perpendicular.</param>
+    /// <param name="low">The rectangle's lower corner, up positive; zero when this returns <see langword="false"/>.</param>
+    /// <param name="high">The rectangle's upper corner; zero when this returns <see langword="false"/>.</param>
+    /// <returns><see langword="false"/> when the whole box lies before the near plane, which no image point
+    /// shows.</returns>
+    public bool TryBound(Vector3 center, Vector3 halfX, Vector3 halfY, Vector3 halfZ, out Vector2 low, out Vector2 high) {
+        var near = MathF.Max(x: Near, y: NearestBoundDepth);
+        Span<Vector3> corners = stackalloc Vector3[8];
+        Span<float> depths = stackalloc float[8];
+        var bounds = (Low: new Vector2(value: float.PositiveInfinity), High: new Vector2(value: float.NegativeInfinity));
+
+        // Corner c takes the plus side of half axis k where bit k of c is set.
+        for (var corner = 0; (corner < 8); corner++) {
+            var point = (((center + (((corner & 1) != 0) ? halfX : -halfX)) + (((corner & 2) != 0) ? halfY : -halfY)) + (((corner & 4) != 0) ? halfZ : -halfZ));
+
+            corners[corner] = point;
+            depths[corner] = Vector3.Dot(vector1: (point - Position), vector2: Forward);
+            if (depths[corner] >= near) { Include(point: point, depth: depths[corner], bounds: ref bounds); }
+        }
+        // The edges join corners one bit apart; one crossing the plane adds its crossing point.
+        for (var corner = 0; (corner < 8); corner++) {
+            for (var bit = 1; (bit < 8); bit <<= 1) {
+                var other = (corner | bit);
+
+                if ((other == corner) || ((depths[corner] >= near) == (depths[other] >= near))) { continue; }
+
+                var share = ((near - depths[corner]) / (depths[other] - depths[corner]));
+
+                Include(point: Vector3.Lerp(value1: corners[corner], value2: corners[other], amount: share), depth: near, bounds: ref bounds);
+            }
+        }
+        if (!(bounds.High.X >= bounds.Low.X)) {
+            (low, high) = (Vector2.Zero, Vector2.Zero);
+            return false;
+        }
+        (low, high) = bounds;
+        return true;
+    }
+    // Widens a rectangle to hold a point's projection at a forward depth, given rather than measured, so a crossing point
+    // projects at the plane it lies on.
+    private void Include(Vector3 point, float depth, ref (Vector2 Low, Vector2 High) bounds) {
+        var ndc = NdcOf(delta: (point - Position), depth: depth);
+
+        bounds = (Vector2.Min(value1: bounds.Low, value2: ndc), Vector2.Max(value1: bounds.High, value2: ndc));
     }
 
     /// <summary>The planes <see cref="BoundingPlanes"/> writes: the near plane and the four sides.</summary>

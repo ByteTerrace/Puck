@@ -86,9 +86,9 @@ public static partial class SdfWorldPackage {
             Written(element: ShaderValueType.Uint, name: MoteLightWritten),
             Read(element: ShaderValueType.Uint, name: FieldColors),
             // The glass image and the glass tiles (GlassTiles): every view's sky and a native view's composite read the
-            // glass image where the tiles show a pixel's tile, and the composite tints the sky behind glass by the tiles'
-            // sky filter; a view with no glass this frame binds a filler and the tables' dummy, which holds no tile.
-            ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: GlassLitImage, type: ShaderValueType.Float4),
+            // glass image where the tiles show a pixel's tile, and the composite tints the sky behind glass by the image's
+            // sky filter; a view with no glass this frame binds the tables' dummy at both, which holds no tile.
+            Read(element: ShaderValueType.Uint, name: GlassImage),
             Read(element: ShaderValueType.Uint, name: GlassTiles),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: SkyBaseImage, type: ShaderValueType.Float4),
             .. SkyUpperImages.Select(selector: static name => ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: name, type: ShaderValueType.Float4)),

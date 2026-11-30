@@ -401,12 +401,12 @@ The walks over every row are replaced by counts kept where rows are written:
   gained, a release for a row lost, `SdfMeshClaims.Move` for a set that changes
   the mesh. The dresser's `SdfMeshClaims.Update` over the whole list goes.
 - **Glass.** Glass is counted three ways today: the residency's loop over the
-  frame's draws, the tables' count, and `SdfWorldTables.GlassMaySee`'s index,
+  frame's draws, the tables' count, and `SdfWorldTables.GlassBounds`'s index,
   rebuilt on every mesh revision. The table counts its live glass rows in its
   writes, which is the frame's count. The tables' staging function keeps one
   set of glass rows (in when a row is staged live and glass, out when it is
   staged absent or not glass), which is the staged count and what
-  `SdfWorldTables.GlassMaySee` iterates. An absent row is in neither.
+  `SdfWorldTables.GlassBounds` iterates. An absent row is in neither.
 - **Whole walks are counted by the table.** The table's live enumeration adds
   the rows it yields to one work kind (working name
   `sdf.instances.rows.walked-whole`), so a consumer that walks every row shows
@@ -543,8 +543,8 @@ is a new interpretation of a row index, and each holder of one is covered:
   for.
 - **The hit door.** The reads of a record or a triangle named by GPU data are
   not one function today **[opened]**: `sdfMeshSurfaceNormal` and
-  `sdfMeshMaterial` (from the mesh target, the glass target and the glass
-  sums' second record), `sdfGlassInterfaceAt`, `sdfPreviousPoint` (from the
+  `sdfMeshMaterial` (from the mesh target and the glass sums' layer list),
+  `sdfGlassInterfaceAt`, `sdfPreviousPoint` (from the
   visibility record), and the draw the shading reads its direction through
   (`sdfShadeStamp`, `sdfShadeFlow`). Each indexes the region by a draw and a
   triangle it was handed, and the triangle-material read adds the triangle to
@@ -876,7 +876,7 @@ mesh's rows for the next staging. `StageChangedDraws` compares standing versus
 absent as well as draw content, so a returning row gets a new generation and
 seed even if its identity did not change. The draw journal remains usable
 while other meshes are owed. The staging door also maintains the live glass
-row set; `GlassMaySee` walks it without a mesh-revision refresh.
+row set; `GlassBounds` walks it without a mesh-revision refresh.
 
 The compiler separates `GpuChangedRows`' producer from the frame's
 `GpuRowChanges` reader. Only `GpuRowCursor` collects it. All six consumers use

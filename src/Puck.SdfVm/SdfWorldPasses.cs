@@ -844,12 +844,14 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <inheritdoc/>
     /// <remarks>Stages the residency the instance renders this frame (<see cref="SdfWorldResidency.Stage"/>): its upload
     /// is submitted and its background GPU work pumped here, before any pass records, so no pass's recording pays for
-    /// them.</remarks>
+    /// them. Then decides the frame's glass (<see cref="SdfGlassPool"/>), before the instance's node asks whether its
+    /// installed glass pool holds the frame.</remarks>
     public void PrepareRender(string instance, in FrameContext context) {
         if (BegunResidencyOf(instance: instance) is not { } residency) { return; }
         residency.Observe(reader: instance);
-        _ = residency.Stage(context: in context);
+        var staged = residency.Stage(context: in context);
         NoteImageWindow(instance: instance, residency: residency);
+        if (staged) { PrepareGlass(context: in context, instance: instance); }
     }
 
     // The part of its glass each instance's latest scheduled render spans (SdfViewSnapshot.ImageWindow), by instance.
@@ -1199,6 +1201,13 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             height: height,
             instances: ((int)Math.Clamp(value: Volatile.Read(location: ref m_revisionCapacity), min: 1L, max: int.MaxValue)),
             width: width
-        ));
+        )) with {
+            GlassTiles = Glass.CapacityAt(height: height, width: width),
+        };
+        // The glass pool's moves rebuild the graph beside the installed one (SdfGlassPool), and a frame its installed pool
+        // cannot hold holds the last image.
+        public long PreferredRevision => Glass.PreferredRevision;
+        public bool Renders(in ShaderPipelineStorageCounts installed, uint width, uint height) =>
+            Glass.Holds(height: height, installed: installed.GlassTiles, width: width);
     }
 }

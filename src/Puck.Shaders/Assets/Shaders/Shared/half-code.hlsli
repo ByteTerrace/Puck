@@ -12,5 +12,13 @@ uint puckHalfCode(float value, uint bits) {
 float puckHalfDecode(uint code, uint bits) {
     return f16tof32(code << (15u - bits));
 }
+// Four values as halves in two words, as a half-float image texel holds them (RenderGraphPackageCatalog.WorkingFormat):
+// the first and second components in the first word, the third and fourth in the second, each low half first.
+uint2 puckPackHalf4(float4 value) {
+    return uint2((f32tof16(value.x) | (f32tof16(value.y) << 16u)), (f32tof16(value.z) | (f32tof16(value.w) << 16u)));
+}
+float4 puckUnpackHalf4(uint2 words) {
+    return float4(f16tof32(words.x & 0xFFFFu), f16tof32(words.x >> 16u), f16tof32(words.y & 0xFFFFu), f16tof32(words.y >> 16u));
+}
 
 #endif

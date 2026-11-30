@@ -48,7 +48,8 @@ public sealed class DirectXGpuRenderPass : IGpuRenderPass {
 }
 /// <summary>
 /// A Direct3D 12 <see cref="IGpuFramebuffer"/>: a CPU-only render-target-view heap with one view per color image, and a
-/// depth-stencil-view heap with the depth image's view, beside the images' resources. It owns the heaps only.
+/// depth-stencil-view heap with the depth image's view, beside the images' resources. It owns the heaps only; a
+/// framebuffer of a pass with no attachment holds neither and only its stated extent.
 /// </summary>
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe class DirectXGpuFramebuffer : IGpuFramebuffer {
@@ -62,13 +63,15 @@ public sealed unsafe class DirectXGpuFramebuffer : IGpuFramebuffer {
     /// <param name="renderPass">The render pass.</param>
     /// <param name="colors">One image per color attachment, in order.</param>
     /// <param name="depth">The depth image, or <see langword="null"/>.</param>
-    public DirectXGpuFramebuffer(IDirectXDeviceContext deviceContext, DirectXGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) {
+    /// <param name="extent">The extent of a pass with no attachment, or <see langword="null"/> for any other.</param>
+    public DirectXGpuFramebuffer(IDirectXDeviceContext deviceContext, DirectXGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent = null) {
         ArgumentNullException.ThrowIfNull(renderPass);
 
         (Width, Height) = GpuFramebuffers.Validate(
             colors: colors,
             depth: depth,
-            description: renderPass.Description
+            description: renderPass.Description,
+            stated: extent
         );
         Pass = renderPass;
         ColorResources = colors.Select(selector: static image => image.ImageHandle).ToArray();
@@ -172,11 +175,12 @@ public sealed class DirectXGpuRenderPassFactory(DirectXDeviceContext deviceConte
     public IGpuRenderPass Create(GpuRenderPassDescription description, in GpuObjectName name) =>
         new DirectXGpuRenderPass(description: description);
     /// <inheritdoc/>
-    public IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) =>
+    public IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent = null) =>
         new DirectXGpuFramebuffer(
             colors: colors,
             depth: depth,
             deviceContext: deviceContext,
+            extent: extent,
             renderPass: ((DirectXGpuRenderPass)renderPass)
         );
 }

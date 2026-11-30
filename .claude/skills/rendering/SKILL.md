@@ -875,9 +875,10 @@ gather once a cell, `passes/sdf-views-probes.hlsli`) → `views-reflections` (te
 the screen-space reflections) → `views` (materials and lighting) →
 `resolve` (reduced or temporal views) → `sky` → `composite`. A view of a
 program with a glass shape (`SdfProgram.HasGlass`) inserts `glass-clear` →
-`glass` (graphics, the glass draws alone) → `glass-tiles` → `glass-shade` after
-`views` (`SdfWorldPackage.WithGlass`), each costing the 8 by 8 tiles the glass
-raster wrote in, and every later reader of the lit image reads `glassLit` where
+`glass` (graphics with no attachment, the glass draws alone) → `glass-tiles` →
+`glass-probes` → `glass-shade` after `views` (`SdfWorldPackage.WithGlass`), each
+costing the 8 by 8 tiles the glass raster wrote in, and every later reader of the
+lit image reads the glass image (the glass pool's slot of the pixel's tile) where
 the glass tiles show a pixel's tile (`frame/sdf-glass-tiles.hlsli`). A view of a frame that runs authored programs inserts
 `views-filter` → `views-bins` before `views`, which then shades in bins
 (`SdfWorldPackage.WithBins`, [authored shading](references/authored-shading.md#per-program-views-and-glass-kernels)). The surface pass
@@ -1342,7 +1343,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   `StoredLightBand` stops of the exposure), so a star's surface and the noon sky
   fit the same half-float images. The views pass multiplies the nits it writes
   into the lit image by `sdfStoredLightScale`, the glass pass divides it out as
-  it reads the lit image and multiplies again as it writes `glassLit` (both
+  it reads the lit image and multiplies again as it writes the glass image (both
   stored, so a reader selects between them per tile with no rescale), the resolve
   works on stored values throughout, and the composite divides it out before the
   exposure; a debug image that is its own picture is stored unscaled. A new reader
@@ -1546,8 +1547,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   never accumulate a sum in floats, whose rounding follows raster order and whose
   per-face terms cancel badly against the far sky. Transmission integrates every
   glass material before the opaque hit; the nearest `SdfWorldPackage.GlassLayers`
-  interfaces reflect, refract, emit and scatter: the target’s nearest front face, then the sums’ layer list
-  (`sdfGlassNextLayer`), one loop composing front to back. The list is 64-bit keys (distance code, draw,
+  interfaces reflect, refract, emit and scatter: the sums’ layer list, nearest first, its first entry the near
+  interface (`frame/sdf-glass-front.hlsli`, `sdfGlassFrontAt`, the probe lookup's receiver too) and the rest
+  after it (`sdfGlassNextLayer`), one loop composing front to back. The raster draws with no attachment
+  (`SdfMeshRasterPass.GlassRenderPass`, a framebuffer of the allocated render extent): an interface's distance
+  is its triangle's plane along the pixel's ray (`sdfGlassInterfaceAt`), the entry's distance code where the ray
+  grazes it. The key's draw and triangle fields hold every draw and triangle the region holds (24 bits each, a
+  16-bit distance code above them), since a face that took no entry would absorb but show no interface. The list
+  is 64-bit keys (distance code, draw,
   triangle) a visible front face inserts by 64-bit atomic maximum, carrying the entry it displaces on, so the
   pixel's words never depend on raster order; the raster writes them through `sdfGlassLayersRW`, a 64-bit view
   of the sums' buffer, which every mesh set binds beside the sums through `SdfWorldTables.WriteMeshAccumulation`
@@ -1571,13 +1578,30 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   coverage carries only the luminance of what the glass passes, so the sky the
   composite puts behind glass is tinted by the glass's sky filter
   (`frame/sdf-glass-sky-filter.hlsli`), a word a pixel of each shown tile in
-  the glass tiles.
+  the tile's slot of the glass image.
   **The glass costs the tiles it covers.** The glass tiles
   (`SdfWorldPackage.GlassTiles`, `frame/sdf-glass-tiles.hlsli`) hold a count, a
   marked and a shown mask of the render grid's 8 by 8 tiles, a tile list and
-  each tile's sky filter; the sums lie tile by tile (`sdfGlassSumWord`). The
-  raster marks a tile before it writes a sums word there (`sdfGlassMarkTile`,
-  once a wave where the wave's lanes share a tile). A glass draw whose box lies
+  each tile's slot word. The sums and the glass image are a pool, a slot each a
+  tile the view's glass can cover (`ShaderPipelineCountBasis.GlassTiles`): a sums
+  slot is its owner word, a spare word and the tile's pixels' sums
+  (`sdfGlassSumWord`), an image slot each pixel's colour as four halves and its
+  sky filter. The raster claims a tile's slot before it writes a sums word there
+  (`sdfGlassClaimSlot`, once a wave for each tile its lanes share): it marks the
+  tile, then walks the pool from the slot the tile's hash names and takes the
+  first free one by a compare-exchange of its owner word, or the one it owns, so
+  no lane waits and no slot is spent but by its tile; never claim by a counter a
+  racing loser would spend a slot from. The host sizes the pool
+  (`SdfGlassPool`): each prepared render bounds the tiles the frame's glass can
+  write in (`SdfWorldTables.GlassBounds`, `CameraSnapshot.TryBound`, united at the
+  frame's grid by `SdfGlassPool.TilesAt`), the capacity is held at twice the
+  bound and moves by a preferred revision that rebuilds beside the installed
+  graph (`IShaderPipelineStorageCounter.PreferredRevision`), and a frame whose
+  bound exceeds the installed pool holds the view's last image
+  (`IShaderPipelineStorageCounter.Renders`, the node's one door,
+  `ShaderPipelineRenderNode.CountsChanged`). A new writer of the sums claims through
+  `sdfGlassClaimSlot` and a new reader addresses them through the tile's slot word
+  (`sdfGlassPixelWord`). A glass draw whose box lies
   wholly beyond the near plane (`sdfGlassBeyondNear`) accumulates from the opaque
   hit, as a portal-cut draw does, so its faces behind opaque geometry write and
   mark nothing; only a draw a ray may start inside keeps the near-plane form with
@@ -1591,23 +1615,24 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   together share the probes, triangles and image lines neighbouring pixels read;
   a list in the order the raster first touched each tile scatters the running
   groups over the screen. `glass-shade` runs a group a listed tile, shows a
-  tile where some pixel needs glass (`sdfGlassPixelNeeds`) and writes the glass
-  image and the filter for all of its pixels, and clears the shown bit of any
-  other. The preceding `glass-probes` lookup resolves the nearest interfaces through
-  the shared spatial lookup and writes their history. `glass-clear`
-  (`SdfGlassTilesRecorder`, `passes/sdf-glass-tiles.comp.hlsl`) zeroes only the
-  sums of the tiles the last tiles pass listed, then the count and both masks.
-  Two invariants hold it, each at one door: every sums word outside the listed
-  tiles is zero (the clear; the raster's mark before any write; only the raster
-  and the clear write the marked mask; the host clears a buffer pair whole until
-  a submitted recording has), and a shown tile's pixels all hold the glass image
-  and the filter (the shading pass). The
+  tile that holds a slot where some pixel needs glass (`sdfGlassPixelNeeds`) and
+  writes the glass image and the filter into its slot for all of its pixels, and
+  clears the shown bit of any other. The preceding `glass-probes` lookup resolves
+  the nearest interfaces through the shared spatial lookup and writes their
+  history. `glass-clear` (`SdfGlassTilesRecorder`, `passes/sdf-glass-tiles.comp.hlsl`)
+  zeroes only the slots and slot words of the tiles the last tiles pass listed,
+  then the count and both masks. Two invariants hold it, each at one door: every
+  slot word outside the listed tiles and every sums word of a slot none of them
+  holds is zero (the clear; the raster's claim before any write; only the raster
+  and the clear write the marked mask and the slot words; the host clears a
+  buffer pair whole until a submitted recording has), and a shown tile's pixels
+  all hold the glass image and the filter (the shading pass). The
   clear reads the raster's one input (the visibility records), so the two stand
-  or record together. The sky, the resolve and a native composite read `glassLit`
-  and the filter only where `sdfGlassTileShows` holds the pixel's tile
+  or record together. The sky, the resolve and every composite read the glass
+  image and the filter only where `sdfGlassTileShownSlot` holds the pixel's tile
   (`sdfSkyPassRenderLit`, the resolve's sample load, `sdfCompositeGlassTint`);
   their recorders bind the glass image and tiles only while `GlassSeen` holds
-  this frame, a filler and the tables' dummy otherwise, which shows no tile,
+  this frame, the tables' dummy otherwise, which shows no tile,
   since a frame that skips the glass passes leaves an earlier frame's tiles. A
   new reader of a glass product downstream of the glass passes keeps that rule,
   and a new reader of the lit image after views selects through the tiles the
@@ -1615,12 +1640,16 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   [glass section](../../../docs/rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)
   states the limits. A frame in which no glass draw's host box meets the view's
   frustum (`SdfWorldPasses.GlassSeen`, decided once per instance and frame for
-  the glass passes) skips the clear, raster, tiles and probe lookup and answers
-  `DrewNothing` from the shading pass. The sums, the tiles and the glass target
-  are never read on such a frame, so a new reader of any must not run on one.
+  the glass passes, as the render is prepared) skips every glass pass. The sums,
+  the tiles and the glass image are never read on such a frame, so a new reader
+  of any must not run on one.
   `world.counters gpu pass sdf.world$glass-shade counter texels` counts the
   pixels of the tiles it shaded, `$glass-tiles` the pixels of the tiles it
-  listed, and `$glass-clear` the pixels whose sums it zeroed; `glass-shade`'s
+  listed, and `$glass-clear` the pixels whose slots it zeroed; `glass-tiles`'s
+  detail rows (`SdfGlassTilesRecorder.ListDetails`) count the pool's `slots`, the
+  `slots-claimed` and the `tiles-unslotted` (the bound's guarantee says zero), and
+  `world.counters sdf.glass` the host's decisions, bounds, fitted capacities,
+  grows, shrinks and holds (`SdfGlassWork`); `glass-shade`'s
   detail rows (`SdfGlassRecorder.WorkDetails`) count the tiles listed and shown
   and its spatially served pixels, far gathers and starting-medium gathers.
   `glass-probes`'s rows (`SdfWorldPassRecorder.GlassProbeDetails`) count temporal hits

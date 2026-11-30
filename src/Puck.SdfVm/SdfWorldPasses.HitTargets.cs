@@ -2,7 +2,7 @@ using Puck.Shaders;
 
 namespace Puck.SdfVm;
 
-// A hit a pass reads (a draw and a triangle in a mesh or glass target's texel, or in a visibility record) resolves through
+// A hit a pass reads (a draw and a triangle in a mesh target's texel, a glass layer list's entry, or a visibility record) resolves through
 // the draw records the tables hold when the reading pass records, so the target must have been written under those same
 // records for every draw it can name. Every write of a record the writing pass can show moves the revision of that pass's
 // motion scope (SdfMotionScope), which its geometry signature folds, so the writing pass renders again before any reader;
@@ -23,7 +23,7 @@ public sealed partial class SdfWorldPasses {
     }
 
     // The hit-holding outputs of a view's passes: the mesh target, the visibility records the surface pass writes from
-    // it, and the glass target.
+    // it, and the glass sums, whose layer lists name the glass faces.
     private enum HitTarget : byte {
         Mesh = 0,
         Visibility = 1,
@@ -32,8 +32,8 @@ public sealed partial class SdfWorldPasses {
 
     /// <summary>Notes and checks the hit targets a pass of an instance writes and reads as it records: the mesh and glass
     /// raster passes note their targets; the surface pass checks the mesh target and notes its visibility records; the
-    /// overlap raster, views and resolve passes check the visibility records; the glass shading pass checks the glass target. Every other
-    /// part does nothing.</summary>
+    /// overlap raster, views and resolve passes check the visibility records; the glass probe lookup and shading pass
+    /// check the glass sums. Every other part does nothing.</summary>
     /// <param name="instance">The instance's name.</param>
     /// <param name="part">The recording pass (<see cref="SdfWorldPackage.Parts"/>, or <see cref="SdfWorldPackage.Resolve"/>).</param>
     /// <param name="tables">The tables the pass records against.</param>
@@ -64,7 +64,7 @@ public sealed partial class SdfWorldPasses {
                 break;
         }
     }
-    // The revision a hit target stands for: its writer's scope's, the glass pass's for the glass target and the mesh
+    // The revision a hit target stands for: its writer's scope's, the glass pass's for the glass sums and the mesh
     // pass's for the mesh target and the visibility records written from it.
     private long HitRevisionOf(Entry entry, string instance, HitTarget target, SdfWorldTables tables) => ((entry.View is { } view)
         ? MotionOf(entry: entry, part: ((target == HitTarget.Glass) ? SdfWorldPackage.Parts.Glass : SdfWorldPackage.Parts.Mesh), tables: tables, view: view)
