@@ -1,0 +1,206 @@
+// The compatibility lab (README.md): `solveFinite`'s general model, which gives every unknown one value from its own
+// domain so that every pairwise compatibility table holds. It narrows the domains by propagation, then searches in a fixed
+// order and returns the first assignment it finds (not the best one), within a counted work budget. It is booted alone on
+// the stage so the solver and its console verbs iterate without the gallery. The lab will be reached from the gallery's lab
+// wing; the document stands alone until its door is added.
+//
+// The authored game here is a dinner's seating: six guests (the unknowns) each take one of three tables (the domain). Some
+// pairs must share a table, some must not. A pin restricts one guest to the tables a mask names, and a table mask closes
+// tables for everyone. seating.md lists the scenarios and what each should show.
+//
+// Read the answer with `world.state seatingReport`. `help seating` lists the verbs.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "lab-seating"
+
+import "../still-noon"
+import "lab-standard"
+
+metadata {
+  title: "Compatibility lab"
+  description: "Six guests at up to three tables under pairwise rules: pins, closed tables, refusals by proof and by budget."
+}
+
+let guests = [
+  { name: "Ada", initial: 65 }
+  { name: "Bram", initial: 66 }
+  { name: "Cato", initial: 67 }
+  { name: "Dara", initial: 68 }
+  { name: "Eli", initial: 69 }
+  { name: "Fen", initial: 70 }
+]
+let guestCount = length(guests)
+let weights = [1, 2, 4, 8, 16, 32]
+
+// A relation row lists, for each table the left guest might take, the tables the right guest may then take (a mask).
+// "Apart" allows every table but the left's own; "together" allows only the left's.
+let apart = [6, 5, 3]
+let together = [1, 2, 4]
+let rules = [
+  { left: 0, right: 1, allowed: apart }
+  { left: 1, right: 2, allowed: apart }
+  { left: 2, right: 0, allowed: apart }
+  { left: 3, right: 4, allowed: together }
+  { left: 4, right: 5, allowed: apart }
+  { left: 5, right: 0, allowed: together }
+  { left: 3, right: 2, allowed: apart }
+]
+
+state {
+  world {
+    // The scenario in flight: 0 idle, 1 solve, 2 solve with a starved budget.
+    slot seatingRequest = 1
+    // The tables open for everyone, and each guest's pin, both masks whose bit n admits table n.
+    slot seatingTables = 7
+    for g in range(0, guestCount) {
+      slot $"seatingPin{guests[g].name}" = 7
+    }
+    // What each guest may take now: the pin within the open tables, derived each tick.
+    for g in range(0, guestCount) {
+      slot $"seatingAllow{g}" = 7
+    }
+    // The three-bit allowed masks of all guests packed in one number, and the key the answer was solved or last refused for.
+    slot seatingKey = 0
+    row { name: "seatingSolvedKey", kind: Int, value: -1, ruleOwned: true }
+    row { name: "seatingRefusedKey", kind: Int, value: -1, ruleOwned: true }
+    // The answer: each guest's table, -1 before the first solve.
+    for g in range(0, guestCount) {
+      row { name: $"seatingSeat{g}", kind: Int, value: -1, ruleOwned: true }
+    }
+    row { name: "seatingStatusText", kind: Text, value: "NOT SOLVED", ruleOwned: true }
+    slot seatingEpoch = 0
+    slot seatingShown = -1
+    row { name: "seatingReport", kind: Text, value: "", ruleOwned: true }
+  }
+}
+
+let seatUnknowns = [for g in range(0, guestCount) { { into: $"seatingSeat{g}", domain: 7, from: $"seatingAllow{g}" } }]
+
+rule "seating-allow" {
+  for g in range(0, guestCount) {
+    $"seatingAllow{g}" = $"seatingPin{guests[g].name}" & seatingTables
+  }
+  seatingKey = seatingAllow0 + 8 * seatingAllow1 + 64 * seatingAllow2 + 512 * seatingAllow3 + 4096 * seatingAllow4 + 32768 * seatingAllow5
+}
+
+// Solves on request, and whenever the allowed masks move past what the seating was solved for, unless they were already
+// refused. A firing the solver refuses rewinds whole, so the previous seating stands.
+rule "seating-solve" {
+  when seatingRequest == 1 or (seatingRequest == 0 and seatingKey != seatingSolvedKey and seatingKey != seatingRefusedKey)
+  transform solveFinite(
+    budget: 256,
+    variables: seatUnknowns,
+    relations: rules
+  )
+  seatingSolvedKey = seatingKey
+  seatingRefusedKey = -1
+  seatingStatusText = "SOLVED"
+  seatingEpoch += 1
+  seatingRequest = 0
+}
+
+// The same gate. It runs only when the solve was refused: with this budget the solver searched everything and found no
+// seating, which is a proof that none exists.
+rule "seating-refused" {
+  when seatingRequest == 1 or (seatingRequest == 0 and seatingKey != seatingSolvedKey and seatingKey != seatingRefusedKey)
+  seatingRefusedKey = seatingKey
+  seatingStatusText = "REFUSED NO LEGAL SEATING, PREVIOUS SEATING STANDS"
+  seatingEpoch += 1
+  seatingRequest = 0
+}
+
+// The same problem with a budget too small to finish. The refusal says only that the search ran out, never that no
+// seating exists.
+rule "seating-starved" {
+  when seatingRequest == 2
+  transform solveFinite(
+    budget: 1,
+    variables: seatUnknowns,
+    relations: rules
+  )
+  seatingRequest = 0
+}
+
+rule "seating-starved-refused" {
+  when seatingRequest == 2
+  seatingRefusedKey = seatingKey
+  seatingStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS SEATING STANDS"
+  seatingEpoch += 1
+  seatingRequest = 0
+}
+
+// The pins came back to what the standing seating was solved for, so that seating is current again.
+rule "seating-current" {
+  when seatingKey == seatingSolvedKey and seatingKey != seatingRefusedKey and seatingStatusText != "SOLVED"
+  seatingStatusText = "SOLVED"
+  seatingEpoch += 1
+}
+
+rule "seating-report" {
+  when seatingEpoch != seatingShown
+  seatingReport = seatingStatusText
+  seatingReport += 32
+  for g in range(0, guestCount) {
+    seatingReport += guests[g].initial
+    seatingReport += 48 + $"seatingSeat{g}"
+    seatingReport += 32
+  }
+  seatingReport += 116
+  for t in range(0, 3) {
+    seatingReport += 48 + (seatingTables / weights[t]) % 2
+  }
+  seatingShown = seatingEpoch
+}
+
+commands [
+  {
+    name: "seating.solve"
+    help: "Seats the guests again. Read it with `world.state seatingReport`: each guest's initial (Ada, Bram, Cato, Dara, Eli, Fen) and table, then the open tables. The first seating the search finds is the answer, in guest order and table order."
+    lines [
+      "world.state.cell.set seatingRequest $value 1"
+    ]
+  }
+  {
+    name: "seating.pin"
+    help: "Restricts one guest to the tables a mask names (1 is table 0, 2 is table 1, 4 is table 2, sums combine, 7 is anywhere) and seats again on the next tick. Guests together with, or apart from, the pinned guest follow."
+    parameters [
+      { name: "guest", kind: Choice, values ["Ada", "Bram", "Cato", "Dara", "Eli", "Fen"] }
+      { name: "mask", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set seatingPin{guest} $value {mask}"
+    ]
+  }
+  {
+    name: "seating.tables"
+    help: "Opens only the tables a mask names for everyone (7 is all three, 3 is tables 0 and 1). Ada, Bram and Cato are mutually apart, so two tables cannot seat them: the solver searches, finds no seating, and refuses, leaving the previous one."
+    parameters [
+      { name: "mask", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set seatingTables $value {mask}"
+    ]
+  }
+  {
+    name: "seating.unpin"
+    help: "Lifts every pin, opens every table and seats again."
+    lines [
+      "world.state.cell.set seatingPinAda $value 7"
+      "world.state.cell.set seatingPinBram $value 7"
+      "world.state.cell.set seatingPinCato $value 7"
+      "world.state.cell.set seatingPinDara $value 7"
+      "world.state.cell.set seatingPinEli $value 7"
+      "world.state.cell.set seatingPinFen $value 7"
+      "world.state.cell.set seatingTables $value 7"
+      "world.state.cell.set seatingRequest $value 1"
+    ]
+  }
+  {
+    name: "seating.starve"
+    help: "Seats again with a work budget of one. The solver refuses as UNKNOWN, which is not a proof that no seating exists, and the standing seating is unchanged."
+    lines [
+      "world.state.cell.set seatingRequest $value 2"
+    ]
+  }
+]

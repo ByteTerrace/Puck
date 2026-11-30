@@ -794,10 +794,10 @@ public static partial class RuleCompiler {
                     break;
                 }
             case StateTransform.SolveFinite solve: {
-                    resolved = (solve.Formation, solve.Loadout) switch {
+                    resolved = (solve.Assignment, solve.Knapsack) switch {
                         ({ }, { }) => throw Invalid(message: "solveFinite must select only one model"),
-                        ({ } formation, null) => ResolveFormation(context, solve, formation, reads, writes, ruleName),
-                        (null, { } loadout) => ResolveLoadout(context, solve, loadout, reads, writes, ruleName),
+                        ({ } assignment, null) => ResolveAssignment(context, solve, assignment, reads, writes, ruleName),
+                        (null, { } knapsack) => ResolveKnapsack(context, solve, knapsack, reads, writes, ruleName),
                         _ => ResolveFiniteSolve(context, solve, reads, writes, ruleName),
                     };
                     break;
@@ -1112,8 +1112,8 @@ public static partial class RuleCompiler {
                 context: context
             ),
             ArenaTransform.SolveFinite solve => FiniteSolveWork(context: context, solve: solve),
-            ArenaTransform.SolveFormation solve => FormationWork(context: context, solve: solve),
-            ArenaTransform.SolveLoadout solve => RuleWork.Known(units: solve.CheckOnly ? 64L + (16L * solve.Groups.Count)
+            ArenaTransform.SolveAssignment solve => AssignmentWork(context: context, solve: solve),
+            ArenaTransform.SolveKnapsack solve =>RuleWork.Known(units: solve.CheckOnly ? 64L + (16L * solve.Groups.Count)
                 : 2048L + (16L * solve.Budget) + solve.Groups.Sum(row => 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row))),
             // The order lease and its fill, a select and swap a position, the reorder, and the site's stream.
             ArenaTransform.Shuffle shuffle => ShuffleWork(

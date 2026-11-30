@@ -19868,23 +19868,23 @@
       "additionalProperties": false,
       "title": "FiniteRelation"
     },
-    "FormationModel": {
-      "description": "Specializes a finite solve to distinct tiles and additive integer costs.",
+    "AssignmentModel": {
+      "description": "Specializes a finite solve to a minimum-cost assignment: every variable takes a distinct target, and the total of their additive integer costs is minimal.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
         "costs": {
-          "description": "One tile-cost vector per variable.",
+          "description": "One target-cost vector per variable.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Int32List"
           }
         },
-        "openTiles": {
+        "openTargets": {
           "$ref": "#/$defs/StateChannelRefNonNullable",
-          "description": "The scalar integer mask of currently open tiles."
+          "description": "The scalar integer mask of currently open targets."
         },
         "checkpoint": {
           "$ref": "#/$defs/StateChannelRefNonNullable",
@@ -19904,13 +19904,13 @@
       },
       "required": [
         "costs",
-        "openTiles"
+        "openTargets"
       ],
       "additionalProperties": false,
-      "title": "FormationModel"
+      "title": "AssignmentModel"
     },
-    "LoadoutModel": {
-      "description": "Chooses one item per group under a shared nonnegative capacity and additive integer value.",
+    "KnapsackModel": {
+      "description": "Chooses one item per group under a shared nonnegative capacity and additive integer value (the multiple-choice knapsack).",
       "type": [
         "object",
         "null"
@@ -19946,7 +19946,7 @@
         "capacity"
       ],
       "additionalProperties": false,
-      "title": "LoadoutModel"
+      "title": "KnapsackModel"
     },
     "StateTransformSolveFinite": {
       "description": "Finds and publishes a satisfying assignment to integer state slots as one firing.",
@@ -19973,14 +19973,14 @@
           "type": "integer",
           "default": 128
         },
-        "formation": {
-          "$ref": "#/$defs/FormationModel",
-          "description": "Optional weighted distinct-tile model. It cannot be combined with binary relations.",
+        "assignment": {
+          "$ref": "#/$defs/AssignmentModel",
+          "description": "Optional weighted distinct-target model. It cannot be combined with binary relations.",
           "default": null
         },
-        "loadout": {
-          "$ref": "#/$defs/LoadoutModel",
-          "description": "Optional shared-capacity model. It cannot be combined with formation or binary relations.",
+        "knapsack": {
+          "$ref": "#/$defs/KnapsackModel",
+          "description": "Optional shared-capacity model. It cannot be combined with an assignment or binary relations.",
           "default": null
         }
       },

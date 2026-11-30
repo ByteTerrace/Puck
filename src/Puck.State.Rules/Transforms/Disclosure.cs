@@ -80,18 +80,18 @@ public static partial class ArenaTransforms {
                     foreach (var input in solve.Inputs) { Read(row: input); }
                     foreach (var output in solve.Outputs) { Write(row: output); }
                     break;
-                case ArenaTransform.SolveFormation formation:
-                    Read(row: formation.OpenTiles);
-                    Write(row: formation.Checkpoint, read: true);
-                    Write(row: formation.WorkRow);
-                    foreach (var unit in formation.Units) {
-                        if (formation.CheckOnly) { Read(row: unit); } else { Write(row: unit); }
+                case ArenaTransform.SolveAssignment assignment:
+                    Read(row: assignment.OpenTargets);
+                    Write(row: assignment.Checkpoint, read: true);
+                    Write(row: assignment.WorkRow);
+                    foreach (var source in assignment.Sources) {
+                        if (assignment.CheckOnly) { Read(row: source); } else { Write(row: source); }
                     }
                     break;
-                case ArenaTransform.SolveLoadout loadout:
-                    Read(row: loadout.Capacity);
-                    foreach (var group in loadout.Groups) {
-                        if (loadout.CheckOnly) { Read(row: group); } else { Write(row: group); }
+                case ArenaTransform.SolveKnapsack knapsack:
+                    Read(row: knapsack.Capacity);
+                    foreach (var group in knapsack.Groups) {
+                        if (knapsack.CheckOnly) { Read(row: group); } else { Write(row: group); }
                     }
                     break;
                 case ArenaTransform.Arrange value:

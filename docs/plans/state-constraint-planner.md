@@ -78,37 +78,38 @@ separate solver demos.
 
 ## What the formation lab establishes
 
-`FormationAssignment` is the kernel selected by the `formation` model in
+`WeightedAssignment` is the kernel selected by the `assignment` model in
 `solveFinite`. The [formation lab](../../worlds/debug/labs/formation.puck)
 uses one domain and cost model to check a manual placement, solve from
-scratch, and repair after a tile is withdrawn. It accepts independent
-integer unit-to-tile costs. Opening tiles or replacing several tiles
-triggers a fresh solve. Constraints between selected tiles receive a
+scratch, and repair after a tile is withdrawn. The kernel accepts independent
+integer source-to-target costs; the lab's squads are its sources and its
+tiles are its targets. Opening targets or replacing several targets
+triggers a fresh solve. Constraints between selected targets receive a
 compile diagnostic rather than silently dropping the constraint.
 
-**Optimality.** Give every unit a label `u` and every tile a label `v`.
+**Optimality.** Give every source a label `u` and every target a label `v`.
 For each allowed edge require `u[i] + v[j] <= cost[i,j]`, and require every
-tile label to be nonpositive. The sum of all labels then bounds every
+target label to be nonpositive. The sum of all labels then bounds every
 legal assignment's cost from below. When the assigned edges are tight
-and unused tiles have zero labels, the bound equals the assignment's
+and unused targets have zero labels, the bound equals the assignment's
 cost. The independent verifier checks that equality, the model and
 current availability, and that the assignment is legal.
 
-**Repair.** Closing an unused tile removes no assigned edge. Closing an
-occupied tile removes one edge; the other assigned edges are still
+**Repair.** Closing an unused target removes no assigned edge. Closing an
+occupied target removes one edge; the other assigned edges are still
 tight, and the labels still satisfy every remaining edge. Find a shortest
-alternating path from the displaced unit to a free tile. Unmatched forward
+alternating path from the displaced source to a free target. Unmatched forward
 edges have reduced cost `cost[i,j] - u[i] - v[j]`; the reverse of a matched
 edge costs zero. All are nonnegative. Capping each shortest-path distance
 at the endpoint distance preserves the reduced-cost inequalities.
-Updating the unit and tile labels by those capped distances makes the
+Updating the source and target labels by those capped distances makes the
 path tight. Flipping the path restores a full assignment, with unused
-tile labels still zero. If no free tile is reachable, the reachable
-units have fewer neighboring tiles than units, so no full assignment
+target labels still zero. If no free target is reachable, the reachable
+sources have fewer neighboring targets than sources, so no full assignment
 exists.
 
 **Replay.** The same optimum cost does not imply the same placement. The
-warm path can choose different equally good tiles from the cold path.
+warm path can choose different equally good targets from the cold path.
 Here the matching and its labels are authoritative text state, not an
 optional cache. Record the edit inputs and restore that state to repeat
 the same path. Do not grant participants writes to the certificate slot.
@@ -131,6 +132,6 @@ measured pairs after 24 warm-up pairs. The measured tick includes
 processing the two console writes, checking the result, and committing
 the rule, but excludes setup and checkpoint restoration. The small lab
 does three times less solver work and shows essentially no tick-time win.
-A dense 16-unit, 64-tile example shows a tick-time improvement on the
+A dense 16-source, 64-target example shows a tick-time improvement on the
 test host. The archived probe and raw counts accompany the handoff;
 neither result is a claim about rendering, Steam Deck, or the wider MMO.

@@ -3,17 +3,17 @@ using System.Numerics;
 
 namespace Puck.State.Rules;
 
-/// <summary>Exact rectangular minimum-cost assignment for independent unit-to-tile costs.</summary>
+/// <summary>Exact rectangular minimum-cost assignment for independent source-to-target costs.</summary>
 /// <remarks>Only the declared edges are legal. The output is deterministic for a fixed solve history;
-/// a warm and cold optimum can use different equally good tiles. One tile can be withdrawn without
+/// a warm and cold optimum can use different equally good targets. One target can be withdrawn without
 /// rebuilding the rest of the matching. This planner kernel does not own world state.</remarks>
-public sealed class FormationAssignment {
+public sealed class WeightedAssignment {
     private const long Infinity = long.MaxValue / 4;
     private const long MaxCheckpointLabel = 1L << 47;
     private const byte CheckpointFormat = 1;
     private readonly int[,] m_costs;
     private readonly ulong[] m_allowed;
-    private readonly int m_tiles;
+    private readonly int m_targets;
 
     /// <summary>Counts residual edges inspected, priority queue removals, and potential entries updated.</summary>
     public readonly record struct Work(int Edges, int Pops, int Potentials, bool Exhausted = false) {
@@ -23,137 +23,137 @@ public sealed class FormationAssignment {
 
     /// <summary>An immutable matching and its dual certificate, bound to the model that produced it.</summary>
     public sealed class Solution {
-        internal readonly FormationAssignment Owner;
+        internal readonly WeightedAssignment Owner;
         internal readonly int[] Assignment;
-        internal readonly long[] UnitPotential;
-        internal readonly long[] TilePotential;
+        internal readonly long[] SourcePotential;
+        internal readonly long[] TargetPotential;
 
-        internal Solution(FormationAssignment owner, ulong available, int[] assignment, long[] unitPotential, long[] tilePotential) {
+        internal Solution(WeightedAssignment owner, ulong available, int[] assignment, long[] sourcePotential, long[] targetPotential) {
             Owner = owner;
             Available = available;
             Assignment = assignment;
-            UnitPotential = unitPotential;
-            TilePotential = tilePotential;
+            SourcePotential = sourcePotential;
+            TargetPotential = targetPotential;
 
-            for (var unit = 0; unit < assignment.Length; unit++) {
-                Cost += owner.m_costs[unit, assignment[unit]];
+            for (var source = 0; source < assignment.Length; source++) {
+                Cost += owner.m_costs[source, assignment[source]];
             }
         }
 
-        /// <summary>Gets the tiles currently available.</summary>
+        /// <summary>Gets the targets currently available.</summary>
         public ulong Available { get; }
         /// <summary>Gets the total integer cost.</summary>
         public long Cost { get; }
-        /// <summary>Gets the tile assigned to each unit, in unit order.</summary>
-        public ReadOnlySpan<int> Tiles => Assignment;
+        /// <summary>Gets the target assigned to each source, in source order.</summary>
+        public ReadOnlySpan<int> Targets => Assignment;
     }
 
     /// <summary>Creates a fixed model, copying the supplied costs and legal edges.</summary>
-    /// <param name="costs">Integer costs, indexed by unit and tile.</param>
-    /// <param name="allowed">One tile bit mask per unit. An unset bit disallows that edge.</param>
-    public FormationAssignment(int[,] costs, ReadOnlySpan<ulong> allowed) {
+    /// <param name="costs">Integer costs, indexed by source and target.</param>
+    /// <param name="allowed">One target bit mask per source. An unset bit disallows that edge.</param>
+    public WeightedAssignment(int[,] costs, ReadOnlySpan<ulong> allowed) {
         ArgumentNullException.ThrowIfNull(costs);
-        m_tiles = costs.GetLength(1);
-        if (m_tiles is < 1 or > 64 || allowed.Length != costs.GetLength(0) || allowed.Length > m_tiles) {
-            throw new ArgumentException(message: "Expected at most 64 tiles and no more units than tiles.", paramName: nameof(costs));
+        m_targets = costs.GetLength(1);
+        if (m_targets is < 1 or > 64 || allowed.Length != costs.GetLength(0) || allowed.Length > m_targets) {
+            throw new ArgumentException(message: "Expected at most 64 targets and no more sources than targets.", paramName: nameof(costs));
         }
 
         m_costs = (int[,])costs.Clone();
         m_allowed = allowed.ToArray();
     }
 
-    /// <summary>Finds a certified minimum-cost assignment, or returns null if not all units fit.</summary>
-    /// <param name="available">The enabled tile bits.</param>
+    /// <summary>Finds a certified minimum-cost assignment, or returns null if not all sources fit.</summary>
+    /// <param name="available">The enabled target bits.</param>
     /// <param name="work">The operations performed by the solver.</param>
     /// <returns>The optimum, if feasible.</returns>
     /// <param name="budget">Maximum counted solver operations.</param>
     public Solution? Solve(ulong available, out Work work, int budget = int.MaxValue) {
         ArgumentOutOfRangeException.ThrowIfNegative(budget);
-        var units = m_allowed.Length;
-        var assignment = new int[units];
-        var dualUnits = new long[units];
-        var dualTiles = new long[m_tiles];
-        var owners = new int[m_tiles];
+        var sources = m_allowed.Length;
+        var assignment = new int[sources];
+        var dualSources = new long[sources];
+        var dualTargets = new long[m_targets];
+        var owners = new int[m_targets];
         Array.Fill(assignment, -1);
         Array.Fill(owners, -1);
-        available &= TileMask;
+        available &= TargetMask;
         work = default;
 
         // This label is feasible for every int cost without a matrix pass.
-        Array.Fill(dualUnits, int.MinValue);
+        Array.Fill(dualSources, int.MinValue);
 
         // Reuse the frontier across a cold solve's augmentations. It is local
         // to this call so the immutable model can be used by multiple worlds.
         var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
-        for (var unit = 0; unit < units; unit++) {
-            if (!Augment(unit, available, assignment, owners, dualUnits, dualTiles, queue, ref work, budget)) {
+        for (var source = 0; source < sources; source++) {
+            if (!Augment(source, available, assignment, owners, dualSources, dualTargets, queue, ref work, budget)) {
                 return null;
             }
         }
 
-        return new Solution(this, available, assignment, dualUnits, dualTiles);
+        return new Solution(this, available, assignment, dualSources, dualTargets);
     }
 
-    /// <summary>Withdraws one tile and repairs the existing optimum without solving the other assignments again.</summary>
+    /// <summary>Withdraws one target and repairs the existing optimum without solving the other assignments again.</summary>
     /// <param name="previous">A certificate produced by this model.</param>
-    /// <param name="tile">The tile ordinal to close.</param>
+    /// <param name="target">The target ordinal to close.</param>
     /// <param name="work">The operations performed by the repair.</param>
     /// <returns>A new optimum, or null if the reduced graph has no full assignment.</returns>
     /// <param name="budget">Maximum counted solver operations.</param>
-    public Solution? Withdraw(Solution previous, int tile, out Work work, int budget = int.MaxValue) {
+    public Solution? Withdraw(Solution previous, int target, out Work work, int budget = int.MaxValue) {
         ArgumentOutOfRangeException.ThrowIfNegative(budget);
         ArgumentNullException.ThrowIfNull(previous);
-        if (!ReferenceEquals(previous.Owner, this) || (uint)tile >= (uint)m_tiles) {
-            throw new ArgumentException(message: "Expected this model's solution and an admitted tile.");
+        if (!ReferenceEquals(previous.Owner, this) || (uint)target >= (uint)m_targets) {
+            throw new ArgumentException(message: "Expected this model's solution and an admitted target.");
         }
 
-        var available = previous.Available & ~(1UL << tile);
+        var available = previous.Available & ~(1UL << target);
         work = default;
         if (available == previous.Available) {
             return previous;
         }
-        var displaced = Array.IndexOf(previous.Assignment, tile);
+        var displaced = Array.IndexOf(previous.Assignment, target);
         if (displaced < 0) {
-            // The closed tile was unused, so its label was zero and no matching edge changed.
-            return new Solution(this, available, previous.Assignment, previous.UnitPotential, previous.TilePotential);
+            // The closed target was unused, so its label was zero and no matching edge changed.
+            return new Solution(this, available, previous.Assignment, previous.SourcePotential, previous.TargetPotential);
         }
 
         var assignment = (int[])previous.Assignment.Clone();
-        var dualTiles = (long[])previous.TilePotential.Clone();
-        var dualUnits = (long[])previous.UnitPotential.Clone();
-        dualTiles[tile] = 0;
-        var owners = new int[m_tiles];
+        var dualTargets = (long[])previous.TargetPotential.Clone();
+        var dualSources = (long[])previous.SourcePotential.Clone();
+        dualTargets[target] = 0;
+        var owners = new int[m_targets];
         Array.Fill(owners, -1);
         assignment[displaced] = -1;
-        for (var unit = 0; unit < assignment.Length; unit++) {
-            if (assignment[unit] >= 0) {
-                owners[assignment[unit]] = unit;
+        for (var source = 0; source < assignment.Length; source++) {
+            if (assignment[source] >= 0) {
+                owners[assignment[source]] = source;
             }
         }
 
         var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
-        return Augment(displaced, available, assignment, owners, dualUnits, dualTiles, queue, ref work, budget)
-            ? new Solution(this, available, assignment, dualUnits, dualTiles)
+        return Augment(displaced, available, assignment, owners, dualSources, dualTargets, queue, ref work, budget)
+            ? new Solution(this, available, assignment, dualSources, dualTargets)
             : null;
     }
 
-    /// <summary>Checks whether manually chosen tiles form a legal assignment, without needing them to be optimal.</summary>
-    /// <param name="assignment">One tile ordinal per unit.</param>
-    /// <param name="available">The current tile mask.</param>
-    /// <returns>Whether every unit has a distinct, available and allowed tile.</returns>
+    /// <summary>Checks whether manually chosen targets form a legal assignment, without needing them to be optimal.</summary>
+    /// <param name="assignment">One target ordinal per source.</param>
+    /// <param name="available">The current target mask.</param>
+    /// <returns>Whether every source has a distinct, available and allowed target.</returns>
     public bool Satisfies(ReadOnlySpan<int> assignment, ulong available) {
         if (assignment.Length != m_allowed.Length) {
             return false;
         }
 
         var occupied = 0UL;
-        for (var unit = 0; unit < assignment.Length; unit++) {
-            var tile = assignment[unit];
-            if ((uint)tile >= (uint)m_tiles) {
+        for (var source = 0; source < assignment.Length; source++) {
+            var target = assignment[source];
+            if ((uint)target >= (uint)m_targets) {
                 return false;
             }
-            var bit = 1UL << tile;
-            if ((m_allowed[unit] & available & bit) == 0 || (occupied & bit) != 0) {
+            var bit = 1UL << target;
+            if ((m_allowed[source] & available & bit) == 0 || (occupied & bit) != 0) {
                 return false;
             }
             occupied |= bit;
@@ -163,32 +163,32 @@ public sealed class FormationAssignment {
 
     /// <summary>Verifies freshness, feasibility and optimality without running the solver.</summary>
     /// <param name="solution">The result to check.</param>
-    /// <param name="currentAvailable">The current tile mask, not the mask previously submitted to the solver.</param>
+    /// <param name="currentAvailable">The current target mask, not the mask previously submitted to the solver.</param>
     /// <returns>Whether its primal and dual are feasible with equal objective values.</returns>
     public bool Verify(Solution solution, ulong currentAvailable) {
         ArgumentNullException.ThrowIfNull(solution);
-        if (!ReferenceEquals(solution.Owner, this) || solution.Available != (currentAvailable & TileMask) ||
+        if (!ReferenceEquals(solution.Owner, this) || solution.Available != (currentAvailable & TargetMask) ||
             !Satisfies(solution.Assignment, currentAvailable)) {
             return false;
         }
 
         var occupied = 0UL;
         var dual = 0L;
-        for (var unit = 0; unit < m_allowed.Length; unit++) {
-            var tile = solution.Assignment[unit];
-            var legal = m_allowed[unit] & solution.Available;
-            occupied |= 1UL << tile;
-            dual += solution.UnitPotential[unit];
+        for (var source = 0; source < m_allowed.Length; source++) {
+            var target = solution.Assignment[source];
+            var legal = m_allowed[source] & solution.Available;
+            occupied |= 1UL << target;
+            dual += solution.SourcePotential[source];
             for (; legal != 0; legal &= legal - 1) {
                 var candidate = BitOperations.TrailingZeroCount(legal);
-                if (solution.UnitPotential[unit] + solution.TilePotential[candidate] > m_costs[unit, candidate]) {
+                if (solution.SourcePotential[source] + solution.TargetPotential[candidate] > m_costs[source, candidate]) {
                     return false;
                 }
             }
         }
-        for (var tile = 0; tile < m_tiles; tile++) {
-            var label = solution.TilePotential[tile];
-            if (label > 0 || ((occupied & (1UL << tile)) == 0 && label != 0)) {
+        for (var target = 0; target < m_targets; target++) {
+            var label = solution.TargetPotential[target];
+            if (label > 0 || ((occupied & (1UL << target)) == 0 && label != 0)) {
                 return false;
             }
             dual += label;
@@ -198,26 +198,26 @@ public sealed class FormationAssignment {
     }
 
     internal string Encode(Solution solution) {
-        Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_tiles))];
+        Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_targets))];
         bytes[0] = CheckpointFormat;
         BinaryPrimitives.WriteUInt64LittleEndian(bytes[1..], solution.Available);
         var offset = 9;
-        foreach (var tile in solution.Assignment) { bytes[offset++] = (byte)tile; }
-        WriteLabels(bytes, ref offset, solution.UnitPotential);
-        WriteLabels(bytes, ref offset, solution.TilePotential);
+        foreach (var target in solution.Assignment) { bytes[offset++] = (byte)target; }
+        WriteLabels(bytes, ref offset, solution.SourcePotential);
+        WriteLabels(bytes, ref offset, solution.TargetPotential);
         return Convert.ToBase64String(bytes);
     }
 
     internal Solution? Decode(string text) {
-        Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_tiles))];
+        Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_targets))];
         if (!Convert.TryFromBase64String(text, bytes, out var n) || n != bytes.Length || bytes[0] != CheckpointFormat) { return null; }
         var available = BinaryPrimitives.ReadUInt64LittleEndian(bytes[1..]);
         var assignment = new int[m_allowed.Length];
         var offset = 9;
         for (var i = 0; i < assignment.Length; i++) { assignment[i] = bytes[offset++]; }
-        if ((available & ~TileMask) != 0 || !Satisfies(assignment, available)) { return null; }
+        if ((available & ~TargetMask) != 0 || !Satisfies(assignment, available)) { return null; }
         var u = new long[assignment.Length];
-        var v = new long[m_tiles];
+        var v = new long[m_targets];
         if (!TryReadLabels(bytes, ref offset, u) || !TryReadLabels(bytes, ref offset, v)) { return null; }
         var result = new Solution(this, available, assignment, u, v);
         return Verify(result, available) ? result : null;
@@ -242,14 +242,14 @@ public sealed class FormationAssignment {
         return true;
     }
 
-    private ulong TileMask => m_tiles == 64 ? ulong.MaxValue : (1UL << m_tiles) - 1;
-    internal ulong NormalizeTiles(ulong tiles) => tiles & TileMask;
+    private ulong TargetMask => m_targets == 64 ? ulong.MaxValue : (1UL << m_targets) - 1;
+    internal ulong NormalizeTargets(ulong targets) => targets & TargetMask;
 
     private bool Augment(int start, ulong available, int[] assignment, int[] owners, long[] u, long[] v,
         PriorityQueue<int, (long Distance, int Vertex)> queue, ref Work work, int budget) {
-        var units = assignment.Length;
-        Span<long> distance = stackalloc long[units + m_tiles];
-        Span<int> parent = stackalloc int[m_tiles];
+        var sources = assignment.Length;
+        Span<long> distance = stackalloc long[sources + m_targets];
+        Span<int> parent = stackalloc int[m_targets];
         distance.Fill(Infinity);
         distance[start] = 0;
         queue.Clear();
@@ -261,25 +261,25 @@ public sealed class FormationAssignment {
             if (entry.Distance != distance[vertex]) {
                 continue;
             }
-            if (vertex < units) {
+            if (vertex < sources) {
                 for (var legal = m_allowed[vertex] & available; legal != 0; legal &= legal - 1) {
-                    var tile = BitOperations.TrailingZeroCount(legal);
+                    var target = BitOperations.TrailingZeroCount(legal);
                     if (!Charge(ref work, budget, edges: 1)) { return false; }
-                    if (assignment[vertex] == tile) {
+                    if (assignment[vertex] == target) {
                         continue;
                     }
-                    var next = units + tile;
-                    var step = entry.Distance + m_costs[vertex, tile] - u[vertex] - v[tile];
+                    var next = sources + target;
+                    var step = entry.Distance + m_costs[vertex, target] - u[vertex] - v[target];
                     if (step < distance[next]) {
                         distance[next] = step;
-                        parent[tile] = vertex;
+                        parent[target] = vertex;
                         queue.Enqueue(next, (step, next));
                     }
                 }
                 continue;
             }
 
-            var column = vertex - units;
+            var column = vertex - sources;
             var owner = owners[column];
             if (owner >= 0) {
                 if (!Charge(ref work, budget, edges: 1)) { return false; }
@@ -293,18 +293,18 @@ public sealed class FormationAssignment {
 
             if (!Charge(ref work, budget, potentials: distance.Length)) { return false; }
             var shortest = entry.Distance;
-            for (var i = 0; i < units; i++) {
+            for (var i = 0; i < sources; i++) {
                 u[i] += shortest - Math.Min(shortest, distance[i]);
             }
-            for (var i = 0; i < m_tiles; i++) {
-                v[i] -= shortest - Math.Min(shortest, distance[units + i]);
+            for (var i = 0; i < m_targets; i++) {
+                v[i] -= shortest - Math.Min(shortest, distance[sources + i]);
             }
 
             while (column >= 0) {
-                var unit = parent[column];
-                var prior = assignment[unit];
-                assignment[unit] = column;
-                owners[column] = unit;
+                var source = parent[column];
+                var prior = assignment[source];
+                assignment[source] = column;
+                owners[column] = source;
                 column = prior;
             }
             return true;

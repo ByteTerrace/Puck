@@ -18,26 +18,28 @@ public sealed record FiniteUnknown(
 /// <param name="Allowed">One right-value mask per left value; omitted entries support nothing.</param>
 public sealed record FiniteRelation(int Left, int Right, IReadOnlyList<long> Allowed);
 
-/// <summary>Specializes a finite solve to distinct tiles and additive integer costs.</summary>
-/// <param name="Costs">One tile-cost vector per variable.</param>
-/// <param name="OpenTiles">The scalar integer mask of currently open tiles.</param>
+/// <summary>Specializes a finite solve to a minimum-cost assignment: every variable takes a distinct target, and the
+/// total of their additive integer costs is minimal.</summary>
+/// <param name="Costs">One target-cost vector per variable.</param>
+/// <param name="OpenTargets">The scalar integer mask of currently open targets.</param>
 /// <param name="Checkpoint">An optional rule-owned text slot for the authoritative matching certificate.</param>
 /// <param name="CheckOnly">Check the chosen slots for legality without changing them.</param>
 /// <param name="Work">An optional integer slot recording successful solver work, excluding verification.</param>
-public sealed record FormationModel(
+public sealed record AssignmentModel(
     IReadOnlyList<IReadOnlyList<int>> Costs,
-    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Read)] StateChannelRef OpenTiles,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Read)] StateChannelRef OpenTargets,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Checkpoint = null,
     bool CheckOnly = false,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Work = null
 );
 
-/// <summary>Chooses one item per group under a shared nonnegative capacity and additive integer value.</summary>
+/// <summary>Chooses one item per group under a shared nonnegative capacity and additive integer value (the
+/// multiple-choice knapsack).</summary>
 /// <param name="Weights">Per-group weights indexed by item ordinal.</param>
 /// <param name="Values">Per-group values in the same order.</param>
 /// <param name="Capacity">The current integer capacity slot.</param>
 /// <param name="CheckOnly">Validate the saved choices without changing them.</param>
-public sealed record LoadoutModel(
+public sealed record KnapsackModel(
     IReadOnlyList<IReadOnlyList<int>> Weights,
     IReadOnlyList<IReadOnlyList<int>> Values,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Read)] StateChannelRef Capacity,

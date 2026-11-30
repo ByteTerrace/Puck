@@ -898,6 +898,32 @@ export type ActionTrigger = {
  */
 export type ActionTriggerMode = "Level" | "Edge";
 
+/**
+ * Specializes a finite solve to a minimum-cost assignment: every variable takes a distinct target, and the total of their additive integer costs is minimal.
+ */
+export type AssignmentModel = {
+  /**
+   * One target-cost vector per variable.
+   */
+  costs: (Int32List | null)[];
+  /**
+   * The scalar integer mask of currently open targets.
+   */
+  openTargets: StateChannelRefNonNullable;
+  /**
+   * An optional rule-owned text slot for the authoritative matching certificate.
+   */
+  checkpoint?: StateChannelRefNonNullable;
+  /**
+   * Check the chosen slots for legality without changing them.
+   */
+  checkOnly?: boolean;
+  /**
+   * An optional integer slot recording successful solver work, excluding verification.
+   */
+  work?: StateChannelRefNonNullable;
+};
+
 export type BindableAngle = number | string | ShapeNonNullable5;
 
 export type BindableColor = string | ShapeNonNullable3;
@@ -2074,32 +2100,6 @@ export type FiniteUnknown = {
   from?: StateChannelRefNonNullable;
 };
 
-/**
- * Specializes a finite solve to distinct tiles and additive integer costs.
- */
-export type FormationModel = {
-  /**
-   * One tile-cost vector per variable.
-   */
-  costs: (Int32List | null)[];
-  /**
-   * The scalar integer mask of currently open tiles.
-   */
-  openTiles: StateChannelRefNonNullable;
-  /**
-   * An optional rule-owned text slot for the authoritative matching certificate.
-   */
-  checkpoint?: StateChannelRefNonNullable;
-  /**
-   * Check the chosen slots for legality without changing them.
-   */
-  checkOnly?: boolean;
-  /**
-   * An optional integer slot recording successful solver work, excluding verification.
-   */
-  work?: StateChannelRefNonNullable;
-};
-
 export type FrameDocument = {
   /**
    * The frame's name (rest is the live pose).
@@ -2298,6 +2298,28 @@ export type Int64List = number[];
 
 export type IntentSource = "Live" | "Idle" | ShapeNonNullable8;
 
+/**
+ * Chooses one item per group under a shared nonnegative capacity and additive integer value (the multiple-choice knapsack).
+ */
+export type KnapsackModel = {
+  /**
+   * Per-group weights indexed by item ordinal.
+   */
+  weights: (Int32List | null)[];
+  /**
+   * Per-group values in the same order.
+   */
+  values: (Int32List | null)[];
+  /**
+   * The current integer capacity slot.
+   */
+  capacity: StateChannelRefNonNullable;
+  /**
+   * Validate the saved choices without changing them.
+   */
+  checkOnly?: boolean;
+};
+
 export type LatticeTopology = LatticeTopologyGrid | LatticeTopologyRing | LatticeTopologyHex | LatticeTopologyBox | LatticeTopologyGraph | LatticeTopologyTiling | WorldFieldTopology | null;
 
 export type LatticeTopologyBox = {
@@ -2486,28 +2508,6 @@ export type LatticeTopologyTiling = {
    * The cubic cell edge, world units.
    */
   cellSize: number;
-};
-
-/**
- * Chooses one item per group under a shared nonnegative capacity and additive integer value.
- */
-export type LoadoutModel = {
-  /**
-   * Per-group weights indexed by item ordinal.
-   */
-  weights: (Int32List | null)[];
-  /**
-   * Per-group values in the same order.
-   */
-  values: (Int32List | null)[];
-  /**
-   * The current integer capacity slot.
-   */
-  capacity: StateChannelRefNonNullable;
-  /**
-   * Validate the saved choices without changing them.
-   */
-  checkOnly?: boolean;
 };
 
 export type MemberRefKind = "Local" | "Verified";
@@ -5824,13 +5824,13 @@ export type StateTransformSolveFinite = {
    */
   budget?: number;
   /**
-   * Optional weighted distinct-tile model. It cannot be combined with binary relations.
+   * Optional weighted distinct-target model. It cannot be combined with binary relations.
    */
-  formation?: FormationModel | null;
+  assignment?: AssignmentModel | null;
   /**
-   * Optional shared-capacity model. It cannot be combined with formation or binary relations.
+   * Optional shared-capacity model. It cannot be combined with an assignment or binary relations.
    */
-  loadout?: LoadoutModel | null;
+  knapsack?: KnapsackModel | null;
 };
 
 /**

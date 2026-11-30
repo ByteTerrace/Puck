@@ -88,26 +88,26 @@ public abstract record StateTransform {
     /// <param name="Variables">Unknowns in deterministic tie-break order.</param>
     /// <param name="Relations">Binary compatibility tables, all required to hold.</param>
     /// <param name="Budget">Maximum work units for the selected solver.</param>
-    /// <param name="Formation">Optional weighted distinct-tile model. It cannot be combined with binary relations.</param>
-    /// <param name="Loadout">Optional shared-capacity model. It cannot be combined with formation or binary relations.</param>
+    /// <param name="Assignment">Optional weighted distinct-target model. It cannot be combined with binary relations.</param>
+    /// <param name="Knapsack">Optional shared-capacity model. It cannot be combined with an assignment or binary relations.</param>
     public sealed record SolveFinite(
         IReadOnlyList<FiniteUnknown> Variables,
         IReadOnlyList<FiniteRelation> Relations,
         int Budget = 128,
-        FormationModel? Formation = null,
-        LoadoutModel? Loadout = null
+        AssignmentModel? Assignment = null,
+        KnapsackModel? Knapsack = null
     ) : StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(
             writes: (ChecksOnly ? [] : Destinations()).Concat(
-                Named(name: Formation?.Checkpoint?.Spelling).Concat(Named(name: Formation?.Work?.Spelling))),
+                Named(name: Assignment?.Checkpoint?.Spelling).Concat(Named(name: Assignment?.Work?.Spelling))),
             reads: (Variables ?? []).Where(static variable => variable?.From is not null).Select(static variable => variable.From!.Spelling)
-                .Concat(Named(name: Formation?.OpenTiles?.Spelling))
-                .Concat(Named(name: Loadout?.Capacity?.Spelling))
+                .Concat(Named(name: Assignment?.OpenTargets?.Spelling))
+                .Concat(Named(name: Knapsack?.Capacity?.Spelling))
                 .Concat(ChecksOnly ? Destinations() : [])
         );
 
-        private bool ChecksOnly => Formation is { CheckOnly: true } || Loadout is { CheckOnly: true };
+        private bool ChecksOnly => Assignment is { CheckOnly: true } || Knapsack is { CheckOnly: true };
         private IEnumerable<string> Destinations() =>
             (Variables ?? []).Where(static variable => variable?.Into is not null).Select(static variable => variable.Into.Spelling);
     }

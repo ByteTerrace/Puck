@@ -1,91 +1,450 @@
+// The assignment lab (README.md): `solveFinite`'s weighted assignment model, which gives every source one distinct
+// target at the least total cost, repairs its last answer in place when one target closes, and checks a hand-made
+// choice against the same rules. It is booted alone on the stage so the solver and its console verbs iterate without the
+// gallery. The lab will be reached from the gallery's lab wing; the document stands alone until its door is added.
+//
+// The authored game here is a field commander's: six squads (the sources) take six of eight positions (the targets).
+// A squad's cost for a position is its walk there, plus what poor cover costs a squad of its size, plus a penalty when
+// the squad is too big for the position. Some squads may not stand on some positions (archers need a high position, a
+// guard will not take the ridge or the tower). formation.md lists the scenarios and what each should show.
+//
+// Read the answer with `world.state formationReport` (squad letter and position, then work, masks and a status word);
+// `world.state formationManualText` and `world.state formationTwinReport` read the other two. `help formation` lists the
+// verbs.
+
 schema: "puck.world.definition.v1"
+basis: "../stage"
 documentId: "lab-formation"
 
-// In the world console, set formationRequest to 1 to optimize, 2 to check a
-// manual placement, or 3 for the cold comparison. Setting formationOpen
-// to 254 closes tile 0 and triggers repair on the next tick. A formation
-// is current only while formationSolvedOpen equals formationOpen.
+import "../still-noon"
+import "lab-standard"
+
+metadata {
+  title: "Assignment lab"
+  description: "Weighted assignment of six squads to eight positions: repair when a position closes, manual checks, refusals."
+}
+
+// The positions: where each stands, how much cover it gives (0 to 3) and the largest squad it holds comfortably.
+let positions = [
+  { name: "ford", x: 0, y: 0, cover: 1, room: 6 }
+  { name: "orchard", x: 1, y: 0, cover: 3, room: 3 }
+  { name: "mill", x: 2, y: 0, cover: 2, room: 4 }
+  { name: "field", x: 3, y: 0, cover: 0, room: 6 }
+  { name: "ridge", x: 0, y: 1, cover: 2, room: 2 }
+  { name: "tower", x: 1, y: 1, cover: 3, room: 2 }
+  { name: "bridge", x: 2, y: 1, cover: 1, room: 5 }
+  { name: "barn", x: 3, y: 1, cover: 3, room: 4 }
+]
+
+// The squads: head count, the column they start in (all start on row 3) and the positions they may take, as a mask
+// whose bit n admits position n. Initials are the letters the report prints.
+let squads = [
+  { name: "Pikes", initial: 80, size: 5, x: 0, eligible: 255 }
+  { name: "Archers", initial: 65, size: 3, x: 1, eligible: 160 }
+  { name: "Scouts", initial: 83, size: 2, x: 2, eligible: 255 }
+  { name: "Guards", initial: 71, size: 4, x: 3, eligible: 207 }
+  { name: "Medics", initial: 77, size: 3, x: 1, eligible: 247 }
+  { name: "Herders", initial: 72, size: 4, x: 2, eligible: 255 }
+]
+
+function walk(squad, position) = 2 * (absolute(squad.x - position.x) + (3 - position.y))
+function exposure(squad, position) = squad.size * (3 - position.cover)
+function crowding(squad, position) = 6 * ((squad.size > position.room) ? (squad.size - position.room) : 0)
+
+let costs = map(squads, squad => map(positions, position => walk(squad, position) + exposure(squad, position) + crowding(squad, position)))
+let squadCount = length(squads)
+let positionCount = length(positions)
+let weights = [1, 2, 4, 8, 16, 32, 64, 128]
+
+// The three-by-four tie demonstration: three identical twins, four positions, every cost zero.
+let twinCosts = map(range(0, 3), i => map(range(0, 4), j => 0))
+let twinWeights = [1, 2, 4, 8]
+
 state {
   world {
-    slot formationOpen = 255
+    // The scenario in flight: 0 idle, 1 solve or repair, 2 check the manual choice, 3 cold comparison, 4 starved budget.
     slot formationRequest = 1
-    row { name: "formationNorth", kind: Int, value: -1, ruleOwned: true }
-    row { name: "formationEast", kind: Int, value: -1, ruleOwned: true }
-    row { name: "formationSouth", kind: Int, value: -1, ruleOwned: true }
-    slot formationManualNorth = 0
-    slot formationManualEast = 1
-    slot formationManualSouth = 2
-    row {
-      name: "formationCertificate"
-      kind: Text
-      value: ""
-      ruleOwned: true
+    // Whether each position is open (1) or closed (0). Closing one repairs the answer on the next tick.
+    for j in range(0, positionCount) {
+      slot $"formationTile{j}" = 1
     }
+    // The open mask derived from the flags, and the mask the standing answer was solved for or last refused.
+    slot formationOpen = 255
+    row { name: "formationSolvedOpen", kind: Int, value: -1, ruleOwned: true }
+    row { name: "formationRefusedOpen", kind: Int, value: -1, ruleOwned: true }
+    // The answer: the position each squad holds, -1 before the first solve.
+    for i in range(0, squadCount) {
+      row { name: $"formationSquad{i}", kind: Int, value: -1, ruleOwned: true }
+    }
+    // The cold comparison solves into its own rows so the repaired answer is not overwritten.
+    for i in range(0, squadCount) {
+      row { name: $"formationCold{i}", kind: Int, value: -1, ruleOwned: true }
+    }
+    // The solver's matching and labels. The rule owns them; a console edit is refused.
+    row { name: "formationCertificate", kind: Text, value: "", ruleOwned: true }
+    // Counted solver work of the last repair or solve and of the last cold comparison.
     slot formationWork = 0
     slot formationColdWork = 0
-    slot formationManualAccepted = 0
-    row { name: "formationSolvedOpen", kind: Int, value: -1, ruleOwned: true }
+    // The hand-made choice to check, one position per squad, and the verdict text of the last check.
+    for i in range(0, squadCount) {
+      slot $"formationManual{i}" = i
+    }
+    row { name: "formationManualText", kind: Text, value: "NO CHECK YET", ruleOwned: true }
+    row { name: "formationStatusText", kind: Text, value: "NOT SOLVED", ruleOwned: true }
+    // The report is rebuilt when the epoch moves past what it shows.
+    slot formationEpoch = 0
+    slot formationShown = -1
+    row { name: "formationReport", kind: Text, value: "", ruleOwned: true }
+
+    // The tie demonstration: its own flags, mask, answers, certificate and readouts.
+    slot formationTwinRequest = 1
+    for j in range(0, 4) {
+      slot $"formationTwinTile{j}" = 1
+    }
+    slot formationTwinOpen = 15
+    row { name: "formationTwinSolvedOpen", kind: Int, value: -1, ruleOwned: true }
+    row { name: "formationTwinRefusedOpen", kind: Int, value: -1, ruleOwned: true }
+    for i in range(0, 3) {
+      row { name: $"formationTwin{i}", kind: Int, value: -1, ruleOwned: true }
+      row { name: $"formationTwinCold{i}", kind: Int, value: -1, ruleOwned: true }
+    }
+    row { name: "formationTwinCertificate", kind: Text, value: "", ruleOwned: true }
+    slot formationTwinWork = 0
+    slot formationTwinEpoch = 0
+    slot formationTwinShown = -1
+    row { name: "formationTwinStatusText", kind: Text, value: "NOT SOLVED", ruleOwned: true }
+    row { name: "formationTwinReport", kind: Text, value: "", ruleOwned: true }
   }
 }
 
-let units = [
-  { into: formationNorth, domain: 255 },
-  { into: formationEast, domain: 255 },
-  { into: formationSouth, domain: 255 }
-]
+let squadUnknowns = [for i in range(0, squadCount) { { into: $"formationSquad{i}", domain: squads[i].eligible } }]
+let coldUnknowns = [for i in range(0, squadCount) { { into: $"formationCold{i}", domain: squads[i].eligible } }]
+let manualUnknowns = [for i in range(0, squadCount) { { into: $"formationManual{i}", domain: squads[i].eligible } }]
+let twinUnknowns = [for i in range(0, 3) { { into: $"formationTwin{i}", domain: 15 } }]
+let twinColdUnknowns = [for i in range(0, 3) { { into: $"formationTwinCold{i}", domain: 15 } }]
 
-let costs = [
-  [0, 5, 8, 2, 9, 10, 11, 12],
-  [7, 0, 5, 7, 8, 10, 10, 11],
-  [8, 9, 0, 7, 3, 7, 11, 12]
-]
+// ---- The squads and positions -------------------------------------------------------------------------------------
 
-rule "optimize-or-repair-formation" {
-  mode: Level
-  when formationRequest == 1 or (formationRequest == 0 and formationOpen != formationSolvedOpen)
+rule "formation-open-mask" {
+  formationOpen = formationTile0 + 2 * formationTile1 + 4 * formationTile2 + 8 * formationTile3 + 16 * formationTile4 + 32 * formationTile5 + 64 * formationTile6 + 128 * formationTile7
+}
+
+// Solves from scratch, repairs after one position closed, or reuses the standing answer, as the certificate allows. It runs
+// on request, and on its own whenever the open mask moves past what the answer was solved for, unless that mask was already
+// refused. A firing the solver refuses rewinds whole, so the previous answer and certificate stand.
+rule "formation-solve" {
+  when formationRequest == 1 or (formationRequest == 0 and formationOpen != formationSolvedOpen and formationOpen != formationRefusedOpen)
   transform solveFinite(
-    budget: 512,
-    variables: units,
+    budget: 2048,
+    variables: squadUnknowns,
     relations: [],
-    formation: { costs: costs, openTiles: formationOpen, checkpoint: formationCertificate, work: formationWork }
+    assignment: { costs: costs, openTargets: formationOpen, checkpoint: formationCertificate, work: formationWork }
   )
   formationSolvedOpen = formationOpen
+  formationRefusedOpen = -1
+  formationStatusText = "SOLVED"
+  formationEpoch += 1
   formationRequest = 0
 }
 
-rule "check-manual-formation" {
+// The same gate as the solve. It runs only when the solve was refused: the answer is infeasible for the open positions.
+rule "formation-refused" {
+  when formationRequest == 1 or (formationRequest == 0 and formationOpen != formationSolvedOpen and formationOpen != formationRefusedOpen)
+  formationRefusedOpen = formationOpen
+  formationStatusText = "REFUSED NO LEGAL ASSIGNMENT, PREVIOUS ANSWER STANDS"
+  formationEpoch += 1
+  formationRequest = 0
+}
+
+rule "formation-check-manual" {
   when formationRequest == 2
   transform solveFinite(
-    variables: [
-      { into: formationManualNorth, domain: 255 },
-      { into: formationManualEast, domain: 255 },
-      { into: formationManualSouth, domain: 255 }
-    ],
+    variables: manualUnknowns,
     relations: [],
-    formation: { costs: costs, openTiles: formationOpen, checkOnly: true }
+    assignment: { costs: costs, openTargets: formationOpen, checkOnly: true }
   )
-  formationManualAccepted = 1
+  formationManualText = "LEGAL"
+  formationEpoch += 1
   formationRequest = 0
 }
 
-rule "solve-cold-formation" {
+rule "formation-manual-illegal" {
+  when formationRequest == 2
+  formationManualText = "ILLEGAL"
+  formationEpoch += 1
+  formationRequest = 0
+}
+
+rule "formation-cold" {
   when formationRequest == 3
   transform solveFinite(
-    budget: 512,
-    variables: units,
+    budget: 2048,
+    variables: coldUnknowns,
     relations: [],
-    formation: { costs: costs, openTiles: formationOpen, work: formationColdWork }
+    assignment: { costs: costs, openTargets: formationOpen, work: formationColdWork }
   )
+  formationEpoch += 1
   formationRequest = 0
 }
 
-rule "try-insufficient-formation-budget" {
+rule "formation-cold-refused" {
+  when formationRequest == 3
+  formationColdWork = 0
+  formationEpoch += 1
+  formationRequest = 0
+}
+
+// A budget of one counted operation cannot finish a solve, so the solver refuses with "unknown" rather than claiming
+// there is no assignment, and the standing answer is untouched. It names no certificate, so it cannot reuse the saved
+// matching and has to solve from scratch.
+rule "formation-starved" {
   when formationRequest == 4
   transform solveFinite(
     budget: 1,
-    variables: units,
+    variables: squadUnknowns,
     relations: [],
-    formation: { costs: costs, openTiles: formationOpen, work: formationColdWork }
+    assignment: { costs: costs, openTargets: formationOpen }
   )
   formationRequest = 0
 }
+
+rule "formation-starved-refused" {
+  when formationRequest == 4
+  formationRefusedOpen = formationOpen
+  formationStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS ANSWER STANDS"
+  formationEpoch += 1
+  formationRequest = 0
+}
+
+// The positions came back to what the standing answer was solved for, so that answer is current again.
+rule "formation-current" {
+  when formationOpen == formationSolvedOpen and formationOpen != formationRefusedOpen and formationStatusText != "SOLVED"
+  formationStatusText = "SOLVED"
+  formationEpoch += 1
+}
+
+// The report: status text, then each squad's initial and position digit, the two work counts and the masks.
+rule "formation-report" {
+  when formationEpoch != formationShown
+  formationReport = formationStatusText
+  formationReport += 32
+  for i in range(0, squadCount) {
+    formationReport += squads[i].initial
+    formationReport += 48 + $"formationSquad{i}"
+    formationReport += 32
+  }
+  formationReport += 119
+  formationReport += 48 + formationWork / 100
+  formationReport += 48 + (formationWork / 10) % 10
+  formationReport += 48 + formationWork % 10
+  formationReport += 32
+  formationReport += 99
+  formationReport += 48 + formationColdWork / 100
+  formationReport += 48 + (formationColdWork / 10) % 10
+  formationReport += 48 + formationColdWork % 10
+  formationReport += 32
+  formationReport += 111
+  for j in range(0, positionCount) {
+    formationReport += 48 + (formationOpen / weights[j]) % 2
+  }
+  formationReport += 32
+  formationReport += 115
+  for j in range(0, positionCount) {
+    formationReport += 48 + (formationSolvedOpen / weights[j]) % 2
+  }
+  formationShown = formationEpoch
+}
+
+// ---- The twins ----------------------------------------------------------------------------------------------------
+
+rule "formation-twin-open-mask" {
+  formationTwinOpen = formationTwinTile0 + 2 * formationTwinTile1 + 4 * formationTwinTile2 + 8 * formationTwinTile3
+}
+
+rule "formation-twin-solve" {
+  when formationTwinRequest == 1 or (formationTwinRequest == 0 and formationTwinOpen != formationTwinSolvedOpen and formationTwinOpen != formationTwinRefusedOpen)
+  transform solveFinite(
+    budget: 512,
+    variables: twinUnknowns,
+    relations: [],
+    assignment: { costs: twinCosts, openTargets: formationTwinOpen, checkpoint: formationTwinCertificate, work: formationTwinWork }
+  )
+  formationTwinSolvedOpen = formationTwinOpen
+  formationTwinRefusedOpen = -1
+  formationTwinStatusText = "SOLVED"
+  formationTwinEpoch += 1
+  formationTwinRequest = 0
+}
+
+rule "formation-twin-refused" {
+  when formationTwinRequest == 1 or (formationTwinRequest == 0 and formationTwinOpen != formationTwinSolvedOpen and formationTwinOpen != formationTwinRefusedOpen)
+  formationTwinRefusedOpen = formationTwinOpen
+  formationTwinStatusText = "REFUSED FEWER OPEN POSITIONS THAN TWINS, PREVIOUS ANSWER STANDS"
+  formationTwinEpoch += 1
+  formationTwinRequest = 0
+}
+
+// The cold solve of the same mask into separate rows. Equal costs make any three positions optimal, so what differs is
+// which three: the warm repair and the cold solve may pick different ones at the same total cost.
+rule "formation-twin-cold" {
+  when formationTwinRequest == 3
+  transform solveFinite(
+    budget: 512,
+    variables: twinColdUnknowns,
+    relations: [],
+    assignment: { costs: twinCosts, openTargets: formationTwinOpen }
+  )
+  formationTwinEpoch += 1
+  formationTwinRequest = 0
+}
+
+rule "formation-twin-cold-refused" {
+  when formationTwinRequest == 3
+  formationTwinEpoch += 1
+  formationTwinRequest = 0
+}
+
+rule "formation-twin-current" {
+  when formationTwinOpen == formationTwinSolvedOpen and formationTwinOpen != formationTwinRefusedOpen and formationTwinStatusText != "SOLVED"
+  formationTwinStatusText = "SOLVED"
+  formationTwinEpoch += 1
+}
+
+rule "formation-twin-report" {
+  when formationTwinEpoch != formationTwinShown
+  formationTwinReport = formationTwinStatusText
+  formationTwinReport += 32
+  formationTwinReport += 119
+  for i in range(0, 3) {
+    formationTwinReport += 48 + $"formationTwin{i}"
+  }
+  formationTwinReport += 32
+  formationTwinReport += 99
+  for i in range(0, 3) {
+    formationTwinReport += 48 + $"formationTwinCold{i}"
+  }
+  formationTwinReport += 32
+  formationTwinReport += 111
+  for j in range(0, 4) {
+    formationTwinReport += 48 + (formationTwinOpen / twinWeights[j]) % 2
+  }
+  formationTwinShown = formationTwinEpoch
+}
+
+// ---- The console --------------------------------------------------------------------------------------------------
+
+commands [
+  {
+    name: "formation.solve"
+    help: "Solves or repairs the squads' assignment for the open positions. Read it with `world.state formationReport`."
+    lines [
+      "world.state.cell.set formationRequest $value 1"
+    ]
+  }
+  {
+    name: "formation.close"
+    help: "Closes position 0 to 7 (ford, orchard, mill, field, ridge, tower, bridge, barn). The next tick repairs the answer without solving the other squads again; `world.state formationReport` shows the new layout and the repair's work (w)."
+    parameters [
+      { name: "position", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set formationTile{position} $value 0"
+    ]
+  }
+  {
+    name: "formation.open"
+    help: "Reopens position 0 to 7. An opening, like any broad change, solves from scratch."
+    parameters [
+      { name: "position", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set formationTile{position} $value 1"
+    ]
+  }
+  {
+    name: "formation.reset"
+    help: "Opens every position and solves again."
+    lines [
+      "world.state.cell.set formationTile0 $value 1"
+      "world.state.cell.set formationTile1 $value 1"
+      "world.state.cell.set formationTile2 $value 1"
+      "world.state.cell.set formationTile3 $value 1"
+      "world.state.cell.set formationTile4 $value 1"
+      "world.state.cell.set formationTile5 $value 1"
+      "world.state.cell.set formationTile6 $value 1"
+      "world.state.cell.set formationTile7 $value 1"
+      "world.state.cell.set formationRequest $value 1"
+    ]
+  }
+  {
+    name: "formation.siege"
+    help: "Closes the tower and the barn, the only positions the archers may stand on. Six positions stay open for six squads, yet no assignment exists, so the solver refuses, the previous answer stands, and the report's status says so. `formation.reset` recovers."
+    lines [
+      "world.state.cell.set formationTile5 $value 0"
+      "world.state.cell.set formationTile7 $value 0"
+    ]
+  }
+  {
+    name: "formation.cold"
+    help: "Solves the open positions again from scratch into separate rows, so the report's cold work (c) can be set beside the repair's work (w). The layouts agree in cost, not necessarily in positions."
+    lines [
+      "world.state.cell.set formationRequest $value 3"
+    ]
+  }
+  {
+    name: "formation.starve"
+    help: "Asks for a from-scratch solve with a work budget of one. The solver refuses as UNKNOWN, which is not a proof that no assignment exists, and the standing answer is unchanged."
+    lines [
+      "world.state.cell.set formationRequest $value 4"
+    ]
+  }
+  {
+    name: "formation.check"
+    help: "Checks a hand-picked placement, one position per squad in the order Pikes, Archers, Scouts, Guards, Medics, Herders (for example `formation.check 0 5 2 3 4 1`). It must give each squad a distinct, open, permitted position, and need not be cheapest. Read the verdict with `world.state formationManualText`."
+    parameters [
+      { name: "pikes", kind: Integer }
+      { name: "archers", kind: Integer }
+      { name: "scouts", kind: Integer }
+      { name: "guards", kind: Integer }
+      { name: "medics", kind: Integer }
+      { name: "herders", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set formationManual0 $value {pikes}"
+      "world.state.cell.set formationManual1 $value {archers}"
+      "world.state.cell.set formationManual2 $value {scouts}"
+      "world.state.cell.set formationManual3 $value {guards}"
+      "world.state.cell.set formationManual4 $value {medics}"
+      "world.state.cell.set formationManual5 $value {herders}"
+      "world.state.cell.set formationRequest $value 2"
+    ]
+  }
+  {
+    name: "formation.twins"
+    help: "Solves the tie demonstration: three identical twins, four positions, every cost zero. Read it with `world.state formationTwinReport` (w is the warm answer, c the cold answer)."
+    lines [
+      "world.state.cell.set formationTwinTile0 $value 1"
+      "world.state.cell.set formationTwinTile1 $value 1"
+      "world.state.cell.set formationTwinTile2 $value 1"
+      "world.state.cell.set formationTwinTile3 $value 1"
+      "world.state.cell.set formationTwinRequest $value 1"
+    ]
+  }
+  {
+    name: "formation.twins.close"
+    help: "Closes twin position 0 to 3. The warm repair moves only the displaced twin; `formation.twins.cold` then solves the same mask from scratch, and the two answers can differ at equal cost."
+    parameters [
+      { name: "position", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set formationTwinTile{position} $value 0"
+    ]
+  }
+  {
+    name: "formation.twins.cold"
+    help: "Solves the twins' open positions from scratch into the cold row of `formation.twins`' report."
+    lines [
+      "world.state.cell.set formationTwinRequest $value 3"
+    ]
+  }
+]

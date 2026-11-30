@@ -1,68 +1,219 @@
+// The knapsack lab (README.md): `solveFinite`'s multiple-choice knapsack model, which picks exactly one item from each
+// group so the total weight stays within one shared capacity and the total value is the greatest possible. Ties go to the
+// lowest item numbers. It is booted alone on the stage so the solver and its console verbs iterate without the gallery.
+// The lab will be reached from the gallery's lab wing; the document stands alone until its door is added.
+//
+// The authored game here is a traveller's kit: four gear groups share one carrying capacity. Every group but the pack
+// may be left empty (item 0); the pack is required, so a capacity too small for the lightest pack has no legal choice.
+// loadout.md lists the scenarios and what each should show.
+//
+// Read the answer with `world.state loadoutReport` (the item picked in each group, the weight against the capacity and
+// the value, then a status word); `world.state loadoutManualText` reads the result of a manual check. `help loadout`
+// lists the verbs.
+
 schema: "puck.world.definition.v1"
+basis: "../stage"
 documentId: "lab-loadout"
 
-// Three equipment groups share one weight cap. The last group is required.
-// Request 1 optimizes; request 2 checks the manual slots; request 3 gives
-// the same solver an insufficient work budget.
+import "../still-noon"
+import "lab-standard"
+
+metadata {
+  title: "Knapsack lab"
+  description: "One item per gear group under a shared weight capacity: live capacity changes, ties, a required group, refusals."
+}
+
+// Per group, the items by number. Weights and values are parallel lists; item 0 of a group other than the pack is going
+// without. Weapon: sword, bow, staff. Armour: leather, chain, plate. Pack: satchel, haversack, cart (item 0 is not
+// permitted, so the group is required). Charm: lantern (weighs nothing), cursed ring (weighs nothing, costs value),
+// amulet, twin amulet (the same as the amulet).
+let weights = [[0, 4, 3, 6], [0, 3, 6, 9], [0, 2, 5, 8], [0, 0, 0, 1, 1]]
+let values = [[0, 7, 6, 10], [0, 5, 9, 12], [0, 3, 7, 9], [0, 2, -3, 4, 4]]
+let eligible = [15, 15, 14, 31]
+let initials = [87, 65, 80, 67]
+let groupCount = 4
+// Sum of eligible items over all groups. A table fill costs (capacity + 1) times this many counted operations, and the
+// reconstruction after it up to this many more.
+let candidates = 16
+let solveBudget = 4096
+
 state {
   world {
-    slot loadoutCapacity = 7
+    // The scenario in flight: 0 idle, 1 solve, 2 check the manual choice, 3 starved budget.
     slot loadoutRequest = 1
-    row { name: "loadoutTool", kind: Int, value: -1, ruleOwned: true }
-    row { name: "loadoutSuit", kind: Int, value: -1, ruleOwned: true }
-    row { name: "loadoutPack", kind: Int, value: -1, ruleOwned: true }
+    // The shared carrying capacity (0 to 1024). Changing it solves again on the next tick.
+    slot loadoutCapacity = 12
     row { name: "loadoutSolvedCapacity", kind: Int, value: -1, ruleOwned: true }
-    slot loadoutManualTool = 1
-    slot loadoutManualSuit = 0
-    slot loadoutManualPack = 1
-    slot loadoutManualAccepted = 0
+    row { name: "loadoutRefusedCapacity", kind: Int, value: -1, ruleOwned: true }
+    // The item picked in each group, -1 before the first solve.
+    for g in range(0, groupCount) {
+      row { name: $"loadoutPick{g}", kind: Int, value: -1, ruleOwned: true }
+    }
+    // The hand-made choice to check, and the verdict text of the last check.
+    for g in range(0, groupCount) {
+      slot $"loadoutManual{g}" = 0
+    }
+    row { name: "loadoutManualText", kind: Text, value: "NO CHECK YET", ruleOwned: true }
+    row { name: "loadoutStatusText", kind: Text, value: "NOT SOLVED", ruleOwned: true }
+    slot loadoutEpoch = 0
+    slot loadoutShown = -1
+    row { name: "loadoutReport", kind: Text, value: "", ruleOwned: true }
   }
 }
 
-let choices = [
-  { into: loadoutTool, domain: 7 },
-  { into: loadoutSuit, domain: 7 },
-  { into: loadoutPack, domain: 6 }
-]
-let weights = [[0, 3, 6], [0, 4, 8], [0, 2, 5]]
-let scores = [[-1, 8, 13], [0, 9, 11], [-3, 6, 7]]
+let pickUnknowns = [for g in range(0, groupCount) { { into: $"loadoutPick{g}", domain: eligible[g] } }]
+let manualUnknowns = [for g in range(0, groupCount) { { into: $"loadoutManual{g}", domain: eligible[g] } }]
 
-rule "optimize-loadout" {
-  mode: Level
-  when loadoutRequest == 1
+// Solves for the current capacity, on request and whenever the capacity moves past what the picks were solved for,
+// unless that capacity was already refused. A firing the solver refuses rewinds whole, so the previous picks stand.
+rule "loadout-solve" {
+  when loadoutRequest == 1 or (loadoutRequest == 0 and loadoutCapacity != loadoutSolvedCapacity and loadoutCapacity != loadoutRefusedCapacity)
   transform solveFinite(
-    budget: 512,
-    variables: choices,
+    budget: solveBudget,
+    variables: pickUnknowns,
     relations: [],
-    loadout: { weights: weights, values: scores, capacity: loadoutCapacity }
+    knapsack: { weights: weights, values: values, capacity: loadoutCapacity }
   )
   loadoutSolvedCapacity = loadoutCapacity
+  loadoutRefusedCapacity = -1
+  loadoutStatusText = "SOLVED"
+  loadoutEpoch += 1
   loadoutRequest = 0
 }
 
-rule "check-manual-loadout" {
-  mode: Level
+// The same gate as the solve. It runs only when the solve was refused: either no choice fits the capacity (the lightest
+// pack outweighs it), or the table for a capacity this large costs more than the budget, which proves nothing either way.
+rule "loadout-refused-infeasible" {
+  when (loadoutRequest == 1 or (loadoutRequest == 0 and loadoutCapacity != loadoutSolvedCapacity and loadoutCapacity != loadoutRefusedCapacity)) and (loadoutCapacity + 2) * candidates <= solveBudget
+  loadoutRefusedCapacity = loadoutCapacity
+  loadoutStatusText = "REFUSED NO LEGAL CHOICE, PREVIOUS PICKS STAND"
+  loadoutEpoch += 1
+  loadoutRequest = 0
+}
+
+rule "loadout-refused-unknown" {
+  when (loadoutRequest == 1 or (loadoutRequest == 0 and loadoutCapacity != loadoutSolvedCapacity and loadoutCapacity != loadoutRefusedCapacity)) and (loadoutCapacity + 2) * candidates > solveBudget
+  loadoutRefusedCapacity = loadoutCapacity
+  loadoutStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS PICKS STAND"
+  loadoutEpoch += 1
+  loadoutRequest = 0
+}
+
+rule "loadout-check-manual" {
   when loadoutRequest == 2
   transform solveFinite(
-    variables: [
-      { into: loadoutManualTool, domain: 7 },
-      { into: loadoutManualSuit, domain: 7 },
-      { into: loadoutManualPack, domain: 6 }
-    ],
+    variables: manualUnknowns,
     relations: [],
-    loadout: { weights: weights, values: scores, capacity: loadoutCapacity, checkOnly: true }
+    knapsack: { weights: weights, values: values, capacity: loadoutCapacity, checkOnly: true }
   )
-  loadoutManualAccepted = 1
+  loadoutManualText = "LEGAL"
+  loadoutEpoch += 1
   loadoutRequest = 0
 }
 
-rule "test-loadout-budget" {
+rule "loadout-manual-illegal" {
+  when loadoutRequest == 2
+  loadoutManualText = "ILLEGAL"
+  loadoutEpoch += 1
+  loadoutRequest = 0
+}
+
+// A budget of one counted operation cannot fill the table, so the solver refuses as unknown before it starts.
+rule "loadout-starved" {
   when loadoutRequest == 3
   transform solveFinite(
     budget: 1,
-    variables: choices,
+    variables: pickUnknowns,
     relations: [],
-    loadout: { weights: weights, values: scores, capacity: loadoutCapacity }
+    knapsack: { weights: weights, values: values, capacity: loadoutCapacity }
   )
   loadoutRequest = 0
 }
+
+rule "loadout-starved-refused" {
+  when loadoutRequest == 3
+  loadoutRefusedCapacity = loadoutCapacity
+  loadoutStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS PICKS STAND"
+  loadoutEpoch += 1
+  loadoutRequest = 0
+}
+
+// The capacity came back to what the standing picks were solved for, so those picks are current again.
+rule "loadout-current" {
+  when loadoutCapacity == loadoutSolvedCapacity and loadoutCapacity != loadoutRefusedCapacity and loadoutStatusText != "SOLVED"
+  loadoutStatusText = "SOLVED"
+  loadoutEpoch += 1
+}
+
+// The report: status text, each group's initial and picked item, the total weight against the capacity, and the total
+// value. A pick of -1 (nothing solved yet) reads as item -1 and adds nothing.
+rule "loadout-report" {
+  local totalWeight = sum(range(0, groupCount), g => first(range(0, length(weights[g])), k => $"loadoutPick{g}" == k, k => weights[g][k], 0))
+  local totalValue = sum(range(0, groupCount), g => first(range(0, length(values[g])), k => $"loadoutPick{g}" == k, k => values[g][k], 0))
+  when loadoutEpoch != loadoutShown
+  loadoutReport = loadoutStatusText
+  loadoutReport += 32
+  for g in range(0, groupCount) {
+    loadoutReport += initials[g]
+    loadoutReport += 48 + $"loadoutPick{g}"
+    loadoutReport += 32
+  }
+  loadoutReport += 119
+  loadoutReport += 48 + totalWeight / 100
+  loadoutReport += 48 + (totalWeight / 10) % 10
+  loadoutReport += 48 + totalWeight % 10
+  loadoutReport += 47
+  loadoutReport += 48 + loadoutSolvedCapacity / 100
+  loadoutReport += 48 + (loadoutSolvedCapacity / 10) % 10
+  loadoutReport += 48 + loadoutSolvedCapacity % 10
+  loadoutReport += 32
+  loadoutReport += 118
+  loadoutReport += 48 + totalValue / 100
+  loadoutReport += 48 + (totalValue / 10) % 10
+  loadoutReport += 48 + totalValue % 10
+  loadoutShown = loadoutEpoch
+}
+
+commands [
+  {
+    name: "loadout.solve"
+    help: "Solves again for the current capacity. Read it with `world.state loadoutReport`: W, A, P and C are the weapon, armour, pack and charm item numbers, w is total weight over capacity, v is total value."
+    lines [
+      "world.state.cell.set loadoutRequest $value 1"
+    ]
+  }
+  {
+    name: "loadout.cap"
+    help: "Sets the shared capacity (0 to 1024) and solves again on the next tick. Watch the picks change as it grows. Below 2 no pack fits and the solver refuses, leaving the previous picks; from 255 up the table and its reconstruction cost more than the lab's budget and the refusal is UNKNOWN, not infeasible."
+    parameters [
+      { name: "capacity", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set loadoutCapacity $value {capacity}"
+    ]
+  }
+  {
+    name: "loadout.starve"
+    help: "Asks for a solve with a work budget of one. The solver refuses as UNKNOWN before filling its table, which is not a proof that no choice exists, and the standing picks are unchanged."
+    lines [
+      "world.state.cell.set loadoutRequest $value 3"
+    ]
+  }
+  {
+    name: "loadout.check"
+    help: "Checks a hand-picked choice against the current capacity: the item number for the weapon (0-3), armour (0-3), pack (1-3) and charm (0-4), for example `loadout.check 1 2 1 3`. Legal means each item is permitted and the weights fit; it need not be the best (the cursed ring is legal). Read the verdict with `world.state loadoutManualText`."
+    parameters [
+      { name: "weapon", kind: Integer }
+      { name: "armour", kind: Integer }
+      { name: "pack", kind: Integer }
+      { name: "charm", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set loadoutManual0 $value {weapon}"
+      "world.state.cell.set loadoutManual1 $value {armour}"
+      "world.state.cell.set loadoutManual2 $value {pack}"
+      "world.state.cell.set loadoutManual3 $value {charm}"
+      "world.state.cell.set loadoutRequest $value 2"
+    ]
+  }
+]

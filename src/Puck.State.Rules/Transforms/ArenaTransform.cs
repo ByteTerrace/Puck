@@ -36,11 +36,12 @@ public abstract record ArenaTransform {
     /// <param name="Budget">The maximum solver work units for this firing.</param>
     public sealed record SolveFinite(FiniteConstraintPlan Plan, IReadOnlyList<int> Inputs, IReadOnlyList<int> Outputs, CellKey Slot, int Budget) : ArenaTransform;
 
-    /// <summary>A compiled weighted formation with resolved state addresses.</summary>
-    public sealed record SolveFormation(FormationAssignment Model, int OpenTiles, int Checkpoint, int WorkRow,
-        IReadOnlyList<int> Units, CellKey Slot, int Budget, bool CheckOnly) : ArenaTransform;
+    /// <summary>A compiled minimum-cost assignment with resolved state addresses.</summary>
+    public sealed record SolveAssignment(WeightedAssignment Model, int OpenTargets, int Checkpoint, int WorkRow,
+        IReadOnlyList<int> Sources, CellKey Slot, int Budget, bool CheckOnly) : ArenaTransform;
 
-    internal sealed record SolveLoadout(LoadoutAssignment Model, int Capacity, IReadOnlyList<int> Groups,
+    /// <summary>A compiled multiple-choice knapsack with resolved state addresses.</summary>
+    internal sealed record SolveKnapsack(ChoiceKnapsack Model, int Capacity, IReadOnlyList<int> Groups,
         CellKey Slot, int Budget, bool CheckOnly) : ArenaTransform;
 
     /// <summary>Reorders an ordered zone into the arrangement at a Lehmer rank read from an integer cell.</summary>

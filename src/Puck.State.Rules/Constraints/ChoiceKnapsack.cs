@@ -3,7 +3,7 @@ using System.Numerics;
 namespace Puck.State.Rules;
 
 /// <summary>Exact multiple-choice knapsack with fixed eligibility and a bounded shared capacity.</summary>
-internal sealed class LoadoutAssignment(int[][] weights, int[][] values, ulong[] domains) {
+internal sealed class ChoiceKnapsack(int[][] weights, int[][] values, ulong[] domains) {
     internal const int MaxCapacity = 1024;
     private const long Impossible = long.MinValue;
     private readonly int m_candidates = domains.Sum(static domain => BitOperations.PopCount(domain));

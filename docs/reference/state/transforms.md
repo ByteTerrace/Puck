@@ -293,30 +293,30 @@ distinct: exhaustion does not prove impossibility. See
 `StateTransform.SolveFinite`, `FiniteUnknown`, and `FiniteRelation` for the
 model, and `FiniteConstraintPlan.Solve` for the work units.
 
-### Find or check a weighted formation
+### Find or check a minimum-cost assignment
 
-Use `formation` with an empty `relations` list when each unit must take a
-distinct tile, its domain is fixed, and the goal is to minimize the sum of
-its tile costs. Give it one cost vector per unit and an `openTiles` slot
-whose bits say which tiles are available. The compiler selects weighted
-matching for this shape and rejects relations between two selected tiles.
-Set `checkOnly: true` to check the current positions without optimizing
-them or writing outputs.
+Use `assignment` with an empty `relations` list when each variable (a source)
+must take a distinct target, its domain is fixed, and the goal is to minimize
+the sum of its target costs. Give it one cost vector per source and an
+`openTargets` slot whose bits say which targets are available. The compiler
+selects weighted matching for this shape and rejects relations between two
+selected targets. Set `checkOnly: true` to check the current choices without
+optimizing them or writing outputs.
 
 For repair, give the solver a text `checkpoint` slot with `ruleOwned: true`.
 World compilation rejects an unprotected checkpoint. A single
-closed tile uses the saved matching; broad edits and openings solve from
+closed target uses the saved matching; broad edits and openings solve from
 scratch. An optional `work` integer slot records counted solver
 operations on success. The work count is not elapsed time and excludes
-decoding, verification and arena publication. If the tile mask changes
-but the solve refuses, the previous positions are still in the arena;
+decoding, verification and arena publication. If the target mask changes
+but the solve refuses, the previous choices are still in the arena;
 keep a separate applied-mask slot if readers need to know they are stale.
 See the [formation lab](../../../worlds/debug/labs/formation.puck) for the
 rule pattern.
 
-### Choose a loadout under a shared capacity
+### Choose one item per group under a shared capacity
 
-Use `loadout` with an empty `relations` list when each variable chooses one
+Use `knapsack` (the multiple-choice knapsack) with an empty `relations` list when each variable chooses one
 item from its own group. Give the plan aligned `weights` and `values`
 vectors, plus the live integer `capacity` slot. Reusing an ordinal across
 different groups is allowed. The solver maximizes total value and chooses

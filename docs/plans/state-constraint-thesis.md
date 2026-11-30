@@ -16,15 +16,16 @@ Whether it saves time is a separate, workload-dependent claim.
 One `solveFinite` effect compiles to three plans. Binary compatibility
 uses domain propagation and bounded search. The
 [formation lab](../../worlds/debug/labs/formation.puck) uses weighted
-matching for fixed eligibility and additive tile costs with distinct
-destinations. The [loadout lab](../../worlds/debug/labs/loadout.puck) uses
-capacity dynamic programming for one pick per group, independent weights
-and scores, and a shared weight limit. Each specialized plan also checks
+assignment (matching) for fixed eligibility and additive target costs with
+distinct destinations. The [loadout lab](../../worlds/debug/labs/loadout.puck)
+uses the multiple-choice knapsack (capacity dynamic programming) for one pick
+per group, independent weights and scores, and a shared weight limit. Each
+specialized plan also checks
 manual choices. Mixed models and additional coupled relations receive
 diagnostics. The author currently supplies the model shape explicitly;
 the compiler does not infer it from arbitrary predicates.
 
-The formation [proof](state-constraint-planner.md) bounds the cost of all
+The assignment [proof](state-constraint-planner.md) bounds the cost of all
 legal assignments with dual labels. Its matching certificate is now
 stored in a `ruleOwned` row. The world compiler requires that designation,
 and the mutation doors refuse external cell edits, row replacement and
@@ -40,7 +41,7 @@ groups with at most that capacity. After the last group its score is zero.
 At any other group, try each eligible item that fits, add its value to
 `F(nextGroup, capacity - itemWeight)`, and take the maximum of the feasible
 branches. If there are no feasible branches, that entry is impossible.
-Every legal loadout starts with exactly one of those items. Induction over
+Every legal choice starts with exactly one of those items. Induction over
 the groups proves that the table contains the global optimum, including
 negative values and zero-weight items. Reconstruction tests eligible items
 in ordinal order and takes the first that attains the stored optimum,
@@ -58,10 +59,10 @@ eligibility, weights, and signed values.
 ## .NET implementation checks
 
 The compiler resolves and validates storage before execution. None of the
-three kernels looks up names on its inner loop. Loadout refuses an
+three kernels looks up names on its inner loop. The knapsack refuses an
 insufficient table-fill budget before borrowing scratch. At the 16-group,
 1024-capacity shape limit the logical table is 17,425 `long` entries; the
-arena retains the reusable backing buffer. The loadout kernel explicitly
+arena retains the reusable backing buffer. The knapsack kernel explicitly
 initializes its terminal row, so earlier workspace contents cannot change
 the answer. The matching kernel reuses one priority queue during each cold
 solve rather than allocating one per augmentation. The fixed-size
@@ -88,7 +89,7 @@ profiling of the complete product.
    hashes on saved-input replay and a fresh process restoring the checkpoint.
    The matching plan replays its retained certificate, not a warm-cache
    guess. Do not change the cold/warm selection policy based on local timing
-   where it can change which optimum is published. Loadout already has
+   where it can change which optimum is published. The knapsack already has
    history-independent tie-breaking. Define checkpoint compatibility
    before changing the serialized format or cost semantics.
 3. **Target performance:** Run the included same-rule probe first, then
@@ -119,7 +120,7 @@ pass. The headless probe reproduced the authority hash after restoring a
 serialized checkpoint and applying the same edit. The ownership probe
 refused a seat's direct write with an explicit edit grant, as well as six
 submitted cell, row, transform and batch forms. The batch's other write
-was also unchanged. The loadout oracle agreed with exhaustive enumeration
+was also unchanged. The knapsack oracle agreed with exhaustive enumeration
 on 2,048 independently generated cases, including 564 infeasible cases.
 It also measured zero managed bytes across 4,096 warmed kernel calls
 with reused scratch, not across the whole tick.
