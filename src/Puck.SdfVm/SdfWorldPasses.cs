@@ -286,7 +286,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             return ((entry.RenderedBindings == entry.Bindings) && (entry.RenderedScale == entry.CurrentScale));
         }
         if ((entry.View is { } current) && (current.Residency.Tables is { } packed)) {
-            UpdateSurfaceInputs(entry: entry, instance: instance, tables: packed, view: current);
+            UpdateSurfaceInputs(entry: entry, instance: instance, tables: packed, view: current, displayHertz: context.DisplayHertz);
             // A view that stands whole asks no pass for its signature, so its scopes are kept held here.
             entry.ObserveDrawn(tables: packed);
         }

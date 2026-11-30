@@ -75,12 +75,24 @@ public sealed class SdfTemporalHistory {
     /// resolved light. Every other change takes a <see cref="SdfWorldPackage.TemporalPeriod"/>, which replaces every
     /// phase of each still pixel's window.</summary>
     public const uint MovedRenders = 2;
-    /// <summary>The frames within which a second change that moved only draws the view shows makes the motion recurring,
-    /// and for which a temporally resolved view then renders every frame after the latest such change: about a second at
-    /// 60 Hz, longer than a body's held-rate step (<see cref="Recurring"/>). Standing is for stillness, not for the gaps
-    /// between the steps of a motion: a view that stood through each gap would leave the device idle most of the time,
-    /// its clock would fall, and each step's renders would then miss their refreshes.</summary>
+    /// <summary>The seconds within which a second moved change makes the motion recurring, and for which a temporally
+    /// resolved view then renders every frame after the latest such change: longer than a body's held-rate step
+    /// (<see cref="Recurring"/>). Standing is for stillness, not for the gaps between the steps of a motion: a view that
+    /// stood through each gap would leave the device idle most of the time, its clock would fall, and each step's renders
+    /// would then miss their refreshes. Counted in the display's frames (<see cref="RecurringFramesAt"/>).</summary>
+    public const double RecurringSeconds = 1.0;
+    /// <summary>The frames <see cref="RecurringSeconds"/> spans where the display's rate is unknown or unbounded: a second
+    /// at 60 Hz.</summary>
     public const long RecurringFrames = 60;
+
+    /// <summary>Returns the frames <see cref="RecurringSeconds"/> spans on a display paced at a rate: the nearest whole
+    /// number of its refreshes, at least <see cref="MovedRenders"/> and one, or <see cref="RecurringFrames"/> at an unknown
+    /// rate.</summary>
+    /// <param name="displayHertz">The presented frames a second the host paces the display at, or zero when it is
+    /// unknown or unbounded.</param>
+    /// <returns>The frames.</returns>
+    public static long RecurringFramesAt(int displayHertz) =>
+        ((displayHertz > 0) ? Math.Max(val1: (MovedRenders + 1L), val2: (long)Math.Round(value: (RecurringSeconds * displayHertz), mode: MidpointRounding.AwayFromZero)) : RecurringFrames);
     // The frame of the latest change that moved only draws the view shows, and the last frame a recurring motion keeps the
     // view rendering through.
     private long m_movedFrame = (long.MinValue / 2);
@@ -180,14 +192,16 @@ public sealed class SdfTemporalHistory {
     }
     /// <summary>Records that the view's rendered inputs changed this frame (a moved pose, camera or frame value): a
     /// temporally resolved view renders one more period of samples before it stands again, or, when only draws its view
-    /// shows moved, <see cref="MovedRenders"/>. The resolve keeps the rest honest per pixel: a moved pixel carries its
+    /// shows moved or the world's shadow layers changed, <see cref="MovedRenders"/>. The resolve keeps the rest honest per pixel: a moved pixel carries its
     /// reprojected history, a disoccluded one restarts from its samples, and a still pixel whose phase changed restarts
     /// its window, so no pixel shows the draw where it stood.</summary>
-    /// <param name="moved">Whether the change was of draws the view shows alone: the camera, the frame's values, the
-    /// lighting and the grid all stood.</param>
+    /// <param name="moved">Whether the change was of draws the view shows, or of what the world's shadow layers hold,
+    /// alone: the camera, the frame's values, the lighting and the grid all stood.</param>
     /// <param name="frame">The frame the change was found in, counted by the view's owner, which a moved change measures
-    /// how recently the last one came by (<see cref="RecurringFrames"/>).</param>
-    public void Changed(bool moved = false, long frame = 0L) {
+    /// how recently the last one came by (<see cref="RecurringSeconds"/>).</param>
+    /// <param name="displayHertz">The presented frames a second the host paces the display at, or zero when it is unknown
+    /// or unbounded, which counts <see cref="RecurringSeconds"/> in frames (<see cref="RecurringFramesAt"/>).</param>
+    public void Changed(bool moved = false, long frame = 0L, int displayHertz = 0) {
         var owed = ((m_settled < m_settling) ? (m_settling - m_settled) : 0U);
         var needs = (moved ? MovedRenders : SdfWorldPackage.TemporalPeriod);
 
@@ -196,19 +210,21 @@ public sealed class SdfTemporalHistory {
         m_settled = 0;
         if (moved) {
             var gap = (frame - m_movedFrame);
+            var window = RecurringFramesAt(displayHertz: displayHertz);
 
             // Changes in the frames one settle spans are one motion's (a body's rows, then its transforms a frame later);
             // one that came after a gap the view could have stood through, but within the window, is the motion recurring.
-            if ((gap > MovedRenders) && (gap <= RecurringFrames)) {
-                m_recurringUntil = (frame + RecurringFrames);
+            if ((gap > MovedRenders) && (gap <= window)) {
+                m_recurringUntil = (frame + window);
             }
             m_movedFrame = frame;
         }
     }
-    /// <summary>Returns whether the draws the view shows move recurringly at a frame: a change that moved only them came
-    /// more than <see cref="MovedRenders"/> but at most <see cref="RecurringFrames"/> frames after the one before it, and
-    /// no more than <see cref="RecurringFrames"/> frames have passed since. A temporally resolved view renders every such
-    /// frame (<see cref="Stands"/>).</summary>
+    /// <summary>Returns whether the draws the view shows move recurringly at a frame: a moved change came more than
+    /// <see cref="MovedRenders"/> frames but at most <see cref="RecurringSeconds"/> after the one before it, and no more
+    /// than <see cref="RecurringSeconds"/> have passed since, each counted in the display's frames when the change was
+    /// found (<see cref="RecurringFramesAt"/>). A temporally resolved view renders every such frame
+    /// (<see cref="Stands"/>).</summary>
     /// <param name="frame">The frame, counted as <see cref="Changed"/> counts it.</param>
     /// <returns><see langword="true"/> while the motion recurs.</returns>
     public bool Recurring(long frame) => (frame <= m_recurringUntil);
