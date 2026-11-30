@@ -240,26 +240,22 @@ covers cursors, text, unsupported continuations and relocation after unrelated r
   `Read` refuses a mismatch loudly (`ReplayRefusal.ShapeMismatch`, naming
   found vs expected) — there is NO tolerant reader, no version negotiation,
   no legacy branch. That is the contract: never write one.
-- `ReplayRefusal` declares fourteen members. Thirteen are the `replay.tape`
-  door's: shape
-  mismatch, rate mismatch, three addon-receipt mismatches, rebuild content
-  mismatch, rebuild source unavailable, a rate-zero tape carrying recorded
-  ticks, a tampered transfer content signature, a recorded mutation
-  outcome disagreeing with what the replay's own apply pipeline produced, and a
-  recorded arrival the shadow's own escrow does not reproduce: its body indices,
-  each traveler's generation, or its rollback (`ArrivalRefused`), a
-  recorded departure or its rollback the shadow's own population does not
-  reproduce (`DepartureRefused`), and a recorded seat identity switch naming a
-  body that is no active local seat in the re-drive (`SeatSwitchRefused`).
-  The fourteenth is `replay.record`'s
+- `ReplayRefusal` (`WorldReplayRefusal.cs`) names every refusal a re-drive can
+  raise; read the enum for the list. Most are the `replay.tape` door's
+  mismatches (shape, rate, addon receipts, rebuild content, a tampered transfer,
+  a recorded mutation outcome the replay's own apply pipeline does not produce).
+  Three compare a recorded crossing with the shadow's own: an arrival whose body
+  indices, traveler generations or rollback the shadow's escrow does not
+  reproduce (`ArrivalRefused`), a departure its population does not reproduce
+  (`DepartureRefused`), and a seat identity switch naming a body that is no active
+  local seat in the re-drive (`SeatSwitchRefused`). `MissingPrivateDraw` is a
+  replay asking for a private sample the captured authority never read.
+  `replay.record` raises
   `StartNotCheckpointable`: the world has stepped, so the tape would start from a
   checkpoint of the live state, and that state is one no checkpoint captures (a
   guest whose incomplete tick was interrupted, a stepped machine whose runtime has no
   checkpoint capability, a live coupled link or rewind history, an engagement in
   flight, an edit not yet applied); the refusal names the guest, machine or link.
-  `ScreenOpContentMismatch`
-  is emitted by `WorldMachineHost` as a named screen-op refusal, not a
-  `ReplayRefusal` enum member.
 - The tape is one `Puck.Networking` `WireWriter` leaf read back by one bounded
   `WireReader` — the stack the submission wire, the authority checkpoint, and
   the federation frames share, with the same u16-prefixed UTF-8 strings.
