@@ -1055,13 +1055,16 @@ camera latch, and Vulkan's capture copy and record fork.
    verification debts unchanged. At scale: a town's feet are hundreds of
    probes a frame over a field as large as the zone, so a query's cost has to
    follow the neighbourhood, not the world.
-5. **Background garbage leaves the shared heap.** A bake's and a worker's
-   scratch is rented or owned (`RentedArrays`, `RentedScope`, `IAllocator`),
-   so background work cannot pause the frame thread with a collection, and
-   the `gc-verbose` trace decides the collector's settings
-   ([the churn list](#engine-job-system) names what still allocates). Check:
-   the trace's pauses during a cold bake, by generation and by allocating
-   thread.
+5. **Background garbage leaves the shared heap.** Built for steady play and the
+   bake's scratch: steady frames, worn-look swaps and first-program restarts
+   allocate nothing on the frame thread once warm; contour lattices, refined
+   cell maps, dual-contour block lists, cluster partitioning, chunk binning,
+   contour projection and mesh-store encoding take the native allocator
+   (`OwnedBuffer`, `OwnedLongMap`, `RentedMemoryStream`); and `Puck.World` runs
+   workstation background GC with `ConserveMemory` unset rather than forcing
+   blocking LOH compactions. Remaining: [the cold-bake churn list](#engine-job-system)
+   and the `gc-verbose` trace check on the lead's machine during a cold bake,
+   read by generation and by allocating thread.
 6. **A tick costs what changed.** Built: a Level firing that changed nothing
    is not fired again until a row it reads or writes or a host fact it
    observes moves
@@ -1662,44 +1665,32 @@ as [ordinary work](engine-job-system.md#what-the-job-system-leaves-to-ordinary-w
     another size still allocates native arrays.
     On the bake writer thread `CacheRetention.EnforceSetsCore` enumerates the
     store on every write. Small: `BindingBarSeatComposer.PlacedSlots`
-    enumerating `CompiledBindingBarLayout.Banks.Values` once a slot,
-    `BindableScalar.AuthoredValues`' iterator and `WorldMachineHost.State`'s
-    strings.
-  - Cold bake: `SdfMeshPathBake.ContourProjection`'s triangles, the stages'
-    exact outputs (`SdfContour.SplitAtCreases`, `SdfMeshMaterialCut.Build`'s
-    copies out of its lists, `SdfDualContouring.ExtractRefined`'s surface
-    arrays), the collapse's `m_rejected` and line dictionaries, the material
-    cut's site weld (`SdfMeshWeld`, a `Dictionary<Vector3, int>` per group),
-    and the piece, dictionary and plane bookkeeping inside `Merge`. The
-    collapse, planar merge, chunk binning, the material cut's lists and the
-    entry encoder now rent through a `RentedScope` or write in chunks; a cold
-    debug-world bake's `allocated:` fell from 78.5 GB to about 50 GB (`done`
-    line, windowed Direct3D 12). The contour's lists and tables
-    (`SdfDualContouring.Extract`, `ExtractRefined`, `Merge`'s merged copies and
-    plane runs, the crease split), the weld's and crease split's lists, and every
-    stage's `RentedScope.RentList` and `Buffer` now take the group's native
-    allocator (`OwnedBuffer`), so in a World they never reach the managed heap;
-    that was the bulk of the `rented-large-fresh` share (about 29 GB). Still
-    managed: the tables a stage leases as arrays (`RentedScope.Rent`, the
-    collapse's and planar merge's per-place tables), `ExtractRefined`'s
-    `fineCells` dictionary (one entry per crossed fine cell; a native
-    long-to-int map in `Puck.Abstractions` is its home), the stages' exact
-    outputs listed above, and the mesh store's `RentedMemoryStream` payloads
-    (the stream takes an allocator; `SdfMeshStoreCodec` does not pass one yet).
-    Read the `done` line's `allocated:` on the next cold bake to confirm what
-    moved.
-  - GPU side: `SdfMeshProbeGpuWork` recreates a slot's origins buffer
-    whenever the batch size changes.
+    enumerating `CompiledBindingBarLayout.Banks.Values` once a slot and
+    `WorldMachineHost.State`'s strings.
+  - Cold bake: the stages' exact outputs where not backed by native `Products`
+    (`SdfContour.SplitAtCreases`, `SdfMeshMaterialCut.Build`'s copies out of its
+    lists, `SdfDualContouring.ExtractRefined`'s surface arrays), the material
+    cut's site weld (`SdfMeshWeld`, a `Dictionary<Vector3, int>` per group), the
+    piece, dictionary and plane bookkeeping inside `Merge`, and any stage table
+    still leased via `RentedScope.Rent` rather than `Buffer`/`RentList`. Contour
+    extraction (`Extract`, `ExtractRefined`, `fineCells` and `blocks`),
+    `ContourProjection`, collapse (`m_rejected`, `m_lines` and `Partition`'s
+    cluster order), planar merge, chunk binning (`SdfMeshChunks.Subdivide`), the
+    weld's and crease split's lists, and `SdfMeshStoreCodec`'s payload stream
+    and plane buffers now take the native allocator (`OwnedBuffer`,
+    `OwnedLongMap`, `RentedMemoryStream`), so in a World they never reach the
+    managed heap. Read the `done` line's `allocated:` on the next cold bake to
+    confirm what moved.
 
   Continue with owned storage, through `IAllocator` and `MimallocAllocator`
   where it goes native; a shared cross-thread pool is the memo's. The
   streaming plan's managed-churn step reads this list.
 - Open from the allocation cuts:
-  - [medium] Retained large arrays compacted by `ConserveMemory=5`
-    (`Puck.World.csproj`) are the likelier cause of long suspensions, and the
-    settled LOH stays large after `host.memory collect`. The cold-bake pause
-    comparison needs alternating runs on a quiet machine with collections
-    read from the trace.
+  - [medium] `ConserveMemory=5` has been removed from `Puck.World.csproj` so
+    freed workspaces no longer force blocking full/LOH compactions (`host.memory
+    collect` compacts the LOH explicitly on demand); confirm cold-bake pause
+    durations on a quiet machine with collections read from a `gc-verbose`
+    trace.
   - [low] The reused frame builder (`SdfCompositionFrameSource`) keeps the
     last emission's objects alive into gen2.
   - [low] A cached rigid template (`WorldRigidAssets`) matches only on the

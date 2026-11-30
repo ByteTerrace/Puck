@@ -22,13 +22,14 @@
              whose graphs are portable, while here the current runtime identifier follows from SelfContained and the
              referenced libraries build portable as they always do. -->
         <SelfContained Condition="'$(PuckSelfContained)' == 'true'">true</SelfContained>
+        <!-- Workstation GC with background gen2 collection and default 64-bit regions: one heap keeps stop-the-world
+             ephemeral pauses short and leaves worker cores to JobPool rather than per-core server GC threads. Burst
+             workspaces (mesh bake, contour, collapse, store payloads and program builds) live in native MimallocAllocator
+             storage, so ConserveMemory is left unset (0) rather than forcing blocking full/LOH compactions on the frame
+             thread; host.memory collect compacts the LOH explicitly on demand. -->
+        <ServerGarbageCollection>false</ServerGarbageCollection>
+        <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     </PropertyGroup>
-    <!-- Presentation builds and replaces large managed workspaces (irradiance hierarchies, probe caches and decoded
-         mesh arrays). ConserveMemory reduces retention of freed LOH regions after these bursts. Published mesh
-         payloads use the host allocator; host.memory reports those separately from managed commitment. -->
-    <ItemGroup>
-        <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
-    </ItemGroup>
     <ItemGroup>
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="[11.*, )" />
         <PackageReference Include="System.CommandLine" Version="[3.*, )" />
