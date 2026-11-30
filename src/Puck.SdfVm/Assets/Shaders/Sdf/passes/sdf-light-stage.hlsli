@@ -100,13 +100,17 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             bool ripples = (isOpening && (worldScreenRipple(screenIndex).state.x > 0.0));
 
             reactivity = (ripples ? 1.0 : (isOpening ? 0.0 : (reactivity * picture)));
-            // A picture value of one shows at the screen's luminance in nits. An opening's image is the luminance
+            // A picture value of one shows at the screen's luminance in nits, adapted by the share of the eye's
+            // adaptation the display follows (the display row's x, sdfEmissionAdaptationGain), so a display that follows
+            // all of it reads the same under every exposure. An opening's image is the luminance
             // beyond it raised by the view beyond's exposure to the window share (SDF_WINDOW_ADAPTATION, the composite of
             // every window view), so this view applies the rest of its own exposure to it: the window shows the world
             // beyond at an exposure between its own and this view's. The view's screen fidelity eases the scale to the
             // value that leaves the composite's exposure as the picture itself, so a framed screen shows its source
             // exactly.
-            float scale = (isOpening ? pow(max(passGroup.exposure, 1.0e-12), -SDF_WINDOW_ADAPTATION) : opening.state.z);
+            float scale = (isOpening
+                ? pow(max(passGroup.exposure, 1.0e-12), -SDF_WINDOW_ADAPTATION)
+                : (opening.state.z * sdfEmissionAdaptationGain(opening.state.z, passGroup.exposure, opening.display.x)));
 
             color *= lerp(scale, (1.0 / max(passGroup.exposure, 1.0e-12)), saturate(passGroup.screenFidelity));
         }
@@ -177,6 +181,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 #endif
             }
             sdfApplyEmissiveLane(lanes, shadeMaterial);
+            // The emission as this view shows it, before the shade and a program's compose read it: the share of the
+            // view's exposure the material's emissive adaptation follows.
+            shadeMaterial.emissive *= sdfEmissionAdaptationGain(shadeMaterial.emissive, passGroup.exposure, sdfMaterialEmissiveAdaptation(material));
             sdfShadeSurfaceInputs(shadeStamp, shadeMaterial, normal, revealed);
             float4 shadowMeasured = float4(1.0, 1.0, 1.0, 1.0);
             if (sdfShadeBound(shadeBinding) && !worldSoftShadowsDisabled()) {
@@ -329,11 +336,14 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // terms and the volume's, what a white surface here would show) against the view's meter reading taken as
             // a scene of SDF_LOCAL_REFLECTANCE albedo, within SDF_LOCAL_ADAPTATION_RANGE stops: a dim ceiling lifts
             // and a sunlit floor compresses, while a dark paint under the same light stays dark. It precedes the
-            // display-referred terms below.
+            // display-referred terms below. The self-emission follows the local gain only by the share its emissive
+            // adaptation leaves (sdfEmissionAdaptationGain, which the emissive already took against the view's exposure),
+            // so a display's face reads the same however the room around it is lit.
             float incoming = dot((radiance + indirect), PuckRec709Luminance);
             float localGain = sdfLocalAdaptationGain(incoming);
+            float emissionGain = pow(localGain, (1.0 - saturate(sdfMaterialEmissiveAdaptation(material))));
 
-            color *= localGain;
+            color = (((color - selfEmission) * localGain) + (selfEmission * emissionGain));
             color = sdfShadeComposePhase(shadeBinding, shadeStamp, radiance - ambientTerm, rim, specular, attenuation,
                 indirectTerm + ambientTerm, reflectionTerm, environmentTerm, localGain, color, linework);
 

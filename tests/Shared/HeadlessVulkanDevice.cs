@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Puck.Abstractions.Gpu;
 using Puck.Memory;
 using Puck.Vulkan;
+using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
 using Puck.Vulkan.Presentation;

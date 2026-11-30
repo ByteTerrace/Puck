@@ -8,9 +8,11 @@
 // conjugated by the half turn, and a world places the piece's points (a picture, a console face) with the same turn.
 import "rig"
 import "shading"
+import "displays"
 
 // The display plinth's materials, in slot order from `base`: cream shell, ochre body, teal recess, dark screen glass,
-// brass, and the warm light of the turntable ring.
+// brass, and the warm light of the turntable ring. The screen glass glows as a display does (displays.puck); the ring is
+// a light.
 let plinthCream = 0
 let plinthOchre = 1
 let plinthTeal = 2
@@ -21,7 +23,7 @@ let plinthPalette = [
   { color: "#EFE3C8", roughness: 0.55, specular: 0.25 }
   { color: "#E0A13A", roughness: 0.45, specular: 0.3 }
   { color: "#2C5A63", roughness: 0.6, specular: 0.2 }
-  { color: "#0F5866", roughness: 0.15, specular: 0.5, emissive: 900 }
+  { color: "#0F5866", roughness: 0.15, specular: 0.5, emissive: 900, emissiveAdaptation: displayAdaptation }
   { color: "#C8902E", roughness: 0.3, metal: 1 }
   { color: "#FFC46A", roughness: 0.4, emissive: 2.5 }
 ]
@@ -51,8 +53,10 @@ let plinthGlassDepth = 0.012
 // mode lays its own deep-teal field (`terminal`) over the glass, lit as the interface's controls are so its lettering
 // reads in daylight, and brighter scanlines (`scan`) across it. The glass reflects as display glass does, an f0 of
 // 0.04 under an anti-glare coat's broad lobe: a dark field glows at only a hundred nits or so, so a face that reflects
-// much more of a daylit hall than that washes every colour on it toward the hall's.
-let consoleGlass = { color: "#081315", roughness: 0.3, specular: 0.04, emissive: 3000 }
+// much more of a daylit hall than that washes every colour on it toward the hall's. The interface follows the eye's
+// adaptation as every display does (displays.puck), so it reads alike by day and by night, and lights the pad and the
+// exhibit in proportion to what it shows.
+let consoleGlass = { color: "#081315", roughness: 0.3, specular: 0.04, emissive: 3000, emissiveAdaptation: displayAdaptation }
 let consoleLook = {
   frame: "#E0A13A"
   cream: "#EFE3C8"

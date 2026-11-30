@@ -41,6 +41,7 @@
 // tray, or when its holder leaves the gallery or the world.
 
 import "../../standard/architecture"
+import "../../standard/displays"
 import "../../standard/occlusion"
 import "../../standard/machines"
 import "../../standard/reach"
@@ -1211,6 +1212,7 @@ template galleryRentals(frame, home = "") {
         round: 0
         source: machine(instance: $"rental-{m.id}-{b}", output: "video")
         luminance: ((m.model == 1) ? 70nit : 90nit)
+        adaptation: displayAdaptation
         route: deviceRoute
         carry {
           shape: $"screen-{m.id}"

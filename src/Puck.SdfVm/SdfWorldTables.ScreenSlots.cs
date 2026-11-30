@@ -154,7 +154,7 @@ public sealed partial class SdfWorldTables {
             m_decalRuns[slot] = default;
         }
         SetScreenBound(bound: false, screenIndex: screen);
-        if (BitWords.Contains(mask: m_screenEmitters, index: slot)) { WriteEmitterState(slot: slot, material: 0, emissive: 0f, face: SdfScreenFace.Opening); }
+        if (BitWords.Contains(mask: m_screenEmitters, index: slot)) { WriteEmitterState(slot: slot, material: 0, emission: default, face: SdfScreenFace.Opening); }
         m_screenEmitters &= ~BitWords.Bit(index: slot);
         m_screenCarried &= ~BitWords.Bit(index: slot);
         m_screenMappings[slot] = null;
@@ -179,19 +179,26 @@ public sealed partial class SdfWorldTables {
             var face = m_emitterFaces[(screen - m_emitterBase)];
 
             WriteSurfaceRow(halfHeight: face.HalfHeight, halfWidth: face.HalfWidth, origin: face.Origin, right: face.Right, slot: slot, up: face.Up);
-            WriteEmitterState(slot: slot, material: face.EmitterMaterial, emissive: appearance.Materials[face.EmitterMaterial].Emissive, face: SdfScreenFace.Emitter);
+            var material = appearance.Materials[face.EmitterMaterial];
+
+            WriteEmitterState(slot: slot, material: face.EmitterMaterial, emission: new(Adaptation: material.EmissiveAdaptation, Luminance: material.Emissive), face: SdfScreenFace.Emitter);
             m_screenEmitters |= BitWords.Bit(index: slot);
         } else if (appearance.TryGetScreenSurface(screenIndex: screen, surface: out var surface)) {
             WriteSurfaceRow(halfHeight: surface.HalfHeight, halfWidth: surface.HalfWidth, origin: surface.Origin, right: surface.Right, slot: slot, up: surface.Up);
         }
     }
     // Writes an emitter slot's state row: no bound source, its material where a source's sampler stands, its peak
-    // luminance (the material's emissive, which its range is sized from, PackScreenReaches) and its face. KEEP IN SYNC
-    // with ScreenMappingData.state in frame/sdf-screen-mapping.hlsli and sdf-screen-emission.comp.hlsl's emitter branch.
-    private void WriteEmitterState(int slot, int material, float emissive, SdfScreenFace face) {
-        Span<float> state = [0f, material, emissive, (float)face];
+    // luminance (the material's emissive, which its range is sized from, PackScreenReaches) and its face; and its display
+    // row's adaptation (the material's emissive adaptation, which its face light casts at, sdfFaceLight). KEEP IN SYNC
+    // with ScreenMappingData.state and .display in frame/sdf-screen-mapping.hlsli and sdf-screen-emission.comp.hlsl's
+    // emitter branch.
+    private void WriteEmitterState(int slot, int material, SdfScreenBrightness emission, SdfScreenFace face) {
+        Span<float> state = [0f, material, emission.Luminance, (float)face];
+        var adaptation = emission.Adaptation;
+        var record = (slot * ScreenMappingStride);
 
-        _ = m_screenMappingRegion.Write(bytes: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: state), offset: ((slot * ScreenMappingStride) + ScreenBoundOffset));
+        _ = m_screenMappingRegion.Write(bytes: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: state), offset: (record + ScreenBoundOffset));
+        _ = m_screenMappingRegion.Write(bytes: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: new ReadOnlySpan<float>(reference: in adaptation)), offset: (record + ScreenDisplayOffset));
         m_screenFaces[slot] = face;
     }
     // Rewrites every resident slot's surface row from a newly uploaded program.

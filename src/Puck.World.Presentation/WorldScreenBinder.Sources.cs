@@ -1,7 +1,6 @@
 using Puck.Commands;
 using Puck.SdfVm;
 using Puck.Shaders;
-using Puck.SignedDistance;
 using Puck.World.Client;
 using Puck.World.Protocol;
 
@@ -27,10 +26,13 @@ public sealed partial class WorldScreenBinder : ISdfScreenSources {
         _ => false,
     }));
     /// <inheritdoc/>
-    public float LuminanceOf(int screen) => LuminanceOf(row: RowOf(screen: screen));
+    public SdfScreenBrightness BrightnessOf(int screen) => BrightnessOf(row: RowOf(screen: screen));
 
-    // A screen row's authored peak luminance, or the default display's.
-    private static float LuminanceOf(WorldScreen? row) => (row?.Luminance ?? SdfScreenEmission.DefaultLuminance);
+    // A screen row's authored peak luminance and adaptation, each the default display's where it authors none.
+    private static SdfScreenBrightness BrightnessOf(WorldScreen? row) => new(
+        Adaptation: (row?.Adaptation ?? SdfScreenBrightness.Default.Adaptation),
+        Luminance: (row?.Luminance ?? SdfScreenBrightness.Default.Luminance)
+    );
 
     /// <inheritdoc/>
     public SdfScreenFace FaceOf(int screen) => FaceOf(row: RowOf(screen: screen));

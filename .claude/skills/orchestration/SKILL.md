@@ -130,7 +130,13 @@ continuation; editing a skill alone needs no new session.
 (AGENTS.md, "the proper fix"): a lane takes the cheapest option a brief offers, as a rebake brief
 that listed "quantize the change" got water levels that visibly jump. When the lead does not yet
 know the proper fix, the brief asks the lane to find it and say why; a mitigation that lands
-meanwhile is recorded as one, beside the open item that removes it.
+meanwhile is recorded as one, beside the open item that removes it. The same holds when the lead
+rules between options a lane or partner offers: a setting or workaround that leaves the structure
+as it is never becomes the deliberate answer because the structural option is "real work", and the
+structural option is the ruling unless a measurement shows it pays nothing. A lead once ruled
+SPIR-V `-O0` the deliberate setting for a bake kernel that spilled past 256 registers at `-O3`,
+deferring the kernel's reshape as later performance work; the owner overturned it, because the
+reshape benefits every backend at every optimisation level.
 
 **Splitting.** A performance sweep partitions its lanes by target type or method, never by benchmark
 scenario: scenarios share hot code, so lanes split by scenario rewrite the same method twice.

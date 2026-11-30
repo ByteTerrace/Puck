@@ -69,7 +69,14 @@ namespace Puck.SignedDistance;
 /// a group of their own whose draws no shadow drawing selects (<see cref="SdfProgram.IsShadowlessRange"/>), so a body that
 /// stands between the surfaces and its own light (a star's ball, a lamp's bulb) shadows nothing. False, the default,
 /// casts.</param>
-public readonly record struct SdfMaterial(Vector3 Albedo, float Emissive = 0f, float Specular = 0f, float Roughness = SdfMaterial.DefaultRoughness, float Sheen = 0f, float Metal = 0f, float Coat = 0f, SdfWeathering? Weathering = null, float Wrap = 0f, float Soften = 0f, Vector3 Fill = default, SdfInset? Inset = null, Vector3? Bleed = null, float Receive = 1f, IReadOnlyList<SdfPaint>? Paints = null, int? EmissiveLane = null, SdfGlass? Glass = null, SdfToon? Toon = null, SdfFlow? Flow = null, SdfShadeProgram? Shade = null, bool CastsNoShadow = false) {
+/// <param name="EmissiveAdaptation">The share, in [0, 1], of the viewing eye's adaptation the directly viewed emission
+/// follows (<c>sdfEmissionAdaptationGain</c> in <c>shade/sdf-light.hlsli</c>): zero, the default, shows
+/// <c>albedo * emissive</c> as a lamp does, so a dark scene's exposure brightens it; one shows the albedo at display white
+/// whatever the exposure, as a display's face reads the same by day and by night; between them the emission follows that
+/// share of the exposure's stops. The light the emission casts follows the same share, so it keeps its proportion to what
+/// the surface shows: an emitter face's light at each view's exposure, and an emitting patch's light in the irradiance
+/// volume at the world's brightest exposure (<see cref="SdfPhotometry.AdaptedLuminance"/>). Presentation only.</param>
+public readonly record struct SdfMaterial(Vector3 Albedo, float Emissive = 0f, float Specular = 0f, float Roughness = SdfMaterial.DefaultRoughness, float Sheen = 0f, float Metal = 0f, float Coat = 0f, SdfWeathering? Weathering = null, float Wrap = 0f, float Soften = 0f, Vector3 Fill = default, SdfInset? Inset = null, Vector3? Bleed = null, float Receive = 1f, IReadOnlyList<SdfPaint>? Paints = null, int? EmissiveLane = null, SdfGlass? Glass = null, SdfToon? Toon = null, SdfFlow? Flow = null, SdfShadeProgram? Shade = null, bool CastsNoShadow = false, float EmissiveAdaptation = 0f) {
     /// <summary>Gets whether the material is glass: it carries a <see cref="Glass"/> response.</summary>
     public bool IsGlass => (Glass is not null);
     /// <summary>Gets whether the glass response, when present, is admissible with this material's albedo as its tint

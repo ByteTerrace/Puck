@@ -43,7 +43,7 @@ public sealed partial class SdfWorldTables : IDisposable {
     private const GpuPixelFormat Format = RenderGraphPackageCatalog.WorkingFormat;
     // The glyph atlas's format: RGBA8 coverage and color, as the host rasterizes it.
     private const GpuPixelFormat GlyphAtlasFormat = GpuPixelFormat.R8G8B8A8Unorm;
-    private const int ScreenMappingByteLength = ((sizeof(float) * 4) * 9);
+    private const int ScreenMappingByteLength = ((sizeof(float) * 4) * 10);
     // A screen's record in the mapping region: its ScreenMappingByteLength mapping, then its ripple record, which the
     // emission and sky-environment change checks leave out because it moves every frame and lights nothing. KEEP IN SYNC
     // with WorldScreenMappingRows in frame/sdf-screen-mapping.hlsli.
@@ -65,6 +65,9 @@ public sealed partial class SdfWorldTables : IDisposable {
     // ScreenMappingData.treatment and .treatmentShape in frame/sdf-screen-mapping.hlsli.
     private const int ScreenTreatmentOffset = ((sizeof(float) * 4) * 7);
     private const int ScreenTreatmentFloats = 8;
+    // The tenth ScreenMappingData row: the display's adaptation (SdfScreenBrightness.Adaptation) in its first float, the
+    // rest zero. KEEP IN SYNC with ScreenMappingData.display in frame/sdf-screen-mapping.hlsli.
+    private const int ScreenDisplayOffset = ((sizeof(float) * 4) * 9);
     private const int ScreenSurfaceByteLength = ((sizeof(float) * 4) * 3); // 48-byte ScreenSurfaceData: right.xyz+halfWidth, up.xyz+halfHeight, origin.xyz+range (KEEP IN SYNC with frame/sdf-environment.hlsli)
     // Packed flow/cloud volume stride; paired with shade-volumes.hlsli.
     private const int VolumeByteLength = ((sizeof(float) * 4) * SdfVolume.VectorsPerEntry);

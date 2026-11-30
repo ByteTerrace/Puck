@@ -883,44 +883,157 @@ public static class SdfMeshCollapse {
             }
         }
 
-        // Each place's distance along the mesh's edges to the nearest place where its surface turns sharply: one whose copies'
-        // normals part by more than SharpDegrees, or an end of an edge whose two ends' normals do. Dijkstra from every such
-        // place over the mesh's own edges, the places finalized in order of distance.
+        // Each place's distance along the mesh's edges to a second distinct sharp turn (or a corner where three or more sharp
+        // creases meet, or a sharp bend along a crease): a single crease between broad faces keeps its level's normal bound,
+        // while a corner or a plate/bevel thinner than the level's error waives it once the error spans both turns.
         private void FeatureDistances(RentedScope scope) {
             var sharp = Math.Cos(d: ((SharpDegrees * Math.PI) / 180.0));
-            var distances = m_feature.GetSpan()[..m_places];
-            var heap = scope.Buffer<(double Distance, int Place)>(length: ((6 * m_triangles) + m_places)).GetSpan();
+            var d2 = m_feature.GetSpan()[..m_places];
+            var d1 = scope.Buffer<double>(length: m_places).GetSpan();
+            var label1 = scope.Buffer<int>(length: m_places).GetSpan();
+            var parent = scope.Buffer<int>(length: m_places).GetSpan();
+            var n0 = scope.Buffer<int>(length: m_places).GetSpan();
+            var n1 = scope.Buffer<int>(length: m_places).GetSpan();
+            var degree = scope.Buffer<int>(length: m_places, clear: true).GetSpan();
+            var splitSharp = scope.Buffer<bool>(length: m_places, clear: true).GetSpan();
+            var isCorner = scope.Buffer<bool>(length: m_places, clear: true).GetSpan();
+            var heap = scope.Buffer<(double Distance, int Place, int Label)>(length: ((18 * m_triangles) + (3 * m_places))).GetSpan();
             var count = 0;
 
-            distances.Fill(value: double.PositiveInfinity);
+            static int Root(Span<int> roots, int at) {
+                while (roots[at] != at) {
+                    at = roots[at] = roots[roots[at]];
+                }
+
+                return at;
+            }
+
+            d1.Fill(value: double.PositiveInfinity);
+            d2.Fill(value: double.PositiveInfinity);
+            label1.Fill(value: -2);
+            n0.Fill(value: -1);
+            n1.Fill(value: -1);
             for (var place = 0; (place < m_places); place++) {
+                parent[place] = place;
+            }
+            for (var place = 0; (place < m_places); place++) {
+                var fan = Alive(fan: m_from, place: place);
+                var fanCount = fan.Count;
                 var first = -1;
 
-                foreach (var triangle in Alive(fan: m_from, place: place)) {
-                    var copy = m_corners[CornerAt(place: place, triangle: triangle)];
+                if (m_fanCorner.Length < fanCount) {
+                    m_fanCorner = new int[(2 * fanCount)];
+                    m_fanNext = new int[(2 * fanCount)];
+                    m_fanAfter = new int[(2 * fanCount)];
+                    m_fanTwin = new int[(2 * fanCount)];
+                }
+                for (var at = 0; (at < fanCount); at++) {
+                    var triangle = fan[at];
+                    var (corner, next, after) = Around(place: place, triangle: triangle);
+                    var copy = m_corners[corner];
 
-                    if (first < 0) { first = copy; continue; }
-                    if ((copy != first) && Parts(a: m_normals[first], b: m_normals[copy], sharp: sharp)) {
-                        distances[place] = 0.0;
-                        BinaryHeap.Push(count: ref count, heap: heap, item: (0.0, place), order: default(ItemThenIndexOrder<double>));
-                        break;
+                    (m_fanCorner[at], m_fanNext[at], m_fanAfter[at]) = (corner, next, after);
+                    m_fanEdges[next] = (-1, -1);
+                    m_fanEdges[after] = (-1, -1);
+                    if (first < 0) {
+                        first = copy;
+                    } else if (!splitSharp[place] && (copy != first) && Parts(a: m_normals[first], b: m_normals[copy], sharp: sharp)) {
+                        splitSharp[place] = true;
                     }
+                }
+                for (var at = 0; (at < fanCount); at++) {
+                    ref var next = ref m_fanEdges[m_fanNext[at]];
+                    ref var after = ref m_fanEdges[m_fanAfter[at]];
+
+                    next.Outgoing = ((next.Outgoing == -1) ? at : -2);
+                    after.Incoming = ((after.Incoming == -1) ? at : -2);
+                }
+                for (var at = 0; (at < fanCount); at++) {
+                    var next = m_fanNext[at];
+                    var edge = m_fanEdges[next];
+
+                    if ((edge.Outgoing < 0) || (edge.Incoming < 0)) { continue; }
+
+                    var cOut = m_corners[m_fanCorner[at]];
+                    var cIn = m_corners[m_fanCorner[edge.Incoming]];
+                    var cNextOut = m_corners[NextCorner(corner: m_fanCorner[at])];
+                    var cNextIn = m_corners[PreviousCorner(corner: m_fanCorner[edge.Incoming])];
+
+                    if (!(((cOut != cIn) && Parts(a: m_normals[cOut], b: m_normals[cIn], sharp: sharp)) ||
+                        ((cNextOut != cNextIn) && Parts(a: m_normals[cNextOut], b: m_normals[cNextIn], sharp: sharp)))) {
+                        continue;
+                    }
+                    if ((next == n0[place]) || (next == n1[place])) { continue; }
+                    if (degree[place] == 0) {
+                        n0[place] = next;
+                    } else if (degree[place] == 1) {
+                        n1[place] = next;
+                    }
+                    degree[place]++;
+                }
+                if ((degree[place] >= 3) || ((degree[place] == 0) && splitSharp[place])) {
+                    isCorner[place] = true;
+                } else if (degree[place] == 2) {
+                    var (a, b) = (n0[place], n1[place]);
+                    var (v0x, v0y, v0z) = ((m_point[place].X - m_point[a].X), (m_point[place].Y - m_point[a].Y), (m_point[place].Z - m_point[a].Z));
+                    var (v1x, v1y, v1z) = ((m_point[b].X - m_point[place].X), (m_point[b].Y - m_point[place].Y), (m_point[b].Z - m_point[place].Z));
+                    var len0 = Math.Sqrt(d: (((v0x * v0x) + (v0y * v0y)) + (v0z * v0z)));
+                    var len1 = Math.Sqrt(d: (((v1x * v1x) + (v1y * v1y)) + (v1z * v1z)));
+
+                    if ((((v0x * v1x) + (v0y * v1y)) + (v0z * v1z)) < ((sharp * len0) * len1)) {
+                        isCorner[place] = true;
+                    }
+                }
+            }
+            for (var place = 0; (place < m_places); place++) {
+                if (isCorner[place] || (degree[place] is not (1 or 2))) { continue; }
+                foreach (var other in (ReadOnlySpan<int>)[n0[place], n1[place]]) {
+                    if ((other >= 0) && !isCorner[other] && (degree[other] is 1 or 2)) {
+                        parent[Root(at: other, roots: parent)] = Root(at: place, roots: parent);
+                    }
+                }
+            }
+            for (var place = 0; (place < m_places); place++) {
+                if (isCorner[place]) {
+                    d1[place] = 0.0;
+                    d2[place] = 0.0;
+                    label1[place] = -1;
+                    BinaryHeap.Push(count: ref count, heap: heap, item: (0.0, place, -1), order: default(FeatureStepOrder));
+                } else if ((degree[place] > 0) || splitSharp[place]) {
+                    var root = Root(at: place, roots: parent);
+
+                    d1[place] = 0.0;
+                    label1[place] = root;
+                    BinaryHeap.Push(count: ref count, heap: heap, item: (0.0, place, root), order: default(FeatureStepOrder));
                 }
             }
             for (var corner = 0; (corner < (3 * m_triangles)); corner++) {
                 var other = NextCorner(corner: corner);
 
                 if (!m_alive[(corner / 3)] || !Parts(a: m_normals[m_corners[corner]], b: m_normals[m_corners[other]], sharp: sharp)) { continue; }
-                foreach (var place in (ReadOnlySpan<int>)[m_cornerPlace[corner], m_cornerPlace[other]]) {
-                    if (distances[place] == 0.0) { continue; }
-                    distances[place] = 0.0;
-                    BinaryHeap.Push(count: ref count, heap: heap, item: (0.0, place), order: default(ItemThenIndexOrder<double>));
+
+                var u = m_cornerPlace[corner];
+                var v = m_cornerPlace[other];
+                var (dx, dy, dz) = ((m_point[u].X - m_point[v].X), (m_point[u].Y - m_point[v].Y), (m_point[u].Z - m_point[v].Z));
+                var edgeLength = Math.Sqrt(d: (((dx * dx) + (dy * dy)) + (dz * dz)));
+
+                foreach (var place in (ReadOnlySpan<int>)[u, v]) {
+                    if (edgeLength < d2[place]) {
+                        d2[place] = edgeLength;
+                        BinaryHeap.Push(count: ref count, heap: heap, item: (edgeLength, place, -1), order: default(FeatureStepOrder));
+                    }
                 }
             }
             while (count > 0) {
-                var (distance, place) = BinaryHeap.Pop(count: ref count, heap: heap, order: default(ItemThenIndexOrder<double>));
+                var (distance, place, label) = BinaryHeap.Pop(count: ref count, heap: heap, order: default(FeatureStepOrder));
 
-                if (distance > distances[place]) { continue; }
+                if (label < 0) {
+                    if (distance > d2[place]) { continue; }
+                } else if (label == label1[place]) {
+                    if (distance > d1[place]) { continue; }
+                } else if (distance > d2[place]) {
+                    continue;
+                }
                 foreach (var triangle in Alive(fan: m_from, place: place)) {
                     var (_, next, after) = Around(place: place, triangle: triangle);
 
@@ -928,12 +1041,36 @@ public static class SdfMeshCollapse {
                         var (dx, dy, dz) = ((m_point[place].X - m_point[other].X), (m_point[place].Y - m_point[other].Y), (m_point[place].Z - m_point[other].Z));
                         var through = (distance + Math.Sqrt(d: (((dx * dx) + (dy * dy)) + (dz * dz))));
 
-                        if (through < distances[other]) {
-                            distances[other] = through;
-                            BinaryHeap.Push(count: ref count, heap: heap, item: (through, other), order: default(ItemThenIndexOrder<double>));
+                        if (label < 0) {
+                            if (through < d2[other]) {
+                                d2[other] = through;
+                                BinaryHeap.Push(count: ref count, heap: heap, item: (through, other, -1), order: default(FeatureStepOrder));
+                            }
+                        } else if (label == label1[other]) {
+                            if (through < d1[other]) {
+                                d1[other] = through;
+                                BinaryHeap.Push(count: ref count, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
+                            }
+                        } else if (through < d1[other]) {
+                            if ((label1[other] >= 0) && (d1[other] < d2[other])) {
+                                d2[other] = d1[other];
+                            }
+                            d1[other] = through;
+                            label1[other] = label;
+                            BinaryHeap.Push(count: ref count, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
+                        } else if (through < d2[other]) {
+                            d2[other] = through;
+                            BinaryHeap.Push(count: ref count, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
                         }
                     }
                 }
+            }
+        }
+        private readonly struct FeatureStepOrder : IComparer<(double Distance, int Place, int Label)> {
+            public int Compare((double Distance, int Place, int Label) x, (double Distance, int Place, int Label) y) {
+                var c = x.Distance.CompareTo(value: y.Distance);
+
+                return ((c != 0) ? c : ((x.Place != y.Place) ? x.Place.CompareTo(value: y.Place) : x.Label.CompareTo(value: y.Label)));
             }
         }
         // Whether two normals part by more than the angle whose cosine is sharp.
@@ -1579,26 +1716,63 @@ public static class SdfMeshCollapse {
                 ref readonly var old = ref original.Surface;
 
                 var (ax, ay, az, bx, by, bz, cx, cy, cz) = (old.Ax, old.Ay, old.Az, old.Bx, old.By, old.Bz, old.Ex, old.Ey, old.Ez);
+                var oldLongest = Math.Max(
+                    val1: ((((bx - ax) * (bx - ax)) + ((by - ay) * (by - ay))) + ((bz - az) * (bz - az))),
+                    val2: Math.Max(
+                        val1: ((((cx - bx) * (cx - bx)) + ((cy - by) * (cy - by))) + ((cz - bz) * (cz - bz))),
+                        val2: ((((ax - cx) * (ax - cx)) + ((ay - cy) * (ay - cy))) + ((az - cz) * (az - cz)))
+                    )
+                );
                 var (ox, oy, oz) = original.Face;
                 var moved = (corner - (3 * triangle));
 
                 if (moved == 0) { (ax, ay, az) = (tx, ty, tz); } else if (moved == 1) { (bx, by, bz) = (tx, ty, tz); } else { (cx, cy, cz) = (tx, ty, tz); }
 
+                var newLongest = Math.Max(
+                    val1: ((((bx - ax) * (bx - ax)) + ((by - ay) * (by - ay))) + ((bz - az) * (bz - az))),
+                    val2: Math.Max(
+                        val1: ((((cx - bx) * (cx - bx)) + ((cy - by) * (cy - by))) + ((cz - bz) * (cz - bz))),
+                        val2: ((((ax - cx) * (ax - cx)) + ((ay - cy) * (ay - cy))) + ((az - cz) * (az - cz)))
+                    )
+                );
                 var (nx, ny, nz) = Cross(ax: ax, ay: ay, az: az, bx: bx, by: by, bz: bz, cx: cx, cy: cy, cz: cz);
                 var oldLength = original.Length;
                 var newLength = Math.Sqrt(d: (((nx * nx) + (ny * ny)) + (nz * nz)));
 
-                if (!(newLength > (1e-12 * oldLength)) || ((((ox * nx) + (oy * ny)) + (oz * nz)) < ((FlipCosine * oldLength) * newLength))) { return Outcome.Refused; }
+                if (!(newLength > (1e-12 * oldLength)) ||
+                    ((oldLength >= (0.05 * oldLongest)) && (newLength < (0.05 * newLongest))) ||
+                    ((((ox * nx) + (oy * ny)) + (oz * nz)) < ((FlipCosine * oldLength) * newLength))) {
+                    return Outcome.Refused;
+                }
 
                 // The face keeps the side of its vertices' normals it had, or the opaque pass, which culls back faces,
-                // would leave a hole where the shading faces the camera.
+                // would leave a hole where the shading faces the camera, and does not roll into a curved-surface sliver
+                // whose geometric face normal parts from its corners' shading normals.
                 var before = original.NormalSum;
                 var after = Vector3.Zero;
 
                 for (var other = (3 * triangle); (other < ((3 * triangle) + 3)); other++) {
                     after += Normal(vertex: ((other == corner) ? Map(vertex: vertex) : m_corners[other]));
                 }
-                if (((((ox * before.X) + (oy * before.Y)) + (oz * before.Z)) > 0.0) != ((((nx * after.X) + (ny * after.Y)) + (nz * after.Z)) > 0.0)) { return Refusal(outcome: Outcome.Refused); }
+
+                var dotBefore = (((ox * before.X) + (oy * before.Y)) + (oz * before.Z));
+                var dotAfter = (((nx * after.X) + (ny * after.Y)) + (nz * after.Z));
+
+                if ((dotBefore > 0.0) != (dotAfter > 0.0)) { return Refusal(outcome: Outcome.Refused); }
+                if (dotBefore > 0.0) {
+                    var beforeLen = before.Length();
+                    var afterLen = after.Length();
+
+                    if ((beforeLen > 1e-12) && (afterLen > 1e-12)) {
+                        var alignBefore = (dotBefore / (oldLength * beforeLen));
+                        var alignAfter = (dotAfter / (newLength * afterLen));
+                        var alignFloor = Math.Min(val1: 0.9659, val2: cosine);
+
+                        if (alignAfter < Math.Min(val1: alignFloor, val2: (alignBefore - 0.01))) {
+                            return Refusal(outcome: Outcome.Refused);
+                        }
+                    }
+                }
             }
             // The link test walks the neighbour's fan, so it follows the turn and facing tests over the place's own fan,
             // which refuse most collapses; its refusal reads no other copy, so it is kept by the neighbour's revision.

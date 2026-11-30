@@ -56,12 +56,14 @@
 // The state also holds `wornScreenSideAsk`, the due tick of a hold (`menuHoldDue`) and the marks the screen's texts are
 // copied by (`menuShownPage`, `menuShownLines`, `menuCompanionCode<i>`, `menuCompanionShown<i>`). Every rule sweeps `$players`, and each carries as
 // few effects as it can: a rule is priced by its effects times the players it may fire for.
+import "displays"
 
 // The screen's look: a deep plum field the interface glows on, a mint for the companion with you, an amber for the mark,
 // a cream for what is kept and a muted lilac for the rest, with a mint rule under the tabs. Minimal on purpose; a
 // reference restyles it here. The glass glows always: its cover hides it while the menu is shut. It reads no render lane,
 // since a body's lane 0 is also every weathering's default lane, and a lane raised to light the glass weathered her suit.
-let menuGlass = { color: "#140E1C", roughness: 0.3, specular: 0.04, emissive: 2600 }
+// It follows the eye's adaptation as every display does (displays.puck).
+let menuGlass = { color: "#140E1C", roughness: 0.3, specular: 0.04, emissive: 2600, emissiveAdaptation: displayAdaptation }
 let menuLook = {
   field: "#140E1C"
   rule: "#7FD8B4"

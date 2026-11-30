@@ -73,14 +73,14 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.shaders.tier",
-            description: "Selects which tier shades authored programs: [automatic|interpreted]. automatic uses each program's published kernels as they arrive and interprets pending programs; interpreted forces the interpreter. A glass pixel whose interfaces use different programs remains interpreted. Changing the tier re-renders shading; specialization continues in either mode.",
+            description: "Selects which tier shades authored programs: [automatic|interpreted]. automatic uses each program's published kernels as they arrive and interprets pending programs; interpreted forces the interpreter. A glass pixel whose interfaces use different programs remains interpreted. Changing the tier re-renders shading; specialization continues in either mode. Answers the tier line world.shaders.status prints: the tier, the authored programs the residency shades by state, and whether views shade in bins (bins=on only while the lever is on and a program is active).",
             handler: (_, args) => {
                 if (renderProbe.Residency is not { } node) { return new CommandResult(Output: "[world.shaders.tier: renderer not ready]"); }
                 if ((args.Count > 1) || ((args.Count == 1) && !args.Is(index: 0, value: "automatic") && !args.Is(index: 0, value: "interpreted"))) {
                     return CommandResult.Error(output: "[world.shaders.tier: automatic|interpreted]");
                 }
                 if (args.Count == 1) { node.InterpretShade = args.Is(index: 0, value: "interpreted"); }
-                return new CommandResult(Output: $"[world.shaders.tier: {(node.InterpretShade ? "interpreted" : "automatic")}]");
+                return new CommandResult(Output: TierLine(node: node));
             });
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
@@ -149,15 +149,22 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
                     status: node.ShaderReloadStatus,
                     verb: "world.shaders.status"
                 );
-                var programs = node.ShadeStatus;
-                var lines = programs.Select(selector: static p =>
+                var lines = node.ShadeStatus.Select(selector: static p =>
                     $"[world.shaders.program: identity={p.Identity} name={p.Name} state={p.State}{((p.Error is { } error) ? $" error={error}" : string.Empty)}]");
 
                 return reload with {
-                    Output = string.Join(separator: '\n', values: lines.Prepend(element: $"[world.shaders.tier: {(node.InterpretShade ? "interpreted" : "automatic")} programs={programs.Count} specialized={programs.Count(static p => p.State == "specialized")} compiling={programs.Count(static p => p.State == "compiling")} queued={programs.Count(static p => p.State == "queued")} failed={programs.Count(static p => p.State == "failed")} interpreted={programs.Count(static p => p.State == "interpreted")} bins={(node.BinShade ? "on" : "off")}]").Prepend(element: reload.Output)),
+                    Output = string.Join(separator: '\n', values: lines.Prepend(element: TierLine(node: node)).Prepend(element: reload.Output)),
                 };
             }
         );
+    }
+
+    // The tier line world.shaders.tier answers and world.shaders.status prints: the tier, the programs by state, the bins
+    // lever and whether the views shade in bins now (the lever on and a program active, SdfWorldResidency.ShadesInBins).
+    private static string TierLine(SdfWorldResidency node) {
+        var programs = node.ShadeStatus;
+
+        return $"[world.shaders.tier: {(node.InterpretShade ? "interpreted" : "automatic")} programs={programs.Count} specialized={programs.Count(static p => p.State == "specialized")} compiling={programs.Count(static p => p.State == "compiling")} queued={programs.Count(static p => p.State == "queued")} failed={programs.Count(static p => p.State == "failed")} interpreted={programs.Count(static p => p.State == "interpreted")} bins={(node.BinShade ? "on" : "off")} binned={(node.ShadesInBins ? "yes" : "no")}]";
     }
 
     // The status line world.shaders.status answers, and a settling session's world.shaders.reload answers as its hold ends.

@@ -550,6 +550,43 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
+**First: what the owner saw walking the gallery root.** A defect the owner can
+see ranks at the top and has a lane on its cause. Most of these are an
+instance of an item below, so each fix also closes that item:
+
+- **The shade light pool's follow-ups** (the pool now fits to read-back
+  demand, `SdfShadeLightPool`). Three specified optimizations, for a cheap
+  lane:
+  - every lit tile stores the directional lights in both its near and its far
+    list; one run ordered near-only, shared, far-only would about halve the
+    pool's demand without changing the readers' header;
+  - `SdfWorldPickReadback` keeps its own per-slot ring, which belongs on
+    `RenderGraphSlotReadback` with a discard callback;
+  - the shade bins clear every tile's 68 share words each frame, and that
+    clear can go once every share word is proven written before it is read.
+- **Reflection streaks in motion** off the arcade cabinet's stripes onto the
+  floor. They settle once the camera stops, and are gone with
+  `world.reflections off`. This is item 22's stair-stepped reflection streaks,
+  and the history half belongs with item 24.
+- **Displays and game tables blown out at night**, crisp only by day. A
+  display's emission follows the scene's exposure. This is item 5's face
+  lights and item 22's "emitters at night": one mechanism expresses a display
+  surface's luminance against what the view already receives, for its own
+  shading and for the light it casts.
+- **The tree's barrier films**: outlines of what lies behind drawn over the
+  glass, posterised bands, smears in motion and colour spilled below. The
+  compositing of layered glass with the edge pass and the temporal path is
+  item 22's glass, and its draw cost is item 9.
+- **Teeth at the shape stations' bases.** The isolated mesh and the stored
+  Direct3D 12 bake put the measured defects above the floor seam. Compare the
+  same seam with ambient occlusion, indirect light and temporal reconstruction
+  toggled to locate the pass that produces the fringe.
+- **The architecture**: the climbing wall short of the ceiling, a strip left
+  over from an earlier layout, lifts standing off their walls, railings that
+  guard nothing, and the debug world's ship showing in the gallery. One
+  authoring pass over the whole shell takes these. Item 2's routes walk the
+  building it leaves.
+
 **The foundation: measurement first, then what the measurements show.**
 
 1. [high] **Measurement reliability.** Every instrument gives a reading you can
@@ -670,7 +707,13 @@ one says so:
     robust buffer access and the bounds checks. Then the same `-O3` SPIR-V on
     RADV's LLVM backend, on lavapipe and on NVIDIA, and `ACO_DEBUG=validateir,validatera`.
     Then `spirv-opt` pass bisection and `spirv-reduce` to a minimal file.
-    SPIR-V builds at `-O0` until it is settled. Then: the live field slice's
+    It is settled: Mesa's ACO scheduler miscompiles the module once it spills (`ACO_DEBUG=nosched`
+    makes it correct), and DXC's `-O3` drives the gradient kernel to about 500 registers before
+    scheduling, where RADV's own optimizer fits the unoptimised module in 198 and NVIDIA's in 168.
+    The fix is the kernel's shape: its walk state (the parent-hit stack, the two inlined shape
+    evaluations, every frame Jacobian carried at once) shrinks until it fits at `-O3` on every
+    backend, and SPIR-V returns to `-O3`, checked correct on RADV. SPIR-V builds at `-O0` only
+    until that lands. Then: the live field slice's
     band budget calibrated from the pass's own timestamps, rather than a count
     of evaluations, and its per-tile entry selection (about 0.7 ms a tile on
     RADV); its device profile; thread classes

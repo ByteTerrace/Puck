@@ -14,8 +14,11 @@ public sealed class WeightedAssignment {
     private readonly int[,] m_costs;
     private readonly ulong[] m_allowed;
     private readonly int m_targets;
+    private DecodedCheckpoint? m_decoded;
 
-    /// <summary>Counts residual edges inspected, priority queue removals, and potential entries updated.</summary>
+    private sealed record DecodedCheckpoint(string Text, Solution Solution);
+
+    /// <summary>Counts residual edges inspected, vertices settled, and potential entries updated.</summary>
     public readonly record struct Work(int Edges, int Pops, int Potentials, bool Exhausted = false) {
         /// <summary>Gets the sum of these three counts, not an estimate in CPU cycles.</summary>
         public int Total => Edges + Pops + Potentials;
@@ -73,20 +76,17 @@ public sealed class WeightedAssignment {
         var assignment = new int[sources];
         var dualSources = new long[sources];
         var dualTargets = new long[m_targets];
-        var owners = new int[m_targets];
+        Span<int> owners = stackalloc int[m_targets];
         Array.Fill(assignment, -1);
-        Array.Fill(owners, -1);
+        owners.Fill(-1);
         available &= TargetMask;
         work = default;
 
         // This label is feasible for every int cost without a matrix pass.
         Array.Fill(dualSources, int.MinValue);
 
-        // Reuse the frontier across a cold solve's augmentations. It is local
-        // to this call so the immutable model can be used by multiple worlds.
-        var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
         for (var source = 0; source < sources; source++) {
-            if (!Augment(source, available, assignment, owners, dualSources, dualTargets, queue, ref work, budget)) {
+            if (!Augment(source, available, assignment, owners, dualSources, dualTargets, ref work, budget)) {
                 return null;
             }
         }
@@ -122,8 +122,8 @@ public sealed class WeightedAssignment {
         var dualTargets = (long[])previous.TargetPotential.Clone();
         var dualSources = (long[])previous.SourcePotential.Clone();
         dualTargets[target] = 0;
-        var owners = new int[m_targets];
-        Array.Fill(owners, -1);
+        Span<int> owners = stackalloc int[m_targets];
+        owners.Fill(-1);
         assignment[displaced] = -1;
         for (var source = 0; source < assignment.Length; source++) {
             if (assignment[source] >= 0) {
@@ -131,8 +131,7 @@ public sealed class WeightedAssignment {
             }
         }
 
-        var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
-        return Augment(displaced, available, assignment, owners, dualSources, dualTargets, queue, ref work, budget)
+        return Augment(displaced, available, assignment, owners, dualSources, dualTargets, ref work, budget)
             ? new Solution(this, available, assignment, dualSources, dualTargets)
             : null;
     }
@@ -209,6 +208,17 @@ public sealed class WeightedAssignment {
     }
 
     internal Solution? Decode(string text) {
+        // A firing reads back the checkpoint it or an earlier firing stored, so the last text decoded is usually the
+        // one asked for. A solution is immutable, so the pair is shared by every world using this model.
+        if (Volatile.Read(location: ref m_decoded) is { } last && string.Equals(last.Text, text, StringComparison.Ordinal)) {
+            return last.Solution;
+        }
+        var decoded = DecodeText(text: text);
+        if (decoded is not null) { Volatile.Write(location: ref m_decoded, value: new DecodedCheckpoint(Text: text, Solution: decoded)); }
+        return decoded;
+    }
+
+    private Solution? DecodeText(string text) {
         Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_targets))];
         if (!Convert.TryFromBase64String(text, bytes, out var n) || n != bytes.Length || bytes[0] != CheckpointFormat) { return null; }
         var available = BinaryPrimitives.ReadUInt64LittleEndian(bytes[1..]);
@@ -245,22 +255,28 @@ public sealed class WeightedAssignment {
     private ulong TargetMask => m_targets == 64 ? ulong.MaxValue : (1UL << m_targets) - 1;
     internal ulong NormalizeTargets(ulong targets) => targets & TargetMask;
 
-    private bool Augment(int start, ulong available, int[] assignment, int[] owners, long[] u, long[] v,
-        PriorityQueue<int, (long Distance, int Vertex)> queue, ref Work work, int budget) {
+    // Dijkstra over at most 128 vertices by a dense scan: settling the unsettled vertex of least (distance, ordinal)
+    // takes one pass over the distances, cheaper at this size than a heap and its stale entries, and allocates nothing.
+    private bool Augment(int start, ulong available, int[] assignment, Span<int> owners, long[] u, long[] v, ref Work work, int budget) {
         var sources = assignment.Length;
         Span<long> distance = stackalloc long[sources + m_targets];
         Span<int> parent = stackalloc int[m_targets];
+        Span<bool> settled = stackalloc bool[distance.Length];
         distance.Fill(Infinity);
         distance[start] = 0;
-        queue.Clear();
-        queue.Enqueue(start, (0, start));
 
-        while (queue.Count != 0) {
-            if (!Charge(ref work, budget, pops: 1)) { return false; }
-            if (!queue.TryDequeue(out var vertex, out var entry)) { break; }
-            if (entry.Distance != distance[vertex]) {
-                continue;
+        while (true) {
+            var vertex = -1;
+            var nearest = Infinity;
+            for (var i = 0; i < distance.Length; i++) {
+                if (!settled[i] && distance[i] < nearest) {
+                    nearest = distance[i];
+                    vertex = i;
+                }
             }
+            if (vertex < 0) { return false; }
+            if (!Charge(ref work, budget, pops: 1)) { return false; }
+            settled[vertex] = true;
             if (vertex < sources) {
                 for (var legal = m_allowed[vertex] & available; legal != 0; legal &= legal - 1) {
                     var target = BitOperations.TrailingZeroCount(legal);
@@ -269,11 +285,10 @@ public sealed class WeightedAssignment {
                         continue;
                     }
                     var next = sources + target;
-                    var step = entry.Distance + m_costs[vertex, target] - u[vertex] - v[target];
+                    var step = nearest + m_costs[vertex, target] - u[vertex] - v[target];
                     if (step < distance[next]) {
                         distance[next] = step;
                         parent[target] = vertex;
-                        queue.Enqueue(next, (step, next));
                     }
                 }
                 continue;
@@ -284,15 +299,14 @@ public sealed class WeightedAssignment {
             if (owner >= 0) {
                 if (!Charge(ref work, budget, edges: 1)) { return false; }
                 // A matched reverse arc is tight, so it adds zero reduced cost.
-                if (entry.Distance < distance[owner]) {
-                    distance[owner] = entry.Distance;
-                    queue.Enqueue(owner, (entry.Distance, owner));
+                if (nearest < distance[owner]) {
+                    distance[owner] = nearest;
                 }
                 continue;
             }
 
             if (!Charge(ref work, budget, potentials: distance.Length)) { return false; }
-            var shortest = entry.Distance;
+            var shortest = nearest;
             for (var i = 0; i < sources; i++) {
                 u[i] += shortest - Math.Min(shortest, distance[i]);
             }
@@ -309,8 +323,6 @@ public sealed class WeightedAssignment {
             }
             return true;
         }
-
-        return false;
     }
 
     private static bool Charge(ref Work work, int limit, int edges = 0, int pops = 0, int potentials = 0) {

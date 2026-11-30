@@ -2500,6 +2500,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             hash.Add(value: 1U);
             hash.AddBits(value: material.Albedo);
             hash.AddBits(value: material.Emissive);
+            hash.AddBits(value: material.EmissiveAdaptation);
             hash.AddBits(value: material.Metal);
             hash.AddBits(value: material.Wrap);
             hash.Add(value: (material.Bleed.HasValue ? 1U : 0U));
@@ -4814,7 +4815,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         if (((uint)patch.Material) >= ((uint)materials.Length)) { continue; }
 
                         var material = materials[patch.Material];
-                        var radiance = (((material.Albedo * material.Emissive) * (material.Bleed ?? Vector3.One)) * frame.IndirectGains.Emission);
+                        // A display's glass casts what it shows (SdfPhotometry.AdaptedLuminance), taken at the world's
+                        // brightest exposure, where the light it casts is seen: the volume holds one answer for every view.
+                        var shown = SdfPhotometry.AdaptedLuminance(adaptation: material.EmissiveAdaptation, exposure: emitted.Range, luminance: material.Emissive);
+                        var radiance = (((material.Albedo * shown) * (material.Bleed ?? Vector3.One)) * frame.IndirectGains.Emission);
                         var range = SdfPhotometry.RangeOf(exposure: emitted.Range, weight: ((SdfPhotometry.LuminanceOf(color: radiance) * patch.MostProjectedArea) / MathF.PI));
 
                         if (range > 0f) { traced.Add(item: new TracedEmitter(Patch: patch, Radiance: radiance, Range: range)); }

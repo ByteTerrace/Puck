@@ -1,4 +1,5 @@
 import "../standard/contexts/tabletop"
+import "../standard/displays"
 import "elements"
 import "../standard/inputs"
 import "../standard/kits"
@@ -212,6 +213,7 @@ screens [
     halfDepth: 0.004
     round: 0
     luminance: 180nit
+    adaptation: displayAdaptation
     source: text(
       columns: 30,
       rows: 8,

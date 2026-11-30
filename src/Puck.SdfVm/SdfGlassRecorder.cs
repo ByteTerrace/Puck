@@ -178,7 +178,6 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         tables.WriteInterfaceBuffer(buffer: recording.Inputs[GlassSumsInput].Buffer!, layout: layout, member: SdfWorldPackage.GlassSums, set: set);
         tables.WriteInterfaceBuffer(buffer: recording.Inputs[ProbesInput].Buffer!, layout: layout, member: SdfWorldPackage.ViewsProbeRecords, set: set);
         tables.WriteInterfaceBuffer(buffer: recording.Outputs[GlassImageOutput].Buffer!, layout: layout, member: SdfWorldPackage.GlassImageWritten, set: set);
-        tables.WriteInterfaceBuffer(buffer: ((m_temporal ? recording.Outputs[1].Buffer : null) ?? tables.DummyBuffer), layout: layout, member: SdfWorldPackage.ReactivityWritten, set: set);
         tables.WriteInterfaceBuffer(buffer: recording.Outputs[m_tilesOutput].Buffer!, layout: layout, member: SdfWorldPackage.GlassTilesWritten, set: set);
         // The members only the glass tiles' upkeep reads or writes.
         tables.WriteInterfaceBuffer(buffer: tables.DummyBuffer, layout: layout, member: SdfWorldPackage.GlassSumsClearWritten, set: set);

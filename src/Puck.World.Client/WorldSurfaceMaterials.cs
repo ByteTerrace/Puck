@@ -37,7 +37,8 @@ internal static class WorldSurfaceMaterials {
                 Toon: toon?.ToToon(),
                 Flow: entry?.Flow?.ToFlow(resolve: colors.LayerColor, scale: scale),
                 Shade: ((shade is null) ? null : SdfShadeProgram.Compile(definition: shade.Definition)),
-                CastsNoShadow: (entry?.CastsShadow == false)
+                CastsNoShadow: (entry?.CastsShadow == false),
+                EmissiveAdaptation: (entry?.EmissiveAdaptation ?? 0f)
             );
     }
 

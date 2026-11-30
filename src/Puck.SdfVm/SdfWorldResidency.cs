@@ -1669,8 +1669,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 screenIndex: screen,
                 treatment: bound.TreatmentOf(screen: screen)
             );
-            tables.SetScreenLuminance(
-                luminance: bound.LuminanceOf(screen: screen),
+            tables.SetScreenBrightness(
+                brightness: bound.BrightnessOf(screen: screen),
                 screenIndex: screen
             );
             tables.SetScreenRate(

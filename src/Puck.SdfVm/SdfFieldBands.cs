@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using Puck.Abstractions.Gpu;
 using Puck.Shaders;
 
 namespace Puck.SdfVm;
@@ -32,29 +31,25 @@ internal sealed class SdfFieldBands : IDisposable {
 
     private readonly RenderGraphPackageRecorderContext m_context;
     private readonly SdfFieldView m_view;
-    private readonly Slot[] m_slots;
-    private readonly RenderGraphSlotResults<Slot> m_results;
-    private readonly byte[] m_bytes = new byte[CounterBytes];
+    // Each frame's count, read against the band the frame wrote.
+    private readonly RenderGraphSlotReadback<(int First, int Tiles)> m_counts;
     private double[] m_tileCost = [];
     private double m_costliest;
     private int m_cursor;
     private int m_cleanTiles;
     private ulong? m_signature;
     private bool m_cleared;
-    private bool m_disposed;
 
     public SdfFieldBands(RenderGraphPackageRecorderContext context, SdfFieldView view) {
         m_context = context;
         m_view = view;
-        m_slots = new Slot[context.InFlightFrames];
-        for (var index = 0; (index < m_slots.Length); index++) { m_slots[index] = new Slot(); }
-        m_results = new RenderGraphSlotResults<Slot>(slots: m_slots.Length, complete: Measure);
+        m_counts = new RenderGraphSlotReadback<(int First, int Tiles)>(complete: Measure, context: context, detail: "field-evaluations", sizeBytes: CounterBytes);
     }
 
     // The band the latest decision chose: its first tile, its tiles, and whether the emission clears the colours first.
     public (uint First, uint Tiles, bool Clear) Band { get; private set; }
 
-    public ulong ReadbackBytes => m_slots.Aggregate(0UL, static (bytes, slot) => checked((bytes + (slot.Buffer?.SizeBytes ?? 0UL))));
+    public ulong ReadbackBytes => m_counts.ReadbackBytes;
 
     // The signature the pass stands by: none while a tile has not been written since the view's signature changed.
     public ulong? Signature(ulong? signature) {
@@ -94,15 +89,7 @@ internal sealed class SdfFieldBands : IDisposable {
             last++;
         } while (last < end);
 
-        var target = m_slots[slot];
-
-        target.Buffer ??= m_context.Services.BufferFactory.CreateReadback(sizeBytes: CounterBytes,
-            name: new GpuObjectName(owner: m_context.Instance, part: m_context.Pass, detail: "field-evaluations", index: slot));
-        target.First = first;
-        target.Tiles = (last - first);
-        target.Colours = colours;
-        target.Offset = (colourBytes - CounterBytes);
-        target.Prepared = true;
+        m_counts.Prepare(slot: slot, sourceOffsetBytes: (colourBytes - CounterBytes), state: (first, (last - first)), version: colours);
         Band = ((uint)first, (uint)(last - first), !m_cleared);
         m_cursor = ((last >= m_tileCost.Length) ? 0 : last);
     }
@@ -114,54 +101,30 @@ internal sealed class SdfFieldBands : IDisposable {
         m_cleanTiles = Math.Min(m_tileCost.Length, (m_cleanTiles + (int)Band.Tiles));
     }
 
-    public bool TakeReadback(int slot, out RenderGraphBufferReadback readback) {
-        var target = m_slots[slot];
+    // Decide prepares a band of at least one tile whenever the grid holds one, so every prepared copy is a band's.
+    public bool TakeReadback(int slot, out RenderGraphBufferReadback readback) => m_counts.Take(readback: out readback, slot: slot);
+    public void Submitted(int slot) => m_counts.Submitted(slot: slot);
+    public void Completed(int slot) => m_counts.Completed(slot: slot);
+    public void Abandoned(int slot) => m_counts.Abandoned(slot: slot);
 
-        if (!target.Prepared || (target.Tiles == 0)) {
-            readback = default;
-            return false;
-        }
-        target.Prepared = false;
-        m_results.Record(result: target, slot: slot);
-        readback = new RenderGraphBufferReadback(Version: target.Colours!, SourceOffsetBytes: target.Offset, SizeBytes: CounterBytes, Destination: target.Buffer!);
-        return true;
-    }
-    public void Submitted(int slot) => m_results.Submitted(slot: slot);
-    public void Completed(int slot) => m_results.Completed(slot: slot);
-    public void Abandoned(int slot) => m_results.Abandoned(slot: slot);
-
-    public void Dispose() {
-        if (m_disposed) { return; }
-        m_disposed = true;
-        foreach (var slot in m_slots) { slot.Buffer?.Dispose(); }
-    }
+    public void Dispose() => m_counts.Dispose();
 
     // A band's evaluations, read back: each of its tiles takes its share, at once when higher and by SdfGpuWorkRate.Fall
     // of the gap when lower.
-    private void Measure(Slot slot) {
-        if ((slot.Tiles <= 0) || ((slot.First + slot.Tiles) > m_tileCost.Length)) { return; }
-        slot.Buffer!.Read(destination: m_bytes);
+    private void Measure(ReadOnlySpan<byte> count, (int First, int Tiles) band) {
+        if ((band.Tiles <= 0) || ((band.First + band.Tiles) > m_tileCost.Length)) { return; }
 
-        var evaluations = BinaryPrimitives.ReadUInt64LittleEndian(source: m_bytes);
-        var share = Math.Max(1.0, ((double)evaluations / slot.Tiles));
+        var evaluations = BinaryPrimitives.ReadUInt64LittleEndian(source: count);
+        var share = Math.Max(1.0, ((double)evaluations / band.Tiles));
 
-        for (var tile = slot.First; (tile < (slot.First + slot.Tiles)); tile++) {
+        for (var tile = band.First; (tile < (band.First + band.Tiles)); tile++) {
             var old = m_tileCost[tile];
 
             m_tileCost[tile] = (((old <= 0.0) || (share >= old)) ? share : (old + ((share - old) * SdfGpuWorkRate.Fall)));
         }
         m_costliest = 0.0;
         foreach (var cost in m_tileCost) { m_costliest = Math.Max(m_costliest, cost); }
-        m_view.Report(report: new SdfFieldBandReport(Instance: m_context.Instance, Tiles: m_tileCost.Length, BandFirst: slot.First, BandTiles: slot.Tiles,
+        m_view.Report(report: new SdfFieldBandReport(Instance: m_context.Instance, Tiles: m_tileCost.Length, BandFirst: band.First, BandTiles: band.Tiles,
             Evaluations: evaluations, CostliestTile: m_costliest, Budget: m_view.EvaluationBudget));
-    }
-
-    private sealed class Slot {
-        public IGpuReadbackBuffer? Buffer;
-        public int First;
-        public int Tiles;
-        public string? Colours;
-        public ulong Offset;
-        public bool Prepared;
     }
 }

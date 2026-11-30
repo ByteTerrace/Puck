@@ -9,9 +9,13 @@
 [[vk::binding(7, 3)]] StructuredBuffer<uint> sdfFrameSampled : register(t7, space3);
 // The draw records sit in the region buffer at the words the cases name; binding 8 is that buffer again.
 [[vk::binding(8, 3)]] StructuredBuffer<uint> sdfMeshDraws : register(t8, space3);
+// The pose table: every case's draw is rigid, so each word is SDF_MESH_UNPOSED and the posed vertices (one stand-in
+// pair) are read by no draw.
+[[vk::binding(9, 3)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t9, space3);
+[[vk::binding(10, 3)]] StructuredBuffer<uint2> sdfMeshPosed : register(t10, space3);
 // The mesh hit door's bound admits every case's draw, a rejection counts nowhere, and the zero-initialized pose overlay
 // (a zero slot count) leaves every slot reading its own row.
-struct MotionPass { float4 previousView[6]; uint meshDraws; uint3 poseOverlay; };
+struct MotionPass { float4 previousView[6]; uint meshDraws; uint4 poseOverlay; };
 static MotionPass passGroup;
 void puckCountRejectedHit() {
 }

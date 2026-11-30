@@ -203,11 +203,11 @@ public sealed partial class SdfWorldPassesLawTests {
         Assert.True(condition: (program.Instances.Count > otherInstances));
         other.Tables!.UploadProgram(program: program);
         Assert.NotEqual(actual: passes.CounterOf(instance: SdfTestView.Instance)!.Revision, expected: beforeGrowth);
-        // The counter follows the residency's counts, apart from the glass slots, which are the view's own pool's (SdfGlassPool):
-        // a view with no glass holds the pool's one-slot floor.
+        // The counter follows the residency's counts, apart from the glass slots and the light pool's words, which are the
+        // view's own pools' (SdfGlassPool, SdfShadeLightPool): a view with no glass holds the glass pool's one-slot floor.
         var counted = passes.CounterOf(instance: SdfTestView.Instance)!.CountsAt(height: Extent, width: Extent);
 
-        Assert.Equal(actual: counted, expected: (other.CountsAt(height: Extent, width: Extent) with { GlassTiles = counted.GlassTiles }));
+        Assert.Equal(actual: counted, expected: (other.CountsAt(height: Extent, width: Extent) with { GlassTiles = counted.GlassTiles, ShadeLightPool = counted.ShadeLightPool }));
         Assert.Equal(actual: counted.GlassTiles, expected: 1UL);
 
         owned.Dispose();

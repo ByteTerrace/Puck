@@ -38,8 +38,10 @@ public sealed partial class SdfWorldTables {
     internal void CompleteScreenEmission(long sequence) => m_screenEmission.Publication.Complete(sequence: sequence);
     internal void WithdrawScreenEmission(long sequence) => m_screenEmission.Withdraw(sequence: sequence);
 
-    // Sizes each screen's range from its face's area, its peak luminance (SetScreenLuminance) and the frame's brightest
-    // exposure, after the frame's screens are bound and placed.
+    // Sizes each screen's range from its face's area, its peak luminance (SetScreenBrightness, WriteEmitterState) as its
+    // adaptation shows it at the frame's brightest exposure (SdfPhotometry.AdaptedLuminance, the luminance sdfFaceLight
+    // casts at), and that exposure, after the frame's screens are bound and placed. A face that follows the whole of the
+    // eye's adaptation casts what its picture shows, so its range is its face's own scale under every exposure.
     private void PackScreenReaches(SdfFrame frame) {
         var gain = frame.Exposure.BrightestGain;
         var surfaces = MemoryMarshal.Cast<byte, float>(span: m_screenSurfaceRegion.Contents);
@@ -48,11 +50,14 @@ public sealed partial class SdfWorldTables {
         foreach (var screen in BitWords.Members(mask: m_screenResident)) {
             var row = (screen * (ScreenSurfaceByteLength / sizeof(float)));
             var area = ((4f * surfaces[(row + 3)]) * surfaces[(row + 7)]);
-            var luminance = MemoryMarshal.Read<float>(source: mappings[(((screen * ScreenMappingStride) + ScreenBoundOffset) + (sizeof(float) * 2))..]);
+            var record = (screen * ScreenMappingStride);
+            var luminance = MemoryMarshal.Read<float>(source: mappings[((record + ScreenBoundOffset) + (sizeof(float) * 2))..]);
+            var adaptation = MemoryMarshal.Read<float>(source: mappings[(record + ScreenDisplayOffset)..]);
+            var shown = SdfPhotometry.AdaptedLuminance(adaptation: adaptation, exposure: gain, luminance: luminance);
 
             m_screenReach[screen] = ((m_screenFaces[screen] == SdfScreenFace.Opening)
                 ? float.PositiveInfinity
-                : SdfPhotometry.RangeOf(exposure: gain, weight: ((luminance * area) / MathF.PI)));
+                : SdfPhotometry.RangeOf(exposure: gain, weight: ((shown * area) / MathF.PI)));
             WriteScreenReach(screen: screen);
         }
     }

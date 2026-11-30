@@ -1,4 +1,5 @@
 import "../standard/contexts/tabletop"
+import "../standard/displays"
 import "../standard/inputs"
 import "shapes"
 import "gametable"
@@ -223,6 +224,7 @@ screens [
     halfDepth: 0.004
     round: 0
     luminance: 180nit
+    adaptation: displayAdaptation
     source: text(
       columns: 34,
       rows: 8,
