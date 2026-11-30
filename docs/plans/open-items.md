@@ -55,12 +55,6 @@ can act from this section and [Next](#next) alone.
      laws (item 11).
    - **The Linux bring-up partner** is on item 13's RADV spill question, one
      step at a time with a report after each.
-   - **The Antigravity crease lane** (`agy/crease`, in the main checkout's
-     `.tmp/wt/agy-crease`; brief in that worktree's scratch folder): a union
-     crease contoured as one clean line instead of a row of teeth
-     ([bake detail](#bake-detail)). It may have stopped on its quota. If it
-     has committed, merge `agy/crease` after a build. If it stopped with work
-     uncommitted, relaunch it from its worktree.
    - Ask each partner for its state with `SendMessage`, and merge what they
      have pushed.
 3. Run the [verification debts](#verification-debts) that run now, in one
