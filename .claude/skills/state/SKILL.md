@@ -245,8 +245,10 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   tick's rule budget on its slowest device is refused at load: the sheet's units
   are converted to time with each device profile's measured figures
   (`WorldDeviceProfile.Rules`, a `RuleCostCalibration` from `puck bench rules`),
-  and what recurs on every tick of play plus the dearest single change
-  (`RuleCostCalibration.Price`, `RuleTickPrice.Tick`) is compared with
+  and what recurs on every tick of play plus the dearest line's answer to the
+  changes one tick can bring (one in each swept family member, or at each moving
+  body for a per-body pose read: `RuleWorkContributor.IndependentChanges`,
+  `population.movingBodies`) (`RuleCostCalibration.Price`, `RuleTickPrice.Tick`) is compared with
   `simulation.rulePercent` of the tick period (`WorldRuleTimePricing`). Nothing
   reads the machine the check runs on, so the verdict is the same everywhere. A
   tick that runs over at run time spreads: once its charged firings pass the

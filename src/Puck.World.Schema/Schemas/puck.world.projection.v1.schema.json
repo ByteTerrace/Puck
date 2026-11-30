@@ -1821,6 +1821,12 @@
             "string",
             "null"
           ]
+        },
+        "movingBodies": {
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

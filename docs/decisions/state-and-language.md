@@ -1096,8 +1096,13 @@ machine defers identically and determinism holds.
 
 As built: the realistic tick is what recurs on every tick of play (lines judged
 in place or over a read that moves with time, and the firings motion drives)
-through the exclusion tree, plus the dearest answer any one line gives one
-change (`RuleCostCalibration.Price`). The allowance is the budget less the
+through the exclusion tree, plus the dearest answer any one line gives the
+changes a tick can bring: one change in each independent member of a swept row
+family, or at each body that moves when the line reads each body's own pose
+(`RuleCostCalibration.Price`). Charging one change once under-prices a world of
+independent instances playing at once, and charging a per-body pose read as
+recurring over-prices it by every resting body, since the due list judges only
+the bodies that moved. The allowance is the budget less the
 recurring judgements and host passes (`WorldRuleTimePricing.FiringAllowancePicoseconds`),
 and it meters firings alone, and only those that moved something or refused:
 those are the firings an in-place evaluation runs too, in the same order, so the

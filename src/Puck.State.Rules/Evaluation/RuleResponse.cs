@@ -49,6 +49,15 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
     /// (one change opens at least every member's binding there, and at most one member's bindings). So the dearest of
     /// them bounds them all.</summary>
     public bool PinsByMember { get; init; }
+    /// <summary>Gets how many of the changes <see cref="Judged"/> prices one at a time can land on the same tick. The
+    /// members of a row family a line sweeps (<see cref="CompiledRule.ForEachFamily"/>) are the independent instances
+    /// a world declares, such as twelve game stations each taking a move, so a change read under a member's own cells
+    /// can land at every member at once: at most the family's capacity, one change in each member's share of the
+    /// sweep. A fact that moves per binding (each body's own pose, <see cref="RuleCompileContext.FactMovesPerBinding"/>)
+    /// changes at every body that moves on the tick, at most the host's <see cref="RuleCompileContext.MovingBodies"/>.
+    /// A shared change opens every binding it reaches and counts once, and so does any other change in a sweep that is
+    /// not over members, whose bindings answer one source of change between them.</summary>
+    public long IndependentChanges { get; init; } = 1L;
     /// <summary>Gets the bindings of <see cref="Judged"/> judged on every tick of play whatever changes: every binding
     /// of a line judged in place or reading something that moves with time, and none of a line judged by change.</summary>
     public long RecurringJudged { get; init; }
@@ -111,6 +120,8 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
         // is woken whole, so the deadline judges every binding.
         var opened = 0L;
         var shared = false;
+        // Whether the line reads a fact that moves one binding at a time (RuleCompileContext.FactMovesPerBinding).
+        var perBody = false;
         // A sweep over a row family binds a member's keys: a move a member's bindings read whole (a family selection or
         // a cell under $member) opens that member's bindings, and a move of the cell under one $each key opens that
         // key's binding in every member. Any other sweep's own reads open one binding.
@@ -140,6 +151,13 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
         }
         foreach (var fact in needs.FacetFacts) {
             if (!context.FactRests(each: out var each, fact: fact)) {
+                // A fact versioned per binding (each body's own pose) is a change at the body that moved.
+                if (context.FactMovesPerBinding(fact: fact)) {
+                    perBody = true;
+                    opened = Math.Max(val1: opened, val2: 1L);
+
+                    continue;
+                }
                 moving ??= $"reads {fact}, which moves with time";
 
                 continue;
@@ -229,6 +247,12 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             Latching: latching,
             Why: $"{rest}; {fire}; one change opens {opened} of {multiplier} binding(s){(backlog ? $"; maxFirings={rule.MaxFirings} can leave bindings due, so every binding is judged" : string.Empty)}"
         ) {
+            IndependentChanges = (shared
+                ? 1L
+                : Math.Max(
+                    val1: ((rule.ForEachFamily is null) ? 1L : Math.Clamp(value: (multiplier / Math.Max(val1: 1L, val2: opened)), min: 1L, max: members.Capacity)),
+                    val2: (perBody ? Math.Clamp(value: context.MovingBodies, min: 1L, max: Math.Max(val1: 1L, val2: multiplier)) : 1L)
+                )),
             PinsByMember = ((rule.ForEachFamily is not null) && !shared && (deadline is null) && (judgedAtRest == 0L) && (firedAtRest == 0L) && (opened <= members.Capacity)),
             RecurringFired = (motionFires ? fired : 0L),
             RecurringJudged = ((moving is not null) ? multiplier : 0L),
@@ -466,7 +490,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             return true;
         }
         foreach (var fact in needs.FacetFacts) {
-            if (!context.FactRests(each: out _, fact: fact)) {
+            if (!context.FactRests(each: out _, fact: fact) && !context.FactMovesPerBinding(fact: fact)) {
                 return true;
             }
         }

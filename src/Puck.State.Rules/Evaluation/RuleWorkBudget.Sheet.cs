@@ -118,6 +118,9 @@ public readonly record struct RuleWorkContributor(
     /// <summary>Gets the bindings of <see cref="Judged"/> judged on every tick of play whatever changes
     /// (<see cref="RuleResponse.RecurringJudged"/>).</summary>
     public long RecurringJudged { get; init; }
+    /// <summary>Gets how many changes like the one <see cref="Judged"/> prices can land on the same tick, one in each
+    /// independent share of the sweep (<see cref="RuleResponse.IndependentChanges"/>).</summary>
+    public long IndependentChanges { get; init; } = 1L;
     /// <summary>Gets the firings of <see cref="Firings"/> that recur on every tick of play
     /// (<see cref="RuleResponse.RecurringFired"/>).</summary>
     public long RecurringFirings { get; init; }
@@ -324,6 +327,7 @@ public static partial class RuleWorkBudget {
             WorstFirings: capped,
             WorstUnits: ((cost.Setup + (multiplier * cost.Check)) + (capped * cost.Effects))
         ) {
+            IndependentChanges = response.IndependentChanges,
             RecurringFirings = response.RecurringFired,
             RecurringJudged = response.RecurringJudged,
             RecurringSetupUnits = ((response.RecurringJudged == 0L) ? RuleWork.Zero : Setup(judged: response.RecurringJudged)),

@@ -6840,6 +6840,7 @@ export type WorldBodiesDefaults = {
   sleepAfterSeconds?: number;
   seatPose?: WorldSeatSpawnPose | null;
   localTimeRate?: string | null;
+  movingBodies?: number | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";
