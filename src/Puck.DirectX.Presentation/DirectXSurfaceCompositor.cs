@@ -174,16 +174,18 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
 
     /// <summary>Selects the display refreshes each following Vsync present waits for, then blocks until the swap chain's
     /// frame-latency waitable accepts another frame: until at most one presented frame is still queued, or
-    /// 100 milliseconds have passed. The wait services the calling thread's registered work meanwhile
-    /// (<see cref="HostWaits.PaceOn"/>), as the host's timer wait does.</summary>
+    /// 100 milliseconds have passed. The wait services the calling thread's registered work meanwhile, within
+    /// <paramref name="serviceFor"/> (<see cref="HostWaits.PaceOn"/>), as the host's
+    /// timer wait does.</summary>
     /// <param name="refreshesPerPresent">The refreshes each present waits for, at most
     /// <see cref="ISwapChainPacing.MaxRefreshesPerPresent"/>; zero asks for no pacing.</param>
+    /// <param name="serviceFor">The time within which the wait may run the calling thread's registered work.</param>
     /// <returns><see langword="true"/> when the waitable paced this iteration; <see langword="false"/> when no pacing was
     /// asked for, no swap chain exists, the present mode is not <see cref="PresentMode.Vsync"/>, a wait already returned
     /// since the last present, or the bound passed.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="refreshesPerPresent"/> is above
     /// <see cref="ISwapChainPacing.MaxRefreshesPerPresent"/>.</exception>
-    public bool TryWaitForFrame(uint refreshesPerPresent) {
+    public bool TryWaitForFrame(uint refreshesPerPresent, TimeSpan serviceFor) {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(
             other: ISwapChainPacing.MaxRefreshesPerPresent,
             value: refreshesPerPresent
@@ -206,7 +208,7 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
             return false;
         }
 
-        return WaitForFrameAccepted(serviced: true);
+        return WaitForFrameAccepted(serviceFor: serviceFor);
     }
 
     /// <summary>Gets what the swap chain presents, its format and color space, or <see langword="null"/> while no swap
@@ -572,13 +574,36 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
             // DISJOINT/no-vsync case (e.g. tearing presents at sync interval 0).
             var advanced = (statistics.PresentCount != m_lastPresentCount);
 
+            swapChain->GetLastPresentCount(pLastPresentCount: out var issued);
+            // What the display showed since the last confirmed present: each confirmed present takes its sync interval of
+            // refreshes, and a refresh past that showed no new frame. A frame beyond the one shown already presented then
+            // (two or more issued and not yet shown at the last read: the one just presented and one ahead of it) puts
+            // the repeat on the GPU or the compositor, not on the host.
+            if (advanced && m_displayKnown && (statistics.SyncQPCTime > 0L)) {
+                var presents = ((long)unchecked(statistics.PresentCount - m_lastPresentCount));
+                var refreshes = ((long)unchecked(statistics.PresentRefreshCount - m_lastPresentRefreshCount));
+
+                // A swap chain recreated since the last read numbers its presents afresh, which reads as a wrap.
+                if ((presents < 1024L) && (refreshes < (1L << 20))) {
+                    m_presentation.RecordDisplayed(presents: presents, queued: m_frameQueuedAhead, repeated: (refreshes - (presents * Math.Max(val1: 1u, val2: m_syncInterval))));
+                }
+            }
+            m_displayKnown = (statistics.SyncQPCTime > 0L);
+            m_frameQueuedAhead = (unchecked(issued - statistics.PresentCount) >= 2u);
+            m_lastPresentRefreshCount = statistics.PresentRefreshCount;
             m_lastPresentCount = statistics.PresentCount;
             m_lastPresentQpcTicks = statistics.SyncQPCTime;
             m_presentTimingAvailable = (advanced && (statistics.SyncQPCTime > 0L));
         } catch {
             m_presentTimingAvailable = false;
+            m_displayKnown = false;
         }
     }
+    // The refresh the last confirmed present was shown on, whether the statistics it came from were usable, and whether a
+    // frame beyond the one shown was already presented then (CapturePresentTiming).
+    private uint m_lastPresentRefreshCount;
+    private bool m_displayKnown;
+    private bool m_frameQueuedAhead;
     // The tearing modes timestamp the waitable's signal: GetFrameStatistics has no vblank sync point at sync interval 0.
     private bool TimesFromWaitable => (PresentMode.Immediate == m_presentMode) || (PresentMode.Adaptive == m_presentMode);
 
@@ -588,19 +613,23 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
     // the inter-sample delta, so the constant offset cancels. A timeout (stalled/occluded pipeline) reports no sample.
     // A waitable swap chain starts signaled (its initial latency credit), so the first wait returns before any present;
     // consumers read m_lastPresentCount as a delta, so that one sample is harmless.
-    // With `serviced`, the wait is the host's pacer wait between a present and the next iteration (TryWaitForFrame): it
-    // services the pump thread's registered work while it sleeps (HostWaits.PaceOn), so background GPU work that
-    // completes or is offered while the display holds the next frame back is taken up then, not at the next frame's pump.
+    // With `serviceFor` above zero, the wait is the host's pacer wait between a present and the next iteration
+    // (TryWaitForFrame): it services the pump thread's registered work while it sleeps, until `serviceFor` from now
+    // (HostWaits.PaceOn), so background GPU work that completes or is offered while the display holds the next frame back
+    // is taken up then, not at the next frame's pump, and none of it runs past the refresh the host expects the frame on.
     // A wait inside an iteration (BeginFrame) services nothing.
-    private bool WaitForFrameAccepted(bool serviced = false) {
+    private bool WaitForFrameAccepted(TimeSpan serviceFor = default) {
         if (m_frameLatencyWaitable.IsNull) {
             return false;
         }
 
-        if (serviced && (m_frameLatencyWaitHandle is { } handle)) {
+        if ((serviceFor > TimeSpan.Zero) && (m_frameLatencyWaitHandle is { } handle)) {
+            var now = Stopwatch.GetTimestamp();
+
             m_frameAccepted = HostWaits.PaceOn(
-                deadlineTimestamp: (Stopwatch.GetTimestamp() + ((FrameLatencyWaitTimeoutMilliseconds * Stopwatch.Frequency) / 1000L)),
+                deadlineTimestamp: (now + ((FrameLatencyWaitTimeoutMilliseconds * Stopwatch.Frequency) / 1000L)),
                 handle: handle,
+                serviceDeadlineTimestamp: (now + ((long)(serviceFor.TotalSeconds * Stopwatch.Frequency))),
                 time: TimeProvider.System
             );
         } else {
@@ -723,6 +752,7 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
         m_swapChainFlags = DxgiSwapChainFlagFrameLatencyWaitableObject;
         m_presentFlags = 0;
         m_frameAccepted = false;
+        m_displayKnown = false;
 
         PInvoke.CreateDXGIFactory2<IDXGIFactory4>(
             Flags: default,
