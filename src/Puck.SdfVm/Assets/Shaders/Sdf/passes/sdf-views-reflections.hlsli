@@ -42,7 +42,14 @@ uint4 sdfViewsReflectionPack(SdfReflectAnswer answer, uint normalWord, float pla
     return uint4(sdfReflectAnswerPack(answer), normalWord, asuint(plane));
 }
 
-#if !defined(SDF_VIEWS_REFLECTIONS_PASS)
+// The passes that write records read none.
+#if !defined(SDF_VIEWS_REFLECTIONS_PASS) && !defined(SDF_GLASS_REFLECTIONS_PASS)
+// The record of a cell, by its index: the views' records, unless the includer reads records of its own laid out alike
+// (the glass shading pass's, passes/sdf-glass-stage.hlsli).
+#if !defined(sdfReflectionRecordAt)
+#define sdfReflectionRecordAt(cell) sdfViewsReflections[(cell)]
+#endif
+
 // What the reflection records answer at a pixel: the shares of the reflection the colour the rays reached (`hit`) and the
 // open sky (`open`) answer, and the colour weighed by its share. `kept` is false where no record answers (a view whose
 // fragment holds no reflection pass, or no cell on the pixel's surface), and the volume's reflection stands whole.
@@ -105,7 +112,7 @@ SdfViewsScreenRead sdfViewsScreenRead(SdfPixel p, float3 surfacePoint, float3 no
             continue;
         }
 
-        uint4 record = sdfViewsReflections[sdfViewsReflectionCell(uint2(cell), p.viewIndex, cellEdge)];
+        uint4 record = sdfReflectionRecordAt(sdfViewsReflectionCell(uint2(cell), p.viewIndex, cellEdge));
 
         if (record.z == SDF_VISIBILITY_ZERO_NORMAL) {
             continue;
@@ -149,16 +156,19 @@ bool sdfViewsReflectionReadsSky(SdfViewsScreenRead read, SdfReflectionShare shar
     }
     return ((read.open != 0.0) || ((share.sky != 0.0) && (saturate(1.0 - (read.hit + read.open)) != 0.0)));
 }
-// The environment a views pixel reflects: the volume's reflection (`share`, sdfViewsReflectionShare) where no ray answers
-// it, the colour the rays reached on screen and the open sky (`sky`, worldEnvironmentReflection) by the shares the records
-// hold. `sky` may be zero when sdfViewsReflectionReadsSky is false.
-float3 sdfViewsScreenReflection(SdfViewsScreenRead read, SdfReflectionShare share, float3 sky) {
-    float3 fallback = ((sky * share.sky) + share.added);
-
+// The environment a pixel reflects where the records answer `read`: `fallback`, the reflection the volume gives where no
+// ray answers, under the colour the rays reached and the open sky (`sky`) by the shares the records hold.
+float3 sdfViewsScreenOver(SdfViewsScreenRead read, float3 fallback, float3 sky) {
     if (!read.kept) {
         return fallback;
     }
     return (((fallback * saturate(1.0 - (read.hit + read.open))) + read.color) + (sky * read.open));
+}
+// The environment a views pixel reflects: the volume's reflection (`share`, sdfViewsReflectionShare) where no ray answers
+// it, the colour the rays reached on screen and the open sky (`sky`, worldEnvironmentReflection) by the shares the records
+// hold. `sky` may be zero when sdfViewsReflectionReadsSky is false.
+float3 sdfViewsScreenReflection(SdfViewsScreenRead read, SdfReflectionShare share, float3 sky) {
+    return sdfViewsScreenOver(read, ((sky * share.sky) + share.added), sky);
 }
 #endif
 

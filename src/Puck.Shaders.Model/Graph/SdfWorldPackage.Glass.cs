@@ -37,10 +37,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The glass shading pass's indirect dispatch arguments as the glass tiles pass writes them: a record of
     /// three group counts for each job of the pass's plan, a job of tiles past the listed count dispatching nothing.</summary>
     public const string GlassArgumentsWritten = "sdfGlassArgumentsRW";
-    /// <summary>The glass reflections, in a fragment that reflects: what the screen-space mirror ray off each render
-    /// pixel's nearest pane face answered, two words a pixel row-major over the render extent
-    /// (<c>frame/sdf-reflection-answer.hlsli</c> owns the packing), which the glass shading pass traces in its first
-    /// dispatch (<c>passes/sdf-glass-reflections.comp.hlsl</c>) and reads as it shades.</summary>
+    /// <summary>The glass reflections, in a fragment that reflects: records laid out as the views' reflection records
+    /// (<see cref="ViewsReflections"/>), at their cell, each what the screen-space mirror ray off its representative
+    /// pixel's nearest pane face answered, which the glass shading pass traces in its first dispatch
+    /// (<c>passes/sdf-glass-reflections.comp.hlsl</c>) and reads as views read theirs as it shades.</summary>
     public const string GlassReflectionsWritten = "sdfGlassReflectionsRW";
     /// <summary>The pass-group value holding the glass shading plan's jobs: the tiles one job dispatches at most, and the
     /// jobs it records, which the glass tiles pass writes the arguments of and the shading pass dispatches.</summary>
@@ -313,9 +313,9 @@ public static partial class SdfWorldPackage {
                 ),
                 // A record of three group counts a job, and a job holds at least one tile.
                 Buffer(count: PerTile(pixels: visibility.Count!, elements: 3, perViewport: false), name: Parts.GlassArguments, sizeBytes: null, strideBytes: sizeof(uint)),
-                // Two words a render pixel, laid row-major over the extent, which the tiles' count covers.
+                // Laid out as the views' records, at their cell (ReflectionCellOf reads it back from the allocation).
                 .. (reflected
-                    ? [Buffer(count: PerTile(pixels: visibility.Count!, elements: (2 * GlassTilePixels), perViewport: false), name: Parts.GlassReflections, sizeBytes: null, strideBytes: sizeof(uint))]
+                    ? [fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Reflections)) with { Name = Parts.GlassReflections }]
                     : Array.Empty<ShaderPipelineResource>()),
                 .. (temporal
                     ? new[] {

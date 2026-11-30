@@ -388,6 +388,12 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     float3 previousPoint;
     float2 previousPixel;
 
+    // A mirror ray leaves its surface's front side, so it reaches nothing on or behind that surface's tangent plane: a hit
+    // there is the march resolving, within an occluder's thickness, onto what the screen shows behind the surface itself,
+    // never something the surface reflects.
+    if (dot((hitPoint - surface), normal) <= 0.0) {
+        return none;
+    }
     // An open ray above was answered by the current frame. Only a surface hit needs the preceding camera's colour.
     if (passGroup.historyFrames == 0u || passGroup.previousView[0].w == 0.0 ||
         !sdfVisibilityHit(hitVisibility) || (dot(hitNormal, direction) > 0.0) ||

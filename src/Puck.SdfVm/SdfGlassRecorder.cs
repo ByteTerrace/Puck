@@ -38,6 +38,9 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     // each negative in one that does not: the glass reflections the pass writes, and the mesh target, the reflection
     // pyramid and the prefiltered history colour it reads.
     private readonly int m_reflectionsOutput;
+    // The edge, in render pixels, of the cell one of the pass's mirror rays serves, the views' own; zero where it traces
+    // none.
+    private readonly uint m_reflectionCell;
     private readonly int m_meshTargetInput;
     private readonly int m_reflectionDepthInput;
     private readonly int m_reflectionColorInput;
@@ -66,6 +69,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         var inputs = LocalNames(pass: context.Pass, part: SdfWorldPackage.Parts.GlassShade, ports: context.Inputs);
 
         m_reflectionsOutput = Array.IndexOf(array: outputs, value: SdfWorldPackage.Parts.GlassReflections);
+        m_reflectionCell = ((m_reflectionsOutput >= 0) ? SdfWorldPackage.ReflectionCellOf(records: context.Outputs[m_reflectionsOutput]) : 0u);
         m_meshTargetInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.MeshTarget);
         m_reflectionDepthInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.ReflectionDepth);
         m_reflectionColorInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.ReflectionColor);
@@ -115,7 +119,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         // reads its hit from the history planes, which follow the output extent.
         var reflects = (m_reflectionsOutput >= 0);
 
-        ShaderParameterWriter.WriteUInt32(recording.PassBlock, ScreenReflectionsOffset, (reflects ? 1u : 0u));
+        ShaderParameterWriter.WriteUInt32(recording.PassBlock, ScreenReflectionsOffset, m_reflectionCell);
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ReflectionStepsOffset, (reflects ? (uint)(frame.Settings.Reflections?.Steps ?? 0) : 0u));
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ViewsRateOffset + (2 * sizeof(uint)), (reflects ? recording.FrameWidth : 0u));
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ViewsRateOffset + (3 * sizeof(uint)), (reflects ? recording.FrameHeight : 0u));

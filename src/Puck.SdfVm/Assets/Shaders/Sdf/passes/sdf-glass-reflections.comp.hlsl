@@ -1,12 +1,14 @@
 // The glass reflections (SdfKernel.GlassReflections), which the glass shading pass records before it shades, on the
-// glass interface and over the same tile list and indirect arguments (SdfGlassRecorder): a group for each listed tile, a
-// lane a pixel. A pixel whose nearest pane face lies before its opaque hit traces that face's mirror ray, about the face's
-// geometric normal, through the views' screen-space march (frame/sdf-reflection-march.hlsli), where the face's Fresnel
-// times its glossiness returns enough to show, and writes what the screen answered into the glass reflections
-// (frame/sdf-reflection-answer.hlsli), which the shading reads for the face (sdfGlassScreenReflection). Every other pixel
-// of the tile writes no share. Tracing in its own kernel keeps the march's registers out of the shading's, so the shading
-// runs as wide as it does without it.
+// glass interface and over the same tile list and indirect arguments (SdfGlassRecorder): a group for each listed tile.
+// They are cells of passGroup.screenReflections render pixels a side laid out as the views' reflection records
+// (passes/sdf-views-reflections.hlsli), each traced this frame from its representative pixel (sdfViewsReflectionPhase),
+// and the shading reads a pixel's nearest cells as views read theirs (sdfViewsScreenRead). A representative whose nearest
+// pane face lies before its opaque hit traces that face's mirror ray, about the face's geometric normal, through the views'
+// screen-space march (frame/sdf-reflection-march.hlsli), where the face's Fresnel times its glossiness returns enough to
+// show and the ray runs away from the eye. A ray toward the eye leaves the screen behind the camera, where the march can
+// find nothing the screen shows, so it costs nothing and the volume answers it.
 #define SDF_DYNAMIC_TRANSFORMS
+#define SDF_GLASS_REFLECTIONS_PASS
 #include "../isa/sdf-glass.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-visibility.hlsli"
@@ -18,17 +20,20 @@
 #include "../frame/sdf-glass-tiles.hlsli"
 #include "../frame/sdf-pixel.hlsli"
 #include "../frame/sdf-reflection-march.hlsli"
+#include "sdf-views-reflections.hlsli"
 
 // The glass shading pass's detail row for the rays traced (SdfGlassRecorder.WorkDetails, in its order).
 static const uint SdfGlassReflectionRaysDetail = 5u;
+// The lanes of a group, which take a listed tile's cells in turn.
+static const uint SdfGlassReflectionLanes = 16u;
 
-// What the screen answers of the mirror ray off the pixel's nearest pane face, at the stored light scale; no share where
-// the pixel shows no pane before its opaque hit or the face returns too little to show.
-SdfReflectAnswer sdfGlassReflectionAt(uint2 pixel, uint2 extent, out uint rays) {
-    SdfReflectAnswer none = sdfReflectAnswer(float3(0.0, 0.0, 0.0), 0.0, 0.0);
+// The record of the cell whose representative is `pixel`: what the screen answers of the mirror ray off its nearest pane
+// face, at the stored light scale, with the face's normal and tangent plane; empty, which no pixel reads, where the pixel
+// shows no pane before its opaque hit, the face returns too little to show or its ray runs toward the eye.
+uint4 sdfGlassReflectionTrace(uint2 pixel, uint2 extent, inout uint rays) {
+    uint4 none = uint4(0u, 0u, SDF_VISIBILITY_ZERO_NORMAL, 0u);
 
-    rays = 0u;
-    if ((passGroup.screenReflections == 0u) || !sdfDebugComposesFinal(passGroup.debugMode)) {
+    if (!sdfDebugComposesFinal(passGroup.debugMode)) {
         return none;
     }
 
@@ -59,7 +64,7 @@ SdfReflectAnswer sdfGlassReflectionAt(uint2 pixel, uint2 extent, out uint rays) 
     float glossy = sdfReflectGlossy(material.roughness);
     float3 direction = reflect(rayDirection, face);
 
-    if (((glossy * fresnel) < SdfReflectLeast) || (dot(direction, face) <= 0.0)) {
+    if (((glossy * fresnel) < SdfReflectLeast) || (dot(direction, face) <= 0.0) || (dot(direction, view.forward.xyz) < 0.0)) {
         return none;
     }
 
@@ -67,12 +72,13 @@ SdfReflectAnswer sdfGlassReflectionAt(uint2 pixel, uint2 extent, out uint rays) 
     float footprint = ((2.0 * view.right.w) / max(float(extent.y), 1.0));
 
     sdfCurrentViewRows(rows);
-    rays = 1u;
-    return sdfReflectAlong(rows, view, 0u, surfacePoint, face, direction, (footprint * t), material.roughness, glossy, worldFarDistance(view));
+    rays++;
+    return sdfViewsReflectionPack(sdfReflectAlong(rows, view, 0u, surfacePoint, face, direction, (footprint * t), material.roughness, glossy,
+        worldFarDistance(view)), sdfVisibilityPackNormal(face), dot((surfacePoint - view.position.xyz), face));
 }
 
-[numthreads(8, 8, 1)]
-void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
+[numthreads(16, 1, 1)]
+void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint2 extent = passGroup.imageExtent;
     uint words;
     uint stride;
@@ -86,15 +92,28 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
         return;
     }
 
-    uint2 pixel = sdfGlassTilePixel(tile, place, extent);
+    uint cellEdge = max(passGroup.screenReflections, 1u);
+    uint cellsAcross = (SDF_GLASS_TILE_EDGE / cellEdge);
+    uint2 firstCell = (sdfGlassTilePixel(tile, 0u, extent) / cellEdge);
+    uint2 phase = sdfViewsReflectionPhase(passGroup.historyFrames, cellEdge);
     uint rays = 0u;
 
-    if (all(pixel < extent)) {
-        uint word = sdfReflectAnswerWord(pixel, extent);
-        uint2 packed = sdfReflectAnswerPack(sdfGlassReflectionAt(pixel, extent, rays));
+    for (uint index = lane; (index < (cellsAcross * cellsAcross)); index += SdfGlassReflectionLanes) {
+        uint2 cell = (firstCell + uint2((index % cellsAcross), (index / cellsAcross)));
 
-        sdfGlassReflectionsRW[word] = packed.x;
-        sdfGlassReflectionsRW[word + 1u] = packed.y;
+        if (any((cell * cellEdge) >= extent)) {
+            continue;
+        }
+
+        // The cell's representative this frame, or its last pixel along an axis the extent cuts short.
+        uint2 pixel = min(((cell * cellEdge) + phase), (extent - 1u));
+        uint4 record = sdfGlassReflectionTrace(pixel, extent, rays);
+        uint word = (4u * sdfViewsReflectionCell(cell, 0u, cellEdge));
+
+        sdfGlassReflectionsRW[word] = record.x;
+        sdfGlassReflectionsRW[word + 1u] = record.y;
+        sdfGlassReflectionsRW[word + 2u] = record.z;
+        sdfGlassReflectionsRW[word + 3u] = record.w;
     }
     if (WaveActiveAnyTrue(rays != 0u)) {
         puckCountDetail(SdfGlassReflectionRaysDetail, rays, 0u, 0u, 0u, 0u);
