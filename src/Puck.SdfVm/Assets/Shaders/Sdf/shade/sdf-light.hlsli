@@ -208,12 +208,12 @@ float sdfShadowRoleAnswer(SdfShadeSurface surface, int role, int lightIndex, boo
     if ((role < 0) || !surface.cascaded) {
         return sdfLightProbeAnswer(surface, lightIndex, traced, known);
     }
-    if (sdfComponent(surface.shadowMeasured, (uint)role) == 0.0) {
+    if (puckComponent(surface.shadowMeasured, (uint)role) == 0.0) {
         return 0.0;
     }
 
-    float cascade = sdfComponent(surface.shadowVisibility, (uint)role);
-    float coverage = sdfComponent(surface.shadowVisibility, ((uint)role + SDF_SHADOW_ROLES));
+    float cascade = puckComponent(surface.shadowVisibility, (uint)role);
+    float coverage = puckComponent(surface.shadowVisibility, ((uint)role + SDF_SHADOW_ROLES));
 
     return ((coverage >= 1.0) ? cascade : lerp(sdfLightProbeAnswer(surface, lightIndex, traced, known), cascade, coverage));
 }
@@ -256,7 +256,7 @@ SdfLightShadowing sdfLightShadowingOf(int lightIndex) {
     [loop]
     for (uint shadowSlot = 0u; shadowSlot < SDF_MAX_SHADOW_SLOTS; shadowSlot++) {
         if (shadowSlot >= worldShadowStableCount()) { break; }
-        if (lightIndex == sdfComponent(passGroup.shadowSlots, shadowSlot)) {
+        if (lightIndex == puckComponent(passGroup.shadowSlots, shadowSlot)) {
             shadowing.kind = SdfLightShadowedSlotted;
             shadowing.role = worldShadowRoleOfSlot((int)shadowSlot);
             return shadowing;
@@ -293,7 +293,7 @@ float3 sdfLightTransmission(SdfShadeSurface surface, SdfLightShadowing shadowing
         return float3(1.0, 1.0, 1.0);
     }
 
-    float coverage = saturate(sdfComponent(surface.shadowVisibility, SDF_SHADOW_ROLES));
+    float coverage = saturate(puckComponent(surface.shadowVisibility, SDF_SHADOW_ROLES));
 
     return lerp(float3(1.0, 1.0, 1.0), surface.shadowTint, (coverage * (1.0 - shadowing.weight)));
 }
@@ -451,7 +451,7 @@ uint4 sdfClusterNarrowOccluders(uint lane, uint4 viewOccluders,
         uint word = (occluder / 32u);
         uint bit = (1u << (occluder % 32u));
 
-        if ((sdfComponent(viewOccluders, word) & bit) == 0u) {
+        if ((puckComponent(viewOccluders, word) & bit) == 0u) {
             continue;
         }
 

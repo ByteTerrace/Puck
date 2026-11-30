@@ -34,29 +34,20 @@ public sealed partial class ShaderPipelineRenderNode {
                 resource: resource,
                 slot: slot
             ));
-    // Clears the instances the plan says a pass reads before any pass writes them: every instance of a zero-initialized
-    // storage no pass writes, and for history a pass rewrites, the instance the first frame reads as the previous one.
-    // An instance already cleared or written holds contents, including history carried from a replaced graph, and is
-    // not cleared.
-    private void InitializeResources(nint command, IGpuRecorder recorder, int slot) {
+    // Clears every instance of a zero-initialized storage the plan says a pass reads before any pass writes it: one no
+    // pass writes, and history, whose writer may rewrite only part of an instance before a later frame reads it as the
+    // previous one (ShaderPipelineClear.EveryInstance). An instance already cleared or written holds contents, including
+    // history carried from a replaced graph, and is not cleared.
+    private void InitializeResources(nint command, IGpuRecorder recorder) {
         if (!m_initializationPending) {
             return;
         }
         foreach (var resource in m_resources) {
-            var clear = resource.Storage.Clear;
-
-            if (clear == ShaderPipelineClear.None) {
+            if (resource.Storage.Clear == ShaderPipelineClear.None) {
                 continue;
             }
             for (var instance = 0; (instance < resource.Count); instance++) {
-                if (
-                    resource.Initialized[instance] ||
-                    ((clear == ShaderPipelineClear.PreviousInstance) && (instance != HistoryIndex(
-                        previous: true,
-                        resource: resource,
-                        slot: slot
-                    )))
-                ) {
+                if (resource.Initialized[instance]) {
                     continue;
                 }
                 RecordBarrier(
@@ -367,7 +358,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 continue;
             }
             // Graphics writers run every submission; retain their installed attachment offset when Reset zeros the
-            // frame counter. Initialization clears the selected previous instance before it is read again.
+            // frame counter. Initialization clears every instance before either is read again.
             resource.HistoryLatest = (((resource.HistoryLatest + resource.Count) - ((int)(m_frame % ((ulong)resource.Count)))) % resource.Count);
             resource.HistoryWriting = false;
             for (var instance = 0; (instance < resource.Count); instance++) {

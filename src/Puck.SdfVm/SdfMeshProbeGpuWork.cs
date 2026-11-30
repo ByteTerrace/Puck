@@ -678,7 +678,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // The slot's buffers are the service's, which reserves them: every one the job holds, its readback included, is
         // asked for here, then the client's own caches, before anything consumes state (the feedback region's copy), so a
         // job the device has no room for is handed back whole.
-        var originTable = recording.HostBuffer(part: "origins", bytes: (ulong)query.Origins.Length * 16, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Exact);
+        var originBytes = (ulong)query.Origins.Length * 16;
+        var originTable = recording.HostBuffer(part: "origins", bytes: originBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         var hits = recording.DeviceBuffer(part: "hits", bytes: bytes + 4 + partialBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         var identities = recording.DeviceBuffer(part: "identities", bytes: 8, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         var input = compute ? recording.HostBuffer(part: "input", bytes: (ulong)MemoryMarshal.AsBytes(query.Input.Span).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
@@ -714,7 +715,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         Bind(SdfKernelInterfaces.ProbeScene, m_sceneStore!.Buffer, 4);
         Bind(SdfWorldPackage.MeshRegion, query.Meshes!, 4);
-        Bind(SdfKernelInterfaces.ProbeOrigins, originTable, 16);
+        Bind(SdfKernelInterfaces.ProbeOrigins, originTable, 16, sizeBytes: originBytes);
         Bind(SdfKernelInterfaces.ProbeDirections, m_directions, 16);
         Bind(SdfKernelInterfaces.ProbeHitsWritten, hits, 4, written: true);
         if (compute) {
@@ -824,12 +825,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (query.Commits) { RecordCommit(query: query, recorder: recorder, command: command); }
         }
 
-        void Bind(string name, IGpuBuffer buffer, uint stride, bool written = false) {
+        void Bind(string name, IGpuBuffer buffer, uint stride, bool written = false, ulong? sizeBytes = null) {
+            var boundBytes = (sizeBytes ?? buffer.SizeBytes);
             var resource = SdfKernelInterfaces.ResourceOf(layout, name);
-            m_gpu.Bindings.WriteBuffer(binding: resource.Binding, bufferHandle: buffer.BufferHandle, bufferSize: buffer.SizeBytes,
+            m_gpu.Bindings.WriteBuffer(binding: resource.Binding, bufferHandle: buffer.BufferHandle, bufferSize: boundBytes,
                 descriptorSetHandle: set, elementStride: stride, kind: written ? GpuBindingKind.ReadWriteBuffer : GpuBindingKind.ReadOnlyBuffer);
             if (top is not null) {
-                m_gpu.Bindings.WriteBuffer(binding: SdfKernelInterfaces.ResourceOf(raysLayout, name).Binding, bufferHandle: buffer.BufferHandle, bufferSize: buffer.SizeBytes,
+                m_gpu.Bindings.WriteBuffer(binding: SdfKernelInterfaces.ResourceOf(raysLayout, name).Binding, bufferHandle: buffer.BufferHandle, bufferSize: boundBytes,
                     descriptorSetHandle: raysSet, elementStride: stride, kind: written ? GpuBindingKind.ReadWriteBuffer : GpuBindingKind.ReadOnlyBuffer);
             }
         }

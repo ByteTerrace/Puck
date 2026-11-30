@@ -19,19 +19,6 @@ struct SdfMaterialData {
     float3 fill;
     float3 bleed;
     float receive;
-    float4 insetOriginDepth;
-    float4 insetRotation;
-    float4 paintControls; // ior, stop count, softness, modulation amplitude
-    float4 paintModulation; // frequency, seed bits, bleed green/blue
-    float4 paintStops[4]; // color, radius
-    float4 weathering; // edge, lines, settle, reach
-    float4 weatheringControls; // seed bits, scale, floor, lane
-    float4 underColorThreshold[2];
-    float4 underResponse[2]; // roughness, metal, octave ratio (stage 0) or reveal softness (stage 1), pattern X/Y
-    float3 deposit;
-    float4 depositResponse; // roughness, metal, pattern Z, noise coverage
-    float2 weatheringOctave; // second octave's frequency ratio and gain; a zero gain reads a single octave
-    float4 weatheringTurn; // the pattern lattice's turn, a unit quaternion (x, y, z, w)
     uint paintFirst; // the vector of the material's first paint (SdfAppearance.PackPaint)
     uint paintCount; // its paints, drawn in order
     uint emissiveLane; // the render lane scaling emissive, plus one; 0 keeps the static emissive
@@ -45,18 +32,44 @@ struct SdfMaterialData {
     float contactCoverage;
     // The material's own style mode (SdfToon, row 22): zero inherits the world's default (sdfToonStyled).
     float toonMode;
-    // The flow layer (SdfFlow, rows 27 to 30; sdfApplyFlow): the velocity and the pattern's frequency (a zero frequency
-    // says no flow); the stretch along the flow, the cycles the flow clock's period holds, the tilt and the coverage; the
-    // revealed colour and the coverage's softness; the revealed roughness and metal, the seed and the control word (the
-    // lane plus one in SDF_FLOW_LANE_MASK, SDF_FLOW_WORLD_FRAME for a world-space velocity).
-    float4 flowVelocity;
-    float4 flowShape;
-    float4 flowColor;
-    float2 flowResponse;
-    uint flowSeed;
-    uint flowControl;
-    float4 flowRegion;
-    float3 flowRegionVelocity;
+};
+
+// A material's layers, each loaded by its own layer where it runs (sdfMaterialInsetLoad, sdfMaterialWeatheringLoad,
+// sdfMaterialFlowLoad) rather than with the material, so no layer's rows are live across another layer or the light walk:
+// a views kernel's registers are set by what is live at once. A material the table does not hold has no layer.
+// The inset (rows 4 to 11): its plane's origin and depth, its turn, the paint's controls, modulation and stops.
+struct SdfMaterialInset {
+    float4 originDepth;
+    float4 rotation;
+    float4 controls; // ior, stop count, softness, modulation amplitude
+    float4 modulation; // frequency, seed bits, bleed green/blue
+    float4 stops[4]; // color, radius
+};
+// The weathering (rows 12 to 19 and 26).
+struct SdfMaterialWeathering {
+    float4 weathering; // edge, lines, settle, reach
+    float4 controls; // seed bits, scale, floor, lane
+    float4 underColorThreshold[2];
+    float4 underResponse[2]; // roughness, metal, octave ratio (stage 0) or reveal softness (stage 1), pattern X/Y
+    float3 deposit;
+    float4 depositResponse; // roughness, metal, pattern Z, noise coverage
+    float2 octave; // second octave's frequency ratio and gain; a zero gain reads a single octave
+    float4 turn; // the pattern lattice's turn, a unit quaternion (x, y, z, w)
+};
+// The flow layer (SdfFlow, rows 27 to 30 and 34 to 35; sdfApplyFlow): the velocity and the pattern's frequency (a zero
+// frequency says no flow); the stretch along the flow, the cycles the flow clock's period holds, the tilt and the
+// coverage; the revealed colour and the coverage's softness; the revealed roughness and metal, the seed and the control
+// word (the lane plus one in SDF_FLOW_LANE_MASK, SDF_FLOW_WORLD_FRAME for a world-space velocity); the region a second
+// velocity blends in over, and that velocity.
+struct SdfMaterialFlow {
+    float4 velocity;
+    float4 shape;
+    float4 color;
+    float2 response;
+    uint seed;
+    uint control;
+    float4 region;
+    float3 regionVelocity;
 };
 
 // The GGX roughness floor: alpha2 = roughness^2 + SdfRoughnessFloorSquared, so a bare light direction (no authored
@@ -141,22 +154,7 @@ SdfMaterialData sdfMaterialLoad(int material) {
     data.soften = m2.z;
     data.fill = asfloat(sdfWords[materialBase + 3u]).rgb;
     data.receive = asfloat(sdfWords[materialBase + 3u]).w;
-    data.insetOriginDepth = asfloat(sdfWords[materialBase + 4u]);
-    data.insetRotation = asfloat(sdfWords[materialBase + 5u]);
-    data.paintControls = asfloat(sdfWords[materialBase + 6u]);
-    data.paintModulation = asfloat(sdfWords[materialBase + 7u]);
-    data.bleed = float3(m2.w, data.paintModulation.zw);
-    [unroll] for (uint i = 0u; i < 4u; i++) data.paintStops[i] = asfloat(sdfWords[materialBase + 8u + i]);
-    data.weathering = asfloat(sdfWords[materialBase + 12u]);
-    data.weatheringControls = asfloat(sdfWords[materialBase + 13u]);
-    [unroll] for (uint j = 0u; j < 2u; j++) {
-        data.underColorThreshold[j] = asfloat(sdfWords[materialBase + 14u + 2u * j]);
-        data.underResponse[j] = asfloat(sdfWords[materialBase + 15u + 2u * j]);
-    }
-    data.deposit = asfloat(sdfWords[materialBase + 18u]).rgb;
-    data.depositResponse = asfloat(sdfWords[materialBase + 19u]);
-    data.weatheringOctave = float2(data.underResponse[0].z, asfloat(sdfWords[materialBase + 18u]).w);
-    data.weatheringTurn = asfloat(sdfWords[materialBase + 26u]);
+    data.bleed = float3(m2.w, asfloat(sdfWords[materialBase + 7u]).zw);
     data.paintFirst = sdfWords[materialBase + 20u].x;
     data.paintCount = sdfWords[materialBase + 20u].y;
     data.emissiveLane = sdfWords[materialBase + 20u].z;
@@ -167,16 +165,58 @@ SdfMaterialData sdfMaterialLoad(int material) {
     data.contactReach = f16tof32(sdfWords[materialBase + 20u].w & 0xFFFFu);
     data.contactCoverage = f16tof32(sdfWords[materialBase + 20u].w >> 16u);
     data.toonMode = asfloat(sdfWords[materialBase + 22u]).x;
-    data.flowVelocity = asfloat(sdfWords[materialBase + 27u]);
-    data.flowShape = asfloat(sdfWords[materialBase + 28u]);
-    data.flowColor = asfloat(sdfWords[materialBase + 29u]);
-    data.flowResponse = asfloat(sdfWords[materialBase + 30u].xy);
-    data.flowSeed = sdfWords[materialBase + 30u].z;
-    data.flowControl = sdfWords[materialBase + 30u].w;
-    data.flowRegion = asfloat(sdfWords[materialBase + 34u]);
-    data.flowRegionVelocity = (data.flowRegion.w > 0.0 ? asfloat(sdfWords[materialBase + 35u].xyz) : float3(0.0, 0.0, 0.0));
 
     return data;
+}
+SdfMaterialInset sdfMaterialInsetLoad(int material) {
+    SdfMaterialInset inset = (SdfMaterialInset)0;
+    uint materialBase;
+
+    if (!sdfMaterialBase(material, materialBase)) {
+        return inset;
+    }
+    inset.originDepth = asfloat(sdfWords[materialBase + 4u]);
+    inset.rotation = asfloat(sdfWords[materialBase + 5u]);
+    inset.controls = asfloat(sdfWords[materialBase + 6u]);
+    inset.modulation = asfloat(sdfWords[materialBase + 7u]);
+    [unroll] for (uint i = 0u; i < 4u; i++) inset.stops[i] = asfloat(sdfWords[materialBase + 8u + i]);
+    return inset;
+}
+SdfMaterialWeathering sdfMaterialWeatheringLoad(int material) {
+    SdfMaterialWeathering weathering = (SdfMaterialWeathering)0;
+    uint materialBase;
+
+    if (!sdfMaterialBase(material, materialBase)) {
+        return weathering;
+    }
+    weathering.weathering = asfloat(sdfWords[materialBase + 12u]);
+    weathering.controls = asfloat(sdfWords[materialBase + 13u]);
+    [unroll] for (uint j = 0u; j < 2u; j++) {
+        weathering.underColorThreshold[j] = asfloat(sdfWords[materialBase + 14u + 2u * j]);
+        weathering.underResponse[j] = asfloat(sdfWords[materialBase + 15u + 2u * j]);
+    }
+    weathering.deposit = asfloat(sdfWords[materialBase + 18u]).rgb;
+    weathering.depositResponse = asfloat(sdfWords[materialBase + 19u]);
+    weathering.octave = float2(weathering.underResponse[0].z, asfloat(sdfWords[materialBase + 18u]).w);
+    weathering.turn = asfloat(sdfWords[materialBase + 26u]);
+    return weathering;
+}
+SdfMaterialFlow sdfMaterialFlowLoad(int material) {
+    SdfMaterialFlow flow = (SdfMaterialFlow)0;
+    uint materialBase;
+
+    if (!sdfMaterialBase(material, materialBase)) {
+        return flow;
+    }
+    flow.velocity = asfloat(sdfWords[materialBase + 27u]);
+    flow.shape = asfloat(sdfWords[materialBase + 28u]);
+    flow.color = asfloat(sdfWords[materialBase + 29u]);
+    flow.response = asfloat(sdfWords[materialBase + 30u].xy);
+    flow.seed = sdfWords[materialBase + 30u].z;
+    flow.control = sdfWords[materialBase + 30u].w;
+    flow.region = asfloat(sdfWords[materialBase + 34u]);
+    flow.regionVelocity = (flow.region.w > 0.0 ? asfloat(sdfWords[materialBase + 35u].xyz) : float3(0.0, 0.0, 0.0));
+    return flow;
 }
 // Whether a material is glass: it carries an index of refraction (SdfMaterial.IsGlass).
 bool sdfMaterialIsGlass(SdfMaterialData material) {

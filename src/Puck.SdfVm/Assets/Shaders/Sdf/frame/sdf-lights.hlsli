@@ -7,7 +7,7 @@
 #include "Shared/luma.hlsli"
 #include "sdf-environment.hlsli"
 #include "sdf-screen-mapping.hlsli"
-#include "../field/sdf-component.hlsli"
+#include "Shared/component.hlsli"
 
 // Both the declared count and the actual bound buffer constrain a read.
 uint worldLightCount() {
@@ -175,16 +175,16 @@ float3 sdfFaceLight(SdfLight light) {
 // The light that holds a shadow role (SdfLights.RoleLight): the stable slot passGroup.shadowRoles names for it, or -1 when
 // no slot holds it.
 int worldShadowRoleLight(uint role) {
-    uint slot = (uint)sdfComponent(passGroup.shadowRoles, role);
+    uint slot = (uint)puckComponent(passGroup.shadowRoles, role);
 
-    return ((slot < worldShadowStableCount()) ? sdfComponent(passGroup.shadowSlots, slot) : -1);
+    return ((slot < worldShadowStableCount()) ? puckComponent(passGroup.shadowSlots, slot) : -1);
 }
 // The shadow role a stable slot holds, or -1 for a slot that holds none (its light takes the probes' answer).
 int worldShadowRoleOfSlot(int slot) {
     if ((uint)slot >= worldShadowStableCount()) { return -1; }
     [unroll]
     for (uint role = 0u; (role < SDF_SHADOW_ROLES); role++) {
-        if (sdfComponent(passGroup.shadowRoles, role) == slot) {
+        if (puckComponent(passGroup.shadowRoles, role) == slot) {
             return (int)role;
         }
     }

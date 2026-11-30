@@ -50,13 +50,6 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     bool ambientFilter = sdfViewsFiltersAmbient(p.viewMode);
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool edgeSearch = sdfViewsSearchesEdges(p.viewMode);
-
-#ifndef SDF_VIEWS_BINNED
-    if (ambientFilter || shadowFilter || edgeSearch) {
-        sdfViewsGatherFilter(p, shadowFilter, edgeSearch);
-    }
-#endif
-
     SdfSurfaceSample s = (SdfSurfaceSample)0;
     // The record's hit (every hit the surface pass writes is a mesh's), resolved through the mesh hit door; a hit the door
     // rejects shades as a miss.
@@ -71,8 +64,29 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     bool curvatureShading = worldCurvatureShadingEnabled();
     float3 surfacePoint = sdfPixelSurfacePoint(p, s.t);
     int material = s.material;
-    // The view's mode is uniform across the group, so every lane of an unsplit kernel reaches the tile's barriers or none
-    // does. A screen's face walks no light (sdfLightStage), so it joins neither the tile's boxes nor its seen lights; the
+    // The view's mode and levers are uniform across the group, so every lane of an unsplit kernel reaches the tile's
+    // barriers or none does. The edge search and the filter finish in the tile's group memory before the light lists take
+    // it (sdf-views-tile.hlsli).
+#ifndef SDF_VIEWS_BINNED
+    uint edgeWord = SdfViewsEdgesNone;
+
+    if (edgeSearch) {
+        edgeWord = sdfViewsSearchEdges(p, s.hit);
+    }
+    if (ambientFilter || shadowFilter) {
+        float ambient;
+        float4 shadows;
+        float3 tint;
+
+        sdfViewsFilter(p, shadowFilter, s.hit, surfacePoint, s.normal, s.t, ambient, shadows, tint);
+        if (s.hit) {
+            s.ambient = (ambientFilter ? ambient : s.ambient);
+            s.shadows = (shadowFilter ? shadows : s.shadows);
+            s.shadowTint = (shadowFilter ? tint : s.shadowTint);
+        }
+    }
+#endif
+    // A screen's face walks no light (sdfLightStage), so it joins neither the tile's boxes nor its seen lights; the
     // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl).
     SdfLightList lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
 
@@ -83,23 +97,18 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
         return float3(0.0, 0.0, 0.0);
     }
 
+#ifdef SDF_VIEWS_BINNED
     if ((ambientFilter || shadowFilter) && s.hit) {
         float ambient;
         float4 shadows;
-        float3 tint;
-
-#ifdef SDF_VIEWS_BINNED
         uint record = sdfViewsFilterRecord(p.pixel, p.viewIndex);
 
         sdfViewsFilterUnpack(uint2(sdfViewsFilterRecords[record], sdfViewsFilterRecords[record + 1u]), ambient, shadows);
-        tint = (shadowFilter ? sdfUnpackShadowTint(sdfViewsFilterRecords[record + 3u]) : float3(1.0, 1.0, 1.0));
-#else
-        sdfViewsFilter(p, surfacePoint, s.normal, s.t, ambient, shadows, tint);
-#endif
         s.ambient = (ambientFilter ? ambient : s.ambient);
         s.shadows = (shadowFilter ? shadows : s.shadows);
-        s.shadowTint = (shadowFilter ? tint : s.shadowTint);
+        s.shadowTint = (shadowFilter ? sdfUnpackShadowTint(sdfViewsFilterRecords[record + 3u]) : s.shadowTint);
     }
+#endif
     // A view that filters no shadow lights by the record's own, its colour included, wherever the cascades answer.
     if (!shadowFilter && s.hit && (passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled()) {
         s.shadowTint = sdfLoadVisibilityTint(worldVisibilityRecord(p.pixel, p.viewIndex));
@@ -113,7 +122,7 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
 #ifdef SDF_VIEWS_BINNED
         edges = sdfViewsEdgesUnpack(sdfViewsFilterRecords[sdfViewsFilterRecord(p.pixel, p.viewIndex) + 2u]);
 #else
-        edges = sdfViewsEdgesUnpack(sdfViewsEdgesWord(p));
+        edges = sdfViewsEdgesUnpack(edgeWord);
 #endif
     }
 

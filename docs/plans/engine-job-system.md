@@ -1402,7 +1402,7 @@ Live requests (C0.8):
 Teardown, with [its three outcomes](#teardown): `BackgroundBuild`'s and
 `GpuBuildCache`'s waits at disposal, `RetiredBuilds` (`Task.WaitAll`),
 `GpuImageLeases`' disposer, `SdfMesh.Restore`'s
-workers, `SdfGpuWorkReadback.WaitReleased` and `SdfGpuWork.Dispose`'s fence
+workers, `SdfGpuWork.SlotReadback.WaitReleased` and `SdfGpuWork.Dispose`'s fence
 waits, `SdfMeshProbeGpuWork.Scene`'s upload, `JobPool.Dispose`,
 `QueuedWorkerLifecycle.Stop`, `QueuedMachineWorker`, `LinkedMachineGroup`,
 `GamepadDevice` (`Task.WaitAny` on a join's deadline),

@@ -833,7 +833,7 @@ add the row you found.
 | Take a pattern's slope, a normal from a height (bump, relief) | `gradient(point, q => height)`: exact forward-mode differentiation in the shade compiler, never finite differences; the standard `relief` template tilts the normal by it | `Shading/SdfShadeProgram.Gradient.cs`; [gradients of a height](references/authored-shading.md#gradients-of-a-height) |
 | Keep the nearest few fragments a pixel's raster names, whatever order they arrive in (an order-independent k-buffer) | The glass layer list: one 64-bit key a fragment (distance code, draw, triangle), inserted by 64-bit atomic maximum carrying the displaced entry on (`sdfGlassEnterLayer`), read nearest first (`sdfGlassLayerAt`, `sdfGlassNextLayer`) | `frame/sdf-glass.hlsli`, `passes/sdf-glass-stage.hlsli` |
 | Make a glass pane glow, shimmer or cycle colour (a magic barrier, a portal's surface) | The standard's `magicFilm` shade program (`magicFilmed` lays it on a glass row), a compose phase the glass pass runs per interface; an emissive glass with no program glows by its `emissive` | `worlds/standard/shading.puck`, `passes/sdf-glass-stage.hlsli` |
-| Find where two surfaces, objects, folds or materials meet in a view, or draw a line there | The view's edge search (`sdfViewsGatherFilter`, `sdfViewsEdgesWord`), read by a program as `edge.*` and drawn by its ink phase through `sdfShadeInkPhase`; an object is `SdfMeshDraw.ObjectKey`; the looks are `worlds/standard/ink.puck` | `passes/sdf-views-filter.hlsli`, `src/Puck.SdfVm.Model/SdfShadeHlsl.Invocation.cs`; [the handbook](../../../docs/rendering/sdf/handbook/lighting-and-shading.md#ink) |
+| Find where two surfaces, objects, folds or materials meet in a view, or draw a line there | The view's edge search (`sdfViewsSearchEdges`, `sdfViewsEdgesWord`), read by a program as `edge.*` and drawn by its ink phase through `sdfShadeInkPhase`; an object is `SdfMeshDraw.ObjectKey`; the looks are `worlds/standard/ink.puck` | `passes/sdf-views-filter.hlsli`, `src/Puck.SdfVm.Model/SdfShadeHlsl.Invocation.cs`; [the handbook](../../../docs/rendering/sdf/handbook/lighting-and-shading.md#ink) |
 | Read how a device can back a large buffer (sparse binding, reserved resources, memory priority, pageable device-local memory, storage-buffer array indexing) | `GpuDeviceCapabilities.Backing` (`GpuBackingSupport`) and its native figures, read at device creation and printed on `world.counters gpu`'s `capabilities` line | `src/Puck.Abstractions/Gpu/Device`; [streaming plan](../../../docs/plans/streaming-and-memory.md#the-prototype-as-built) |
 | Make a kernel variant depend on something only some devices have (ray queries), or withhold it to run the fallback | `GpuOptionalCapabilities`, read into `GpuDeviceCapabilities.Optional` at device creation (Direct3D 12's options 5 tier, Vulkan's optional extensions in `VulkanLogicalDeviceFactory`); a variant names it in `SdfKernelSet.RequiresOf`, `SdfWorldPipelines.Acquire` leases it only where `SdfWorldPipelines.Runs`, its caller asks `SdfWorldPipelines.Leases`, `VulkanShaderCapabilities.Optional` admits its SPIR-V capability on that device alone, and the World's `--withhold-gpu <capability>` leaves it off | `src/Puck.Abstractions/Gpu/Device`, `src/Puck.SdfVm` |
 | Build, compact or bind an acceleration structure the ray hardware walks | `GpuDeviceServices.AccelerationStructures` (`IGpuAccelerationStructures`: size, create, scratch, `GpuAccelerationStructureInstance` records, the descriptor of a `GpuBindingKind.AccelerationStructure` binding) and the recorder's `BuildAccelerationStructure`, `WriteCompactedSize` and `CompactAccelerationStructure`, which carry their own barriers; a buffer a build reads declares `GpuBufferUsage.AccelerationStructureInput`. Both backends refuse every call on a device without `GpuOptionalCapabilities.RayQuery` | `src/Puck.Abstractions/Gpu/Rays`, `DirectXGpuAccelerationStructures`, `VulkanGpuAccelerationStructures` |
@@ -1230,7 +1230,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   counts `lights-dropped` and `cluster-lights`. Glass, which has no tiles, walks the frame lights that
   reach the box about its wave's active lanes' points (`sdfWaveLightList`,
   compacted into group scratch). Index a vector at run time only
-  through `sdfComponent`. A line (tube) light (`SdfLightKind.Line`, a world's
+  through `puckComponent` (`Shared/component.hlsli`). A line (tube) light (`SdfLightKind.Line`, a world's
   `tube` light) is ranged like a point (`sdfLightRanged`, `SdfLight.IsRanged`):
   its record carries the midpoint in `Direction`, the half segment in
   `SpotAxis` and the radius in `SpotOffset`; it shades by the segment's vector
@@ -1296,14 +1296,19 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   banding and ink. The tuning belongs to the lighting cadence signature, never
   the bake closure.
 - **Ink is a program's fourth phase over edges the view searches once.** The
-  one edge search is in `passes/sdf-views-filter.hlsli` (`sdfViewsGatherFilter`
+  one edge search is in `passes/sdf-views-filter.hlsli` (`sdfViewsSearchEdges`
   seeds, `sdfViewsEdgesWord` measures): the filter pass of a binned view writes
   each pixel's edges as the filter record's third word, and an unsplit views
   kernel searches in its own group. Seeds lie between neighbouring pixels that
   jump (occlusion by signed tangent-plane crossing clearance
   `sdfViewsEdgeClearance` with convex silhouette cap `cosine / curvature`,
   crease, edge key, material) and live as bit masks a tile row and column in
-  group memory; shallow overhangs carry their footprint clearance in
+  group memory. The search, the filter's window and the light lists take the
+  tile's one group memory in turn (`passes/sdf-views-tile.hlsli`), each phase
+  ending at a barrier after its last read, so a group holds the largest
+  phase's words. Group memory bounds how many filter groups an SM keeps
+  resident as tightly as the kernel's registers do, so a phase's new array
+  goes in that memory's layout, never beside it. Shallow overhangs carry their footprint clearance in
   `edge.depthGap` (`sdfViewsEdgesPack`) and retain contact classes below full
   clearance so width tapers smoothly. A pixel's distance is a bit scan down its
   column and along each row it reaches, never across an occlusion or an object

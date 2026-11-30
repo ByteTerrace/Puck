@@ -212,7 +212,7 @@ the walk:
   slot shrinks from 32 bytes to 12 bytes and all eight `[4 x ...]` DXIL allocas
   disappear.
 - **Replace runtime `localPosition[axis]` indexing with component selects.**
-  Use the shared `field/sdf-component.hlsli` helpers to read and write the selected axis in `RotatePlane`,
+  Use the shared `Shared/component.hlsli` helpers to read and write the selected axis in `RotatePlane`,
   `WallpaperFold`, `sdfAxialProfile`, and `sdfShear`, eliminating the last two
   `[3 x float]` DXIL allocas.
 - **Replace indexed `SdfBakeTaps[tap - 1u]` and shorten wrapper live ranges.**

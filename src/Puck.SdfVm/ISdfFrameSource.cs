@@ -29,6 +29,9 @@ public interface ISdfFrameSource {
     /// content calls for, naming the work it waits on; <see langword="null"/>, the default, when the frame shows it. A
     /// residency answers waiting with it and never holds such a frame for a still.</summary>
     string? Waiting => null;
+    /// <summary>Gets the world's far distance (<see cref="SdfFrameSettings.FarDistance"/>) before a frame has been captured,
+    /// so a residency's background build observer can plan its mesh bake ahead of the first frame.</summary>
+    float FarDistance => SdfFrame.DefaultFarDistance;
     /// <summary>Presents the frame the source captured last once more, in a produced frame whose residency renders a
     /// held frame (a converging capture's) in place of calling
     /// <see cref="CaptureFrame"/>: whatever the source does for each produced frame beyond composing it, such as placing

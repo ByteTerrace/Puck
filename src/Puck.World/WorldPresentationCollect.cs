@@ -29,6 +29,7 @@ internal sealed class WorldPresentationCollect(WorldServer server, WorldInstance
     /// <summary>Copies and publishes one collect's values. Call on the pump inside the boundary window: after a host
     /// step's instances have stepped, as the World boots, and after a timeline is restored outside a step.</summary>
     public void Collect() => feed.Publish(
+        completedTick: (server.NextInputTick - 1UL),
         diagnostics: diagnostics.Collect(drawn: drawnReport),
         machines: (m_machines = WorldPresentationCopy.Machines(held: m_machines, instances: instances)),
         observations: (m_observations = WorldPresentationCopy.Observations(held: m_observations, instances: instances)),
@@ -64,7 +65,7 @@ internal sealed class WorldPresentationCollect(WorldServer server, WorldInstance
         var tick = (server.NextInputTick - 1UL);
         var window = WorldPresentationCopy.HistoryWindow(history: history);
 
-        if ((fresh is null) && (editable == held.EditableSeats) && (tick == held.Tick) && (version == held.DocumentVersion) && (window == held.History) &&
+        if ((fresh is null) && (editable == held.EditableSeats) && (version == held.DocumentVersion) && (window == held.History) &&
             (population.SimulatedCount == held.SimulatedBodies) && (population.PeerCapacity == held.PeerCapacity) &&
             ReferenceEquals(objA: commands, objB: held.Commands)) {
             return held;

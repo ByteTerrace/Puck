@@ -21,8 +21,9 @@
 // level follow, SDF_REFLECTION_PLANE_WORDS a texel, written whole: zero at the centre where the block holds no one plane.
 #ifndef FRAME_SDF_REFLECTION_DEPTH_HLSLI
 #define FRAME_SDF_REFLECTION_DEPTH_HLSLI
-#include "../field/sdf-component.hlsli"
+#include "Shared/component.hlsli"
 #include "sdf-mesh-pyramid.hlsli"
+#include "sdf-glass-bounds.hlsli"
 
 #if SDF_REFLECTION_DEPTH_LEVELS > 8
 #error A march reads a level's base from two four-lane vectors (sdfReflectDepthBases).
@@ -126,16 +127,18 @@ SdfReflectPlane sdfReflectPlaneOf(uint2 dims, uint level, uint2 texel) {
     if (level > SDF_REFLECTION_DEPTH_GROUP_LEVEL) {
         uint word = (sdfReflectGatheredPlaneBase(dims, level) + (SDF_REFLECTION_GATHERED_PLANE_WORDS * index));
 
-        return sdfReflectGatheredPlane(sdfReflectionDepth[word],
-            uint3(sdfReflectionDepth[word + 1u], sdfReflectionDepth[word + 2u], sdfReflectionDepth[word + 3u]),
-            uint3(sdfReflectionDepth[word + 4u], sdfReflectionDepth[word + 5u], sdfReflectionDepth[word + 6u]), level);
+        return sdfReflectGatheredPlane(SDF_CHECKED(sdfReflectionDepth, word, SdfGlassSiteReflectionDepth),
+            uint3(SDF_CHECKED(sdfReflectionDepth, (word + 1u), SdfGlassSiteReflectionDepth), SDF_CHECKED(sdfReflectionDepth, (word + 2u), SdfGlassSiteReflectionDepth),
+                SDF_CHECKED(sdfReflectionDepth, (word + 3u), SdfGlassSiteReflectionDepth)),
+            uint3(SDF_CHECKED(sdfReflectionDepth, (word + 4u), SdfGlassSiteReflectionDepth), SDF_CHECKED(sdfReflectionDepth, (word + 5u), SdfGlassSiteReflectionDepth),
+                SDF_CHECKED(sdfReflectionDepth, (word + 6u), SdfGlassSiteReflectionDepth)), level);
     }
 
     uint word = (sdfReflectPlaneBase(dims, level) + (SDF_REFLECTION_PLANE_WORDS * index));
     SdfReflectPlane plane;
 
-    plane.centre = asfloat(sdfReflectionDepth[word]);
-    plane.slope = float2(asfloat(sdfReflectionDepth[word + 1u]), asfloat(sdfReflectionDepth[word + 2u]));
+    plane.centre = asfloat(SDF_CHECKED(sdfReflectionDepth, word, SdfGlassSiteReflectionDepth));
+    plane.slope = float2(asfloat(SDF_CHECKED(sdfReflectionDepth, (word + 1u), SdfGlassSiteReflectionDepth)), asfloat(SDF_CHECKED(sdfReflectionDepth, (word + 2u), SdfGlassSiteReflectionDepth)));
     return plane;
 }
 // The bases of levels one to eight, in two vectors, from which a march reads a level's base at each step
@@ -158,7 +161,7 @@ SdfReflectDepthBases sdfReflectDepthBases(uint2 dims) {
     return bases;
 }
 uint sdfReflectDepthBaseOf(SdfReflectDepthBases bases, uint level) {
-    return sdfComponent(((level <= 4u) ? bases.low : bases.high), ((level - 1u) & 3u));
+    return puckComponent(((level <= 4u) ? bases.low : bases.high), ((level - 1u) & 3u));
 }
 // The word of a level's texel, from the level's base.
 uint sdfReflectDepthWord(uint base, uint2 dims, uint level, uint2 texel) {

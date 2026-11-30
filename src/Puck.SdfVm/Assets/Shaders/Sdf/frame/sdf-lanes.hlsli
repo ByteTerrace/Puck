@@ -7,13 +7,13 @@
 #define SDF_LANES_HLSLI
 
 #include "../isa/sdf-render.hlsli"
-#include "../field/sdf-component.hlsli"
+#include "Shared/component.hlsli"
 
 // The value of render lane `lane` in [0, SDF_LANE_COUNT); `slotLanes` are the surface's frame-slot lanes.
 float sdfLane(float4 slotLanes, uint lane) {
     return ((lane < SDF_FIRST_WORLD_LANE)
-        ? sdfComponent(slotLanes, lane)
-        : sdfComponent(passGroup.worldLanes, (lane - SDF_FIRST_WORLD_LANE)));
+        ? puckComponent(slotLanes, lane)
+        : puckComponent(passGroup.worldLanes, (lane - SDF_FIRST_WORLD_LANE)));
 }
 
 #endif

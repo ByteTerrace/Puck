@@ -54,6 +54,7 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
 
     private IReadOnlyList<WorldPointerTarget> m_surfaces = [];
     private WorldDefinition? m_surfacesOf;
+    private bool m_declaresPointerTarget;
     // The seat the ray is sustained on, or -1 while none is.
     private int m_sustainedSlot = -1;
 
@@ -90,6 +91,15 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
         if (!ReferenceEquals(objA: definition, objB: m_surfacesOf)) {
             m_surfacesOf = definition;
             m_surfaces = WorldPointerSurfaces.Of(definition: definition);
+
+            var declares = (m_surfaces.Count > 0);
+            var placements = definition.Placements;
+
+            for (var index = 0; (!declares && (index < placements.Count)); index++) {
+                declares = (placements[index].Board?.Engage is not null);
+            }
+
+            m_declaresPointerTarget = declares;
         }
 
         return m_surfaces;
@@ -97,17 +107,9 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
     // Whether anything in the world reads a pointer ray: a Simulation screen, a placement's pointer surface, or a
     // tabletop a seat may sit at, whose rules read the cell the ray meets (board(pointer, …)).
     private bool DeclaresPointerTarget(WorldDefinition definition) {
-        if (Surfaces(definition: definition).Count > 0) {
-            return true;
-        }
+        _ = Surfaces(definition: definition);
 
-        foreach (var placement in definition.Placements) {
-            if (placement.Board?.Engage is not null) {
-                return true;
-            }
-        }
-
-        return false;
+        return m_declaresPointerTarget;
     }
     // Publishes each seat's pointer context: `surface` for the seat whose ray lands on a pointer surface, `none` for
     // every other. A seat holding a pointer button keeps the state its press landed in, so a press is the surface's or

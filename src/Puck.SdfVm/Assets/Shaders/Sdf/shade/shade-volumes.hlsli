@@ -286,8 +286,10 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
     uint previousIndex = SDF_MAX_VOLUMES;
     uint2 meets = uint2(0u, 0u);
 
+    // The words are chosen and set by comparison: these loops hold loops, so the SPIR-V path keeps them rolled, and an
+    // index would put the masks in function memory (Shared/component.hlsli).
     [unroll] for (uint word = 0u; word < 2u; word++) {
-        uint bits = candidates[word];
+        uint bits = ((word == 0u) ? candidates.x : candidates.y);
 
         [loop] while (bits != 0u) {
             uint bit = firstbitlow(bits);
@@ -296,7 +298,7 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
             float2 interval = sdfVolumeSlabInterval(sdfVolumeLocalPoint(v, rayOrigin), sdfVolumeLocalDirection(v, rayDirection), v.halfExtent);
 
             if (min(interval.y, spanEnd) > max(interval.x, nearDistance)) {
-                meets[word] |= (1u << bit);
+                meets |= ((word == 0u) ? uint2((1u << bit), 0u) : uint2(0u, (1u << bit)));
             }
         }
     }
@@ -304,7 +306,7 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
         uint selected = SDF_MAX_VOLUMES;
         float selectedNear = -3.402823e+38;
         [unroll] for (uint word = 0u; word < 2u; word++) {
-            uint bits = meets[word];
+            uint bits = ((word == 0u) ? meets.x : meets.y);
 
             [loop] while (bits != 0u) {
                 uint index = ((word * 32u) + firstbitlow(bits));

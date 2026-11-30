@@ -26,6 +26,10 @@ public sealed class WorldSessionFrameSource(SdfCompositionFrameSource inner, Act
     private long m_lastProduceTimestamp;
 
     /// <inheritdoc/>
+    public float FarDistance => ((ISdfFrameSource)inner).FarDistance;
+    /// <inheritdoc/>
+    public void ObserveBuilds(Action<Puck.SignedDistance.SdfProgram, IReadOnlyList<Puck.SignedDistance.DynamicTransform>> built) => inner.ObserveBuilds(built: built);
+    /// <inheritdoc/>
     public SdfGlyphAtlas? GlyphAtlas => ((ISdfFrameSource)inner).GlyphAtlas;
     /// <inheritdoc/>
     public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>>? ScreenDecals => ((ISdfFrameSource)inner).ScreenDecals;

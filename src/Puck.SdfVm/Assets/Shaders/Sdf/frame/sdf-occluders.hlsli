@@ -168,7 +168,7 @@ float sdfOccludersAmbient(uint4 mask, float3 position, float3 normal, int frameS
     uint count = worldOccluderCount();
 
     [loop] for (uint word = 0u; (word < 4u); word++) {
-        uint bits = sdfComponent(mask, word);
+        uint bits = puckComponent(mask, word);
 
         [loop] while (bits != 0u) {
             uint index = ((word * 32u) + firstbitlow(bits));
@@ -286,7 +286,7 @@ float sdfOccludersShadow(uint4 mask, float3 position, float3 target, float light
     uint count = worldOccluderCount();
 
     [loop] for (uint word = 0u; (word < 4u); word++) {
-        uint bits = sdfComponent(mask, word);
+        uint bits = puckComponent(mask, word);
 
         [loop] while (bits != 0u) {
             uint index = ((word * 32u) + firstbitlow(bits));

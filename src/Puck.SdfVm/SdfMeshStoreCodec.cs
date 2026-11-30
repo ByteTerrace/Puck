@@ -22,36 +22,37 @@ internal static class SdfMeshStoreCodec {
     internal const int CodeWidth = 3;
     internal const int ExactWidth = 4;
 
-    private static IReadOnlyList<SdfMesh> PiecesOf(SdfMesh? mesh) => ((mesh is null) ? Array.Empty<SdfMesh>() : ((mesh.Chunks.Count == 0) ? new[] { mesh } : mesh.Chunks));
+    private static int PieceCount(SdfMesh? mesh) => ((mesh is null) ? 0 : ((mesh.Chunks.Count == 0) ? 1 : mesh.Chunks.Count));
+    private static SdfMesh PieceAt(SdfMesh mesh, int index) => ((mesh.Chunks.Count == 0) ? mesh : mesh.Chunks[index]);
 
     // Streams a mesh's entry to the output: its positions coded on its vertex grid, its normals as octahedral words.
     internal static void Encode(Stream output, UInt128 key, SdfMesh? mesh, int[] materials, IAllocator? allocator = null) {
-        var pieces = PiecesOf(mesh: mesh);
-        var canonical = SdfMeshMaterials.Canonical(materials: materials, pieces: pieces);
+        var canonical = SdfMeshMaterials.Canonical(materials: materials, mesh: mesh);
 
-        EncodePlanes(output, key, pieces, mesh, materials, canonical, exact: false, allocator);
+        EncodePlanes(output, key, mesh, materials, canonical, exact: false, allocator);
     }
 
     // A checkpoint feeds later geometry operations. Quantizing it here would make a warm derivation differ from a cold one.
     internal static void EncodeExact(Stream output, UInt128 key, SdfMesh? mesh, IAllocator? allocator = null) => EncodePlanes(
-        output, key, PiecesOf(mesh), mesh, [], [], exact: true, allocator);
+        output, key, mesh, [], [], exact: true, allocator);
 
-    private static void EncodePlanes(Stream output, UInt128 key, IReadOnlyList<SdfMesh> pieces, SdfMesh? mesh,
+    private static void EncodePlanes(Stream output, UInt128 key, SdfMesh? mesh,
         int[] materials, int[] canonical, bool exact, IAllocator? allocator) {
+        var pieceCount = PieceCount(mesh: mesh);
         // Every piece is coded on the whole mesh's grid, which its shape hands every piece (SdfMeshShape.Of).
         var grid = (mesh?.VertexGrid ?? default);
         // The payload's length leads the envelope, so it is collected whole; its storage is the store's native allocator's
         // when it has one, so an encode on the store's writer never reaches the collector, and rented otherwise.
-        using var payload = new RentedMemoryStream(allocator: allocator, capacity: PayloadEstimate(pieces: pieces));
+        using var payload = new RentedMemoryStream(allocator: allocator, capacity: PayloadEstimate(mesh: mesh));
 
         using (var writer = new BinaryWriter(payload, System.Text.Encoding.UTF8, leaveOpen: true)) {
             writer.Write(value: canonical.Length);
             foreach (var material in canonical) { writer.Write(value: material); }
             writer.Write(value: mesh is { Chunks.Count: > 0 });
-            writer.Write(value: pieces.Count);
+            writer.Write(value: pieceCount);
             var map = materials.Length == 0 ? null : new SdfMeshMaterials.Remap(materials, canonical);
-            for (var piece = 0; piece < pieces.Count; piece++) {
-                WriteMesh(writer, pieces[piece], grid, map, exact);
+            for (var piece = 0; piece < pieceCount; piece++) {
+                WriteMesh(writer, PieceAt(mesh: mesh!, index: piece), grid, map, exact, allocator);
             }
         }
         EncodePayload(output, key, payload.Written);
@@ -59,10 +60,12 @@ internal static class SdfMeshStoreCodec {
 
     // The payload's size to within a small share: sixteen bytes a vertex (positions at up to four bytes an axis and a packed
     // normal), each index plane's width, and a byte a triangle's material, so the stream rents once and does not grow.
-    private static int PayloadEstimate(IReadOnlyList<SdfMesh> pieces) {
+    private static int PayloadEstimate(SdfMesh? mesh) {
         var bytes = (1L << 12);
+        var pieceCount = PieceCount(mesh: mesh);
 
-        foreach (var piece in pieces) {
+        for (var pieceAt = 0; (pieceAt < pieceCount); pieceAt++) {
+            var piece = PieceAt(mesh: mesh!, index: pieceAt);
             var width = ((piece.VertexCount <= 65536) ? 2 : 4);
 
             bytes += ((16L * piece.VertexCount) + (((long)width) * piece.IndexCount) + (4L * piece.TriangleCount));
@@ -101,7 +104,7 @@ internal static class SdfMeshStoreCodec {
 
         protected override void Append(ReadOnlySpan<byte> bytes) => m_hash.Append(source: bytes);
     }
-    private static void WriteMesh(BinaryWriter writer, SdfMesh mesh, SdfMeshVertexGrid grid, SdfMeshMaterials.Remap? map, bool exact) {
+    private static void WriteMesh(BinaryWriter writer, SdfMesh mesh, SdfMeshVertexGrid grid, SdfMeshMaterials.Remap? map, bool exact, IAllocator? allocator) {
         WriteVector(writer, mesh.BakeCell);
         using var held = mesh.Hold();
 
@@ -114,7 +117,7 @@ internal static class SdfMeshStoreCodec {
         WriteVector(value: grid.Center, writer: writer);
         WriteVector(value: grid.Half, writer: writer);
         {
-            using var rented = OwnedBuffer<uint>.OfLength(allocator: null, clear: false, length: positions.Length);
+            using var rented = OwnedBuffer<uint>.OfLength(allocator: allocator, clear: false, length: positions.Length);
             var words = rented.AsSpan(start: 0, length: positions.Length);
 
             for (var axis = 0; (axis < 3); axis++) {
@@ -130,7 +133,7 @@ internal static class SdfMeshStoreCodec {
 
         writer.Write(value: oct);
         {
-            using var rented = OwnedBuffer<uint>.OfLength(allocator: null, clear: false, length: normals.Length);
+            using var rented = OwnedBuffer<uint>.OfLength(allocator: allocator, clear: false, length: normals.Length);
             var words = rented.AsSpan(start: 0, length: normals.Length);
 
             if (oct) {
@@ -156,7 +159,7 @@ internal static class SdfMeshStoreCodec {
         {
             var influences = mesh.Influences.Span;
 
-            using var rented = OwnedBuffer<uint>.OfLength(allocator: null, clear: false, length: influences.Length);
+            using var rented = OwnedBuffer<uint>.OfLength(allocator: allocator, clear: false, length: influences.Length);
             var words = rented.AsSpan(start: 0, length: influences.Length);
 
             for (var field = 0; (field < 3); field++) {

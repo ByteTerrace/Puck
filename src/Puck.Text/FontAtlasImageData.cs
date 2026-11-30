@@ -24,6 +24,8 @@ public sealed class FontAtlasImageData {
     public AssetContentHash ContentHash { get; }
     /// <summary>Gets the image height in pixels.</summary>
     public int Height { get; }
+    /// <summary>Gets the tightly packed, row-major, top-down RGBA pixel buffer as read-only memory.</summary>
+    public ReadOnlyMemory<byte> RgbaMemory => m_rgbaPixels;
     /// <summary>Gets the tightly packed, row-major, top-down RGBA pixel buffer.</summary>
     public ReadOnlySpan<byte> RgbaPixels => m_rgbaPixels;
     /// <summary>Gets the image width in pixels.</summary>

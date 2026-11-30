@@ -36,7 +36,9 @@ public static class WorldSeatContextSync {
 
     private static WorldScreen? FindScreen(int screen, IReadOnlyList<WorldScreen> screens) {
         if (screen < 0) { return null; }
-        foreach (var row in screens) {
+        for (var index = 0; (index < screens.Count); index++) {
+            var row = screens[index];
+
             if (row.Index == screen) { return row; }
         }
         return null;
@@ -63,7 +65,8 @@ public static class WorldSeatContextSync {
             string? tabletop = null;
             var composed = false;
 
-            foreach (var application in applications) {
+            for (var appIndex = 0; (appIndex < applications.Count); appIndex++) {
+                var application = applications[appIndex];
                 if (application.Target == own) {
                     holdsOwn = true;
 

@@ -69,8 +69,8 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
     }
 
-    // Whether a fragment version is one of the glass tiles' (SdfWorldPackage.GlassTiles): a compiled port may carry the name
-    // of any version of the clear's storage.
+    // Whether a fragment version is one of the glass tiles' (SdfWorldPackage.GlassTiles): each pass's port names the version
+    // of the clear's storage it bound.
     internal static bool IsTilesVersion(string name) =>
         (name is SdfWorldPackage.Parts.GlassTilesCleared or SdfWorldPackage.Parts.GlassTilesMarked or SdfWorldPackage.Parts.GlassTilesListed or SdfWorldPackage.Parts.GlassTilesShaded);
 
