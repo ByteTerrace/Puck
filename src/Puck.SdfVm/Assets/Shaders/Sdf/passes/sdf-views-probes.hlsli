@@ -516,8 +516,10 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex) {
     }
 #endif
 
+    // The slot's search loops, so the SPIR-V compiler keeps this loop rolled: its components are chosen, never indexed,
+    // or the vectors go to function memory, which NVIDIA's Vulkan driver places in the group's shared memory.
     [unroll] for (uint slot = 0u; (slot < 4u); slot++) {
-        share += (probes.slotWeights[slot] * sdfViewsSlotLightVisibility((probes.slots[slot] - 1u), probes.slotStride, lightIndex));
+        share += (sdfComponent(probes.slotWeights, slot) * sdfViewsSlotLightVisibility((sdfComponent(probes.slots, slot) - 1u), probes.slotStride, lightIndex));
     }
     return share;
 }

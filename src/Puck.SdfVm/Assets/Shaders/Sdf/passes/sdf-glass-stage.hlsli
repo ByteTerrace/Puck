@@ -544,7 +544,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 roughness = material.roughness;
             } else {
                 normal = sdfShadeFlow(surfacePoint, normal, layerPoint, layerNormal, layerRotation, frameSlot, hit, (footprint * t), lanes,
-                    sdfGlassContact(material, (opaque - t)), material, revealed);
+                    sdfGlassContact(material, (opaque - t)), materialId, material, revealed);
                 if (boundShade) { sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed); }
             }
 
@@ -660,7 +660,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             float3 shown = ((((((environment * fresnel) + highlights + rim) * localGain) + (((1.0 - fresnel) * medium) * received)) * attenuation) + emitted) * air;
             float3 passed = ((1.0 - fresnel) * transmittance);
             float3 revealedAlbedo = max((material.albedo - baseAlbedo * (1.0 - revealed)) / max(revealed, 1.0e-6), 0.0);
-            float3 cover = (((boundShade ? revealedAlbedo : material.flowColor.rgb) * received) * air * attenuation);
+            // The flow's revealed colour is read again here rather than held across the light walk.
+            float3 cover = (((boundShade ? revealedAlbedo : sdfMaterialFlowLoad(materialId).color.rgb) * received) * air * attenuation);
 
             shown = sdfShadeComposePhase(shadeBinding, shadeStamp, radiance, rim, highlights, attenuation,
                 indirect, environment, environment * fresnel, localGain, shown / max(air, 1.0e-12), linework) * air;

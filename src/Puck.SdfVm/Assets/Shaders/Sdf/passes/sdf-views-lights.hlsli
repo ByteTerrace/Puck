@@ -100,27 +100,21 @@ void sdfViewsIntersectSlotZeroMask(uint slotRef) {
     sdfViewsDecodeSlotRef(slotRef, first, stride);
 
     uint slotZeroMask = 0u;
-    uint entries[SdfViewsProbeListedLights];
     bool listed = true;
 
-    // Every word of the list is loaded before any is read, so the loads wait on memory once rather than once a rank.
-    [unroll]
-    for (uint load = 0u; (load < SdfViewsProbeListedLights); load++) {
-        entries[load] = sdfViewsProbeRecordBuffer[first + ((SdfViewsProbeListedWord + load) * stride)];
-    }
+    // Every word of the list is loaded whatever the words before it hold, and the loop holds no branch, so it unrolls on
+    // both targets and its loads wait on memory once rather than once a rank.
     [unroll]
     for (uint rank = 0u; (rank < SdfViewsProbeListedLights); rank++) {
-        uint entry = entries[rank];
+        uint entry = sdfViewsProbeRecordBuffer[first + ((SdfViewsProbeListedWord + rank) * stride)];
 
         listed = (listed && ((entry & 0xFFFFu) != 0u));
-        if (!listed || ((entry >> 16u) != 0u)) {
-            continue;
-        }
+
+        bool zero = (listed && ((entry >> 16u) == 0u));
+
         [unroll]
         for (uint b = 0u; (b < SdfViewsProbeListedLights); b++) {
-            if (sdfViewsOccludedIds[b] == entry) {
-                slotZeroMask |= (1u << b);
-            }
+            slotZeroMask |= ((zero && (sdfViewsOccludedIds[b] == entry)) ? (1u << b) : 0u);
         }
     }
     InterlockedAnd(sdfViewsOccludedMask, slotZeroMask);

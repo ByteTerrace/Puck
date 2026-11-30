@@ -302,6 +302,19 @@ evaluation: inside the views light walk that was PIX's 21 million local-memory
 sectors a frame. Pick the component with `sdfComponent`
 ([`field/sdf-component.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/field/sdf-component.hlsli)).
 
+The SPIR-V path needs this even where the DXIL path does not. DXC's SPIR-V
+front end leaves an `[unroll]` loop rolled when its body holds another loop or
+a `continue`, so a vector its counter indexes becomes a Function-storage
+variable, which NVIDIA's Vulkan driver places in the group's shared memory
+(`Shared Memory Size`), while the DXIL of the same loop unrolls and holds none.
+The traced lights' four-slot blend (`sdfViewsLightVisibility`) indexed its slot
+vectors so: seven inlined copies were most of the binned views kernels' 16,688
+bytes of shared memory and the specialized glass kernel's 25,520, which held
+them to five and three groups an SM. Count such variables without a device:
+compile with `-spirv`, run `spirv-dis`, and count `OpVariable %_ptr_Function_`
+lines; each `OpAccessChain` into one with a non-constant index is a site to
+rewrite with `sdfComponent` or without the branch that kept the loop rolled.
+
 ## Keep one copy of each heavy call
 
 HLSL inlines every call, so a heavy function called at N sites, or inside an
@@ -615,6 +628,12 @@ Vulkan fence or timeline signal rides its `vkQueueSubmit`, so Vulkan's
   and `sdfBakeTap` selects each stencil direction. Read the driver's register,
   local and shared memory counts on the resulting pipeline
   ([field programs](../../../../docs/plans/field-programs.md#build-order)).
+- **Function-storage variables on the SPIR-V path** (the sweep in
+  [local memory](#local-memory-index-arrays-by-constants)) remain in the bloom
+  kernels (the axis taps' `position[i]` and `weight[i]` in the rolled loops of
+  `bloomAreaSample`, `Shared/bloom-filter.hlsli`: over a hundred in
+  `sdf-bloom-down`), `sdf-display`, `sdf-composite`, the sky kernels, the probe
+  camera sample and relight, and the probe lookups below.
 - **Probe arrays leave registers.** The gather's arrays (`SdfMeshProbes`'
   sixteen weights, a stage's eight in `SdfMeshProbeCage`) live in memory rather
   than registers: shared memory on NVIDIA's Vulkan driver (`Shared Memory Size`

@@ -167,10 +167,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 #if defined(SDF_VIEWS_OMIT_MATERIALS)
                 revealed = 0.0;
 #else
-                applyInset(layerPoint, layerNormal, layerRay, shadeMaterial);
-                applyWeathering(layerPoint, layerNormal, normal.y, s.curvature, p.pixelFootprint * s.t, lanes, shadeMaterial);
+                applyInset(layerPoint, layerNormal, layerRay, material, shadeMaterial);
+                applyWeathering(layerPoint, layerNormal, normal.y, s.curvature, p.pixelFootprint * s.t, lanes, material, shadeMaterial);
                 normal = sdfShadeFlow(surfacePoint, normal, layerPoint, layerNormal, frameRotation, s.frameSlot, meshHit, p.pixelFootprint * s.t,
-                    lanes, 0.0, shadeMaterial, revealed);
+                    lanes, 0.0, material, shadeMaterial, revealed);
 #endif
             }
             sdfApplyEmissiveLane(lanes, shadeMaterial);
