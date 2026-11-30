@@ -22,9 +22,11 @@ namespace Puck.SdfVm;
 /// </para>
 /// </summary>
 public static class SdfMeshPosed {
-    /// <summary>The words of one posed vertex: its world position, then its world normal (the normal rows' image of its
-    /// object normal, unnormalized as every reader normalizes it), six floats.</summary>
-    public const int VertexWords = 6;
+    /// <summary>The words of one posed vertex: its world position as three floats, then its world normal (the normal rows'
+    /// image of its object normal) as one word of two 16-bit signed octahedral coordinates, the code a mesh's own vertex
+    /// normals carry (<c>SdfMeshVertexGrid.NormalCode</c>), so a unit direction within 7e-5 radians (0.004
+    /// degrees, the measured worst of the code) of the normal and +z for a zero one.</summary>
+    public const int VertexWords = 4;
     /// <summary>The pose table word of a draw that is not posed: a reader poses its vertices itself, under its pose and
     /// carry alone.</summary>
     public const uint Unposed = uint.MaxValue;

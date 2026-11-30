@@ -586,6 +586,7 @@ public sealed partial class SdfWorldTables {
             m_shadows?.MovedEverywhere();
         }
         NoteSkinnedRows();
+        NotePoseSlotMoves();
         FlushMotion();
         NoteMovedReaders();
         FlushMotion();

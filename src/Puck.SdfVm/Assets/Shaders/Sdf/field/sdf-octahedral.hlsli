@@ -32,6 +32,17 @@ float3 sdfOctUnpackSigned16(uint packed, float scale) {
     return sdfOctDecode(float2(q) / scale);
 }
 
+// The word two 16-bit signed octahedral coordinates name for a direction of any length, x in the low half, each its
+// coordinate times `scale` rounded (the inverse of sdfOctUnpackSigned16; SdfOctahedral.PackSigned with 16 bits): a zero or
+// non-finite direction codes as +z, as SdfMeshVertexGrid.NormalCode does.
+uint sdfOctPackSigned16(float3 direction, float scale) {
+    float length2 = dot(direction, direction);
+    float3 n = (((length2 > 0.0) && isfinite(length2)) ? (direction * rsqrt(length2)) : float3(0.0, 0.0, 1.0));
+    int2 q = int2(round(sdfOctEncode(n) * scale));
+
+    return ((((uint)q.x) & 0xFFFFu) | ((((uint)q.y) & 0xFFFFu) << 16u));
+}
+
 // Maps a bilinear tap at most one texel past an edge back across the octahedron's identified edge.
 // KEEP IN SYNC with SdfOctahedral.BorderSource (whose input includes a one-texel border).
 int2 sdfOctBorderSource(int2 tap, int size) {
