@@ -169,7 +169,7 @@
 #define SDF_VISIBILITY_FRAME_SLOT_BITS 25u
 
 // The mesh region's draw record (SdfMeshRecord) and the level shift a mesh draw's pushed index carries (SdfKernelInterfaces.MeshLevelShift).
-#define SDF_MESH_DRAW_WORDS             58u
+#define SDF_MESH_DRAW_WORDS             59u
 #define SDF_MESH_POSE_WORDS             12u
 #define SDF_MESH_SCALE_WORD             0u
 #define SDF_MESH_MATERIAL_WORD          12u
@@ -214,6 +214,7 @@
 #define SDF_MESH_MOST_CLUSTERS          16u
 #define SDF_MESH_MOST_CLUSTER_LEVELS    4u
 #define SDF_MESH_BAND_WORD              51u
+#define SDF_MESH_EDGE_KEY_WORD          58u
 
 // The frame's sampled table (SdfFrameSampled): a handle with no entry, a displacement entry's header and its kinds, the reference height a height field's baked reference stands at, the table's header and a form band's words.
 #define SDF_FRAME_SAMPLED_NONE                 0xFFFFFFFFu

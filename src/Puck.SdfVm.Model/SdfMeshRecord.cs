@@ -10,7 +10,8 @@ namespace Puck.SdfVm;
 /// then the uniform scale a position takes before the translation), the world-space clip plane (<c>dot(n, x) + d</c>, a
 /// point with a negative value not drawn; all zeros draws everything), the shared level table's address and count, the
 /// draw's bounds and selection metadata, the handle of the heights the draw is displaced by
-/// (<see cref="DisplacementWord"/>), and the detail band the draw stands in (<see cref="BandWord"/>).
+/// (<see cref="DisplacementWord"/>), the detail band the draw stands in (<see cref="BandWord"/>), and the draw's edge
+/// key (<see cref="EdgeKeyWord"/>).
 /// <para>
 /// A draw with a frame slot rides it: its object-to-world transform is the slot's row of the frame's dynamic transforms
 /// (position and orientation) at the scale its record holds (<see cref="ScaleWord"/>), so a body that moves rewrites its
@@ -28,7 +29,7 @@ public static class SdfMeshRecord {
     /// object-space unit takes in the world before the carry.</summary>
     public const int ScaleWord = 0;
     /// <summary>The words of one draw's record.</summary>
-    public const int DrawWords = 58;
+    public const int DrawWords = 59;
     /// <summary>The handle, in the frame's sampled table (<see cref="SdfFrameSampled"/>), of the heights a height field's
     /// draw displaces its baked reference by, or <see cref="SdfFrameSampled.None"/> for a draw drawn as it was
     /// baked.</summary>
@@ -40,6 +41,11 @@ public static class SdfMeshRecord {
     public const int BandWord = 51;
     /// <summary>The words of the detail band (<see cref="BandWord"/>).</summary>
     public const int BandWords = 7;
+    /// <summary>The draw's edge key (<c>SdfMeshDraw.EdgeKey</c>), at most <see cref="ObjectKeyMask"/>: what a view's edge
+    /// search writes into the visibility record and compares to find <c>edge.object</c> boundaries, distinct across
+    /// separately baked groups of one object while <see cref="FlagsWord"/>'s object key keeps the whole object as one for
+    /// field proximity.</summary>
+    public const int EdgeKeyWord = 58;
     /// <summary>The first of four four-word rows used by GPU draw selection: center and flags; half X and stretch;
     /// half Y and staged instance generation; half Z and level count. The box is in world space, or, for a record
     /// carrying <see cref="SlotBoxFlag"/>, in its frame slot's frame before the slot's pose, the record's scale and its

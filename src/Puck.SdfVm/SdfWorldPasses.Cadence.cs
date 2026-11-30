@@ -5,6 +5,16 @@ using Puck.Shaders;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfWorldPasses {
+    // Whether a pass that writes a shading pass's indirect arguments (the glass tiles pass, a binned view's bins pass) holds
+    // a committed plan priced below the tier the residency records with now (SdfShadeDispatch.Covers): it records whatever
+    // its signature says, so the plan the shading pass reads is priced again the frame a tier is published, and the shading
+    // pass's plain fallback for an uncovered plan (SdfShadeSlots.RecordSelection) lasts no longer than a frame the writer
+    // is skipped.
+    private static bool WritesStalePlan(Entry entry, string part, SdfWorldResidency residency) => part switch {
+        SdfWorldPackage.Parts.GlassTiles => (entry.GlassPlan is { } glass) && !glass.Covers(tier: residency.ShadeTier),
+        SdfWorldPackage.Parts.ViewsBins => (entry.ShadePlan is { } views) && !views.Covers(tier: residency.ShadeTier),
+        _ => false,
+    };
     internal ulong? SignatureOf(string instance, string part, bool temporal, in FrameContext context, RenderGraphExternalReads? reads) {
         var entry = Refresh(instance: instance);
 
@@ -15,7 +25,7 @@ public sealed partial class SdfWorldPasses {
         // Asked ahead of every early answer below, so a forced pass keeps its scope held.
         var motion = MotionOf(entry: entry, part: part, tables: tables, view: view);
 
-        if (!frame.EnableCadenceGate || entry.Picker.Pending || (entry.Convergence is { IsActive: true }) ||
+        if (!frame.EnableCadenceGate || entry.Picker.Pending || (entry.Convergence is { IsActive: true }) || WritesStalePlan(entry: entry, part: part, residency: view.Residency) ||
             (ReadSignatureOf(entry: entry, frame: frame, latch: context.Latch, part: part, reads: reads, tables: tables, view: view) is not { } images)) {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Forced);
             return null;

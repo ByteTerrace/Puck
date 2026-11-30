@@ -79,9 +79,9 @@ public interface IAdapterTelemetry : IDisposable {
 public static class AdapterTelemetry {
     private delegate bool Provider(string? adapter, out IAdapterTelemetry? telemetry, out string reason);
 
-    // Each provider the engine knows, tried in order. A provider for another vendor (a DXGI or sysfs reader) joins this list
-    // and speaks the same IAdapterTelemetry; nothing above it names a vendor.
-    private static readonly (string Name, Provider Open)[] Providers = [("nvml", NvmlAdapterTelemetry.TryOpen)];
+    // Each provider the engine knows, tried in order. A provider for another vendor joins this list and speaks the same
+    // IAdapterTelemetry; nothing above it names a vendor.
+    private static readonly (string Name, Provider Open)[] Providers = [("nvml", NvmlAdapterTelemetry.TryOpen), ("amdgpu", AmdgpuAdapterTelemetry.TryOpen)];
 
     /// <summary>Opens the first provider that can read the adapter.</summary>
     /// <param name="adapter">The adapter's name as the renderer reports it, matched by containment against each provider's

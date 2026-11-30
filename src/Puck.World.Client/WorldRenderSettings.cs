@@ -192,7 +192,7 @@ public sealed partial class WorldRenderSettings {
     /// each view's quality floor and <see cref="RenderCeiling"/>. The grid moves inside the allocation, so a
     /// frame never rebuilds; turning it on or off moves a native view's ceiling across native, which rebuilds a view that
     /// does not reconstruct over time once (its fragment changes), while a temporally resolved view moves its grid inside
-    /// the graph it holds, which gives back the storage a lower ceiling leaves unused only once that ceiling has stood
+    /// the graph it holds, which gives back the storage a lower ceiling leaves unused only under device-memory pressure
     /// (<see cref="Puck.SdfVm.SdfWorldPasses"/>).</summary>
     public bool DynamicResolution { get => m_dynamicResolution; set { m_dynamicResolution = value; m_revision++; } }
     /// <summary>Gets the render-scale ceiling each of the world's own views is allocated at: <see cref="RenderScale"/>,

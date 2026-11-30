@@ -1275,7 +1275,10 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **Cel shading is a style per material, not a whole-image filter, and the
   banding is a program.** The standard's `cel` shade program
   (`worlds/standard/shading.puck`) is the one implementation of the band; no
-  kernel bands. A palette row's `toon` (`SdfMaterial.Toon`, material row 22) is
+  kernel bands. Its specular disc scales and softens with coat-adjusted
+  roughness, `softness` and per-pixel normal turn, and fades in cavities and
+  contour-thin bevels so matte materials and soft fillets take no false band.
+  A palette row's `toon` (`SdfMaterial.Toon`, material row 22) is
   the styled mark the engine keeps beside it, and nothing else.
   Every other material inherits the world's default (`render.toon`) through the
   pass block's `toonMode` (`SdfToon.Mode`), read by `sdfToonStyled` and
@@ -1296,15 +1299,21 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   seeds, `sdfViewsEdgesWord` measures): the filter pass of a binned view writes
   each pixel's edges as the filter record's third word, and an unsplit views
   kernel searches in its own group. Seeds lie between neighbouring pixels that
-  jump (occlusion by a tangent-plane test, crease, object key, material) and
-  live as bit masks a tile row and column in group memory; a pixel's distance
-  is a bit scan down its column and along each row it reaches, never across
-  an occlusion or an object boundary. Every bound in the search is the reach
-  (`SdfShadeOps.EdgeReach`, `SDF_EDGE_REACH`) and none is the tile's: a bound
-  that reads the tile's edge draws a seam every eight pixels. The comparison
-  reads the record's depth, normal and material and the draw record's object
-  key (`SdfMeshRecord.ObjectKeyShift`, set by `SdfMeshDresser`), never a draw
-  index, so a chunk seam has nothing to differ by. `sdfShadeInkPhase`
+  jump (occlusion by signed tangent-plane crossing clearance
+  `sdfViewsEdgeClearance` with convex silhouette cap `cosine / curvature`,
+  crease, edge key, material) and live as bit masks a tile row and column in
+  group memory; shallow overhangs carry their footprint clearance in
+  `edge.depthGap` (`sdfViewsEdgesPack`) and retain contact classes below full
+  clearance so width tapers smoothly. A pixel's distance is a bit scan down its
+  column and along each row it reaches, never across an occlusion or an object
+  boundary. Every bound in the search is the reach (`SdfShadeOps.EdgeReach`,
+  `SDF_EDGE_REACH`) and none is the tile's: a bound that reads the tile's edge
+  draws a seam every eight pixels. The comparison reads the visibility record's
+  depth, normal, curvature, material and edge key (`SdfMeshRecord.EdgeKeyWord`,
+  `SdfMeshDraw.EdgeKey`, set by `SdfMeshDresser` through
+  `SdfMeshObjectKeys.HeadOf(..., separateGroups: true)` while
+  `SdfMeshRecord.ObjectKeyShift` keeps the whole object as one for field
+  proximity), never a draw index, so a chunk seam has nothing to differ by. `sdfShadeInkPhase`
   (`SdfShadeHlsl`) is the one door the phase runs through, with the gate and
   the composition inside it. A view searches only while `inkEdges` is set
   (`SdfShadeReads.Edges` over the frame's programs), and the views rate widens
@@ -1484,14 +1493,21 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   its block's covered pixels lie on, if one, since a plane's inverse depth is affine on
   screen, so a ray in front of that plane where it enters and leaves a cell skips it too:
   without it a ray rising off a floor sees the floor's near edge in every coarse cell and
-  crawls a pixel at a time until its budget runs out, in stripes by row), which
+  crawls a pixel at a time until its budget runs out, in stripes by row; a ray that crosses
+  a planar cell's plane inside the cell steps to that crossing and reads it at level zero
+  rather than descending a level a read), which
   the pyramid pass writes beside the occlusion's pyramid in a reflecting fragment;
   level zero is the mesh target itself. Levels above a group's own are gathered with
   atomics into words the recorder clears (`SdfWorldPackage.ReflectionDepthWordsBelow`,
-  the C# twin of `sdfReflectDepthBase`). A ray walks at most `SdfReflectBehindPixels`
-  render pixels behind occluders before it gives up, and at most `passGroup.reflectionSteps`
-  reads; a hit's share fades over the budget's last quarter (`SdfReflectBudgetFade`), over
-  the pixels it walked behind an occluder before it and toward the screen's edge, and an
+  the C# twin of `sdfReflectDepthBase`). A ray the march finds behind a face met it only if
+  its crossing of the face's plane projects onto that face (`sdfReflectEnteredFace`), and
+  passed behind it where the crossing lies over a gap (the opening over a sill); an
+  occluder's assumed thickness decides only where a nearer surface hides the crossing, since
+  a fixed thickness thickened every reflected silhouette by pixel steps. A ray walks at most
+  `SdfReflectBehindPixels` render pixels behind occluders before it gives up, and at most `passGroup.reflectionSteps`
+  reads; a hit's share fades over the pixels it walked behind an occluder before it and
+  toward the screen's edge, never by the reads it took (how many a ray takes follows its
+  alignment to the pyramid's blocks, so a fade by reads draws the blocks), and an
   open-sky answer fades as the ray's end nears the edge, so where rays stop answering the
   volume takes over with no line. Every per-cell answer must stay continuous in the ray's
   direction: on a smooth mirror neighbouring cells trace nearly the same ray, and an answer
@@ -1740,11 +1756,13 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **A live render-scale change moves the grid, not the graph.** A view's storage
   is allocated at the largest ceiling it asked since its fragment last changed
   (`SdfWorldPasses`' `Entry.Ceiling`, which the extent's revision and the temporal
-  epoch read), and falls to a lower ceiling only once that has stood
-  `AllocationShrinkFrames` frames; below it the ceiling and a pin move the grid as
-  dynamic resolution does. Only a ceiling raised past the allocation, or one that
-  moves a view that does not reconstruct over time across native (its fragment
-  changes), rebuilds. A grid change still costs every view's probe lookup its
+  epoch read), and falls to a lower ceiling only while the device's pool stands
+  past its limit (`SdfResidencySelector.Excess`, the signal parking reads, printed as
+  `[world.render] allocation-shrink … for device pressure`); below it the ceiling
+  and a pin move the grid as dynamic resolution does. Only a ceiling raised past the
+  allocation, one that moves a view that does not reconstruct over time across native
+  (its fragment changes), or a shrink under pressure rebuilds: a rebuild allocates
+  every storage again and restarts the view's history, a GPU stall of a frame or two. A grid change still costs every view's probe lookup its
   history (`sdfProbeHistoryReads` needs the preceding render's grid), so each cell
   gathers afresh that frame.
 - **A settled capture cannot show what changes between frames.** Flicker
@@ -1887,7 +1905,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **Keep control flow uniform around barriers and groupshared gathers.**
   Inactive lanes still reach the barriers.
 - **Hot reload compiles kernel sources only.** With `Puck.World` running:
-  `world.shaders.reload src/Puck.SdfVm/Assets/Shaders/Sdf`, then
+  `world.shaders.reload` (a World run from a checkout reads that checkout's `src/Puck.SdfVm/Assets/Shaders/Sdf`), then
   `world.shaders.status` (`unchanged` means no shipped kernel compiles the code
   you edited). A host ABI, buffer-layout or C# ISA change needs a rebuild: the
   reload keeps the previous kernels when a tree's kernels do not match the

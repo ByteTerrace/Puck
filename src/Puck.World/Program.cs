@@ -18,6 +18,8 @@ using Puck.World.Machines;
 // a byte that is not UTF-8, while the command echoes beside them are UTF-8, so the run's output differs by machine.
 // The setter suppresses the byte-order mark. A test batch's boots share it.
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+// The boot's report (world.iteration's boot line) times its phases from these marks: here the runtime has started.
+ProcessClock.Mark(name: "main");
 // An installed World registers as a holder of its version before it loads anything else, so pruning never removes it.
 if (!Puck.Confinement.InstallRegistration.TryRegisterProcess(refusal: out var installRefusal)) {
     Console.Error.WriteLine(value: installRefusal);
@@ -530,6 +532,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             return 1;
         }
     }
+    ProcessClock.Mark(name: "world");
     using var compositionWorkspace = worldSource.Staging;
     if (batchHost is null && connectTarget is null) {
         try {
@@ -878,6 +881,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         releaseSource: releaseSource
     );
     var host = (batchHost?.Build(builder: builder) ?? builder.Build());
+    ProcessClock.Mark(name: "services");
     // The signing oracle is configured before DI exists; each fresh batch host binds its own live definition.
     admissionServer = host.Services.GetRequiredService<Puck.World.Server.WorldServer>();
     // The every-shape post-build wiring step: affordance install, the boot document's genuine binding-vocabulary
@@ -891,6 +895,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         host.Dispose();
         return 1;
     }
+    ProcessClock.Mark(name: "wired");
     if (connectTarget is null && hostSettings.Listen is null && batchHost is null &&
         parseResult.GetValue(scheduleDirOption) is null &&
         worldSource.SourcePath.EndsWith(".puck", StringComparison.OrdinalIgnoreCase) &&
@@ -909,9 +914,14 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     }
     batchHost?.Initialize?.Invoke(host);
     // A rendering World compiles its own code in the background, so a first crossing or a first addon write runs compiled
-    // code rather than stalling a frame on the JIT; a headless World has no frame to stall.
+    // code rather than stalling a frame on the JIT; a headless World has no frame to stall. It starts once the boot's first
+    // frame is produced: loading every type of every Puck assembly takes the loader's locks the start's own first calls
+    // take, and nothing before the first frame is a call it would have spared.
     if (hostSettings.Presentation != WorldHostPresentation.None) {
-        _ = WorldCodeWarmer.Start(entry: typeof(WorldCodeWarmer).Assembly, error: Console.Error);
+        _ = host.Services.GetRequiredService<WorldIterationClock>().FirstFrame.ContinueWith(
+            continuationAction: static _ => WorldCodeWarmer.Start(entry: typeof(WorldCodeWarmer).Assembly, error: Console.Error),
+            scheduler: TaskScheduler.Default
+        );
     }
     if (script is not null) {
         var commands = host.Services.GetRequiredService<TextCommandSource>();
@@ -921,6 +931,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             commands.Enqueue(line: line);
         }
     }
+    ProcessClock.Mark(name: "start");
     return await LauncherHostRun.RunAsync(
         error: Console.Error,
         host: host,

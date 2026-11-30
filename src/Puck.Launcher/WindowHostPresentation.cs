@@ -192,6 +192,7 @@ public sealed class WindowHostPresentation {
     public void Run(HostLoop loop, CancellationToken stoppingToken) {
         try {
             using var window = m_windowFactory.Create();
+            Puck.Abstractions.ProcessClock.Mark(name: "window");
             var activated = false;
             Exception? fault = null;
 
@@ -211,6 +212,7 @@ public sealed class WindowHostPresentation {
                 }
 
                 activated = true;
+                Puck.Abstractions.ProcessClock.Mark(name: "presenter");
 
                 if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
                     m_logger.LogInformation(

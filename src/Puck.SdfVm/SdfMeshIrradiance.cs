@@ -812,29 +812,39 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public bool Settling {
         get {
             lock (m_gate) {
+                return (SettlingTerms(names: null) != SdfMeshSettling.None);
+            }
+        }
+    }
+    /// <summary>Gets each term that keeps the volume settling now (<see cref="Settling"/> holds while any does), so a
+    /// reader timing a wait for the volume's light names the work it waited on. Safe to read from any thread; allocates
+    /// nothing.</summary>
+    public SdfMeshSettling SettlingNow {
+        get {
+            lock (m_gate) {
                 return SettlingTerms(names: null);
             }
         }
     }
-    // Whether the volume is settling, naming each term that holds into `names` when given; under the gate. A faulted
-    // worker, camera sample or scene build settles nothing: the next Stage reports it.
-    private bool SettlingTerms(List<string>? names) {
-        var settling = false;
+    // The terms that keep the volume settling, naming each into `names` when given; under the gate. A faulted worker,
+    // camera sample or scene build settles nothing: the next Stage reports it.
+    private SdfMeshSettling SettlingTerms(List<string>? names) {
+        var settling = SdfMeshSettling.None;
 
-        void Term(bool holds, string name) {
+        void Term(bool holds, SdfMeshSettling term, string name) {
             if (!holds) { return; }
-            settling = true;
+            settling |= term;
             names?.Add(item: name);
         }
-        Term(holds: (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }), name: Named(task: m_gpuCameraSampleTask, name: "camera-sample"));
-        Term(holds: (m_worker is { IsCompleted: false } or { IsFaulted: true }), name: Named(task: m_worker, name: (((names is not null) && (m_gpuTrace?.DescribeWait() is { } wait)) ? $"worker-{wait}" : "worker")));
-        Term(holds: (m_build is { IsCompleted: false } or { IsFaulted: true }), name: Named(task: m_build, name: "build"));
-        Term(holds: RecoveringFromFault, name: ((names is null) ? "recovering" : $"recovering-from-{m_fault}"));
-        Term(holds: ((m_scene is not null) && m_owed), name: "owed");
-        Term(holds: m_refillOwed, name: "refill");
-        Term(holds: m_volumeReplacementOwed, name: "volume-allocation");
-        Term(holds: Dirty, name: (m_republishOwed ? "unpublished-republish-owed" : "unpublished"));
-        Term(holds: m_wrote, name: "wrote");
+        Term(holds: (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.CameraSample, name: Named(task: m_gpuCameraSampleTask, name: "camera-sample"));
+        Term(holds: (m_worker is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.Worker, name: Named(task: m_worker, name: (((names is not null) && (m_gpuTrace?.DescribeWait() is { } wait)) ? $"worker-{wait}" : "worker")));
+        Term(holds: (m_build is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.Build, name: Named(task: m_build, name: "build"));
+        Term(holds: RecoveringFromFault, term: SdfMeshSettling.Recovering, name: ((names is null) ? "recovering" : $"recovering-from-{m_fault}"));
+        Term(holds: ((m_scene is not null) && m_owed), term: SdfMeshSettling.Owed, name: "owed");
+        Term(holds: m_refillOwed, term: SdfMeshSettling.Refill, name: "refill");
+        Term(holds: m_volumeReplacementOwed, term: SdfMeshSettling.VolumeAllocation, name: "volume-allocation");
+        Term(holds: Dirty, term: SdfMeshSettling.Unpublished, name: (m_republishOwed ? "unpublished-republish-owed" : "unpublished"));
+        Term(holds: m_wrote, term: SdfMeshSettling.Wrote, name: "wrote");
         return settling;
 
         // A task's term, naming its fault where it faulted; only a description asks.
@@ -846,7 +856,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private string DescribeSettling() {
         var names = new List<string>();
 
-        return (SettlingTerms(names: names) ? string.Join(separator: ',', values: names) : "none");
+        return ((SettlingTerms(names: names) != SdfMeshSettling.None) ? string.Join(separator: ',', values: names) : "none");
     }
 
     /// <summary>Gets whether the volume's background work is computing on the host: a scene build runs, or the worker runs
@@ -867,10 +877,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public bool Converged {
         get {
             lock (m_gate) {
-                return !Settling || (!GeometrySettling && (m_cycleStart != 0L) && !m_behind);
+                return ConvergedTerms;
             }
         }
     }
+    // Converged's terms; under the gate.
+    private bool ConvergedTerms => ((SettlingTerms(names: null) == SdfMeshSettling.None) || (!GeometrySettling && (m_cycleStart != 0L) && !m_behind));
 
     // Whether the latest relight cycle (Measure) found a level whose oldest probe exceeds its age bound.
     private bool m_behind;
@@ -1121,6 +1133,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // frame starts afresh.
             if (drain && (stage == SdfMeshConvergenceStage.None) && (m_owed || (m_drained != DrainKey()))) { stage = SdfMeshConvergenceStage.Drain; }
             Publish(layout: layout, write: write);
+            // An arrival ends at the volume's first convergence: from then on its light only trails the lighting.
+            if (m_arriving && ConvergedTerms) { m_arriving = false; }
             Volatile.Write(location: ref m_owesFirstLight, value: OwesFirstLightOf(layout: layout, seen: ((frame.DisplayShare > 0f) && (tier != SdfIndirectTier.Off))));
         }
         ScheduleGpuCameraSamples(frame: frame);
@@ -1523,10 +1537,17 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public bool OwesFirstLight => Volatile.Read(location: ref m_owesFirstLight);
 
     private bool m_owesFirstLight;
+    // Whether the volume is arriving: its first scene installed (Install) and it has not converged since (Stage). A seen
+    // arrival owes its views their whole first light, not only the cells at their cameras: until it converges every
+    // probe it shows lacks its bounce, which is work a shown view displays missing, so it takes the GPU the frame leaves
+    // idle (SdfGpuWorkBudget's owed allowance) rather than the background share. Under the gate.
+    private bool m_arriving;
 
     // A view outside all three windows uses its camera sample. No available trace could fill that cell for it.
     private bool OwesFirstLightOf(Layout layout, bool seen) {
-        if (!seen || m_scene is null || !Unwritten) { return false; }
+        if (!seen || m_scene is null) { return false; }
+        if (m_arriving) { return true; }
+        if (!Unwritten) { return false; }
         foreach (var camera in m_viewCameras) {
             var missing = false;
             for (var level = layout.Finest; level < m_levels.Length; level++) {
@@ -2243,6 +2264,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var oldScene = m_scene;
 
         m_scene = install.Scene;
+        // The volume's first scene begins its arrival; a later one replaces geometry the views already show lit.
+        m_arriving |= (oldScene is null);
         oldScene?.Dispose();
         // The replaced draws' array becomes the next snapshot's.
         (m_snapshotDraws, m_diagnosticDraws, m_diagnosticCount) = (m_diagnosticDraws, install.Draws, install.Count);
