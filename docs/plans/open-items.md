@@ -2057,10 +2057,9 @@ The frame's GPU side:
   that a programless frame records the plain kernels; the plain kernel still
   spills to local memory on Vulkan and the gather's weights on Direct3D 12;
   `world.indirect off` still removes a third of views on Vulkan as the
-  gather's work; the views filter tile is 11 words wide, so an 8x4-lane warp
-  reading `sdfViewsFilterShadows` and `sdfViewsFilterNormals` puts rows 0 and
-  3 on the same banks (read GPU Trace's bank conflicts, then try a row stride
-  that clears it).
+  gather's work; the views filter's window is 11 entries wide, so a half-warp
+  reading its K and tint pairs puts two rows on the same banks (read GPU
+  Trace's bank conflicts, then try a row stride that clears it).
 - [high] A shadow entry's whole redraw still draws every caster in its light box:
   on the seams route the far entry's measured whole is about 30M triangles over
   its entry and exit phases (`world.residency`'s `shadow.far ... tri`), the
