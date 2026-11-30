@@ -85,9 +85,12 @@ expensive boots, bakes and timings then run once per lane and collide.
   head after a batch lands: one warm boot checks several lanes' requests, timing goes through
   `puck measure` or a direct `bench frames` under `puck lease quiet`, and a red result goes back to
   the lane that owns it. The benchmark runs once per batch on the merged tip
-  (`puck lease quiet --wait 600 -- puck benchmark --world <gallery root> --route <route>` while the
-  debug world is not validated; the standing set with no `--world` plays the debug route, the moon
-  round trip, the remote leg and the four-seat leg), never once per lane
+  (the standing set, `puck benchmark` with no `--world` or `--route`, plays the debug route, the moon
+  round trip, the remote leg and the four-seat leg, so it waits while the debug world is not
+  validated). The gallery root carries no `routes` row yet, so the batch plays a lab's own route,
+  such as `puck lease quiet --wait 600 -- puck benchmark --world worlds/debug/labs/tree.puck --route
+  tree-walk` (the tunnel lab's `tunnel-walk` and the climbing lab's `climb-wall` are the others),
+  never once per lane
   ([what the lead runs](../../../docs/plans/benchmark.md#what-the-lead-runs)). Its report is the
   batch's frame-time reading for what it ran and no more: the device at that size, each backend and
   topology it played, and the legs it lists unrun with their reasons. Every frame-bar verdict names
@@ -196,8 +199,11 @@ owner's direction:
     clear in its own worktree, and names how each fix is shown working. The lead schedules them by
     risk and churn: the areas a milestone changed most and those a silent invariant guards.
     Determinism, maths and renderer areas get an Opus `specialist`, Antigravity's Neon or Carbon,
-    or Sol where Codex is available; docs and world content get none. While the foundation is the
-    only focus, AGENTS.md runs no cross-family pass beyond the hazard reviews.
+    or Sol where Codex is available; docs and world content get none. AGENTS.md says both that no
+    cross-family reviews run while the foundation is the only focus and that Antigravity takes
+    reviews where a review pays; how the two read together is open with the owner
+    ([review-passes](../review-passes/SKILL.md#when-a-lane-gets-a-review)), so the lead decides each
+    pass meanwhile and names the reading it followed. The passes below are for when they run.
   - The reviewer of a review-only change gets the diff and the author's claim, not the author's
     reasoning, and tries to break it with a repro, a counterexample or a missed caller. A class
     caught twice gets a check or a structure, which retires its review.
@@ -212,9 +218,10 @@ owner's direction:
     fixed, or deleted when the code has moved past it.
   - Nothing waits on a pass: the author starts its next item when it hands back. The lead may revert
     a landed change when leaving it in is worse than removing it.
-  - Before `main` moves, the milestone's riskiest areas have had a fresh fix pass and their
-    invariant checks ran; a high finding from those passes is fixed or explicitly deferred by the
-    owner.
+  - When cross-family passes run, `main` moves only after the milestone's riskiest areas have had a
+    fresh fix pass and their invariant checks ran, and a high finding from those passes is fixed or
+    explicitly deferred by the owner. While they do not, the standing exception's green bulk window
+    and Azure validation run are the bar (AGENTS.md).
 
 ## Own tracks, not tasks
 
@@ -425,9 +432,14 @@ a conflict still lets the removal run. Remove a worktree only after its merge co
 
 The sweep is the batch's proof: the whole world it boots, every signal compared with the previous
 sweep ([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
-`puck sweep --world <gallery root> --tour --baseline <previous report.json>` runs it under the GPU
-lease (or `--attach` names a World `puck_world_start` started) and writes the report and contact
-sheets ([CLI reference](../../../docs/reference/cli.md#puck-sweepthe-debug-worlds-sweep)). The full
+`puck sweep --tour --baseline <previous report.json>` runs it under the GPU lease (or `--attach`
+names a World `puck_world_start` started) and writes the report and contact sheets
+([CLI reference](../../../docs/reference/cli.md#puck-sweepthe-debug-worlds-sweep)). Its only plan,
+`worlds/debug/sweep.json` (the `--plan` default), runs the debug world's tools and its
+`worlds/debug/*-tests.puck` scenarios, many with basis `"debug"`, so passing `--world <gallery
+root>` does not make it a gallery sweep: while the debug world is not validated the sweep does not
+run, and until a gallery plan exists the batch's proof is the headless boot, the windowed boots and
+the gallery-based test worlds below. The full
 replay of the gallery-based test worlds is the next heavy job after a batch lands, never beside
 another heavy job and never a condition of a landing (the owner's ruling: "The whole idea was to be
 EFFICIENT"); what it finds is ordinary work for the next lane. A red check on the integration branch
@@ -530,14 +542,16 @@ machine's memory (the owner's direction).
   reported "no measurable difference" from a loaded machine while adding a twentyfold tick
   regression), so every batch that touches the World compares load-independent per-tick counters
   (body advances, contact queries, rules evaluations, draw records changed) on a headless boot
-  against the previous tip's report: `puck sweep --world <gallery root> --no-scenarios --baseline
-  <tip report.json>` reads `world.counters physics` and `world.counters state` and turns a counter
-  red when it moves more than the plan's `relative` rule allows. The lead reports every counter that
+  against the previous tip's. `puck sweep --no-scenarios --baseline <tip report.json>` reads
+  `world.counters physics` and `world.counters state` and turns a counter red when it moves more
+  than the plan's `relative` rule allows, but its headless leg still runs the debug world's tools,
+  so while the debug world is not validated the lead reads those two counter lines from a headless
+  boot of a gallery root at this tip and at the previous one instead. The lead reports every counter that
   moved more than 10%, not only the red ones, naming the lane that owns each move, and bisects a
   jump over the batch. It also compares per-tick allocation, which the sweep does not: `host.frames`'
   frame thread allocated line (bytes per iteration) on a headless boot of this tip and the previous
-  one. The lead regenerates the tip's report under the main checkout's ignored scratch directory (a
-  `tip-sweep` folder) whenever the tip moves. A report stores each signal's rule colour (`status`)
+  one. While the sweep runs, the lead regenerates the tip's report under the main checkout's ignored
+  scratch directory (a `tip-sweep` folder) whenever the tip moves. A report stores each signal's rule colour (`status`)
   apart from its baseline comparison (`comparison`), so a tip report recorded with or without
   `--baseline` serves equally.
 - **A lease protocol change is a fleet event.** Lease, admission and GPU-classification files are
@@ -570,9 +584,10 @@ machine's memory (the owner's direction).
   the lead's. A windowed World holds a large share of the machine's memory within a minute of boot
   (`host.memory` reads it): keep windowed capture batches short (boot, capture, stop), and tune on a
   headless World.
-- **Workflows are a standing permission (the owner's ruling)**: the lead runs the Workflow tool
-  whenever it believes one pays for itself (a pipeline of write then verify), without asking first,
-  and a workflow's agents count toward AGENTS.md's lane cap. A workflow agent does not take its agent
+- **Workflows are a standing permission (the owner's ruling)** within AGENTS.md's lane cap: the
+  lead runs the Workflow tool whenever one pays for itself (a pipeline of write then verify),
+  without asking first. A workflow's agents count toward the cap, and nothing launches beyond it. A
+  wider fan-out (a wave, parallel reviews or research) waits for the owner to ask for one. A workflow agent does not take its agent
   type's `isolation`: a writer without `isolation: 'worktree'` in its `agent()` options edits the
   lead's main checkout, and once switched branches there to commit. Every writing agent in a workflow
   passes `isolation: 'worktree'`, and its prompt asks for the full deliverable in its return value.
@@ -603,7 +618,7 @@ available again.
 | Launch | Network | Git writes | Push | GPU | MCP | Hooks | Skills |
 |---|---|---|---|---|---|---|---|
 | Claude worktree agent | Harness permissions | Own-branch commits; own-tree isolation | Refused | None for a lane | Shared `puck` server | Project registration | `.claude/skills` |
-| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Refused by git-safety | None from its terminal; `puck_operator` runs outside the sandbox and takes the GPU lease for a World a brief grants | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
+| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Refused by git-safety | None for a lane; `puck_operator` runs outside the sandbox and could take the GPU lease, but no brief grants a World now | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
 | Native `codex exec` | Configured on | Own-branch commits; checkout and common Git directory granted by profile | Refused for a lane | None for a lane | Project `puck` registration | Current definitions trusted through `/hooks` | `.agents/skills` link |
 | Codex companion `task --write` | Sandbox has no network | `workspace-write` excludes Git; lead commits | Refused | No sandbox GPU | Project `puck` registration | Same per-user trust, on supported tool paths | Same link |
 
@@ -613,9 +628,10 @@ current `.claude/hooks/` has none. Claude Code runs the main session's
 Before handing an old branch to any lane (its skills and rules come from the branch too), the lead
 merges the integration tip into it, leaving any conflicts for the lane to resolve.
 
-The lead and Claude lanes drive Worlds through the `puck` MCP tools (`puck_world_start`, `puck_exec`,
+The lead drives Worlds through the `puck` MCP tools (`puck_world_start`, `puck_exec`,
 `puck_world_stop`) by default: they take the GPU lease for a windowed World, keep its lifetime with
-the session, and need no stdin script; hand-written stdin scripts run into the isolation guard.
+the session, and need no stdin script; hand-written stdin scripts run into the isolation guard. A
+lane starts no World; it may read and capture the live World through the same server.
 
 The lead's local agents can build on an unpushed lane head, so a lane that depends on another starts
 there before it lands; merge the landed head into it afterwards. Partners cannot see unpushed lanes:
@@ -637,7 +653,9 @@ asks, and never on a lane's request, because a push to `main` deploys to Azure
 ### Antigravity lanes
 
 On the lead machine Antigravity is a partner beside Claude's agents (AGENTS.md): its coding lanes are
-used liberally, and it takes the hazard reviews where a review pays.
+used liberally, and it takes reviews where a review pays, never a review of every change (how that
+reads beside AGENTS.md's "no cross-family reviews" is open with the owner,
+[above](#spend-verification-not-writing)).
 
 - **Launch.** `agy -p "$(cat <brief>)" --model <slug> --effort <level> --settings
   '{"enableTerminalSandbox":false}' --output-format stream-json`, from a worktree outside `.claude/`
@@ -677,11 +695,12 @@ used liberally, and it takes the hazard reviews where a review pays.
   temporary `backup/` branch, deleted once the work lands.
 - **Worlds.** Antigravity lists the `puck_operator` tool names in its context and loads their input
   schemas lazily, from `<appDataDir>/mcp/puck_operator/<toolName>.json`, calling them through
-  `call_mcp_tool`. The owner agreed that a renderer or GPU lane's brief may grant it a World, so it
-  measures and sees its own change; that grant is the lead's, under AGENTS.md's rule that only the
-  lead uses the GPU. A brief that grants one says to read the schema file of each `puck_operator`
-  tool before its first call, to pass the `world` argument on every call, and to wait for a start
-  with `puck_world_start_wait` `timeoutMs` 60000 or more.
+  `call_mcp_tool`. The owner once agreed that a renderer or GPU lane's brief may grant it a World,
+  so it measures and sees its own change. That agreement is suspended while AGENTS.md holds that a
+  lane boots no World and only the lead uses the GPU: no brief grants a World now, and whether the
+  agreement returns is the owner's call. Should it return, a brief that grants one says to read the
+  schema file of each `puck_operator` tool before its first call, to pass the `world` argument on
+  every call, and to wait for a start with `puck_world_start_wait` `timeoutMs` 60000 or more.
 - The home policy is the block contributing records; login and trust material stay local. The
   workspace plugin exposes the MCP configuration because a bare `.agents/mcp_config.json` is not a
   discovery root.
@@ -755,9 +774,12 @@ Settle windows are how the lead clears the machine, scheduled by state, not the 
   their builds queue.
 - **Hold:** `puck lease quiet --holder lead -- <recipe>` takes the build, GPU and heavy leases
   together and waits for `puck host load` to report idle.
-- **Measure:** one fixed recipe so windows compare: `puck sweep --world <gallery root> --baseline
-  <last>` (frames at the standard stops, both backends, the day cycle running), a cold bake per
-  backend, and the measurement of the moment.
+- **Measure:** one fixed recipe so windows compare: `puck sweep --baseline <last>` (frames at the
+  standard stops, both backends, the day cycle running), a cold bake per backend, and the
+  measurement of the moment. While the debug world is not validated the sweep does not run
+  ([land in batches](#land-in-batches)): the window's frames come from a lab route's benchmark
+  ([schedule the shared machine](#schedule-the-shared-machine)) and windowed boots of a gallery root on both backends, and its cold bakes are a gallery
+  root's.
 - **Record and release:** the numbers go in the commit message of the change the window measured;
   the owning plan says only whether its bar is met and what comes next, with no reading, date or
   SHA. Then the leases return.
@@ -877,9 +899,9 @@ batched by area; one whose correctness rests on an invariant (GPU retirement, de
 invalidation) to Opus or Antigravity's Neon or Carbon. The lead's scratch list holds one only between
 waves.
 
-Delegating to subagents needs no one's permission. A follow-on wave beyond what the lane cap allows
-(a wider workflow fan-out, a second full fan-out) is a spend decision: state its plan and cost to the
-owner in one sentence before launching it.
+Delegating to subagents needs no one's permission. A follow-on wave much larger than the last (a
+second full fan-out) is a spend decision: state its plan and cost to the owner in one sentence before
+launching it, and it still runs within AGENTS.md's lane cap.
 
 ### The Claude roster
 
@@ -909,9 +931,9 @@ judgement changes the outcome (designs, architectures, design reviews, breaking 
 diagnoses). Where Astra is unavailable (the lead machine and the Claude-only partner machines), that
 work goes to a `specialist` at `xhigh` or `max` effort, or to Antigravity's Carbon, and the brief says
 why. Spread implementer briefs across `implementer` and the other family, so both families' slots
-stay busy, and give the other family specialist work whenever its slot is free (a fresh-eyes area fix
-pass over another family's recent work, a diagnosis, an invariant-heavy implementation), not only the
-leftovers.
+stay busy, and give the other family specialist work whenever its slot is free (a diagnosis, an
+invariant-heavy implementation, and, when cross-family passes run, a fresh-eyes area fix pass over
+another family's recent work), not only the leftovers.
 
 Concept art and other image generation go to Codex as the primary artist and judge (the owner's
 ruling): its built-in `image_generation` tool makes the images and its verdicts decide which to keep,
@@ -1027,8 +1049,9 @@ checked by another reader before a plan relies on them.
 
 Judge the family balance lane by lane. It is not a quota and not a reason to reassign work already
 under way. Owner steering adjusts judgement; do not harden a small direction into a quota or an
-always rule. At each batch, ask whether its Antigravity-fit work (a hazard review, an independent area
-audit, portal or UI work, a synthesis voice) went to Antigravity, and name the reason when it did not.
+always rule. At each batch, ask whether its Antigravity-fit work (portal or UI work, a synthesis
+voice, and the reviews and independent area audits that run) went to Antigravity, and name the
+reason when it did not.
 
 The lead rules on what a review raises: a scoped fix, a recorded open item in its
 [work packet](../../../docs/plans/open-items.md#work-packets) with a severity and one owner, or a
