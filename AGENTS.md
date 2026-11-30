@@ -106,7 +106,7 @@ Every rule below serves one principle: choose what is best for Puck in the long 
 Use forward slashes for Puck paths on every platform, MSBuild files included, and follow the [file-path convention](docs/development/contributing.md#file-paths) at output, storage and native interop boundaries.
 Write every shell command's program name out literally (`src/Puck.Cli/bin/Release/net11.0/Puck.Cli.exe compile …`, `powershell -File C:/…/sheet.ps1 …`), never computed at run time (`P=…; $P compile`, `& "$s\sheet.ps1"`, `cmd /c $x`): the harness's command policy cannot see inside a computed name, so it sends each one to the owner for approval. Variables in arguments are fine.
 
-Load [verification](.claude/skills/verification/SKILL.md) before claiming a change verified, and use the lane's built CLI and `puck lease` for granted GPU/heavy work.
+Load [verification](.claude/skills/verification/SKILL.md) before claiming a change verified. The lead takes `puck lease gpu` for its GPU legs, and a lane takes `puck lease heavy` only for the heavy law a brief grants, both from a built CLI copy.
 
 Load [orchestration](.claude/skills/orchestration/SKILL.md) for branches, delegation and long runs.
 Preserve unrelated work; stage explicit paths and inspect the whole index. Commits carry no `Co-Authored-By` trailer.

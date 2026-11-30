@@ -52,17 +52,17 @@ workflow below keeps any law a change does add structurally complete.
    in its declaration) or a precise waiver (`Coverage.WaiverDeclarations`).
    `LawCompletenessTests` validates those references and waiver reasons without a
    baseline; declaration/binding parity lives in `LawDeclarationTests`.
-7. When it is in doubt whether a new law can fail, apply a plausible one-line
-   mutation in your own worktree and watch the law go red (a filtered run, which
-   a lane makes only when its brief names it, as [Run a tier](#run-a-tier)
-   says), or run
-   `puck laws prove <law> --fix <commit>` (`--file-list` for an uncommitted
-   fix), which works in its own clone. `puck laws prove` selects a test class
-   or method, and most laws are rows of the one `LawTests.Law` theory, so prove
-   such a row with an exact mutation, failing at the intended assertion, and
-   name the mutation in the commit. Commit your work before mutating and
-   restore the kernel from that commit; never hand-revert files in a shared
-   tree.
+7. **The mutation probe runs in your own worktree, never the shared tree.**
+   When it is in doubt whether a new law can fail, mutate the kernel by one
+   plausible line there and watch the law go red. Commit your work first,
+   restore the kernel from that commit afterwards, and never hand-revert files
+   in a shared tree. A lane makes the
+   filtered run only when its brief names it ([Run a tier](#run-a-tier)).
+   Alternatively run `puck laws prove <law> --fix <commit>` (`--file-list` for
+   an uncommitted fix), which works in its own clone. `puck laws prove` selects
+   a test class or method, and most laws are rows of the one `LawTests.Law`
+   theory, so prove such a row with an exact mutation, failing at the intended
+   assertion, and name the mutation in the commit.
 
 Deleting a law removes its JSON row, binding and any oracle only it used.
 Every run uses the same deterministic operand window; no counter is persisted.

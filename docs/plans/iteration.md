@@ -200,7 +200,14 @@ latest readings against them:
   longer compiles the world's sources or walks its code again (above). What
   remains is the authority's build, the destination instances the screen
   sessions open one at a time before the first frame, and the renderer's
-  composition. `puck bench loops` reads the boot, a `.puck` edit, its revert
+  composition. The restart's build is a publish of `Puck.World`
+  (`WorldArtifactBuild.Command`): an edit to one file of a project low in the
+  graph recompiles that project, and every project above it only when its
+  reference assembly moved. Its compile time was mostly the trim analyzer's
+  data flow, which a local build now skips unless asked
+  (`-p:PuckAotAnalysis=true`; CI runs it), and the publish runs projects on half
+  the machine's processors, since the build lease runs one World build at a
+  time. `puck bench loops` reads the boot, a `.puck` edit, its revert
   and the restart, each as its own figure ([the reference](../reference/cli.md#puck-bench-loops)).
   The [edit-to-running packet](open-items.md#edit-to-running-hot-reload-and-boot)
   owns the restart, the build and their quiet timing.

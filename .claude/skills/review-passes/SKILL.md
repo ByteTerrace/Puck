@@ -25,12 +25,12 @@ AGENTS.md rule 2 ranks it below the current instruction.
     `specialist` over Antigravity-written ones; where Codex is available it
     passes over Claude-written areas too. Security, large-context and UI areas
     are Antigravity's strongest fit. A design memo's review can take a second
-    family as an independent critic. Antigravity takes reviews where a review
-    pays, never a review of every change (AGENTS.md). AGENTS.md also says no
-    cross-family reviews run while the CPU, GPU and memory foundation is the
-    only focus; how those two rulings read together is open with the owner, so
-    until the owner answers, the lead decides each review and names in its
-    brief which reading it followed.
+    family as an independent critic. During the CPU, GPU and memory foundation
+    no standing cross-family pass runs; a single review where one pays (a
+    hazards class, a large invariant change) still runs, by Antigravity on the
+    lead machine, never a review of every change (AGENTS.md, "Structural
+    change is the aim"). The passes below are for when standing passes run
+    again.
   - **Adversarial review** of a change, required only when the change falls in
     a review-only class of
     [hazards](../../../docs/development/hazards.md#silent-invariants). The

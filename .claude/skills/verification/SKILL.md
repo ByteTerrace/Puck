@@ -167,8 +167,9 @@ runs them to prove its own change, and never re-runs a check for confidence.
    ([open items](../../../docs/plans/open-items.md#the-benchmark)). A coding
    lane has no GPU leg, so its commit body names the workload its change adds
    (the area to walk, the `player.move` in a `world.at` script) for the batch's
-   route. A frame over its device's budget that a change caused turns the batch
-   red and the culprit is bisected out, whatever else passed. A reported speed-up
+   route. The frame bar decides the batch's fix work, not whether a change lands:
+   a frame over its device's budget that a change caused goes to a fix lane,
+   and the culprit is bisected out, whatever else passed. A reported speed-up
    is measured in frame time, never inferred from one phase: a tick that fell
    from 247 ms to 61 ms is still four frames late. A reading at 7 to 8 FPS
    whatever the load, with the GPU idle and `wait` or `begin` near 100 ms, is
@@ -312,12 +313,13 @@ A scratch repository for CLI experiments needs its own `Puck.slnx` (and a
 the live queue.
 
 Judge a performance change by code, disassembly and load-independent counts;
-only counts gate it. Wall-clock and GPU timing are evidence read beside those
-counts, never alone, and run on a quiet machine: the lead keeps every agent's
-builds, tests and GPU legs off the machine while one runs
+counts are what a lane lands on. Wall-clock and GPU timing are evidence read
+beside those counts, never alone, and run on a quiet machine: the lead keeps
+every agent's builds, tests and GPU legs off the machine while one runs
 ([the rule](../../../docs/decisions/rendering.md#the-pipeline-foundation)). The
 owner's frame-time floor (landing bar step 4) is the one wall-clock reading that
-gates, and it is read on the benchmark route in the lead's quiet window.
+decides the batch's fix work, and it is read on the benchmark route in the
+lead's quiet window; it does not hold a landing back.
 
 A change that is not about performance still owes a cost check when it puts
 work on a per-tick or per-frame path (delivery, disclosure, snapshot, rule
@@ -592,8 +594,8 @@ marked `[Trait("Category", "Gpu")]`, in the assemblies of
 `HostProcesses.DeviceTestAssemblies`; a full run of one of those suites is GPU work
 even though most of it is CPU. Beside another GPU job, run suites with
 `--filter-not-trait Category=Gpu`. `puck docs citations` boots `Puck.World`
-(headless, then windowed) to read its help vocabulary, so it is GPU work unless
-given `--enumeration <file>`; `puck docs links` only reads files and runs at any
+over `worlds/debug/gallery-root.puck` (headless, then windowed) to read its help
+vocabulary, so it is GPU work, run by the lead, unless given `--enumeration <file>`; `puck docs links` only reads files and runs at any
 time. A World run with effective `host.presentation: none` uses no GPU.
 
 - One GPU job per GPU at a time; two GPU-bound jobs contend for the device and

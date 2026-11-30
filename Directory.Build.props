@@ -25,11 +25,20 @@
         <Nullable>enable</Nullable>
         <OptimizationPreference>Speed</OptimizationPreference>
         <PlatformTarget>x64</PlatformTarget>
-        <!-- AOT and trim analysis are the tree default; an incompatible project opts out in its own
-             .csproj with a comment naming the blocker. IsAotCompatible enables the AOT and trim
-             analyzers without changing the project's publish artifact. Executables that ship as
-             Native AOT set PublishAot in their own project deliberately. -->
+        <!-- AOT and trim compatibility is the tree default; an incompatible project opts out in its own .csproj with a
+             comment naming the blocker. IsAotCompatible marks the project and enables the AOT and trim analyzers
+             without changing the project's publish artifact. Executables that ship as Native AOT set PublishAot in their
+             own project deliberately. The analyzers run in CI and in a local build given -p:PuckAotAnalysis=true: the
+             trim analyzer's data flow (DynamicallyAccessedMembersAnalyzer) is most of a compile's analyzer time
+             (-p:ReportAnalyzer=true shows it), and the edit loop paid it for a property nothing local publishes. Only
+             the analyzers are switched, never IsAotCompatible itself, whose ILLink package the lock files pin. The
+             choice is per checkout, never per build, because it reaches every project's generated editorconfig: a build
+             that flipped it would recompile the whole tree, and the next ordinary build would recompile it back. -->
         <IsAotCompatible>true</IsAotCompatible>
+        <PuckAotAnalysis Condition="'$(PuckAotAnalysis)' == ''">$(CI)</PuckAotAnalysis>
+        <EnableAotAnalyzer Condition="'$(PuckAotAnalysis)' != 'true'">false</EnableAotAnalyzer>
+        <EnableTrimAnalyzer Condition="'$(PuckAotAnalysis)' != 'true'">false</EnableTrimAnalyzer>
+        <EnableSingleFileAnalyzer Condition="'$(PuckAotAnalysis)' != 'true'">false</EnableSingleFileAnalyzer>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
         <!-- Every restore is locked, locally as in CI: a restore never rewrites a lock file, so a package or project
              reference change fails the build that made it (NU1004, naming the project) instead of rewriting the lock

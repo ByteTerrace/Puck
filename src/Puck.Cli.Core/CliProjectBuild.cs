@@ -25,8 +25,10 @@ public static partial class CliProjectBuild {
     /// project's own output in the checkout, as an ordinary <c>dotnet build</c> of it does, and publishes from there.</summary>
     /// <param name="project">The project file to build.</param>
     /// <param name="publish">Whether the command publishes rather than builds.</param>
+    /// <param name="nodes">The MSBuild nodes the build runs projects on: two for a build that may run beside other
+    /// lanes' builds, more for one a machine-wide lease runs alone.</param>
     /// <returns>The arguments shared by every build, or by every publish.</returns>
-    public static string[] Arguments(string project, bool publish = false) => [(publish ? "publish" : "build"), CliOptions.NoNodeReuse, "-m:2", "--disable-build-servers", project, "-c", "Release", "--nologo", "-p:NuGetAudit=false"];
+    public static string[] Arguments(string project, bool publish = false, int nodes = 2) => [(publish ? "publish" : "build"), CliOptions.NoNodeReuse, $"-m:{nodes.ToString(provider: CultureInfo.InvariantCulture)}", "--disable-build-servers", project, "-c", "Release", "--nologo", "-p:NuGetAudit=false"];
 
     // A failed build's refusal: why it failed, its first error lines (or its last lines when none is an error), and
     // where its whole output is kept.
@@ -121,8 +123,9 @@ public static partial class CliProjectBuild {
     /// <param name="quiet">How long the build may write nothing before it is stopped, or <see langword="null"/> for no
     /// such limit; MSBuild reports each project as it finishes, so this bounds a stalled build without bounding a slow
     /// one. An injected <paramref name="runner"/> applies none.</param>
+    /// <param name="nodes">The MSBuild nodes the build runs projects on (<see cref="Arguments"/>).</param>
     /// <returns><see langword="true"/> when the build exited 0 inside its budget.</returns>
-    public static bool TryBuild(string repositoryRoot, string project, string outputDirectory, string logDirectory, TimeSpan timeout, out CliProcessResult? build, out string error, string? artifactName = null, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? runner = null, IReadOnlyList<string>? properties = null, bool publish = false, CancellationToken cancellationToken = default, TimeSpan? quiet = null) {
+    public static bool TryBuild(string repositoryRoot, string project, string outputDirectory, string logDirectory, TimeSpan timeout, out CliProcessResult? build, out string error, string? artifactName = null, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? runner = null, IReadOnlyList<string>? properties = null, bool publish = false, CancellationToken cancellationToken = default, TimeSpan? quiet = null, int nodes = 2) {
         cancellationToken.ThrowIfCancellationRequested();
         build = null;
 
@@ -130,7 +133,7 @@ public static partial class CliProjectBuild {
         // A directory a build writes with --output can outlive the build (the World store keeps it), so its content items
         // are copies: a link would let an editor saving a source in place rewrite the kept build. A publish copies what it
         // publishes already.
-        List<string> arguments = [.. Arguments(project: project, publish: publish), .. (properties ?? []),
+        List<string> arguments = [.. Arguments(nodes: nodes, project: project, publish: publish), .. (properties ?? []),
             .. (publish ? (string[])[] : ["-p:CreateHardLinksForAdditionalFilesIfPossible=false"]), "--output", outputDirectory];
 
         try {
