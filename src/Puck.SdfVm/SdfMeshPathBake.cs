@@ -1680,7 +1680,7 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // The groups PlanAhead planned, for the program and far distance it planned them at.
-    private (SdfProgram Program, float FarDistance, List<Group> Groups)? m_prepared;
+    private (SdfProgram Program, float FarDistance, DynamicTransform[] Transforms, List<Group> Groups)? m_prepared;
 
     /// <summary>Plans a program's groups (<see cref="SdfMeshBakeGroup.Plan{T}"/>) as soon as a build finishes it, on the
     /// build's thread, at the dynamic transforms it was emitted under, and takes from the library the meshes it holds of
@@ -1714,15 +1714,34 @@ public sealed partial class SdfMeshPathBake {
         );
 
         var identity = Identity.Value;
+        var snapshot = new DynamicTransform[transforms.Count];
+
+        for (var index = 0; (index < snapshot.Length); index++) {
+            snapshot[index] = transforms[index];
+        }
 
         foreach (var group in groups) {
             if (Library.TryTake(geometry: group.Sealed, identity: identity, materials: group.MaterialOrder, mesh: out var warmed)) { warmed.Release(); }
         }
 
         using (EnterGate(site: BakeGate.Read)) {
-            m_prepared = (program, farDistance, groups);
+            m_prepared = (program, farDistance, snapshot, groups);
             m_planMilliseconds = Stopwatch.GetElapsedTime(startingTimestamp: planned).TotalMilliseconds;
         }
+    }
+
+    private static bool PosesHeld(SdfMeshBakeGroup group, ReadOnlySpan<DynamicTransform> planned, IReadOnlyList<DynamicTransform> current) {
+        if (planned.Length != current.Count) { return false; }
+        if (group.Dynamic && (group.Slot >= 0) && ((group.Slot >= planned.Length) || (planned[group.Slot] != current[group.Slot]))) {
+            return false;
+        }
+        var (first, last) = group.Geometry.PoseSlots;
+        if (first < 0) { return true; }
+        if (last >= planned.Length) { return false; }
+        for (var slot = first; (slot <= last); slot++) {
+            if (planned[slot] != current[slot]) { return false; }
+        }
+        return true;
     }
 
     // Puts a group at an index of the list, under the gate: with Restart's clear, the list's one writer, so it moves the
@@ -1773,7 +1792,9 @@ public sealed partial class SdfMeshPathBake {
         var identity = Identity.Value;
         var program = frame.Program;
         var sampled = frame.Sampled.Baked;
-        var plan = (((m_prepared is { } prepared) && ReferenceEquals(objA: prepared.Program, objB: program) && (prepared.FarDistance == frame.FarDistance)) ? prepared.Groups : null);
+        var (plan, preparedTransforms) = (((m_prepared is { } prepared) && ReferenceEquals(objA: prepared.Program, objB: program) && (prepared.FarDistance == frame.FarDistance))
+            ? (prepared.Groups, prepared.Transforms)
+            : (null, null));
 
         m_allResident = false;
         Adopt(program: program);
@@ -1800,8 +1821,9 @@ public sealed partial class SdfMeshPathBake {
         var tiers = KeepingHeldTiers(demanded: Tiers(arrives: held.PlansFloor, transforms: frame.DynamicTransforms), held: held);
 
         if (plan is not null) {
-            // A group that read a transform is planned again unless the previous program keeps it; a static group that
-            // read none is planned again only when its plan's tier is not the one the restart asks (KeepingHeldTiers).
+            // A group that read a transform is planned again unless the previous program keeps it or PlanAhead already
+            // sealed it at the same slot poses and tier; a static group that read none is planned again only when its
+            // plan's tier is not the one the restart asks (KeepingHeldTiers).
             _ = SdfMeshBakeGroup.Refresh(
                 create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
                 farDistance: frame.FarDistance,
@@ -1809,7 +1831,8 @@ public sealed partial class SdfMeshPathBake {
                 program: program,
                 sampled: sampled,
                 stale: group => ((group.Dynamic || group.Geometry.ReadsSlots)
-                    ? !((previous.Of(group: group, planned: null) is { } old) && Keeps(group: group, identity: identity, old: old))
+                    ? (!((previous.Of(group: group, planned: null) is { } old) && Keeps(group: group, identity: identity, old: old)) &&
+                       (Retiered(group: group, tiers: tiers) || !PosesHeld(current: frame.DynamicTransforms, group: group, planned: preparedTransforms)))
                     : Retiered(group: group, tiers: tiers)),
                 tier: tiers,
                 transforms: frame.DynamicTransforms

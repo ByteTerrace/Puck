@@ -8,11 +8,14 @@ namespace Puck.World;
 /// another thread sees one collect's values.
 /// </summary>
 public sealed class WorldPresentationFeed {
+    private ulong m_completedTick;
     private volatile WorldTickRecord m_tick = WorldTickRecord.Empty;
     private volatile WorldMachineTable m_machines = WorldMachineTable.Empty;
     private volatile WorldObservationTable m_observations = WorldObservationTable.Empty;
     private volatile WorldDiagnosticCopy m_diagnostics = WorldDiagnosticCopy.Off;
 
+    /// <summary>Gets the boot world's completed tick as the last collect copied it.</summary>
+    public ulong CompletedTick => Volatile.Read(location: ref m_completedTick);
     /// <summary>Gets the boot world's values as the last collect copied them.</summary>
     public WorldTickRecord Tick => m_tick;
     /// <summary>Gets every running world's machine presentation as the last collect captured it.</summary>
@@ -30,12 +33,14 @@ public sealed class WorldPresentationFeed {
     /// <param name="machines">Every running world's machine presentation.</param>
     /// <param name="observations">The sessions, running instances and boot endpoint.</param>
     /// <param name="diagnostics">The diagnostic copy.</param>
+    /// <param name="completedTick">The boot world's completed tick, or <see langword="null"/> to read <paramref name="tick"/>'s.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public void Publish(WorldTickRecord tick, WorldMachineTable machines, WorldObservationTable observations, WorldDiagnosticCopy diagnostics) {
+    public void Publish(WorldTickRecord tick, WorldMachineTable machines, WorldObservationTable observations, WorldDiagnosticCopy diagnostics, ulong? completedTick = null) {
         ArgumentNullException.ThrowIfNull(argument: tick);
         ArgumentNullException.ThrowIfNull(argument: machines);
         ArgumentNullException.ThrowIfNull(argument: observations);
         ArgumentNullException.ThrowIfNull(argument: diagnostics);
+        Volatile.Write(location: ref m_completedTick, value: (completedTick ?? tick.Tick));
         m_tick = tick;
         m_machines = machines;
         m_observations = observations;

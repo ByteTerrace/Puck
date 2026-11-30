@@ -82,10 +82,13 @@ public sealed class WorldHudBindingResolver(WorldClient client, FrameRateMonitor
             min: 0f,
             value: (fps / FpsNormalizerCeiling)
         );
-        text = fps.ToString(
+        _ = fps.TryFormat(
+            destination: m_readingText,
+            charsWritten: out var written,
             format: "F1",
             provider: CultureInfo.InvariantCulture
         );
+        text = m_readingText.AsSpan(start: 0, length: written);
     }
     private void ResolvePopulationActive(out float fraction, out ReadOnlySpan<char> text) {
         var tick = m_feed.Tick;
@@ -96,7 +99,8 @@ public sealed class WorldHudBindingResolver(WorldClient client, FrameRateMonitor
             min: 0f,
             max: 1f
         );
-        text = active.ToString(provider: CultureInfo.InvariantCulture);
+        _ = active.TryFormat(destination: m_readingText, charsWritten: out var written, provider: CultureInfo.InvariantCulture);
+        text = m_readingText.AsSpan(start: 0, length: written);
     }
     // Seat n (1-based) resolves through the same authority claim and frame mapping as its camera.
     private void ResolveSeatPosition(HudBindingKind kind, int seatIndex, out float fraction, out ReadOnlySpan<char> text) {
@@ -124,10 +128,13 @@ public sealed class WorldHudBindingResolver(WorldClient client, FrameRateMonitor
             min: 0f,
             value: ((component + PositionNormalizerHalfRange) / (PositionNormalizerHalfRange * 2f))
         );
-        text = component.ToString(
+        _ = component.TryFormat(
+            destination: m_readingText,
+            charsWritten: out var written,
             format: "F2",
             provider: CultureInfo.InvariantCulture
         );
+        text = m_readingText.AsSpan(start: 0, length: written);
     }
     // A state.<row> or state.<row>.<key> binding's value, read through the client's state mirror at the slot the token
     // registered. The plain token presents the eased follower of a cell carrying an easing trait, interpolated at the
@@ -140,7 +147,7 @@ public sealed class WorldHudBindingResolver(WorldClient client, FrameRateMonitor
     // render path stays honest too), a keyed row bound with the plain state.<row> form, or a row carrying no declared
     // range draws an empty gauge (fraction 0), the same "an unbound gauge draws empty" precedent every other gauge
     // follows; a bool/text row carries no range at all, so its gauge fraction is always 0.
-    private static void ResolveState(WorldStateMirror mirror, int slot, out float fraction, out ReadOnlySpan<char> text) {
+    private void ResolveState(WorldStateMirror mirror, int slot, out float fraction, out ReadOnlySpan<char> text) {
         fraction = 0f;
         text = string.Empty;
 
@@ -151,9 +158,40 @@ public sealed class WorldHudBindingResolver(WorldClient client, FrameRateMonitor
             return;
         }
 
-        text = FormatValue(value);
+        text = FormatValueSpan(value: value, scratch: m_readingText);
         if (value.Kind is CellKind.Int or CellKind.Fixed && mirror.TryValue(slot, out var presented)) {
             fraction = Fraction(presented, sample.Min, sample.Max, value.Kind == CellKind.Fixed);
+        }
+    }
+    private static ReadOnlySpan<char> FormatValueSpan(CellValue value, Span<char> scratch) {
+        if (!value.HasValue) {
+            return string.Empty;
+        }
+
+        switch (value.Kind) {
+            case CellKind.Int: {
+                _ = value.AsInt.TryFormat(destination: scratch, charsWritten: out var written, provider: CultureInfo.InvariantCulture);
+                return scratch[..written];
+            }
+            case CellKind.Fixed: {
+                if (FixedQ4816.FromRawBits(value: value.AsFixed).TryFormat(destination: scratch, charsWritten: out var written, format: default, provider: CultureInfo.InvariantCulture)) {
+                    return scratch[..written];
+                }
+                return FixedQ4816.FromRawBits(value: value.AsFixed).ToString();
+            }
+            case CellKind.Bool:
+                return (value.AsBool ? "true" : "false");
+            case CellKind.Text:
+                return (value.AsText ?? string.Empty);
+            case CellKind.Vector: {
+                const string Prefix = "vector[";
+                Prefix.CopyTo(destination: scratch);
+                _ = value.AsVector.Length.TryFormat(destination: scratch[Prefix.Length..], charsWritten: out var written, provider: CultureInfo.InvariantCulture);
+                scratch[(Prefix.Length + written)] = ']';
+                return scratch[..(Prefix.Length + written + 1)];
+            }
+            default:
+                throw new ArgumentOutOfRangeException(paramName: nameof(value));
         }
     }
     /// <summary>Formats a state cell's value as a HUD binding shows it.</summary>
@@ -240,7 +278,8 @@ public sealed class WorldHudBindingResolver(WorldClient client, FrameRateMonitor
         var tick = m_client.Tick;
 
         fraction = (((float)(tick % TickCycleLength)) / TickCycleLength);
-        text = tick.ToString(provider: CultureInfo.InvariantCulture);
+        _ = tick.TryFormat(destination: m_readingText, charsWritten: out var written, provider: CultureInfo.InvariantCulture);
+        text = m_readingText.AsSpan(start: 0, length: written);
     }
     // The mirror a panel's state tokens read: the client's for a world-scope panel, and for a seat's panel the mirror of
     // the world the seat is routed to, or none before it is first routed.

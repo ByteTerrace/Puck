@@ -140,7 +140,7 @@ public sealed class WorldSurfaceTexts {
 
         if ((held.Frame is null) || held.Layout.Moves || (offset != held.Offset)) {
             held.Offset = offset;
-            held.Frame = Pack(atlas: catalog.Resolve(name: paint.Text!.Font), layout: in held.Layout, offset: offset, text: paint.Text);
+            held.Frame = Pack(atlas: catalog.Resolve(name: paint.Text!.Font), held: ref held, offset: offset, text: paint.Text);
         }
 
         return held.Frame;
@@ -216,19 +216,22 @@ public sealed class WorldSurfaceTexts {
     // Packs a laid-out text's glyph quads (SdfSurfaceTextLayout): each glyph's plane rectangle, raised by the scroll
     // offset, then its effect's channel at the current content tick. A glyph wholly outside the box draws nothing and
     // packs nothing.
-    private SdfSurfaceTextFrame? Pack(PalettePaintTextDocument text, in Laid layout, FontAtlas atlas, float offset) {
+    private SdfSurfaceTextFrame? Pack(PalettePaintTextDocument text, ref Slot held, FontAtlas atlas, float offset) {
+        ref readonly var layout = ref held.Layout;
         var placements = layout.Layout.Placements;
 
         if ((placements.Count == 0) || !(layout.Half.X > 0f) || !(layout.Half.Y > 0f)) {
             return null;
         }
 
-        var words = new List<uint>(capacity: (Math.Min(val1: placements.Count, val2: SdfSurfaceTextLayout.MaxGlyphs) * SdfSurfaceTextLayout.WordsPerGlyph));
+        var capacity = (Math.Min(val1: placements.Count, val2: SdfSurfaceTextLayout.MaxGlyphs) * SdfSurfaceTextLayout.WordsPerGlyph);
+        var scratch = ((held.Scratch is { Length: >= 0 } existing && (existing.Length >= capacity)) ? existing : (held.Scratch = new uint[capacity]));
+        var wordCount = 0;
         var effectUnit = ((text.EffectUnit ?? (text.EmHeight * DefaultEffectUnitEms)) * layout.Fit);
         var tick = ((long)(m_seconds * TicksPerSecond));
         var origin = (layout.Origin + new Vector2(x: 0f, y: offset));
 
-        for (var index = 0; ((index < placements.Count) && (words.Count < (SdfSurfaceTextLayout.MaxGlyphs * SdfSurfaceTextLayout.WordsPerGlyph))); index++) {
+        for (var index = 0; ((index < placements.Count) && (wordCount < (SdfSurfaceTextLayout.MaxGlyphs * SdfSurfaceTextLayout.WordsPerGlyph))); index++) {
             var placement = placements[index];
             var channel = TextGlyphChannel.Resolve(
                 contentTick: tick,
@@ -252,17 +255,25 @@ public sealed class WorldSurfaceTexts {
                 ? new DisplayColor(Rgba: channel.Tint).ToScene().Linear
                 : Vector3.One);
 
-            words.Add(item: BitConverter.SingleToUInt32Bits(value: low.X));
-            words.Add(item: BitConverter.SingleToUInt32Bits(value: low.Y));
-            words.Add(item: BitConverter.SingleToUInt32Bits(value: high.X));
-            words.Add(item: BitConverter.SingleToUInt32Bits(value: high.Y));
-            words.Add(item: topLeft);
-            words.Add(item: bottomRight);
-            words.Add(item: VectorFunctions.PackRgba8(rgba: new Vector4(value: ink, w: (Math.Clamp(value: channel.Coverage, min: 0f, max: 1f) * (channel.HasTint ? Math.Clamp(value: channel.Tint.W, min: 0f, max: 1f) : 1f)))));
-            words.Add(item: (channel.HasTint ? SdfSurfaceTextLayout.TintFlag : 0u));
+            scratch[wordCount++] = BitConverter.SingleToUInt32Bits(value: low.X);
+            scratch[wordCount++] = BitConverter.SingleToUInt32Bits(value: low.Y);
+            scratch[wordCount++] = BitConverter.SingleToUInt32Bits(value: high.X);
+            scratch[wordCount++] = BitConverter.SingleToUInt32Bits(value: high.Y);
+            scratch[wordCount++] = topLeft;
+            scratch[wordCount++] = bottomRight;
+            scratch[wordCount++] = VectorFunctions.PackRgba8(rgba: new Vector4(value: ink, w: (Math.Clamp(value: channel.Coverage, min: 0f, max: 1f) * (channel.HasTint ? Math.Clamp(value: channel.Tint.W, min: 0f, max: 1f) : 1f))));
+            scratch[wordCount++] = (channel.HasTint ? SdfSurfaceTextLayout.TintFlag : 0u);
         }
 
-        return ((words.Count == 0) ? null : new SdfSurfaceTextFrame(DistanceRange: atlas.DistanceRange, Glyphs: words.ToArray()));
+        if (wordCount == 0) {
+            return null;
+        }
+        var packed = scratch.AsSpan(start: 0, length: wordCount);
+        if ((held.Frame is { } previous) && (previous.DistanceRange == atlas.DistanceRange) && previous.Glyphs.Span.SequenceEqual(other: packed)) {
+            return previous;
+        }
+
+        return new SdfSurfaceTextFrame(DistanceRange: atlas.DistanceRange, Glyphs: packed.ToArray());
     }
 
     // A slot's kept work: the text its template last resolved to, its scroll share, the layout of that text, the scroll
@@ -273,6 +284,7 @@ public sealed class WorldSurfaceTexts {
         public string? Laid;
         public Laid Layout;
         public float Offset;
+        public uint[]? Scratch;
         public float Scroll;
         public string? Text;
     }

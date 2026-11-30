@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Puck.SignedDistance;
 
@@ -47,7 +48,8 @@ public sealed partial class SdfProgramBuilder {
             throw new InvalidOperationException(message: "A retained emission must use materials and screens registered before its mark.");
         }
         var scope = ((m_materialScopes.Count == 0) ? null : m_materialScopes[^1]);
-        var windows = new (SdfOp Op, int Material, long MaxDelta, bool Scoped)[(m_materialRecolorWindows.Count - mark.Windows)];
+        var windowCount = (m_materialRecolorWindows.Count - mark.Windows);
+        var windows = ((windowCount == 0) ? [] : new (SdfOp Op, int Material, long MaxDelta, bool Scoped)[windowCount]);
 
         for (var index = 0; (index < windows.Length); index++) {
             var window = m_materialRecolorWindows[(index + mark.Windows)];
@@ -57,8 +59,15 @@ public sealed partial class SdfProgramBuilder {
             }
             windows[index] = (window.Op, window.Material, window.MaxDelta, (window.Scope is not null));
         }
-        var instructions = m_instructions.GetRange(mark.Instructions, (m_instructions.Count - mark.Instructions)).ToArray();
-        var glyphs = Array.Exists(array: instructions, match: static instruction => ((instruction.Op == SdfOp.ShapeBlend) && (instruction.Shape == ((uint)SdfShapeType.Glyph))));
+        var instructions = CollectionsMarshal.AsSpan(list: m_instructions)[mark.Instructions..].ToArray();
+        var glyphs = false;
+
+        for (var index = 0; (index < instructions.Length); index++) {
+            if ((instructions[index].Op == SdfOp.ShapeBlend) && (instructions[index].Shape == ((uint)SdfShapeType.Glyph))) {
+                glyphs = true;
+                break;
+            }
+        }
 
         return new Emission {
             First = mark.Instructions,
@@ -66,12 +75,12 @@ public sealed partial class SdfProgramBuilder {
             GlyphAtlas = (glyphs ? m_glyphAtlas : default),
             GlyphStroke = (glyphs ? m_glyphStroke : float.PositiveInfinity),
             Instructions = instructions,
-            Instances = m_instances.GetRange(mark.Instances, (m_instances.Count - mark.Instances)).ToArray(),
-            Polygons = m_convexPolygonProfiles.GetRange(mark.Polygons, (m_convexPolygonProfiles.Count - mark.Polygons)).ToArray(),
-            Paths = m_paths.GetRange(mark.Paths, (m_paths.Count - mark.Paths)).ToArray(),
-            Curves = m_sweepCurves.GetRange(mark.Curves, (m_sweepCurves.Count - mark.Curves)).ToArray(),
-            Samples = m_sampledBindings.GetRange(mark.Samples, (m_sampledBindings.Count - mark.Samples)).ToArray(),
-            EmitterFaces = m_emitterFaces.GetRange(mark.EmitterFaces, (m_emitterFaces.Count - mark.EmitterFaces)).ToArray(),
+            Instances = CollectionsMarshal.AsSpan(list: m_instances)[mark.Instances..].ToArray(),
+            Polygons = CollectionsMarshal.AsSpan(list: m_convexPolygonProfiles)[mark.Polygons..].ToArray(),
+            Paths = CollectionsMarshal.AsSpan(list: m_paths)[mark.Paths..].ToArray(),
+            Curves = CollectionsMarshal.AsSpan(list: m_sweepCurves)[mark.Curves..].ToArray(),
+            Samples = CollectionsMarshal.AsSpan(list: m_sampledBindings)[mark.Samples..].ToArray(),
+            EmitterFaces = CollectionsMarshal.AsSpan(list: m_emitterFaces)[mark.EmitterFaces..].ToArray(),
             Windows = windows,
             Materials = m_materials.Count,
             ScopeBase = scope?.MaterialBase,

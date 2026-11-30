@@ -108,62 +108,42 @@ public interface ISdfGpuWorkClient : IDisposable {
 /// <summary>What a completed job of the background GPU work copied back (<see cref="ISdfGpuWorkClient.Complete"/>): the
 /// slot's readback, which its client reads and then releases, on any thread, giving the slot back to the service. The
 /// release is the client's acknowledgement: the slot's next job is taken only after it.</summary>
-public sealed class SdfGpuWorkReadback {
-    private readonly object m_gate = new();
-    private readonly SdfGpuWork m_owner;
+public readonly struct SdfGpuWorkReadback {
+    private readonly SdfGpuWork.SlotReadback? m_slot;
+    private readonly long m_generation;
 
-    private bool m_released;
-    private IGpuReadbackBuffer? m_buffer;
-
-    // A new token for each job, never reset or handed out again. An old holder cannot release a later job.
-    internal SdfGpuWorkReadback(SdfGpuWork owner, int slot, IGpuReadbackBuffer? buffer, int length, double? gpuSeconds) {
-        m_owner = owner;
-        Slot = slot;
-        m_buffer = buffer;
+    internal SdfGpuWorkReadback(SdfGpuWork.SlotReadback slot, long generation, int length, double? gpuSeconds) {
+        m_slot = slot;
+        m_generation = generation;
         Length = length;
         GpuSeconds = gpuSeconds;
     }
 
     /// <summary>Gets the slot the job ran in, from zero to <see cref="SdfGpuWork.SlotCount"/>.</summary>
-    public int Slot { get; }
+    public int Slot => (m_slot?.Index ?? 0);
     /// <summary>Gets the bytes the job copied back.</summary>
     public int Length { get; }
     /// <summary>The submission's GPU timestamp duration in seconds, held to the wall time the job was in flight
     /// (<see cref="SdfGpuWorkBudget.MeasuredWithin"/>), or null on a queue without timestamps.</summary>
     public double? GpuSeconds { get; }
 
-    internal bool Released { get { lock (m_gate) { return m_released; } } }
-
     /// <summary>Copies the bytes the job copied back into <paramref name="destination"/>; valid until
     /// <see cref="Release"/>.</summary>
     /// <param name="destination">The bytes to fill, at least <see cref="Length"/> long.</param>
     /// <exception cref="InvalidOperationException">The readback was released.</exception>
     public void Read(Span<byte> destination) {
-        lock (m_gate) {
-            if (m_released) { throw new InvalidOperationException(message: "A released readback is no longer the client's to read."); }
-            if (Length > 0) { m_buffer!.Read(destination: destination[..Length]); }
-        }
+        if (m_slot is null) { throw new InvalidOperationException(message: "A released readback is no longer the client's to read."); }
+        m_slot.Read(destination: destination, generation: m_generation, length: Length);
     }
     /// <summary>Gives the slot back to the service, once its client has read what it needs.</summary>
     /// <exception cref="InvalidOperationException">The readback was released already.</exception>
     public void Release() {
-        lock (m_gate) {
-            if (m_released) { throw new InvalidOperationException(message: "A background GPU job's readback is released once."); }
-            Revoke();
-        }
+        if (m_slot is null) { throw new InvalidOperationException(message: "A background GPU job's readback is released once."); }
+        m_slot.Release(generation: m_generation);
     }
 
     // A failed completion did not accept ownership. Serialize revocation with any read it started before throwing.
-    internal void Revoke() {
-        lock (m_gate) {
-            m_buffer = null;
-            m_released = true;
-            Monitor.PulseAll(obj: m_gate);
-        }
-        m_owner.Wake();
-    }
-    // There is no disposable event for a late release to race. The condition and the buffer share one gate.
-    internal void WaitReleased() { lock (m_gate) { while (!m_released) { Monitor.Wait(obj: m_gate); } } }
+    internal void Revoke() => m_slot?.Revoke(generation: m_generation);
 }
 /// <summary>A slot of the background GPU work a client records one job into (<see cref="ISdfGpuWorkClient.Record"/>),
 /// valid only during that call: its index, which a client's own per-slot resources follow, and its open command
@@ -409,6 +389,7 @@ public sealed class SdfGpuWork : IDisposable {
 
     private readonly IGpuTimestampPool? m_timestamps;
     private readonly string m_name;
+    private readonly string m_debugLabel;
 
     // The registration that has the recording thread step the work while it waits between frames, and whose signal a
     // job's fence, a client's offer and a released readback set. Made at the first step, on the thread that steps.
@@ -482,6 +463,7 @@ public sealed class SdfGpuWork : IDisposable {
 
         m_gpu = device.Services;
         m_name = name;
+        m_debugLabel = $"{name} gpu-work";
         m_time = (selector?.Time ?? device.Time);
         m_budget = (selector?.Work ?? new SdfGpuWorkBudget(time: m_time));
         m_turn = m_budget.Join(name: name);
@@ -496,6 +478,7 @@ public sealed class SdfGpuWork : IDisposable {
             m_slots[slot] = new Slot(
                 Commands: scope.Own(created: gpu.CommandPoolFactory.Create(name: new GpuObjectName(index: slot, owner: name, part: "gpu-work"))),
                 Fence: scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence()),
+                Lease: new SlotReadback(index: slot, owner: this),
                 Times: scope.Own(created: gpu.BufferFactory.CreateReadback(name: new GpuObjectName(detail: "times", index: slot, owner: name, part: "gpu-work"), sizeBytes: (2 * sizeof(ulong))))
             );
         }
@@ -857,7 +840,7 @@ public sealed class SdfGpuWork : IDisposable {
             client.Abandon(job: job);
         }
         m_inFlight = 0;
-        foreach (var slot in m_slots) { slot.Lease?.WaitReleased(); }
+        foreach (var slot in m_slots) { slot.Lease.WaitReleased(); }
         foreach (var client in m_clients) { client.Dispose(); }
         m_clients.Clear();
         foreach (var slot in m_slots) {
@@ -899,9 +882,8 @@ public sealed class SdfGpuWork : IDisposable {
                     Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] slow {m_name} slot={index} {client.Category} {client.Describe(job: job)} gpu={(seconds * 1000.0):0.0}ms estimate={(slot.Estimate * 1000.0):0.0}ms"));
                 }
             }
-            var readback = new SdfGpuWorkReadback(buffer: slot.Readback, gpuSeconds: ((m_timestamps is null) ? null : seconds), length: ((int)slot.ReadbackBytes), owner: this, slot: index);
+            var readback = slot.Lease.Issue(buffer: slot.Readback, gpuSeconds: ((m_timestamps is null) ? null : seconds), length: ((int)slot.ReadbackBytes));
 
-            slot.Lease = readback;
             slot.Reader = client;
             Vacate(slot: slot);
             if (--m_inFlight == 0) { m_busyTicks += (m_time.GetTimestamp() - m_busySince); }
@@ -1142,7 +1124,7 @@ public sealed class SdfGpuWork : IDisposable {
         slot.RingSlot = tables.CurrentSlot;
         try {
             recorder.BeginCommandBuffer(commandBufferHandle: commandBuffer);
-            recorder.BeginDebugGroup(commandBufferHandle: commandBuffer, label: $"{m_name} gpu-work");
+            recorder.BeginDebugGroup(commandBufferHandle: commandBuffer, label: m_debugLabel);
             m_timestamps?.Reset(command: commandBuffer, count: 2, first: first);
             m_timestamps?.Write(command: commandBuffer, index: first);
             try {
@@ -1351,25 +1333,78 @@ public sealed class SdfGpuWork : IDisposable {
         public long WindowStart { get; set; }
         public ulong WindowBytes { get; set; }
     }
+    internal sealed class SlotReadback(SdfGpuWork owner, int index) {
+        private readonly object m_gate = new();
+        private long m_generation;
+        private bool m_released = true;
+        private IGpuReadbackBuffer? m_buffer;
+
+        public int Index { get; } = index;
+        public bool Released { get { lock (m_gate) { return m_released; } } }
+
+        public SdfGpuWorkReadback Issue(IGpuReadbackBuffer? buffer, int length, double? gpuSeconds) {
+            long generation;
+            lock (m_gate) {
+                generation = ++m_generation;
+                m_buffer = buffer;
+                m_released = false;
+            }
+            return new SdfGpuWorkReadback(slot: this, generation: generation, length: length, gpuSeconds: gpuSeconds);
+        }
+
+        public void Read(long generation, int length, Span<byte> destination) {
+            lock (m_gate) {
+                if (m_released || (generation != m_generation)) { throw new InvalidOperationException(message: "A released readback is no longer the client's to read."); }
+                if (length > 0) { m_buffer!.Read(destination: destination[..length]); }
+            }
+        }
+
+        public void Release(long generation) {
+            lock (m_gate) {
+                if (m_released || (generation != m_generation)) { throw new InvalidOperationException(message: "A background GPU job's readback is released once."); }
+                m_buffer = null;
+                m_released = true;
+                Monitor.PulseAll(obj: m_gate);
+            }
+            owner.Wake();
+        }
+
+        public void Revoke(long generation) {
+            lock (m_gate) {
+                if (generation != m_generation) { return; }
+                m_buffer = null;
+                m_released = true;
+                Monitor.PulseAll(obj: m_gate);
+            }
+            owner.Wake();
+        }
+
+        public void WaitReleased() {
+            lock (m_gate) {
+                while (!m_released) { Monitor.Wait(obj: m_gate); }
+            }
+        }
+    }
+
     // One slot: its command buffer, fence and timestamp readback, the job in it and its client, the buffers it holds,
     // the readback its job copied into and how many bytes, the GPU seconds the job was charged and when it was
     // submitted, and the tables' ring slot the job leased.
-    private sealed class Slot(IGpuCommandPool Commands, IGpuSubmissionFence Fence, IGpuReadbackBuffer Times) {
+    private sealed class Slot(IGpuCommandPool Commands, IGpuSubmissionFence Fence, IGpuReadbackBuffer Times, SlotReadback Lease) {
         public IGpuCommandPool Commands { get; } = Commands;
         public IGpuSubmissionFence Fence { get; } = Fence;
         public IGpuReadbackBuffer Times { get; } = Times;
+        public SlotReadback Lease { get; } = Lease;
         public List<HeldBuffer> Held { get; } = [];
         // The regions the job in flight copied, each with the region slot it staged through.
         public List<(GpuRegion Region, int Slot)> Regions { get; } = [];
 
-        public SdfGpuWorkReadback? Lease { get; set; }
         // The client the slot's last answered job was, which holds Lease until it releases it.
         public ISdfGpuWorkClient? Reader { get; set; }
         public IGpuReadbackBuffer? Readback { get; set; }
         public ulong ReadbackBytes { get; set; }
         // Whether no job is in flight in the slot and its last readback was released: the one condition under which
         // Refill reuses the slot and ReleaseIdle releases its buffers.
-        public bool IsFree => ((Job is null) && (Lease is null or { Released: true }));
+        public bool IsFree => ((Job is null) && Lease.Released);
         public ISdfGpuWorkClient? Client { get; set; }
         public bool Copied { get; set; }
         // Whether the job being recorded consumed state (SdfGpuWork.Consume), so no buffer may be created for it.

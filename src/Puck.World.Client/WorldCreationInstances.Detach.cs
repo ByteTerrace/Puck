@@ -18,6 +18,7 @@ public sealed partial class WorldCreationInstances {
     // A drawn form's lane-driven pieces: which slots are off, each slot's reach and centre, and the plays still moving some.
     private sealed class DetachState {
         public required bool[] Off;
+        public required bool[] Scratch;
         public required float[] Radii;
         public required Vector3[] Centres;
         public readonly List<DetachPlay> Plays = [];
@@ -44,27 +45,33 @@ public sealed partial class WorldCreationInstances {
         }
         m_detachGone.Clear();
         foreach (var live in m_detaches.Keys) {
-            if (!m_detachBodies.Exists(match: entry => ReferenceEquals(objA: entry.Live, objB: live))) { m_detachGone.Add(item: live); }
+            if (!ContainsDetachBody(bodies: m_detachBodies, live: live)) { m_detachGone.Add(item: live); }
         }
-        foreach (var live in m_detachGone) { _ = m_detaches.Remove(key: live); }
-        foreach (var (live, index) in m_detachBodies) {
+        for (var goneAt = 0; (goneAt < m_detachGone.Count); goneAt++) { _ = m_detaches.Remove(key: m_detachGone[goneAt]); }
+        for (var bodyAt = 0; (bodyAt < m_detachBodies.Count); bodyAt++) {
+            var (live, index) = m_detachBodies[bodyAt];
+
             if ((index >= m_poolCount) || !ReferenceEquals(objA: m_pool[index], objB: live)) { continue; }
 
             var rootSlot = (slotBase + RootSlotOffset(index: index));
             var pieces = live.Motion.Pieces;
-            var now = new bool[live.Slots];
+            bool[] now;
 
-            _ = pieces.Off(lanes: transforms[rootSlot].Lanes, off: now);
             if (!m_detaches.TryGetValue(key: live, value: out var state)) {
+                now = new bool[live.Slots];
+                _ = pieces.Off(lanes: transforms[rootSlot].Lanes, off: now);
                 var measure = MeasureSlots(live: live, transforms: transforms, rootSlot: rootSlot);
 
-                m_detaches[live] = state = new DetachState { Off = now, Radii = measure.Radii, Centres = measure.Centres };
-            } else if (m_formPlays.ContainsKey(key: live)) {
-                state.Off = now;
+                m_detaches[live] = state = new DetachState { Off = now, Scratch = new bool[live.Slots], Radii = measure.Radii, Centres = measure.Centres };
             } else {
-                BeginDetach(live: live, index: index, state: state, now: now, arriving: false, transforms: transforms, rootSlot: rootSlot);
-                BeginDetach(live: live, index: index, state: state, now: now, arriving: true, transforms: transforms, rootSlot: rootSlot);
-                state.Off = now;
+                now = ((state.Scratch.Length == live.Slots) ? state.Scratch : (state.Scratch = new bool[live.Slots]));
+                Array.Clear(array: now);
+                _ = pieces.Off(lanes: transforms[rootSlot].Lanes, off: now);
+                if (!m_formPlays.ContainsKey(key: live)) {
+                    BeginDetach(live: live, index: index, state: state, now: now, arriving: false, transforms: transforms, rootSlot: rootSlot);
+                    BeginDetach(live: live, index: index, state: state, now: now, arriving: true, transforms: transforms, rootSlot: rootSlot);
+                }
+                (state.Off, state.Scratch) = (now, state.Off);
             }
 
             var hider = (live.Look?.Transition?.Detach ?? HiddenEffect);
@@ -80,10 +87,22 @@ public sealed partial class WorldCreationInstances {
                 }
             }
             for (var slot = 0; (slot < now.Length); slot++) {
-                if (!now[slot] || (state.Radii[slot] <= 0f) || ((rootSlot + slot) >= transforms.Length) || state.Plays.Exists(match: play => play.Moves[slot])) { continue; }
+                if (!now[slot] || (state.Radii[slot] <= 0f) || ((rootSlot + slot) >= transforms.Length) || AnyPlayMovesSlot(plays: state.Plays, slot: slot)) { continue; }
                 m_bandScratch.Add(item: WorldFormPieces.Hidden(effect: hider, seed: 0u, slot: (rootSlot + slot), pose: transforms[(rootSlot + slot)], centre: state.Centres[slot], radius: state.Radii[slot]));
             }
         }
+    }
+    private static bool ContainsDetachBody(List<(Registration Live, int Index)> bodies, Registration live) {
+        for (var index = 0; (index < bodies.Count); index++) {
+            if (ReferenceEquals(objA: bodies[index].Live, objB: live)) { return true; }
+        }
+        return false;
+    }
+    private static bool AnyPlayMovesSlot(List<DetachPlay> plays, int slot) {
+        for (var index = 0; (index < plays.Count); index++) {
+            if (plays[index].Moves[slot]) { return true; }
+        }
+        return false;
     }
     // Begins the play that takes off the slots that turned off (or, arriving, puts back the ones that turned on): the piece
     // at the top of each such run flies, what hangs from it rides it, and every other slot is left alone.
