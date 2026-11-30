@@ -1465,6 +1465,11 @@ and how a reading names
 [Writing documentation](documentation.md) owns prose, titles, filenames,
 navigation, [each fact's home](documentation.md#choose-the-authoritative-home),
 and [leaving out dates and commit SHAs](documentation.md#leave-out-dates-and-commit-shas).
+Architecture manuals belong under `docs/architecture`; contributor and CI
+procedures under `docs/development`; active plans and settled cross-project
+decisions under `docs/plans` and `docs/decisions`. Project-owned contracts and
+implementation detail belong beside their source project. Other documents
+summarize and link to the owner.
 Retire rollout logs, audits, migration diaries, commit archaeology and
 superseded plans, after moving every live contract, limitation and procedure
 to its home ([keep documents from rotting](documentation.md#keep-documents-from-rotting)).

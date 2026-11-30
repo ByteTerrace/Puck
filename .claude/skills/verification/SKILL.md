@@ -247,8 +247,11 @@ is settled when its bakes are done, every residency has landed (`world.residency
 reads `all-landed`), the lighting has settled, the shade programs are
 specialized, and the GPU clock is at speed (`world.gpu-timing`'s `gpu-clock:`
 line). A reading taken before all of these hold is marked partial and names
-what was still moving. Readings are never compared across windows or across
-settled states: a before-and-after pair comes from one window, both settled.
+what was still moving. Timing, capture and memory readings are never compared
+across windows or across settled states: a before-and-after pair comes from one
+window, both settled. A deterministic, load-independent count may be compared
+across builds and runs when both sides were taken at the same settled state
+with the same endpoints; that is how the counter comparisons below work.
 The World's one `settled` answer, which will stamp every reading for you, is
 open work ([open items](../../../docs/plans/open-items.md#next)); until it
 lands, read each condition yourself and write it beside the reading.
