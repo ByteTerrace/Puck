@@ -133,6 +133,37 @@ lanes, [the release](#the-release), the
     architecture work are both on the integration branch; their branches are
     deleted.
 
+### The next lead's partners and queue
+
+The owner's direction for the next session: two dedicated partner machines take
+the lead machine's graphics bottleneck off it, and the lead relies on them
+heavily to validate and benchmark changes quickly, or recruits them for other
+work when that serves better. Each is a remote Claude session the lead messages
+by name (`SendMessage`; `ListAgents` shows whether it is connected):
+
+| Session | Machine | Use it for |
+|---|---|---|
+| `puck-mmo-rtx2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch |
+| `puck-mmo-steam-deck-remote` | the Steam Machine | runs and benchmarks against the Steam Deck's bar (45 fps on its own panel), and a second device beside the 2060 |
+
+What worked with a partner this round: hand it a pushed branch and a brief with
+the exact checks and conditions, and have it report before and after under the
+same conditions with the clock and render scale recorded. A partner pushes only
+its own branch; the lead merges. A partner cannot see the text of the owner's
+permission prompts. Two habits kept prompting the owner: shell writes to tracked
+files (use the edit tool) and computed program names in commands (write program
+names literally); both are AGENTS.md working rules now.
+
+The queue, ranked by what limits the bars:
+
+1. **The per-pixel pipeline** (below, and the [frame budget](frame-budget.md)): the gallery's world node is 20 to 27 ms against 16.7 ms whatever content is shown. Measure on a partner with the clock and render scale recorded.
+2. **Continuity across a program restart** (below): the stand-in that draws through its own material table.
+3. **Memory** (below): the ranked byte audit, none landed.
+4. **The Moth's bell suit in the module system.** The modules (`worlds/debug/avatars/moth/suits/`) replace the prototype suits; `moth-bell` stands on the Suit C parts until Suit B's head, chest, legs and bell jetpack, and its armour-piece layers (`piece { layer, lane, at }`, the armour coming off in layers and by damage), are ported as modules.
+5. **Constraint solvers follow-ups:** a shared publish helper for the three solver transforms (about 30 duplicated lines), an optional output slot for an optimum's cost, an option to record a refusal without a second rule, wing doors for the formation, loadout and seating labs, and the counting and optimization algebras for "legal, best, another equally good" queries.
+6. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
+7. **Tooling:** `tests/Puck.World.Server.Tests` does not compile (`WorldRuleMixedDocumentTransactionLawTests` passes floats where a newer signature takes another type); `world.gpu-timing` records no clock; `world.reload` reports "source unchanged" after some lab edits.
+
 ### The gallery frame: where the next push starts
 
 The owner's direction for this push: no more incremental fixes; the next lead
