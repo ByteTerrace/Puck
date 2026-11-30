@@ -62,7 +62,7 @@ $null = New-Item -ItemType Directory -Force -Path $install
 $dll = Join-Path $build 'Puck.Cli.dll'
 & dotnet $dll mcp --profile operator --prepare-install --install-root $install --build-source $build 2>&1 | ForEach-Object { [Console]::Error.WriteLine($_) }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$stub = Join-Path $install 'Puck.Launcher.Stub.exe'
+$stub = Join-Path $install ($IsWindows ? 'Puck.Launcher.Stub.exe' : 'Puck.Launcher.Stub')
 $arguments = (@('mcp', '--profile', 'operator', '--install-root', $install, '--build-source', $build, '--checkout', $source) + @($args) | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ' '
 $process = Start-Process -FilePath $stub -ArgumentList $arguments -NoNewWindow -Wait -PassThru
 exit $process.ExitCode
