@@ -341,13 +341,9 @@ public sealed partial class ShaderPipelineCompiler {
             var touched = (roles[storage, 0].Count != 0);
 
             storages[storage] = new ShaderPipelinePlannedStorage(
-                Clear: ((root.Initialization != ShaderPipelineInitialization.Zero)
-                    ? ShaderPipelineClear.None
-                    : (!written
-                        ? ShaderPipelineClear.EveryInstance
-                        : (readAsPrevious
-                            ? ShaderPipelineClear.PreviousInstance
-                            : ShaderPipelineClear.None))),
+                Clear: (((root.Initialization == ShaderPipelineInitialization.Zero) && (!written || readAsPrevious))
+                    ? ShaderPipelineClear.EveryInstance
+                    : ShaderPipelineClear.None),
                 Declaration: root,
                 FrameEnd: (touched
                     ? Fold(

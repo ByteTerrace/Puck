@@ -16,7 +16,9 @@
 // with every publication that changes those inputs: the geometry serial with a retrace of a held probe or a window laid
 // out again, the window serial with a window's move. The geometry serial is unique to one publication of one volume
 // across the process and never zero, so an entry another residency's volume wrote, or one no reader wrote since the
-// buffer was zeroed, never stands; an entry therefore validates itself whatever render wrote it, and a pass that skipped
+// buffer was zeroed (the graph zeroes every history instance, ShaderPipelineClear.EveryInstance), never stands, nor one
+// whose cages the bound volume does not hold (SdfMeshProbeStage.held); an entry therefore validates itself whatever
+// render wrote it, and a pass that skipped
 // cells (the glass pass dispatches only the tiles that hold glass) or drew nothing leaves entries that are still safe to
 // read. An entry stands while its geometry serial is the pass block's. Past a window's move it stands only where it was
 // found to survive one (SdfProbeHistorySurvives): its gather read no stage another window's place decides, and the level
@@ -257,6 +259,15 @@ bool sdfProbeHistoryStands(StructuredBuffer<uint> history, uint2 cell, uint view
     uint keptSerial = sdfProbeHistoryRead(history, previous, SdfProbeHistoryGeometryWord);
     if ((serial == 0u) || (keptSerial != serial)) {
         sdfProbeHistoryReject((keptSerial == 0u) ? SdfGlassHistoryEmptyDetail : SdfGlassHistoryGeometryDetail);
+        return false;
+    }
+    // The gather is read again through its cages (sdfMeshProbeAt), so one the bound volume does not hold is no history:
+    // the chosen cage always, the remainder cage where any of its weights (the gather words' last four) is held.
+    uint4 remainderWeights = uint4(sdfProbeHistoryRead(history, previous, (SdfProbeHistoryGatherWord + 6u)), sdfProbeHistoryRead(history, previous, (SdfProbeHistoryGatherWord + 7u)),
+        sdfProbeHistoryRead(history, previous, (SdfProbeHistoryGatherWord + 8u)), sdfProbeHistoryRead(history, previous, (SdfProbeHistoryGatherWord + 9u)));
+    if (!sdfMeshProbeStageOf(sdfProbeHistoryRead(history, previous, SdfProbeHistoryGatherWord)).held ||
+        (any(remainderWeights != 0u) && !sdfMeshProbeStageOf(sdfProbeHistoryRead(history, previous, (SdfProbeHistoryGatherWord + 1u))).held)) {
+        sdfProbeHistoryReject(SdfGlassHistoryGeometryDetail);
         return false;
     }
 

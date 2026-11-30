@@ -286,22 +286,34 @@ uint sdfMeshProbeCageWord(uint level, int3 first, int3 dims) {
 }
 // A cage's corners as word addresses in the volume: its first corner's, and the step to the corner one cell along each
 // axis, which wraps back by the window's size where the first corner stands on the window's last probe along that axis.
-// The steps add in unsigned arithmetic, so a wrapping step is the stride times one less the size, modulo 2^32.
+// The steps add in unsigned arithmetic, so a wrapping step is the stride times one less the size, modulo 2^32. `held`
+// says whether every corner lies in the bound volume: the cage names a level the pass block lays out, its first corner
+// lies inside that level's window, and the window's last slot lies inside the buffer. Every corner's probe lies in its
+// level's window, so a held cage reads nothing past the buffer whatever wrote it; a cage a reader carried from a history
+// or an older layout is held only where it still fits.
 struct SdfMeshProbeStage {
     uint first;
     uint3 step;
+    bool held;
 };
 SdfMeshProbeStage sdfMeshProbeStageOf(uint cage) {
     uint level = (cage >> 30);
+    // The pass block lays out SDF_MESH_IRRADIANCE_LEVELS levels; a cage past them reads the last one's and is not held.
+    uint laid = min(level, (SDF_MESH_IRRADIANCE_LEVELS - 1u));
     uint3 wrapped = uint3((cage & 1023u), ((cage >> 10) & 1023u), ((cage >> 20) & 1023u));
-    uint3 size = (uint3)sdfMeshIrradianceDims(level);
+    uint3 size = (uint3)sdfMeshIrradianceDims(laid);
     uint3 stride = uint3(1u, size.x, (size.x * size.y));
     uint3 back = (stride * (1u - size));
+    uint base = sdfMeshIrradianceBase(laid);
+    uint words;
+    uint wordStride;
     SdfMeshProbeStage stage;
 
-    stage.first = ((sdfMeshIrradianceBase(level) + wrapped.x + (stride.y * wrapped.y) + (stride.z * wrapped.z)) * SDF_MESH_IRRADIANCE_PROBE_WORDS);
+    sdfMeshIrradiance.GetDimensions(words, wordStride);
+    stage.first = ((base + wrapped.x + (stride.y * wrapped.y) + (stride.z * wrapped.z)) * SDF_MESH_IRRADIANCE_PROBE_WORDS);
     stage.step = (uint3((((wrapped.x + 1u) == size.x) ? back.x : stride.x), (((wrapped.y + 1u) == size.y) ? back.y : stride.y),
         (((wrapped.z + 1u) == size.z) ? back.z : stride.z)) * SDF_MESH_IRRADIANCE_PROBE_WORDS);
+    stage.held = ((level == laid) && all(wrapped < size) && ((base + (size.x * size.y * size.z)) <= (words / SDF_MESH_IRRADIANCE_PROBE_WORDS)));
     return stage;
 }
 // The first word of a cage corner's probe; corner bits 0, 1 and 2 step along x, y and z. KEEP IN SYNC with
@@ -368,10 +380,13 @@ float sdfMeshProbeWeight(SdfMeshProbes probes, uint corner) {
 
     return sdfComponent(quarter, (corner & 3u));
 }
-// Whether a gathered corner answers, and its probe's first word where it does.
+// Whether a gathered corner answers, and its probe's first word where it does: never for a corner of a stage the volume
+// does not hold (SdfMeshProbeStage.held), so no reader of a gather, fresh or carried, reads past the volume.
 bool sdfMeshProbeAt(SdfMeshProbes probes, SdfMeshProbeStages stages, uint corner, out uint address) {
-    address = ((corner < 8u) ? sdfMeshProbeStageAddress(stages.chosen, corner) : sdfMeshProbeStageAddress(stages.remainder, corner));
-    return (sdfMeshProbeWeight(probes, corner) > 0.0);
+    bool chosen = (corner < 8u);
+
+    address = (chosen ? sdfMeshProbeStageAddress(stages.chosen, corner) : sdfMeshProbeStageAddress(stages.remainder, corner));
+    return ((chosen ? stages.chosen.held : stages.remainder.held) && (sdfMeshProbeWeight(probes, corner) > 0.0));
 }
 // One level's eight probes about the pushed receiver, its lookup clamped to the level's boundary probes: each corner's
 // weight is its trilinear share times the facing fade (at least `behind`, so a receiver whose every visible probe lies
@@ -381,9 +396,6 @@ bool sdfMeshProbeAt(SdfMeshProbes probes, SdfMeshProbeStages stages, uint corner
 // floor) over every present probe, invalid ones included: the support a share is measured against. KEEP IN SYNC with
 // SdfMeshIrradiance.Gather.
 float sdfMeshProbesGather(uint level, float3 spacing, int3 low, int3 dims, float3 position, float3 normal, float3 pushed, bool bounded, float behind, out float front, out float missing, out SdfMeshProbeCage probes) {
-    uint count, stride;
-    sdfMeshIrradiance.GetDimensions(count, stride);
-
     // The pushed receiver, never the clamped lookup, is tested against the probes' surface samples, so leaving the
     // window cannot invent open sky.
     float3 unclamped = ((pushed / spacing) - 0.5);
@@ -419,7 +431,7 @@ float sdfMeshProbesGather(uint level, float3 spacing, int3 low, int3 dims, float
         float trilinear = (axes.x * axes.y * axes.z);
         uint address = sdfMeshProbeStageAddress(stage, corner);
 
-        if ((address + SDF_MESH_IRRADIANCE_PROBE_WORDS) > count) {
+        if (!stage.held) {
             continue;
         }
         uint key = sdfMeshIrradiance[address];
