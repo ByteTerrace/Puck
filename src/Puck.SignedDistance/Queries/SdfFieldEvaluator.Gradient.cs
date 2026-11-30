@@ -158,10 +158,19 @@ public sealed partial class SdfFieldEvaluator {
         return true;
     }
 
-    // The field's gradient at a point from one forward-mode walk: of the point's region's tape where the evaluator records
-    // one, else of the whole stream under the instance cull; false where the point leaves the frame or the walk meets what
-    // the reader cannot read.
-    private bool TryWalkedGradient(FixedPosition position, out FixedVector3 gradient) {
+    /// <summary>Reads the field's gradient at a point by one forward-mode walk (the field formulas' fixed-point dual
+    /// lowering): the slope of the very field <see cref="TryDistance(FixedPosition, out FixedQ4816, out int)"/> answers,
+    /// to the carrier's rounding, in field units per world unit and not normalized, so a loose field's slope reads below
+    /// one. It takes no stencil and no step: where the walk answers, nothing about it depends on a spacing or on how
+    /// finely the carrier resolves positions. At a hard minimum or a clamp it takes the branch the values choose, so a
+    /// crease reads the face the point reads.</summary>
+    /// <param name="position">The world-space point to evaluate.</param>
+    /// <param name="gradient">The gradient on success; zero on failure.</param>
+    /// <returns><see langword="false"/> when the program declares no shape, the point leaves the frame, or the walk meets
+    /// an op or a formula the dual reader has none of (a fold that strides materials, a masked relief, a primitive whose
+    /// reader is hand-written, a formula node without a fixed-point dual); a caller that must answer there takes a
+    /// stencil.</returns>
+    public bool TryExactGradient(FixedPosition position, out FixedVector3 gradient) {
         gradient = FixedVector3.Zero;
 
         if (!TryWorldPoint(position: position, worldPosition: out var world)) {
@@ -178,7 +187,7 @@ public sealed partial class SdfFieldEvaluator {
             if (!TryWalkGradient(distance: out distance, reaches: reaches, tape: [0, m_instructions.Length], world: world)) { return false; }
         }
         SdfQueryWork.ProcessWork.Count(kind: SdfQueryWork.GradientWalks);
-        gradient = distance.Gradient.Normalize();
+        gradient = distance.Gradient;
         return true;
     }
 }

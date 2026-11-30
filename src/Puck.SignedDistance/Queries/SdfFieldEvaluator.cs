@@ -1075,8 +1075,8 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
         // One forward-mode walk of the point's region answers the exact gradient wherever its reader covers the tape
         // (SdfFieldEvaluator.Gradient.cs); the taps answer everywhere else.
-        if (TryWalkedGradient(gradient: out var walked, position: position) && (walked != FixedVector3.Zero)) {
-            gradient = walked;
+        if (TryExactGradient(gradient: out var walked, position: position) && (walked.Normalize() is var direction) && (direction != FixedVector3.Zero)) {
+            gradient = direction;
             return true;
         }
 

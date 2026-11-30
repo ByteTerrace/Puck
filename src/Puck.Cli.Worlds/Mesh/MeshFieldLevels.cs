@@ -336,11 +336,13 @@ internal static class MeshFieldLevels {
             m_field.Values(materials: materials, points: points, values: values, work: kind);
             work.Count(kind, points.Length, (ThreadCycles.Now() - started));
         }
-        public void Gradients(ReadOnlySpan<Vector3> points, float spacing, Span<float> values, Span<Vector3> gradients, SdfMeshLevelWork kind) {
+        // A point reads its value and its exact walk, two walks, and one that takes the taps reads four more.
+        public int Gradients(ReadOnlySpan<Vector3> points, float spacing, Span<float> values, Span<Vector3> gradients, SdfMeshLevelWork kind) {
             var started = ThreadCycles.Now();
+            var tapped = m_field.Gradients(gradients: gradients, points: points, spacing: spacing, values: values, work: kind);
 
-            m_field.Gradients(gradients: gradients, points: points, spacing: spacing, values: values, work: kind);
-            work.Count(kind, (5L * points.Length), (ThreadCycles.Now() - started));
+            work.Count(kind, ((2L * points.Length) + (4L * tapped)), (ThreadCycles.Now() - started));
+            return tapped;
         }
     }
 

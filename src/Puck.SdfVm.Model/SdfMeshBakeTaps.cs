@@ -4,9 +4,9 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// The bake's gradient stencil: the gradient kernel's answer for a sample whose forward-mode walk met an op that keeps no
-/// derivatives (<c>sdf-mesh-bake-gradient.comp.hlsl</c>), and every CPU answer of a bake lattice (the offline bake, the field levels and the
-/// laws' kernel stand-ins): four tetrahedral taps about a sample, a sixty-fourth of the lattice's finest cell out, whose
-/// values combine into the gradient in field units per world unit. The kernel reads the same four offsets from the
+/// derivatives (<c>sdf-mesh-bake-gradient.comp.hlsl</c>), the CPU's for a sample whose fixed-point walk met one
+/// (<c>SdfMeshCpuField</c>), and the laws' kernel stand-ins': four tetrahedral taps about a sample, a sixty-fourth of the
+/// lattice's finest cell out, whose values combine into the gradient in field units per world unit. The kernel reads the same four offsets from the
 /// generated <c>isa/sdf-bake-taps.hlsli</c> (<see cref="SdfMeshBakeTapsHlsl"/>); the spacing is not shared, since the
 /// kernel reads each lattice's (<c>SdfMeshBakeRequest.TapSpacing</c>) from its record.
 /// </summary>
