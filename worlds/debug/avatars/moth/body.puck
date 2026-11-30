@@ -100,7 +100,7 @@ let wornScreenGlassLeft = mothBody.wornScreen.screens.left
 let wornScreenGlassRight = mothBody.wornScreen.screens.right
 let wornScreenCover = 29 // the worn screens' lavender covers
 
-// Bake groups: the torso with its harness 40, the pelvis with its belt 43, the collar with the braid 39, and by side the
+// Bake groups: torso, breathing waist and harness 40, pelvis and belt 43, collar and braid 39. Each side groups the
 // upper arm with its deltoid, the hand's wrist, palm and thumb, and the shin with its knee pad. Her fingers, sleeves,
 // pads, cuffs and boots bake alone: joined to a group, a part this small or a boot this compact measured costlier than
 // alone (the union's lattice is set by its finest member).
@@ -832,6 +832,10 @@ prototypes {
         group: 40
         parent: "torso"
         exponent: 2.2
+        // The waist flexes about the beltline while the torso breathes. Only this relative turn crosses the blend.
+        swings [
+          swing("breath", [-1, 0, 0], 0.04, [0, 1.0, 0.004])
+        ]
       }
 
       shape Superellipsoid "chest" {
