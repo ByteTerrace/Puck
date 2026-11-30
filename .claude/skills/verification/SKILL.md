@@ -48,12 +48,18 @@ before the measured interval when comparing only the boot world's work. Use
 not totals that include neighboring worlds' earlier work.
 ## The landing bar
 
-A check a brief asks for beyond the build and the boot uses load-independent
-evidence and only the scenarios the change reaches:
+A check beyond the build uses load-independent evidence and only the scenarios
+the change reaches. `puck test` boots a World, so it is the lead's:
 `puck test <source> --filter '<test-name-or-glob>' --reproduce --jobs 1`.
 Repeat `--filter` for alternatives; generated world names and authored test
 names both match, and the verb reports the skipped count. The same selection
 governs `--record` and `--compare`. The lead runs full suites once per batch.
+While the debug world is not validated (AGENTS.md, "Puck's purpose"), every
+compile, boot, test, sweep and benchmark names a gallery root
+(`worlds/debug/gallery-root.puck` or a variant), a lab under
+`worlds/debug/labs/` or a test world based on them; a test world whose basis is
+`"debug"` is not run, and `puck sweep` and `puck benchmark`, which default to
+`worlds/debug`, always get `--world`.
 
 An interrupted run with completed preparation under `--keep` leaves runnable
 generated documents. For a self-contained scenario prepared from the head being
@@ -137,8 +143,9 @@ runs them to prove its own change, and never re-runs a check for confidence.
    has its own budget at its own size: 16.7 ms (60 FPS) for the RTX 4070 at
    2560 by 1440 and the RTX 2060 at 1920 by 1080, and 22.2 ms (45 FPS) for the
    Steam Deck at its own panel in its native configuration. A frame-bar verdict
-   comes only from a real-time route played in motion, `puck benchmark --route
-   debug`, in the lead's quiet window once per batch, never from
+   comes only from a real-time route played in motion, `puck benchmark` with a
+   `--world` and `--route` (the debug route once the debug world is validated
+   again), in the lead's quiet window once per batch, never from
    `puck sweep --tour`, whose lockstep and held captures make
    [no frame-time reading](../../../docs/plans/benchmark.md#why-the-tour-is-slow-and-static);
    the sweep's `frames-standing` and `frames-walking` signals feed its
@@ -224,7 +231,7 @@ input home recorded, and home's replay diverges in `BodyActionState` and
 `BodyContinuation` on the seat that stayed. Home takes the traveller's writes
 through its adoption when it returns (`AdoptHomeProfiles`).
 The default bounds concurrent workers at two (one on fewer than four logical
-CPUs); a lane beside heavy work still passes `--jobs 1`.
+CPUs); a run beside heavy work passes `--jobs 1`.
 Workers share the per-user device caches. `puck test --cache-dir <scratch-root>`
 redirects only those worker caches (reuse that root across a lane's paired runs):
 the `puck test` process itself still persists compiles to the per-user
@@ -280,7 +287,7 @@ leave its closing brace unhit. Code that keeps its device work in a listed file
 reaches it from the CPU side through one expression (a conditional or `&&` over
 a helper there), not a guarded statement.
 
-GPU legs require the lead's grant.
+GPU legs are the lead's (AGENTS.md); a lane holds none.
 
 A GPU lease does not reserve CPU or memory. Parallel headless replay workers
 can starve startup and decoding while no other windowed World owns the GPU.
@@ -310,7 +317,7 @@ gates, and it is read on the benchmark route in the lead's quiet window.
 
 A change that is not about performance still owes a cost check when it puts
 work on a per-tick or per-frame path (delivery, disclosure, snapshot, rule
-evaluation, a recorder): the debug world's allocated bytes and the counts of
+evaluation, a recorder): the running world's allocated bytes and the counts of
 the work it adds per tick, from a headless boot. The lane names the path in
 its hand-back as a verification request and the lead reads them; the comparison with the previous tip
 is the batch's: its counter sweep reports every counter that moved more than
@@ -329,13 +336,12 @@ A change to how a place looks is verified against
 renders": no invalid pixels and backend agreement are necessary and never
 enough. Read the scene from the world before judging any pixel:
 
-1. `body.where` (position, facts) and the place guide (`worlds/debug/debug.md`
-   or `<place>.md`) for what stands there and its reference panels.
+1. `body.where` (position, facts) and the place guide (`worlds/debug/gallery.md`,
+   `worlds/debug/debug.md` or `<place>.md`) for what stands there and its reference panels.
 2. `world.view.pick <x> <y>` over every region of the frame (normalized
    coordinates): it names the placement, prototype and material under a pixel.
-   No region is named from its colour or shape. A lead read the debug world's
-   glacier lumps as clouds and its rim terrain as a stream until picks named
-   them.
+   No region is named from its colour or shape: glacier lumps have been read
+   as clouds until picks named them.
 3. The authored intent: the placement's `.puck` source and its comments, and
    the state that drives it (`world.state`, the day: `world.state day`).
 4. The view's treatment: `world.toon`, `world.exposure`, `world.lighting`.
@@ -348,14 +354,9 @@ review is for a milestone or a real doubt, when the lead or the brief calls for
 it ([who judges](../../../docs/game/art/README.md#the-visual-bar)), not a step
 every look change passes; then the judge is a reader that did not build the
 change (the `look-critic` agent or a fresh `reviewer`) given the captures, the
-picks and the reference, never the builder's own account. A creation gets at
-most two critic rounds per wave; a third failure changes the approach or goes
-to the owner. A defect whose cause is an engine limit is not sculpted around:
-the lane stops and names the gap, which goes to the front of its owning plan's
-order (AGENTS.md, "Puck's purpose"). Only such a creation, whose remaining
-failures rest on that named engine limit, may land while it still misses the
-bar, when it is a material improvement on what the tree holds, with its
-failures and the gaps behind them stated in the commit; the verdict stays a
+picks and the reference, never the builder's own account. The probe rule in
+AGENTS.md ("Puck's purpose") holds the round limit, the stop at an engine limit
+and when a creation that still misses the bar may land; such a verdict stays a
 fail. Any other look change that misses the bar (a global lighting retune, a
 palette pass) does not land on relative improvement alone.
 
@@ -368,9 +369,8 @@ the worktree root. Never run the globally installed `puck` on PATH: it is
 another build of another head. Refresh the copy after a change the CLI reaches
 and after every merge of the integration tip: a copy older than the merge
 rejects documents that use new schema members, and one that accepts them can
-still bake with old evaluator code: a Moth lane's previews showed a granular
-face and 270 open edges that the current head did not have, and three critic
-rounds judged them. A preview, audit or bake count in a hand-back names the
+still bake with old evaluator code, so a stale copy's previews show defects the
+head does not have. A preview, audit or bake count in a hand-back names the
 commit its CLI copy was built from.
 A generator verb (`schema`, `registry`, `vocabulary`, `locks`, `baselines`,
 `branding`) run without `--check` rewrites the files it owns; `--check` only
@@ -393,7 +393,8 @@ beside the CLI and rerun under normal file access before checking in output.
 
 ## Boot every World with `--devices none`
 
-A World you boot to verify a change passes `--devices none`: the stdin recipe,
+The lead boots the Worlds that verify a change (a lane boots none, AGENTS.md).
+A World an agent boots passes `--devices none`: the stdin recipe,
 a scratch `.puck` world, and a World you drive over MCP, which you start with
 the `puck` server's `puck_world_start` (`checkout`: the worktree's absolute
 path; it boots the build of your current sources, building it first when no run
@@ -409,8 +410,8 @@ Drive a verification World with scripted input only (`player.signal`, `body.*`,
 schedule rows); a stderr naming a `[gamepad]` or `[gameinput]` device means the
 flag was missed.
 
-`puck_world_start` builds into the [World build store](../../../docs/reference/cli.md#where-the-world-artifact-is-built),
-not the checkout's `bin`, but compiles incrementally through the checkout's `obj` directories.
+`puck_world_start` builds through the checkout's `bin` and `obj` directories and publishes into the
+[World build store](../../../docs/reference/cli.md#where-the-world-artifact-is-built) (`CliCheckoutBuildLock`).
 Do not overlap that start with another build of projects sharing its dependencies: the compiler can
 refuse a locked intermediate DLL (CS2012). Wait for `started` or `refused` before building again;
 once started, the World runs from the store and no longer locks the checkout.
