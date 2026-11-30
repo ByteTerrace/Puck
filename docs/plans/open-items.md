@@ -702,7 +702,13 @@ instance of an item below, so each fix also closes that item:
     robust buffer access and the bounds checks. Then the same `-O3` SPIR-V on
     RADV's LLVM backend, on lavapipe and on NVIDIA, and `ACO_DEBUG=validateir,validatera`.
     Then `spirv-opt` pass bisection and `spirv-reduce` to a minimal file.
-    SPIR-V builds at `-O0` until it is settled. Then: the live field slice's
+    It is settled: Mesa's ACO scheduler miscompiles the module once it spills (`ACO_DEBUG=nosched`
+    makes it correct), and DXC's `-O3` drives the gradient kernel to about 500 registers before
+    scheduling, where RADV's own optimizer fits the unoptimised module in 198 and NVIDIA's in 168.
+    The fix is the kernel's shape: its walk state (the parent-hit stack, the two inlined shape
+    evaluations, every frame Jacobian carried at once) shrinks until it fits at `-O3` on every
+    backend, and SPIR-V returns to `-O3`, checked correct on RADV. SPIR-V builds at `-O0` only
+    until that lands. Then: the live field slice's
     band budget calibrated from the pass's own timestamps, rather than a count
     of evaluations, and its per-tile entry selection (about 0.7 ms a tile on
     RADV); its device profile; thread classes
