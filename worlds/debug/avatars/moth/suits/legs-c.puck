@@ -186,115 +186,11 @@ function legsCPaints(colors) = suitNoPaints with {
   )
 }
 
-function legsCHeelExhaust(side, seed) = {
-  kind: "flow"
-  parent: $"heelLight-{side}"
-  position [0, 0, -0.17]
-  rotation [0.707107, 0, 0, 0.707107]
-  halfExtent [0.11, 0.17, 0.07]
-  axis: 0.34
-  width: 0.048
-  spread: 1.4
-  fade: 1.1
-  noiseScale: 0.05
-  noiseDepth: 0.4
-  speed: 2.5
-  seed: seed
-  steps: 32
-  intensity: 330000
-  extinction: 1.2
-  pulseAmplitude: 0.06
-  pulseFrequency: 18
-  intensityLane: 3
-  ramp: suitExhaustRamp
-}
+let legsCHeelPlumes = [suitHeelExhaust("left", 53), suitHeelExhaust("right", 59)]
 
 template legsCShapes(hasHeelJets = true) {
   suitPelvisFrame()
-
-  // ---- Group: grpPelvisArmor (wider 09B pelvis V; the belt is a piece of its own, with its clasp) ----
-  shape Prism "pelvicFront" {
-    id: 501
-    position [0, 1.055, -0.06]
-    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
-    scale [0.108, 0.084, 0.044]
-    material: matLavender
-    group: grpPelvisArmor
-    parent: "pelvis"
-    piece { layer: 2, lane: suitDamageLane, at: 3 }
-    profile {
-      kind: "Convex"
-      vertices [[-1, 0.92], [1, 0.92], [0.76, 0.12], [0.22, -1], [-0.22, -1], [-0.76, 0.12]]
-      cornerRadius: 0.18
-    }
-    rounding: 0.012
-  }
-
-  shape Prism "pelvicBack" {
-    id: 502
-    position [0, 1.058, 0.076]
-    rotation: compose(suitHalfTurn, rotate([1, 0, 0], -6))
-    scale [0.128, 0.096, 0.05]
-    material: matLavender
-    group: grpPelvisArmor
-    parent: "pelvis"
-    piece { layer: 2, lane: suitDamageLane, at: 3 }
-    profile {
-      kind: "Convex"
-      vertices [[-0.9, 0.95], [0.9, 0.95], [1, 0.12], [0.52, -0.95], [-0.52, -0.95], [-1, 0.12]]
-      cornerRadius: 0.24
-    }
-    rounding: 0.015
-  }
-
-  // Slimmed 09B belt blending hip-to-belt smoothly without outer shadow gap
-  shape Superellipsoid "waistBand" {
-    id: 503
-    position [0, 1.135, 0]
-    rotation: suitHalfTurn
-    scale [0.162, 0.028, 0.114]
-    material: matLavender
-    group: grpWaist
-    parent: "pelvis"
-    piece { layer: 1, lane: suitDamageLane, at: 1 }
-    exponent: 3
-  }
-
-  shape Prism "waistClasp" {
-    id: 504
-    position [0, 1.135, -0.112]
-    rotation: suitHalfTurn
-    scale [0.056, 0.028, 0.02]
-    material: matBrass
-    group: grpWaist
-    parent: "waistBand"
-    profile {
-      kind: "Convex"
-      vertices [[-1, 0.72], [0, 0.96], [1, 0.72], [0.64, -1], [-0.64, -1]]
-      cornerRadius: 0.18
-    }
-    rounding: 0.005
-  }
-
-  shape Sphere "waistClaspStud" {
-    id: 505
-    position [0, 1.135, -0.132]
-    scale [0.011, 0.011, 0.008]
-    material: matGunmetal
-    group: grpWaist
-    parent: "waistBand"
-  }
-
-  shape Box "waistClaspNotch" {
-    id: 506
-    position [0, 1.158, -0.12]
-    scale [0.032, 0.012, 0.026]
-    material: matBrass
-    blend: "CubicSmoothSubtraction"
-    smooth: 0.002
-    group: grpWaist
-    parent: "waistBand"
-  }
+  suitPelvisPlates(beltMaterial: matLavender, claspMaterial: matBrass)
 
   // ---- Left & Right Legs (wider x=±0.210 stance, blind sage louvers, proud medial hubs, smooth collar!) ----
   for (side, isRight) in ["left", "right"] {
@@ -313,7 +209,11 @@ template legsCShapes(hasHeelJets = true) {
       material: matPlainIvory
       group: grpThighArmor(isRight)
       parent: $"thigh-{side}"
-      piece { layer: 2, lane: suitDamageLane, at: 4 }
+      piece {
+        layer: 2
+        lane: suitDamageLane
+        at: 4
+      }
       profile {
         kind: "Convex"
         cornerRadius: 0.18
@@ -370,7 +270,9 @@ template legsCShapes(hasHeelJets = true) {
       material: matAccent
       group: grpThighVent(isRight)
       parent: $"thighArmor-{side}"
-      piece { layer: 3 }
+      piece {
+        layer: 3
+      }
       profile {
         kind: "Convex"
         vertices [[-0.72, 1], [0.72, 1], [1, 0.18], [0.66, -1], [-0.56, -1], [-1, -0.14]]

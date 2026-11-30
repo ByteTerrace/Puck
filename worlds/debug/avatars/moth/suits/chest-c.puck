@@ -8,15 +8,6 @@ import "../../../../standard/rig"
 import "chassis"
 import "frame"
 
-let gauntletLathe = latheProfile([
-  [0.7, 1]
-  [0.86, 0.48]
-  [0.98, -0.08]
-  [1, -0.58]
-  [0.9, -0.8]
-  [0.74, -1]
-])
-
 // Paints contributed by Chest C (#08 chest bevels/rivets, clavicle seams, sternum bevel, golden pauldron panel traces).
 function chestCPaints(colors) = suitNoPaints with {
   chest: concat(
@@ -191,7 +182,11 @@ template chestCShapes() {
     material: matChest
     group: grpChestArmor
     parent: "torso"
-    piece { layer: 1, lane: suitDamageLane, at: 3 }
+    piece {
+      layer: 1
+      lane: suitDamageLane
+      at: 3
+    }
     profile {
       kind: "Convex"
       vertices [[-0.82, 1], [0.82, 1], [1, 0.24], [0.76, -0.92], [0.38, -1], [-0.38, -1], [-0.76, -0.92], [-1, 0.24]]
@@ -254,10 +249,14 @@ template chestCShapes() {
     material: matLavender
     group: grpChestShield
     parent: "chestYoke"
-    piece { layer: 2, lane: suitDamageLane, at: 2 }
+    piece {
+      layer: 2
+      lane: suitDamageLane
+      at: 2
+    }
     profile {
       kind: "Convex"
-      vertices: [
+      vertices [
         [-0.78, 1]
         [0.78, 1]
         [1, 0.3]
@@ -282,53 +281,7 @@ template chestCShapes() {
     exponent: 3
   }
 
-  // ---- Group: grpBackArmor (clean SmoothUnion back carapace) ----
-  shape Prism "backYoke" {
-    id: 720
-    position [0, 1.445, 0.086]
-    rotation: suitHalfTurn
-    scale [0.194, 0.09, 0.084]
-    material: matPlainIvory
-    group: grpBackArmor
-    parent: "torso"
-    piece { layer: 1, lane: suitDamageLane, at: 3 }
-    profile {
-      kind: "Convex"
-      vertices [[-0.76, 1], [0.76, 1], [1, 0.28], [0.8, -0.78], [0.36, -1], [-0.36, -1], [-0.8, -0.78], [-1, 0.28]]
-      cornerRadius: 0.2
-    }
-    rounding: 0.016
-  }
-
-  shape Superellipsoid "backYokeCurve" {
-    id: 721
-    position [0, 1.425, 0.014]
-    scale [0.208, 0.142, 0.15]
-    material: matPlainIvory
-    blend: "CubicSmoothIntersection"
-    smooth: 0.018
-    group: grpBackArmor
-    parent: "backYoke"
-    exponent: 2.35
-  }
-
-  shape Prism "backLower" {
-    id: 722
-    position [0, 1.288, 0.09]
-    rotation: compose(suitHalfTurn, rotate([1, 0, 0], -6))
-    scale [0.118, 0.08, 0.044]
-    material: matPlainIvory
-    blend: "SmoothUnion"
-    smooth: 0.012
-    group: grpBackArmor
-    parent: "backYoke"
-    profile {
-      kind: "Convex"
-      vertices [[-0.86, 1], [0.86, 1], [0.68, -0.9], [-0.68, -0.9]]
-      cornerRadius: 0.22
-    }
-    rounding: 0.014
-  }
+  suitBackPlates()
 
   // ---- Rounded Pauldrons & Bite-Free Gauntlets ----
   for (side, isRight) in ["left", "right"] {
@@ -345,7 +298,11 @@ template chestCShapes() {
       group: grpPauldron(isRight)
       parent: $"upperArm-{side}"
       exponent: 2.05
-      piece { layer: 0, lane: suitDamageLane, at: 2 }
+      piece {
+        layer: 0
+        lane: suitDamageLane
+        at: 2
+      }
     }
 
     shape Superellipsoid $"pauldronMid-{side}" {
@@ -413,35 +370,7 @@ template chestCShapes() {
 
     // ---- Group: grpGauntlet (22mm-proud bite-free shield + smooth beveled cuff + 4 flush pins!) ----
     // The bracer carries its rim, its shield, its pins and the cut that opens its mouth.
-    shape Prism $"bracer-{side}" {
-      id: base + 45
-      lift: "Revolve"
-      position: mirrorX(isRight, [-0.302, 1.116, -0.004])
-      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
-      scale [0.064, 0.106, 0]
-      material: bySide(isRight, matGauntletLeft, matGauntletRight)
-      group: grpGauntlet(isRight)
-      parent: $"forearm-{side}"
-      piece { layer: 1, lane: suitDamageLane, at: 3 }
-      profile {
-        kind: "Convex"
-        cornerRadius: 0.14
-        vertices: gauntletLathe
-      }
-    }
-
-    shape Cylinder $"bracerRim-{side}" {
-      id: base + 47
-      position: mirrorX(isRight, [-0.311, 1.016, -0.007])
-      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
-      scale [0.068, 0.022, 0.068]
-      rounding: 0.01
-      material: bySide(isRight, matGauntletLeft, matGauntletRight)
-      blend: "SmoothUnion"
-      smooth: 0.004
-      group: grpGauntlet(isRight)
-      parent: $"bracer-{side}"
-    }
+    suitBracer(side: side, isRight: isRight, material: bySide(isRight, matGauntletLeft, matGauntletRight))
 
     shape Prism $"gauntletShield-{side}" {
       id: base + 48
@@ -477,18 +406,6 @@ template chestCShapes() {
         group: grpGauntlet(isRight)
         parent: $"bracer-{side}"
       }
-    }
-
-    shape Cylinder $"bracerBore-{side}" {
-      id: base + 46
-      position: mirrorX(isRight, [-0.313, 0.985, -0.007])
-      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
-      scale [0.044, 0.022, 0.044]
-      material: matCharcoal
-      blend: "CubicSmoothSubtraction"
-      smooth: 0.004
-      group: grpGauntlet(isRight)
-      parent: $"bracer-{side}"
     }
   }
 }

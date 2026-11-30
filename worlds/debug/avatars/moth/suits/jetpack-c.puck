@@ -166,7 +166,11 @@ template jetpackCShapes() {
       material: bySide(isRight, matPodLeft, matPodRight)
       group: grpPod(isRight)
       parent: "torso"
-      piece { layer: 0, lane: suitDamageLane, at: 4 }
+      piece {
+        layer: 0
+        lane: suitDamageLane
+        at: 4
+      }
       profile {
         kind: "Path"
         cornerRadius: 0

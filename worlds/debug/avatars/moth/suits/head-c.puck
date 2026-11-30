@@ -188,7 +188,11 @@ template headCShapes() {
     group: grpHelmetBrow
     parent: "helmetShell"
     exponent: 2.15
-    piece { layer: 2, lane: suitDamageLane, at: 4 }
+    piece {
+      layer: 2
+      lane: suitDamageLane
+      at: 4
+    }
   }
 
   shape Prism "helmetBrowMask" {
@@ -223,7 +227,11 @@ template headCShapes() {
       material: matPlainIvory
       group: grpHelmetCheeks
       parent: "helmetShell"
-      piece { layer: 2, lane: suitDamageLane, at: 4 }
+      piece {
+        layer: 2
+        lane: suitDamageLane
+        at: 4
+      }
       profile {
         kind: "Convex"
         vertices [[-1, -0.75], [-0.95, 0.82], [0.88, 1], [1, -0.65]]

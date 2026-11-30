@@ -15,7 +15,7 @@
 //   climb        a short holdable face over a block to stand on; the climbing lab owns the big wall
 //   flight       four tall pylons with decks at 10, 20 and 30 m for the jetpack: lift, hover, thrust and landing
 //   camera       a tight corridor, a low ceiling and pillars, for the chase camera's clearance, fade and cutaway
-//   suits        three pads, one for each form she owns (her body, the mech suit, the scout suit), a ledge to try each
+//   suits        four pads, one for each form she owns (her body, the mech, scout and bell suits), a ledge to try each
 //                form's mantle on and a board of what each grants; `moth.suit` or the suit press switches her
 //
 // Her player and her abilities are the stage's (../stage.puck: the standard player module wearing the Moth, whose
@@ -158,7 +158,7 @@ commands [
   )
   {
     name: "moth.suit"
-    help: "Steps the Moth to the next form she owns, as the suit press does: from the mech suit to the scout suit, then her own body, then the mech suit again. She must be standing."
+    help: "Steps the Moth to the next form she owns, as the suit press does: from the mech suit to the scout suit, then the bell suit, then her own body, then the mech suit again. A suit comes apart plate by plate as she sheds it and goes together as she puts the next on. She must be standing."
     lines [
       "body.press suit 1 0.2"
     ]
@@ -1168,7 +1168,7 @@ placements {
   }
 }
 
-// ---- Suits: her three forms side by side ----
+// ---- Suits: her four forms side by side ----
 
 // The station's origin is its spawn point. Three pads 4 m north of it, 4 m apart, one for each form she owns, each with
 // a board of what it grants; behind them two plain ledges, 1.4 m and 2 m high, none holdable: her own body mantles the
@@ -1179,6 +1179,7 @@ let mothSuitForms = [
   { label: "HER BODY\nmantle 1.5 m\nclimb, swim", x: -4, material: mothStone }
   { label: "MECH SUIT\nmantle 1.9 m, air jump\ndash, jetpack", x: 0, material: mothOrange }
   { label: "SCOUT SUIT\nmantle 2.2 m, 6 m/s jump\ndash, quick climb", x: 4, material: mothTeal }
+  { label: "BELL SUIT\nmantle 1.9 m, air jump\ndash, central jetpack", x: 8, material: mothOrange }
 ]
 let mothSuitLedges = [1.4, 2]
 

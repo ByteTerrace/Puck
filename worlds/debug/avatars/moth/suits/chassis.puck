@@ -51,6 +51,7 @@ let grpChestShield = 15 // sculpted lavender sternum shield riding torso
 let grpCollar = 16 // fitted lavender neck collar riding torso (isolated so collarLipCut never gouges neckColumn)
 let grpHelmetBrow = 17 // 3D concentric stepped forehead brow visor riding helmet (#02)
 let grpHelmetCheeks = 18 // 3D concentric stepped jawline cheek guards riding helmet (#02)
+let grpAbPlates = 19 // the stepped waist plates, each a piece, so no cut shares their group
 let grpWaist = 14 // the belt and its clasp, a piece of its own so the clasp's notch cuts only the belt
 let grpHoodShell = 13 // the hood's shell and every cut into it, riding the helmetShell piece (the helmet bone stays when it leaves)
 let grpArmorShell = 11 // sculpted rear upper-back carapace riding torso
@@ -67,6 +68,7 @@ function grpGauntlet(isRight) = 47 + isRight * 10 // lathed gauntlet riding fore
 function grpThighArmor(isRight) = 48 + isRight * 10 // contoured cream thigh shell + solid mint vent riding thigh-*
 function grpGreaveCollar(isRight) = 49 + isRight * 10 // 3D stepped arched cream ankle collar riding shin-*
 function grpThighVent(isRight) = 22 + isRight // raised muted-sage outer thigh vent pod + louver cuts riding thigh-*
+let grpBell = 74 // the central bell pack and every cut into it, riding the one pack shell
 function grpPod(isRight) = 70 + isRight
 function grpNozzle(isRight) = 72 + isRight // lathed metallic rocket bells riding pod-*
 
@@ -187,7 +189,8 @@ let suitNoPaints = {
   lights: false
 }
 
-function mergeSuitPaints(headP, chestP, legsP, jetpackP) = let parts = [headP, chestP, legsP, jetpackP] in {
+function mergeSuitPaints(headP, chestP, legsP, jetpackP) = let parts = [headP, chestP, legsP, jetpackP] in
+{
   ivory: flatMap(parts, p => p.ivory)
   lavender: flatMap(parts, p => p.lavender)
   pauldronLeft: flatMap(parts, p => p.pauldronLeft)
@@ -359,7 +362,14 @@ function buildSuitPalette(colors, headScale, p) = [
   // 26: matBootGlow
   { color: "#0E121A", roughness: 0.28, specular: 0, emissive: 30000, emissiveLane: 3, coat: 0 }
   // 27: matAccent
-  p.lights ? suitLightSlot : suitPlateSlot(colors.accent, 96, suitCreamUndercoat, roughness: 0.34, coat: 0.24, paints: p.accent)
+  p.lights ? suitLightSlot : suitPlateSlot(
+    colors.accent,
+    96,
+    suitCreamUndercoat,
+    roughness: 0.34,
+    coat: 0.24,
+    paints: p.accent
+  )
   // 28: matTorsoSuit
   { color: "#1C1D24", toonSelect: suitStyles, roughness: 0.62, specular: 0.05 }
   // 29: matWornScreenLeft
@@ -755,3 +765,28 @@ let suitExhaustRamp = [
   { density: 0.65, color: "#57DCEE" }
   { density: 1, color: "#DCFCFF" }
 ]
+
+// A heel thruster's exhaust, fired by the boot's heel lens (`heelLight-<side>`, lit by lane 3) straight back along the
+// lens's axis. A suit's legs part sets the plume's size to its nozzle's.
+function suitHeelExhaust(side, seed) = {
+  kind: "flow"
+  parent: $"heelLight-{side}"
+  position [0, 0, -0.17]
+  rotation [0.707107, 0, 0, 0.707107]
+  halfExtent [0.11, 0.17, 0.07]
+  axis: 0.34
+  width: 0.048
+  spread: 1.4
+  fade: 1.1
+  noiseScale: 0.05
+  noiseDepth: 0.4
+  speed: 2.5
+  seed: seed
+  steps: 32
+  intensity: 330000
+  extinction: 1.2
+  pulseAmplitude: 0.06
+  pulseFrequency: 18
+  intensityLane: 3
+  ramp: suitExhaustRamp
+}

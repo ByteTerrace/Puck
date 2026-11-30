@@ -1,0 +1,174 @@
+// Suit B Chest & Arms component (suit-b.png): a broad ivory plate over the pectorals with a lavender band along its foot and
+// three ivory plates stepping down over the waist, each proud of the one below; a lavender dome over a rounded ivory rim on
+// each shoulder with a cyan light under it; and a lavender gauntlet under an ivory outer panel carrying two vent slots.
+// The torso and the arms' bones are the frame's (frame.puck); every plate here is a piece. ID range: 1700..1899.
+// Pure library.
+import "../../../../standard/mirror"
+import "../../../../standard/rig"
+import "chassis"
+import "frame"
+
+// Paints contributed by Chest B: the chest plate's lavender band, and each gauntlet's ivory panel with its two vent slots
+// on the face turned outward (the bracer's local +X on the left, mirrored on the right).
+function chestBPaints(colors) = suitNoPaints with {
+  chest [
+    { parent: "chestPlate", type: "Box", position [0, -0.088, 0], scale [0.08, 0.014, 0.2], color: colors.lavender }
+  ]
+  lavender: flatMap(
+    [["left", 0], ["right", 1]],
+    s => [
+      {
+        parent: $"bracer-{s[0]}"
+        type: "Box"
+        position: mirrorX(s[1], [0.05, 0, 0])
+        scale [0.03, 0.07, 0.1]
+        color: colors.ivory
+      }
+      {
+        parent: $"bracer-{s[0]}"
+        type: "Box"
+        position: mirrorX(s[1], [0.064, 0.036, 0])
+        scale [0.012, 0.006, 0.03]
+        color: suitVentSlot
+      }
+      {
+        parent: $"bracer-{s[0]}"
+        type: "Box"
+        position: mirrorX(s[1], [0.064, 0.012, 0])
+        scale [0.012, 0.006, 0.03]
+        color: suitVentSlot
+      }
+    ]
+  )
+  lights: true
+}
+
+template chestBShapes() {
+  suitTorsoFrame()
+
+  for (side, isRight) in ["left", "right"] {
+    suitArmFrame(side: side, isRight: isRight)
+  }
+
+  // ---- The chest plate, its neck cut and the three waist plates riding it ----
+  shape Prism "chestPlate" {
+    id: 1710
+    position [0, 1.405, -0.1]
+    rotation: suitHalfTurn
+    scale [0.2, 0.105, 0.075]
+    material: matChest
+    group: grpChestArmor
+    parent: "torso"
+    piece {
+      layer: 1
+      lane: suitDamageLane
+      at: 3
+    }
+    profile {
+      kind: "Convex"
+      vertices [[-0.75, 1], [0.75, 1], [1, 0.45], [0.8, -0.55], [0.35, -1], [-0.35, -1], [-0.8, -0.55], [-1, 0.45]]
+      cornerRadius: 0.12
+    }
+    rounding: 0.015
+  }
+
+  shape Superellipsoid "chestPlateCurve" {
+    id: 1711
+    position [0, 1.4, -0.018]
+    scale [0.216, 0.13, 0.18]
+    material: matChest
+    blend: "CubicSmoothIntersection"
+    smooth: 0.018
+    group: grpChestArmor
+    parent: "chestPlate"
+    exponent: 2.6
+  }
+
+  shape Cylinder "chestNeckCut" {
+    id: 1712
+    position [0, 1.51, -0.115]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
+    scale [0.086, 0.048, 0.092]
+    material: matChest
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.014
+    group: grpChestArmor
+    parent: "chestPlate"
+  }
+
+  // The first damage knocks the waist plates off the chest plate; a form change sheds them after it.
+  for (ab, k) in [
+    { y: 1.275, z: -0.125, half [0.115, 0.026, 0.036] }
+    { y: 1.222, z: -0.115, half [0.1, 0.025, 0.034] }
+    { y: 1.17, z: -0.105, half [0.088, 0.023, 0.032] }
+  ] {
+    shape Prism $"abPlate-{k}" {
+      id: 1720 + k
+      position [0, ab.y, ab.z]
+      rotation: suitHalfTurn
+      scale: ab.half
+      material: matPlainIvory
+      group: grpAbPlates
+      parent: "chestPlate"
+      piece {
+        layer: 2
+        lane: suitDamageLane
+        at: 1
+      }
+      profile {
+        kind: "Convex"
+        vertices [[-1, 1], [1, 1], [0.85, -1], [-0.85, -1]]
+        cornerRadius: 0.2
+      }
+      rounding: 0.01
+    }
+  }
+
+  suitBackPlates()
+
+  // ---- Pauldrons and gauntlets ----
+  for (side, isRight) in ["left", "right"] {
+    let base = 1750 + isRight * 75
+
+    // A lavender dome over a rounded ivory rim standing out round its foot, with a cyan running light under the front.
+    shape Superellipsoid $"pauldronDome-{side}" {
+      id: base + 10
+      position: mirrorX(isRight, [-0.244, 1.512, 0])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -12)))
+      scale [0.112, 0.084, 0.116]
+      material: bySide(isRight, matPauldronLeft, matPauldronRight)
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 2.4
+      piece {
+        layer: 0
+        lane: suitDamageLane
+        at: 2
+      }
+    }
+
+    shape Superellipsoid $"pauldronRim-{side}" {
+      id: base + 11
+      position: mirrorX(isRight, [-0.266, 1.446, 0])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -18)))
+      scale [0.116, 0.05, 0.12]
+      material: matPlainIvory
+      group: grpPauldron(isRight)
+      parent: $"pauldronDome-{side}"
+      exponent: 3
+    }
+
+    shape Box $"pauldronLight-{side}" {
+      id: base + 12
+      position: mirrorX(isRight, [-0.262, 1.4, -0.106])
+      rotation: mirrorRotation(isRight, rotate([0, 1, 0], 30))
+      scale [0.045, 0.008, 0.008]
+      rounding: 0.006
+      material: matAccent
+      group: grpPauldron(isRight)
+      parent: $"pauldronDome-{side}"
+    }
+
+    suitBracer(side: side, isRight: isRight, material: matLavender)
+  }
+}

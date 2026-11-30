@@ -36,7 +36,11 @@ template suitHoodFrame() {
     group: grpHoodShell
     parent: "helmet"
     exponent: 2.15
-    piece { layer: 3, lane: suitDamageLane, at: 5 }
+    piece {
+      layer: 3
+      lane: suitDamageLane
+      at: 5
+    }
   }
 
   shape Superellipsoid "helmetInner" {
@@ -197,6 +201,121 @@ template suitTorsoFrame() {
     group: grpTorso
     parent: "torso"
     exponent: 2.6
+  }
+}
+
+let gauntletLathe = latheProfile([
+  [0.7, 1]
+  [0.86, 0.48]
+  [0.98, -0.08]
+  [1, -0.58]
+  [0.9, -0.8]
+  [0.74, -1]
+])
+
+// The gauntlet on one forearm in the suit's `material`: the bracer (a piece, off at the third step of damage), the rim at its
+// wrist and the cut that opens its mouth, all riding the bracer. A suit hangs what it adds to the gauntlet on `bracer-<side>`.
+template suitBracer(side, isRight, material) {
+  let base = 750 + isRight * 75
+
+  shape Prism $"bracer-{side}" {
+    id: base + 45
+    lift: "Revolve"
+    position: mirrorX(isRight, [-0.302, 1.116, -0.004])
+    rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+    scale [0.064, 0.106, 0]
+    material: material
+    group: grpGauntlet(isRight)
+    parent: $"forearm-{side}"
+    piece {
+      layer: 1
+      lane: suitDamageLane
+      at: 3
+    }
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.14
+      vertices: gauntletLathe
+    }
+  }
+
+  shape Cylinder $"bracerRim-{side}" {
+    id: base + 47
+    position: mirrorX(isRight, [-0.311, 1.016, -0.007])
+    rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+    scale [0.068, 0.022, 0.068]
+    rounding: 0.01
+    material: material
+    blend: "SmoothUnion"
+    smooth: 0.004
+    group: grpGauntlet(isRight)
+    parent: $"bracer-{side}"
+  }
+
+  shape Cylinder $"bracerBore-{side}" {
+    id: base + 46
+    position: mirrorX(isRight, [-0.313, 0.985, -0.007])
+    rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+    scale [0.044, 0.022, 0.044]
+    material: matCharcoal
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.004
+    group: grpGauntlet(isRight)
+    parent: $"bracer-{side}"
+  }
+}
+
+// The back carapace: an ivory yoke across the shoulder blades and a lower plate, one piece, in a group of its own.
+template suitBackPlates() {
+  shape Prism "backYoke" {
+    id: 720
+    position [0, 1.445, 0.086]
+    rotation: suitHalfTurn
+    scale [0.194, 0.09, 0.084]
+    material: matPlainIvory
+    group: grpBackArmor
+    parent: "torso"
+    piece {
+      layer: 1
+      lane: suitDamageLane
+      at: 3
+    }
+    profile {
+      kind: "Convex"
+      vertices [[-0.76, 1], [0.76, 1], [1, 0.28], [0.8, -0.78], [0.36, -1], [-0.36, -1], [-0.8, -0.78], [-1, 0.28]]
+      cornerRadius: 0.2
+    }
+    rounding: 0.016
+  }
+
+  shape Superellipsoid "backYokeCurve" {
+    id: 721
+    position [0, 1.425, 0.014]
+    scale [0.208, 0.142, 0.15]
+    material: matPlainIvory
+    blend: "CubicSmoothIntersection"
+    smooth: 0.018
+    group: grpBackArmor
+    parent: "backYoke"
+    exponent: 2.35
+  }
+
+  shape Prism "backLower" {
+    id: 722
+    position [0, 1.288, 0.09]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], -6))
+    scale [0.118, 0.08, 0.044]
+    material: matPlainIvory
+    blend: "SmoothUnion"
+    smooth: 0.012
+    group: grpBackArmor
+    parent: "backYoke"
+    profile {
+      kind: "Convex"
+      vertices [[-0.86, 1], [0.86, 1], [0.68, -0.9], [-0.68, -0.9]]
+      cornerRadius: 0.22
+    }
+    rounding: 0.014
   }
 }
 
@@ -361,6 +480,104 @@ template suitPelvisFrame() {
   }
 }
 
+// The pelvis's plates: the lavender V in front and the shell behind, and the belt with its clasp. The belt is a piece in a
+// group of its own, so the clasp's notch cuts only the belt, and it is the first plate damage takes.
+template suitPelvisPlates(beltMaterial, claspMaterial) {
+  shape Prism "pelvicFront" {
+    id: 501
+    position [0, 1.055, -0.06]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
+    scale [0.108, 0.084, 0.044]
+    material: matLavender
+    group: grpPelvisArmor
+    parent: "pelvis"
+    piece {
+      layer: 2
+      lane: suitDamageLane
+      at: 3
+    }
+    profile {
+      kind: "Convex"
+      vertices [[-1, 0.92], [1, 0.92], [0.76, 0.12], [0.22, -1], [-0.22, -1], [-0.76, 0.12]]
+      cornerRadius: 0.18
+    }
+    rounding: 0.012
+  }
+
+  shape Prism "pelvicBack" {
+    id: 502
+    position [0, 1.058, 0.076]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], -6))
+    scale [0.128, 0.096, 0.05]
+    material: matLavender
+    group: grpPelvisArmor
+    parent: "pelvis"
+    piece {
+      layer: 2
+      lane: suitDamageLane
+      at: 3
+    }
+    profile {
+      kind: "Convex"
+      vertices [[-0.9, 0.95], [0.9, 0.95], [1, 0.12], [0.52, -0.95], [-0.52, -0.95], [-1, 0.12]]
+      cornerRadius: 0.24
+    }
+    rounding: 0.015
+  }
+
+  shape Superellipsoid "waistBand" {
+    id: 503
+    position [0, 1.135, 0]
+    rotation: suitHalfTurn
+    scale [0.162, 0.028, 0.114]
+    material: beltMaterial
+    group: grpWaist
+    parent: "pelvis"
+    piece {
+      layer: 1
+      lane: suitDamageLane
+      at: 1
+    }
+    exponent: 3
+  }
+
+  shape Prism "waistClasp" {
+    id: 504
+    position [0, 1.135, -0.112]
+    rotation: suitHalfTurn
+    scale [0.056, 0.028, 0.02]
+    material: claspMaterial
+    group: grpWaist
+    parent: "waistBand"
+    profile {
+      kind: "Convex"
+      vertices [[-1, 0.72], [0, 0.96], [1, 0.72], [0.64, -1], [-0.64, -1]]
+      cornerRadius: 0.18
+    }
+    rounding: 0.005
+  }
+
+  shape Sphere "waistClaspStud" {
+    id: 505
+    position [0, 1.135, -0.132]
+    scale [0.011, 0.011, 0.008]
+    material: matGunmetal
+    group: grpWaist
+    parent: "waistBand"
+  }
+
+  shape Box "waistClaspNotch" {
+    id: 506
+    position [0, 1.158, -0.12]
+    scale [0.032, 0.012, 0.026]
+    material: claspMaterial
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.002
+    group: grpWaist
+    parent: "waistBand"
+  }
+}
+
 let suitBootPlan = [
   [-0.66, -1], [-0.94, -0.72], [-1, -0.25], [-0.94, 0.44], [-0.72, 0.82], [-0.38, 0.97], [0, 1],
   [0.38, 0.97], [0.72, 0.82], [0.94, 0.44], [1, -0.25], [0.94, -0.72], [0.66, -1]
@@ -418,7 +635,11 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
     material: matPlainIvory
     group: grpThigh(isRight)
     parent: $"thigh-{side}"
-    piece { layer: 2, lane: suitDamageLane, at: 4 }
+    piece {
+      layer: 2
+      lane: suitDamageLane
+      at: 4
+    }
     profile {
       kind: "Convex"
       vertices [[-0.82, 0.95], [0.82, 0.95], [0.96, 0.1], [0.58, -1], [-0.58, -1], [-0.96, 0.1]]
@@ -552,7 +773,11 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
     material: matPlainIvory
     group: grpGreaveCollar(isRight)
     parent: $"shin-{side}"
-    piece { layer: 2, lane: suitDamageLane, at: 3 }
+    piece {
+      layer: 2
+      lane: suitDamageLane
+      at: 3
+    }
     profile {
       kind: "Convex"
       cornerRadius: 0.14
