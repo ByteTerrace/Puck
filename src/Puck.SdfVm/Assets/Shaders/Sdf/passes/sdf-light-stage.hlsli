@@ -162,7 +162,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 
             shadeMaterial.albedo = paintedAlbedo;
             SdfShadeStamp shadeStamp = sdfShadeStamp(shadeMaterial, surfacePoint, layerPoint, normal, p.rayDirection,
-                s.curvature, p.pixelFootprint * s.t, lanes, 0.0, 0.0, frameRotation, s.frameSlot, meshHit);
+                s.curvature, p.pixelFootprint * s.t, lanes, 0.0, 0.0, frameRotation, s.frameSlot, meshHit, false, (float3x3)0);
             sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
             sdfShadeSetEdges(shadeStamp, edges);
             float revealed;
