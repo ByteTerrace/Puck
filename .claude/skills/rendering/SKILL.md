@@ -1718,11 +1718,13 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **A live render-scale change moves the grid, not the graph.** A view's storage
   is allocated at the largest ceiling it asked since its fragment last changed
   (`SdfWorldPasses`' `Entry.Ceiling`, which the extent's revision and the temporal
-  epoch read), and falls to a lower ceiling only once that has stood
-  `AllocationShrinkFrames` frames; below it the ceiling and a pin move the grid as
-  dynamic resolution does. Only a ceiling raised past the allocation, or one that
-  moves a view that does not reconstruct over time across native (its fragment
-  changes), rebuilds. A grid change still costs every view's probe lookup its
+  epoch read), and falls to a lower ceiling only while the device's pool stands
+  past its limit (`SdfResidencySelector.Excess`, the signal parking reads, printed as
+  `[world.render] allocation-shrink … for device pressure`); below it the ceiling
+  and a pin move the grid as dynamic resolution does. Only a ceiling raised past the
+  allocation, one that moves a view that does not reconstruct over time across native
+  (its fragment changes), or a shrink under pressure rebuilds: a rebuild allocates
+  every storage again and restarts the view's history, a GPU stall of a frame or two. A grid change still costs every view's probe lookup its
   history (`sdfProbeHistoryReads` needs the preceding render's grid), so each cell
   gathers afresh that frame.
 - **A settled capture cannot show what changes between frames.** Flicker

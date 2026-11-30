@@ -208,12 +208,17 @@ and prices the tier the residency records the frame with (`SdfWorldResidency.Sha
 an `SdfShadeTier`): no program for the plain kernels, a specialized selection's
 straight-line arms (`SdfShadeStraight.Costs`: each canonical value once, without the
 interpreter's `SdfShadeOps.DispatchWork`), the interpreter otherwise. A plan bounds
-its own tier and every cheaper one, and `SdfShadeSlots.RecordSelection` refuses a
-plan with a costlier tier's kernels; `PrepareShade` invalidates the shading passes
-whenever the tier grows costlier, while a publication moves to a cheaper tier and
-invalidates nothing. A binned views pass records the plan its bins pass last
-committed (`SdfWorldPasses.CommitShadePlan`, `ShadePlanOf`), so it advances by the
-widths its arguments hold while the bins pass stands, as after a publication.
+its own tier and every cheaper one (`SdfShadeDispatch.Covers`). A binned views pass
+and the glass shading pass record the plan their arguments' writer last committed
+(the bins pass, the glass tiles pass: `SdfWorldPasses.CommitShadePlan`, `ShadePlanOf`),
+so they advance by the widths the arguments hold while the writer stands. A writer can
+stand, or be skipped, on a frame that publishes a costlier tier while its reader
+records, so `SdfShadeSlots.RecordSelection` never refuses a plan: one that does not
+cover the residency's tier records with the units it priced and the plain kernel for
+every other pixel, and the writer whose committed plan does not cover the tier records
+whatever its signature says (`SdfWorldPasses.WritesStalePlan`), so the plain fallback
+lasts at most the frames the writer is skipped. A publication that moves to a cheaper
+tier invalidates nothing.
 Its `Record` door pushes each job's first group; both recorders use it.
 The shared pixel entry remaps that ordinal to the original grid, preserving the
 views filter's local lanes and barrier. `SdfWorldResidency.InFlightShadeIdentities`
