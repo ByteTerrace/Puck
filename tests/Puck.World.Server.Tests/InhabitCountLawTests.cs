@@ -168,18 +168,22 @@ public sealed class InhabitCountLawTests {
     [Fact]
     public void AGuestCountPulseKeepsItsIntermediateAdmissionAndRetirement() {
         using var fixture = Fixtures.FreshServer(definition: Document(initial: 0));
-        var populations = new List<int>();
+        var population = fixture.Server.Population;
+        var before = Enumerable.Range(start: 0, count: population.Capacity).Select(selector: population.Generation).ToArray();
 
-        // A guest's decisions never enter the recovery journal, so the echo each applied write returns is the seam.
-        fixture.Server.EchoTap = echo => {
-            if (echo.Mutation is WorldMutation.UpsertStateCell) { populations.Add(item: Inhabitants(fixture: fixture).Length); }
-        };
+        // Echoes raised inside a tick reach the tap when the outbox collects, after the tick, so they cannot show the
+        // population between the two writes. An admission moves its slot's activation generation and a retirement
+        // keeps it, so the slots the pulse admitted and retired within the tick are the ones whose generation moved.
         foreach (var count in new[] { 3, 0 }) {
             fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Puck.Commands.Principal.Console,
                 CountRow, WorldStateRow.SlotKey.Value, count, WorldDocumentWriteKind.Set), sourceAddonInstanceId: 7);
         }
         fixture.Step();
-        Assert.Equal(actual: populations, expected: new[] { 3, 0 });
+
+        var moved = Enumerable.Range(start: 0, count: population.Capacity).Where(predicate: index => (population.Generation(index: index) != before[index])).ToArray();
+
+        Assert.Equal(actual: moved.Length, expected: 3);
+        Assert.All(collection: moved, action: index => Assert.True(condition: (index >= population.LocalSeatCount)));
         Assert.Empty(collection: Inhabitants(fixture: fixture));
     }
     [Fact]

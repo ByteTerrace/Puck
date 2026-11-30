@@ -837,11 +837,10 @@ public sealed partial class WorldPopulation {
             );
     }
     // The placement:<id> body-reference token's ordinal table — see m_placementOrdinalToBody's own remarks. Rebuilt
-    // here rather than incrementally: ReconcileInhabitants already walks every inhabited placement in the SAME
-    // document-order pass a body-index reseat can move, so a second full scan costs nothing an inhabitant admission
-    // pass was not already going to pay.
+    // whole, a walk of the bodies with one lookup in the placement list's shared index each.
     private void RebuildPlacementOrdinalTable(WorldDefinition definition) {
         var placements = definition.Placements;
+        var byId = WorldPlacementIndex.ById(placements: placements);
 
         if (m_placementOrdinalToBody.Length != placements.Count) {
             m_placementOrdinalToBody = new int[placements.Count];
@@ -862,16 +861,8 @@ public sealed partial class WorldPopulation {
             // Ascending, so the lowest body inhabiting a placement is the one its id names.
             _ = m_placementToBody.TryAdd(key: placementId, value: index);
 
-            for (var ordinal = 0; (ordinal < placements.Count); ordinal++) {
-                if (string.Equals(
-                    a: placements[ordinal].Id,
-                    b: placementId,
-                    comparisonType: StringComparison.Ordinal
-                )) {
-                    m_placementOrdinalToBody[ordinal] = index;
-
-                    break;
-                }
+            if (byId.TryGetPosition(key: placementId, position: out var ordinal)) {
+                m_placementOrdinalToBody[ordinal] = index;
             }
         }
 

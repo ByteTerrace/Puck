@@ -62,15 +62,24 @@ public static partial class RuleCompiler {
         var (cheapest, dearest) = EligibleTotals(domains, (source, target) => matrix[source, target]);
         var optimum = ResolveSolverOutput(context, assignment.Optimum, "assignment", "optimum", cheapest, dearest, reads, writes, ruleName);
         var refusal = ResolveSolverRefusal(context, solve, "assignment", reads, writes, ruleName);
-        if (assignment.CheckOnly && optimum >= 0) {
-            throw Invalid(detail: "assignment checkOnly records only a refusal; it solves nothing, so it has no optimum to report");
+        var alternatives = ResolveSolverOutput(context, assignment.Alternatives, "assignment", "alternatives", 0, 1, reads, writes, ruleName);
+        var variant = -1;
+        if (assignment.Variant is not null) {
+            variant = Slot(assignment.Variant, CellKind.Int, write: false);
+            if (writes.Contains(variant)) {
+                throw Invalid(detail: "an assignment variant is its own slot, read and never written by the solve");
+            }
+        }
+        if (assignment.CheckOnly && (optimum >= 0 || alternatives >= 0 || variant >= 0)) {
+            throw Invalid(detail: "assignment checkOnly records only a refusal; it solves nothing, so it has no optimum, variant or alternatives");
         }
         return new ArenaTransform.SolveAssignment(new WeightedAssignment(matrix, domains), input, checkpoint, work,
-            sources, InternKey(context: context, name: StateRow.SlotKey.Value), solve.Budget, assignment.CheckOnly, optimum, refusal);
+            sources, InternKey(context: context, name: StateRow.SlotKey.Value), solve.Budget, assignment.CheckOnly, optimum, refusal,
+            variant, alternatives);
     }
 
-    // Heap operations are logarithmic in a frontier bounded by the fixed candidate graph.
+    // The solve, its repair and any turns share one budget of counted operations, each a few register operations.
     private static RuleWork AssignmentWork(RuleCompileContext context, ArenaTransform.SolveAssignment solve) => solve.CheckOnly
         ? RuleWork.Known(units: 64L + (12L * solve.Sources.Count)) + SolverWrites(context: context, [], solve.Refusal)
-        : RuleWork.Known(units: TransformWork.SolverOperations(operations: 12_288L + (24L * solve.Budget))) + SolverWrites(context: context, solve.Sources, solve.WorkRow, solve.Optimum, solve.Refusal);
+        : RuleWork.Known(units: TransformWork.SolverOperations(operations: 12_288L + (24L * solve.Budget))) + SolverWrites(context: context, solve.Sources, solve.WorkRow, solve.Optimum, solve.Refusal, solve.Alternatives);
 }

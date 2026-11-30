@@ -926,6 +926,14 @@ export type AssignmentModel = {
    * An optional integer slot receiving the minimum total cost of a successful solve.
    */
   optimum?: StateChannelRefNonNullable;
+  /**
+   * An optional integer slot read to step to another equally good assignment: the solver's answer is turned that many times along a cycle or path of edges its certificate proves tight, turn k the first such change from source k (modulo the source count) onward, in source and target order. Turns are a deterministic sequence, not a ranking, and can come back round; 0 (the default) is the solver's own answer, and an answer with no equal is unchanged by any number. The turns share the solve's budget.
+   */
+  variant?: StateChannelRefNonNullable;
+  /**
+   * An optional integer slot receiving 1 when another assignment reaches the same least cost and 0 when the published one is the only one.
+   */
+  alternatives?: StateChannelRefNonNullable;
 };
 
 export type BindableAngle = number | string | ShapeNonNullable5;
@@ -2066,6 +2074,24 @@ export type ExpressionProgramNonNullable2 = {
    */
   subprograms?: ShapeNonNullable51[];
   [k: string]: unknown;
+};
+
+/**
+ * Counts every assignment a compatibility solve admits, by searching on past each one it finds; written beside a solve's answer, so a solve that finds none records only its verdict.
+ */
+export type FiniteCount = {
+  /**
+   * The integer slot receiving the count: exact when the search finished, otherwise how many it found before its budget ran out, a lower bound.
+   */
+  into: StateChannelRefNonNullable;
+  /**
+   * The work units the count may spend, the same units as the solve's own budget and apart from it: counting can cost exponentially more than finding one answer.
+   */
+  budget: number;
+  /**
+   * An optional integer slot receiving 1 when the count is exact and 0 when it is a lower bound.
+   */
+  exact?: StateChannelRefNonNullable;
 };
 
 /**
@@ -5881,6 +5907,10 @@ export type StateTransformSolveFinite = {
    * Optional integer slot that records a verdict instead of refusing the firing: 0 when the solver answered, 1 when it proved no legal answer exists (or a checked choice is illegal), 2 when its budget ran out first. A refusal that is not a verdict about the problem, such as an absent input, still refuses.
    */
   refusal?: StateChannelRefNonNullable;
+  /**
+   * Optional count of every answer a compatibility solve admits, under its own budget; not with an assignment or a knapsack.
+   */
+  count?: FiniteCount | null;
 };
 
 /**
@@ -6818,6 +6848,7 @@ export type WorldBodiesDefaults = {
   sleepAfterSeconds?: number;
   seatPose?: WorldSeatSpawnPose | null;
   localTimeRate?: string | null;
+  movingBodies?: number | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";

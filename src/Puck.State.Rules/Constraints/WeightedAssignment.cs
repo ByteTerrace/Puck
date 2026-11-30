@@ -136,6 +136,114 @@ public sealed class WeightedAssignment {
             : null;
     }
 
+    /// <summary>Steps a solution to other assignments of the same least cost. Turn <c>k</c> (from 0) moves the matching
+    /// along the first alternating cycle or path whose edges the certificate proves tight, searching from source
+    /// <c>k</c> modulo the source count onward, then in target order: a cycle trades
+    /// targets among sources, and a path ends at a free target and frees one whose label is zero. Every target the
+    /// solution holds with a nonzero label stays held, so each turn's matching is optimal under the same certificate.
+    /// Turns are a deterministic sequence and can return to an earlier matching.</summary>
+    /// <param name="solution">A certificate produced by this model.</param>
+    /// <param name="turns">The turns to take; zero or fewer takes none.</param>
+    /// <param name="probe">Whether to search for one turn when <paramref name="turns"/> takes none, to learn
+    /// <paramref name="alternative"/>.</param>
+    /// <param name="work">The operations the turns performed.</param>
+    /// <param name="alternative">Whether another assignment of the same cost exists; meaningful only when a turn was
+    /// taken or <paramref name="probe"/> is set.</param>
+    /// <param name="budget">The maximum counted operations.</param>
+    /// <returns>The turned solution, <paramref name="solution"/> itself when no turn was taken or none exists, or
+    /// <see langword="null"/> when <paramref name="budget"/> ran out first.</returns>
+    /// <exception cref="ArgumentException"><paramref name="solution"/> came from another model.</exception>
+    public Solution? Turn(Solution solution, long turns, bool probe, out Work work, out bool alternative, int budget = int.MaxValue) {
+        ArgumentNullException.ThrowIfNull(solution);
+        if (!ReferenceEquals(solution.Owner, this)) {
+            throw new ArgumentException(message: "Expected this model's solution.", paramName: nameof(solution));
+        }
+        work = default;
+        alternative = false;
+        if (turns <= 0 && !probe) {
+            return solution;
+        }
+
+        var assignment = (int[])solution.Assignment.Clone();
+        Span<int> owners = stackalloc int[m_targets];
+        owners.Fill(-1);
+        for (var source = 0; source < assignment.Length; source++) {
+            owners[assignment[source]] = source;
+        }
+        for (var taken = 0L; taken < Math.Max(turns, 1L); taken++) {
+            switch (FindTurn(assignment, owners, (int)(taken % assignment.Length), solution.Available, solution.SourcePotential,
+                solution.TargetPotential, ref work, budget)) {
+                case TurnSearch.Exhausted:
+                    return null;
+                case TurnSearch.None:
+                    return solution;
+            }
+            alternative = true;
+        }
+
+        return turns <= 0 ? solution : new Solution(this, solution.Available, assignment, solution.SourcePotential, solution.TargetPotential);
+    }
+
+    private enum TurnSearch : byte { None, Turned, Exhausted }
+
+    // From each source in order, beginning at `first` so successive turns move different sources, a breadth-first
+    // search over tight edges that leave it for another target, through each reached target's owner, ends at the
+    // start's own target (a cycle) or at a free target when the start's target may be freed (its label is zero). The
+    // path found is applied in place.
+    private TurnSearch FindTurn(int[] assignment, Span<int> owners, int first, ulong available, long[] u, long[] v, ref Work work, int budget) {
+        var sources = assignment.Length;
+        Span<int> reachedBy = stackalloc int[m_targets];
+        Span<int> frontier = stackalloc int[sources];
+        for (var offset = 0; offset < sources; offset++) {
+            var start = (first + offset) % sources;
+            var released = assignment[start];
+            var reached = 0UL;
+            var head = 0;
+            var tail = 0;
+            var end = -1;
+            frontier[tail++] = start;
+            while (head < tail && end < 0) {
+                var source = frontier[head++];
+                for (var legal = m_allowed[source] & available & ~reached; legal != 0; legal &= legal - 1) {
+                    var target = BitOperations.TrailingZeroCount(legal);
+                    if (!Charge(ref work, budget, edges: 1)) { return TurnSearch.Exhausted; }
+                    if (target == assignment[source] || u[source] + v[target] != m_costs[source, target]) {
+                        continue;
+                    }
+                    reached |= 1UL << target;
+                    reachedBy[target] = source;
+                    var owner = owners[target];
+                    if (target == released || (owner < 0 && v[released] == 0)) {
+                        end = target;
+                        break;
+                    }
+                    if (owner >= 0) {
+                        frontier[tail++] = owner;
+                    }
+                }
+            }
+            if (end < 0) {
+                continue;
+            }
+
+            for (var column = end; ;) {
+                var source = reachedBy[column];
+                var prior = assignment[source];
+                assignment[source] = column;
+                owners[column] = source;
+                if (source == start) {
+                    break;
+                }
+                column = prior;
+            }
+            if (end != released) {
+                owners[released] = -1;
+            }
+            return TurnSearch.Turned;
+        }
+        return TurnSearch.None;
+    }
+
     /// <summary>Checks whether manually chosen targets form a legal assignment, without needing them to be optimal.</summary>
     /// <param name="assignment">One target ordinal per source.</param>
     /// <param name="available">The current target mask.</param>

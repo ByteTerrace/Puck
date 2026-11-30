@@ -91,8 +91,16 @@ public readonly record struct WorldBodiesDefaults(
     decimal SleepAfterSeconds = 0m,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSeatSpawnPose? SeatPose = null,
     [property: DocumentText("a per-body clock rate counter")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalTimeRate = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalTimeRate = null,
+    // OPTIONAL — the most bodies the author expects to move on one tick of play: what the rule price charges a rule
+    // that reads each body's own pose, since only a body that moved is judged again. It prices the realistic tick and
+    // limits nothing: a tick on which more move spreads its firings over the ticks after it.
+    [property: JsonPropertyName("movingBodies"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MovingBodiesRaw = null
 ) {
+    /// <summary>Gets the most bodies expected to move on one tick of play, at most <see cref="Capacity"/> — ABSENT
+    /// resolves to <see cref="Capacity"/>, every body moving.</summary>
+    [JsonIgnore]
+    public int MovingBodies => Math.Clamp(value: (MovingBodiesRaw ?? Capacity), min: 0, max: Math.Max(val1: 0, val2: Capacity));
     /// <summary>Gets the total authoritative body capacity, including reserved local seats — ABSENT resolves to
     /// <see cref="LocalSeats"/> plus <see cref="NetworkPlayers"/> (no simulated peers beyond the seats the document
     /// actually declares). While a <see cref="CapacityRow"/> read is PENDING (pre-resolve validation, before the boot

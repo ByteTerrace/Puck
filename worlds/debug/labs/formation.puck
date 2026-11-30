@@ -123,6 +123,9 @@ state {
     }
     row { name: "formationTwinCertificate", kind: Text, value: "", ruleOwned: true }
     slot formationTwinWork = 0
+    // Which equally good placement to show (turns from the solver's own), and whether any other exists.
+    slot formationTwinVariant = 0
+    slot formationTwinAlternatives = 0
     slot formationTwinEpoch = 0
     slot formationTwinShown = -1
     row { name: "formationTwinStatusText", kind: Text, value: "NOT SOLVED", ruleOwned: true }
@@ -277,7 +280,10 @@ rule "formation-twin-solve" {
     budget: 512,
     variables: twinUnknowns,
     relations: [],
-    assignment: { costs: twinCosts, openTargets: formationTwinOpen, checkpoint: formationTwinCertificate, work: formationTwinWork },
+    assignment: {
+      costs: twinCosts, openTargets: formationTwinOpen, checkpoint: formationTwinCertificate, work: formationTwinWork,
+      variant: formationTwinVariant, alternatives: formationTwinAlternatives
+    },
     refusal: formationTwinVerdict
   )
   if formationTwinVerdict == 0 {
@@ -331,6 +337,9 @@ rule "formation-twin-report" {
   for j in range(0, 4) {
     formationTwinReport += 48 + (formationTwinOpen / twinWeights[j]) % 2
   }
+  formationTwinReport += 32
+  formationTwinReport += 97
+  formationTwinReport += 48 + formationTwinAlternatives
   formationTwinShown = formationTwinEpoch
 }
 
@@ -430,6 +439,18 @@ commands [
       "world.state.cell.set formationTwinTile1 $value 1"
       "world.state.cell.set formationTwinTile2 $value 1"
       "world.state.cell.set formationTwinTile3 $value 1"
+      "world.state.cell.set formationTwinVariant $value 0"
+      "world.state.cell.set formationTwinRequest $value 1"
+    ]
+  }
+  {
+    name: "formation.twins.variant"
+    help: "Shows another equally good twin placement: the solver's own answer turned that many times along tight cycles and paths (0 is the solver's own). Turns are a fixed sequence, not a ranking, and can come back round."
+    parameters [
+      { name: "turns", kind: Integer }
+    ]
+    lines [
+      "world.state.cell.set formationTwinVariant $value {turns}"
       "world.state.cell.set formationTwinRequest $value 1"
     ]
   }

@@ -1235,7 +1235,8 @@ public sealed partial class WorldDocument {
         ReconcileStateConsumers(
             definition: definition,
             driveGate: driveGate,
-            fields: true
+            fields: true,
+            inhabit: true
         );
     }
 
@@ -1244,15 +1245,16 @@ public sealed partial class WorldDocument {
     // reaches the installed document through two doors, a value mutation and the arena's end-of-tick export of what
     // the rules wrote, and both end here, so a gate a rule closed is as closed as one a command closed. Nothing here
     // writes the arena or opens a scope. Each flag says whether a row that consumer reads moved.
-    internal void ReconcileStateConsumers(WorldDefinition definition, bool driveGate, bool fields) {
+    internal void ReconcileStateConsumers(WorldDefinition definition, bool driveGate, bool fields, bool inhabit) {
         if (driveGate) {
             Host.GrantTable.SyncState(definition: definition, arena: Host.Arena);
         }
         if (fields) {
             Host.Population.InstallFields(definition: definition);
         }
-        // ReconcileInhabitCounts compares against its own cache and is a no-op walk when no tracked inhabit facet's
-        // row moved.
+        if (!inhabit) {
+            return;
+        }
         Host.Population.ReconcileInhabitCounts(arena: Host.Arena,
             admitted: m_inhabitCountAdmitted,
             definition: definition,

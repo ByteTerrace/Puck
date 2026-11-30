@@ -276,8 +276,8 @@ public sealed partial class WorldPopulation {
     /// <summary>Reconciles every cell-driven inhabit facet's live count against its bound cell's current value —
     /// the value half of the count-cell primitive (<see cref="ReconcileInhabitants"/> is the structural half, and
     /// never grows a cell-referencing placement: such a placement starts at zero live bodies through every install,
-    /// and is admitted here, which the server calls right after every structural reconcile, boot included, and on
-    /// every state write). Skips a placement whose bound cell has not moved since the last call — this compares the
+    /// and is admitted here, which the server calls right after every structural reconcile, boot included, and after
+    /// every publication that moves a row a count or pool reads). Skips a placement whose bound cell has not moved since the last call — this compares the
     /// resolved raw value against one cached long per tracked placement. A document with no cell-driven inhabit facet,
     /// or one whose cell simply has not changed this tick, walks a bounded array scan and allocates nothing.</summary>
     /// <param name="definition">The live definition.</param>

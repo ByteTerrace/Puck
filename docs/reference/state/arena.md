@@ -472,8 +472,9 @@ or policy change, a write outside a scope and a restore each empty the row's
 memory, so a remembered content is always one the row held with nothing but its
 numbers changed since. Equal numbers prove equal content, as equal versions do;
 the number is not ordered, so compare it for equality and never sum or order
-it. A rule schedule reads it through `IStateReader.TryRowContent`, so a row one
-rule clears and the next rebuilds every tick keeps its readers' verdicts.
+it. A rule schedule captures and compares a whole schedule's rows in one call
+(`StateArena.CaptureContent`, `ContentMatches`), so a row one rule clears and
+the next rebuilds every tick keeps its readers' verdicts.
 Nothing hashes, exports or checkpoints it.
 
 ## State hashing

@@ -114,6 +114,21 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     /// <inheritdoc/>
     public override bool FactRests(ICompiledFact fact, out bool each) => Rests(each: out each, fact: fact);
     /// <inheritdoc/>
+    /// <remarks>A pose read for the body bound to <c>$each</c> (its position or forward axis, the board cell it stands
+    /// on, whether it is upright): the host versions each body's pose and delivers a move only for a body whose pose
+    /// changed (<c>WorldRuleHost.TrySchedulePose</c>).</remarks>
+    public override bool FactMovesPerBinding(ICompiledFact fact) => (fact switch {
+        WorldBodyFactOperand { Payload: BodyPositionOperand position } => IsEach(body: position.Body),
+        WorldBodyFactOperand { Payload: BoardCellOfOperand cellOf } => IsEach(body: cellOf.BodyA),
+        WorldBodyFactOperand { Payload: UprightOperand upright } => IsEach(body: upright.BodyA),
+        _ => false,
+    });
+    /// <inheritdoc/>
+    /// <remarks>The population's <see cref="WorldBodiesDefaults.MovingBodies"/>.</remarks>
+    public override long MovingBodies => Definition.Population.MovingBodies;
+
+    private static bool IsEach(in CompiledBodyRef body) => ((body.Kind == CompiledBodyRefKind.Binding) && (((BoundKey)body.Index) == BoundKey.Each));
+    /// <inheritdoc/>
     /// <remarks>A body's counter register answers its declared envelope (<see cref="WorldBodyStateReads.TryCounterBounds"/>),
     /// and two reads of one register for one body reference are one variable.</remarks>
     public override Puck.State.Rules.ValueBounds ReadBounds(Puck.State.Rules.IRuleOperand operand, out object? variable) {
