@@ -686,18 +686,14 @@ one says so:
 15. [high] **The rules engine, rock solid and fast** (it runs in every world;
     [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the ruling). The
     consumer-class partner session has it, in this order:
-    - **The constraint solvers** and their labs (formation, loadout, seating,
-      board-games, board-games-stress): every answer checked against an
-      independent computation, cost per solve against the declared work price,
-      and the spread of an over-running tick. Then the
-      [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model).
-      The lab wing has no free bay for another door, so another lab needs a
+    - The lab wing has no free bay for another door, so another lab needs a
       second row or a wider wing.
     - **Admission and pricing:** an honest price, stable admission under load,
       and a `dotnet-trace` of the stress lab with what it shows fixed at the
       cause.
     - **The board kernels:** correctness at every size and edge and with
-      anchored boards, measured under the stress lab.
+      anchored boards, measured under the stress lab, with the board-games
+      labs' answers checked against an independent computation.
 16. [high] **The avatar modules, and the small labs cleaned**
     ([AGENTS.md](../../AGENTS.md#change-is-the-default) names both in the
     focus). The modular suit and body under `worlds/debug/avatars/moth/`

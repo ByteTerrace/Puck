@@ -794,6 +794,9 @@ public static partial class RuleCompiler {
                     break;
                 }
             case StateTransform.SolveFinite solve: {
+                    if (solve.Count is not null && (solve.Assignment is not null || solve.Knapsack is not null)) {
+                        throw Invalid(message: "solveFinite counts the answers of a compatibility solve; an assignment or knapsack reports alternatives or ties instead");
+                    }
                     resolved = (solve.Assignment, solve.Knapsack) switch {
                         ({ }, { }) => throw Invalid(message: "solveFinite must select only one model"),
                         ({ } assignment, null) => ResolveAssignment(context, solve, assignment, reads, writes, ruleName),

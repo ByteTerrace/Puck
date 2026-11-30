@@ -34,11 +34,20 @@ public static partial class ArenaTransforms {
             return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "solveFinite assignment failed verification", refusal: out refusal);
         }
 
+        var count = 0L;
+        var exact = false;
+        if (solve.Count >= 0) {
+            exact = solve.Plan.Count(restrictions: restrictions, workLimit: solve.CountBudget, workUsed: out _, count: out count)
+                != FiniteConstraintResult.WorkLimit;
+        }
+
         using var publish = new SolverPublication(in context, solve.Slot);
         for (var i = 0; i < assignment.Length; i++) {
             if (!publish.TryCell(row: solve.Outputs[i], wanted: assignment[i], refusal: out refusal)) { return false; }
         }
         return publish.TryOptionalCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal) &&
+            publish.TryOptionalCell(row: solve.Count, wanted: count, refusal: out refusal) &&
+            publish.TryOptionalCell(row: solve.CountExact, wanted: exact ? 1L : 0L, refusal: out refusal) &&
             publish.Commit(moved: out moved, refusal: out refusal);
     }
 }

@@ -58,12 +58,26 @@ public static partial class ArenaTransforms {
             return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "assignment proposal is stale or not certified", refusal: out refusal);
         }
 
+        // The checkpoint keeps the solver's own answer; the turns a variant asks for are taken from it on every firing,
+        // so a repair always starts from the same certificate and a changed variant needs no fresh solve.
+        var turns = 0L;
+        if (solve.Variant >= 0 && !arena.TryReadLiveNumber(rowOrdinal: solve.Variant, key: solve.Slot, time: time, value: out turns)) {
+            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "assignment variant is absent", refusal: out refusal);
+        }
+        var published = solve.Model.Turn(result, turns, probe: solve.Alternatives >= 0, out var turnWork, out var alternative,
+            budget: solve.Budget - work.Total);
+        if (published is null) {
+            return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+                reason: "assignment work budget exhausted", moved: out moved, refusal: out refusal);
+        }
+
         using var publish = new SolverPublication(in context, solve.Slot);
         for (var source = 0; source < solve.Sources.Count; source++) {
-            if (!publish.TryCell(row: solve.Sources[source], wanted: result.Targets[source], refusal: out refusal)) { return false; }
+            if (!publish.TryCell(row: solve.Sources[source], wanted: published.Targets[source], refusal: out refusal)) { return false; }
         }
-        if (!publish.TryOptionalCell(row: solve.WorkRow, wanted: work.Total, refusal: out refusal) ||
-            !publish.TryOptionalCell(row: solve.Optimum, wanted: result.Cost, refusal: out refusal) ||
+        if (!publish.TryOptionalCell(row: solve.WorkRow, wanted: work.Total + turnWork.Total, refusal: out refusal) ||
+            !publish.TryOptionalCell(row: solve.Optimum, wanted: published.Cost, refusal: out refusal) ||
+            !publish.TryOptionalCell(row: solve.Alternatives, wanted: alternative ? 1L : 0L, refusal: out refusal) ||
             !publish.TryOptionalCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal)) {
             return false;
         }

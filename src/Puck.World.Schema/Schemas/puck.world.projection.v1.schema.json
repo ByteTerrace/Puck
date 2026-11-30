@@ -19920,6 +19920,16 @@
           "$ref": "#/$defs/StateChannelRefNonNullable",
           "description": "An optional integer slot receiving the minimum total cost of a successful solve.",
           "default": null
+        },
+        "variant": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot read to step to another equally good assignment: the solver\u0027s answer is turned that many times along a cycle or path of edges its certificate proves tight, turn k the first such change from source k (modulo the source count) onward, in source and target order. Turns are a deterministic sequence, not a ranking, and can come back round; 0 (the default) is the solver\u0027s own answer, and an answer with no equal is unchanged by any number. The turns share the solve\u0027s budget.",
+          "default": null
+        },
+        "alternatives": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot receiving 1 when another assignment reaches the same least cost and 0 when the published one is the only one.",
+          "default": null
         }
       },
       "required": [
@@ -19983,6 +19993,34 @@
       "additionalProperties": false,
       "title": "KnapsackModel"
     },
+    "FiniteCount": {
+      "description": "Counts every assignment a compatibility solve admits, by searching on past each one it finds; written beside a solve\u0027s answer, so a solve that finds none records only its verdict.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "into": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The integer slot receiving the count: exact when the search finished, otherwise how many it found before its budget ran out, a lower bound."
+        },
+        "budget": {
+          "description": "The work units the count may spend, the same units as the solve\u0027s own budget and apart from it: counting can cost exponentially more than finding one answer.",
+          "type": "integer"
+        },
+        "exact": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot receiving 1 when the count is exact and 0 when it is a lower bound.",
+          "default": null
+        }
+      },
+      "required": [
+        "into",
+        "budget"
+      ],
+      "additionalProperties": false,
+      "title": "FiniteCount"
+    },
     "StateTransformSolveFinite": {
       "description": "Finds and publishes a satisfying assignment to integer state slots as one firing.",
       "properties": {
@@ -20021,6 +20059,11 @@
         "refusal": {
           "$ref": "#/$defs/StateChannelRefNonNullable",
           "description": "Optional integer slot that records a verdict instead of refusing the firing: 0 when the solver answered, 1 when it proved no legal answer exists (or a checked choice is illegal), 2 when its budget ran out first. A refusal that is not a verdict about the problem, such as an absent input, still refuses.",
+          "default": null
+        },
+        "count": {
+          "$ref": "#/$defs/FiniteCount",
+          "description": "Optional count of every answer a compatibility solve admits, under its own budget; not with an assignment or a knapsack.",
           "default": null
         }
       },

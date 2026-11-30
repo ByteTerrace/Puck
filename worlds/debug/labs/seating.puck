@@ -73,6 +73,10 @@ state {
     for g in range(0, guestCount) {
       row { name: $"seatingSeat{g}", kind: Int, value: -1, ruleOwned: true }
     }
+    // How many seatings the current pins admit, counted beside each answer, and whether the count finished (1) or ran
+    // out of its own budget first (0, a lower bound).
+    slot seatingCount = 0
+    slot seatingCountExact = 0
     row { name: "seatingStatusText", kind: Text, value: "NOT SOLVED", ruleOwned: true }
     slot seatingEpoch = 0
     slot seatingShown = -1
@@ -99,7 +103,8 @@ rule "seating-solve" {
     budget: 256,
     variables: seatUnknowns,
     relations: rules,
-    refusal: seatingVerdict
+    refusal: seatingVerdict,
+    count: { into: seatingCount, budget: 1024, exact: seatingCountExact }
   )
   if seatingVerdict == 0 {
     seatingSolvedKey = seatingKey
@@ -152,6 +157,13 @@ rule "seating-report" {
   for t in range(0, 3) {
     seatingReport += 48 + (seatingTables / weights[t]) % 2
   }
+  seatingReport += 32
+  seatingReport += 110
+  seatingReport += 48 + (seatingCount / 10) % 10
+  seatingReport += 48 + seatingCount % 10
+  seatingReport += 32
+  seatingReport += 101
+  seatingReport += 48 + seatingCountExact
   seatingShown = seatingEpoch
 }
 

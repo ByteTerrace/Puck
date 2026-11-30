@@ -35,13 +35,17 @@ public abstract record ArenaTransform {
     /// <param name="Slot">The arena's scalar slot key.</param>
     /// <param name="Budget">The maximum solver work units for this firing.</param>
     /// <param name="Refusal">The row recording the solve's verdict, or -1 to refuse the firing instead.</param>
+    /// <param name="Count">The row receiving the count of every answer, or -1 to count nothing.</param>
+    /// <param name="CountBudget">The work units the count may spend, apart from <paramref name="Budget"/>.</param>
+    /// <param name="CountExact">The row receiving 1 when the count is exact and 0 when it is a lower bound, or -1.</param>
     public sealed record SolveFinite(FiniteConstraintPlan Plan, IReadOnlyList<int> Inputs, IReadOnlyList<int> Outputs, CellKey Slot, int Budget,
-        int Refusal = -1) : ArenaTransform;
+        int Refusal = -1, int Count = -1, int CountBudget = 0, int CountExact = -1) : ArenaTransform;
 
-    /// <summary>A compiled minimum-cost assignment with resolved state addresses; <c>Optimum</c>, <c>WorkRow</c> and
-    /// <c>Checkpoint</c> are -1 when unnamed.</summary>
+    /// <summary>A compiled minimum-cost assignment with resolved state addresses; <c>Optimum</c>, <c>WorkRow</c>,
+    /// <c>Checkpoint</c>, <c>Variant</c> and <c>Alternatives</c> are -1 when unnamed.</summary>
     public sealed record SolveAssignment(WeightedAssignment Model, int OpenTargets, int Checkpoint, int WorkRow,
-        IReadOnlyList<int> Sources, CellKey Slot, int Budget, bool CheckOnly, int Optimum = -1, int Refusal = -1) : ArenaTransform;
+        IReadOnlyList<int> Sources, CellKey Slot, int Budget, bool CheckOnly, int Optimum = -1, int Refusal = -1,
+        int Variant = -1, int Alternatives = -1) : ArenaTransform;
 
     /// <summary>A compiled multiple-choice knapsack with resolved state addresses.</summary>
     internal sealed record SolveKnapsack(ChoiceKnapsack Model, int Capacity, IReadOnlyList<int> Groups,

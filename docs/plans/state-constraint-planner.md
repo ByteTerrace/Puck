@@ -159,7 +159,7 @@ complete enumeration. `Puck.Maths`' `Oracle` semiring materials
 algebras through virtual operations, and a two-array table is the form a hot
 loop wants.
 
-**Assignment: counting does not fit; the alternative half does, later.**
+**Assignment: counting does not fit; turns to an alternative are built.**
 `WeightedAssignment` is a primal-dual matching that never enumerates: its answer
 is a matching and a set of labels, not a table over which a sum could carry a
 count. The optimal assignments are exactly the matchings that use only tight
@@ -170,32 +170,33 @@ be done by a dynamic programme over subsets of sources, `2^16` states per target
 which is a different kernel with its own price, not a reading of this one. Another
 equally good assignment is cheaper: it exists exactly when the tight subgraph has
 an alternating cycle, or an alternating path from a placed source to a free
-target whose label is zero, and rotating the matching along it is the same
-shortest-alternating-path step that repair already runs after closing a target.
-What blocks building it is the index: first-found rotations form a deterministic
-sequence, not a ranking, so "the *k*-th equally good assignment" has no meaning
-without the subset count. A rotation count (apply `variant` rotations, then stop)
-would be honest about that, and it is open work, queued in the open items.
+target whose label is zero. First-found turns form a deterministic sequence, not
+a ranking, so "the *k*-th equally good assignment" has no meaning without the
+subset count. The model is honest about that: `variant` is a number of turns
+(`WeightedAssignment.Turn`), each a breadth-first search over tight edges that
+starts from the next source in turn, and `alternatives` reports whether any turn
+exists. The checkpoint keeps the solver's own answer, so repair always starts
+from one certificate.
 
-**Compatibility: counting fits as exhaustion, best has no model.**
+**Compatibility: counting fits as exhaustion and is built; best has no model.**
 `FiniteConstraintPlan.Solve` propagates and searches for the first solution.
 Propagation preserves the solution set, so letting the search continue past a
 leaf and add one counts them exactly, in the same work units, with the budget
 returning "at least n" instead of a count when it runs out. That changes the
 search's leaf action, not its structure, and it can cost exponentially more than
-the first-answer solve, so it belongs behind its own budget. "Best" needs an
-objective, and this model has none: it takes no cost per value. Adding unary
-costs per unknown value turns the search into branch and bound over the same
-propagation, which is a model addition to decide with an author who has the
-problem, not a lowering of the present one. Neither is built here because no
-lab or world needs a count of seatings yet.
+the first-answer solve, so it sits behind its own budget
+(`FiniteConstraintPlan.Count`, the `count` block of `solveFinite`, which the
+seating lab reports). "Best" needs an objective, and this model has none: it
+takes no cost per value. Adding unary costs per unknown value turns the search
+into branch and bound over the same propagation, which is a model addition to
+decide with an author who has the problem, not a lowering of the present one.
 
 **Mechanical checks.** Knapsack: the `ConstraintLabTests` loadout law (ties and
-every index against enumeration) and `FiniteConstraintLawTests`. Assignment and
-compatibility: none yet, since nothing is built; the first step of each is named
-above with the check that would show it worked (a count against the subset
-programme for the assignment, a count against exhaustive enumeration for the
-compatibility plan, as `FiniteConstraintLawTests` already does for solvability).
+every index against enumeration) and `FiniteConstraintLawTests`. The assignment's
+turns and the compatibility count were checked by running them: the turns
+against enumerated optima of the formation costs (a unique optimum reports no
+alternative, the mask with two optima turns through both), the count against
+the chromatic polynomial of rings and the seating lab's enumerated counts.
 
 **Evidence.** The headless `WorldServer` probe drives the authored rule
 through `Advance`. It encodes and decodes a real authority checkpoint,

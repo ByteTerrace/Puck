@@ -336,6 +336,20 @@ not keep a value) still refuses the firing, because no verdict about the problem
 can be recorded then. The slot is an ordinary integer slot that admits 0 through
 2, named by nothing else in the solve.
 
+### Count every answer
+
+A compatibility solve (relations, no `assignment` or `knapsack`) can also count
+every answer it admits. Give it `count: { into: n, budget: 1024, exact: done }`.
+After a solve that answers, the search runs again under its own budget, and
+instead of stopping at the first answer it counts each one and goes on.
+Propagation removes no answer, so the count is exact when the search finishes
+(`exact` reads 1). When the budget runs out first, `into` holds how many it
+found, a lower bound, and `exact` reads 0. A solve that finds no answer records
+only its verdict, and the previous count stands. Counting can cost
+exponentially more than finding one answer, which is why it has a budget of its
+own. The [seating lab](../../../worlds/debug/labs/seating.puck) reports its
+count.
+
 ### Find or check a minimum-cost assignment
 
 Use `assignment` with an empty `relations` list when each variable (a source)
@@ -358,8 +372,21 @@ admit every value the solver can store: `work` 0 through the budget, `optimum`
 the cheapest through the dearest total the cost matrix allows. If the target mask changes
 but the solve refuses, the previous choices are still in the arena;
 keep a separate applied-mask slot if readers need to know they are stale.
-See the [formation lab](../../../worlds/debug/labs/formation.puck) for the
-rule pattern.
+
+Two optional slots deal with equally good assignments. `alternatives` receives
+1 when another assignment reaches the same least cost and 0 when the published
+one is the only one. `variant` is an input that steps to another: the solver's
+answer is turned that many times, each turn moving the matching along a cycle
+or path of edges the certificate proves tight, so every turn keeps the least
+cost. Turn `k` searches from source `k` (modulo the source count) onward, so
+successive turns move different sources. The turns are a fixed sequence, not
+a ranking: they can come back round before visiting every equally good
+assignment, and an answer with no equal is unchanged by any `variant`.
+Counting the equally good assignments would mean counting perfect matchings,
+which the solver does not do. The checkpoint keeps the solver's own answer and
+the turns share the solve's budget, so a changed `variant` costs turns, not a
+fresh solve. See the [formation lab](../../../worlds/debug/labs/formation.puck)
+for the rule pattern and `formation.twins.variant` for the turns.
 
 ### Choose one item per group under a shared capacity
 
