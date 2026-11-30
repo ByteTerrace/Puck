@@ -259,7 +259,11 @@ not reach.
    Once the bake owes no opaque static mesh, a scene build starts at once
    rather than an interval after the last, and a trace batch takes as many
    probes as a relight batch: each batch is one round trip through the probe
-   service, so the trace's rate is probes per round trip. The boot's
+   service, so the trace's rate is probes per round trip. An arrival spends
+   no per-frame credit, since the owed allowance meters it, and a batch holds
+   a sizeable share of a lab's window. Keeping a second batch in flight while
+   the first is read back is the cut after these, if `gpu-work` occupancy
+   stays low. The boot's
    `world.iteration` line splits its wait for `lit` by the settling term that
    held (`lit-waits`), which names what the next cut is.
    Left: light reused across boots, so a boot over an unchanged scene starts

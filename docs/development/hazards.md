@@ -321,6 +321,13 @@ replayed run mints different identities.
   `puck azure build-infrastructure` now compares each pinned version with what
   its source compiles to and refuses a difference
   ([CI](ci.md#build-and-validate)).
+- A derived product's identity left out its deriver. `CodeIdentity` records
+  which assemblies a closure walk read and their module versions, but a record
+  is also a product of the walker: one that follows another kind of edge, or
+  hashes a member otherwise, reaches different code from the same build. An
+  identity names every input of the derivation, the code that derives it
+  included, so the record's key carries the walker's own module version
+  (`CodeIdentity.InputPin`).
 
 **Closed by** deriving the value from what is recorded, or carrying the counter
 in the checkpoint codec of the object that mints.

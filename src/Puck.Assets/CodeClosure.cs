@@ -34,8 +34,8 @@ public sealed partial class CodeClosure {
     /// <summary>Gets the first member reaching each member, or root.</summary>
     public IReadOnlyDictionary<string, string> Reasons { get; }
     /// <summary>Gets each <c>Puck</c> assembly the walk read and its module version identity, the empty identity for one
-    /// the build does not hold, in ordinal order; with a shared <see cref="ModuleSet"/>, also the assemblies its earlier
-    /// walks read. The hash depends on nothing else in the build (<see cref="CodeIdentity"/>).</summary>
+    /// the build does not hold, in ordinal order, whatever other walks of a shared <see cref="ModuleSet"/> read. The
+    /// hash depends on nothing else in the build (<see cref="CodeIdentity"/>).</summary>
     public IReadOnlyDictionary<string, Guid> Assemblies { get; private init; } = new SortedDictionary<string, Guid>(comparer: StringComparer.Ordinal);
     /// <summary>Whether an applied metadata update to this type invalidates this closure.</summary>
     /// <param name="type">The updated type.</param>
@@ -52,38 +52,84 @@ public sealed partial class CodeClosure {
     /// spelled <c>Outer/Nested</c>; a stop type stops the types nested in it, and explicit roots still run.</param>
     /// <returns>The immutable closure.</returns>
     public static CodeClosure Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null) {
-        using var modules = new ModuleSet(directory);
+        using var modules = ModuleSet.Acquire(directory: directory);
         return modules.Of(roots, stopTypes);
     }
 
-    /// <summary>Assembly images shared by independent closure walks of one deployed build.</summary>
-    public sealed class ModuleSet(string directory) : IDisposable {
-        private readonly string m_directory = Path.GetFullPath(directory);
+    /// <summary>Assembly images shared by independent closure walks of one deployed build, on any threads: each image is
+    /// read once, and the names worked out of its metadata are worked out once for every walk.</summary>
+    public sealed class ModuleSet : IDisposable {
+        // The sets walks share, by build directory, each held while a walk of it holds it (Acquire), so the walks a
+        // process's start runs together read each image once and nothing stays resident once they end.
+        private static readonly Dictionary<string, ModuleSet> SharedSets = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Lock SharedGate = new();
+
+        private readonly string m_directory;
+        private readonly Lock m_gate = new();
         private readonly Dictionary<string, Module?> m_modules = new(StringComparer.Ordinal);
-        private readonly Dictionary<MetadataReader, Module> m_byReader = [];
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<MetadataReader, Module> m_byReader = new();
+        // The holders of a set: one for a set made here, one for each Acquire of a shared set. The last to dispose frees it.
+        private int m_holders = 1;
+        private bool m_shared;
+
+        /// <summary>Initializes a new instance of the <see cref="ModuleSet"/> class over a build directory, holding no
+        /// image until a walk reads one; <see cref="Dispose"/> frees its images.</summary>
+        /// <param name="directory">The build directory.</param>
+        public ModuleSet(string directory) {
+            m_directory = Path.GetFullPath(directory);
+        }
+
+        /// <summary>Returns the set the walks of a build directory share, held for the caller until it disposes it: a walk
+        /// that starts while another holds the set reads the images and names that walk read.</summary>
+        /// <param name="directory">The build directory.</param>
+        /// <returns>The shared set, which the caller disposes once its walk ends.</returns>
+        public static ModuleSet Acquire(string directory) {
+            var full = Path.GetFullPath(directory);
+
+            lock (SharedGate) {
+                if (SharedSets.TryGetValue(full, out var held)) {
+                    held.m_holders++;
+                    return held;
+                }
+
+                var set = new ModuleSet(full) { m_shared = true };
+
+                SharedSets.Add(full, set);
+                return set;
+            }
+        }
 
         /// <summary>Walks these roots with an independent reachability set.</summary>
+        /// <param name="roots">Assembly, full type name and method name (all overloads), or null for the whole type.</param>
+        /// <param name="stopTypes">Full names of the types whose called bodies are transport or cache boundaries.</param>
+        /// <returns>The closure, whose <see cref="Assemblies"/> are the ones this walk read.</returns>
         public CodeClosure Of(IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null) {
             ArgumentNullException.ThrowIfNull(roots);
-            var walk = new Walk(m_directory, stopTypes ?? new HashSet<string>(), Load, m_byReader);
+            // The modules this walk asked for, by name: the walk's own record of what it read, apart from what other walks
+            // of the set read, and its answer without the set's lock on every reference it resolves.
+            var asked = new Dictionary<string, Module?>(StringComparer.Ordinal);
+            var walk = new Walk(m_directory, stopTypes ?? new HashSet<string>(), name => {
+                if (!asked.TryGetValue(name, out var module)) { asked[name] = module = Load(name); }
+                return module;
+            }, m_byReader);
             var members = walk.Run(roots);
-            var assemblies = new SortedDictionary<string, Guid>(comparer: StringComparer.Ordinal);
+            var read = new SortedDictionary<string, Guid>(comparer: StringComparer.Ordinal);
 
-            foreach (var (name, module) in m_modules) {
-                if (name.StartsWith("Puck.", StringComparison.Ordinal)) {
-                    assemblies[name] = ((module is null) ? Guid.Empty : module.Metadata.GetGuid(handle: module.Metadata.GetModuleDefinition().Mvid));
-                }
+            foreach (var (name, module) in asked) {
+                if (name.StartsWith("Puck.", StringComparison.Ordinal)) { read[name] = (module?.Version ?? Guid.Empty); }
             }
-            return new CodeClosure(members, walk.Reasons, walk.Types) { Assemblies = assemblies };
+            return new CodeClosure(members, walk.Reasons, walk.Types) { Assemblies = read };
         }
 
         private Module? Load(string name) {
-            if (m_modules.TryGetValue(name, out var held)) { return held; }
-            var path = Path.Combine(m_directory, name + ".dll");
-            var module = name.StartsWith("Puck.", StringComparison.Ordinal) && File.Exists(path) ? new Module(name, File.ReadAllBytes(path)) : null;
-            m_modules.Add(name, module);
-            if (module is not null) { m_byReader.Add(module.Metadata, module); }
-            return module;
+            lock (m_gate) {
+                if (m_modules.TryGetValue(name, out var held)) { return held; }
+                var path = Path.Combine(m_directory, name + ".dll");
+                var module = name.StartsWith("Puck.", StringComparison.Ordinal) && File.Exists(path) ? new Module(name, File.ReadAllBytes(path)) : null;
+                m_modules.Add(name, module);
+                if (module is not null) { m_byReader[module.Metadata] = module; }
+                return module;
+            }
         }
 
         /// <summary>Reads an unsigned constant from the same images the walks use.</summary>
@@ -98,11 +144,18 @@ public sealed partial class CodeClosure {
             throw new KeyNotFoundException(message: $"{assembly}!{type}.{field}");
         }
 
-        /// <inheritdoc/>
+        /// <summary>Releases the caller's hold; the last holder frees the set's images.</summary>
         public void Dispose() {
-            foreach (var module in m_modules.Values) { module?.Pe.Dispose(); }
-            m_modules.Clear();
-            m_byReader.Clear();
+            lock (SharedGate) {
+                if (m_holders <= 0) { return; }
+                if (--m_holders > 0) { return; }
+                if (m_shared) { _ = SharedSets.Remove(m_directory); }
+            }
+            lock (m_gate) {
+                foreach (var module in m_modules.Values) { module?.Pe.Dispose(); }
+                m_modules.Clear();
+                m_byReader.Clear();
+            }
         }
     }
     /// <summary>Returns the members whose hash differs between two closures' members, with those only one holds, in
@@ -141,12 +194,19 @@ public sealed partial class CodeClosure {
     [System.Text.RegularExpressions.GeneratedRegex(pattern: @"^(?<pre><[^>]*>b__|<[^>]*>g__[^|]*\||<>c__DisplayClass|<>9__)(?<o>\d+)(?<post>_\d+(`\d+)?)$|^(?<pre><[^>]*>d__)(?<o>\d+)(?<post>(`\d+)?)$")]
     private static partial System.Text.RegularExpressions.Regex GeneratedOrdinal();
 
-    // One assembly the walk reads: its metadata, its image and its types by full name.
+    // One assembly the walk reads: its metadata, its image and its types by full name. Its names are pure functions of
+    // its metadata, so each is worked out once per module and shared by every walk that reads it, on any thread; the
+    // image's method bodies and field data are read under the module's own lock.
     private sealed class Module {
+        private readonly Lock m_image = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<TypeDefinitionHandle, string> m_fullNames = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<EntityHandle, string> m_memberNames = new();
+
         public Module(string name, byte[] image) {
             Name = name;
             Pe = new PEReader(peImage: System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(image));
             Metadata = Pe.GetMetadataReader();
+            Version = Metadata.GetGuid(handle: Metadata.GetModuleDefinition().Mvid);
             foreach (var handle in Metadata.TypeDefinitions) {
                 Types[FullName(handle: handle)] = handle;
             }
@@ -155,9 +215,22 @@ public sealed partial class CodeClosure {
         public string Name { get; }
         public PEReader Pe { get; }
         public MetadataReader Metadata { get; }
+        public Guid Version { get; }
         public Dictionary<string, TypeDefinitionHandle> Types { get; } = new(comparer: StringComparer.Ordinal);
 
-        public string FullName(TypeDefinitionHandle handle) {
+        public MethodBodyBlock Body(int relativeVirtualAddress) {
+            lock (m_image) { return Pe.GetMethodBody(relativeVirtualAddress: relativeVirtualAddress); }
+        }
+        public byte[] SectionBytes(int relativeVirtualAddress, int most) {
+            lock (m_image) {
+                var data = Pe.GetSectionData(relativeVirtualAddress: relativeVirtualAddress);
+
+                return data.GetContent(start: 0, length: Math.Min(most, data.Length)).ToArray();
+            }
+        }
+
+        public string FullName(TypeDefinitionHandle handle) => m_fullNames.GetOrAdd(key: handle, valueFactory: static (type, module) => module.ComputeFullName(handle: type), factoryArgument: this);
+        private string ComputeFullName(TypeDefinitionHandle handle) {
             var type = Metadata.GetTypeDefinition(handle: handle);
             var name = CanonicalTypeName(name: Metadata.GetString(handle: type.Name));
             var declaring = type.GetDeclaringType();
@@ -165,19 +238,23 @@ public sealed partial class CodeClosure {
 
             return ((!declaring.IsNil) ? (FullName(handle: declaring) + "/" + Canonical(declaring: declaring, name: name)) : ((space.Length == 0) ? name : (space + "." + name)));
         }
-        public string NameOf(MethodDefinitionHandle method) {
-            var definition = Metadata.GetMethodDefinition(handle: method);
+        public string NameOf(MethodDefinitionHandle method) => MemberName(member: method);
+        public string NameOf(FieldDefinitionHandle field) => MemberName(member: field);
+        // A method's or field's canonical name (Canonical), worked out once.
+        private string MemberName(EntityHandle member) => m_memberNames.GetOrAdd(key: member, valueFactory: static (handle, module) => {
+            if (handle.Kind == HandleKind.MethodDefinition) {
+                var method = module.Metadata.GetMethodDefinition(handle: (MethodDefinitionHandle)handle);
 
-            return Canonical(declaring: definition.GetDeclaringType(), name: Metadata.GetString(handle: definition.Name));
-        }
-        public string NameOf(FieldDefinitionHandle field) {
-            var definition = Metadata.GetFieldDefinition(handle: field);
+                return module.Canonical(declaring: method.GetDeclaringType(), name: module.Metadata.GetString(handle: method.Name));
+            }
 
-            return Canonical(declaring: definition.GetDeclaringType(), name: Metadata.GetString(handle: definition.Name));
-        }
+            var field = module.Metadata.GetFieldDefinition(handle: (FieldDefinitionHandle)handle);
+
+            return module.Canonical(declaring: field.GetDeclaringType(), name: module.Metadata.GetString(handle: field.Name));
+        }, factoryArgument: this);
 
         // Each user type's generated ordinals, written as the name of the method that declares them.
-        private readonly Dictionary<TypeDefinitionHandle, Dictionary<string, string>> m_ordinals = [];
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<TypeDefinitionHandle, Dictionary<string, string>> m_ordinals = new();
 
         // A member or nested type's name with a generated ordinal written as its method's name (GeneratedOrdinal), so an
         // edit elsewhere in the type renames nothing the closure runs. Overloads that each declare generated members keep
@@ -240,14 +317,12 @@ public sealed partial class CodeClosure {
                 }
             }
 
-            m_ordinals[scope] = ordinals;
-
-            return ordinals;
+            return m_ordinals.GetOrAdd(key: scope, value: ordinals);
         }
     }
 
     // The walk over one build's assemblies, from the roots to every member they reach.
-    private sealed class Walk(string directory, IReadOnlySet<string> stopTypes, Func<string, Module?> load, Dictionary<MetadataReader, Module> readers) : ISignatureTypeProvider<string, object?> {
+    private sealed class Walk(string directory, IReadOnlySet<string> stopTypes, Func<string, Module?> load, IReadOnlyDictionary<MetadataReader, Module> readers) : ISignatureTypeProvider<string, object?> {
         private static readonly Dictionary<ushort, OpCode> OpCodesByValue = typeof(OpCodes)
             .GetFields(bindingAttr: (BindingFlags.Public | BindingFlags.Static))
             .Select(selector: static field => (OpCode)field.GetValue(obj: null)!)
@@ -344,11 +419,14 @@ public sealed partial class CodeClosure {
         }
         // A stop type stops the types nested in it too; a nested type named alone stops only itself and its own nested types.
         private bool Stopped(Module module, TypeDefinitionHandle type) {
+            if (m_stopped.TryGetValue(key: (module, type), value: out var held)) { return held; }
             for (var name = module.FullName(handle: type); ; name = name[..name.LastIndexOf(value: '/')]) {
-                if (stopTypes.Contains(item: name)) { return true; }
-                if (!name.Contains(value: '/')) { return false; }
+                if (stopTypes.Contains(item: name)) { return m_stopped[(module, type)] = true; }
+                if (!name.Contains(value: '/')) { return m_stopped[(module, type)] = false; }
             }
         }
+        // Each type's answer to Stopped, which every call, field and mention the walk follows asks again.
+        private readonly Dictionary<(Module, TypeDefinitionHandle), bool> m_stopped = [];
         private void Enqueue(Module module, MethodDefinitionHandle method, bool root = false) {
             if ((root || !Stopped(module: module, type: module.Metadata.GetMethodDefinition(handle: method).GetDeclaringType())) && m_methodsSeen.Add(item: (module, method))) {
                 m_methods.Enqueue(item: (module, method));
@@ -455,7 +533,7 @@ public sealed partial class CodeClosure {
             Mention(module: module, type: definition.GetDeclaringType());
             text.Append(value: (int)definition.Attributes).Append(value: ' ').Append(value: (int)definition.ImplAttributes).Append(value: ' ').Append(value: signature);
             if ((definition.RelativeVirtualAddress != 0) && !IsCopy(method: method, module: module, signature: signature)) {
-                var body = module.Pe.GetMethodBody(relativeVirtualAddress: definition.RelativeVirtualAddress);
+                var body = module.Body(relativeVirtualAddress: definition.RelativeVirtualAddress);
 
                 text.Append(value: "\ninit ").Append(value: body.LocalVariablesInitialized);
                 text.Append(value: "\nlocals ").Append(value: (body.LocalSignature.IsNil ? string.Empty : Quiet(name: () => string.Join(separator: ", ", values: reader.GetStandaloneSignature(handle: body.LocalSignature).DecodeLocalSignature(genericContext: null, provider: this)))));
@@ -558,13 +636,12 @@ public sealed partial class CodeClosure {
             if ((field.Attributes & FieldAttributes.HasFieldRVA) == 0) { return string.Empty; }
 
             var blob = module.Metadata.GetBlobReader(handle: field.Signature);
-            var data = module.Pe.GetSectionData(relativeVirtualAddress: field.GetRelativeVirtualAddress());
 
             _ = blob.ReadSignatureHeader();
 
             var size = (((blob.ReadSignatureTypeCode() == SignatureTypeCode.TypeHandle) && (blob.ReadTypeHandle() is { Kind: HandleKind.TypeDefinition } type)) ? module.Metadata.GetTypeDefinition(handle: (TypeDefinitionHandle)type).GetLayout().Size : sizeof(long));
 
-            return (" = " + Convert.ToHexString(inArray: data.GetContent(start: 0, length: Math.Min(size, data.Length)).ToArray()));
+            return (" = " + Convert.ToHexString(inArray: module.SectionBytes(most: size, relativeVirtualAddress: field.GetRelativeVirtualAddress())));
         }
         // A method token's name and the Puck method definition it resolves to, if any. A reference resolves to the method
         // of its name and signature its parent type declares.
