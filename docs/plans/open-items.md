@@ -5421,6 +5421,21 @@ deliberate change, update or delete; timing-dependent, fix or delete; a real
 regression, fix. A red test holds nothing back, and a refactor deletes a test
 that stops compiling.
 
+- [medium] `SdfWorldPassesLawTests` holds about 19 GB of working set over its
+  run, so it stalls a windowed World's memory admission beside it. Each of the
+  14 environment rigs of `CadenceTracksSkyLightingAtItsReaders` keeps about
+  250 MB across tests under either garbage collector (3.5 GB for those 14
+  alone), so it is retained storage, not collector laziness. Each rig builds an
+  irradiance volume of 19,080 probes on `UploadModelGpu`, whose buffers are
+  plain arrays (`tests/Shared/UploadModelGpu.cs`); a residency, volume, bake
+  or static cache is likely keeping them past `TemporalRig.Dispose`. Next: a
+  memory profile of one rig across two tests.
+- [low] Red on the integration tip, cause not yet read:
+  `OwedFrameTeardownLawTests.TheWindowedHostSettlesOwedFramesBeforeItDisposesTheRenderRoot`
+  ("renderer must be initialized", from `DrainRetirement`) and
+  `HostLogLawTests.TeedLinesAreHeldWithTheirTagTickAndStreamAndTheVerbSelectsThem`
+  (log lines now carry a `+0.602s`-style timestamp the expectation lacks).
+
 - [medium] The Windows CI test shards fail across more than one shard, which
   may hide real regressions among stale tests
   (`gh run view --log-failed` on the latest `main` run).
