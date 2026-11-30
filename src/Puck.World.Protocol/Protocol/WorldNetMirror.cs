@@ -36,6 +36,6 @@ public sealed class WorldNetMirror {
         }
         var count = Math.Min(val1: destination.Length, val2: net.Current.Length);
 
-        for (var node = 0; (node < count); node++) { destination[node] = Vector3.Lerp(value1: net.Previous[node], value2: net.Current[node], amount: alpha); }
+        for (var node = 0; (node < count); node++) { destination[node] = WorldPoseInterpolation.Position(previous: net.Previous[node], current: net.Current[node], alpha: alpha); }
     }
 }

@@ -167,6 +167,9 @@ public sealed partial class SdfWorldTables {
     }
 
     // SdfVolume.VectorsPerEntry float4 rows, paired with shade-volumes.hlsli's sdfLoadVolume. Unused trailing slots carry zero bounds.
+    /// <summary>Gets the revision of the bounded media's table, which moves whenever a pack changes a medium's words (its
+    /// advection and pulse integrate from the frame's clock).</summary>
+    public long VolumeContentRevision => m_volumeRegion.ContentRevision;
     // The volume table as the frame before packed it, which names the bounded media that moved (SdfCadenceMoves).
     private byte[] m_ledgerVolumes = [];
 

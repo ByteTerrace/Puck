@@ -216,8 +216,8 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
         ) {
             var alpha = m_mirror.InterpolationAlpha;
 
-            position = Vector3.Lerp(value1: m_mirror.PreviousPosition(index: entity.Index), value2: m_mirror.CurrentPosition(index: entity.Index), amount: alpha);
-            orientation = Quaternion.Normalize(value: Quaternion.Lerp(quaternion1: m_mirror.PreviousOrientation(index: entity.Index), quaternion2: m_mirror.CurrentOrientation(index: entity.Index), amount: alpha));
+            position = WorldPoseInterpolation.Position(previous: m_mirror.PreviousPosition(index: entity.Index), current: m_mirror.CurrentPosition(index: entity.Index), alpha: alpha);
+            orientation = Quaternion.Normalize(value: WorldPoseInterpolation.Orientation(previous: m_mirror.PreviousOrientation(index: entity.Index), current: m_mirror.CurrentOrientation(index: entity.Index), alpha: alpha));
             return true;
         }
 

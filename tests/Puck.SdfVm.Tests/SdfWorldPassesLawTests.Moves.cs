@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Shaders;
+using Puck.SignedDistance;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -39,6 +40,36 @@ public sealed partial class SdfWorldPassesLawTests {
         for (var frame = 0; (frame < 30); frame++) { rig.Produce(); }
         Assert.True(condition: rig.Stood());
         Assert.Equal(expected: (before + 1), actual: tables.MeshIrradianceRevision);
+    }
+    // A bounded medium that advects with the presented clock (a body's exhaust, a cloud) packs new words every frame, and a
+    // view that only reads them composites again and nothing more: its converged history and ring stand.
+    [Fact]
+    public void AnAdvectingMediumCostsTheVisualPassesAndLeavesTheViewsHistoryStanding() {
+        using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true, temporal: true);
+        var medium = new SdfVolume(Kind: SdfVolumeKind.Cloud, Position: Vector3.Zero,
+            Rotation: Quaternion.Identity, HalfExtent: Vector3.One, DynamicSlot: SdfProgram.NoDynamicTransformSlot,
+            Axis: 1f, Width: 1f, Speed: 0.5f, Seed: 123u, Steps: 8,
+            Ramp: [new SdfDensityStop(Density: 0f, Color: Vector3.Zero), new SdfDensityStop(Density: 1f, Color: Vector3.One)],
+            Intensity: 1f, Extinction: 0.5f);
+
+        rig.SourceFrame = rig.SourceFrame with { Volumes = [medium] };
+        for (var frame = 0; (frame < 40); frame++) { rig.Produce(); }
+        Assert.True(condition: rig.Stood());
+
+        var completed = rig.HistoryFrames();
+        var tables = rig.Selected.Tables!;
+        var packed = 0;
+
+        for (var frame = 1; (frame <= 12); frame++) {
+            var words = tables.VolumeContentRevision;
+
+            rig.SourceFrame = rig.SourceFrame with { Clock = new Puck.Hosting.PresentedTick(Whole: ((ulong)(frame * 30)), Fraction: 0d) };
+            rig.Produce();
+            packed += ((tables.VolumeContentRevision != words) ? 1 : 0);
+            Assert.Equal(expected: new[] { SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display }, actual: Executed(work: CadenceWork(rig: rig)));
+            Assert.Equal(expected: completed, actual: rig.HistoryFrames());
+        }
+        Assert.True(condition: (packed >= 10), userMessage: $"the medium's words moved on {packed} of 12 frames");
     }
     [Fact]
     public void ALightEditIsNamedAsTheInputThatMovedTheFrame() {
