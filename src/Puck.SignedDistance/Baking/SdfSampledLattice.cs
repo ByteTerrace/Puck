@@ -39,12 +39,12 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// coarse corners. Empty when the contour records none. A vertex <see cref="SplitAtCreases"/> appends records
     /// none.</summary>
     public Memory<bool> Solved { get; init; }
-    /// <summary>Gets, per vertex, whether the contour placed it inside its cell beside a curved convex crease that lies
-    /// past the cell, where it may lie inside the solid off both faces and its quads turn across the crease: moved onto
-    /// the surface, it stays a crease vertex (<see cref="Features"/>) so <see cref="SplitAtCreases"/> shades each face's
-    /// quads as that face. Empty when the contour records none. A vertex <see cref="SplitAtCreases"/> appends records
-    /// none.</summary>
-    public Memory<bool> Beside { get; init; }
+    /// <summary>Gets, per vertex, whether the contour placed it inside its cell beside a sharp crease that lies past the
+    /// cell (-1 beside a convex crease, +1 beside a concave crease, zero otherwise), where it may lie off both faces and
+    /// its quads turn across the crease: moved onto the surface, it stays a crease vertex (<see cref="Features"/>) so
+    /// <see cref="SplitAtCreases"/> shades each face's quads as that face. Empty when the contour records none. A vertex
+    /// <see cref="SplitAtCreases"/> appends records none.</summary>
+    public Memory<sbyte> Beside { get; init; }
     /// <summary>Gets, per quad, the lattice edge the quad crosses as a signed axis (<see cref="SdfContourFacing.Axis"/>):
     /// the direction its triangles face out along. Empty for a contour that records none, whose quads are then judged by
     /// their vertices' normals.</summary>
@@ -216,7 +216,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
 
             return (SdfContourFacing.Splits(axis: QuadAxes.Span[quad], patches: patches.GetSpan(), positions: positions.GetSpan(), quad: corners) is not (false, false));
         }
-        int Rank(int vertex) => ((features[vertex] && !beside[vertex]) ? 2 : (features[vertex] ? 1 : 0));
+        int Rank(int vertex) => ((features[vertex] && (beside[vertex] == 0)) ? 2 : (features[vertex] ? 1 : 0));
         // A quad's area normal about its corners as the welds so far place them (Newell's sum), zero for one closed to
         // fewer than three corners.
         Vector3 Facing(int quad) {
@@ -347,7 +347,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
                 if (length > 0f) {
                     (normals[(3 * a)], normals[((3 * a) + 1)], normals[((3 * a) + 2)]) = ((sum.X / length), (sum.Y / length), (sum.Z / length));
                 }
-                (features[a], solved[a], beside[a]) = ((features[a] || features[b]), (solved[a] || solved[b]), (beside[a] && beside[b]));
+                (features[a], solved[a], beside[a]) = ((features[a] || features[b]), (solved[a] || solved[b]), ((beside[a] == beside[b]) ? beside[a] : ((sbyte)0)));
             }
         }
         if (!any) { return this; }
@@ -391,10 +391,10 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
 
             return compact;
         }
-        Memory<bool> CompactFlags(ReadOnlySpan<bool> values, Memory<bool> original) {
+        Memory<T> CompactFlags<T>(ReadOnlySpan<T> values, Memory<T> original) where T : unmanaged {
             if (original.IsEmpty) { return default; }
 
-            var compact = RentedScope.Allocate<bool>(Products, kept);
+            var compact = RentedScope.Allocate<T>(Products, kept);
 
             for (var vertex = 0; (vertex < vertexCount); vertex++) {
                 if (remap[vertex] >= 0) { compact.Span[remap[vertex]] = values[vertex]; }
@@ -417,9 +417,9 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             Solved = CompactFlags(original: Solved, values: solved),
         };
 
-        // Native flags at a vertex each, false past those given.
-        static OwnedBuffer<bool> Grown(Memory<bool> flags, int length, IAllocator? allocator, IAllocationObserver? workspace) {
-            var grown = OwnedBuffer<bool>.OfLength(allocator: allocator, clear: false, length: length, observer: workspace);
+        // Native values at a vertex each, cleared past those given.
+        static OwnedBuffer<T> Grown<T>(Memory<T> flags, int length, IAllocator? allocator, IAllocationObserver? workspace) where T : unmanaged {
+            var grown = OwnedBuffer<T>.OfLength(allocator: allocator, clear: false, length: length, observer: workspace);
             var given = Math.Min(val1: flags.Length, val2: length);
 
             flags.Span.Slice(start: 0, length: given).CopyTo(destination: grown.GetSpan());

@@ -170,6 +170,7 @@ public sealed class SdfSampledLatticeLawTests {
     public void CarvedBoxFacesOut() {
         var contour = Bake(field: Carved, refine: false);
         var inward = 0;
+        var detail = "";
 
         for (var quad = 0; (quad < contour.QuadCount); quad++) {
             var outward = Vector3.Zero;
@@ -180,13 +181,105 @@ public sealed class SdfSampledLatticeLawTests {
                 outward += new Vector3(x: contour.Normals.Span[(3 * vertex)], y: contour.Normals.Span[((3 * vertex) + 1)], z: contour.Normals.Span[((3 * vertex) + 2)]);
             }
 
-            var (a, b, c, d) = (Position(contour: contour, vertex: contour.Quads.Span[(4 * quad)]), Position(contour: contour, vertex: contour.Quads.Span[((4 * quad) + 1)]), Position(contour: contour, vertex: contour.Quads.Span[((4 * quad) + 2)]), Position(contour: contour, vertex: contour.Quads.Span[((4 * quad) + 3)]));
+            var (ia, ib, ic, id) = (contour.Quads.Span[(4 * quad)], contour.Quads.Span[((4 * quad) + 1)], contour.Quads.Span[((4 * quad) + 2)], contour.Quads.Span[((4 * quad) + 3)]);
+            var (a, b, c, d) = (Position(contour: contour, vertex: ia), Position(contour: contour, vertex: ib), Position(contour: contour, vertex: ic), Position(contour: contour, vertex: id));
+            var d1 = Vector3.Dot(vector1: Vector3.Cross(vector1: (b - a), vector2: (c - a)), vector2: outward);
+            var d2 = Vector3.Dot(vector1: Vector3.Cross(vector1: (c - a), vector2: (d - a)), vector2: outward);
 
-            inward += ((Vector3.Dot(vector1: Vector3.Cross(vector1: (b - a), vector2: (c - a)), vector2: outward) < 0f) ? 1 : 0);
-            inward += ((Vector3.Dot(vector1: Vector3.Cross(vector1: (c - a), vector2: (d - a)), vector2: outward) < 0f) ? 1 : 0);
+            if ((d1 < 0f) || (d2 < 0f)) {
+                detail += $"quad {quad} axis={contour.QuadAxes.Span[quad]} d1={d1} d2={d2} outward={outward} a={a}(f={contour.Features.Span[ia]},b={contour.Beside.Span[ia]},n={NormalOf(contour, ia)}) b={b}(f={contour.Features.Span[ib]},b={contour.Beside.Span[ib]},n={NormalOf(contour, ib)}) c={c}(f={contour.Features.Span[ic]},b={contour.Beside.Span[ic]},n={NormalOf(contour, ic)}) d={d}(f={contour.Features.Span[id]},b={contour.Beside.Span[id]},n={NormalOf(contour, id)}); ";
+            }
+            inward += ((d1 < 0f) ? 1 : 0);
+            inward += ((d2 < 0f) ? 1 : 0);
         }
 
-        Assert.Equal(expected: 0, actual: inward);
+        Assert.True(condition: (inward == 0), userMessage: $"inward={inward}: {detail}");
+    }
+
+    [Fact]
+    public void CurvedUnionCreaseKeepsItsVerticesOnIt() {
+        static float Superellipsoid(Vector3 point, Vector3 center, float degrees, Vector3 scale, float exponent) {
+            var local = Vector3.Transform(value: (point - center), rotation: Quaternion.CreateFromAxisAngle(angle: (-degrees * (MathF.PI / 180f)), axis: Vector3.UnitZ));
+            var q = (Vector3.Abs(value: local) / scale);
+            var r = MathF.Pow(x: ((MathF.Pow(x: q.X, y: exponent) + MathF.Pow(x: q.Y, y: exponent)) + MathF.Pow(x: q.Z, y: exponent)), y: (1f / exponent));
+
+            if (r <= 1e-6f) { return -MathF.Min(scale.X, MathF.Min(scale.Y, scale.Z)); }
+
+            var gx = (MathF.Pow(x: q.X, y: (exponent - 1f)) / scale.X);
+            var gy = (MathF.Pow(x: q.Y, y: (exponent - 1f)) / scale.Y);
+            var gz = (MathF.Pow(x: q.Z, y: (exponent - 1f)) / scale.Z);
+            var grad = MathF.Sqrt(x: (((gx * gx) + (gy * gy)) + (gz * gz)));
+
+            return (((r - 1f) * MathF.Pow(x: r, y: (exponent - 1f))) / grad);
+        }
+        var shift = new Vector3(x: 0.248f, y: 1.48f, z: 0f);
+        float Cap(Vector3 point) => Superellipsoid(center: (new Vector3(x: 0.238f, y: 1.505f, z: 0f) - shift), degrees: 12f, exponent: 2.05f, point: point, scale: new Vector3(x: 0.104f, y: 0.064f, z: 0.108f));
+        float Mid(Vector3 point) => Superellipsoid(center: (new Vector3(x: 0.258f, y: 1.452f, z: 0f) - shift), degrees: 18f, exponent: 2.15f, point: point, scale: new Vector3(x: 0.108f, y: 0.054f, z: 0.112f));
+        float Union(Vector3 point) => MathF.Min(Cap(point: point), Mid(point: point));
+
+        const float FineCell = 0.004f;
+        const int FineSamples = 70;
+        var fineOrigin = new Vector3(value: -0.14f);
+        var count = ((FineSamples * FineSamples) * FineSamples);
+        var values = new float[count];
+
+        for (var index = 0; (index < count); index++) {
+            var at = new Vector3(x: (index % FineSamples), y: ((index / FineSamples) % FineSamples), z: (index / (FineSamples * FineSamples)));
+
+            values[index] = Union(point: (fineOrigin + (at * FineCell)));
+        }
+
+        var lattice = new SdfSampledLattice(cell: new Vector3(value: FineCell), materials: new int[count], origin: fineOrigin, samplesX: FineSamples, samplesY: FineSamples, samplesZ: FineSamples, values: values);
+
+        for (var crossings = Xyz(lattice.CrossingPoints()); (crossings.Length > 0); crossings = Xyz(lattice.CrossingPoints())) {
+            AnswerCrossings(field: Union, lattice: lattice, points: crossings);
+        }
+
+        var points = Xyz(lattice.GradientPoints());
+        var gradients = new float[(3 * points.Length)];
+
+        for (var index = 0; (index < points.Length); index++) {
+            var gradient = Gradient(field: Union, point: points[index]);
+
+            (gradients[(3 * index)], gradients[((3 * index) + 1)], gradients[((3 * index) + 2)]) = (gradient.X, gradient.Y, gradient.Z);
+        }
+        lattice.AnswerGradients(first: 0, gradients: gradients, values: [.. points.Select(selector: p => Union(p))]);
+
+        var contour = lattice.Contour();
+        var offCrease = 0;
+        var spanning = 0;
+        var sampleInfo = "";
+
+        for (var quad = 0; (quad < contour.QuadCount); quad++) {
+            var (ia, ib, ic, id) = (contour.Quads.Span[(4 * quad)], contour.Quads.Span[((4 * quad) + 1)], contour.Quads.Span[((4 * quad) + 2)], contour.Quads.Span[((4 * quad) + 3)]);
+
+            foreach (var (u, v, w) in new[] { (ia, ib, ic), (ia, ic, id) }) {
+                if ((u == v) || (v == w) || (u == w)) { continue; }
+                var (pu, pv, pw) = (Position(contour, u), Position(contour, v), Position(contour, w));
+                var triCenter = (((pu + pv) + pw) / 3f);
+                var dc = Cap(triCenter);
+                var dm = Mid(triCenter);
+
+                if ((dc > (0.15f * FineCell)) && (dm > (0.15f * FineCell))) {
+                    spanning++;
+                    if (spanning <= 5) {
+                        sampleInfo += $"span tri ({pu + shift}, {pv + shift}, {pw + shift}) dc={dc} dm={dm} f=({contour.Features.Span[u]},{contour.Features.Span[v]},{contour.Features.Span[w]}) b=({contour.Beside.Span[u]},{contour.Beside.Span[v]},{contour.Beside.Span[w]}); ";
+                    }
+                }
+            }
+        }
+        for (var v = 0; (v < contour.VertexCount); v++) {
+            var p = Position(contour, v);
+
+            if (contour.Features.Span[v] && (contour.Beside.Span[v] == 0) && ((MathF.Abs(Cap(p)) > (0.02f * FineCell)) || (MathF.Abs(Mid(p)) > (0.02f * FineCell)))) {
+                offCrease++;
+                if (offCrease <= 8) {
+                    sampleInfo += $"off v={v} at={p + shift} cap={Cap(p) / FineCell:F3}c mid={Mid(p) / FineCell:F3}c solved={contour.Solved.Span[v]}; ";
+                }
+            }
+        }
+
+        Assert.True(condition: ((spanning == 0) && (offCrease == 0)), userMessage: $"spanning={spanning} offCrease={offCrease}: {sampleInfo}");
     }
 
     [Fact]
