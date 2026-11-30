@@ -724,7 +724,7 @@ public static class HostWaits {
             var over = time.GetElapsedTime(startingTimestamp: deadlineTimestamp).Ticks;
 
             if (over <= m_mostOverrunTicks) { return; }
-            Volatile.Write(location: ref m_mostOverrunReason, value: service.Reason.ToString());
+            Volatile.Write(location: ref m_mostOverrunReason, value: ((service.Doing is { } doing) ? $"{service.Reason}: {doing}" : service.Reason.ToString()));
             Volatile.Write(location: ref m_mostOverrunTicks, value: over);
         }
     }
