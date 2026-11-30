@@ -303,8 +303,10 @@ Antigravity names the server `puck_operator` and loads each tool's schema
 lazily, [orchestration](../orchestration/SKILL.md#launch-capabilities)).
 `puck_worlds` lists the running Worlds; `puck_exec`, `puck_capture_frame` and
 `puck_state_vector_write` take a `world` argument (attachment id or process id)
-that reaches exactly that World, so name it whenever more than one runs. Any
-agent may read and capture. A mutation (`world.row.set`, `world.reload`,
+that reaches exactly that World, so name it whenever more than one runs. Reads
+and captures change nothing the owner sees; a lane still files its looks and
+captures as verification requests, since only the lead and the owner capture to
+judge. A mutation (`world.row.set`, `world.reload`,
 `body.*`, `player.*`, `view.override`, a `world.window` resize) changes what the
 owner sees: make one only when the task allows it, and restore what you
 changed. Use the tools before writing a stdin process wrapper.
