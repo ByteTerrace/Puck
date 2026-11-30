@@ -1,5 +1,4 @@
 using System.Numerics;
-using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 namespace Puck.SdfVm;
@@ -144,18 +143,16 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
 
         public SdfFieldEvaluator Field { get; }
 
-        public float Value(Vector3 point, out int material) => (Field.TryDistance(distance: out var distance, material: out material, position: At(point: point)) ? (float)((double)distance) : Far);
+        public float Value(Vector3 point, out int material) => (Field.TryDistance(distance: out var distance, material: out material, position: SdfMeshAudit.Fixed(point: point)) ? (float)((double)distance) : Far);
         // The field's gradient at a point, in field units per metre: the exact walk's wherever it answers, which is the
         // kernel's rule too (it keeps even a zero slope), else the four taps at the spacing the evaluator resolves.
         public Vector3 Gradient(Vector3 point, float spacing, out bool tapped) {
-            if (Field.TryExactGradient(gradient: out var exact, position: At(point: point))) {
+            if (Field.TryExactGradient(gradient: out var exact, position: SdfMeshAudit.Fixed(point: point))) {
                 tapped = false;
                 return exact.ToVector3();
             }
             tapped = true;
             return SdfMeshBakeTaps.Gradient(field: m_value, point: point, spacing: TapSpacing(requested: spacing));
         }
-
-        private static FixedPosition At(Vector3 point) => FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point));
     }
 }
