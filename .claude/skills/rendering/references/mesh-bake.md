@@ -282,7 +282,15 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   vertex moves onto it; clamped instead, a diagonal or curved crease loses its
   vertices in a row of notches. The cell that hands it over keeps its vertex on
   its crossings' side of the crease (`BesideCrease`), or the quads it shares
-  with the crease vertex fold. A feature takes its crossings' normals, each quad
+  with the crease vertex fold. Two cases stay unsolved and make a hard union of
+  two curved shapes contour its crease as teeth, one a cell (the Moth's
+  pauldron tiers): a concave crease is never handed off (`ConvexCrease`), and
+  a cell whose curved faces' planes miss their meeting point by more than
+  `FeatureResidual` (their sag across the cell does) is no feature, so the
+  crease alternates between vertices on it and beside it. Handing a concave
+  crease off as a convex one, and loosening the residual everywhere or for
+  crease cells only, each measured worse over the Moth's groups and left the
+  teeth ([open](../../../../docs/plans/open-items.md#bake-detail)). A feature takes its crossings' normals, each quad
   splits along the diagonal that faces out as its lattice edge says (next
   bullet) and, where both do, the one that turns least from its non-crease
   corners' normals, chosen again after the final field correction moves

@@ -4288,13 +4288,13 @@ stored mesh only when nothing but the scene emits into the program. Exit codes:
 group had a stored mesh (with how to store them); 2 a usage error.
 
 `puck mesh preview --world <path> --prototype <id> --output <dir> [--views
-<list>] [--size WxH] [--shading smooth|flat] [--open-edges false]` draws a
-creation from many sides with no device and no lease, so a sculpting lane sees a
-change before a windowed batch. It composes the rest scene and plans the
+<list>] [--size WxH] [--shading smooth|flat] [--open-edges false] [--level
+<n>]` draws a creation from many sides with no device and no lease, so a
+sculpting lane sees a change before a windowed batch. It composes the rest scene and plans the
 groups as `mesh audit` does, keeps the groups of the first body or placement
 that stands the prototype, bakes them on the CPU (`MeshCpuBake`, the bake
-`mesh audit --cpu` measures), and joins their meshes in the creation's author
-frame (+Z the front, +X the subject's own left): a body's groups through the
+`mesh audit --cpu` measures), and joins their meshes in the creation's
+frame (−Z the front, +X the subject's own right): a body's groups through the
 body, a placement's through its first pooled group's slot, a static
 placement's kept as placed. `Puck.Cli.Mesh.MeshRaster` scan-converts each view
 (the rasteriser `--images` also uses) and `Puck.Assets.PngEncoder` writes it.
@@ -4321,6 +4321,12 @@ body or placement of the world stands has no geometry to bake and is refused.
   are omitted, an animated creation is drawn at its pooled rest pose, and each
   image's caption says so. `--shading flat` lights each triangle by its own face
   normal, which shows the tessellation.
+- `--level <n>` draws each group at level `n` of its collapse chain
+  (`SdfMeshAudit.Surface`, clamped to a group's last level), the geometry a view
+  draws where that level's error projects under a pixel; zero, the default,
+  draws the merged surface. Where two parts meet, the level a close view draws
+  is what to judge: each draw takes its level apart from the others, and a
+  union crease's contour defects grow with the level.
 - Magenta is a triangle seen from behind (the mesh's inside showing, which a
   closed surface never does); red is a triangle holding an open edge
   (`--open-edges false` drops it); a darker line is a depth step, which parts
