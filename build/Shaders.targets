@@ -110,7 +110,7 @@
 
     <!-- The files the last successful compile read (every stage source and include its closures reached), which it
          writes after success: the compile reruns only when one of them, an output, a sidecar, any bytecode under
-         Assets/Shaders (so foreign bytecode is still refused), the tool or this build's definition moved, or the set of
+         Assets/Shaders (so foreign bytecode is still refused), the tool or an assembly beside it, or this build's definition moved, or the set of
          outputs changed. A missing input always reruns it, so a deleted source still
          sweeps its bytecode. A changed DXC with unchanged sources is not seen here; build with no-incremental after
          replacing the toolchain. -->
@@ -128,6 +128,9 @@
         <ItemGroup>
             <_PuckShaderBuildRead Include="@(PuckShaderOutput->'%(SourcePath)')" />
             <_PuckShaderBuildProduct Include="@(PuckShaderOutput->'%(FullPath)');@(PuckShaderOutput->'%(FullPath).hash')" />
+            <!-- The compile options live in an assembly the tool references (Puck.Shaders.Model), whose rebuild leaves the
+                 tool's own assembly untouched. -->
+            <_PuckShaderBuildToolFile Include="$([System.IO.Path]::GetDirectoryName('$(PuckShaderBuildTool)'))/*.dll" Condition="'$(PuckShaderBuildTool)' != ''" />
         </ItemGroup>
     </Target>
 
@@ -135,7 +138,7 @@
          project's publication lock is held. A kernel may include a declaration generated from C# (sdf-isa.hlsli, a
          *.interface.hlsli): the generator writes those as it builds, which ResolveProjectReferences finishes first. -->
     <Target Name="CompileShaders" AfterTargets="ResolveProjectReferences" Condition="'$(DesignTimeBuild)' != 'true' and ('@(PuckShaderOutput)' != '' or '@(_PuckExistingShaderBytecode)' != '')" DependsOnTargets="ResolveShaderBuildTool;_PuckReadShaderBuildInputs"
-            Inputs="@(_PuckShaderBuildRead);@(_PuckShaderBuildProduct);@(_PuckExistingShaderBytecode);$(PuckShaderBuildTool);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_PuckShaderBuildInputs)">
+            Inputs="@(_PuckShaderBuildRead);@(_PuckShaderBuildProduct);@(_PuckExistingShaderBytecode);$(PuckShaderBuildTool);@(_PuckShaderBuildToolFile);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_PuckShaderBuildInputs)">
         <PuckBuildTask Operation="shaders" CacheDirectory="$(PuckShaderCacheDirectory)" DxcCommand="$(DxcCommand)" Host="$(_PuckShaderBuildHost)" IncludeDirectory="$(PuckShaderIncludeDirectory)" InputsFile="$(_PuckShaderBuildInputs)" LockFile="$(_PuckShaderPublishLock)" Mode="compile" Outputs="@(PuckShaderOutput)" ProjectDirectory="$(MSBuildProjectDirectory)" RequestFile="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'shader-build.txt'))" Tool="$(PuckShaderBuildTool)" />
         <PropertyGroup>
             <_PuckShadersCompiled>true</_PuckShadersCompiled>

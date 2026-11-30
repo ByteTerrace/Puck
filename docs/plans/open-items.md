@@ -3351,18 +3351,19 @@ frame and the pixel-pass gap at locked clocks.
 
 ### Linux bring-up
 
-Owner: rendering (on a RADV machine) · high · Next: take the mesh bake's
-gradient kernel under the register file, then confirm the zero lattices are
-gone with ACO's scheduler on.
+Owner: rendering (on a RADV machine) · medium · Next: the owner's call on
+filing the ACO defect upstream, with a capture as its repro.
 
-- [high] **RADV's ACO miscompiles the mesh bake's gradient kernel.** On RADV
-  (a Mesa 26.2 development build, native Vulkan), a share of the
-  `sdf-mesh-bake-gradient` points lattices of every cold moth lab read back
-  all zero: their samples take `sdfIsaErrorHit` at `mapCore`'s
-  ascending-segment check, because the lattice's one instance's range comes
-  back after it was walked. The failing set is the same on every run and
-  persists at `-O0` SPIR-V. The floor point lattices of the lettering groups
-  are among them, so their floor meshes come from error samples.
+- [medium] **RADV's ACO miscompiled the spilling gradient kernel.** With
+  SPIR-V compiled at `-O3`, a share of the `sdf-mesh-bake-gradient` points
+  lattices of every cold moth lab read back all zero on RADV (a Mesa 26.2
+  development build, native Vulkan): their samples took `sdfIsaErrorHit` at
+  `mapCore`'s ascending-segment check, because the lattice's one instance's
+  range came back after it was walked, and `puck mesh audit` found the rest of
+  that bake's meshes corrupt too. The build now compiles SPIR-V at `-O0`
+  (`ShaderCompiler.StepsOf`), where the kernel needs less than the register
+  file and spills nothing, and a cold moth lab reads no error samples. The
+  defect itself stays in ACO for any kernel that spills.
   - The code is sound: a GPU readback shows each failing lattice's instance
     mask and summary words correct (one bit); every path of
     `sdfNextVisibleInstanceRange` assigns its outputs; the kernel's SPIR-V
@@ -3374,16 +3375,23 @@ gone with ACO's scheduler on.
     under `RADV_DEBUG=nocache` with `ACO_DEBUG` unset, `novn`, `nosched-ilp`
     or `nosched-vopd`, and gone under `nosched` or `noopt`. Any store or read
     added near the error path hides it.
-  - The kernel spills: at the 256-VGPR ceiling its ACO IR holds well over a
-    thousand `vgpr_spill` scratch loads and stores and as many SGPR spills and
-    reloads, the same with and without the scheduler, since ACO spills before
-    it schedules (`RADV_DEBUG=shaders`). The likeliest mechanism is the scheduler
-    reordering around that spill code; a kernel that does not spill dodges it,
-    and stops paying those scratch accesses on every device.
+  - At `-O3` the kernel spilled: at the 256-VGPR ceiling its ACO IR held well
+    over a thousand `vgpr_spill` scratch loads and stores and as many SGPR
+    spills and reloads, the same with and without the scheduler, since ACO
+    spills before it schedules (`RADV_DEBUG=shaders`). The likeliest mechanism
+    is the scheduler reordering around that spill code.
   - Upstream filing is the owner's call. A RenderDoc capture as the repro is
     still owed: `gpu.capture` under `--capture-tool renderdoc` on Vulkan
     writes frames holding two queue submits and no dispatch, not the World's
     frame, so the capture path itself needs fixing first.
+- [high] **`world.slice.live` loses the device on RADV.** In a settled
+  gallery root on native Vulkan, turning the live slice on (`camera mode
+  both`) hangs the graphics ring within seconds: the kernel resets it, the
+  World reports `VK_ERROR_DEVICE_LOST`, and its recovery aborts the process.
+  The relight readback just before logs `traversal faults` of about a billion
+  with `destinations=0`, a count no relight can reach, so that job's last
+  readback word is not its fault counter. It reproduces with SPIR-V at `-O0`
+  and at `-O3`.
 - [medium] **Tests that fail only on Linux.** `RunDirectorySweepLawTests`
   (path too long, symlinks), `TemporaryDirectory`'s symlink teardown,
   `WorldDocumentCarrierLawTests`' ordering, and a hang in `Puck.Shaders.Tests`.

@@ -19,8 +19,10 @@ includes with `puck shaders generate`.
 optimization flags:
 
 ```text
--fspv-target-env=vulkan1.3 -T <stage>_6_6 -O3 -enable-16bit-types
+-fspv-target-env=vulkan1.3 -T <stage>_6_6 -enable-16bit-types
 ```
+
+with `-O0` for SPIR-V and `-O3` for DXIL.
 
 These options have one statement, `ShaderCompiler.StepsOf` in
 `Puck.Shaders.Model`, which the shader compiler runs for the build and at run
@@ -42,7 +44,12 @@ for the current hardware matrix.
 —`DirectXDeviceContext` enforces the same 6.6 floor post-device-creation,
   loud failure below it. Do not raise past 6.6 without evidence for every GPU
   in the supported hardware matrix.
-- **`-O3`**: stated explicitly rather than left to DXC's default.
+- **`-O0` (SPIR-V) and `-O3` (DXIL)**: stated explicitly rather than left to
+  DXC's default. SPIR-V at `-O0` is still legalized, and every Vulkan driver
+  optimizes the module itself; DXC's SPIR-V optimizer hoists and duplicates
+  code across `mapCore`'s walk until the driver must spill, which on RADV
+  doubled the gradient bake kernel's register demand (`StepsOf` says the
+  same).
 - **`-enable-16bit-types`**: inert today (no kernel spells `min16float` /
   `half` / `float16_t`); it exists purely so the four GPUs' 2×-rate fp16 (all
   four support it—Turing and RDNA2/RDNA3 both double-pump half-precision) is

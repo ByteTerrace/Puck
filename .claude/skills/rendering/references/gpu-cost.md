@@ -313,6 +313,19 @@ growth without a GPU, in seconds, and is the instrument for this rule.
   gathers it executed, a quarter of foliage pixels with each warp holding one
   paying a whole gather, were the cost. Read size to find the copies; judge the
   change by the work that runs.
+- **Fewer copies can cost more registers.** Folding `mapCore`'s rigid-plan leaf
+  loop into the instruction loop, so one `evaluateShape` served both, cut the
+  gradient bake kernel's SPIR-V by a quarter and raised RADV's `Pre-Sched VGPRs`
+  from 500 to 638: two loops run one after the other keep their live sets apart,
+  and a branch inside one loop does not. Read the register line before landing
+  a merge.
+- **Read register demand from DXC's SPIR-V level too.** The build compiles
+  SPIR-V at `-O0` (`ShaderCompiler.StepsOf`): at `-O3` DXC's SPIR-V optimizer
+  doubled the module and RADV's mapCore kernels needed up to twice the register
+  file (gradient bake kernel 500 pre-sched VGPRs and 2,128 spilled, against 242
+  and none). On RADV, `Pre-Sched VGPRs` above 256 is the demand ACO must spill;
+  a reading of the code by ablation (stubbing a path, reloading, reading the
+  line) finds where it comes from.
 
 ## Keep a wave on one path
 
