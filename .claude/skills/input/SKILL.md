@@ -36,7 +36,7 @@ is corrected in the same change.
 | Tell a tap from a hold; a double tap, a fighting motion, a simultaneous press, a buffered attack, a rhythm note | `inputPatterns` (`WorldInputPattern`, compiled by `CompiledWorldInputPattern.Compile`), matched by `WorldInputOwner.TryMatch`, read by `inputMatch`, consumed by `consumeInput` | [below](#press-release-tap-hold-chords-sequences-and-rhythm) |
 | Drive a seat's controls from a program each tick, as a player at a pad would (a benchmark route) | `seatPrograms` rows (`WorldSeatProgram`: `move`, `turn`, `hold`, `pulse`, `tap`) evaluated by `WorldSeatDriver` in the tick-complete hook (`WorldTickScript.Ticked`) and submitted through the seat's ingress (`WorldTickScript.SubmitSeat`); `routes` rows say where to go. The driver is the seat's client: it reads only what the seat's authority delivered (`WorldSeatSenses`), in process or remote | [the benchmark plan](../../../docs/plans/benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4) |
 | Map a key or button to an action or command; pages, chords, autorun toggles, wheels | `bindingOverlays` → `WorldBindingComposer.Compose` → `BindingProfile.Compile` → `PagedInputBindings` inside `InputRouter`, composed per seat by `WorldSeatBindings`; the standard's rows in `worlds/standard/controls.puck` |
-| Give a seat different controls by context (on foot, piloting a craft, swimming, at a tabletop, at a terminal) and switch between them | one binding group a context, selected by a binding overlay's `contexts` rows (`BindingContextDefinition`: a family, a state, a group; the first matching row wins), over a family the engine publishes (`WorldContextFamilies`: `engagement` reads `tabletop` at a board and `body` while the seat drives another body), a `state:<row>` family keyed by the seat's body, or a seat mode; the standard's sets are `worlds/standard/contexts/` (`onFootControls`, `pilotControls`, `swimPlay`, `tabletopControls`, `terminalPlay`), listed by `controls.puck` | [bindings.md](references/bindings.md), [the standard's contexts](../../../worlds/standard/README.md#contexts) | [bindings.md](references/bindings.md), [commands: bindings](../../../docs/reference/commands.md#bindings) |
+| Give a seat different controls by context (on foot, piloting a craft, swimming, at a tabletop, at a terminal) and switch between them | one binding group a context, selected by a binding overlay's `contexts` rows (`BindingContextDefinition`: a family, a state, a group; the first matching row wins), over a family the engine publishes (`WorldContextFamilies`: `engagement` reads `tabletop` at a board and `body` while the seat drives another body), a `state:<row>` family keyed by the seat's body, or a seat mode; the standard's sets are `worlds/standard/contexts/` (`onFootControls`, `pilotControls`, `swimPlay`, `tabletopControls`, `terminalPlay`), listed by `controls.puck` | [bindings.md](references/bindings.md), [the standard's contexts](../../../worlds/standard/README.md#contexts), [commands: bindings](../../../docs/reference/commands.md#bindings) |
 | A control no page or overlay can take (the console key) | `IAlwaysActiveInputBindings`, implemented by `TerminalInputBindings` (`Puck.Launcher`) | [below](#the-always-active-plane-and-reserved-gestures) |
 | Read a controller, keyboard or mouse; rumble, lights, adaptive triggers | `Puck.Input` (`GamepadManager`, `InputArbiter`, `GamepadCaptureSource`, `WindowInputMapper`, `InputSources`, `IGamepadOutput`); OS transports in `Puck.Platform.Windows` | [device input](../../../docs/reference/input.md) |
 | A machine's buttons while a seat is engaged | the route's kit `pad` map (`WorldKit`, `WorldPadElement`) | [engagement](../puck-world/references/engagement.md) (`puck-world`) |
@@ -236,9 +236,10 @@ standard's data (`worlds/standard/`), never into a world's own overlay for a sta
   opens the menu through a rule over the `start` level and a deadline cell, not a
   pattern. The machine still receives the hold's Start press: withholding it
   needs a held-for-time pattern term and the matcher on the seat's own host
-  (hub plan H4b). Whether a menu pauses the world is the world's pause policy
-  (hub plan gap 10, H6)
-  ([play decisions](../../../docs/decisions/play.md#the-game)).
+  (step H4b of [the hub plan](../../../docs/plans/hub-and-saves.md#11-menu-routing)).
+  Whether a menu pauses the world is the world's pause policy
+  ([gap 10](../../../docs/plans/hub-and-saves.md#10-pause-is-a-world-policy);
+  [play decisions](../../../docs/decisions/play.md#the-game)).
 
 ## Devices and haptics
 
@@ -300,12 +301,12 @@ standard's data (`worlds/standard/`), never into a world's own overlay for a sta
 - **A hold completes with no closing event.** A pattern stage is satisfied
   only by an event, so a hold of N seconds cannot be pattern data; a term
   satisfied by time with the action still held (or a tick event closing the
-  stage) is the hub plan's H4b work.
+  stage) is step H4b of [the hub plan](../../../docs/plans/hub-and-saves.md#11-menu-routing).
 - **The matcher runs only in the authority.** `WorldInputOwner` lives in
   `Puck.World.Server` and only `WorldRuleHost` calls `TryMatch`; the
   always-active plane runs no matcher, so a remote authority decides every
   pattern. Running the one matcher on the seat's own host over its local events
-  is the hub plan's H4b work.
+  is the same step H4b.
 - **Cartridge rumble is unwired.** `WorldHapticDirector` drives
   `IGamepadOutput.Rumble` from authored `haptics` rows
   (`worlds/standard/instrument.puck` pulses on the beat), while a cartridge's
@@ -319,13 +320,17 @@ standard's data (`worlds/standard/`), never into a world's own overlay for a sta
 
 ## Verify
 
+The scenarios and sweeps boot a World, so the lead runs them; a lane names them
+in a verification request. Fixtures based on the debug world
+(`input-debug-tests.puck`, `press-tests.puck`, the `input-genre-debug` plan's
+source) are held while the gallery ruling stands (AGENTS.md).
+
 - Scenarios: `puck test worlds/debug/input-pattern-tests.puck --jobs 1` and
   the other `worlds/debug/input-*-tests.puck`; add `--reproduce` for a timing,
   history or continuity change. Typed text end to end is
-  `worlds/debug/typing-tests.puck` (the standard's play alone) and
-  `worlds/debug/press-tests.puck` (the press in the whole debug world).
+  `worlds/debug/typing-tests.puck` (the standard's play alone).
 - Genre sweeps: `puck sweep --plan worlds/debug/<plan>.sweep.json --world
-  <source>` with the five plans the
+  <source>` with the plans the
   [genre check](../../../docs/decisions/input-channels.md#genre-check) lists.
 - Unit suites: `tests/Puck.World.Server.Tests/InputPatternTests.cs`,
   `tests/Puck.Commands.Tests`, `tests/Puck.Input.Tests`.

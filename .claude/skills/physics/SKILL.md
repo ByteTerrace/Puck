@@ -194,11 +194,9 @@ witness after `kinematics:`. `worlds/debug/tree-walk-tests.puck` plays the
 
 ## Contracts that bite
 
-- **Determinism.** Every kernel is fixed point over `Puck.Maths`; mixed-scale
+- **Determinism** (AGENTS.md rule 4). Every kernel is fixed point over `Puck.Maths`; mixed-scale
   products and wide roundings go through `FusedArithmetic` and its siblings,
-  so a kernel rounds the way every other consumer does (`maths-usage`). A
-  deliberate correction moves body poses and state hashes; judge it by the
-  new answer's exactness, not by matching old bytes (AGENTS.md rule 4).
+  so a kernel rounds the way every other consumer does (`maths-usage`).
 - **Kernels decide nothing.** Walkability, authority, waking and admission
   are the caller's. A kernel returning a correction must not mutate a body.
 - **One mechanism per question.** One rigid solver, one body broadphase
@@ -370,12 +368,15 @@ A field row’s `simulationOnly` flag keeps the height scale in `FieldLattice.St
   contact kernels, sweeps, the rigid solver's mechanism and sabotage cases,
   navigation, lattices, neighborhoods), filtered to the class you touched.
   Body integration laws are in `tests/Puck.World.Server.Tests`.
-- Scenarios in the debug world: `puck test worlds/debug/gallery-tests.puck --jobs 1`
-  (stairs, slabs, the lift), `noclip-tests`, `suit-tests`, the `water-*-tests`,
-  `meadow-tests`, and `tree-walk-tests` (stepping, snaps, airborne and stuck
-  runs and landings over the gallery tree's whole walkway, played by the
-  `walker` route through seat 1's controls); add `--reproduce` for anything
-  that moves a pose.
+- Scenarios boot a World, so the lead runs them from a lane's verification
+  request: `puck test worlds/debug/tree-walk-tests.puck --jobs 1` (on the tree
+  lab: stepping, snaps, airborne and stuck runs and landings over the gallery
+  tree's whole walkway, played by the `walker` route through seat 1's controls),
+  the climbing lab's `climbing-wall-tests` and `net-tests`, `water-chain-tests`,
+  `local-time-tests` and `navigation-areas-tests`; add `--reproduce` for anything
+  that moves a pose. The debug-based `gallery-tests` (stairs, slabs, the lift),
+  `noclip-tests`, `suit-tests`, `meadow-tests` and `water-arc-tests` are held
+  while the gallery ruling stands (AGENTS.md).
 - Live read-backs over stdin: `body.where` (pose, support,
   `sweep=refused(...)`, `asleep=`), `body.motion` (effective `stepHeight=`
   and the body's kinematic witness),
