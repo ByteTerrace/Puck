@@ -1,5 +1,28 @@
 namespace Puck.SdfVm;
 
+// The material ids a mesh's triangles name: the material order of the group whose bake numbered them
+// (SdfMeshBakeGroup.MaterialOrder), and whether every triangle names one of its places
+// (SdfMeshGeometryBuilder.MaterialsClosed), which no triangle of a group holding a world segment or a stride-carrying warp
+// does. A draw adds its material word to each triangle's id (sdfMeshMaterialOf, and every CPU reader of a draw's
+// materials), so a mesh numbered in one order draws a group of another by one offset where every place moved alike.
+internal readonly record struct SdfMeshNumbering(int[] Order, bool Closed) {
+    // The offset a draw of a mesh numbered so adds to its triangles' ids to name another order's materials place for place:
+    // zero where the orders are the same array or hold the same ids, the one difference every place moved by where all moved
+    // alike (a palette registered before them came or went), and null otherwise (an order of another length, places that
+    // moved apart, or a mesh whose triangles may name an id no place holds, which an offset would move too).
+    public int? ShiftTo(int[] to) {
+        if (ReferenceEquals(objA: Order, objB: to) || Order.AsSpan().SequenceEqual(other: to)) { return 0; }
+        if (!Closed || (Order.Length != to.Length) || (Order.Length == 0)) { return null; }
+
+        var shift = (to[0] - Order[0]);
+
+        for (var place = 1; (place < Order.Length); place++) {
+            if ((to[place] - Order[place]) != shift) { return null; }
+        }
+        return shift;
+    }
+}
+
 // The same place-based material mapping serves live variants and the store's canonical palette.
 internal static class SdfMeshMaterials {
     // The renumbering a decode applies to the triangle ids it writes, from the entry's canonical ids to the taking group's,

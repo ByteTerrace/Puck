@@ -174,7 +174,7 @@ names literally); both are AGENTS.md working rules now.
 The queue, ranked by what limits the bars:
 
 1. **The per-pixel pipeline** (below, and the [frame budget](frame-budget.md)): the gallery's world node is 20 to 27 ms against 16.7 ms whatever content is shown. Measure on a partner with the clock and render scale recorded.
-2. **Continuity across a program restart** (below): the stand-in that draws through its own material table.
+2. **The swap and restart continuity, to verify** (below): a suit swap is a rebinding of resident forms, and a restart pairs groups by what they are and draws stand-ins through their own materials; the lead's runs in the Moth lab decide it.
 3. **Memory** (below): the ranked byte audit, none landed.
 4. **Constraint solvers follow-ups:** the knapsack counts its best choices and reads another back; what remains is the [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model), each with the check named there. The lab wing has no free bay left for another door: the assignment lab's stands on a pier between two bays, so another lab needs a second row or a wider wing.
 5. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
@@ -231,17 +231,24 @@ this measures against. A fused views and filter pass measured slower (one heavy
 kernel lost occupancy across the program-specialized jobs); its work is
 preserved on `agy/pixel-views` and is not a design to resume as it stands.
 
-**The suit swap and moving cutters.** The frame thread no longer allocates
-through a swap (the bake memoizes each selector's rung keys, and an operand-cut
-group is planned again only once its cutter settles), so a swap costs one small
-eye bake. Each swap still drops about three frames to 33 ms with the CPU idle:
-GPU bursts (that bake, mesh landing, shadow redraw) at a lowered clock in a
-light scene. A swap is also a whole program change (body, mech and scout are
-separate creations), so owned forms resident ahead of the switch, bake work
-paced into the GPU time a frame leaves, and the clock behaviour above are the
-structural answers. The Moth's eyes are the white intersected with an eye
-opening on its own slot, which makes every eye a moving-cutter group; a cut
-that moves often belongs at render time, not in a re-meshed bake.
+**The suit swap.** A body keeps resident every form its look's selectors can
+choose, beside the one it wears (`WorldCreationInstances.Forms.cs`), so a swap
+only names another kept form: no registration comes or goes, the program is not
+composed again (`WorldCreationInstances.EmissionRevision`) and the bake plans
+and bakes nothing; the new form takes the draws the next prepared frame its
+groups stand. Forms built of shared parts share their meshes, so a suit costs
+what its parts add. The bake work a cold boot still owes runs under the
+background budget the frame leaves (`SdfGpuWorkBudget`), and the head's eyes no
+longer cut on a moving slot. What a swap still does is the hand-over itself:
+two forms' rows restaged, the shadow cascades redrawn for the changed body, and
+the clock behaviour above. To verify in the Moth lab
+(`worlds/debug/labs/moth.puck`, settled, `moth.suit` cycling through every
+form): no `[sdf.mesh-bake] start` line and no program build per swap
+(`world.counters sdf.mesh-cache` `groups-baked` and the composition's build
+count unchanged), `world.residency` `forms-handed` one more per swap, and frame
+times at the bar through the cycle. The cost to read beside it: the dormant
+forms' groups and bytes on `world.residency`'s forms line, and the rest pose
+the dormant forms write while the body moves.
 
 **Engine flaws seen this round, still open:** the gallery entrance's haze, the
 blocky reflection inside its doorway and a floating black blob seen through
@@ -259,7 +266,7 @@ in the frame after any grid change, a likely share of the 70 to 100 ms frame
 (unmeasured) and of the floor's shift. The probe histories are moving to one
 world-space cache a residency, which ends the grid's part.
 
-**Continuity across a program restart (open, unmerged work on `codex/restart-continuity`).** A suit swap or a reload is a program change, and the frames after it can draw less than the frame before: on main the Moth lab's look-stage walls vanish for a frame or two about 1.2 s after a swap, when the leaving form retires and the program recomposes. Static groups are keyed by `-(first instance + 1)`, so a change in the worn creation's instance count shifts every later selector, and the restart paired old and new groups by selector. The branch pairs by geometry and holds a stand-in until a tier at least as fine lands. Its first form kept the walls but drew stand-ins through the new group's material table (walls orange, floor teal, skin purple for 3-10 ticks); requiring equal materials and the same surface then left groups with no stand-in at all (bell to mech blanked the walls and the body for 2 frames) while one mis-coloured case remained. Neither form is mergeable. The design the review pointed to: a stand-in keeps drawing the old group's mesh through the old group's own material table until the new group's product lands, so continuity never depends on the new group's table. The review evidence is in the branch's and the partner's reports; a coarse box on the first bake after a reload did not reproduce there.
+**Continuity across a program restart.** A reload or a population change is a program change. A restart pairs each new group with what it is, never with what stood at its selector (`SdfMeshPathBake.Predecessors`: its shape, its emitter's part key, and for a reshaped group its part's predecessor), and every mesh a group draws names its own materials at one offset (`SdfMeshNumbering`), so a stand-in draws the old mesh through the old group's own materials and a group whose palette only moved keeps its meshes with no landing ([the bake reference](../../.claude/skills/rendering/references/mesh-bake.md)). To verify in the Moth lab: the look-stage walls, the floor and the body through `world.reload` of an unchanged document and of an edit to one creation, with captures each frame after the reload; `world.residency`'s `handed` and `ahead` and no hole (`holes` zero) on the floor line. What remains open: a palette whose places move apart inside one creation (an edit reordering its materials) renumbers its groups' meshes, which are out of the frame until their triangle materials land. The fix at that cause is meshes numbered by place with a per-draw material map in the draw records, which changes the mesh library's variants and the store codec, so it goes to the mesh store's owner.
 
 **Memory against the 8 GiB host bar.** A D3D12 device allocation is charged to
 the process's commit, so device bytes come off private bytes one for one

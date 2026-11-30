@@ -926,8 +926,16 @@ public sealed partial class SdfMeshPathBake {
         // Whether the group stands in the bake's list, which the groups the dresser reads by index all do.
         internal readonly bool Lists(SdfMeshBakeGroup group) => Held((Group)group).Listed;
         internal readonly SdfMesh? MeshOf(SdfMeshBakeGroup group) => Held((Group)group).Shown;
-        // The mesh the irradiance volume traces in place of the group's drawn one (Group.Trace), null for the drawn one.
-        internal readonly SdfMesh? TraceOf(SdfMeshBakeGroup group) => Owner.TraceOf(group: Held((Group)group));
+        // The material word a draw of the group's drawn mesh carries (SdfMeshDraw.Material): the offset that takes the
+        // ids the mesh's triangles carry onto the group's own (Group's numbering invariant), zero for a mesh numbered in them.
+        internal readonly int MaterialOf(SdfMeshBakeGroup group) => MaterialOf(group: Held((Group)group), numbering: Held((Group)group).ShownNumbering);
+        // The mesh the irradiance volume traces in place of the group's drawn one (Group.Trace), null for the drawn one. A
+        // draw carries one material word for both, so a trace numbered apart from the drawn mesh is not traced.
+        internal readonly SdfMesh? TraceOf(SdfMeshBakeGroup group) {
+            var held = Held((Group)group);
+
+            return ((Owner.TraceOf(group: held) is { } trace) && (held.TraceNumbering.ShiftTo(to: held.MaterialOrder) == held.ShownNumbering.ShiftTo(to: held.MaterialOrder)) ? trace : null);
+        }
         // The tier the mesh a group draws was baked at: the replaced group's while a replacement lands ahead.
         internal readonly int TierOf(SdfMeshBakeGroup group) => (Held((Group)group).Replaces ?? group).Tier;
         // The floor a group keeps of its own shape beside the finer tier it draws (Group.CurrentFloor), which a view too
@@ -937,12 +945,16 @@ public sealed partial class SdfMeshPathBake {
             var held = Held((Group)group);
 
             return (((held.CurrentFloor is { } floor) && (held.Shown is { } shown) && !ReferenceEquals(objA: floor, objB: shown) &&
-                !(held.Replaces ?? held).AtFloor && !held.Glass && shown.Members.IsEmpty && floor.Members.IsEmpty)
+                !(held.Replaces ?? held).AtFloor && !held.Glass && shown.Members.IsEmpty && floor.Members.IsEmpty && (held.FloorNumbering.ShiftTo(to: held.MaterialOrder) is not null))
                 ? floor
                 : null);
         }
         // The tier the floor a group keeps was baked at.
         internal readonly int FloorTierOf(SdfMeshBakeGroup group) => Held((Group)group).KeptFloorTier;
+        // The material word a draw of the group's kept floor carries, as MaterialOf's for its drawn mesh.
+        internal readonly int FloorMaterialOf(SdfMeshBakeGroup group) => MaterialOf(group: Held((Group)group), numbering: Held((Group)group).FloorNumbering);
+        private static int MaterialOf(Group group, SdfMeshNumbering numbering) =>
+            (numbering.ShiftTo(to: group.MaterialOrder) ?? throw new InvalidOperationException(message: $"Mesh group {group.Selector} draws a mesh whose material ids no offset carries onto its own."));
         // The copies the dresser draws a group's mesh for: the copies that name it, with a copy standing in on the template
         // it drew while the one it names has no mesh yet (DressedCopiesOf).
         internal readonly IReadOnlyList<int>? CopiesOf(SdfMeshBakeGroup group) => Owner.DressedCopiesOf(group: group);
@@ -1407,10 +1419,15 @@ public sealed partial class SdfMeshPathBake {
     private readonly List<Group> m_offeredWanting = [];
     private readonly PriorityQueue<Group, (int Class, float Priority, int Index)> m_takeHeap = new(comparer: new TakeOrder());
 
-    // Puts the groups a take may take a lattice of into the heap by their classes and ranks.
-    private static void Rank(List<Group> groups, PriorityQueue<Group, (int Class, float Priority, int Index)> heap, bool owedOnly) {
+    // Puts the groups a take may take a lattice of into the heap by their classes and ranks. A group of a dormant form
+    // (Dormant: a form its owner keeps resident ahead of a switch, which no row draws) owes the frame nothing it shows, so
+    // it ranks with the groups the frame does not owe and an owed take passes it over: a body's resident forms bake in the
+    // background share behind everything the views draw.
+    private void Rank(List<Group> groups, PriorityQueue<Group, (int Class, float Priority, int Index)> heap, bool owedOnly) {
         foreach (var group in groups) {
-            if (Offers(group: group, owedOnly: owedOnly)) { heap.Enqueue(element: group, priority: (TakeOrder.ClassOf(group: group), RankOf(group: group), group.Index)); }
+            var owed = (OwesFrame(group: group) && !Dormant(group: group));
+
+            if (Offers(group: group, owedOnly: owedOnly) && (!owedOnly || owed)) { heap.Enqueue(element: group, priority: (TakeOrder.ClassOf(group: group, owed: owed), RankOf(group: group), group.Index)); }
         }
     }
     // A take's order: by class, then by rank (ByRank). A class puts every group in view ahead of every group out of it, as
@@ -1422,7 +1439,7 @@ public sealed partial class SdfMeshPathBake {
         private const int NotOwed = 2;
         private const int NotAdmitted = 1;
 
-        public static int ClassOf(Group group) => ((group.InView ? 0 : OutOfView) + (OwesFrame(group: group) ? 0 : NotOwed) + (group.Admitted ? 0 : NotAdmitted));
+        public static int ClassOf(Group group, bool owed) => ((group.InView ? 0 : OutOfView) + (owed ? 0 : NotOwed) + (group.Admitted ? 0 : NotAdmitted));
         // Whether a group of the class is in view or owed to the frame.
         public static bool Urgent((int Class, float Priority, int Index) rank) => ((rank.Class & (OutOfView | NotOwed)) != (OutOfView | NotOwed));
         public int Compare((int Class, float Priority, int Index) x, (int Class, float Priority, int Index) y) =>
@@ -1682,27 +1699,17 @@ public sealed partial class SdfMeshPathBake {
         ArgumentNullException.ThrowIfNull(argument: transforms);
 
         var planned = Stopwatch.GetTimestamp();
-        // The selectors whose groups draw something and the shapes the bake holds, as the frame's thread left them:
-        // every other selector, and every group of another shape, arrives and plans its floor first, as the restart
-        // that adopts this plan decides from the same groups (Arrives).
-        HashSet<int> drawing;
+        // What the groups the bake holds stand at, as values the frame's thread left them: a group whose shape none of
+        // them draws arrives and plans its floor first, as the restart that adopts this plan decides from the same groups.
         HeldTiers held;
-        HashSet<UInt128> shapes;
 
-        using (EnterGate(site: BakeGate.Read)) {
-            drawing = [.. m_groups.Where(predicate: static group => !Arrives(old: group)).Select(selector: static group => group.Selector)];
-            held = HeldTiersOf(groups: m_groups);
-            shapes = [.. m_groups.Select(selector: static group => group.Shape)];
-        }
+        using (EnterGate(site: BakeGate.Read)) { held = new HeldTiers(groups: m_groups); }
 
         var groups = SdfMeshBakeGroup.Plan(
             create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
             farDistance: farDistance,
             program: program,
-            tier: KeepingHeldTiers(
-                demanded: Tiers(arrives: group => (!drawing.Contains(item: group.Selector) || NewShape(planned: group, shapes: shapes)), copies: false, transforms: transforms),
-                held: held
-            ),
+            tier: KeepingHeldTiers(demanded: Tiers(arrives: held.PlansFloor, copies: false, transforms: transforms), held: held),
             transforms: transforms
         );
 
@@ -1762,7 +1769,7 @@ public sealed partial class SdfMeshPathBake {
     // each new mesh lands. A frame of the same program whose frame inputs moved plans their readers again instead (Revisit).
     private void Restart(SdfFrame frame) {
         var restarted = Stopwatch.GetTimestamp();
-        var previous = m_groups.ToDictionary(keySelector: static group => group.Selector);
+        var previous = new Predecessors(groups: [.. m_groups]);
         var identity = Identity.Value;
         var program = frame.Program;
         var sampled = frame.Sampled.Baked;
@@ -1778,10 +1785,10 @@ public sealed partial class SdfMeshPathBake {
         // A slice samples one program and set: a new one takes every lattice again.
         m_slice?.Reset();
         // Read before the rungs being filled stand down below: such a rung stands at its group's own tier.
-        var held = HeldTiersOf(groups: previous.Values);
+        var held = new HeldTiers(groups: previous.All);
 
         // A successor waits on a group of the previous program; this program's plan is made at the frame's set already.
-        foreach (var old in previous.Values) {
+        foreach (var old in previous.All) {
             old.Successor = null;
             // A rung being filled that this program keeps is the tier its plan asks: it lands as any replacement does.
             old.Fill = false;
@@ -1790,11 +1797,7 @@ public sealed partial class SdfMeshPathBake {
 
         // A new program takes the plan a build already made off the frame's thread (PlanAhead), with each group this restart
         // cannot keep that read the transforms or a moved field planned again at the frame's; otherwise the whole plan.
-        var shapes = previous.Values.Select(selector: static group => group.Shape).ToHashSet();
-        var tiers = KeepingHeldTiers(
-            demanded: Tiers(arrives: group => PlansFloor(old: previous.GetValueOrDefault(key: group.Selector), planned: group, shapes: shapes), transforms: frame.DynamicTransforms),
-            held: held
-        );
+        var tiers = KeepingHeldTiers(demanded: Tiers(arrives: held.PlansFloor, transforms: frame.DynamicTransforms), held: held);
 
         if (plan is not null) {
             // A group that read a transform is planned again unless the previous program keeps it; a static group that
@@ -1806,7 +1809,7 @@ public sealed partial class SdfMeshPathBake {
                 program: program,
                 sampled: sampled,
                 stale: group => ((group.Dynamic || group.Geometry.ReadsSlots)
-                    ? !(previous.TryGetValue(key: group.Selector, value: out var old) && Keeps(group: group, identity: identity, old: old))
+                    ? !((previous.Of(group: group, planned: null) is { } old) && Keeps(group: group, identity: identity, old: old))
                     : Retiered(group: group, tiers: tiers)),
                 tier: tiers,
                 transforms: frame.DynamicTransforms
@@ -1831,16 +1834,21 @@ public sealed partial class SdfMeshPathBake {
         var started = new PlaceCounts();
         // The group of this bake baking each geometry, which every later group of that geometry waits on (Follow).
         var leaders = new Dictionary<SdfMeshGeometry, Group>();
+        // Each planned group takes the place of what its part or shape held before (Predecessors), so instances or slots
+        // that came or went before it change nothing it draws.
+        var shapes = new HashSet<UInt128>(capacity: m_groups.Count);
 
+        for (var index = 0; (index < m_groups.Count); index++) { _ = shapes.Add(item: m_groups[index].Shape); }
         for (var index = 0; (index < m_groups.Count); index++) {
-            _ = Place(group: m_groups[index], identity: identity, index: index, leaders: leaders, old: previous.GetValueOrDefault(key: m_groups[index].Selector), started: ref started);
+            _ = Place(group: m_groups[index], identity: identity, index: index, leaders: leaders, old: previous.Of(group: m_groups[index], planned: shapes), started: ref started);
         }
         // A previous group this program does not keep is retired: its queued work is dropped (TakeWork).
         var planned = new HashSet<Group>(collection: m_groups, comparer: ReferenceEqualityComparer.Instance);
 
-        foreach (var old in previous.Values) {
+        foreach (var old in previous.All) {
             if (!planned.Contains(item: old)) { m_retiredGroups.Add(item: old); old.Retired = true; }
         }
+        ForgetRungKeys(shapes: shapes);
         ListReaders();
         ListKeepers();
         BeginOrphans(indices: null, started: ref started);
@@ -1924,11 +1932,12 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // Puts a newly planned group at an index in place of the group `old` the bake held at its selector: `old` itself where
-    // the plan keeps it (the same geometry and materials, or a dynamic group's form, Keeps) or renumbers it (Renumbers);
-    // otherwise the new group, finished from the library, its store or another group of its geometry when it can be, and
-    // baking while `old`'s mesh draws otherwise. Returns whether the drawn product moved. Under the gate; the caller retires
-    // `old` when the index no longer holds it.
+    // Puts a newly planned group at an index in place of the group `old` it succeeds (Predecessors): `old` itself where it
+    // is bound where the planned group is and the plan keeps it (the same geometry and materials, or a dynamic group's
+    // form, Keeps), shifts its material ids under its meshes (Group.TryShift) or renumbers it (Renumbers); otherwise the new
+    // group, finished from `old`'s own product (Group.TryAdopt), the library, its store or another group of its geometry
+    // when it can be, and baking while `old`'s mesh draws otherwise. Returns whether the drawn product moved. Under the
+    // gate; the caller retires `old` when the index no longer holds it.
     private bool Place(Group group, Group? old, int index, UInt128 identity, Dictionary<SdfMeshGeometry, Group> leaders, ref PlaceCounts started) {
         // A group the moved set did not touch stays the group it was, whatever it is doing.
         if ((old is not null) && ReferenceEquals(objA: old, objB: group)) {
@@ -1949,6 +1958,14 @@ public sealed partial class SdfMeshPathBake {
             Replace(group: old, index: index);
             if (!old.Done && (old.Leader is null) && (old.Replaces is null)) { _ = leaders.TryAdd(key: old.Sealed, value: old); }
             return false;
+        }
+        // A finished group whose shapes only took other material ids, every place moved alike because a palette
+        // registered before them came or went, keeps its meshes as they stand and draws them at the offset: no
+        // renumbered mesh, no landing.
+        if ((old is not null) && Shifts(group: group, identity: identity, old: old) && old.TryShift(materials: group.MaterialOrder)) {
+            old.AdoptSampled(planned: group);
+            Replace(group: old, index: index);
+            return true;
         }
         Replace(group: group, index: index);
         // A group outside the bake's selection finishes unbaked, so it neither bakes nor leads a selected group of
@@ -1973,6 +1990,12 @@ public sealed partial class SdfMeshPathBake {
             old.AdoptSampled(planned: group);
             old.ResidentAt = 0;
             Replace(group: old, index: index);
+            return true;
+        }
+        // A predecessor of the same geometry bound elsewhere (its selector or slot moved when instances or slots before it
+        // came or went) hands the group its own landed product, which already stands in the mesh region.
+        if ((old is not null) && group.TryAdopt(old: old)) {
+            group.KeepFloorOf(old: old);
             return true;
         }
         // Geometry the library holds a mesh of, baked at another index or slot, in an earlier program (a body that left
@@ -2023,14 +2046,12 @@ public sealed partial class SdfMeshPathBake {
     // (Group.Mesh): a static mesh lies in world space and a dynamic one in its slot's frame, so only a group of the
     // same kind can.
     // It keeps the replaced group's floor (Group.KeepFloorOf) too: a floor of a geometry since replanned still stands
-    // in for the group until its own lands, rather than a hole.
+    // in for the group until its own lands, rather than a hole. The stand-in draws through the materials the replaced
+    // group numbered it in (Group.TryStandIn), so a mesh whose ids no offset carries onto the group's is not drawn.
     private static void ShowReplaced(Group group, Group? old) {
         if ((old is null) || (old.Dynamic != group.Dynamic)) { return; }
         group.KeepFloorOf(old: old);
-        if (old.Shown is { } shown) {
-            group.Mesh = shown.Acquire();
-            group.MarkStandIn();
-        }
+        if (old.Shown is { Lost: false } shown) { _ = group.TryStandIn(mesh: shown, numbering: old.ShownNumbering); }
     }
     // Starts each group, of the listed indices or every one, still waiting on a leader the bake has retired: it starts its
     // geometry itself (Start).
@@ -2081,29 +2102,32 @@ public sealed partial class SdfMeshPathBake {
             if ((started.Loading > 0) && (m_loadFirst == 0)) { m_loadFirst = restarted; }
         }
     }
-    // Whether a new program's group stays the group the previous program planned at its selector: the same geometry and
-    // materials, or, for a dynamic group, the same form and materials, which are the same shapes in another relative pose,
-    // so the skinned mesh drawing (or baking) carries on and rides each member's slot. A group the previous program planned
-    // under another bake identity holds a product of other code or kernels, so it is never kept.
+    // Whether a new program's group stays its predecessor, bound where it is (SdfMeshBakeGroup.SameBinding, which a bake
+    // still running samples): the same geometry and materials, or, for a dynamic group, the same form and materials, which
+    // are the same shapes in another relative pose, so the skinned mesh drawing (or baking) carries on and rides each
+    // member's slot. A group the previous program planned under another bake identity holds a product of other code or
+    // kernels, so it is never kept.
     private static bool Keeps(Group group, Group old, UInt128 identity) {
-        if (old.Failed || (old.Mesh is { Lost: true }) || (old.Identity != identity) || (old.Slot != group.Slot) || !old.MaterialOrder.AsSpan().SequenceEqual(other: group.MaterialOrder)) { return false; }
+        if (old.Failed || (old.Mesh is { Lost: true }) || (old.Identity != identity) || !old.SameBinding(other: group) || !old.MaterialOrder.AsSpan().SequenceEqual(other: group.MaterialOrder)) { return false; }
 
-        return ((old.Sealed == group.Sealed) || (old.Dynamic && group.Dynamic && (old.Form == group.Form) && ((old.Mesh is not null) || !old.Done)));
+        return ((old.Sealed == group.Sealed) || SameForm(group: group, old: old, unfinished: true));
     }
-    // Whether a new program's group is the finished dynamic group the previous program planned at its selector with only
-    // its material ids moved: the same form, as many materials, and a mesh drawing, baked under the current identity.
-    private static bool Renumbers(Group group, Group old, UInt128 identity) => (
-        (old.Identity == identity) &&
-        !old.Failed &&
-        old.Dynamic &&
-        group.Dynamic &&
-        (old.Slot == group.Slot) &&
-        old.Done &&
-        (old.Mesh is not null) &&
-        (old.Replaces is null) &&
-        (old.Form == group.Form) &&
-        (old.MaterialOrder.Length == group.MaterialOrder.Length)
-    );
+    // Whether two programs' dynamic groups are the same shapes in another relative pose (their forms agree), whose skinned
+    // mesh carries each member through its own slot: with a mesh drawing, or, where `unfinished` admits one, still baking.
+    private static bool SameForm(Group group, Group old, bool unfinished) =>
+        (old.Dynamic && group.Dynamic && (old.Form == group.Form) && ((old.Mesh is not null) || (unfinished && !old.Done)));
+    // Whether a new program's group is its finished predecessor bound where it is, baked under the current identity and
+    // replacing nothing, with only its material ids perhaps moved: the ground both Shifts and Renumbers stand on.
+    private static bool FinishedAtBinding(Group group, Group old, UInt128 identity) =>
+        ((old.Identity == identity) && !old.Failed && old.Done && (old.Mesh is not { Lost: true }) && (old.Replaces is null) && old.SameBinding(other: group));
+    // Whether such a predecessor has the same geometry or form: Group.TryShift then keeps it where its material ids all
+    // moved alike.
+    private static bool Shifts(Group group, Group old, UInt128 identity) =>
+        (FinishedAtBinding(group: group, old: old, identity: identity) && ((old.Sealed == group.Sealed) || SameForm(group: group, old: old, unfinished: false)));
+    // Whether such a predecessor is a dynamic group of the same form with a mesh drawing and as many materials, which the
+    // library renumbers by place where its ids moved apart.
+    private static bool Renumbers(Group group, Group old, UInt128 identity) =>
+        (FinishedAtBinding(group: group, old: old, identity: identity) && SameForm(group: group, old: old, unfinished: false) && (old.MaterialOrder.Length == group.MaterialOrder.Length));
     // Starts a group the library holds no mesh of at the coarse lattice over its box, under the bake's identity. A group
     // whose box is fitted to its surface (SdfMeshBakeGroup.Fitted) starts at its final lattice instead: the box is
     // widened by one cell of the lattice a search would end on, as a searched box is, so the surface lies off the final
@@ -3542,7 +3566,9 @@ public sealed partial class SdfMeshPathBake {
         // arrives by: where a residency's tables land the bake's meshes (LandsAhead), a product that replaces a drawn
         // mesh waits ahead of the draws, the group still drawing what it drew, and ObserveResidency hands it the draws
         // (ShowOwn) once the tables say it stands. A group's first mesh, and any product of a bake no tables observe,
-        // is drawn at once. The setter takes the claim handed in and lets go of the product's it replaces.
+        // is drawn at once. The setter takes the claim handed in and lets go of the product's it replaces. A product
+        // set here is numbered in the group's own material order; a mesh numbered in another arrives only through
+        // TryStandIn or TryAdopt, and an order that moves under the meshes only through TryShift (SdfMeshNumbering).
         public SdfMesh? Mesh {
             get => m_mesh;
             set {
@@ -3566,17 +3592,20 @@ public sealed partial class SdfMeshPathBake {
                     // A product that never took the draws is let go; the mesh the frame draws stays.
                     if (m_shown is null) {
                         m_shown = old;
+                        m_shownNumbering = m_meshNumbering;
                         AheadFrames = 0;
                         owner.AwaitAhead(group: this);
                     } else {
                         old?.Release();
                     }
                     m_mesh = next;
+                    m_meshNumbering = OwnNumbering;
                     SdfMeshSkin.Count(counters: owner.Library.Skins, mesh: next);
                     owner.Judgeable(group: this);
                     return;
                 }
                 m_mesh = next;
+                m_meshNumbering = OwnNumbering;
                 if (m_shown is { } shown) {
                     m_shown = null;
                     shown.Release();
@@ -3605,14 +3634,69 @@ public sealed partial class SdfMeshPathBake {
             if (ReferenceEquals(objA: shown, objB: m_standIn)) { m_standIn = null; }
             Owner?.Touch(group: this);
         }
-        // Marks the mesh the group draws as the stand-in it took from the group it replaced (ShowReplaced), which shows
-        // the geometry before the change rather than its own.
-        public void MarkStandIn() => m_standIn = Shown;
+        // Invariant: every mesh the group draws or keeps (its product, the mesh it shows while a product lands ahead, its
+        // kept floor) names the group's own materials, place for place, at the offset its numbering shifts to the group's
+        // material order (SdfMeshNumbering.ShiftTo), and that offset is defined. The setter numbers a product in the
+        // group's own order; the only doors that take a mesh numbered in another order (TryStandIn, TryAdopt) or move the
+        // order under the meshes (TryShift, Renumber) check the shift first and refuse, or hand the draws over, where it is
+        // not defined. The dresser draws each mesh at its offset (FrameAccess.MaterialOf, FloorMaterialOf), so a stand-in
+        // draws a predecessor's mesh through the predecessor's own materials, never through the new program's ids
+        // misread.
+        //
+        // Takes a predecessor's mesh as the stand-in the group draws until a product of its own takes the draws: the
+        // mesh before the change, numbered as the predecessor numbered it. Refused (false, no claim taken) where that
+        // numbering does not shift onto the group's order. Only a group drawing nothing yet takes one.
+        public bool TryStandIn(SdfMesh mesh, SdfMeshNumbering numbering) {
+            if ((m_mesh is not null) || (m_shown is not null) || (numbering.ShiftTo(to: MaterialOrder) is null)) { return false; }
+            Mesh = mesh.Acquire();
+            m_meshNumbering = numbering;
+            m_standIn = m_mesh;
+            return true;
+        }
+        // Takes a predecessor's own landed product as the group's product, without a bake or a landing: the predecessor
+        // was sealed with the group's geometry (or, dynamic, its form, whose skin rides each member's own slot) under the
+        // same bake identity, so its mesh is the group's at the predecessor's numbering, which must shift onto the group's
+        // order. The group finishes. False, taking nothing, otherwise.
+        public bool TryAdopt(Group old) {
+            if ((m_mesh is not null) || old.Failed || !old.Done || old.Ahead || !old.DrawsOwn || (old.Identity != Identity) ||
+                ((old.Sealed != Sealed) && !SameForm(group: this, old: old, unfinished: false)) ||
+                (old.m_mesh is not { Lost: false } mesh) || (old.m_meshNumbering.ShiftTo(to: MaterialOrder) is null)) { return false; }
+            Mesh = mesh.Acquire();
+            m_meshNumbering = old.m_meshNumbering;
+            Done = true;
+            return true;
+        }
+        // Keeps a finished group under a program whose palette numbers its materials at other ids, every place moved
+        // alike: its meshes keep the ids they carry, and each draw adds the offset (no renumbering, no landing). False,
+        // changing nothing, where a mesh it draws would not shift onto the new order or its bake has not finished (samples
+        // it already took carry the ids of the program they were taken under).
+        public bool TryShift(int[] materials) {
+            if (!Done || (m_meshNumbering.ShiftTo(to: materials) is null) || ((m_shown is not null) && (m_shownNumbering.ShiftTo(to: materials) is null))) { return false; }
+            Renumber(materials: materials);
+            Owner?.Touch(group: this);
+            return true;
+        }
+        // The numbering of a product the group made or took in its own material ids.
+        private SdfMeshNumbering OwnNumbering => new(Order: MaterialOrder, Closed: Geometry.MaterialsClosed);
+        // The numbering of the mesh the group draws (Shown) and of its kept floor, read by the dresser through the frame
+        // access.
+        public SdfMeshNumbering ShownNumbering => ((m_shown is null) ? m_meshNumbering : m_shownNumbering);
+        public SdfMeshNumbering FloorNumbering => new(Order: m_floorMaterials, Closed: Geometry.MaterialsClosed);
+        // The numbering of the mesh the irradiance volume traces in place of the drawn one (Trace), as Trace chooses it.
+        public SdfMeshNumbering TraceNumbering {
+            get {
+                if (CurrentFloor is not null) { return FloorNumbering; }
+                if (!Ahead && (OwnProduct is not null)) { return m_meshNumbering; }
+                return (((Replaces is { } replaced) && (replaced.Shape == Shape)) ? replaced.TraceNumbering : ShownNumbering);
+            }
+        }
         // Whether the group draws a mesh of its own geometry at some tier, or has finished with none: not the stand-in
         // it took from the group it replaced, and not nothing while it bakes.
         public bool DrawsOwn => ((Shown is { } shown) ? !ReferenceEquals(objA: shown, objB: m_standIn) : Done);
 
         private SdfMesh? m_shown;
+        private SdfMeshNumbering m_meshNumbering = new(Order: [], Closed: true);
+        private SdfMeshNumbering m_shownNumbering = new(Order: [], Closed: true);
         // The replaced group's mesh the group draws until a product of its own takes the draws; held only for that
         // comparison and cleared once the stand-in no longer draws, so it never keeps a released mesh reachable.
         private SdfMesh? m_standIn;
@@ -4013,7 +4097,7 @@ public sealed partial class SdfMeshPathBake {
             if (AtFloor) { return; }
 
             var atFloor = old.AtFloor;
-            var (floor, geometry, shape, tier, carried) = (atFloor ? (old.Mesh, old.Sealed, old.Shape, old.Tier, old.MaterialOrder) : (old.m_floor, old.FloorGeometry, old.m_floorShape, old.KeptFloorTier, old.m_floorMaterials));
+            var (floor, geometry, shape, tier, carried) = (atFloor ? (old.Mesh, old.Sealed, old.Shape, old.Tier, old.m_meshNumbering.Order) : (old.m_floor, old.FloorGeometry, old.m_floorShape, old.KeptFloorTier, old.m_floorMaterials));
 
             if ((floor is null) || ReferenceEquals(objA: floor, objB: m_floor)) { return; }
             KeptFloorTier = tier;
@@ -4050,6 +4134,9 @@ public sealed partial class SdfMeshPathBake {
 
             Renumber(materials: materials);
             Mesh = mesh;
+            // The mesh it drew while the renumbered one lands ahead names the old ids; where no offset carries them onto
+            // the new order, the renumbered mesh takes the draws at once rather than show them misread.
+            if (Ahead && (m_shownNumbering.ShiftTo(to: materials) is null)) { ShowOwn(); }
             if (m_floor is { } floor) { SetFloor(floor: FloorIn(carried: carried, floor: floor, geometry: FloorGeometry, wanted: materials), geometry: FloorGeometry); }
         }
         // A claim on a floor whose triangles carry the ids `carried` numbers its shapes with, in the ids `wanted` numbers

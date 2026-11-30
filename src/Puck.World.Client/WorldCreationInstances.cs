@@ -111,6 +111,11 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         public bool FormLingers;
         public bool Rested;
         public bool FormDrawnSeen;
+        // FormChosen says the body's look selectors can switch it to this form, so the pool keeps it resident beside the
+        // one it wears (WorldCreationInstances.Forms); LatchedDynamics the dynamics rows its motion was last resolved
+        // against, so a reconcile that hands it the same look and rows latches nothing again.
+        public bool FormChosen;
+        public IReadOnlyList<DynamicsRow>? LatchedDynamics;
 
         private WorldPickTarget? m_pickTarget;
 
@@ -824,8 +829,11 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
             live.Hidden = Isolation.HiddenFor(document: live.Creation.EngineDocument, prototype: live.Creation.Id.Value);
             // Every instance of one registration is one object (SdfInstanceRange.JoinsPreviousObject), however its moving
-            // parts, text and glass bake.
-            _ = builder.BeginObject();
+            // parts, text and glass bake, keyed by what the registration is: a body's form by the body and the creation
+            // it wears, a row's by the row, so a registration before it coming or going changes no key.
+            _ = builder.BeginObject(key: ((live.BodyIndex is { } body)
+                ? WorldPlacementStamper.ObjectKey(id: live.Creation.Id.Value, kind: (live.GuessLayer ? "guess" : "body"), ordinal: body)
+                : WorldPlacementStamper.ObjectKey(id: live.Row?.Id, kind: "row", ordinal: 0L)));
             EmitOne(
                 builder: builder,
                 colors: colors,
@@ -941,10 +949,12 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// followers against its look's <see cref="WorldLookMotion.Dynamics"/>/<see cref="WorldLookMotion.PartDynamics"/>.</param>
     /// <param name="bodyStamps">The resolved body-rooted stamps (inhabitants + crowd creation-looks) this frame.</param>
     /// <param name="looks">The world's declared looks, whose rigid assets are compiled independently of body membership.</param>
-    public void Reconcile(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook>? looks = null) {
+    /// <param name="lookAssignment">The world's look assignment, whose selectors name the looks a body can switch between:
+    /// the forms the pool keeps resident beside the one a body wears, or <see langword="null"/> for none.</param>
+    public void Reconcile(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook>? looks = null, WorldRowAssignment? lookAssignment = null) {
         Rigid.Reconcile(bodies: bodyStamps, creations: creations, looks: looks, placements: placements);
         bodyStamps = bodyStamps.Where(predicate: stamp => !WorldRigidAssets.IsRigid(creation: stamp.Creation, look: stamp.Look)).ToArray();
-        ReconcileSlots(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, placementFrames: placementFrames, placements: placements);
+        ReconcileSlots(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: (looks ?? []), placementFrames: placementFrames, placements: placements);
         IndexBodyReaders();
         IndexWakes();
         // Any pool index may hold another registration now, so everything kept by index starts again and the next pack
@@ -1024,7 +1034,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
 
     // Zero denotes an empty entry. Live entries store the pool slot plus one.
     private int[] m_bodySlots = [];
-    private void ReconcileSlots(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps) {
+    private void ReconcileSlots(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook> looks, WorldRowAssignment? lookAssignment) {
         // Diff-by-stable-key (KeyedReconciler.Reconcile): the entry's current row resolves the fate — gone releases the
         // slot, changed content releases+recreates, otherwise the entry updates in place (clock preserved, and the
         // refreshed Row/Creation carries any edited offset). A body's registrations are its forms, reconciled apart
@@ -1121,9 +1131,9 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
             m_rowSlots.Add(placement.Id, slot);
         }
 
-        // Pass 3 — every body's forms: the one its look wears, the ones it may still be drawn in, and, near a view, every
-        // other its look's selectors can choose (ReconcileBodies).
-        ReconcileBodies(bodyStamps: bodyStamps, dynamics: dynamics);
+        // Pass 3 — every body's forms: the one its look wears, every other its look's selectors can choose, and the ones it
+        // may still be drawn in (ReconcileBodies).
+        ReconcileBodies(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: looks);
 
         RefillRootSlotOffsets();
         var hasVolumes = false;
