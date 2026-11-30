@@ -1,0 +1,31 @@
+import "lifts"
+
+function stand(seconds) = { $type: "rest", seconds: seconds }
+function face(heading, seconds) = { $type: "rest", seconds: seconds, faceDegrees: heading }
+function goTo(point, pace, within = 0.5, direct = false) = {
+  $type: "go", point: point, pace: pace, within: within, direct: direct
+}
+function press(action, seconds) = { $type: "press", action: action, seconds: seconds }
+
+function liftWalkPoint(car, across, level, along) = galleryAt(galleryFrame, liftPoint(car, [across, galleryFloor[level], along]))
+function liftWalkStep(car, across, level, along, pace = "walk", within = 0.3) =
+  goTo(liftWalkPoint(car, across, level, along), pace, within, true)
+
+// The walker calls the car at its landing plate, boards, presses the floor button from the rail and walks out.
+// At toybox size the threshold is several body lengths, so the walker runs through the door while it is open.
+function rideLift(car, from, to, pace, callSeconds = 3, doorsSeconds = 4, aisle = null) = concat(
+  (aisle == null ? [] : [liftWalkStep(car, liftPanelAcross, from, (liftFront - aisle), pace)]),
+  [
+  goTo(liftWalkPoint(car, liftPanelAcross, from, (liftFront - 0.6)), pace, 0.15, (aisle != null))
+  face(liftLandingYaw(car), 0.5)
+  press("interact", callSeconds)
+  liftWalkStep(car, 0, from, (liftFront - 0.6), (from == toyboxLevel ? "run" : "walk"), 0.18)
+  liftWalkStep(car, 0, from, -0.45, (from == toyboxLevel ? "run" : "walk"))
+  liftWalkStep(car, carPads[to].x, from, 0.95, "walk", 0.12)
+  face(liftLandingYaw(car), 0.5)
+  { $type: "press", action: "interact", until: $"place-gallery-level-{to}", seconds: 40 }
+  stand(doorsSeconds)
+  liftWalkStep(car, 0, to, -0.65, (to == toyboxLevel ? "run" : "walk"))
+  liftWalkStep(car, 0, to, (liftFront - (aisle ?? 1.3)), (to == toyboxLevel ? "run" : "walk"))
+  ]
+)

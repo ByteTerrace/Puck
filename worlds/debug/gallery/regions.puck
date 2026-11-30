@@ -1,0 +1,25 @@
+import "layout"
+
+// A room's plan box, extending half a metre below the floor.
+function storeyPlace(name, level, x0, x1, z0, z1) = {
+  id: name
+  at [((x0 + x1) / 2), (galleryFloor[level] + 1.6), ((z0 + z1) / 2)]
+  half [((x1 - x0) / 2), 2.1, ((z1 - z0) / 2)]
+}
+
+let galleryStoreyPlaces = map(range(0, 4), level => storeyPlace(
+  $"gallery-level-{level}", level, galleryWestIn, galleryEast, (wingSouth + galleryWall), galleryNorth
+))
+
+template galleryRegions(places) {
+  placements {
+    for place in places {
+      placement $"place-{place.id}" {
+        prototype: "place"
+        parent: "gallery"
+        position: place.at
+        region { halfExtents: place.half }
+      }
+    }
+  }
+}

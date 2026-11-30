@@ -21,16 +21,11 @@
 
 import "shapes"
 import "gallery/layout"
+import "gallery/regions"
 import "../standard/place"
 import "labs/lab-kit"
 import "../standard/game-station"
 
-// One storey's room box: x and z spans and a level index, from 0.5 m under the level's floor to the slab above.
-function storeyPlace(name, level, x0, x1, z0, z1) = {
-  id: name
-  at [((x0 + x1) / 2), (galleryFloor[level] + 1.6), ((z0 + z1) / 2)]
-  half [((x1 - x0) / 2), 2.1, ((z1 - z0) / 2)]
-}
 // An area of open ground: x and z spans, from 1 m under the floor to 4 m over it.
 function groundPlace(name, x0, x1, z0, z1) = {
   id: name
@@ -124,17 +119,7 @@ let galleryPlaces = concat(
     { id: "climbing-wall-top", at [(climbWallFace - 0.6), (climbWallTop - 1.5), climbWallZ], half [0.6, 1.5, climbWallFrameHalf] }
   ],
   // Each gallery level whole, and the north lift's landing before its door on it.
-  map(
-    range(0, 4),
-    level => storeyPlace(
-      $"gallery-level-{level}",
-      level,
-      galleryWestIn,
-      galleryEast,
-      (wingSouth + galleryWall),
-      galleryNorth
-    )
-  ),
+  galleryStoreyPlaces,
   map(
     range(0, 4),
     level => storeyPlace(
@@ -168,17 +153,9 @@ let regionPlaces = [
   groundPlace("range", -106, -88, -52, 118)
 ]
 
+galleryRegions(places: galleryPlaces)
+
 placements {
-  for place in galleryPlaces {
-    placement $"place-{place.id}" {
-      prototype: "place"
-      parent: "gallery"
-      position: place.at
-      region {
-        halfExtents: place.half
-      }
-    }
-  }
   for place in regionPlaces {
     placement $"place-{place.id}" {
       prototype: "place"

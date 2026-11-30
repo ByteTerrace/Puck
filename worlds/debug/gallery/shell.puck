@@ -196,6 +196,7 @@ let shellSkin = 0.12
 let shellFascia = 0.6
 // A doorway's width in the terrace's walls, in metres.
 let terraceDoor = 2.2
+let terraceDoorEast = (((arcadeSouth - shellTileHalf) - 0.15) - (terraceDoor / 2))
 
 // One storey's walls. The west face holds the entrance on level 0; the south face, on the projecting wing's storeys,
 // stops at the wing, whose own south face stands 4 m out, and on the top storey it starts where the terrace ends.
@@ -327,7 +328,7 @@ template shellWalls(level, has) {
         y1: (galleryStorey * (level + 1)),
         z0: galleryWall,
         z1: (terraceNorth - galleryWall),
-        openings: [{ a0: ((arcadeSouth - shellTileHalf) - (0.15 + terraceDoor)), a1: ((arcadeSouth - shellTileHalf) - 0.15), y0: 0, y1: 2.75 }],
+        openings: [{ a0: (terraceDoorEast - (terraceDoor / 2)), a1: (terraceDoorEast + (terraceDoor / 2)), y0: 0, y1: 2.75 }],
         slot: skin.slot
       )
     }

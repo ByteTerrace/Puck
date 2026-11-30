@@ -16,6 +16,7 @@ import "noclip"
 import "ship-rows"
 import "exposure"
 import "../standard/place"
+import "../standard/benchmark"
 import "fir-fiber"
 // Every player's hand torch, switched by 6 (the standard's flashlight.puck).
 import "../standard/flashlight"
@@ -23,6 +24,10 @@ import "../standard/flashlight"
 import "size"
 import "gallery/layout"
 import "gallery/root"
+import "gallery/regions"
+import "lab-wing"
+import "paintings"
+import "gallery-route"
 
 metadata {
   title: "Gallery"
@@ -30,6 +35,10 @@ metadata {
 }
 
 galleryRoot(frame: galleryFrame, floors: galleryFloorsAll)
+galleryRegions(places: galleryStoreyPlaces)
+
+// The paintings across the room and the endless fall both lead back into this instance.
+references [{ document: "gallery-root", name: "self" }]
 
 // The board game room's chess vocabularies (game-stations.puck's header), which the stations' rules fold.
 state {
