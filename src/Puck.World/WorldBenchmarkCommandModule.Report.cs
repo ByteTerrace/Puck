@@ -39,13 +39,13 @@ public sealed partial class WorldBenchmarkCommandModule {
     // The adapter's state over the whole run, from its first chapter's start to its last chapter's end (or now), with the
     // provider and the ceilings every chapter's reading is judged against. A host with no provider reports why.
     private JsonNode? AdapterReport() {
-        if (m_adapter is not { } adapter) { return null; }
+        if (gpuTiming is null) { return null; }
 
         var begun = m_chapters.Where(predicate: static chapter => (chapter.BeginStamp != 0L)).ToArray();
         var from = ((begun.Length == 0) ? 0L : begun[0].BeginStamp);
         var to = (((begun.Length == 0) || begun.Any(predicate: static chapter => (chapter.EndStamp == 0L))) ? 0L : begun[^1].EndStamp);
 
-        return AdapterNode(summary: adapter.Summarize(from: from, to: to), whole: true);
+        return AdapterNode(summary: gpuTiming.SummarizeAdapter(from: from, to: to), whole: true);
     }
 
     private static JsonNode? AdapterNode(AdapterTelemetrySummary? summary, bool whole) {
@@ -172,8 +172,6 @@ public sealed partial class WorldBenchmarkCommandModule {
         };
 
         m_prepared = null;
-        m_adapter?.Dispose();
-        m_adapter = null;
 
         gpuTiming?.RequireRecording(false);
 

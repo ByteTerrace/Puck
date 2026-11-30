@@ -75,8 +75,6 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     public const int SampleTicks = 30;
     /// <summary>The most hitches a chapter lists, the longest first; its count is the whole count.</summary>
     public const int MaxHitchesListed = 32;
-    /// <summary>The time between readings of the adapter's clocks, power and utilization while a run plays.</summary>
-    public static readonly TimeSpan AdapterSampleInterval = TimeSpan.FromMilliseconds(milliseconds: 500);
 
     // The readings taken at both ends of every chapter: console lines whose raw answers the report keeps, so the change
     // across the chapter is read from the answers themselves. A line a host cannot answer (a renderer's, headless) keeps
@@ -198,8 +196,6 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     // The lines whose raw, multi-line answers the report keeps, each with its answer once it has run.
     private readonly Dictionary<WorldTickScript.Line, string> m_raw = [];
     private HostFrameRecording? m_recording;
-    // Reads the adapter on a timer for the run's life, off the frame thread, so each chapter's state is a span of its readings.
-    private AdapterTelemetryRecorder? m_adapter;
     private string m_route = string.Empty;
     private string m_routeIdentity = string.Empty;
     private string m_directory = string.Empty;
@@ -766,8 +762,6 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 );
             }
         }
-        m_adapter?.Dispose();
-        m_adapter = new AdapterTelemetryRecorder(telemetry: AdapterTelemetry.Open(adapter: deviceProfile?.Current.Adapter), interval: AdapterSampleInterval);
         m_running = true;
         m_overlayAtEntry = OverlayVisible;
         m_overlayChanged = false;
@@ -934,7 +928,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         chapter.EndStamp = Stopwatch.GetTimestamp();
         chapter.Shed = ((timeline?.ShedSteps ?? 0L) - chapter.ShedAtBegin);
         chapter.Device = DeviceLedger();
-        chapter.Adapter = m_adapter?.Summarize(from: chapter.BeginStamp, to: chapter.EndStamp);
+        chapter.Adapter = gpuTiming?.SummarizeAdapter(from: chapter.BeginStamp, to: chapter.EndStamp);
 
         if (!chapter.LastOfLoop) {
             return new CommandResult(Output: $"[world.benchmark: chapter {index} \"{chapter.Name}\" {Verdict(chapter: chapter, statistics: null)}]");

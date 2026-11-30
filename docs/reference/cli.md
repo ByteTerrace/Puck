@@ -3337,7 +3337,7 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   window, topology, backend, build and machine verdict; per chapter the frame statistics, the frame thread's parts, the
   heaviest GPU passes, work per recorded frame, the census and the captures. Each run also carries the machine it ran on:
   `adapter` (the graphics adapter's clocks, power, utilization, temperature, performance state and clock events, read every
-  500 ms through NVML where the machine has it and unknown, with the reason, where it does not, summarized for the run and for
+  100 ms through NVML where the machine has it and unknown, with the reason, where it does not, summarized for the run and for
   each chapter) and `machine` (the CPU every process outside the verb's own tree used, the programs that used most, any other
   World or gpu or heavy lease holder seen, and the verdict). A run is **disturbed**, in `machine.verdict`, in the report's
   top-level `conditions` and in the summary line, when other processes used more CPU than `HostCompetitionRecorder`'s share or

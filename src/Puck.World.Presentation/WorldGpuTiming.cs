@@ -13,8 +13,8 @@ namespace Puck.World;
 /// node's (<see cref="WorldBackgroundAllowance"/>) and stands whenever a display period is known, so a windowed World
 /// keeps a timestamp pool and readback a frame slot on every node. The demand is applied to the graph's nodes on the
 /// frame thread, and off never walks the graph during a steady frame. While a readout is wanted (the operator's demand or
-/// a report recorder's) it also reads the adapter's clocks (<see cref="AdapterTelemetryRecorder"/>), so each readout states
-/// the clock its window ran at: under vsync the driver lowers the clock until a light scene only just makes the frame
+/// a report recorder's) it also reads the adapter's clocks (<see cref="AdapterTelemetryRecorder"/>), which a benchmark's
+/// chapters read back through <see cref="SummarizeAdapter"/>, so each readout states the clock its window ran at: under vsync the driver lowers the clock until a light scene only just makes the frame
 /// interval, and the milliseconds then read high. The reader starts when that demand begins and stops when it ends; dynamic
 /// resolution's and the allowance's demand never start it, so a World nobody asks polls the driver for nothing.</summary>
 /// <param name="probe">The optional live render root.</param>
@@ -24,7 +24,6 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <summary>The time between adapter readings; short enough that a window of a few dozen frames holds some.</summary>
     public static readonly TimeSpan AdapterSampleInterval = TimeSpan.FromMilliseconds(milliseconds: 100);
 
-    private const int AdapterCapacity = 1200;
     private const int StampRing = 64;
 
     // Every on or off is a new demand, applied whole on the next frame even when the two cancel out between frames, so
@@ -64,7 +63,30 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         var was = Enabled;
         demand = required;
         if (renew || was != Enabled) { m_demand++; }
+        UpdateClock();
     }
+
+    // Starts or stops the adapter reader to match the demand that wants its readings, from whichever thread changed the
+    // demand: the reader opens on the thread pool, and a stopped one is disposed here, so a World that renders no frames
+    // (a headless benchmark) still gets its clocks.
+    private void UpdateClock() {
+        var wanted = (m_operator || m_recording);
+
+        Volatile.Write(location: ref m_clockWanted, value: (wanted ? 1 : 0));
+        if (wanted) {
+            OpenAdapter();
+        } else {
+            Interlocked.Exchange(location1: ref m_adapter, value: null)?.Dispose();
+        }
+    }
+
+    /// <summary>Summarizes the adapter's readings over a span, for a report that attributes the adapter's state to each of
+    /// its chapters. The reader keeps the most recent <see cref="AdapterTelemetryRecorder.MaxSamples"/> readings, about
+    /// fifty minutes.</summary>
+    /// <param name="from">The span's first <see cref="Stopwatch.GetTimestamp"/> tick.</param>
+    /// <param name="to">The span's last tick; zero for now.</param>
+    /// <returns>The summary, or <see langword="null"/> while no demand wants the reader or it is still opening.</returns>
+    public AdapterTelemetrySummary? SummarizeAdapter(long from, long to) => Volatile.Read(location: ref m_adapter)?.Summarize(from: from, to: to);
 
     /// <summary>Copies each node's closing submission window, including the overlay pass, into a report.</summary>
     /// <returns>A detached report with explicit availability.</returns>
@@ -117,14 +139,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <summary>Applies current timestamp demand on the frame thread.</summary>
     public void Tick() {
         var renewed = (m_demand != m_applied);
-        var clockWanted = (m_operator || m_recording);
 
-        Volatile.Write(location: ref m_clockWanted, value: (clockWanted ? 1 : 0));
-        if (clockWanted) {
-            OpenAdapter();
-        } else {
-            Interlocked.Exchange(location1: ref m_adapter, value: null)?.Dispose();
-        }
         if (!Enabled && !renewed) { return; }
         m_applied = m_demand;
         if (Enabled) { Stamp(); }
@@ -152,7 +167,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         var adapter = deviceProfile?.Current.Adapter;
 
         _ = Task.Run(action: () => {
-            var recorder = new AdapterTelemetryRecorder(telemetry: AdapterTelemetry.Open(adapter: adapter), interval: AdapterSampleInterval, capacity: AdapterCapacity, keepLatest: true);
+            var recorder = new AdapterTelemetryRecorder(telemetry: AdapterTelemetry.Open(adapter: adapter), interval: AdapterSampleInterval, keepLatest: true);
 
             Volatile.Write(location: ref m_adapter, value: recorder);
             if ((Volatile.Read(location: ref m_disposed) != 0) || (Volatile.Read(location: ref m_clockWanted) == 0)) { Interlocked.Exchange(location1: ref m_adapter, value: null)?.Dispose(); }
