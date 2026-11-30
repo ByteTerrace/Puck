@@ -53,8 +53,8 @@ SdfDual3 sdfSymmetryPlanePoint(SdfDual3 p, float3 normal, float offset) {
     return sdfdSubtract(p, sdfdMultiply(normal, sdfdMultiply(sdfdMin(side, 0.0), 2.0)));
 }
 
-SdfDual sdfReliefField(SdfDual distance, SdfDual3 p, float weight, float frequency, float amplitude, float gain, float lacunarity, float normalizer, uint seed, uint octaves) {
-    if ((weight == 0.0)) { return distance; }
+SdfDual sdfReliefField(SdfDual distance, SdfDual3 p, SdfDual weight, float frequency, float amplitude, float gain, float lacunarity, float normalizer, uint seed, uint octaves) {
+    if ((weight.v == 0.0)) { return distance; }
     SdfDual relief = sdfdMultiply((amplitude * normalizer), sdfFbm3(sdfdMultiply(p, frequency), seed, octaves, gain, lacunarity));
     return sdfdAdd(distance, sdfdMultiply(relief, weight));
 }

@@ -193,6 +193,7 @@ public static class SdfMeshBakeReplay {
         if (samples.Length != oracle.Length) { throw new ArgumentException(message: $"The run wrote {samples.Length} bytes where the capture holds {oracle.Length}.", paramName: nameof(samples)); }
 
         var rows = capture[SdfMeshBakeCapture.Lattices];
+        var points = capture.Sections.GetValueOrDefault(key: SdfMeshBakeCapture.Points, defaultValue: []);
         var tappedTolerance = MathF.Max(x: gradientTolerance, y: SdfMeshCpuField.GradientDirectionBound);
         var (compared, mismatched, distances, gradients, nonFinite, errors, tapped, tappedGradients) = (0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
         var (worstDistance, worstGradient, worstExactGradient) = (0f, 0f, 0f);
@@ -218,6 +219,7 @@ public static class SdfMeshBakeReplay {
             var cpuGradients = MemoryMarshal.Cast<float, Vector3>(span: cpu[count..]);
             var cpuTapped = taps.AsSpan(start: latticeFirst, length: count);
             var (missed, latticeTapped) = (0, 0);
+            var (latticeWorst, worstAt) = (-1f, -1);
 
             for (var local = 0; (local < count); local++) {
                 var distanceMiss = MathF.Abs(x: (device[local] - cpu[local]));
@@ -240,6 +242,7 @@ public static class SdfMeshBakeReplay {
                 if (!finite || error || !(distanceMiss <= distanceTolerance) || gradientMissed) {
                     mismatched++;
                     missed++;
+                    if (!(axisMiss <= latticeWorst)) { (latticeWorst, worstAt) = (axisMiss, local); }
                 }
                 if (finite) {
                     worstDistance = MathF.Max(x: worstDistance, y: distanceMiss);
@@ -247,7 +250,18 @@ public static class SdfMeshBakeReplay {
                     if (exact) { worstExactGradient = MathF.Max(x: worstExactGradient, y: axisMiss); }
                 }
             }
-            lattices.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"selector={selector} samples={count} cpu-tapped={latticeTapped} mismatched={missed}"));
+            var line = string.Create(provider: CultureInfo.InvariantCulture, handler: $"selector={selector} samples={count} cpu-tapped={latticeTapped} mismatched={missed}");
+
+            // The worst miss, where the point table holds the sample's point (a points lattice's run starts at its first
+            // sample's row, SdfMeshBakeBatch.PointRuns), so a miss can be found in the field it came from.
+            if (worstAt >= 0) {
+                var pointAt = ((latticeFirst + worstAt) * 16);
+                var at = (((pointAt + 16) <= points.Length) ? MemoryMarshal.Read<Vector4>(source: points.AsSpan(start: pointAt)) : new Vector4(value: float.NaN));
+
+                line += string.Create(provider: CultureInfo.InvariantCulture,
+                    handler: $" worst: sample={worstAt} point={at} device=({device[worstAt]:G6}, {deviceGradients[worstAt]}) cpu=({cpu[worstAt]:G6}, {cpuGradients[worstAt]}) tapped={(cpuTapped[worstAt] != 0)}");
+            }
+            lattices.Add(item: line);
         }
 
         return new SdfMeshBakeReplayComparison(
@@ -291,5 +305,5 @@ public static class SdfMeshBakeReplay {
 /// <param name="WorstExactGradient">The largest finite distance between unit directions where the CPU's gradient is
 /// exact.</param>
 /// <param name="Lattices">One line a compared lattice: its selector, samples, the samples whose CPU gradient took the
-/// taps, and mismatches.</param>
+/// taps, mismatches, and its worst gradient miss's point and both answers.</param>
 public sealed record SdfMeshBakeReplayComparison(long Compared, long Mismatched, long DistanceMisses, long GradientMisses, long NonFinite, long ErrorSamples, float WorstDistance, float WorstGradient, long Tapped, long TappedGradientMisses, float WorstExactGradient, IReadOnlyList<string> Lattices);

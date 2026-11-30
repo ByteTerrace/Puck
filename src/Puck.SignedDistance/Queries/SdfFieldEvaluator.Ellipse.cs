@@ -16,6 +16,22 @@ public sealed partial class SdfFieldEvaluator {
     // field/sdf-ellipse.hlsli).
     private static FixedQ4816 SdfEllipse2D(FixedVector2 p, FixedQ4816 semiX, FixedQ4816 semiY) =>
         FixedEllipsoidProjection.Project(point: p, semiX: semiX, semiY: semiY).Distance;
+    // The distance's dual: its slope is the curve's outward normal at the foot, inside and out, along foot_i / semi_i²,
+    // formed as (foot_i / semi_i) / semi_i so a raw of the foot's rounding moves the direction by a raw of the unit
+    // circle's, never by a raw of the short gap from the point to the foot. A zero normal leaves a zero slope.
+    private static FixedGradient SdfEllipse2D(FixedGradient2 p, FixedQ4816 semiX, FixedQ4816 semiY) {
+        var a = FixedQ4816.Max(x: semiX, y: FixedQ4816.Epsilon);
+        var b = FixedQ4816.Max(x: semiY, y: FixedQ4816.Epsilon);
+        var projection = FixedEllipsoidProjection.Project(foot: out var foot, point: new FixedVector2(X: p.X.Value, Y: p.Y.Value), semiX: a, semiY: b);
+        var normal = new FixedVector2(X: ((foot.X / a) / a), Y: ((foot.Y / b) / b));
+        var length = normal.Length;
+
+        if (length <= FixedQ4816.Zero) { return projection.Distance; }
+
+        var slope = FixedGradients.Add(a: FixedGradients.Multiply(a: p.X, b: (normal.X / length)), b: FixedGradients.Multiply(a: p.Y, b: (normal.Y / length)));
+
+        return new FixedGradient(Value: projection.Distance, Gradient: slope.Gradient);
+    }
     // The ellipse's distance over a box of points: the distance is 1-Lipschitz, so it lies within the box's half diagonal
     // of the interval the projection holds at the centre. A centre past EllipseBoundCentre (the frame search's cubes reach
     // 2^46 m, and a revolve's radial interval centres half way out) is unbounded.
