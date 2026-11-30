@@ -56,6 +56,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The pass-group value set to one when the view runs <see cref="TemporalFragment"/>: the views pass
     /// then writes the reactivity buffer and the resolve reconstructs over time (<c>uint</c>).</summary>
     public const string Temporal = "temporal";
+    /// <summary>The pass-group value set to one while a temporal view settles from a change that moved only draws it shows
+    /// (<c>SdfTemporalHistory.Moving</c>): the resolve then restarts the window and the history of a still pixel whose
+    /// phase changed, which a shadow or a body the draws carried across it leaves (<c>uint</c>).</summary>
+    public const string TemporalMoved = "temporalMoved";
     /// <summary>The pass-group value holding the forward distance of the view camera's own near plane, in world units,
     /// zero for a camera whose image begins at its eye (<c>float</c>).</summary>
     public const string NearDistance = "nearDistance";
@@ -387,6 +391,7 @@ public static partial class SdfWorldPackage {
         Value(name: Jitter, type: ShaderValueType.Float2),
         Value(name: HistoryFrames, type: ShaderValueType.Uint),
         Value(name: Temporal, type: ShaderValueType.Uint),
+        Value(name: TemporalMoved, type: ShaderValueType.Uint),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: 6, name: PreviousView, type: ShaderValueType.Float4),
         Value(name: NearDistance, type: ShaderValueType.Float),
         Value(name: FarDistance, type: ShaderValueType.Float),

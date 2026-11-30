@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/5694ba38cdd163d9c50f2fde29d23b196428d5564b84d5e7983c9902f78ae341). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/f4f30a461e6f1bd6c95e201ea0dd48e8bdc8cf97c417e20bf5f164a4510b5a8c). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -262,22 +262,26 @@ struct SdfWorldPass {
     [[vk::offset(3360)]] uint4 surfaceQuality;
     [[vk::offset(3376)]] float tanHalfFieldOfView;
     [[vk::offset(3380)]] uint temporal;
-    [[vk::offset(3384)]] float toonMode;
-    [[vk::offset(3388)]] uint viewBase;
-    [[vk::offset(3392)]] float3 viewForward;
+    [[vk::offset(3384)]] uint temporalMoved;
+    [[vk::offset(3388)]] float toonMode;
+    [[vk::offset(3392)]] uint viewBase;
+    [[vk::offset(3396)]] uint _pad3396;
+    [[vk::offset(3400)]] uint _pad3400;
     [[vk::offset(3404)]] uint _pad3404;
-    [[vk::offset(3408)]] float3 viewPosition;
+    [[vk::offset(3408)]] float3 viewForward;
     [[vk::offset(3420)]] uint _pad3420;
-    [[vk::offset(3424)]] float3 viewRight;
+    [[vk::offset(3424)]] float3 viewPosition;
     [[vk::offset(3436)]] uint _pad3436;
-    [[vk::offset(3440)]] float3 viewUp;
-    [[vk::offset(3452)]] uint viewportCount;
-    [[vk::offset(3456)]] uint4 viewsRate;
-    [[vk::offset(3472)]] uint workCounterRow;
-    [[vk::offset(3476)]] uint workCounterRowDetail;
-    [[vk::offset(3480)]] uint _pad3480;
-    [[vk::offset(3484)]] uint _pad3484;
-    [[vk::offset(3488)]] float4 worldLanes;
+    [[vk::offset(3440)]] float3 viewRight;
+    [[vk::offset(3452)]] uint _pad3452;
+    [[vk::offset(3456)]] float3 viewUp;
+    [[vk::offset(3468)]] uint viewportCount;
+    [[vk::offset(3472)]] uint4 viewsRate;
+    [[vk::offset(3488)]] uint workCounterRow;
+    [[vk::offset(3492)]] uint workCounterRowDetail;
+    [[vk::offset(3496)]] uint _pad3496;
+    [[vk::offset(3500)]] uint _pad3500;
+    [[vk::offset(3504)]] float4 worldLanes;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa588D33FA : register(b0, space3);
 #define passGroup passGroupIsa588D33FA

@@ -75,6 +75,7 @@ public static partial class SdfFrameBlock {
     internal static readonly int ViewsRate = Offset(member: SdfWorldPackage.ViewsRate);
     private static readonly int HistoryFrames = Offset(member: SdfWorldPackage.HistoryFrames);
     private static readonly int Temporal = Offset(member: SdfWorldPackage.Temporal);
+    private static readonly int TemporalMoved = Offset(member: SdfWorldPackage.TemporalMoved);
     private static readonly int ImageExtent = Offset(member: SdfWorldPackage.ImageExtent);
     private static readonly int LightCount = Offset(member: SdfWorldPackage.LightCount);
     private static readonly int FrameLightCount = Offset(member: SdfWorldPackage.FrameLightCount);
@@ -134,7 +135,7 @@ public static partial class SdfFrameBlock {
         block.Clear();
         Write(block: block, tables: tables, frame: frame, view: view, width: width, height: height, occluderMask: occluderMask);
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
-        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled);
+        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving);
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         foreach (var copy in copies) {
             block.Slice(length: copy.Length, start: copy.Source).CopyTo(destination: passBlock.Slice(length: copy.Length, start: copy.Destination));
@@ -154,11 +155,14 @@ public static partial class SdfFrameBlock {
     /// <param name="jitter">The ray offset in render pixels.</param>
     /// <param name="historyFrames">The number of preceding samples in the current epoch.</param>
     /// <param name="temporal">Whether the view runs the temporal fragment (<see cref="SdfWorldPackage.TemporalFragment"/>).</param>
-    public static void WriteTemporal(Span<byte> block, Vector2 jitter, uint historyFrames, bool temporal) {
+    /// <param name="moved">Whether the view settles from a change that moved only draws it shows
+    /// (<see cref="SdfTemporalHistory.Moving"/>).</param>
+    public static void WriteTemporal(Span<byte> block, Vector2 jitter, uint historyFrames, bool temporal, bool moved = false) {
         WriteSingle(block: block, offset: Jitter, value: jitter.X);
         WriteSingle(block: block, offset: (Jitter + sizeof(float)), value: jitter.Y);
         WriteUInt32(block: block, offset: HistoryFrames, value: historyFrames);
         WriteUInt32(block: block, offset: Temporal, value: (temporal ? 1u : 0u));
+        WriteUInt32(block: block, offset: TemporalMoved, value: ((temporal && moved) ? 1u : 0u));
     }
     /// <summary>Writes the preceding render's camera, lens and jitter for visibility reprojection: position and
     /// validity, right and tangent, up and aspect, forward, the render extent and the jitter in render pixels, then the
@@ -188,7 +192,7 @@ public static partial class SdfFrameBlock {
     /// (<see cref="SdfWorldPackage.ScreenReflections"/>) and a mirror ray's step budget
     /// (<see cref="SdfWorldPackage.ReflectionSteps"/>), which <see cref="Write"/> leaves alone: the edge follows the pass's
     /// fragment, never what the view renders from, so a view's signature never reads it, and the reflection pass's own
-    /// signature folds the budget (<see cref="SdfWorldTables.PassSignature"/>).</summary>
+    /// signature folds the budget (<see cref="SdfWorldTables.PassSignature(SdfFrame, int, string, long, long)"/>).</summary>
     /// <param name="block">The pass block, at least <see cref="SizeBytes"/> bytes.</param>
     /// <param name="cell">The records' cell edge in render pixels, as the fragment allocated them
     /// (<see cref="SdfWorldPackage.ReflectionCellOf"/>), or zero for a pass whose fragment hands it none.</param>

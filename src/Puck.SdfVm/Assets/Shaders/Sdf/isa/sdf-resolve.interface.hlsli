@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/33482b1216203b9b40d6679552bb8ae28b99dc8ffd687a0f70e5836686a9b0f5). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/ac9dac42d11668feac3e49857b4caeff3cb69a9875ed9c7dc973dc5dc5d4b03e). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -262,10 +262,10 @@ struct SdfResolvePass {
     [[vk::offset(3360)]] uint4 surfaceQuality;
     [[vk::offset(3376)]] float tanHalfFieldOfView;
     [[vk::offset(3380)]] uint temporal;
-    [[vk::offset(3384)]] float toonMode;
-    [[vk::offset(3388)]] float upscaleSharpness;
-    [[vk::offset(3392)]] uint viewBase;
-    [[vk::offset(3396)]] uint _pad3396;
+    [[vk::offset(3384)]] uint temporalMoved;
+    [[vk::offset(3388)]] float toonMode;
+    [[vk::offset(3392)]] float upscaleSharpness;
+    [[vk::offset(3396)]] uint viewBase;
     [[vk::offset(3400)]] uint _pad3400;
     [[vk::offset(3404)]] uint _pad3404;
     [[vk::offset(3408)]] float3 viewForward;
