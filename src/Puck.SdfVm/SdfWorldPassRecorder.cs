@@ -199,7 +199,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // The field pass's band of tiles a frame, sized by its evaluations read back.
     private readonly SdfFieldBands? m_fieldBands;
     // The views filter pass's light-pool cursor, read back to fit the pool it allocates from.
-    private readonly SdfShadeLightPool.Demand? m_lightDemand;
+    private readonly RenderGraphSlotReadback<(uint Width, uint Height)>? m_lightDemand;
 
     private SdfShadeDispatch? m_shadePlan;
 
@@ -264,7 +264,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 m_fieldBands = new SdfFieldBands(context: context, view: view.Residency.FieldView);
             }
             if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.ViewsFilter, comparisonType: StringComparison.Ordinal)) {
-                m_lightDemand = new SdfShadeLightPool.Demand(pool: owner.LightPoolOf(instance: context.Instance), context: context);
+                m_lightDemand = owner.LightPoolOf(instance: context.Instance).DemandReadback(context: context);
             }
 
             return;
@@ -729,8 +729,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     // The filter runs no program: one job of views' groups, whose pushed ordinal its entry remaps as views'
                     // does.
                     m_shadePlan = SdfShadeDispatch.ForEngine(previous: m_shadePlan, width: recording.Width, height: recording.Height);
-                    m_lightDemand!.Prepare(bins: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Version,
-                        height: recording.Height, slot: recording.Slot, width: recording.Width);
+                    m_lightDemand!.Prepare(slot: recording.Slot, sourceOffsetBytes: SdfShadeLightPool.CursorOffsetBytes,
+                        state: (recording.Width, recording.Height), version: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Version);
                     break;
                 }
             case SdfWorldPackage.Parts.Field: {
