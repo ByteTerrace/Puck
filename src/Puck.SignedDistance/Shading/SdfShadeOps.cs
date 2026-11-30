@@ -121,7 +121,7 @@ public static class SdfShadeOps {
         I("compose.exposure", phase: SdfShadePhase.Compose), I("compose.line", phase: SdfShadePhase.Compose),
         I("edge.depth", reads: SdfShadeReads.Edges), I("edge.crease", reads: SdfShadeReads.Edges),
         I("edge.object", reads: SdfShadeReads.Edges), I("edge.material", reads: SdfShadeReads.Edges),
-        I("edge.creaseCosine", reads: SdfShadeReads.Edges),
+        I("edge.creaseCosine", reads: SdfShadeReads.Edges), I("edge.depthGap", reads: SdfShadeReads.Edges),
         I("ink.under", SdfShadeType.Float3, SdfShadePhase.Ink), I("ink.line", phase: SdfShadePhase.Ink),
         I("ink.exposure", phase: SdfShadePhase.Ink),
     });

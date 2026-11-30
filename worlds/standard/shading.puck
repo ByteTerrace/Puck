@@ -29,7 +29,9 @@ function shadeLane(index) = index == 0 ? lanes.slot0 : index == 1 ? lanes.slot1 
 // that rate, as the flow, foliage and terrain programs fade their own noise, so the noise loses its fine octaves as it
 // recedes and converges on its mean. `filterScale` scales the rate: 1 fades at the pixel's own sampling limit, more blurs
 // sooner, and 0 keeps every octave at any distance. A sum is not renormalised, since a signed octave averages to zero.
-function shadeOctaveFade(pixel, filterScale, octave, lacunarity) = shadeFade(pixel * filterScale * pow(lacunarity, octave))
+function shadeOctaveFade(pixel, filterScale, octave, lacunarity) = shadeFade(
+  pixel * filterScale * pow(lacunarity, octave)
+)
 // A faded octave of a noise whose mean is not zero fades to that mean, not to zero.
 function shadeBandLimited(value, mean, fade) = mean + fade * (value - mean)
 // Fractal noise: `octaves` (a whole number fixed when the document compiles) of the lattice, each at `lacunarity` times
@@ -37,9 +39,12 @@ function shadeBandLimited(value, mean, fade) = mean + fade * (value - mean)
 function shadeFbm(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
   range(0, octaves),
   0,
-  (sum, i) => sum + pow(gain, i) * shadeOctaveFade(pixel, filterScale, i, lacunarity) *
-    lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))
-) / reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+  (sum, i) => sum +
+    pow(gain, i) *
+      shadeOctaveFade(pixel, filterScale, i, lacunarity) *
+      lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))
+) /
+  reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
 // Ridged noise in [0, 1]: sharp crests where the lattice crosses zero, the look of veins, ridges and creases. A faded
 // octave takes the mean of the ridge term, about 0.54, so the pattern flattens to its average level.
 function shadeRidged(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
@@ -50,7 +55,8 @@ function shadeRidged(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = s
     0.54,
     shadeOctaveFade(pixel, filterScale, i, lacunarity)
   )
-) / reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+) /
+  reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
 // Turbulence in [0, 1]: the summed magnitude of the octaves, billowing like smoke or marble's swirl. A faded octave takes
 // the mean magnitude of the lattice, about 0.31.
 function shadeTurbulence(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
@@ -61,7 +67,8 @@ function shadeTurbulence(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel
     0.31,
     shadeOctaveFade(pixel, filterScale, i, lacunarity)
   )
-) / reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+) /
+  reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
 // Domain warp: `q` pushed by `amount` along three decorrelated lattices, so any pattern read at the result flows and
 // swirls (feed it to fBm, cells or a ramp).
 function shadeWarp(q, seed, amount) = q + amount * [
@@ -90,7 +97,11 @@ function shadeCellId(q, seed) = cells(q, seed).z
 function shadeRamp(t, stops) = reduce(
   range(1, length(stops)),
   stops[0].color,
-  (color, i) => mix(color, stops[i].color, saturate((t - stops[i - 1].at) / max(stops[i].at - stops[i - 1].at, 0.000001)))
+  (color, i) => mix(
+    color,
+    stops[i].color,
+    saturate((t - stops[i - 1].at) / max(stops[i].at - stops[i - 1].at, 0.000001))
+  )
 )
 // Running-bond bricks on the plane of `p`'s x and y: `size` is a brick [width, height] and `mortar` the joint width,
 // all in the same units as `p`. Returns [mortar coverage (1 in a joint), brick value in [0, 1)], the value the same
@@ -105,7 +116,12 @@ function shadeBrick(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprin
 // The bricks in brick units: `joint` is the mortar's width in each axis's units and `ramp` the edge's width as a share
 // of the mortar's.
 function shadeBrickAt(q, joint, seed, ramp = 0.5) = [
-  1 - shadeStep(min(min(fraction(q.x), 1 - fraction(q.x)) / joint.x, min(fraction(q.y), 1 - fraction(q.y)) / joint.y), 0.5, ramp),
+  1 -
+    shadeStep(
+      min(min(fraction(q.x), 1 - fraction(q.x)) / joint.x, min(fraction(q.y), 1 - fraction(q.y)) / joint.y),
+      0.5,
+      ramp
+    ),
   0.5 + 0.5 * lattice([floor(q.x) + 0.5, floor(q.y) + 0.5, 0.5], seed)
 ]
 
@@ -148,7 +164,8 @@ shade template relief(height, amount = 1, structural steepest = 1.2, structural 
 shade template crackFace(scale, seed, width, filterScale = 1) {
   surface {
     albedo: material.albedo *
-      (1 - 0.7 * shadeCellBorder(surface.position * scale, seed, width, pixel: surface.footprint * scale * filterScale))
+      (1 -
+        0.7 * shadeCellBorder(surface.position * scale, seed, width, pixel: surface.footprint * scale * filterScale))
   }
 }
 shade template brickFace(size, mortar, seed, filterScale = 1, mortarColor = [0.55, 0.55, 0.52]) {
@@ -189,13 +206,25 @@ shade template cel(threshold, softness, shadowTint, specularSize, combined = 0, 
       uint(5) ? light.color * (light.weight * light.reach * max(light.cosine, 0) * light.visibility) : [0, 0, 0])
     let halfway = light.direction - surface.rayDirection
     let halfway = halfway / sqrt(max(dot(halfway, halfway), 0.00000001))
-    let size = specularSize * mix(0.5, 1.5, surface.roughness)
-    let highlight = smoothstep(1 - size, 1 - size + min(size * 0.15, 0.003), dot(surface.normal, halfway))
+    let specRough = surface.roughness * (1 - 0.7 * saturate(surface.coat))
+    let gloss = saturate(1 - specRough * 1.35)
+    let size = specularSize * mix(0.5, 1.5, specRough)
+    let lobeAngle = sqrt(max(2 * size, 0.000001))
+    let turnPerPixel = abs(surface.curvature) *
+      surface.pixel /
+      max(abs(dot(surface.geometricNormal, surface.rayDirection)), 0.2)
+    let edgeWidth = max(size * mix(0.15, 2, specRough * (1 - combined)) + size * softness * 2, lobeAngle * turnPerPixel)
+    let highlight = (size > 0 ? 1 : 0) * smoothstep(
+      1 - size - edgeWidth * 0.5,
+      1 - size + min(edgeWidth * 0.5, size * 0.9),
+      dot(surface.normal, halfway)
+    ) * smoothstep(-2, 0.5, surface.curvature) * smoothstep(1.5, 4.5, lobeAngle / max(turnPerPixel, 0.000001))
     let reflectance = mix([surface.specular, surface.specular, surface.specular], surface.albedo, surface.metal)
     specular: direct ? light.color *
       reflectance *
       (highlight *
-        (1 - 0.75 * surface.roughness) *
+        gloss *
+        gloss *
         2 *
         light.weight *
         light.reach *
@@ -235,9 +264,10 @@ shade template inset(origin, rotation, depth, ior, softness, amplitude, frequenc
 // its phase and squeezed along it by `squeeze`, blended by their weights at constant variance. The slope `flow` tilts
 // its normal by is this pattern's gradient, the shifts and weights held at the point's values.
 function flowSqueeze(q, along, squeeze) = q - along * (dot(q, along) * squeeze)
-function flowPattern(q, shift0, shift1, along, squeeze, w0, w1, seed) = (
-  w0 * lattice(flowSqueeze(q - shift0, along, squeeze), seed) + w1 * lattice(flowSqueeze(q - shift1, along, squeeze), seed)
-) / sqrt(max(w0 * w0 + w1 * w1, 0.000001))
+function flowPattern(q, shift0, shift1, along, squeeze, w0, w1, seed) = (w0 *
+  lattice(flowSqueeze(q - shift0, along, squeeze), seed) +
+  w1 * lattice(flowSqueeze(q - shift1, along, squeeze), seed)) /
+  sqrt(max(w0 * w0 + w1 * w1, 0.000001))
 shade template flow(velocity, scale, stretch, cycles, tiltAmount, coverage, softness, color, roughness, metal, seed, structural world = 1, structural velocityLane = -1, structural coverageLane = -1, structural glass = 0) {
   surface {
     let point = world ? surface.position : surface.layerPosition
@@ -347,19 +377,25 @@ shade template brushed(amount, scale, lean, seed) {
     albedo: mix(material.albedo, lean, saturate(drift) * amount) * (1 + amount * drift)
   }
 }
-shade template weathered(under, deposit, seed, scale, linesAmount, settle, edgeAmount, reach, threshold, noiseAmount, patternScale, softness, octaveRatio, octaveGain, turn, settleThreshold = 0.5, settleWidth = 0, settleScale = 1, frame = [0, 0, 0, 1], origin = [0, 0, 0], twist = 0, structural octaves = 2, structural settleOwn = 0, structural grain = 0) {
+shade template weathered(under, deposit, seed, scale, linesAmount, settle, edgeAmount, reach, threshold, noiseAmount, patternScale, softness, octaveRatio, octaveGain, turn, settleThreshold = 0.5, settleWidth = 0, settleScale = 1, frame = [
+  0, 0, 0, 1
+], origin = [0, 0, 0], twist = 0, structural octaves = 2, structural settleOwn = 0, structural grain = 0) {
   surface {
     let frequency = scale * patternScale
     let local = grain > 0 ? inverseRotate(surface.layerPosition - origin, frame) : surface.layerPosition
     let swirl = local.x * twist
-    let local = grain > 0 ? [local.x, local.y * cos(swirl) - local.z * sin(swirl), local.y * sin(swirl) + local.z * cos(swirl)] : local
+    let local = grain > 0 ? [
+      local.x
+      local.y * cos(swirl) - local.z * sin(swirl)
+      local.y * sin(swirl) + local.z * cos(swirl)
+    ] : local
     let p = local * frequency
     let rate = surface.footprint * max(frequency.x, max(frequency.y, frequency.z))
     let q = rotate(p, turn)
     let coarse = lattice(q, seed) * shadeFade(rate)
     let fine = lattice(q * octaveRatio + 17, xor(seed, uint(2654435769))) * shadeFade(rate * octaveRatio)
-    let noise = octaves > 1 ? 0.5 +
-      0.5 * clamp((coarse + octaveGain * fine) / sqrt(1 + octaveGain * octaveGain), -1, 1) : 0.5 + 0.5 * coarse
+    let noise = octaves > 1 ? 0.5 + 0.5 * clamp((coarse + octaveGain * fine) / sqrt(1 + octaveGain * octaveGain), -1, 1) :
+      0.5 + 0.5 * coarse
     let edge = saturate(max(surface.curvature, 0) * reach) * noise
     let n = grain > 0 ? inverseRotate(toLayer(surface.normal), frame) : toLayer(surface.normal)
     let weights = pow(abs(n), 4)
@@ -402,7 +438,8 @@ shade template magicFilm(low, swing, rate, offset, cycles, rings, centre, swirl,
     let hue = max(low + swing * cos((rate * h + offset) * turn), [0, 0, 0])
     let sparkle = 0.5 + 0.5 * sin((clock * twinkles + wobble) * turn)
     let glow = surface.emissive * (1 + rim * edge) * mix(1, sparkle, shimmer)
-    color: (compose.environment + compose.specular + compose.rim) * compose.attenuation * compose.adaptation + hue * glow
+    color: (compose.environment + compose.specular + compose.rim) * compose.attenuation * compose.adaptation +
+      hue * glow
   }
 }
 // A glass row with the magic film `film` (a film value: its palette `low`, `swing`, `rate` and `offset`, the `cycle` and
