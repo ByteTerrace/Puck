@@ -2361,20 +2361,6 @@ Next: fill the engine gaps first
   depth test makes the crease exact. Check: the reproduction's flat preview and
   its folds and flips, then `puck mesh audit --group pauldronCap-right` on a
   device store (the CPU's crease normals differ from the device's, above).
-- [medium · unconfirmed] **A junction between two separately meshed parts can
-  draw a bristly fringe its geometry does not hold.** The Moth's collar top,
-  where the chest yoke (riding the torso's slot) meets the pauldron cap (riding
-  the upper arm's), draws a fringe of light dashes in the lab's close capture,
-  yet `puck mesh preview --level 0` and `--level 2` draw the junction as a clean
-  occluding edge. So what the GPU draws there differs from the geometry: each
-  draw takes its level apart (a pixel of error each), and the ink's edge
-  classes read each pixel's record ([ink](#ink)). The lead's close capture
-  with `world.detail 0`, with `world.toon off`, and in
-  `world.debug-view material-id` decides between the level, the ink and the
-  raster. The pale oval about her eyes matches the socket's own fillet (the
-  face's `SmoothSubtraction` of 12 mm times the head scale), which the preview
-  draws lighter than the face at every level: a pick of the band reads the
-  face's group if so, and it is then the head's look, not a junction.
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre
   axis requested at 0.1 mm. The cell count saturates to `int.MaxValue` and
   adding the final endpoint wraps. Check dimensions and their product before
@@ -3405,20 +3391,6 @@ and the standard's ink are built ([what is built](ink.md#what-is-built)).
   alone: a federated world a seat has crossed into (the city) keeps its
   kernels and its documents, so its look cannot be iterated without a
   restart. Found styling the city's ink.
-- [medium] A fold seen at a grazing angle can read as an occlusion
-  ([the neighbour pass](ink.md#the-neighbour-pass)): the two classes are told
-  apart by the nearer surface's tangent plane alone. A look that weighs
-  silhouettes and creases very differently shows a line that changes weight
-  along such a fold. The same holds where one part's rounded edge sits nearly
-  flush on another (unconfirmed): the step between the two lies near the
-  occlusion test's reach, so the pairs along the edge flip between occlusion
-  and crease. The Moth's suit ink draws a silhouette at full width and a crease
-  at a quarter of it, and her chest tab's lower edge, clean as geometry at
-  levels 0 to 2 (`puck mesh preview --level`), draws in the lab's close capture
-  as flat runs with a lighter step every few pixels. A capture with
-  `world.toon off` beside the inked one decides it; the fix then weighs the
-  class by how far the step passes the reach instead of switching at it.
-
 - [low] The material cut now shares the contour's crease threshold. A chamfer
   whose faces meet between that threshold and the old one has not been looked
   at since; capture one material seam there.

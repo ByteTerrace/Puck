@@ -1274,7 +1274,10 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **Cel shading is a style per material, not a whole-image filter, and the
   banding is a program.** The standard's `cel` shade program
   (`worlds/standard/shading.puck`) is the one implementation of the band; no
-  kernel bands. A palette row's `toon` (`SdfMaterial.Toon`, material row 22) is
+  kernel bands. Its specular disc scales and softens with coat-adjusted
+  roughness, `softness` and per-pixel normal turn, and fades in cavities and
+  contour-thin bevels so matte materials and soft fillets take no false band.
+  A palette row's `toon` (`SdfMaterial.Toon`, material row 22) is
   the styled mark the engine keeps beside it, and nothing else.
   Every other material inherits the world's default (`render.toon`) through the
   pass block's `toonMode` (`SdfToon.Mode`), read by `sdfToonStyled` and
@@ -1295,15 +1298,21 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   seeds, `sdfViewsEdgesWord` measures): the filter pass of a binned view writes
   each pixel's edges as the filter record's third word, and an unsplit views
   kernel searches in its own group. Seeds lie between neighbouring pixels that
-  jump (occlusion by a tangent-plane test, crease, object key, material) and
-  live as bit masks a tile row and column in group memory; a pixel's distance
-  is a bit scan down its column and along each row it reaches, never across
-  an occlusion or an object boundary. Every bound in the search is the reach
-  (`SdfShadeOps.EdgeReach`, `SDF_EDGE_REACH`) and none is the tile's: a bound
-  that reads the tile's edge draws a seam every eight pixels. The comparison
-  reads the record's depth, normal and material and the draw record's object
-  key (`SdfMeshRecord.ObjectKeyShift`, set by `SdfMeshDresser`), never a draw
-  index, so a chunk seam has nothing to differ by. `sdfShadeInkPhase`
+  jump (occlusion by signed tangent-plane crossing clearance
+  `sdfViewsEdgeClearance` with convex silhouette cap `cosine / curvature`,
+  crease, edge key, material) and live as bit masks a tile row and column in
+  group memory; shallow overhangs carry their footprint clearance in
+  `edge.depthGap` (`sdfViewsEdgesPack`) and retain contact classes below full
+  clearance so width tapers smoothly. A pixel's distance is a bit scan down its
+  column and along each row it reaches, never across an occlusion or an object
+  boundary. Every bound in the search is the reach (`SdfShadeOps.EdgeReach`,
+  `SDF_EDGE_REACH`) and none is the tile's: a bound that reads the tile's edge
+  draws a seam every eight pixels. The comparison reads the visibility record's
+  depth, normal, curvature, material and edge key (`SdfMeshRecord.EdgeKeyWord`,
+  `SdfMeshDraw.EdgeKey`, set by `SdfMeshDresser` through
+  `SdfMeshObjectKeys.HeadOf(..., separateGroups: true)` while
+  `SdfMeshRecord.ObjectKeyShift` keeps the whole object as one for field
+  proximity), never a draw index, so a chunk seam has nothing to differ by. `sdfShadeInkPhase`
   (`SdfShadeHlsl`) is the one door the phase runs through, with the gate and
   the composition inside it. A view searches only while `inkEdges` is set
   (`SdfShadeReads.Edges` over the frame's programs), and the views rate widens
