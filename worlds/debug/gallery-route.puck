@@ -40,6 +40,12 @@ spawnPoints [
     yawDegrees: 270
   }
   {
+    id: "gallery-net-button"
+    parent: gallery
+    position [(timeButtonAt[0] - 2.5), galleryFloor[toyboxLevel], (timeButtonAt[2] + 2)]
+    yawDegrees: 309
+  }
+  {
     id: "gallery-arcade"
     parent: gallery
     position [arcadeStart, galleryFloor[toyboxLevel], southAisle]
@@ -151,6 +157,24 @@ routes [
         face(0, 2)
         walkTo(arcadeEnd, toyboxLevel, southAisle, "run")
         face(0, galleryRestSeconds)
+      ])
+    ]
+  }
+  // A short shot for a recording: walk onto the solo time puzzle's floor button, turn to its net and watch it open.
+  {
+    name: "net-button"
+    program: "walker"
+    chapters [
+      quickStop("the net button", "gallery-net-button", [
+        // Long enough for a net a previous take opened to close again.
+        stand(3)
+        walkTo(timeButtonAt[0], toyboxLevel, timeButtonAt[2], "walk", 0.15)
+        // The net stands at the balcony's edge 7.72 m north of the button (layout.puck); the eye rests on its middle.
+        {
+          $type: "rest"
+          seconds: 8
+          lookAt: galleryWorld(timeButtonAt[0], (galleryFloor[toyboxLevel] + 1.4), (timeButtonAt[2] + 7.72))
+        }
       ])
     ]
   }
