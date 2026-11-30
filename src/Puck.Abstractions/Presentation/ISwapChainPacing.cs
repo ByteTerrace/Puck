@@ -14,7 +14,10 @@ public interface ISwapChainPacing {
     const uint MaxRefreshesPerPresent = 4U;
 
     /// <summary>Selects the display refreshes each following present waits for, then blocks until the swap chain's
-    /// present queue has room, or a bound a stalled or occluded display cannot exceed has passed.</summary>
+    /// present queue has room, or a bound a stalled or occluded display cannot exceed has passed. The wait is the host's
+    /// pacer wait, so a backend whose present queue signals an operating-system handle services the calling thread's
+    /// registered work while it waits (<see cref="Waiting.HostWaits.PaceOn"/>): Direct3D 12's frame-latency waitable does.
+    /// Vulkan's present wait has no such handle, and its host takes that work up at the next frame's pump.</summary>
     /// <param name="refreshesPerPresent">The refreshes each present waits for: 1 presents on every vertical blank, 2 on
     /// every other one, at most <see cref="MaxRefreshesPerPresent"/>. Zero asks for no pacing: presents wait for one
     /// refresh, and the call returns <see langword="false"/> without waiting.</param>

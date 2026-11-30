@@ -234,7 +234,10 @@ comes, then sleeps again until the deadline. The renderer's background GPU
 work registers one, so a job that completes between two frames is answered
 and the next taken then, not at the next frame; a service that asks to run
 again is run no sooner than `HostWaits.LeastServiceDelay`, so the wait never
-spins. The swap chain's own wait is a native one and is not serviced.
+spins. Direct3D 12's swap chain wait is serviced the same way: it sleeps on the
+frame latency waitable and the wake event together (`HostWaits.PaceOn`), and
+ends as soon as the display accepts the next frame. Vulkan's present wait has
+no handle and is not serviced.
 
 Presents retire only as the desktop compositor composes, so a display Windows
 has powered off paces the window, not the frame. The compositor then retires

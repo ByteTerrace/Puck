@@ -622,8 +622,12 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // coordinator whose head query waits. Under the gate.
     private string m_takeRefusal = "unasked";
     private long m_takeAsks;
+    // The refusals of each reason since the client was made, which DescribeJobs prints: what held the takes the
+    // round trips' take times (GpuJobTakeNanoseconds) waited on. Under the gate.
+    private readonly Dictionary<string, long> m_takeRefusals = new(comparer: StringComparer.Ordinal);
     private bool Refused(string reason) {
         m_takeRefusal = reason;
+        if (reason != "none") { m_takeRefusals[reason] = (m_takeRefusals.GetValueOrDefault(key: reason) + 1L); }
         return false;
     }
     // Whether a query replaces, clears or fills state every query shares as it records (FitHitCache, the camera-sample cache's
@@ -994,6 +998,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
             _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture,
                 handler: $"{((kind == 0) ? string.Empty : ",")}{((JobKind)kind).ToString().ToLowerInvariant()}:{jobs}/{counters.Read(kind: SdfMeshIrradiance.GpuJobUnits[kind])}u/{(counters.Read(kind: SdfMeshIrradiance.GpuJobWaitNanoseconds[kind]) * each * 1e-6):0.0}ms(take:{(counters.Read(kind: SdfMeshIrradiance.GpuJobTakeNanoseconds[kind]) * each * 1e-6):0.0}ms/{(counters.Read(kind: SdfMeshIrradiance.GpuJobTakeFrames[kind]) * each):0.0}f,flight:{(counters.Read(kind: SdfMeshIrradiance.GpuJobFlightNanoseconds[kind]) * each * 1e-6):0.0}ms/{(counters.Read(kind: SdfMeshIrradiance.GpuJobFlightFrames[kind]) * each):0.0}f,gpu:{(counters.Read(kind: GpuNanoseconds[kind]) * each * 1e-6):0.00}ms)");
+        }
+        _ = text.Append(value: "] take-refusals=[");
+        lock (m_gate) {
+            var first = true;
+
+            foreach (var (reason, refusals) in m_takeRefusals) {
+                _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{(first ? string.Empty : ",")}{reason}:{refusals}");
+                first = false;
+            }
         }
         return text.Append(value: ']').ToString();
     }

@@ -919,9 +919,9 @@ tick, since its frame shows exactly the tick it stepped.
   after a control phase and from the iteration's own input capture; the
   pacing wait (`FixedStepPump.Resume`) begins none. A step is counted in the
   iteration that collected it, and the collect's time is charged to
-  `simulate`. The swap chain's own wait serves no wake, so a windowed host
+  `simulate`. Vulkan's present wait serves no wake, so a windowed Vulkan host
   the swap chain paces resumes after produce and in its next step section
-  only.
+  only; Direct3D 12's swap chain wait is serviced (`HostWaits.PaceOn`).
 - **A tick that will arm a scheduled capture is waited for.** The simulation
   says so before the step begins (`IFixedStepSimulation.NextStepOwesFrame`,
   from `WorldCaptureScheduler.ArmsAt`), the pump waits for that step up to its
@@ -1117,9 +1117,10 @@ what stages two and three must keep.
     which show exactly the tick they stepped.
 11. **The pacing wait's wake.** Built: a finished tick wakes `HostWaits.Pace`,
     which resumes the open host step, in the headless loop and in the
-    windowed host's timer wait. The swap chain's own wait is not serviced
-    until [C0.6](engine-job-system.md#the-steps) puts it through the door, so
-    a host the swap chain paces resumes after produce and in its next step
+    windowed host's timer wait, and Direct3D 12's swap chain wait
+    (`HostWaits.PaceOn`). Vulkan's present wait is not serviced until
+    [C0.6](engine-job-system.md#the-steps) puts it through the door, so a
+    Vulkan host the swap chain paces resumes after produce and in its next step
     section. Check: with a tick longer than produce, a host step's ticks
     complete within one iteration, read from `host.frames`' steps per
     iteration.

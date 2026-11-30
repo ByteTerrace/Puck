@@ -22,10 +22,10 @@ namespace Puck.Abstractions.Waiting;
 /// subsystems. It takes the worker's <see cref="WaitConsumer"/>, which only that thread can mint.
 /// </para>
 /// <para>
-/// The pacer's wait is serviced (<see cref="Pace"/>): the pump thread sleeps on its deadline and on one wake event
-/// together and runs the work registered for it (<see cref="Serve"/>, a <see cref="WaitService"/>) each time the event
-/// is set, so work that completes between two iterations is taken up then rather than at the next one. Only that form
-/// services: a wait inside an iteration never re-enters a service, so a service runs only between a frame's present
+/// The pacer's wait is serviced (<see cref="Pace"/> on a timer's deadline, <see cref="PaceOn"/> on a swap chain's present
+/// queue): the pump thread sleeps on its deadline and on one wake event together and runs the work registered for it
+/// (<see cref="Serve"/>, a <see cref="WaitService"/>) each time the event is set, so work that completes between two
+/// iterations is taken up then rather than at the next one. Only those forms service: a wait inside an iteration never re-enters a service, so a service runs only between a frame's present
 /// and the next control phase.
 /// </para>
 /// <para>
@@ -272,9 +272,45 @@ public static class HostWaits {
 
             return;
         }
+        _ = Serviced(deadlineTimestamp: deadlineTimestamp, handle: null, precisionWaiter: precisionWaiter, ready: ready, served: served, time: time);
+    }
+    /// <summary>Waits for <paramref name="handle"/> to signal, at most until <paramref name="time"/> reads
+    /// <paramref name="deadlineTimestamp"/>, servicing the calling thread's registered work (<see cref="Serve"/>)
+    /// meanwhile as <see cref="Pace"/> does: the pacer's wait on a swap chain's present queue, which ends when the display
+    /// accepts the next frame rather than at a timer's deadline. The thread sleeps on the handle and the thread's wake
+    /// together, so a fence's completion or a client's offer is taken up within the wait and the frame starts as soon as
+    /// the handle signals. A signal taken is consumed, as <see cref="WaitHandle.WaitOne()"/> consumes it, and the handle is
+    /// tried before each service run, so a frame the display has accepted never waits for one. With nothing registered it
+    /// is one wait on the handle. It is not charged to the pump allowance: the deadline bounds it.</summary>
+    /// <param name="handle">The handle the wait ends on.</param>
+    /// <param name="deadlineTimestamp">The latest the wait lasts, as a <paramref name="time"/> timestamp; each service is
+    /// handed the time left before it.</param>
+    /// <param name="time">The host loop's clock.</param>
+    /// <returns><see langword="true"/> when the handle signaled before the deadline.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="handle"/> or <paramref name="time"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool PaceOn(WaitHandle handle, long deadlineTimestamp, TimeProvider time) {
+        ArgumentNullException.ThrowIfNull(argument: handle);
+        ArgumentNullException.ThrowIfNull(argument: time);
 
         var frequency = time.TimestampFrequency;
+
+        if ((CurrentSlot?.Served is not { } served) || (served.Count == 0)) {
+            var left = (deadlineTimestamp - time.GetTimestamp());
+
+            return handle.WaitOne(timeout: TimeSpan.FromSeconds(value: (Math.Max(val1: 0L, val2: left) / ((double)frequency))));
+        }
+        return Serviced(deadlineTimestamp: deadlineTimestamp, handle: handle, precisionWaiter: null, ready: null, served: served, time: time);
+    }
+    // The serviced wait both pacer forms share (Pace, PaceOn): runs the thread's services as the wait begins, then
+    // whenever its wake is set or the time a service asked for comes, sleeping between runs on the deadline and the wake
+    // together, and with `handle` on that too, which is tried before each run and ends the wait when it signals. Without a
+    // handle it sleeps on the precision waiter, or a millisecond at a time where the host offers none. Answers whether
+    // `handle` signaled; false without one, or when `ready` ended the wait after a run.
+    private static bool Serviced(ServedThread served, long deadlineTimestamp, TimeProvider time, IPrecisionWaiter? precisionWaiter, Func<bool>? ready, WaitHandle? handle) {
+        var frequency = time.TimestampFrequency;
         var wake = served.Wake;
+        var handles = ((handle is null) ? null : served.PairedWith(handle: handle));
         // The Stopwatch timestamp a service asked to run again by, and whether the services are due: at once as the
         // wait begins, since only a run tells when a service next wants one.
         var due = long.MaxValue;
@@ -284,12 +320,13 @@ public static class HostWaits {
             var remaining = (deadlineTimestamp - time.GetTimestamp());
 
             if (remaining <= 0L) {
-                return;
+                return (handle?.WaitOne(millisecondsTimeout: 0) ?? false);
             }
 
             if (serve) {
+                if (handle?.WaitOne(millisecondsTimeout: 0) == true) { return true; }
                 due = served.Run(deadlineTimestamp: deadlineTimestamp, time: time);
-                if (ready?.Invoke() == true) { return; }
+                if (ready?.Invoke() == true) { return false; }
                 serve = false;
 
                 continue;
@@ -309,7 +346,15 @@ public static class HostWaits {
                     sleep = until;
                 }
             }
-            if ((precisionWaiter is null) || !precisionWaiter.TryWait(duration: sleep, wake: wake, woken: out var woken)) {
+
+            bool woken;
+
+            if (handles is not null) {
+                var signaled = WaitHandle.WaitAny(waitHandles: handles, timeout: sleep);
+
+                if (signaled == 0) { return true; }
+                woken = (signaled == 1);
+            } else if ((precisionWaiter is null) || !precisionWaiter.TryWait(duration: sleep, wake: wake, woken: out woken)) {
                 woken = wake.WaitOne(millisecondsTimeout: 1);
             }
 
@@ -553,8 +598,16 @@ public static class HostWaits {
         private int m_first;
 
         public readonly AutoResetEvent Wake = new(initialState: false);
+        // The handles PaceOn waits on, the awaited handle first and the wake second, kept while the same handle is awaited;
+        // read and written only on the serving thread.
+        private WaitHandle[] m_paired = [];
 
         public int Count => Volatile.Read(location: ref m_services).Length;
+
+        public WaitHandle[] PairedWith(WaitHandle handle) {
+            if ((m_paired.Length != 2) || !ReferenceEquals(objA: m_paired[0], objB: handle)) { m_paired = [handle, Wake]; }
+            return m_paired;
+        }
 
         public WaitService Add(in WaitReason reason, Func<TimeSpan, TimeSpan?> service) {
             var added = new WaitService(reason: in reason, service: service, thread: this);

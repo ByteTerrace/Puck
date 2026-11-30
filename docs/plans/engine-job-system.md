@@ -1321,12 +1321,14 @@ and its operation, never of the file the wait sits in.
   (`HostWaits.Serve`, a `WaitService`), and GPU completion
   (`IGpuSubmissionFence.SignalOnCompletion`) and work arrival set that wake.
   A held frame's drive (`SdfGpuWork.Drive`) waits on the same wake through
-  the door, clipped to the pump's allowance. What C0.6 still owes is present
-  readiness: on Direct3D 12 the frame latency waitable is a handle the door
-  can wait on beside the work's wake, so the swap chain's wait is serviced
-  once it passes the door; Vulkan's present wait has no handle, so there the
-  service would run in slices between zero-timeout readiness polls, if the
-  streaming plan's reading shows the loss is worth them.
+  the door, clipped to the pump's allowance. On Direct3D 12 the swap chain's
+  wait passes the door: the frame latency waitable is waited on beside the
+  work's wake (`HostWaits.PaceOn`, from
+  `DirectXSurfaceCompositor.TryWaitForFrame`), so it is serviced as the timer
+  is. What C0.6 still owes is Vulkan's present wait, which has no handle, so
+  there the service would run in slices between zero-timeout readiness polls,
+  if the streaming plan's reading shows the loss is worth them, and
+  `BeginFrame`'s wait on the pacing deadline.
 - **Device-loss recovery is an operation.** `DeviceLossRecovery` keeps its loss
   across iterations instead of looping inside one: it makes one rebuild attempt
   an iteration once its backoff deadline has passed, the frame answers waiting

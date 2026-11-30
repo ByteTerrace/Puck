@@ -2650,13 +2650,12 @@ check; this packet holds the defects beside it.
   revision-aware retained-proof validation before sparse churn is enabled.
 
 - [medium] Background GPU work is serviced inside the host's timer wait and
-  not inside the swap chain's own (`ISwapChainPacing.TryWaitForFrame`) or a
-  present that blocks in the driver, so a Direct3D 12 host the swap chain
-  paces at two to four refreshes a present steps it at its pumps alone, and
-  the serialized lighting takes a job a frame there (Vulkan paces those
-  targets by the timer, which is serviced). The control plane's C0.6 puts the
-  Direct3D 12 frame latency waitable on the door. Step 3's slow-present
-  reading at `world.target 20` says how much is lost.
+  Direct3D 12's swap chain wait (`HostWaits.PaceOn`), but not inside Vulkan's
+  present wait (`VulkanRenderer.TryWaitForPresentQueue`, which has no handle)
+  or a present that blocks in the driver, so a Vulkan host the swap chain
+  paces at its display's rate steps it at its pumps alone: a job taken there
+  reaches the queue with the frame's batch and is answered at the next pump.
+  The control plane's C0.6 owns the Vulkan half.
 - [medium] Two parts of the lighting's device storage are still outside its
   reservation (`SdfLightingHold`): the ray-query structures
   (`SdfMeshProbeGpuWork.Rays.cs`, `SdfMeshTraceBottoms`), whose sizes only the

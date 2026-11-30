@@ -153,8 +153,13 @@ claimed by each of them, beside each client's own prefix (its two root words, to
 hierarchy, braid entries and instance records). Only new geometry gets uploaded. A
 worker packs the changed ranges into a bounded queue of
 `SdfGpuWork.UploadChunkBytes` blocks, and `SdfMeshProbeScenes.RecordOwed` copies
-about one block into whichever residency's upload opens next, in the order uploads
-were begun, a client's root words after its last chunk. No hierarchy serialization
+as many blocks as the presentation's upload allowance holds (`SdfGpuWork.UploadAllowance`,
+charged back as background payload, between one block and `SdfGpuWork.MostUploadJobBytes`)
+into whichever residency's upload opens next, in the order uploads were begun, a
+client's root words after its last chunk. Every probe query waits while a scene
+uploads, so a selection after a scene change waits about the change's bytes over
+the allowance in frames; `probe-scenes`' `largest-take` in `world.residency` shows
+what one upload carried. No hierarchy serialization
 runs on the frame thread. `SdfMeshProbeGpuWork.ServeSceneUpload` excludes queries
 during replacement and publishes once the upload carrying the root words has
 completed, freeing the old prefix and the geometries no claimant still claims. A

@@ -92,8 +92,14 @@ public sealed partial class SdfWorldTables {
         m_meshStoreCopies = m_meshStore.RecordOwed(client: this, commandBuffer: commandBuffer, readers: SdfMeshRegionStore.Readers, recorder: recorder);
         // The probe scenes' words ride the same door, under the same invariant: a probe job of any residency recorded
         // after this upload opens reads a region whose words and growth this upload carries, and no client publishes
-        // a root until the upload that carried it has completed (SdfMeshProbeScenes.Upload.Rooted).
-        m_probeSceneCopies = (m_meshStore.ProbeScenesIfCreated?.RecordOwed(commandBuffer: commandBuffer, readers: GpuStage.ComputeShader, recorder: recorder) ?? false);
+        // a root until the upload that carried it has completed (SdfMeshProbeScenes.Upload.Rooted). They take the
+        // presentation's upload allowance, as background payload does, so a scene change lands at that rate.
+        if (m_meshStore.ProbeScenesIfCreated is { } scenes) {
+            m_probeSceneCopies = scenes.RecordOwed(commandBuffer: commandBuffer, mostBytes: m_gpuWork.UploadAllowance, readers: GpuStage.ComputeShader, recorder: recorder, takenBytes: out var taken);
+            m_gpuWork.ChargeUpload(bytes: taken);
+        } else {
+            m_probeSceneCopies = false;
+        }
     }
     // Whether the open upload's recording carries the probe scenes' owed copies (SdfMeshProbeScenes.RecordOwed).
     private bool m_probeSceneCopies;

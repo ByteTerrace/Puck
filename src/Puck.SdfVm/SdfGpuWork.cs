@@ -284,8 +284,10 @@ public sealed class SdfGpuWorkDeferredException : Exception {
 /// slot it did not take.</para>
 /// <para>Invariant: a job's completion wakes the host's wait. One door submits a job (the service's own submit), and it
 /// asks the slot's fence for the wake as it does, so a job cannot be in flight without one; the wake may come early or
-/// twice, and a step reads the fences either way. It stops at the host: a thread that never paces (a host with no
-/// pacer wait, a swap chain's own wait or a blocked present) steps the work at its frame's pumps alone.</para>
+/// twice, and a step reads the fences either way. It stops at the host: a thread that never paces in a serviced wait
+/// (<see cref="HostWaits.Pace"/>, or <see cref="HostWaits.PaceOn"/> on Direct3D 12's frame-latency waitable; not Vulkan's
+/// present wait, which has no handle, nor a blocked present) steps the work at its frame's pumps alone, and a job taken
+/// at a pump reaches the queue only with the frame's batch.</para>
 /// <para>Invariant: a job's resources retire only after the device timeline passes their last use. Admission
 /// requires the tables' frame queue, so its checkpoint covers every background submission too. Pending copies remain
 /// explicit holds in the tables' retirement door. Ring-slot rewrites independently wait the jobs reading that slot
@@ -514,6 +516,16 @@ public sealed class SdfGpuWork : IDisposable {
     /// <summary>Gets the frames the presentation has passed (<see cref="SdfGpuWorkBudget.FramesPassed"/>), by which a
     /// client counts the frames a job's round trip spans. Safe to read from any thread.</summary>
     public long FramesPassed => m_budget.FramesPassed;
+    /// <summary>Gets the most host payload bytes the presentation's background uploads may stage now
+    /// (<see cref="SdfGpuWorkBudget.UploadAllowance"/>), which payload a frame's own upload carries for background work
+    /// (the probe scenes' words) is taken within. Safe to read from any thread.</summary>
+    public int UploadAllowance => m_budget.UploadAllowance;
+    /// <summary>Charges host payload bytes staged for background work outside a job (<see cref="UploadAllowance"/>) to the
+    /// presentation's upload budget.</summary>
+    /// <param name="bytes">The bytes staged.</param>
+    public void ChargeUpload(long bytes) {
+        if (bytes > 0L) { m_budget.ChargeUpload(bytes: bytes); }
+    }
 
     /// <summary>Weighs the service's draw on the presentation's budget by its residency's share of the display's pixels
     /// (<see cref="SdfGpuWorkBudget.Weigh"/>): two services that both have work divide the budget by their weights.</summary>

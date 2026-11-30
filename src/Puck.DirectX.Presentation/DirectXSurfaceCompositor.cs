@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
+using Puck.Abstractions.Waiting;
 using Puck.Abstractions.Windowing;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interop;
@@ -133,6 +134,9 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
     private bool m_presentTimingAvailable;
     // The swap chain's frame-latency waitable HANDLE; null before creation.
     private HANDLE m_frameLatencyWaitable;
+    // The waitable as a managed handle, which the host's serviced wait sleeps on beside its wake (HostWaits.PaceOn); null
+    // while no waitable exists.
+    private BorrowedWaitHandle? m_frameLatencyWaitHandle;
     // Whether a wait on the waitable has returned since the last present: the waitable is a semaphore counting the frames
     // the queue accepts, so each present takes exactly one wait, whichever of TryWaitForFrame and BeginFrame makes it.
     private bool m_frameAccepted;
@@ -170,7 +174,8 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
 
     /// <summary>Selects the display refreshes each following Vsync present waits for, then blocks until the swap chain's
     /// frame-latency waitable accepts another frame: until at most one presented frame is still queued, or
-    /// 100 milliseconds have passed.</summary>
+    /// 100 milliseconds have passed. The wait services the calling thread's registered work meanwhile
+    /// (<see cref="HostWaits.PaceOn"/>), as the host's timer wait does.</summary>
     /// <param name="refreshesPerPresent">The refreshes each present waits for, at most
     /// <see cref="ISwapChainPacing.MaxRefreshesPerPresent"/>; zero asks for no pacing.</param>
     /// <returns><see langword="true"/> when the waitable paced this iteration; <see langword="false"/> when no pacing was
@@ -201,7 +206,7 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
             return false;
         }
 
-        return WaitForFrameAccepted();
+        return WaitForFrameAccepted(serviced: true);
     }
 
     /// <summary>Gets what the swap chain presents, its format and color space, or <see langword="null"/> while no swap
@@ -583,19 +588,31 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
     // the inter-sample delta, so the constant offset cancels. A timeout (stalled/occluded pipeline) reports no sample.
     // A waitable swap chain starts signaled (its initial latency credit), so the first wait returns before any present;
     // consumers read m_lastPresentCount as a delta, so that one sample is harmless.
-    private bool WaitForFrameAccepted() {
+    // With `serviced`, the wait is the host's pacer wait between a present and the next iteration (TryWaitForFrame): it
+    // services the pump thread's registered work while it sleeps (HostWaits.PaceOn), so background GPU work that
+    // completes or is offered while the display holds the next frame back is taken up then, not at the next frame's pump.
+    // A wait inside an iteration (BeginFrame) services nothing.
+    private bool WaitForFrameAccepted(bool serviced = false) {
         if (m_frameLatencyWaitable.IsNull) {
             return false;
         }
 
-        var wait = PInvoke.WaitForSingleObject(
-            dwMilliseconds: FrameLatencyWaitTimeoutMilliseconds,
-            hHandle: m_frameLatencyWaitable
-        );
+        if (serviced && (m_frameLatencyWaitHandle is { } handle)) {
+            m_frameAccepted = HostWaits.PaceOn(
+                deadlineTimestamp: (Stopwatch.GetTimestamp() + ((FrameLatencyWaitTimeoutMilliseconds * Stopwatch.Frequency) / 1000L)),
+                handle: handle,
+                time: TimeProvider.System
+            );
+        } else {
+            var wait = PInvoke.WaitForSingleObject(
+                dwMilliseconds: FrameLatencyWaitTimeoutMilliseconds,
+                hHandle: m_frameLatencyWaitable
+            );
 
-        // WAIT_OBJECT_0 == 0: the waitable was signaled (a present retired). Compared numerically to avoid taking a
-        // dependency on the WAIT_EVENT enum's namespace, which this project does not surface from its CsWin32 reference.
-        m_frameAccepted = (((uint)wait) == 0u);
+            // WAIT_OBJECT_0 == 0: the waitable was signaled (a present retired). Compared numerically to avoid taking a
+            // dependency on the WAIT_EVENT enum's namespace, which this project does not surface from its CsWin32 reference.
+            m_frameAccepted = (((uint)wait) == 0u);
+        }
 
         if (TimesFromWaitable) {
             if (m_frameAccepted) {
@@ -656,6 +673,13 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
 
         // The frame-latency waitable is owned by the caller (per GetFrameLatencyWaitableObject), so close it after the
         // swap chain that produced it is released.
+        CloseFrameLatencyWaitable();
+    }
+    // Closes the frame-latency waitable and lets go of the managed handle the host's serviced wait sleeps on, which never
+    // closes it; the pump thread that waits on both is the one that closes them, so no wait is under way.
+    private void CloseFrameLatencyWaitable() {
+        m_frameLatencyWaitHandle?.Dispose();
+        m_frameLatencyWaitHandle = null;
         if (!m_frameLatencyWaitable.IsNull) {
             _ = PInvoke.CloseHandle(hObject: m_frameLatencyWaitable);
             m_frameLatencyWaitable = default;
@@ -763,14 +787,12 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
 
                 // Cap the queue and take the waitable the host paces off. Closing any prior handle keeps a
                 // re-created swap chain leak-free.
-                if (!m_frameLatencyWaitable.IsNull) {
-                    _ = PInvoke.CloseHandle(hObject: m_frameLatencyWaitable);
-                    m_frameLatencyWaitable = default;
-                }
+                CloseFrameLatencyWaitable();
 
                 // CsWin32 generates this as a friendly void overload that throws on a failing HRESULT.
                 sc3->SetMaximumFrameLatency(MaxLatency: MaximumFrameLatency);
                 m_frameLatencyWaitable = sc3->GetFrameLatencyWaitableObject();
+                m_frameLatencyWaitHandle = (m_frameLatencyWaitable.IsNull ? null : new BorrowedWaitHandle(handle: (nint)m_frameLatencyWaitable.Value));
             } finally {
                 _ = ((IUnknown*)sc1)->Release();
             }
