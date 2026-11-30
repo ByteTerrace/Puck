@@ -285,7 +285,10 @@ and the legs it stands on, and `LawRegistry.cs` (with its per-family partials)
 binds each id to the code that runs it. Member coverage is declared in those rows and waivers live in `Coverage.cs`.
 
 **The quick check: one command.** It is the cheapest way to see a change under
-`src/Puck.Maths` working, whichever wing it touched:
+`src/Puck.Maths` working, whichever wing it touched. The whole run is the
+lead's batch pass; a lane runs one law its brief names
+(`--explicit on --filter-display-name '<law-id>*'`) and otherwise files the run
+as a verification request ([Verify](../SKILL.md#verify)):
 
 ```text
 dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release -nodeReuse:false
