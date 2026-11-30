@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting.Telemetry;
 using Puck.Shaders;
@@ -20,7 +21,9 @@ namespace Puck.World;
 /// <param name="probe">The optional live render root.</param>
 /// <param name="deviceProfile">The optional device profile, whose adapter name selects the adapter to read.</param>
 /// <param name="settings">The optional render settings, which state the render scale in force.</param>
-public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDeviceProfileState? deviceProfile = null, WorldRenderSettings? settings = null) : IDisposable {
+/// <param name="measurement">The source of the World's settled measurement state, asked when printing or capturing;
+/// <see langword="null"/> prints <see cref="MeasurementState.Unknown"/>.</param>
+public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDeviceProfileState? deviceProfile = null, WorldRenderSettings? settings = null, Func<IMeasurementState?>? measurement = null) : IDisposable {
     /// <summary>The time between adapter readings; short enough that a window of a few dozen frames holds some.</summary>
     public static readonly TimeSpan AdapterSampleInterval = TimeSpan.FromMilliseconds(milliseconds: 100);
 
@@ -94,6 +97,17 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         ((Volatile.Read(location: ref m_adapter) is { } adapter) && (adapter.Latest?.GraphicsClockMhz is { } clock and > 0.0) && (adapter.Info.MaxGraphicsClockMhz is { } ceiling and > 0.0))
             ? Math.Min(val1: 1.0, val2: (clock / ceiling))
             : null;
+    /// <summary>Names when the adapter's latest measured graphics clock sits below
+    /// <see cref="AdapterTelemetrySummary.HeldClockFraction"/> of its ceiling, or <see langword="null"/> when at speed
+    /// or no clock reading is available.</summary>
+    /// <returns>The low-clock reason, or <see langword="null"/>.</returns>
+    public string? LowClockReason() =>
+        ((Volatile.Read(location: ref m_adapter) is { } adapter) &&
+            (adapter.Latest?.GraphicsClockMhz is { } clock and > 0.0) &&
+            (adapter.Info.MaxGraphicsClockMhz is { } ceiling and > 0.0) &&
+            ((clock / ceiling) < AdapterTelemetrySummary.HeldClockFraction))
+            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"gpu-clock {clock:0}/{ceiling:0} MHz ({(clock / ceiling):P0})")
+            : null;
 
     /// <summary>Copies each node's closing submission window, including the overlay pass, into a report.</summary>
     /// <returns>A detached report with explicit availability.</returns>
@@ -131,6 +145,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         }
         return new JsonObject {
             ["state"] = !Available ? "absent" : measured ? "present" : "unmeasured",
+            ["settled"] = MeasurementState.Stamp(state: measurement?.Invoke()),
             ["coverage"] = "the render graph's latest frames, a frame a pass did not render counting as zero",
             ["window"] = Puck.Shaders.ShaderPipelineRenderNode.TimingWindow,
             ["nodes"] = nodes,
@@ -273,7 +288,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <summary>Describes the latest completed queue spans.</summary>
     /// <returns>The diagnostic readout.</returns>
     public string DescribeTimeline() {
-        var text = new StringBuilder(value: $"[world.gpu-timing timeline: {DemandState}");
+        var text = new StringBuilder(value: $"[world.gpu-timing timeline: {DemandState} {MeasurementState.Stamp(state: measurement?.Invoke())}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var spans = new List<(string Name, double Start, double End, double Sum)>();
@@ -323,7 +338,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <summary>Describes each pass's rolling timestamp window.</summary>
     /// <returns>The diagnostic readout.</returns>
     public string Describe() {
-        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow}");
+        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: WindowFrames(runtime: runtime)));
@@ -435,7 +450,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// total. A node whose passes measured nothing in the window is counted, not listed.</summary>
     /// <returns>The diagnostic readout.</returns>
     public string DescribeSummary() {
-        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow}");
+        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var rows = new List<(string Name, double PerFrameMs, int Passes, int Samples, int Frames)>();

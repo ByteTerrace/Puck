@@ -644,7 +644,14 @@ public static class WorldBootComposition {
         // world.grid/world.snap move a seat's editor state; world.place/.nudge/.turn edit placements through the
         // same section upsert and window guard world.row.set uses.
         services.AddSingleton<ICommandModule, WorldEditorCommandModule>();
-        services.AddSingleton<WorldGpuTiming>();
+        services.AddSingleton(implementationFactory: static sp => new WorldGpuTiming(
+            probe: sp.GetService<WorldRenderProbe>(),
+            deviceProfile: sp.GetService<WorldDeviceProfileState>(),
+            settings: sp.GetService<WorldRenderSettings>(),
+            measurement: () => sp.GetService<Puck.Abstractions.Counting.IMeasurementState>()
+        ));
+        services.AddSingleton<WorldMeasurementState>();
+        services.AddSingleton<Puck.Abstractions.Counting.IMeasurementState>(implementationFactory: static sp => sp.GetRequiredService<WorldMeasurementState>());
         services.AddSingleton<ICommandModule, WorldInspectionCommandModule>();
         // The contact/solidity verb surface — world.collision.probe/.status and the world.contacts read. Authoring
         // the field or a kit's collider goes through world.row.set collision/world.row.set kits.
@@ -798,6 +805,7 @@ public static class WorldBootComposition {
                 stillSamples: ((sp.GetService<PresentPacingControl>() is { } pacing)
                     ? (Func<int>)(() => (pacing.TickLocked ? ((int)SdfWorldPackage.ConvergedRenders) : 0))
                     : null),
+                measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>(),
                 worldFile: Path.GetFileName(path: sp.GetRequiredService<WorldDefinitionSource>().SourcePath)
             );
         });
@@ -1076,7 +1084,8 @@ public static class WorldBootComposition {
             () => sp.GetRequiredService<TextCommandSource>(),
             sp.GetRequiredService<WorldCaptureScheduler>(),
             sp.GetService<WorldRenderProbe>(),
-            () => Path.GetFullPath(path: sp.GetRequiredService<WorldDefinitionSource>().SourcePath)
+            () => Path.GetFullPath(path: sp.GetRequiredService<WorldDefinitionSource>().SourcePath),
+            measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>()
         ));
         services.AddSingleton<ICommandModule>(implementationFactory: static sp => sp.GetRequiredService<WorldControlCommandModule>());
 
@@ -1172,7 +1181,8 @@ public static class WorldBootComposition {
             senses: sp.GetRequiredService<Puck.World.Client.WorldSeatSenses>(),
             deviceProfile: sp.GetRequiredService<WorldDeviceProfileState>(),
             host: sp.GetRequiredService<WorldHostSettings>(),
-            gpuWork: sp.GetService<IGpuWorkRegistry>()
+            gpuWork: sp.GetService<IGpuWorkRegistry>(),
+            measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>()
         ));
         services.AddSingleton<WorldDiagnostics>();
         services.AddSingleton<WorldDiagnosticOverlay>();

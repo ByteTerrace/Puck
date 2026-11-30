@@ -1,3 +1,4 @@
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Presentation;
 using Puck.Commands;
 using Puck.World.Client;
@@ -30,7 +31,7 @@ namespace Puck.World;
 /// cannot is a caller being lied to.
 /// <para>Registered in every boot shape so the command vocabulary stays stable; its presentation dependencies are
 /// optional and handlers refuse by name when unavailable.</para></remarks>
-internal sealed class WorldUiCommandModule(IServerLink link, WorldCaptureScheduler captureScheduler, WorldRenderProbe? renderProbe = null, WorldBindingBarControl? bindingBarControl = null, WorldCrossingCapture? crossingCapture = null, WorldStateRoot? stateRoot = null, WorldViewComposer? composer = null) : ICommandModule {
+internal sealed class WorldUiCommandModule(IServerLink link, WorldCaptureScheduler captureScheduler, WorldRenderProbe? renderProbe = null, WorldBindingBarControl? bindingBarControl = null, WorldCrossingCapture? crossingCapture = null, WorldStateRoot? stateRoot = null, WorldViewComposer? composer = null, IMeasurementState? measurement = null) : ICommandModule {
     /// <summary>The binding-bar visibility and read-back verb.</summary>
     public const string BindingBarCommand = "world.binding-bar";
     private static readonly CommandForms WorldBindingBarForms = CommandForms.Of(verb: "world.binding-bar", "[on|off|auto] [player]", "[player]");
@@ -212,7 +213,7 @@ internal sealed class WorldUiCommandModule(IServerLink link, WorldCaptureSchedul
         _ = request.Completion.ContinueWith(
             continuationAction: static (completed, state) => Console.Error.WriteLine(value: ((completed.Result.Error is { } error)
                 ? $"[capture] refused {state}: {error.Message}"
-                : PresentedFrameReport.Format(frames: completed.Result.Presented, region: completed.Result.Region))),
+                : PresentedFrameReport.Format(frames: completed.Result.Presented, region: completed.Result.Region, measurementStamp: completed.Result.MeasurementStamp))),
             scheduler: TaskScheduler.Default,
             state: path
         );
@@ -298,7 +299,9 @@ internal sealed class WorldUiCommandModule(IServerLink link, WorldCaptureSchedul
                     return CommandResult.Error(output: $"[world.screenshot: could not create the target directory ({exception.Message})]");
                 }
 
-                var request = new FrameCaptureRequest(path: path);
+                var request = new FrameCaptureRequest(path: path) {
+                    Measurement = measurement,
+                };
 
                 _ = request.Completion.ContinueWith(
                     continuationAction: static (completed, state) => {

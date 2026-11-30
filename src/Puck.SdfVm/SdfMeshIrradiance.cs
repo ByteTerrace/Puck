@@ -910,6 +910,24 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         return ((SettlingTerms(names: names) != SdfMeshSettling.None) ? string.Join(separator: ',', values: names) : "none");
     }
+    /// <summary>Names what keeps this irradiance volume from being at rest for measurement: every active settling term
+    /// (<see cref="SettlingNow"/>) and any background history fill running or owed; <see langword="null"/> when at
+    /// rest. Safe to read from any thread.</summary>
+    /// <returns>The active terms separated by <c>,</c>, or <see langword="null"/>.</returns>
+    public string? MeasurementPending() {
+        lock (m_gate) {
+            var names = new List<string>();
+
+            _ = SettlingTerms(names: names);
+            if (m_filling && (m_worker is { IsCompleted: false })) {
+                names.Add(item: "history-fill");
+            } else if (m_historyOwed) {
+                names.Add(item: "history-fill-owed");
+            }
+
+            return ((names.Count > 0) ? string.Join(separator: ',', values: names) : null);
+        }
+    }
 
     /// <summary>Gets whether the volume's background work is computing on the host: a scene build runs, or the worker runs
     /// while its probe service waits on no answer from the device. A frame driven while this holds advances nothing the

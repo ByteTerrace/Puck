@@ -141,11 +141,14 @@ public sealed partial class WorldBenchmarkCommandModule {
 
     // Writes the run's report and frames, whole or partial, and answers with the summary it also narrates on standard error.
     private CommandResult Finish(string? reason, int dropped, HostFrameRecording? recording) {
+        var settledStamp = Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement);
         var text = new StringBuilder();
         var report = new JsonObject {
             ["schema"] = "puck.benchmark.run.v2",
             ["route"] = m_route,
             ["routeIdentity"] = m_routeIdentity,
+            ["settled"] = settledStamp,
+            ["settledAtStart"] = ((m_chapters.Count > 0) ? m_chapters[0].SettledAtBegin : null),
             ["complete"] = (reason is null),
             ["ended"] = (reason ?? "the last chapter ended"),
             ["entry"] = m_entry,
@@ -175,7 +178,7 @@ public sealed partial class WorldBenchmarkCommandModule {
 
         gpuTiming?.RequireRecording(false);
 
-        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"[world.benchmark: '{m_route}' {((reason is null) ? "finished" : $"ended early ({reason}; {dropped} armed line(s) dropped)")}; {m_entry}");
+        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"[world.benchmark: '{m_route}' {((reason is null) ? "finished" : $"ended early ({reason}; {dropped} armed line(s) dropped)")}; {settledStamp}; {m_entry}");
         if (report["preparation"] is JsonObject prepared) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"; {prepared["what"]} prepared in {prepared["seconds"]!.GetValue<double>():0.0} s before the run, outside its frames");
         }
@@ -273,6 +276,8 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["ticksShed"] = chapter.Shed,
             ["firstIteration"] = chapter.BeginIndex,
             ["endIteration"] = chapter.EndIndex,
+            ["settledAtBegin"] = chapter.SettledAtBegin,
+            ["settledAtEnd"] = chapter.SettledAtEnd,
         };
 
         if (chapter.Driven) {
