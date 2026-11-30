@@ -13,8 +13,9 @@
 #include "../shade/sdf-environment.hlsli"
 #include "../shade/sdf-surface-shading.hlsli"
 #if defined(SDF_VIEWS_PASS) && !defined(SDF_VIEWS_BINNED)
-groupshared uint sdfViewsClusterLights[2u * SDF_MAX_CLUSTER_LIGHTS];
-#define SDF_CLUSTER_LIGHTS_BUFFER sdfViewsClusterLights
+// The tile's near and far cluster lists lie at the start of its group memory (sdf-views-tile.hlsli).
+#include "sdf-views-tile.hlsli"
+#define SDF_CLUSTER_LIGHTS_BUFFER sdfViewsTile
 #endif
 #include "../shade/sdf-light.hlsli"
 #include "../isa/sdf-shade.hlsli"

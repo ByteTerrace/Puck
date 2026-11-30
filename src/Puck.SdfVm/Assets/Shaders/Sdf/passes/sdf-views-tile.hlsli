@@ -1,0 +1,50 @@
+// The group memory of a views tile: one array of words that a kernel deciding its 8x8 tile itself (the views filter pass,
+// and an unsplit views kernel) lends to each of its phases in turn, so the group holds the largest phase's words rather
+// than every phase's at once. Group memory is what bounds how many of these groups an SM keeps resident, and each phase
+// is dead before the next begins:
+//
+// - the edge search (sdfViewsSearchEdges): the tile of the group's pixels with the search's reach of apron on every side,
+//   four words an entry, then the line masks the seeding writes and the word saying whether any pair seeded;
+// - the filter (sdfViewsFilter): the window its 4x4 taps read, the group's pixels with two before and one after,
+//   as positions with occlusion, normals, and K and tint words;
+// - the light lists (sdfViewsTileLights): the near and far cluster lists, which an unsplit kernel's light walk reads to
+//   the end, and the light stage's scans past them.
+//
+// Every phase that writes the array ends at a group barrier after its last read, so the next phase may write at once;
+// only those phases name the array.
+#ifndef PASSES_SDF_VIEWS_TILE_HLSLI
+#define PASSES_SDF_VIEWS_TILE_HLSLI
+
+#define SDF_VIEWS_TILE_LANES (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)
+
+// The edge search's tile and its seeds' masks: each line of the tile (a row, then a column) holds one mask a class of the
+// pairs along it that jump, bit i for the pair of entries i and i + 1 (sdf-views-filter.hlsli).
+#define SDF_VIEWS_EDGE_TILE_EDGE (SDF_VISIBILITY_GROUP_EDGE + (2u * SDF_EDGE_REACH))
+#define SDF_VIEWS_EDGE_TILE_ENTRIES (SDF_VIEWS_EDGE_TILE_EDGE * SDF_VIEWS_EDGE_TILE_EDGE)
+#define SDF_VIEWS_EDGE_ENTRY_WORDS 4u
+#define SDF_VIEWS_EDGE_WORDS 6u
+#define SDF_VIEWS_EDGE_MASKS ((2u * SDF_VIEWS_EDGE_TILE_EDGE) * SDF_VIEWS_EDGE_WORDS)
+#define SDF_VIEWS_EDGE_MASK_BASE (SDF_VIEWS_EDGE_ENTRY_WORDS * SDF_VIEWS_EDGE_TILE_ENTRIES)
+#define SDF_VIEWS_EDGE_SEEDED_WORD (SDF_VIEWS_EDGE_MASK_BASE + SDF_VIEWS_EDGE_MASKS)
+#define SDF_VIEWS_EDGE_PHASE_WORDS (SDF_VIEWS_EDGE_SEEDED_WORD + 1u)
+
+// The filter's window: a position and occlusion (four words) and a normal (four words) an entry, then its K and tint
+// words side by side.
+#define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 3u)
+#define SDF_VIEWS_FILTER_WINDOW_ENTRIES (SDF_VIEWS_FILTER_WINDOW_EDGE * SDF_VIEWS_FILTER_WINDOW_EDGE)
+#define SDF_VIEWS_FILTER_NORMAL_BASE (4u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
+#define SDF_VIEWS_FILTER_SHADOW_BASE (8u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
+#define SDF_VIEWS_FILTER_PHASE_WORDS (10u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
+
+// The light lists: the near list, then the far list, then the scans' two buffers.
+#define SDF_VIEWS_LIGHT_SCAN_BASE (2u * SDF_MAX_CLUSTER_LIGHTS)
+#define SDF_VIEWS_LIGHT_PHASE_WORDS (SDF_VIEWS_LIGHT_SCAN_BASE + (2u * SDF_VIEWS_TILE_LANES))
+
+#define SDF_VIEWS_TILE_MAX(a, b) (((a) > (b)) ? (a) : (b))
+#define SDF_VIEWS_TILE_WORDS SDF_VIEWS_TILE_MAX(SDF_VIEWS_EDGE_PHASE_WORDS, SDF_VIEWS_TILE_MAX(SDF_VIEWS_FILTER_PHASE_WORDS, SDF_VIEWS_LIGHT_PHASE_WORDS))
+
+#if defined(SDF_VIEWS_PASS) && !defined(SDF_VIEWS_BINNED)
+groupshared uint sdfViewsTile[SDF_VIEWS_TILE_WORDS];
+#endif
+
+#endif
