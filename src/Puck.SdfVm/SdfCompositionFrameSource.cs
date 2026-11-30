@@ -588,8 +588,20 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 var start = m_slotBases[index];
                 var count = Math.Min(val1: emitter.DynamicSlotCount, val2: (m_transforms.Length - start));
 
-                if ((count > 0) && !m_transforms.AsSpan(start: start, length: count).SequenceEqual(other: m_ledgerTransforms.AsSpan(start: start, length: count))) {
-                    SdfCadenceMoves.Note(input: $"emitter.{emitter.GetType().Name}[{start}+{emitter.DynamicSlotCount}]");
+                if (count > 0) {
+                    var now = m_transforms.AsSpan(start: start, length: count);
+                    var before = m_ledgerTransforms.AsSpan(start: start, length: count);
+
+                    if (!now.SequenceEqual(other: before)) {
+                        // Whether the slice moved whole or a few slots did names where the repack's cost sits.
+                        var changed = 0;
+
+                        for (var slot = 0; (slot < count); slot++) {
+                            changed += ((now[slot] != before[slot]) ? 1 : 0);
+                        }
+
+                        SdfCadenceMoves.Note(input: $"emitter.{emitter.GetType().Name}[{start}+{emitter.DynamicSlotCount}] changed={((changed <= 8) ? changed.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}");
+                    }
                 }
             }
         } else {
