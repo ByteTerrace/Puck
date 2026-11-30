@@ -1,6 +1,6 @@
 // The standard's ship as rows of a world: its `fly` program, its `ship` kit, the pilot's camera and the skiff's
-// prototype and look (../standard/ship.puck), at the debug world's tuning. The debug world imports it for the ship on its launch field
-// (launch.puck) and the moon for the ship that arrives (craft-form.puck), so the two fly one ship.
+// prototype and look (../standard/ship.puck), at the debug world's tuning. The launch field and the worlds that receive
+// the ship import these rows so the same kit and look follow it across a seam.
 
 import "../standard/ship"
 
@@ -8,6 +8,23 @@ shipFlight()
 shipSpace()
 shipCamera()
 shipLook()
+
+// Noclip or craft-form supplies the other values of the same selectors.
+kits {
+  assignment {
+    select [
+      { name: "form", bodyState: "form", cases [{ value: 4, row: "ship" }, { value: 5, row: "ship-space" }] }
+    ]
+  }
+}
+
+looks {
+  assignment {
+    select [
+      { name: "form", bodyState: "form", cases [{ value: 4, row: "ship" }, { value: 5, row: "ship" }] }
+    ]
+  }
+}
 
 // The skiff, which the importing world places and selects by name.
 exports {

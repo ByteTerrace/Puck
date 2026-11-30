@@ -25,7 +25,8 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
         Heading: 0.25f,
         Index: index,
         Kit: 1,
-        Look: 2,
+        // Past one byte, so a look index that narrowed on the wire would fail every round trip here.
+        Look: 300,
         Orientation: Quaternion.Identity,
         PlacementId: "placed/one",
         Position: new Vector3(x: index, y: 1f, z: 2f),

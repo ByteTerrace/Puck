@@ -28,6 +28,7 @@ import "../standard/stars"
 import "../standard/visitors"
 // A ship that crosses the sky seam is a ship here: the craft register and the selectors that read it.
 import "craft-form"
+import "ship-rows"
 
 // The moon draws no HUD panels; controls.puck supplies its cursor.
 hud {

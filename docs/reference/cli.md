@@ -3233,10 +3233,10 @@ every content search in this repo through the checkout's own `puck search` build
 (`--route`, optionally the chapters whose names start with `--chapter`) is either the name of a `routes` row of the
 world's document, each chapter a list of places to go to and how that the route's seat program plays through the seat's
 own controls, or a `.puck` source whose `test` blocks are the chapters, each block's `when` lines a controller program
-and its `expect` lines its arrival. Without `--route` the verb runs the standing set, one World per leg: the debug route
-on each backend followed by the moon round trip in the same World, the debug route against a listening World it starts
-on this machine, and the debug route on four seats; a leg whose dependency the World lacks is reported unrun with the
-World's own reason (`unrun` in the report). The verb boots a fresh World paused before its first tick (`--paused`), waits
+and its `expect` lines its arrival. The default world is `worlds/debug/gallery-root.puck`. Without `--route` it plays
+`gallery-quick` and `gallery` on each backend, one fresh World per route. An explicit debug package uses its standing
+set of debug, moon, remote and four-seat legs. A leg whose dependency the World lacks reports its reason (`unrun`
+in the report). The verb boots a fresh World paused before its first tick (`--paused`), waits
 for the renderer with authority held, sends the in-game verb `world.benchmark run` and resumes. The World plays the route
 itself, as a `timedemo` does, arming each chapter's rows through the seat's own ingress at ticks it computes from the
 run's start; the verb is the launcher and the comparer, holds no copy of the route and pins no steps. Every process uses
@@ -3244,16 +3244,15 @@ run's start; the verb is the launcher and the comparer, holds no copy of the rou
 
 ```sh
 puck benchmark
-puck benchmark --route debug --backend directx --remote local
+puck benchmark --route gallery-quick --backend directx
 puck benchmark --world worlds/minimal --route walk --remote local --headless
-puck benchmark --world-artifact <player install>/Puck.World.dll --world <player install>/worlds/debug --cache-dir <player install>/cache
+puck benchmark --world-artifact <player install>/Puck.World.dll --world <player install>/worlds/debug/gallery-root.puck --cache-dir <player install>/cache
 puck benchmark fold <state directory>/benchmarks/<run>/run.json
-puck benchmark --route debug --loops 2 --backend directx vulkan
-puck benchmark --route seams --chapter 'the valley, dash' --backend directx vulkan
-puck benchmark --route seams --chapter 'the garden painting' --loops 3 --at 120
-puck benchmark --headless --route seams --chapter 'the lift, walk' --output artifacts/benchmark
-puck benchmark --route seams --chapter 'the lift, walk' --against artifacts/benchmark/<earlier run id>
-puck benchmark --headless --route worlds/debug/free-camera-tests.puck
+puck benchmark --route gallery-quick --loops 2 --backend directx vulkan
+puck benchmark --route gallery-quick --chapter 'tree barrier' --backend directx vulkan
+puck benchmark --route gallery-quick --chapter 'arcade at night' --loops 3 --at 120
+puck benchmark --headless --route gallery --output artifacts/benchmark
+puck benchmark --route gallery-quick --against artifacts/benchmark/<earlier run id>
 puck benchmark compare <baseline report.json or directory> <candidate report.json or directory> [--all] [--json]
 ```
 

@@ -313,7 +313,10 @@ row refines the union — the explicit resolution, since
 the importing file's own body always wins the final override regardless of what the imports disagreed on. Two
 imports agreeing on a value (typically because they share a common ancestor somewhere in their own basis/import
 graphs — a shared basis diamond) never collide; only a genuine disagreement, which can only arise from each side's
-own authored content actually diverging, refuses. An empty list an import authors holds no row to collide with, so
+own authored content actually diverging, refuses. Sibling imports combine a kit or look selector's `cases` by
+register `value`. If two imports map the same value to different rows, composition refuses and names both imports.
+An ordinary overlay supplies the complete mapping when it authors `cases`, since it can change the register.
+An empty list an import authors holds no row to collide with, so
 it merges with a sibling's rows rather than refusing (the debug world's `devices.puck` authors `hud { panels [] }`
 beside the addons' panels). See `WorldDocumentBasis.TryMergeImports`'s remarks for the exact recursive algorithm.
 

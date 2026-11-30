@@ -882,7 +882,7 @@ public sealed partial class SdfProgramBuilder {
             );
         }
     }
-    private static void RequireNonNegative(float value, string paramName, string subject) {
+    internal static void RequireNonNegative(float value, string paramName, string subject) {
         if (
             !float.IsFinite(f: value) ||
             (value < 0f)
@@ -893,7 +893,7 @@ public sealed partial class SdfProgramBuilder {
             );
         }
     }
-    private static void RequireUnitRange(float value, string paramName, string subject) {
+    internal static void RequireUnitRange(float value, string paramName, string subject) {
         if (
             !float.IsFinite(f: value) ||
             (value < 0f) ||
@@ -917,7 +917,7 @@ public sealed partial class SdfProgramBuilder {
             );
         }
     }
-    private static void RequireNonNegative(Vector3 value, string paramName, string subject) {
+    internal static void RequireNonNegative(Vector3 value, string paramName, string subject) {
         if (
             !VectorFunctions.IsFinite(vector: value) ||
             (value.X < 0f) ||

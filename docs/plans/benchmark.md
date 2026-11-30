@@ -12,7 +12,7 @@ evidence is taken as a player takes it
 never by pixel equality with a previous build's stills.
 
 This memo designs the benchmark as one player-facing feature with one owner:
-a fixed route through the debug world, played in real time by one command and
+fixed routes through the gallery and debug world, played in real time by one command and
 one in-game verb, watched live, reported per chapter, and comparable across
 builds by frame-time statistics, counters and motion artifacts. Its design
 review's findings are answered [below](#the-reviews-findings). Its player, live
@@ -39,14 +39,24 @@ puck lease quiet --wait 600 -- puck benchmark
 puck benchmark compare <earlier report directory> <this report directory>
 ```
 
-Without `--route` the verb runs the standing set, one fresh World per leg:
+Without `--world` or `--route` the verb opens the
+[gallery root](../../worlds/debug/gallery-root.puck) and plays
+`gallery-quick` and `gallery`, each in a fresh World on each backend. Use
+`--route` to run either by itself:
 
-| Leg | What it plays | Until its dependency lands |
-|---|---|---|
-| `debug`, on Direct3D 12 and on Vulkan | The debug route, from a paused boot | Runs today |
-| `moon`, in the same World as `debug` | The world's `moon` route, the round trip below | Runs; a world that authors no `moon` route reports it unrun |
-| `remote` | The debug route against a listening World the verb starts on this machine (`--remote local`) | Runs; on the debug world the remote authority's delivery is refused, by name, until moon-trip's hosted-world work lands |
-| `four-seat` | The debug route on four seats of one client (`--seats 4`) | Reported unrun, naming the multi-seat client |
+```sh
+puck benchmark --world worlds/debug/gallery-root.puck --route gallery-quick
+puck benchmark --world worlds/debug/gallery-root.puck --route gallery
+```
+
+The [gallery guide](../../worlds/debug/gallery.md#benchmark-routes) describes
+the walks. Their final stops hold a stationary view while the World keeps
+running at its normal pace. Check `settledAtEnd` in the closing chapter and
+`settled` in the run. A partial stamp names the work still pending.
+
+With an explicit debug package and no route, the historic set plays `debug`
+and `moon` in one World per backend, then the remote and four-seat legs.
+The debug package is held while the gallery is the main test.
 
 Each windowed World opens at the device profile's frame bar (`render.devices`'
 `frameBar`: 2560 by 1440 on the RTX 4070, 1920 by 1080 on the RTX 2060), and
@@ -87,7 +97,7 @@ checkout's CLI, pointed at its player install, so the World, its package and its
 prewarmed caches are the release's and nothing is built or baked:
 
 ```sh
-puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/worlds/debug --cache-dir <install>/cache
+puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/worlds/debug/gallery-root.puck --cache-dir <install>/cache
 ```
 
 A launch of a self-contained build starts its own host

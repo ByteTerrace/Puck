@@ -3,9 +3,11 @@
 // it hands its importers palettes and templates and emits no document. Each template takes `base`, the palette slot of
 // its palette's first entry, so a creation appends the palette after its own slots and passes where it starts.
 //
-// A piece's constants, its `at` arguments and the comments below describe it facing +Z, a half turn about up from its
-// creation, which faces out along its front (-Z): each shape carries those points in with `* [-1, 1, -1]` and its turn
-// conjugated by the half turn, and a world places the piece's points (a picture, a console face) with the same turn.
+// Every piece is a creation, so it faces out along its front (-Z). The constants and arguments that name a point on a
+// piece (`at`, the plinth's console, a stair's flights, the cabinet's picture) are written for the piece facing +Z, a half
+// turn about up from its creation: each shape carries those points in with `* [-1, 1, -1]` and its turn conjugated by the
+// half turn, and a world places the piece's points (a picture, a console face) with the same turn. A shape given as
+// literal numbers (the window bay's, the banner's) is already in the creation's own frame.
 import "rig"
 import "shading"
 import "displays"
@@ -56,7 +58,13 @@ let plinthGlassDepth = 0.012
 // much more of a daylit hall than that washes every colour on it toward the hall's. The interface follows the eye's
 // adaptation as every display does (displays.puck), so it reads alike by day and by night, and lights the pad and the
 // exhibit in proportion to what it shows.
-let consoleGlass = { color: "#081315", roughness: 0.3, specular: 0.04, emissive: 3000, emissiveAdaptation: displayAdaptation }
+let consoleGlass = {
+  color: "#081315"
+  roughness: 0.3
+  specular: 0.04
+  emissive: 3000
+  emissiveAdaptation: displayAdaptation
+}
 let consoleLook = {
   frame: "#E0A13A"
   cream: "#EFE3C8"
@@ -132,7 +140,7 @@ function faceLettering(template, em, align, wrap, markup, spacing, anchor) = ((a
   anchor: anchor
 })
 
-// A display plinth that faces +Z (docs/game/art/gallery-kit-pack/display-plinth.png): a deep-teal foot, an ochre body
+// A display plinth that faces -Z (docs/game/art/gallery-kit-pack/display-plinth.png): a deep-teal foot, an ochre body
 // clad in panels with dark joints between them, a thick bevelled cream cap whose top stands 0.75 m up with a glowing
 // turntable ring set in it, and a cream console tilted back across the whole front, its face one glass screen in a cream
 // bezel, which a terminal's interface glows on. About 1.8 m wide and 1.6 m deep with its console; what it shows stands
@@ -221,7 +229,7 @@ let structurePalette = [
 ]
 let structureAcross = [0.7071, 0, 0, 0.7071]
 
-// A teal branched pier that faces +Z (docs/game/art/gallery-kit-pack/branched-pier-and-arcade.png): a splayed foot that
+// A teal branched pier that faces -Z (docs/game/art/gallery-kit-pack/branched-pier-and-arcade.png): a splayed foot that
 // narrows to a chamfered shaft, which splits into two arches springing toward ±X, cut by two circles so the haunch above
 // the shaft curves out to a band along the ceiling.
 // It stands from the floor (y 0) to `height`; each arch reaches `span` metres out from the shaft's centre, where the next
@@ -335,7 +343,7 @@ let kitPalette = [
 // A quarter turn that lays a shape's +Y along +X, for a bar or a rail that runs across a piece.
 let kitAlong = [0, 0, -0.7071, 0.7071]
 
-// A window bay's surround, facing +Z: a thick cream head and sill with rounded edges and ochre jambs between them,
+// A window bay's surround, facing -Z: a thick cream head and sill with rounded edges and ochre jambs between them,
 // standing proud of a wall `wall` thick whose centre plane is z 0, about an opening `width` by `height` that starts
 // `sill` above the bay's origin on the floor. Its palette is the kit's from `base`.
 template windowSurround(base, width, height, sill, wall) {
@@ -360,7 +368,7 @@ template windowSurround(base, width, height, sill, wall) {
     }
   }
 }
-// A window bay that faces +Z, the outside (docs/game/art/gallery-kit-pack/window-bay.png): the surround
+// A window bay that faces -Z, the outside (docs/game/art/gallery-kit-pack/window-bay.png): the surround
 // (windowSurround); a teal frame set in the opening with a centre mullion, two transoms and two short lower mullions;
 // one pane of glass; and the short bracket a fan shade's hub stands on, at the low transom's crossing. Every shape is a
 // box joined by union, so the bay collides as drawn and glass holds a body in.
@@ -458,7 +466,7 @@ template stainedGlassBay(base, stained, cells, width = 3.2, height = 3.3, sill =
   stainedGlass(lead: stained, glass: (stained + 1), cells: cells, width: width, height: height, foot: sill)
 }
 
-// A fan shade (the sheet's orange leaves on a dark hub), facing +Z with its hub at the origin: `leaves` thin tapered
+// A fan shade (the sheet's orange leaves on a dark hub), facing -Z with its hub at the origin: `leaves` thin tapered
 // leaves that stack upright over the hub while `signal` reads 0 and spread into a fan of `spread` degrees as it rises to
 // 1, each a little proud of the last so the stack's edges show. The leaves ride one driver, named for the state cell the
 // shade follows (`state.<row>.<key>`), through the `dynamics` row the importing world declares under the name it
@@ -588,10 +596,10 @@ template stairFlight(label, material, x0, x1, foot, head, y0, rise, risers, soff
   }
 }
 
-// One storey of a switchback stair that faces +Z (the sheet's balcony-and-stair-rail.png): its footprint `width` by
-// `depth` about the origin, the first flight climbing -Z up the +X half from the front edge to a half landing
-// `landing` deep across the back, and the second climbing +Z up the -X half back to the front edge, where it arrives on
-// the next floor `rise` up; a teal spine between the flights and a glass wall in a teal post along the outside of the
+// One storey of a switchback stair that faces -Z (the sheet's balcony-and-stair-rail.png): its footprint `width` by
+// `depth` about the origin. Its arguments are written facing +Z, the first flight climbing -Z up the +X half from the
+// front edge to a half landing `landing` deep across the back, and the second climbing +Z up the -X half back to the
+// front edge, where it arrives on the next floor `rise` up; a teal spine between the flights and a glass wall in a teal post along the outside of the
 // first flight. Copies stacked a storey apart make one stair, each storey's first flight solid to its foot under the
 // next storey's and its second a slab over the one below. `guard` 1 is the top storey's piece, whose next floor has no
 // flight to start: it carries the spine and the glass up into a guard round the well, with a rail across the first
@@ -668,8 +676,8 @@ template switchbackStair(base, width = 5, depth = 6.25, landing = 2.5, rise = 4.
 }
 
 // One storey of a spiral stair round a teal newel at the origin: `risers` treads climbing `rise` in a turn of `turn`
-// degrees (positive turns from +X toward +Z), starting `start` degrees round (90 is +Z, the front) from the floor the
-// stair stands on. Each tread is a terracotta slab `thickness` deep from the newel out to `radius`, wide enough at its
+// degrees (written facing +Z: positive turns from +X toward +Z, and 90 is the front), starting `start` degrees round
+// from the floor the stair stands on. Each tread is a terracotta slab `thickness` deep from the newel out to `radius`, wide enough at its
 // rim to meet the next, so each riser is closed; the last is the next floor's landing step, reaching `reach` past the
 // rim so it meets that floor's edge. Glass panes stand at the rim of every tread but the two either side of that
 // landing step under a brass handrail that climbs with them, so a body steps off only onto the next floor. With a turn
@@ -738,7 +746,7 @@ template spiralStair(base, radius = 2.5, newel = 0.5, rise = 4.5, risers = 18, t
   }
 }
 
-// A planter that faces +Z (the sheet's furniture-and-planting.png): a terracotta trough under a thick cream lip, its
+// A planter that faces -Z (the sheet's furniture-and-planting.png): a terracotta trough under a thick cream lip, its
 // soil just below the lip, and three groups of planting: a spiky crown of upright blades, broad leaves on stems, and a
 // low mound of pale growth. `length` runs along X; the trough is 0.7 m deep and its lip stands 0.62 m up.
 template planter(base, length = 1.7) {
@@ -846,7 +854,7 @@ template bench(base, length = 2) {
   }
 }
 
-// A wall banner that faces +Z, hung from the origin at its rod (the same sheet): a brass rod on two teal brackets,
+// A wall banner that faces -Z, hung from the origin at its rod (the same sheet): a brass rod on two teal brackets,
 // three loops and an orange cloth `drop` long carrying a pale diamond over an upward arrow. The motif is geometry a few
 // millimetres proud of the cloth: a static placement's paints are drawn in the world's frame, so a paint cannot follow
 // each copy of a piece stamped many times.
@@ -1000,7 +1008,7 @@ template cabinetSideSlab(label, x, material, z0, z1, y0, y1, points, half = 0.06
     }
   }
 }
-// A toy arcade cabinet that faces +Z, a premium upright built as if the future still made them: a hood with chamfered
+// A toy arcade cabinet that faces -Z, a premium upright built as if the future still made them: a hood with chamfered
 // corners carrying a backlit marquee that shows `title`, flanked by speaker grilles; a CRT bay below it tapering toward
 // the back, the glass leaning back in a deep dark well; a control deck that slopes out below the screen; a plain lower
 // section with a kick plate under it; and side panels in the trim colour, a lit T-molding down each front edge and a
@@ -1622,7 +1630,7 @@ template padCable(base, label, from, to, lie = 0.024, radius = 0.012, slack = 0.
   }
 }
 
-// A living-room television set that faces +Z, its stand's foot at the origin: the television on a low stand, the
+// A living-room television set that faces -Z, its stand's foot at the origin: the television on a low stand, the
 // console on the stand's shelf, and a pad for each of its `players` lying on the floor before it at `setPads`, each
 // cabled to its own port. `televisionSetPicture` is the picture's centre in the set's frame.
 let setStandHeight = 0.42
@@ -1759,7 +1767,13 @@ template lattice(base, cells, pitch, height, bar = 0.025, frame = 0.09, rail = 0
       material: (base + latticeKnot)
       position [0, middle, 0]
       scale [(net.strand * 0.85), (net.strand * 0.85), (net.strand * 0.85)]
-      domain [repeat(spacing: [across, rise, 1], limit: [((grid.columns - 3) / 2), ((grid.rows - 3) / 2), 0], origin: [0, middle, 0])]
+      domain [
+        repeat(
+          spacing: [across, rise, 1],
+          limit: [((grid.columns - 3) / 2), ((grid.rows - 3) / 2), 0],
+          origin: [0, middle, 0]
+        )
+      ]
       detail: true
     }
     if sill == 0 {

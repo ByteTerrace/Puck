@@ -91,7 +91,9 @@ function shellCoffers(frame, look) = [
 // The building's surfaces are brushed (the standard's `brushed`; look.puck holds the amounts): each large face drifts a
 // few hundredths in value over patches a couple of metres across and leans warm where it lifts, so a wall, a pier or a
 // floor reads as laid by hand and no face is one flat value. One program serves every row that asks for the same drift.
-function shellBrushed(base, amount = lookBrush, scale = lookBrushScale) = galleryCel((base with { shade: brushed(amount, scale, lookBrushLean, lookBrushSeed) }))
+function shellBrushed(base, amount = lookBrush, scale = lookBrushScale) = galleryCel(
+  (base with { shade: brushed(amount, scale, lookBrushLean, lookBrushSeed) })
+)
 // A floor slot's paints: the tiles, the pads under the displays on its side of the nave's centre line, and the joints
 // over both.
 function shellFloorPaints(frame, displays, north, look) = concat(
@@ -109,26 +111,42 @@ function shellFloorRow(look) = { color: look.grout, roughness: lookFloorRoughnes
 // `displays` are the displays whose pads the floor inlays (`shellPadDisplays`).
 function shellPalette(frame, displays, level = 0, below = 0) = [
   shellBrushed({ color: lookLevels[level].wall, roughness: 0.85, specular: 0.04 })
-  shellBrushed((shellFloorRow(lookLevels[level]) with { paints: shellFloorPaints(frame, displays, 0, lookLevels[level]) }), lookBrushFloor, lookBrushFloorScale)
+  shellBrushed(
+    (shellFloorRow(lookLevels[level]) with { paints: shellFloorPaints(frame, displays, 0, lookLevels[level]) }),
+    lookBrushFloor,
+    lookBrushFloorScale
+  )
   shellBrushed({ color: lookTeal, roughness: 0.6, specular: 0.04 })
   shellBrushed({ color: lookBoard, roughness: 0.6 })
-  shellBrushed({ color: lookLevels[below].ceiling, roughness: 0.9, specular: 0.02, paints: shellCoffers(frame, lookLevels[below]) }, lookBrushCeiling)
+  shellBrushed(
+    { color: lookLevels[below].ceiling, roughness: 0.9, specular: 0.02, paints: shellCoffers(frame, lookLevels[below]) },
+    lookBrushCeiling
+  )
   { color: lookCarLamp.color, roughness: 0.5, emissive: lookCarLamp.luminance }
   shellBrushed({ color: lookOchre, roughness: 0.6, specular: 0.04 }, lookBrushCladding)
   shellBrushed({ color: lookLevels[level].cream, roughness: 0.6, specular: 0.04 })
   { color: lookGlass, roughness: 0.03, glass { depth: 0.04, ior: 1.5 } }
   { color: lookBrass, roughness: 0.3, metal: 1 }
   shellBrushed({ color: lookPaving, roughness: 0.6, specular: 0.04 }, lookBrushFloor, lookBrushFloorScale)
-  shellBrushed((shellFloorRow(lookLevels[level]) with { paints: shellFloorPaints(frame, displays, 1, lookLevels[level]) }), lookBrushFloor, lookBrushFloorScale)
+  shellBrushed(
+    (shellFloorRow(lookLevels[level]) with { paints: shellFloorPaints(frame, displays, 1, lookLevels[level]) }),
+    lookBrushFloor,
+    lookBrushFloorScale
+  )
 ]
 // The shell's palette with no pads, which every piece but a floor wears.
 function shellPlainIn(frame) = shellPalette(frame, [])
 // The kit's palettes in the gallery's cel style; glass and brass keep their own shading.
 let shellKit = map(
   range(0, length(kitPalette)),
-  i => (((i == kitGlass) or (i == kitBrass)) ? (kitPalette[i] with { color: lookKit[i] }) : shellBrushed((kitPalette[i] with { color: lookKit[i] })))
+  i => (((i == kitGlass) or (i == kitBrass)) ? (kitPalette[i] with { color: lookKit[i] }) : shellBrushed(
+    (kitPalette[i] with { color: lookKit[i] })
+  ))
 )
-let shellStructure = [shellBrushed((structurePalette[0] with { color: lookTeal }), lookBrushStructure), (structurePalette[1] with { color: lookBrass })]
+let shellStructure = [
+  shellBrushed((structurePalette[0] with { color: lookTeal }), lookBrushStructure),
+  (structurePalette[1] with { color: lookBrass })
+]
 
 // A level's cream pads: one under each display on it, a square of `lookPadTiles` by `lookPadTiles` floor tiles
 // centred on the display, which stands on a tile's centre, so the pad's edges run down the grout lines. A paint on a
@@ -140,7 +158,8 @@ function shellPad(frame, display) = {
   color: lookPad
 }
 // The displays standing on a level, when the building stands its displays: their places in the plan.
-function shellPadDisplays(has, level) = (has.displays ? filter(galleryDisplays, display => (display.level == level)) : [])
+function shellPadDisplays(has, level) = (has.displays ? filter(galleryDisplays, display => (display.level == level)) :
+  [])
 
 // The window bays, one row a bay: its level, the face it stands in and its centre along that face. A face's wall leaves
 // each its opening, and a kit bay stands in it.
@@ -174,16 +193,16 @@ let offset = ((level % 2) * galleryStorey) in
 (opening with { y0: maximum(0, (opening.y0 - offset)), y1: minimum(galleryStorey, (opening.y1 - offset)) })
 // Where a bay's kit piece stands in plan, `out` metres outside its wall's centre plane, and the yaw that turns its
 // outside out of each face.
-function shellBayAt(face, at, out) = (
-  (face == "south") ? [at, ((galleryWall / 2) - out)] :
-  (face == "wing") ? [at, ((wingSouth + (galleryWall / 2)) - out)] :
-  (face == "north") ? [at, ((galleryDepth - (galleryWall / 2)) + out)] :
-  (face == "west") ? [((galleryWestOut + (galleryWall / 2)) - out), at] :
-  [((galleryWidth - (galleryWall / 2)) + out), at]
-)
-function shellBayYaw(face) = (
-  ((face == "south") or (face == "wing")) ? 0 : (face == "north") ? 180 : (face == "west") ? 90 : 270
-)
+function shellBayAt(face, at, out) = ((face == "south") ? [at, ((galleryWall / 2) - out)] : (face == "wing") ? [
+  at,
+  ((wingSouth + (galleryWall / 2)) - out)
+] : (face == "north") ? [at, ((galleryDepth - (galleryWall / 2)) + out)] : (face == "west") ? [
+  ((galleryWestOut + (galleryWall / 2)) - out)
+  at
+] : [((galleryWidth - (galleryWall / 2)) + out), at])
+function shellBayYaw(face) = (((face == "south") or (face == "wing")) ? 0 : (face == "north") ? 180 :
+  (face == "west") ? 90 :
+  270)
 // The faces the sun reaches carry fan shades: the south, the projecting wing's and the east.
 let shellShaded = filter(shellBays, bay => ((bay.face != "north") and (bay.face != "west")))
 
@@ -196,6 +215,7 @@ let shellSkin = 0.12
 let shellFascia = 0.6
 // A doorway's width in the terrace's walls, in metres.
 let terraceDoor = 2.2
+let terraceDoorEast = (((arcadeSouth - shellTileHalf) - 0.15) - (terraceDoor / 2))
 
 // One storey's walls. The west face holds the entrance on level 0; the south face, on the projecting wing's storeys,
 // stops at the wing, whose own south face stands 4 m out, and on the top storey it starts where the terrace ends.
@@ -327,7 +347,9 @@ template shellWalls(level, has) {
         y1: (galleryStorey * (level + 1)),
         z0: galleryWall,
         z1: (terraceNorth - galleryWall),
-        openings: [{ a0: ((arcadeSouth - shellTileHalf) - (0.15 + terraceDoor)), a1: ((arcadeSouth - shellTileHalf) - 0.15), y0: 0, y1: 2.75 }],
+        openings: [
+          { a0: (terraceDoorEast - (terraceDoor / 2)), a1: (terraceDoorEast + (terraceDoor / 2)), y0: 0, y1: 2.75 }
+        ],
         slot: skin.slot
       )
     }
@@ -345,7 +367,12 @@ template shellSlab(label, x0, x1, y0, y1, z0, z1, top = shellFloor) {
 // and, on the wing's levels, the floor of the projection, holed by a well over each stair, on level 1 by one over the
 // endless fall's ceiling painting, and by a small square wherever the flaw passes through (layout.puck's
 // `flawCrossings`), which the flaw's collar (flaw.puck) fills and rounds.
-let fallWell = { x0: (fallPlan[0] - fallHole), x1: (fallPlan[0] + fallHole), z0: (fallPlan[1] - fallHole), z1: (fallPlan[1] + fallHole) }
+let fallWell = {
+  x0: (fallPlan[0] - fallHole)
+  x1: (fallPlan[0] + fallHole)
+  z0: (fallPlan[1] - fallHole)
+  z1: (fallPlan[1] + fallHole)
+}
 function flawOpenings(level, flaw) = map(filter(flawCrossings, c => (flaw and ((c.height + 1) == level))), c => {
   x0: (c.point[0] - lookFlawCollarCut)
   x1: (c.point[0] + lookFlawCollarCut)
@@ -400,9 +427,8 @@ let shellRoofPieces = concat(
 let shellStairStoreys = map(range(0, 3), k => k)
 function shellLevelSize(level) = ((level == toyboxLevel) ? lookWonderSize : 1)
 function shellStairPiece(stair, k) = $"gallery-{stair.form}-{k}"
-function shellWellBackOpen(stair, k) = (
-  (stair.yaw == 180) and ((stair.well.x0 < shellSouthWall(k).x0) or (stair.well.x1 > shellSouthWall(k).x1))
-)
+function shellWellBackOpen(stair, k) = ((stair.yaw == 180) and
+  ((stair.well.x0 < shellSouthWall(k).x0) or (stair.well.x1 > shellSouthWall(k).x1)))
 
 // A lift's glass shaft (layout.puck's galleryLifts), in its car's own frame: x across, z from the landing side (-z, the
 // shaft's front on the balcony edge) to its back, y up from the hall's floor to level 3's ceiling. Teal posts stand at
@@ -430,20 +456,88 @@ template shellLiftShaft(wall) {
     { name: "back-w", x: (0 - shaftHalf), z: (liftShaftBack - shaftPost) }
     { name: "back-e", x: (shaftHalf - shaftPost), z: (liftShaftBack - shaftPost) }
   ] {
-    boundsBox(label: $"post-{post.name}", x0: post.x, x1: (post.x + shaftPost), y0: 0, y1: shaftTop, z0: post.z, z1: (post.z + shaftPost), slot: shellTrim, bevel: 0.03)
+    boundsBox(
+      label: $"post-{post.name}",
+      x0: post.x,
+      x1: (post.x + shaftPost),
+      y0: 0,
+      y1: shaftTop,
+      z0: post.z,
+      z1: (post.z + shaftPost),
+      slot: shellTrim,
+      bevel: 0.03
+    )
   }
-  boundsBox(label: "glass-back", x0: (shaftPost - shaftHalf), x1: (shaftHalf - shaftPost), y0: 0, y1: shaftTop, z0: (liftShaftBack - (shaftPost / 2) - (shaftGlass / 2)), z1: (liftShaftBack - (shaftPost / 2) + (shaftGlass / 2)), slot: shellGlass)
+  boundsBox(
+    label: "glass-back",
+    x0: (shaftPost - shaftHalf),
+    x1: (shaftHalf - shaftPost),
+    y0: 0,
+    y1: shaftTop,
+    z0: (liftShaftBack - (shaftPost / 2) - (shaftGlass / 2)),
+    z1: (liftShaftBack - (shaftPost / 2) + (shaftGlass / 2)),
+    slot: shellGlass
+  )
   // A glass wing on the open side of the front, from the shaft out to the arcade's pier, closing the slit of balcony
   // edge between the two on every upper level; the core closes the other side.
-  boundsBox(label: "glass-wing", x0: ((open == -1) ? (0 - (shaftHalf + shaftWing)) : shaftHalf), x1: ((open == -1) ? (0 - shaftHalf) : (shaftHalf + shaftWing)), y0: (galleryFloor[1] - shaftBeam), y1: shaftTop, z0: liftFront, z1: (liftFront + shaftGlass), slot: shellGlass)
-  boundsBox(label: "glass-side", x0: ((open * (shaftHalf - (shaftPost / 2))) - (shaftGlass / 2)), x1: ((open * (shaftHalf - (shaftPost / 2))) + (shaftGlass / 2)), y0: 0, y1: shaftTop, z0: (liftFront + shaftPost), z1: (liftShaftBack - shaftPost), slot: shellGlass)
+  boundsBox(
+    label: "glass-wing",
+    x0: ((open == -1) ? (0 - (shaftHalf + shaftWing)) : shaftHalf),
+    x1: ((open == -1) ? (0 - shaftHalf) : (shaftHalf + shaftWing)),
+    y0: (galleryFloor[1] - shaftBeam),
+    y1: shaftTop,
+    z0: liftFront,
+    z1: (liftFront + shaftGlass),
+    slot: shellGlass
+  )
+  boundsBox(
+    label: "glass-side",
+    x0: ((open * (shaftHalf - (shaftPost / 2))) - (shaftGlass / 2)),
+    x1: ((open * (shaftHalf - (shaftPost / 2))) + (shaftGlass / 2)),
+    y0: 0,
+    y1: shaftTop,
+    z0: (liftFront + shaftPost),
+    z1: (liftShaftBack - shaftPost),
+    slot: shellGlass
+  )
   // A ring beam round the back and sides at each upper floor's slab and at the shaft's head, and a kerb at its foot.
-  for (ring, n) in concat([[0, 0.12]], map(range(1, 4), k => [(galleryFloor[k] - shaftBeam), galleryFloor[k]]), [[(shaftTop - shaftBeam), shaftTop]]) {
-    boundsBox(label: $"ring-back-{n}", x0: (0 - shaftHalf), x1: shaftHalf, y0: ring[0], y1: ring[1], z0: (liftShaftBack - shaftPost), z1: liftShaftBack, slot: shellTrim)
+  for (ring, n) in concat(
+    [[0, 0.12]],
+    map(range(1, 4), k => [(galleryFloor[k] - shaftBeam), galleryFloor[k]]),
+    [[(shaftTop - shaftBeam), shaftTop]]
+  ) {
+    boundsBox(
+      label: $"ring-back-{n}",
+      x0: (0 - shaftHalf),
+      x1: shaftHalf,
+      y0: ring[0],
+      y1: ring[1],
+      z0: (liftShaftBack - shaftPost),
+      z1: liftShaftBack,
+      slot: shellTrim
+    )
     for side in [-1, 1] {
-      boundsBox(label: $"ring-side-{side}-{n}", x0: ((side == -1) ? (0 - shaftHalf) : (shaftHalf - shaftPost)), x1: ((side == -1) ? (shaftPost - shaftHalf) : shaftHalf), y0: ring[0], y1: ring[1], z0: liftFront, z1: liftShaftBack, slot: shellTrim)
+      boundsBox(
+        label: $"ring-side-{side}-{n}",
+        x0: ((side == -1) ? (0 - shaftHalf) : (shaftHalf - shaftPost)),
+        x1: ((side == -1) ? (shaftPost - shaftHalf) : shaftHalf),
+        y0: ring[0],
+        y1: ring[1],
+        z0: liftFront,
+        z1: liftShaftBack,
+        slot: shellTrim
+      )
     }
-    boundsBox(label: $"ring-front-{n}", x0: (shaftPost - shaftHalf), x1: (shaftHalf - shaftPost), y0: ring[0], y1: ring[1], z0: liftFront, z1: (liftFront + shaftPost), slot: shellTrim)
+    boundsBox(
+      label: $"ring-front-{n}",
+      x0: (shaftPost - shaftHalf),
+      x1: (shaftHalf - shaftPost),
+      y0: ring[0],
+      y1: ring[1],
+      z0: liftFront,
+      z1: (liftFront + shaftPost),
+      slot: shellTrim
+    )
   }
   // Each landing's front: the door's jambs and header, glass either side, the panel over it to the next floor's beam,
   // and the sill across the opening.
@@ -451,12 +545,58 @@ template shellLiftShaft(wall) {
     let floor = galleryFloor[k]
     let above = ((k == 3) ? (shaftTop - shaftBeam) : (galleryFloor[(k + 1)] - shaftBeam))
     for side in [-1, 1] {
-      boundsBox(label: $"jamb-{k}-{side}", x0: ((side == -1) ? (0 - (shaftDoorHalf + shaftJamb)) : shaftDoorHalf), x1: ((side == -1) ? (0 - shaftDoorHalf) : (shaftDoorHalf + shaftJamb)), y0: floor, y1: (floor + shaftDoorHeight + shaftHeader), z0: liftFront, z1: (liftFront + 0.12), slot: shellTrim, bevel: 0.02)
-      boundsBox(label: $"glass-front-{k}-{side}", x0: ((side == -1) ? (shaftPost - shaftHalf) : (shaftDoorHalf + shaftJamb)), x1: ((side == -1) ? (0 - (shaftDoorHalf + shaftJamb)) : (shaftHalf - shaftPost)), y0: floor, y1: (floor + shaftDoorHeight + shaftHeader), z0: (liftFront + 0.03), z1: (liftFront + 0.03 + shaftGlass), slot: shellGlass)
+      boundsBox(
+        label: $"jamb-{k}-{side}",
+        x0: ((side == -1) ? (0 - (shaftDoorHalf + shaftJamb)) : shaftDoorHalf),
+        x1: ((side == -1) ? (0 - shaftDoorHalf) : (shaftDoorHalf + shaftJamb)),
+        y0: floor,
+        y1: (floor + shaftDoorHeight + shaftHeader),
+        z0: liftFront,
+        z1: (liftFront + 0.12),
+        slot: shellTrim,
+        bevel: 0.02
+      )
+      boundsBox(
+        label: $"glass-front-{k}-{side}",
+        x0: ((side == -1) ? (shaftPost - shaftHalf) : (shaftDoorHalf + shaftJamb)),
+        x1: ((side == -1) ? (0 - (shaftDoorHalf + shaftJamb)) : (shaftHalf - shaftPost)),
+        y0: floor,
+        y1: (floor + shaftDoorHeight + shaftHeader),
+        z0: (liftFront + 0.03),
+        z1: (liftFront + 0.03 + shaftGlass),
+        slot: shellGlass
+      )
     }
-    boundsBox(label: $"header-{k}", x0: (0 - (shaftDoorHalf + shaftJamb)), x1: (shaftDoorHalf + shaftJamb), y0: (floor + shaftDoorHeight), y1: (floor + shaftDoorHeight + shaftHeader), z0: liftFront, z1: (liftFront + 0.12), slot: shellTrim)
-    boundsBox(label: $"panel-{k}", x0: (shaftPost - shaftHalf), x1: (shaftHalf - shaftPost), y0: (floor + shaftDoorHeight + shaftHeader), y1: above, z0: liftFront, z1: (liftFront + 0.08), slot: shellTrim)
-    boundsBox(label: $"sill-{k}", x0: (0 - shaftDoorHalf), x1: shaftDoorHalf, y0: (floor - 0.25), y1: floor, z0: liftFront, z1: (liftFront + 0.17), slot: shellTrim)
+    boundsBox(
+      label: $"header-{k}",
+      x0: (0 - (shaftDoorHalf + shaftJamb)),
+      x1: (shaftDoorHalf + shaftJamb),
+      y0: (floor + shaftDoorHeight),
+      y1: (floor + shaftDoorHeight + shaftHeader),
+      z0: liftFront,
+      z1: (liftFront + 0.12),
+      slot: shellTrim
+    )
+    boundsBox(
+      label: $"panel-{k}",
+      x0: (shaftPost - shaftHalf),
+      x1: (shaftHalf - shaftPost),
+      y0: (floor + shaftDoorHeight + shaftHeader),
+      y1: above,
+      z0: liftFront,
+      z1: (liftFront + 0.08),
+      slot: shellTrim
+    )
+    boundsBox(
+      label: $"sill-{k}",
+      x0: (0 - shaftDoorHalf),
+      x1: shaftDoorHalf,
+      y0: (floor - 0.25),
+      y1: floor,
+      z0: liftFront,
+      z1: (liftFront + 0.17),
+      slot: shellTrim
+    )
   }
 }
 
@@ -468,13 +608,72 @@ let entranceCanopyFront = (galleryWestOut - entranceCanopy)
 let entranceCanopyWing = 1.6
 template shellEntrance() {
   for side in [-1, 1] {
-    boundsRound(label: $"jamb-{side}", x0: (galleryWestOut - 0.12), x1: (galleryWestIn + 0.08), y0: 0, y1: (entranceTop + entranceReveal), z0: ((side == -1) ? (entranceSouth - entranceReveal) : entranceNorth), z1: ((side == -1) ? entranceSouth : (entranceNorth + entranceReveal)), slot: shellTrim, rounding: 0.04)
-    boundsRound(label: $"column-{side}", x0: (entranceCanopyFront + 0.25), x1: (entranceCanopyFront + 0.55), y0: 0, y1: (entranceTop + entranceReveal), z0: ((side == -1) ? ((entranceSouth - 1.1) - 0.15) : ((entranceNorth + 1.1) - 0.15)), z1: ((side == -1) ? ((entranceSouth - 1.1) + 0.15) : ((entranceNorth + 1.1) + 0.15)), slot: shellTrim, rounding: 0.08)
+    boundsRound(
+      label: $"jamb-{side}",
+      x0: (galleryWestOut - 0.12),
+      x1: (galleryWestIn + 0.08),
+      y0: 0,
+      y1: (entranceTop + entranceReveal),
+      z0: ((side == -1) ? (entranceSouth - entranceReveal) : entranceNorth),
+      z1: ((side == -1) ? entranceSouth : (entranceNorth + entranceReveal)),
+      slot: shellTrim,
+      rounding: 0.04
+    )
+    boundsRound(
+      label: $"column-{side}",
+      x0: (entranceCanopyFront + 0.25),
+      x1: (entranceCanopyFront + 0.55),
+      y0: 0,
+      y1: (entranceTop + entranceReveal),
+      z0: ((side == -1) ? ((entranceSouth - 1.1) - 0.15) : ((entranceNorth + 1.1) - 0.15)),
+      z1: ((side == -1) ? ((entranceSouth - 1.1) + 0.15) : ((entranceNorth + 1.1) + 0.15)),
+      slot: shellTrim,
+      rounding: 0.08
+    )
   }
-  boundsRound(label: "lintel", x0: (galleryWestOut - 0.12), x1: (galleryWestIn + 0.08), y0: entranceTop, y1: (entranceTop + entranceReveal), z0: (entranceSouth - entranceReveal), z1: (entranceNorth + entranceReveal), slot: shellTrim, rounding: 0.04)
-  boundsBox(label: "threshold", x0: (galleryWestOut - 0.3), x1: (galleryWestIn + 0.3), y0: 0.02, y1: (galleryFloor[0] + 0.012), z0: entranceSouth, z1: entranceNorth, slot: shellBrass)
-  boundsRound(label: "canopy", x0: entranceCanopyFront, x1: galleryWestOut, y0: (entranceTop + entranceReveal), y1: (entranceTop + entranceReveal + 0.22), z0: (entranceSouth - entranceCanopyWing), z1: (entranceNorth + entranceCanopyWing), slot: shellCream, rounding: 0.06)
-  boundsRound(label: "fascia", x0: (entranceCanopyFront - 0.08), x1: (entranceCanopyFront + 0.22), y0: (entranceTop + entranceReveal - 0.12), y1: (entranceTop + entranceReveal + 0.3), z0: (entranceSouth - entranceCanopyWing), z1: (entranceNorth + entranceCanopyWing), slot: shellTrim, rounding: 0.04)
+  boundsRound(
+    label: "lintel",
+    x0: (galleryWestOut - 0.12),
+    x1: (galleryWestIn + 0.08),
+    y0: entranceTop,
+    y1: (entranceTop + entranceReveal),
+    z0: (entranceSouth - entranceReveal),
+    z1: (entranceNorth + entranceReveal),
+    slot: shellTrim,
+    rounding: 0.04
+  )
+  boundsBox(
+    label: "threshold",
+    x0: (galleryWestOut - 0.3),
+    x1: (galleryWestIn + 0.3),
+    y0: 0.02,
+    y1: (galleryFloor[0] + 0.012),
+    z0: entranceSouth,
+    z1: entranceNorth,
+    slot: shellBrass
+  )
+  boundsRound(
+    label: "canopy",
+    x0: entranceCanopyFront,
+    x1: galleryWestOut,
+    y0: (entranceTop + entranceReveal),
+    y1: (entranceTop + entranceReveal + 0.22),
+    z0: (entranceSouth - entranceCanopyWing),
+    z1: (entranceNorth + entranceCanopyWing),
+    slot: shellCream,
+    rounding: 0.06
+  )
+  boundsRound(
+    label: "fascia",
+    x0: (entranceCanopyFront - 0.08),
+    x1: (entranceCanopyFront + 0.22),
+    y0: (entranceTop + entranceReveal - 0.12),
+    y1: (entranceTop + entranceReveal + 0.3),
+    z0: (entranceSouth - entranceCanopyWing),
+    z1: (entranceNorth + entranceCanopyWing),
+    slot: shellTrim,
+    rounding: 0.04
+  )
   textRuns [
     {
       text: "GALLERY"
@@ -504,9 +703,36 @@ function shellEastRuns(k, a0, a1) = (((k % 2) == 1) ? [
 let shellRings = concat(
   flatMap(range(1, 4), k => concat(
     [
-      { id: $"north-{k}", axis: "x", at: galleryDepth, out: 1, a0: galleryWestOut, a1: galleryWidth, y0: ((galleryStorey * k) - 0.5), y1: ((galleryStorey * k) + 0.3) }
-      { id: $"west-{k}", axis: "z", at: galleryWestOut, out: -1, a0: 0, a1: galleryDepth, y0: ((galleryStorey * k) - 0.5), y1: ((galleryStorey * k) + 0.3) }
-      { id: $"south-{k}", axis: "x", at: 0, out: -1, a0: galleryWestOut, a1: ((k >= wingLevel) ? wingWest : galleryWidth), y0: ((galleryStorey * k) - 0.5), y1: ((galleryStorey * k) + 0.3) }
+      {
+        id: $"north-{k}"
+        axis: "x"
+        at: galleryDepth
+        out: 1
+        a0: galleryWestOut
+        a1: galleryWidth
+        y0: ((galleryStorey * k) - 0.5)
+        y1: ((galleryStorey * k) + 0.3)
+      }
+      {
+        id: $"west-{k}"
+        axis: "z"
+        at: galleryWestOut
+        out: -1
+        a0: 0
+        a1: galleryDepth
+        y0: ((galleryStorey * k) - 0.5)
+        y1: ((galleryStorey * k) + 0.3)
+      }
+      {
+        id: $"south-{k}"
+        axis: "x"
+        at: 0
+        out: -1
+        a0: galleryWestOut
+        a1: ((k >= wingLevel) ? wingWest : galleryWidth)
+        y0: ((galleryStorey * k) - 0.5)
+        y1: ((galleryStorey * k) + 0.3)
+      }
     ],
     map(
       range(0, length(shellEastRuns(k, 0, galleryDepth))),
@@ -522,19 +748,100 @@ let shellRings = concat(
       }
     ),
     ((k >= wingLevel) ? [
-      { id: $"wing-south-{k}", axis: "x", at: wingSouth, out: -1, a0: wingWest, a1: galleryWidth, y0: ((galleryStorey * k) - 0.5), y1: ((galleryStorey * k) + 0.3) }
-      { id: $"wing-west-{k}", axis: "z", at: wingWest, out: -1, a0: wingSouth, a1: 0, y0: ((galleryStorey * k) - 0.5), y1: ((galleryStorey * k) + 0.3) }
+      {
+        id: $"wing-south-{k}"
+        axis: "x"
+        at: wingSouth
+        out: -1
+        a0: wingWest
+        a1: galleryWidth
+        y0: ((galleryStorey * k) - 0.5)
+        y1: ((galleryStorey * k) + 0.3)
+      }
+      {
+        id: $"wing-west-{k}"
+        axis: "z"
+        at: wingWest
+        out: -1
+        a0: wingSouth
+        a1: 0
+        y0: ((galleryStorey * k) - 0.5)
+        y1: ((galleryStorey * k) + 0.3)
+      }
     ] : [])
   )),
   [
-    { id: "parapet-north", axis: "x", at: galleryDepth, out: 1, a0: galleryWestOut, a1: galleryWidth, y0: 17.5, y1: galleryParapet }
-    { id: "parapet-west", axis: "z", at: galleryWestOut, out: -1, a0: (terraceNorth - galleryWall), a1: galleryDepth, y0: 17.5, y1: galleryParapet }
-    { id: "parapet-terrace", axis: "x", at: (terraceNorth - galleryWall), out: -1, a0: galleryWestOut, a1: terraceEast, y0: 17.5, y1: galleryParapet }
-    { id: "parapet-terrace-east", axis: "z", at: (terraceEast - galleryWall), out: -1, a0: 0, a1: terraceNorth, y0: 17.5, y1: galleryParapet }
-    { id: "parapet-core", axis: "x", at: 0, out: -1, a0: (terraceEast - galleryWall), a1: wingWest, y0: 17.5, y1: galleryParapet }
+    {
+      id: "parapet-north"
+      axis: "x"
+      at: galleryDepth
+      out: 1
+      a0: galleryWestOut
+      a1: galleryWidth
+      y0: 17.5
+      y1: galleryParapet
+    }
+    {
+      id: "parapet-west"
+      axis: "z"
+      at: galleryWestOut
+      out: -1
+      a0: (terraceNorth - galleryWall)
+      a1: galleryDepth
+      y0: 17.5
+      y1: galleryParapet
+    }
+    {
+      id: "parapet-terrace"
+      axis: "x"
+      at: (terraceNorth - galleryWall)
+      out: -1
+      a0: galleryWestOut
+      a1: terraceEast
+      y0: 17.5
+      y1: galleryParapet
+    }
+    {
+      id: "parapet-terrace-east"
+      axis: "z"
+      at: (terraceEast - galleryWall)
+      out: -1
+      a0: 0
+      a1: terraceNorth
+      y0: 17.5
+      y1: galleryParapet
+    }
+    {
+      id: "parapet-core"
+      axis: "x"
+      at: 0
+      out: -1
+      a0: (terraceEast - galleryWall)
+      a1: wingWest
+      y0: 17.5
+      y1: galleryParapet
+    }
     { id: "parapet-wing-west", axis: "z", at: wingWest, out: -1, a0: wingSouth, a1: 0, y0: 17.5, y1: galleryParapet }
-    { id: "parapet-wing", axis: "x", at: wingSouth, out: -1, a0: wingWest, a1: galleryWidth, y0: 17.5, y1: galleryParapet }
-    { id: "parapet-east", axis: "z", at: galleryWidth, out: 1, a0: wingSouth, a1: galleryDepth, y0: 17.5, y1: galleryParapet }
+    {
+      id: "parapet-wing"
+      axis: "x"
+      at: wingSouth
+      out: -1
+      a0: wingWest
+      a1: galleryWidth
+      y0: 17.5
+      y1: galleryParapet
+    }
+    {
+      id: "parapet-east"
+      axis: "z"
+      at: galleryWidth
+      out: 1
+      a0: wingSouth
+      a1: galleryDepth
+      y0: 17.5
+      y1: galleryParapet
+    }
   ]
 )
 let shellBand = 0.16
@@ -578,14 +885,82 @@ let westCourtWest = (galleryWestOut - entranceCourt)
 let westCourtSouth = ((entranceSouth - entranceCanopyWing) - (3 * galleryTile))
 let westCourtNorth = ((entranceNorth + entranceCanopyWing) + (3 * galleryTile))
 template shellForecourt() {
-  boundsBox(label: "paving", x0: forecourtWest, x1: forecourtEast, y0: -0.3, y1: galleryFloor[0], z0: forecourtSouth, z1: 0, slot: shellPaving)
-  boundsRound(label: "kerb-south", x0: (forecourtWest - 0.3), x1: (forecourtEast + 0.3), y0: -0.3, y1: 0.12, z0: (forecourtSouth - 0.3), z1: forecourtSouth, slot: shellCream, rounding: 0.05)
-  boundsRound(label: "kerb-west", x0: (forecourtWest - 0.3), x1: forecourtWest, y0: -0.3, y1: 0.12, z0: forecourtSouth, z1: 0, slot: shellCream, rounding: 0.05)
-  boundsRound(label: "kerb-east", x0: forecourtEast, x1: (forecourtEast + 0.3), y0: -0.3, y1: 0.12, z0: forecourtSouth, z1: 0, slot: shellCream, rounding: 0.05)
-  boundsBox(label: "west-paving", x0: westCourtWest, x1: galleryWestOut, y0: -0.3, y1: galleryFloor[0], z0: westCourtSouth, z1: westCourtNorth, slot: shellPaving)
+  boundsBox(
+    label: "paving",
+    x0: forecourtWest,
+    x1: forecourtEast,
+    y0: -0.3,
+    y1: galleryFloor[0],
+    z0: forecourtSouth,
+    z1: 0,
+    slot: shellPaving
+  )
+  boundsRound(
+    label: "kerb-south",
+    x0: (forecourtWest - 0.3),
+    x1: (forecourtEast + 0.3),
+    y0: -0.3,
+    y1: 0.12,
+    z0: (forecourtSouth - 0.3),
+    z1: forecourtSouth,
+    slot: shellCream,
+    rounding: 0.05
+  )
+  boundsRound(
+    label: "kerb-west",
+    x0: (forecourtWest - 0.3),
+    x1: forecourtWest,
+    y0: -0.3,
+    y1: 0.12,
+    z0: forecourtSouth,
+    z1: 0,
+    slot: shellCream,
+    rounding: 0.05
+  )
+  boundsRound(
+    label: "kerb-east",
+    x0: forecourtEast,
+    x1: (forecourtEast + 0.3),
+    y0: -0.3,
+    y1: 0.12,
+    z0: forecourtSouth,
+    z1: 0,
+    slot: shellCream,
+    rounding: 0.05
+  )
+  boundsBox(
+    label: "west-paving",
+    x0: westCourtWest,
+    x1: galleryWestOut,
+    y0: -0.3,
+    y1: galleryFloor[0],
+    z0: westCourtSouth,
+    z1: westCourtNorth,
+    slot: shellPaving
+  )
   for side in [-1, 1] {
-    boundsRound(label: $"west-kerb-{side}", x0: (westCourtWest - 0.3), x1: galleryWestOut, y0: -0.3, y1: 0.12, z0: ((side == -1) ? (westCourtSouth - 0.3) : westCourtNorth), z1: ((side == -1) ? westCourtSouth : (westCourtNorth + 0.3)), slot: shellCream, rounding: 0.05)
-    boundsRound(label: $"west-kerb-end-{side}", x0: (westCourtWest - 0.3), x1: westCourtWest, y0: -0.3, y1: 0.12, z0: ((side == -1) ? westCourtSouth : (naveMid + (entranceTiles * galleryTile))), z1: ((side == -1) ? (naveMid - (entranceTiles * galleryTile)) : westCourtNorth), slot: shellCream, rounding: 0.05)
+    boundsRound(
+      label: $"west-kerb-{side}",
+      x0: (westCourtWest - 0.3),
+      x1: galleryWestOut,
+      y0: -0.3,
+      y1: 0.12,
+      z0: ((side == -1) ? (westCourtSouth - 0.3) : westCourtNorth),
+      z1: ((side == -1) ? westCourtSouth : (westCourtNorth + 0.3)),
+      slot: shellCream,
+      rounding: 0.05
+    )
+    boundsRound(
+      label: $"west-kerb-end-{side}",
+      x0: (westCourtWest - 0.3),
+      x1: westCourtWest,
+      y0: -0.3,
+      y1: 0.12,
+      z0: ((side == -1) ? westCourtSouth : (naveMid + (entranceTiles * galleryTile))),
+      z1: ((side == -1) ? (naveMid - (entranceTiles * galleryTile)) : westCourtNorth),
+      slot: shellCream,
+      rounding: 0.05
+    )
   }
 }
 
@@ -599,17 +974,32 @@ template shellForecourt() {
 let shellPierWallReach = (shellTileHalf + (galleryWall / 2))
 let shellPierEnds = [
   { suffix: "", reach: null }
-  { suffix: "-neg", reach: [shellPierWallReach, (arcadePitch / 2)] }
-  { suffix: "-pos", reach: [(arcadePitch / 2), shellPierWallReach] }
+  { suffix: "-neg", reach [shellPierWallReach, (arcadePitch / 2)] }
+  { suffix: "-pos", reach [(arcadePitch / 2), shellPierWallReach] }
 ]
-function shellPierEnd(b, yaw) = ((b == 0) ? ((yaw == 0) ? "-neg" : "-pos") : ((b == galleryBays) ? ((yaw == 0) ? "-pos" : "-neg") : ""))
+function shellPierEnd(b, yaw) = ((b == 0) ? ((yaw == 0) ? "-neg" : "-pos") :
+  ((b == galleryBays) ? ((yaw == 0) ? "-pos" : "-neg") : ""))
 function shellPierKind(k, b) = ((k == 1) ? $"gallery-pier-toy-{(b % length(lookToyPiers))}" : "gallery-pier")
 function shellPierPrototype(k, b, yaw) = $"{shellPierKind(k, b)}{shellPierEnd(b, yaw)}"
 let shellPiers = flatMap(range(0, 4), k => flatMap(
   range(0, length(arcadeXs)),
   b => [
-    { id: $"pier-south-{k}-{arcadeXs[b]}", x: arcadeXs[b], y: galleryFloor[k], z: arcadeSouth, yaw: 180, prototype: shellPierPrototype(k, b, 180) }
-    { id: $"pier-north-{k}-{arcadeXs[b]}", x: arcadeXs[b], y: galleryFloor[k], z: arcadeNorth, yaw: 0, prototype: shellPierPrototype(k, b, 0) }
+    {
+      id: $"pier-south-{k}-{arcadeXs[b]}"
+      x: arcadeXs[b]
+      y: galleryFloor[k]
+      z: arcadeSouth
+      yaw: 180
+      prototype: shellPierPrototype(k, b, 180)
+    }
+    {
+      id: $"pier-north-{k}-{arcadeXs[b]}"
+      x: arcadeXs[b]
+      y: galleryFloor[k]
+      z: arcadeNorth
+      yaw: 0
+      prototype: shellPierPrototype(k, b, 0)
+    }
   ]
 ))
 // The balustrades (architecture.puck's `balustrade`). Every railing is a run along a real drop between two things that
@@ -623,12 +1013,12 @@ let shellPiers = flatMap(range(0, 4), k => flatMap(
 function shellRailRun(id, from, to, y, ends = [1, 1], pieces = 1) = {
   id: id, from: from, to: to, y: y, ends: ends, pieces: pieces
 }
-function shellRailLength(run) = ((absolute((run.to[0] - run.from[0])) + absolute((run.to[1] - run.from[1]))) / run.pieces)
+function shellRailLength(run) = ((absolute((run.to[0] - run.from[0])) + absolute((run.to[1] - run.from[1]))) /
+  run.pieces)
 // The yaw that lays a piece's +X from a run's `from` toward its `to`: a placement's yaw turns a creation's +X from the
 // plan's +x toward -z.
-function shellRailYaw(run) = (
-  (run.to[0] > run.from[0]) ? 0 : (run.to[0] < run.from[0]) ? 180 : (run.to[1] > run.from[1]) ? 270 : 90
-)
+function shellRailYaw(run) = ((run.to[0] > run.from[0]) ? 0 : (run.to[0] < run.from[0]) ? 180 : (run.to[1] >
+  run.from[1]) ? 270 : 90)
 function shellRailPieces(run) = map(range(0, run.pieces), i => {
   id: ((run.pieces == 1) ? run.id : $"{run.id}-{i}")
   x: (run.from[0] + ((run.to[0] - run.from[0]) * ((i + 0.5) / run.pieces)))
@@ -695,7 +1085,13 @@ function shellWellRuns(stair, k) = (let well = shellWellLines(stair, k) in
 concat(
   [
     shellRailRun($"rail-{stair.id}-{k}-side", [well.side, well.back], [well.side, well.front], galleryFloor[k])
-    shellRailRun($"rail-{stair.id}-{k}-front-near", [well.side, well.front], [well.near, well.front], galleryFloor[k], [0, 1])
+    shellRailRun(
+      $"rail-{stair.id}-{k}-front-near",
+      [well.side, well.front],
+      [well.near, well.front],
+      galleryFloor[k],
+      [0, 1]
+    )
     shellRailRun($"rail-{stair.id}-{k}-front-far", [well.far, well.front], [well.wall, well.front], galleryFloor[k])
   ],
   (shellWellBackOpen(stair, k) ? [
@@ -712,13 +1108,14 @@ function shellRails(has) = concat(
     shellDoorRuns(has, k, "south"),
     shellDoorRuns(has, k, "north"),
     [shellRailRun(
-      $"rail-bridge-{k}",
-      [(naveWest - balconyInset), naveSouth],
-      [(naveWest - balconyInset), naveNorth],
-      galleryFloor[k],
-      [1, 1],
-      shellBridgePanels
-    )]
+        $"rail-bridge-{k}",
+        [(naveWest - balconyInset), naveSouth],
+        [(naveWest - balconyInset), naveNorth],
+        galleryFloor[k],
+        [1, 1],
+        shellBridgePanels
+      )
+    ]
   )),
   flatMap(
     filter(galleryStairs, stair => (stair.form == "spiral")),
@@ -726,15 +1123,21 @@ function shellRails(has) = concat(
   ),
   (fallOpen ? map(
     [
-      { id: "south", from: [-1, -1], to: [1, -1] }
-      { id: "east", from: [1, -1], to: [1, 1] }
-      { id: "north", from: [1, 1], to: [-1, 1] }
-      { id: "west", from: [-1, 1], to: [-1, -1] }
+      { id: "south", from [-1, -1], to [1, -1] }
+      { id: "east", from [1, -1], to [1, 1] }
+      { id: "north", from [1, 1], to [-1, 1] }
+      { id: "west", from [-1, 1], to [-1, -1] }
     ],
     edge => shellRailRun(
       $"rail-fall-{edge.id}",
-      [(fallPlan[0] + (edge.from[0] * (fallHole + balconyInset))), (fallPlan[1] + (edge.from[1] * (fallHole + balconyInset)))],
-      [(fallPlan[0] + (edge.to[0] * (fallHole + balconyInset))), (fallPlan[1] + (edge.to[1] * (fallHole + balconyInset)))],
+      [
+        (fallPlan[0] + (edge.from[0] * (fallHole + balconyInset))),
+        (fallPlan[1] + (edge.from[1] * (fallHole + balconyInset)))
+      ],
+      [
+        (fallPlan[0] + (edge.to[0] * (fallHole + balconyInset))),
+        (fallPlan[1] + (edge.to[1] * (fallHole + balconyInset)))
+      ],
       galleryFloor[1],
       [1, 0]
     )
@@ -793,11 +1196,20 @@ let shellGateEdges = [
   { edge: "south", z: (naveSouth - balconyInset), arch: arcadeSouth, bay: bayOf(treeLanding(toyboxLevel, "south")) }
   { edge: "north", z: (naveNorth + balconyInset), arch: arcadeNorth, bay: bayOf(treeLanding(toyboxLevel, "north")) }
 ]
-let shellLatticeGates = map(shellGateEdges, e => { id: $"barrier-{e.edge}", x: bayX(e.bay), y: 0, z: e.arch, prototype: "gallery-barrier" })
+let shellLatticeGates = map(
+  shellGateEdges,
+  e => { id: $"barrier-{e.edge}", x: bayX(e.bay), y: 0, z: e.arch, prototype: "gallery-barrier" }
+)
 function shellLatticeOpen(has, b, e) = ((b != shellGateEdges[e].bay) or not has.tree)
 function shellLattices(has) = concat(
-  map(filter(shellLatticeBays(has), b => shellLatticeOpen(has, b, 0)), b => shellLatticeBay(b, "south", shellEdgeZ("south"))),
-  map(filter(shellLatticeBays(has), b => shellLatticeOpen(has, b, 1)), b => shellLatticeBay(b, "north", shellEdgeZ("north"))),
+  map(
+    filter(shellLatticeBays(has), b => shellLatticeOpen(has, b, 0)),
+    b => shellLatticeBay(b, "south", shellEdgeZ("south"))
+  ),
+  map(
+    filter(shellLatticeBays(has), b => shellLatticeOpen(has, b, 1)),
+    b => shellLatticeBay(b, "north", shellEdgeZ("north"))
+  ),
   map((has.lifts ? [] : ["south", "north"]), edge => {
     id: $"east-{edge}", x: ((pierX(galleryBays) + galleryEast) / 2), z: shellEdgeZ(edge)
     yaw: 0, kind: "half", n: shellHalfNet, cells: (shellLatticeTileCells / 2)
@@ -815,24 +1227,38 @@ function shellLatticePrototype(panel) = $"gallery-lattice-{panel.kind}-{panel.n}
 // a fin of the painting wing or a painting's door stands. The upper levels keep a
 // planter at each end of the bridge's middle, one in each south-west corner beside the stair, and the terrace's along
 // its parapet. Furniture on every level yields to the stairs' wells.
-function shellFurnitureClear(item) = galleryStairClear(galleryTileX(item.x), galleryTileZ(item.z), galleryTile, (galleryTile / 2))
+function shellFurnitureClear(item) = galleryStairClear(
+  galleryTileX(item.x),
+  galleryTileZ(item.z),
+  galleryTile,
+  (galleryTile / 2)
+)
 let shellPlanterBays = map(showcaseBays, b => bayX(b))
 let shellPlanterBlocked = concat(
   shellBenchBlocked,
   [[(courtFin + galleryWall), ((courtFin + galleryWall) + 1)]],
   map(courtWallDoors, door => [(door - 0.6), (door + 0.6)])
 )
-function shellPlanterClear(x) = (count(shellPlanterBlocked, span => overlaps([(x - galleryTile), (x + galleryTile)], span)) == 0)
-let shellPlanters = filter(concat(
-  map(filter(shellPlanterBays, x => shellPlanterClear(x)), x => { x: x, y: 0, z: tileZ(wallRowSouth), yaw: 0 }),
-  map(filter(shellPlanterBays, x => labWingClear(x)), x => { x: x, y: 0, z: tileZ(wallRowNorth), yaw: 0 }),
-  flatMap(range(1, 4), k => [
-    { x: (naveWest - (galleryTile * 1.5)), y: k, z: (naveMid - (galleryTile * 3)), yaw: 90 }
-    { x: (naveWest - (galleryTile * 1.5)), y: k, z: (naveMid + (galleryTile * 3)), yaw: 90 }
-  ]),
-  map(range(1, 3), k => { x: (galleryStair("south-west").well.x1 + (galleryTile * 1.5)), y: k, z: tileZ(wallRowSouth), yaw: 0 }),
-  map(range(0, 4), i => { x: ((galleryWestOut + 2) + (4 * i)), y: 3, z: tileZ(wallRowSouth), yaw: 0 })
-), planter => shellFurnitureClear(planter))
+function shellPlanterClear(x) = (count(
+  shellPlanterBlocked,
+  span => overlaps([(x - galleryTile), (x + galleryTile)], span)
+) == 0)
+let shellPlanters = filter(
+  concat(
+    map(filter(shellPlanterBays, x => shellPlanterClear(x)), x => { x: x, y: 0, z: tileZ(wallRowSouth), yaw: 0 }),
+    map(filter(shellPlanterBays, x => labWingClear(x)), x => { x: x, y: 0, z: tileZ(wallRowNorth), yaw: 0 }),
+    flatMap(range(1, 4), k => [
+      { x: (naveWest - (galleryTile * 1.5)), y: k, z: (naveMid - (galleryTile * 3)), yaw: 90 }
+      { x: (naveWest - (galleryTile * 1.5)), y: k, z: (naveMid + (galleryTile * 3)), yaw: 90 }
+    ]),
+    map(
+      range(1, 3),
+      k => { x: (galleryStair("south-west").well.x1 + (galleryTile * 1.5)), y: k, z: tileZ(wallRowSouth), yaw: 0 }
+    ),
+    map(range(0, 4), i => { x: ((galleryWestOut + 2) + (4 * i)), y: 3, z: tileZ(wallRowSouth), yaw: 0 })
+  ),
+  planter => shellFurnitureClear(planter)
+)
 // The benches stand in the floor's empty bays, each two tiles long and centred on a tile, so its ends lie on the
 // centres of the tiles either side (the placements snap each to its nearest tile centre). On level 0 they keep the
 // displays' rhythm: the displays' pairs fill every other arcade bay, and in each bay between them a bench stands against
@@ -841,16 +1267,25 @@ let shellPlanters = filter(concat(
 // wall's third bay and one against its east wall, south of that wall's doorway.
 let shellBenchBays = map(restBays, b => bayX(b))
 let shellBenchBlocked = [[courtWest, (courtWest + galleryWall)], [courtFin, (courtFin + galleryWall)]]
-function shellBenchClear(x) = (count(shellBenchBlocked, span => overlaps([(x - galleryTile), (x + galleryTile)], span)) == 0)
-let shellBenches = filter(concat(
-  map(filter(shellBenchBays, x => shellBenchClear(x)), x => { x: x, y: 0, z: tileZ(wallRowSouth), yaw: 0 }),
-  map(filter(shellBenchBays, x => labWingClear(x)), x => { x: x, y: 0, z: tileZ(wallRowNorth), yaw: 0 }),
-  [
-    { x: 6, y: 1, z: 5, yaw: 0 }, { x: 6, y: 1, z: naveMid, yaw: 90 }
-    { x: 6, y: 2, z: 5, yaw: 0 }, { x: 6, y: 2, z: naveMid, yaw: 90 }
-    { x: bayX(2), y: 3, z: 5.4, yaw: 0 }, { x: pierX(arcadeWestBays), y: 3, z: 2.2, yaw: 90 }, { x: 6, y: 3, z: naveMid, yaw: 90 }, { x: 38, y: 3, z: (arcadeSouth - 1.35), yaw: 0 }
-  ]
-), bench => shellFurnitureClear(bench))
+function shellBenchClear(x) = (count(shellBenchBlocked, span => overlaps([(x - galleryTile), (x + galleryTile)], span)) ==
+  0)
+let shellBenches = filter(
+  concat(
+    map(filter(shellBenchBays, x => shellBenchClear(x)), x => { x: x, y: 0, z: tileZ(wallRowSouth), yaw: 0 }),
+    map(filter(shellBenchBays, x => labWingClear(x)), x => { x: x, y: 0, z: tileZ(wallRowNorth), yaw: 0 }),
+    [
+      { x: 6, y: 1, z: 5, yaw: 0 }, { x: 6, y: 1, z: naveMid, yaw: 90 }
+      { x: 6, y: 2, z: 5, yaw: 0 }, { x: 6, y: 2, z: naveMid, yaw: 90 }
+      { x: bayX(2), y: 3, z: 5.4, yaw: 0 }, { x: pierX(arcadeWestBays), y: 3, z: 2.2, yaw: 90 }, {
+        x: 6
+        y: 3
+        z: naveMid
+        yaw: 90
+      }, { x: 38, y: 3, z: (arcadeSouth - 1.35), yaw: 0 }
+    ]
+  ),
+  bench => shellFurnitureClear(bench)
+)
 // The shell's creations, in the frame the building stands in (`frame`) and for the modules its floors enable (`has`).
 template shellPrototypes(frame, has) {
   let shellPlain = shellPlainIn(frame)
@@ -869,9 +1304,36 @@ template shellPrototypes(frame, has) {
       name: "gallery-floor-0"
       schema: "puck.creation.v2"
       palette: shellPalette(frame, shellPadDisplays(has, 0))
-      boundsBox(label: "ground", x0: galleryWestIn, x1: galleryEast, y0: 0, y1: galleryFloor[0], z0: galleryWall, z1: naveMid, slot: shellFloor)
-      boundsBox(label: "ground-north", x0: galleryWestIn, x1: galleryEast, y0: 0, y1: galleryFloor[0], z0: naveMid, z1: galleryNorth, slot: shellFloorNorth)
-      boundsBox(label: "threshold", x0: galleryWestOut, x1: galleryWestIn, y0: 0, y1: galleryFloor[0], z0: entranceSouth, z1: entranceNorth, slot: shellFloor)
+      boundsBox(
+        label: "ground",
+        x0: galleryWestIn,
+        x1: galleryEast,
+        y0: 0,
+        y1: galleryFloor[0],
+        z0: galleryWall,
+        z1: naveMid,
+        slot: shellFloor
+      )
+      boundsBox(
+        label: "ground-north",
+        x0: galleryWestIn,
+        x1: galleryEast,
+        y0: 0,
+        y1: galleryFloor[0],
+        z0: naveMid,
+        z1: galleryNorth,
+        slot: shellFloorNorth
+      )
+      boundsBox(
+        label: "threshold",
+        x0: galleryWestOut,
+        x1: galleryWestIn,
+        y0: 0,
+        y1: galleryFloor[0],
+        z0: entranceSouth,
+        z1: entranceNorth,
+        slot: shellFloor
+      )
     }
   }
   // Each upper floor: its slab's boxes and the cream fascia that deepens its balcony edges round the void.
@@ -893,9 +1355,36 @@ template shellPrototypes(frame, has) {
             top: ((piece.z0 >= naveMid) ? shellFloorNorth : shellFloor)
           )
         }
-        boundsBox(label: "fascia-south", x0: naveWest, x1: galleryEast, y0: ((galleryStorey * k) - shellFascia), y1: galleryFloor[k], z0: (naveSouth - 0.2), z1: naveSouth, slot: shellCream)
-        boundsBox(label: "fascia-north", x0: naveWest, x1: galleryEast, y0: ((galleryStorey * k) - shellFascia), y1: galleryFloor[k], z0: naveNorth, z1: (naveNorth + 0.2), slot: shellCream)
-        boundsBox(label: "fascia-bridge", x0: (naveWest - 0.2), x1: naveWest, y0: ((galleryStorey * k) - shellFascia), y1: galleryFloor[k], z0: naveSouth, z1: naveNorth, slot: shellCream)
+        boundsBox(
+          label: "fascia-south",
+          x0: naveWest,
+          x1: galleryEast,
+          y0: ((galleryStorey * k) - shellFascia),
+          y1: galleryFloor[k],
+          z0: (naveSouth - 0.2),
+          z1: naveSouth,
+          slot: shellCream
+        )
+        boundsBox(
+          label: "fascia-north",
+          x0: naveWest,
+          x1: galleryEast,
+          y0: ((galleryStorey * k) - shellFascia),
+          y1: galleryFloor[k],
+          z0: naveNorth,
+          z1: (naveNorth + 0.2),
+          slot: shellCream
+        )
+        boundsBox(
+          label: "fascia-bridge",
+          x0: (naveWest - 0.2),
+          x1: naveWest,
+          y0: ((galleryStorey * k) - shellFascia),
+          y1: galleryFloor[k],
+          z0: naveSouth,
+          z1: naveNorth,
+          slot: shellCream
+        )
       }
     }
   }
@@ -905,7 +1394,16 @@ template shellPrototypes(frame, has) {
       schema: "puck.creation.v2"
       palette: shellPalette(frame, [], 3, 3)
       for piece in shellRoofPieces {
-        shellSlab(label: $"roof-{piece.id}", x0: piece.x0, x1: piece.x1, y0: galleryCeiling[3], y1: galleryRoof, z0: piece.z0, z1: piece.z1, top: shellCream)
+        shellSlab(
+          label: $"roof-{piece.id}",
+          x0: piece.x0,
+          x1: piece.x1,
+          y0: galleryCeiling[3],
+          y1: galleryRoof,
+          z0: piece.z0,
+          z1: piece.z1,
+          top: shellCream
+        )
       }
     }
   }
@@ -916,12 +1414,66 @@ template shellPrototypes(frame, has) {
       name: "gallery-skylight"
       schema: "puck.creation.v2"
       palette: shellPlain
-      boundsBox(label: "pane", x0: -5.1, x1: 5.1, y0: 0.04, y1: 0.16, z0: (0 - (skylightHalf + 0.1)), z1: (skylightHalf + 0.1), slot: shellGlass)
-      boundsBox(label: "frame-south", x0: -5.2, x1: 5.2, y0: 0, y1: 0.3, z0: (0 - (skylightHalf + 0.2)), z1: (0 - skylightHalf), slot: shellTrim)
-      boundsBox(label: "frame-north", x0: -5.2, x1: 5.2, y0: 0, y1: 0.3, z0: skylightHalf, z1: (skylightHalf + 0.2), slot: shellTrim)
-      boundsBox(label: "frame-west", x0: -5.2, x1: -5, y0: 0, y1: 0.3, z0: (0 - (skylightHalf + 0.2)), z1: (skylightHalf + 0.2), slot: shellTrim)
-      boundsBox(label: "frame-east", x0: 5, x1: 5.2, y0: 0, y1: 0.3, z0: (0 - (skylightHalf + 0.2)), z1: (skylightHalf + 0.2), slot: shellTrim)
-      boundsBox(label: "frame-rib", x0: -0.08, x1: 0.08, y0: 0, y1: 0.26, z0: (0 - (skylightHalf + 0.1)), z1: (skylightHalf + 0.1), slot: shellTrim)
+      boundsBox(
+        label: "pane",
+        x0: -5.1,
+        x1: 5.1,
+        y0: 0.04,
+        y1: 0.16,
+        z0: (0 - (skylightHalf + 0.1)),
+        z1: (skylightHalf + 0.1),
+        slot: shellGlass
+      )
+      boundsBox(
+        label: "frame-south",
+        x0: -5.2,
+        x1: 5.2,
+        y0: 0,
+        y1: 0.3,
+        z0: (0 - (skylightHalf + 0.2)),
+        z1: (0 - skylightHalf),
+        slot: shellTrim
+      )
+      boundsBox(
+        label: "frame-north",
+        x0: -5.2,
+        x1: 5.2,
+        y0: 0,
+        y1: 0.3,
+        z0: skylightHalf,
+        z1: (skylightHalf + 0.2),
+        slot: shellTrim
+      )
+      boundsBox(
+        label: "frame-west",
+        x0: -5.2,
+        x1: -5,
+        y0: 0,
+        y1: 0.3,
+        z0: (0 - (skylightHalf + 0.2)),
+        z1: (skylightHalf + 0.2),
+        slot: shellTrim
+      )
+      boundsBox(
+        label: "frame-east",
+        x0: 5,
+        x1: 5.2,
+        y0: 0,
+        y1: 0.3,
+        z0: (0 - (skylightHalf + 0.2)),
+        z1: (skylightHalf + 0.2),
+        slot: shellTrim
+      )
+      boundsBox(
+        label: "frame-rib",
+        x0: -0.08,
+        x1: 0.08,
+        y0: 0,
+        y1: 0.26,
+        z0: (0 - (skylightHalf + 0.1)),
+        z1: (skylightHalf + 0.1),
+        slot: shellTrim
+      )
       boundsBox(label: "frame-spine", x0: -5, x1: 5, y0: 0, y1: 0.26, z0: -0.08, z1: 0.08, slot: shellTrim)
     }
   }
@@ -1007,7 +1559,13 @@ template shellPrototypes(frame, has) {
         name: $"gallery-pier{end.suffix}"
         schema: "puck.creation.v2"
         palette: shellStructure
-        branchedPier(base: 0, height: (galleryCeiling[0] - galleryFloor[0]), span: (arcadePitch / 2), foot: [shellTileHalf, shellTileHalf], reach: end.reach)
+        branchedPier(
+          base: 0,
+          height: (galleryCeiling[0] - galleryFloor[0]),
+          span: (arcadePitch / 2),
+          foot: [shellTileHalf, shellTileHalf],
+          reach: end.reach
+        )
       }
     }
     for (tone, n) in lookToyPiers {
@@ -1015,8 +1573,17 @@ template shellPrototypes(frame, has) {
         document {
           name: $"gallery-pier-toy-{n}{end.suffix}"
           schema: "puck.creation.v2"
-          palette [shellBrushed((structurePalette[0] with { color: tone }), lookBrushStructure), (structurePalette[1] with { color: lookBrass })]
-          branchedPier(base: 0, height: (galleryCeiling[0] - galleryFloor[0]), span: (arcadePitch / 2), foot: [shellTileHalf, shellTileHalf], reach: end.reach)
+          palette [
+            shellBrushed((structurePalette[0] with { color: tone }), lookBrushStructure),
+            (structurePalette[1] with { color: lookBrass })
+          ]
+          branchedPier(
+            base: 0,
+            height: (galleryCeiling[0] - galleryFloor[0]),
+            span: (arcadePitch / 2),
+            foot: [shellTileHalf, shellTileHalf],
+            reach: end.reach
+          )
         }
       }
     }
@@ -1035,7 +1602,14 @@ template shellPrototypes(frame, has) {
       name: "gallery-arch-end"
       schema: "puck.creation.v2"
       palette: shellStructure
-      branchedPier(base: 0, height: (galleryCeiling[1] - galleryFloor[0]), span: archSpan, depth: 0.55, shaft: 0.6, reach: [(archXs[0] - wingWest), archSpan])
+      branchedPier(
+        base: 0,
+        height: (galleryCeiling[1] - galleryFloor[0]),
+        span: archSpan,
+        depth: 0.55,
+        shaft: 0.6,
+        reach: [(archXs[0] - wingWest), archSpan]
+      )
     }
   }
   prototype "gallery-bay" {
@@ -1061,7 +1635,15 @@ template shellPrototypes(frame, has) {
       name: "gallery-bay-stained"
       schema: "puck.creation.v2"
       palette: concat(shellKit, stainedGlassPalette(lookStained.colors))
-      stainedGlassBay(base: 0, stained: length(shellKit), cells: lookStained.cells, width: tallBayWidth, height: tallBayHeight, sill: baySill, wall: galleryWall)
+      stainedGlassBay(
+        base: 0,
+        stained: length(shellKit),
+        cells: lookStained.cells,
+        width: tallBayWidth,
+        height: tallBayHeight,
+        sill: baySill,
+        wall: galleryWall
+      )
     }
   }
   // A fan shade for each level's bays: every level's follows its own `hallBlinds` cell, 1 spread and 0 gathered.
@@ -1071,7 +1653,15 @@ template shellPrototypes(frame, has) {
         name: $"gallery-fan-{k}"
         schema: "puck.creation.v2"
         palette: shellKit
-        fanShade(base: 0, signal: $"state.hallBlinds.level{k}", dynamics: "gallery-shade", radius: lookFan.radius, leaves: lookFan.leaves, spread: lookFan.spread, leaf: lookFan.leaf)
+        fanShade(
+          base: 0,
+          signal: $"state.hallBlinds.level{k}",
+          dynamics: "gallery-shade",
+          radius: lookFan.radius,
+          leaves: lookFan.leaves,
+          spread: lookFan.spread,
+          leaf: lookFan.leaf
+        )
       }
     }
   }
@@ -1081,12 +1671,22 @@ template shellPrototypes(frame, has) {
         name: $"gallery-fan-tall-{k}"
         schema: "puck.creation.v2"
         palette: shellKit
-        fanShade(base: 0, signal: $"state.hallBlinds.level{k}", dynamics: "gallery-shade", radius: lookFanTall.radius, leaves: lookFanTall.leaves, spread: lookFanTall.spread, leaf: lookFanTall.leaf)
+        fanShade(
+          base: 0,
+          signal: $"state.hallBlinds.level{k}",
+          dynamics: "gallery-shade",
+          radius: lookFanTall.radius,
+          leaves: lookFanTall.leaves,
+          spread: lookFanTall.spread,
+          leaf: lookFanTall.leaf
+        )
       }
     }
   }
   // The balustrades' pieces: one creation for each length and pair of ends the runs lay (shellRailPieces).
-  for kind in distinct(map(shellRailsLaid(has), piece => { id: shellRailPrototype(piece), length: piece.length, ends: piece.ends })) {
+  for kind in distinct(
+    map(shellRailsLaid(has), piece => { id: shellRailPrototype(piece), length: piece.length, ends: piece.ends })
+  ) {
     prototype $"{kind.id}" {
       document {
         name: kind.id
@@ -1098,14 +1698,24 @@ template shellPrototypes(frame, has) {
   }
   // Level 1's lattice frames, one for each width and strand pair the panels use (look.puck's lookToyNet), each strung
   // with the rope net its placement's net facet lays, so its drawn strands move with the facet's nodes.
-  let latticeKinds = distinct(map((has.nets ? shellLattices(has) : []), panel => { id: shellLatticePrototype(panel), n: panel.n, cells: panel.cells }))
+  let latticeKinds = distinct(
+    map(
+      (has.nets ? shellLattices(has) : []),
+      panel => { id: shellLatticePrototype(panel), n: panel.n, cells: panel.cells }
+    )
+  )
   for kind in latticeKinds {
     prototype $"{kind.id}" {
       document {
         name: kind.id
         schema: "puck.creation.v2"
         palette: map(
-          latticeNetPalette(lookToyNet(kind.n).frame, lookToyNet(kind.n).bar, lookToyNet(kind.n).rail, lookToyNet(kind.n).knot),
+          latticeNetPalette(
+            lookToyNet(kind.n).frame,
+            lookToyNet(kind.n).bar,
+            lookToyNet(kind.n).rail,
+            lookToyNet(kind.n).knot
+          ),
           entry => shellBrushed(entry, lookBrushStructure)
         )
         lattice(
@@ -1211,7 +1821,11 @@ template shellPlacements(has) {
     placement $"gallery-entrance-planter-{side}" {
       prototype: "gallery-planter"
       parent: "gallery"
-      position [(galleryWestOut - 1.2), galleryFloor[0], (naveMid + (side * (((entranceTiles * galleryTile) / 2) + entranceCanopyWing + 1.4)))]
+      position [
+        (galleryWestOut - 1.2)
+        galleryFloor[0],
+        (naveMid + (side * (((entranceTiles * galleryTile) / 2) + entranceCanopyWing + 1.4)))
+      ]
       yawDegrees: 90
       solid
     }
@@ -1277,7 +1891,11 @@ template shellPlacements(has) {
     placement $"gallery-fan-tall-0-{n}" {
       prototype: "gallery-fan-tall-0"
       parent: "gallery"
-      position [((galleryWidth - (galleryWall / 2)) + 0.26), (galleryFloor[0] + windowHubHeight(tallBayHeight, baySill)), z]
+      position [
+        ((galleryWidth - (galleryWall / 2)) + 0.26),
+        (galleryFloor[0] + windowHubHeight(tallBayHeight, baySill))
+        z
+      ]
       yawDegrees: 270
     }
   }
@@ -1308,7 +1926,13 @@ template shellPlacements(has) {
       grip {
         holdable: true
       }
-      net: (latticeNet(cells: panel.cells, pitch: toyLatticePitch, height: shellLatticeHeight, net: toyLatticeNet, sill: 0) with (((panel.id == timeNetPanel) and has.timePuzzles) ? { opening: timeNetOpening } : {}))
+      net: (latticeNet(
+        cells: panel.cells,
+        pitch: toyLatticePitch,
+        height: shellLatticeHeight,
+        net: toyLatticeNet,
+        sill: 0
+      ) with (((panel.id == timeNetPanel) and has.timePuzzles) ? { opening: timeNetOpening } : {}))
     }
   }
   for (planter, n) in shellPlanters {
@@ -1341,7 +1965,14 @@ template shellTreeEdgePrototypes() {
     document {
       name: "gallery-barrier"
       schema: "puck.creation.v2"
-      palette: filmArchPalette(lookBarrier.film, [0, shellArchSpring, 0], lookBarrier.tints, pane: lookBarrier.pane, glow: lookBarrier.glow, step: lookBarrier.step)
+      palette: filmArchPalette(
+        lookBarrier.film,
+        [0, shellArchSpring, 0],
+        lookBarrier.tints,
+        pane: lookBarrier.pane,
+        glow: lookBarrier.glow,
+        step: lookBarrier.step
+      )
       filmArch(base: 0, radius: shellArchRadius, spring: shellArchSpring, films: length(lookBarrier.tints))
     }
   }
@@ -1370,7 +2001,11 @@ template shellTreeEdges() {
     placement $"gallery-branch-door-{n}" {
       prototype: "gallery-branch-door"
       parent: "gallery"
-      position [b.x, galleryFloor[b.level], ((b.side == "south") ? (naveSouth - balconyInset) : (naveNorth + balconyInset))]
+      position [
+        b.x
+        galleryFloor[b.level],
+        ((b.side == "south") ? (naveSouth - balconyInset) : (naveNorth + balconyInset))
+      ]
       yawDegrees: ((b.side == "south") ? 180 : 0)
       solid
     }
