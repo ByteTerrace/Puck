@@ -29,7 +29,7 @@ uint sdfReflectColorWord(uint base, uint2 dims, uint level, uint2 texel) {
 float4 sdfReflectColorTexel(uint base, uint2 dims, uint level, uint2 texel) {
     uint word = sdfReflectColorWord(base, dims, level, texel);
 
-    return puckUnpackHalf4(uint2(sdfReflectionColorBuffer[word], sdfReflectionColorBuffer[word + 1u]));
+    return puckUnpackHalf4(uint2(SDF_CHECKED(sdfReflectionColorBuffer, word, SdfGlassSiteReflectionColor), SDF_CHECKED(sdfReflectionColorBuffer, (word + 1u), SdfGlassSiteReflectionColor)));
 }
 // The uniform cubic B-spline's four weights at a fraction `f` past the second of four texels, which sum to one.
 float4 sdfReflectSplineWeights(float f) {

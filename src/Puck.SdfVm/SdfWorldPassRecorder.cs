@@ -41,7 +41,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private static readonly string[] GlassProbeDetails = [
         .. ProbeDetails, "near-gathers-reused", "near-gathers", "history-store-incomplete", "history-store-empty",
         "history-no-camera-grid", "history-geometry", "history-reach", "history-plane", "history-facing",
-        "history-window", "history-empty", "history-projection",
+        "history-window", "history-empty", "history-projection", "glass-bounds",
     ];
     private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights"];
     private static readonly string[] BinDetails = ["no-program", "program"];

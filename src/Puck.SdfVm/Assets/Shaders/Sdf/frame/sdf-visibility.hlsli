@@ -36,6 +36,7 @@
 #include "../field/sdf-octahedral.hlsli"
 #include "sdf-shadow-visibility.hlsli"
 #include "../isa/sdf-render.hlsli"
+#include "sdf-glass-bounds.hlsli"
 
 #if defined(SDF_SURFACE_PASS)
 #define sdfVisibilityRecordBuffer sdfVisibilityRecordsRW
@@ -126,9 +127,9 @@ float3 sdfVisibilityUnpackNormal(uint packed) {
 }
 SdfVisibility sdfLoadVisibility(uint record) {
     SdfVisibility visibility;
-    visibility.t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
-    visibility.identity = sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord];
-    visibility.material = asint(sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask);
+    visibility.t = asfloat(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityTWord), SdfGlassSiteVisibility));
+    visibility.identity = SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityIdentityWord), SdfGlassSiteVisibility);
+    visibility.material = asint(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityMaterialWord), SdfGlassSiteVisibility) & SdfVisibilityMaterialMask);
     return visibility;
 }
 // Four stable-slot visibilities share the K word.

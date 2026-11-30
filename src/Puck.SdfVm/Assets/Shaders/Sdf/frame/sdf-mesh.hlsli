@@ -168,7 +168,7 @@ SdfMeshPose sdfMeshPoseOf(uint record) {
     int slot = asint(sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD));
     if (slot != SDF_TRANSFORM_SLOT_NONE) {
         uint shown = sdfViewPoseSlot((uint)slot);
-        return sdfMeshPoseOfRow(sdfDynamicTransforms[3u * shown], sdfDynamicTransforms[3u * shown + 1u],
+        return sdfMeshPoseOfRow(SDF_CHECKED(sdfDynamicTransforms, (3u * shown), SdfGlassSiteTransforms), SDF_CHECKED(sdfDynamicTransforms, ((3u * shown) + 1u), SdfGlassSiteTransforms),
             asfloat(sdfMeshRecordWord(record + SDF_MESH_SCALE_WORD)));
     }
     return sdfMeshPoseOfRows(sdfMeshPoseRow(record), sdfMeshPoseRow(record + 3u), sdfMeshPoseRow(record + 6u), sdfMeshPoseRow(record + 9u));
@@ -270,7 +270,7 @@ float sdfMeshClipDistance(uint record, float3 world) {
 uint sdfMeshDisplacementEntry(uint record) {
     uint handle = sdfMeshRecordWord(record + SDF_MESH_DISPLACEMENT_WORD);
 
-    return ((handle == SDF_FRAME_SAMPLED_NONE) ? SDF_FRAME_SAMPLED_NONE : sdfFrameSampled[SDF_FRAME_SAMPLED_TABLE_HEADER_WORDS + handle]);
+    return ((handle == SDF_FRAME_SAMPLED_NONE) ? SDF_FRAME_SAMPLED_NONE : SDF_CHECKED(sdfFrameSampled, (SDF_FRAME_SAMPLED_TABLE_HEADER_WORDS + handle), SdfGlassSiteFrameSampled));
 }
 // A height field's height above its origin at a point's x and z, and its gradient along x and z, in world units: the
 // bilinear height over the four nearest column centres, the frame's heights or the previous frame's, weighed over the

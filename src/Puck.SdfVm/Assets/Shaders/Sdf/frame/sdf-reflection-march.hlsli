@@ -66,8 +66,8 @@ bool sdfReflectHistoryShows(float2 position, uint2 extent, uint identity, float 
         uint2 texel = (uint2)clamp((corner + int2((int)(tap & 1u), (int)(tap >> 1u))), int2(0, 0), (int2(extent) - 1));
         uint pixel = ((texel.y * extent.x) + texel.x);
 
-        shows = (shows || sdfHistoryReceiverMatches(identity, historySurface[sdfHistoryWord(pixel, SdfHistoryIdentityWord, extent)], previousT,
-            sdfHistoryDistanceOf(historySurface[sdfHistoryWord(pixel, SdfHistoryReceiverWord, extent)])));
+        shows = (shows || sdfHistoryReceiverMatches(identity, SDF_CHECKED(historySurface, sdfHistoryWord(pixel, SdfHistoryIdentityWord, extent), SdfGlassSiteHistorySurface), previousT,
+            sdfHistoryDistanceOf(SDF_CHECKED(historySurface, sdfHistoryWord(pixel, SdfHistoryReceiverWord, extent), SdfGlassSiteHistorySurface))));
     }
     return shows;
 }
@@ -160,9 +160,9 @@ int sdfReflectEnteredFace(float4 rows[6], ViewportData view, uint viewIndex, Sdf
     uint record = sdfVisibilityRecord(uint2(pixel), viewIndex, passGroup.imageExtent);
     float2 grid = float2(worldViewDims(view));
     float3 rayAt = cameraRayDirection(view, ((float2(pixel) + 0.5) / grid));
-    float t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
+    float t = asfloat(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityTWord), SdfGlassSiteVisibility));
     float3 shown = (rayAt * t);
-    float3 shownNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
+    float3 shownNormal = sdfVisibilityUnpackNormal(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityNormalWord), SdfGlassSiteVisibility));
     float reach = length(crossing);
     // How far off the plane the crossing pixel's surface may lie and still be the face: a few of the pixel's footprints at
     // its distance (the view's tangent of half its vertical field over half its rows), the slack of a sample against its
@@ -248,7 +248,7 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
         uint2 texel = (pixel >> level);
         float cellInverse = ((level == 0u)
             ? sdfReflectDepthPixel(pixel)
-            : asfloat(sdfReflectionDepth[sdfReflectDepthWord(sdfReflectDepthBaseOf(bases, level), dims, level, texel)]));
+            : asfloat(SDF_CHECKED(sdfReflectionDepth, sdfReflectDepthWord(sdfReflectDepthBaseOf(bases, level), dims, level, texel), SdfGlassSiteReflectionDepth)));
         float rayInverse = (ray.startInverse + (ray.rate * share));
         float2 edges = ((float2((texel + toward) << level) + nudge - start) * inverse);
         float leave = min(edges.x, edges.y);
@@ -291,8 +291,8 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
             // A covered render pixel: the ray's side of its sample's tangent plane where it enters the pixel and where it
             // leaves it decides.
             uint record = sdfVisibilityRecord(pixel, viewIndex, passGroup.imageExtent);
-            float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
-            float3 surface = (cameraRayDirection(view, ((float2(pixel) + 0.5) / grid)) * asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]));
+            float3 normal = sdfVisibilityUnpackNormal(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityNormalWord), SdfGlassSiteVisibility));
+            float3 surface = (cameraRayDirection(view, ((float2(pixel) + 0.5) / grid)) * asfloat(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityTWord), SdfGlassSiteVisibility)));
             float approach = dot(ray.direction, normal);
             float entering = dot((sdfReflectRayPoint(ray, share) - surface), normal);
 
@@ -429,7 +429,7 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     uint2 hitPixel = (uint2)clamp(at, float2(0.0, 0.0), (dims - 1.0));
     uint hitRecord = sdfVisibilityRecord(hitPixel, viewIndex, passGroup.imageExtent);
     SdfVisibility hitVisibility = sdfLoadVisibility(hitRecord);
-    float3 hitNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[hitRecord + SdfVisibilityNormalWord]);
+    float3 hitNormal = sdfVisibilityUnpackNormal(SDF_CHECKED(sdfVisibilityRecordBuffer, (hitRecord + SdfVisibilityNormalWord), SdfGlassSiteVisibility));
     float3 hitPoint = sdfReflectCrossing(rows, origin, direction, sdfPixelSurfacePoint(sdfPixelAt(view, hitPixel, viewIndex), hitVisibility.t),
         hitNormal, hitPixel);
     float3 previousPoint;

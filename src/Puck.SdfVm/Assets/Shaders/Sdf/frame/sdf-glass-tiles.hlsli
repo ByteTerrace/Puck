@@ -37,6 +37,7 @@
 #define FRAME_SDF_GLASS_TILES_HLSLI
 #include "../isa/sdf-render.hlsli"
 #include "Shared/half-code.hlsli"
+#include "sdf-glass-bounds.hlsli"
 
 #define SDF_GLASS_TILE_EDGE SDF_VISIBILITY_GROUP_EDGE
 #define SDF_GLASS_TILE_PIXELS (SDF_GLASS_TILE_EDGE * SDF_GLASS_TILE_EDGE)
@@ -113,6 +114,7 @@ static const uint SdfGlassBlocksListedWord = 1u;
 // The slot a tile's slot word names, false for a tile no slot holds and for one whose claim the pool refused.
 bool sdfGlassSlotOf(uint slotWord, out uint slot) {
     slot = (slotWord - 1u);
+    SDF_GLASS_BOUNDS_SLOT(slot);
     return ((slotWord != 0u) && (slotWord != SdfGlassSlotRefused));
 }
 // The blocks across a render grid of `extent` pixels, and the block holding a tile, numbered row-major over the blocks.
