@@ -4,7 +4,7 @@
 // is dead before the next begins:
 //
 // - the edge search (sdfViewsSearchEdges): the tile of the group's pixels with the search's reach of apron on every side,
-//   four words an entry, then the line masks the seeding writes and the word saying whether any pair seeded;
+//   six words an entry, then the line masks the seeding writes and the word saying whether any pair seeded;
 // - the filter (sdfViewsFilter): the window its 4x4 taps read, the group's pixels with two before and one after,
 //   as positions with occlusion, normals, and K and tint words;
 // - the light lists (sdfViewsTileLights): the near and far cluster lists, which an unsplit kernel's light walk reads to
@@ -21,10 +21,11 @@
 // pairs along it that jump, bit i for the pair of entries i and i + 1 (sdf-views-filter.hlsli).
 #define SDF_VIEWS_EDGE_TILE_EDGE (SDF_VISIBILITY_GROUP_EDGE + (2u * SDF_EDGE_REACH))
 #define SDF_VIEWS_EDGE_TILE_ENTRIES (SDF_VIEWS_EDGE_TILE_EDGE * SDF_VIEWS_EDGE_TILE_EDGE)
-#define SDF_VIEWS_EDGE_ENTRY_WORDS 4u
+// An entry's decoded normal and distance (four words), then, past every entry's, its two key words.
+#define SDF_VIEWS_EDGE_KEY_BASE (4u * SDF_VIEWS_EDGE_TILE_ENTRIES)
 #define SDF_VIEWS_EDGE_WORDS 6u
 #define SDF_VIEWS_EDGE_MASKS ((2u * SDF_VIEWS_EDGE_TILE_EDGE) * SDF_VIEWS_EDGE_WORDS)
-#define SDF_VIEWS_EDGE_MASK_BASE (SDF_VIEWS_EDGE_ENTRY_WORDS * SDF_VIEWS_EDGE_TILE_ENTRIES)
+#define SDF_VIEWS_EDGE_MASK_BASE (6u * SDF_VIEWS_EDGE_TILE_ENTRIES)
 #define SDF_VIEWS_EDGE_SEEDED_WORD (SDF_VIEWS_EDGE_MASK_BASE + SDF_VIEWS_EDGE_MASKS)
 #define SDF_VIEWS_EDGE_PHASE_WORDS (SDF_VIEWS_EDGE_SEEDED_WORD + 1u)
 

@@ -73,12 +73,13 @@ SdfShadeEdges sdfViewsEdgesUnpack(uint word) {
 #if defined(SDF_SHADE_HLSLI) && !defined(SDF_VIEWS_BINNED)
 #include "sdf-views-tile.hlsli"
 // The edge search's tile and the filter's window lie in the group's tile memory (sdf-views-tile.hlsli), one after the
-// other. An edge entry is four words: its distance along its ray as a float, -1 where it holds no hit; its normal as the
-// visibility record packs it; its material, with the low fifteen bits of its positive mean curvature as a half above it
-// (SdfVisibilityShadingWord's curvature, which bounds a convex rim's silhouette reach); and its draw's object key, with
-// SdfViewsEdgeCut set where the entry seeds no edge. The keys are what the search compares, as the visibility record holds
-// them (sdfVisibilityEdgeKeys): neither names a draw, so two chunks of one mesh have nothing to differ by, and the search
-// reads no draw record.
+// other. An edge entry is its unit normal, decoded once as it is gathered, and its distance along its ray, -1 where it
+// holds no hit, as four floats; and, past every entry's, two key words: its material, with the low fifteen bits of its
+// positive mean curvature as a half above it (SdfVisibilityShadingWord's curvature, which bounds a convex rim's silhouette
+// reach), and its draw's object key, with SdfViewsEdgeCut set where the entry seeds no edge. Each entry takes part in up
+// to four pair tests, so a normal kept packed would be decoded in each. The keys are what the search compares, as the
+// visibility record holds them (sdfVisibilityEdgeKeys): neither names a draw, so two chunks of one mesh have nothing to
+// differ by, and the search reads no draw record.
 #if (SDF_VISIBILITY_MATERIAL_BITS + 15) > 32
 #error An edge entry's material word holds the material and fifteen bits of a half above it.
 #endif
@@ -88,19 +89,20 @@ static const uint SdfViewsEdgeCut = 0x80000000u;
 static const float SdfViewsEdgeMiss = -1.0;
 
 float sdfViewsEdgeDepth(uint entry) {
-    return asfloat(sdfViewsTile[SDF_VIEWS_EDGE_ENTRY_WORDS * entry]);
+    return asfloat(sdfViewsTile[(4u * entry) + 3u]);
 }
 // An entry's unit normal and its positive mean curvature; a miss holds zeros.
 float4 sdfViewsEdgeFace(uint entry) {
-    uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * entry);
+    uint base = (4u * entry);
 
-    return float4(sdfVisibilityUnpackNormal(sdfViewsTile[base + 1u]), f16tof32(sdfViewsTile[base + 2u] >> SDF_VISIBILITY_MATERIAL_BITS));
+    return float4(asfloat(uint3(sdfViewsTile[base], sdfViewsTile[base + 1u], sdfViewsTile[base + 2u])),
+        f16tof32(sdfViewsTile[SDF_VIEWS_EDGE_KEY_BASE + (2u * entry)] >> SDF_VISIBILITY_MATERIAL_BITS));
 }
 // An entry's material and object key (sdfVisibilityEdgeKeys).
 uint2 sdfViewsEdgeKeys(uint entry) {
-    uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * entry);
+    uint base = (SDF_VIEWS_EDGE_KEY_BASE + (2u * entry));
 
-    return uint2((sdfViewsTile[base + 2u] & SdfVisibilityMaterialMask), sdfViewsTile[base + 3u]);
+    return uint2((sdfViewsTile[base] & SdfVisibilityMaterialMask), sdfViewsTile[base + 1u]);
 }
 
 // The classes of the tile's seeds. A seed lies between two neighbouring entries that jump: an occlusion the first entry
@@ -372,12 +374,16 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
                     : uint4(asuint(SdfViewsEdgeMiss), SDF_VISIBILITY_ZERO_NORMAL, 0u, 0u));
             }
 
-            uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * index);
+            uint base = (4u * index);
+            uint keyBase = (SDF_VIEWS_EDGE_KEY_BASE + (2u * index));
+            float3 face = sdfVisibilityUnpackNormal(words.y);
 
-            sdfViewsTile[base] = words.x;
-            sdfViewsTile[base + 1u] = words.y;
-            sdfViewsTile[base + 2u] = words.z;
-            sdfViewsTile[base + 3u] = words.w;
+            sdfViewsTile[base] = asuint(face.x);
+            sdfViewsTile[base + 1u] = asuint(face.y);
+            sdfViewsTile[base + 2u] = asuint(face.z);
+            sdfViewsTile[base + 3u] = words.x;
+            sdfViewsTile[keyBase] = words.z;
+            sdfViewsTile[keyBase + 1u] = words.w;
         }
     }
     // The masks and the seeded word after them.
