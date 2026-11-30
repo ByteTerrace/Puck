@@ -621,6 +621,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     [Replaces(root: typeof(StateArena))]
     private RuleOutcome EvaluateRule(CompiledRule rule, RuleLatch latch, RuleLatch.RuleState bindings, ulong stepTicks, out bool applied) {
         applied = false;
+        // A search judges each candidate afresh, and a candidate that moved nothing may follow one that did.
+        m_guardRule = null;
         bindings.Spent.Visits++;
 
         var firingsRun = m_firingsRun;
@@ -765,6 +767,59 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         try { return EvaluateOnceCore(applied: out applied, binding: binding, latch: latch, rule: rule, state: state, stepTicks: stepTicks); } finally {
             m_host.EndRuleEvaluation();
             m_anyRerun |= m_rerun;
+        }
+    }
+
+    // The last sweep guard read: the rule, the member it was read under, the arena and the place in its moves it was
+    // read at, and the tick. A guard reads no $each, so it answers the same for every binding until one of those moves.
+    private CompiledRule? m_guardRule;
+    private CellKey m_guardMember;
+    private StateArena? m_guardArena;
+    private long m_guardMoves;
+    private ulong m_guardTick;
+    private bool m_guardClosed;
+
+    // Whether a sweep's guard (CompiledGate.SweepGuard) reads closed for the binding in flight, so its gate reads closed
+    // at the same conjunct and need not run. Only a binding whose gate runs first can take it: a rule with a live row
+    // to select or a local judged before its gate decides from those too. The guard's reads are the gate's own, so the
+    // read set, the versions a verdict captures and the latch bookkeeping are those of a judged closed verdict. A guard
+    // that faults or reads open leaves the binding to its gate, which reports the fault as it always does.
+    private bool GuardCloses(CompiledRule rule) {
+        if (rule.EvaluatesOnce || (rule.Zones is { References.Count: > 0 }) || JudgesLocals(rule: rule) || (rule.Gate.SweepGuard() is not { } guard)) {
+            return false;
+        }
+
+        var arena = m_host.Arena;
+        var member = m_host.BoundMemberKey;
+        var tick = m_host.Tick;
+        var moves = arena.MoveSequence;
+
+        if (!ReferenceEquals(objA: m_guardRule, objB: rule) || !ReferenceEquals(objA: m_guardArena, objB: arena) ||
+            (m_guardMoves != moves) || (m_guardTick != tick) || !m_guardMember.Equals(other: member)) {
+            var frame = new EvaluationFrame(reader: m_host);
+
+            m_guardClosed = (RuleEvaluation.Decide(frame: ref frame, gate: guard) switch {
+                Verdict.Closed => true,
+                Verdict.Open or Verdict.Faulted => false,
+                _ => throw new System.Diagnostics.UnreachableException(),
+            });
+            m_guardRule = rule;
+            m_guardArena = arena;
+            m_guardMoves = moves;
+            m_guardTick = tick;
+            m_guardMember = member;
+        }
+
+        return m_guardClosed;
+
+        static bool JudgesLocals(CompiledRule rule) {
+            for (var ordinal = 0; (ordinal < (rule.Locals?.Length ?? 0)); ordinal++) {
+                if (!rule.IsDeferred(ordinal: ordinal)) {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 
@@ -923,15 +978,19 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             return (refires ? RuleOutcome.Fired : RuleOutcome.Idle);
         }
 
-        var judged = Judge(
-            firesWhenOpen: ((rule.Mode != ActionTriggerMode.Edge) || !wasOpen),
-            rule: rule,
-            schedule: schedule,
-            scheduling: scheduling,
-            state: state,
-            tick: tick,
-            trace: trace
-        );
+        var judged = (((trace is null) && GuardCloses(rule: rule))
+            ? new Judgement(Decided: true, Faulted: false, Open: false, WakeTick: ((schedule?.Deadline is { } guardDeadline)
+                ? WakeTick(deadline: guardDeadline, gate: rule.Gate, open: false, tick: tick)
+                : ulong.MaxValue))
+            : Judge(
+                firesWhenOpen: ((rule.Mode != ActionTriggerMode.Edge) || !wasOpen),
+                rule: rule,
+                schedule: schedule,
+                scheduling: scheduling,
+                state: state,
+                tick: tick,
+                trace: trace
+            ));
 
         if (!judged.Decided) {
             // A binding that could not evaluate refused (and was reported) this tick, so the next tick judges it again.

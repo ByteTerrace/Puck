@@ -543,7 +543,9 @@ public sealed partial class WorldTick {
         Host.Population.SyncBodyCells(definition: Host.Document.Definition);
         Host.GrantTable.SettleSessionPresses();
         StepBoardEnforcement(tick: tick);
+        work.Next(HostFrameWorkPart.TickSearch);
         Host.StepSearch(tick: tick);
+        work.Next(HostFrameWorkPart.TickFields);
         StepFields(tick: tick);
         // Every tick-driven deadline recovery evaluates on the same terms, right beside rules — see SweepDeadlines'
         // own remarks.
