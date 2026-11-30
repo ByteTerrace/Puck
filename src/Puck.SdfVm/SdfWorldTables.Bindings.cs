@@ -126,7 +126,7 @@ public sealed partial class SdfWorldTables {
         WriteWorldBuffer(buffer: m_frameSampledRegion.Buffer(slot: slot), member: SdfWorldPackage.FrameSampled, set: set);
         WriteWorldBuffer(buffer: m_fieldEntriesRegion.Buffer(slot: slot), member: SdfWorldPackage.FieldEntries, set: set);
         WriteWorldBuffer(buffer: m_poseTableRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshPoseTable, set: set);
-        WriteWorldBuffer(buffer: m_posed[slot].Buffer!, member: SdfWorldPackage.MeshPosed, set: set);
+        WriteWorldBuffer(buffer: PosedBufferOf(slot: slot), member: SdfWorldPackage.MeshPosed, set: set);
         WriteLightAndSkySet(set: set, slot: slot);
 
         var samplers = WorldBinding(member: SdfWorldPackage.Samplers);
@@ -176,7 +176,7 @@ public sealed partial class SdfWorldTables {
     // raster or selection set binds the posed vertices it reads and the dummy at their writable binding; the pose
     // kernel's set (posing) binds them writable alone.
     internal void WriteMeshTables(nint set, int slot, IGpuBuffer?[] bound, bool posing = false) {
-        var posed = m_posed[slot].Buffer!;
+        var posed = PosedBufferOf(slot: slot);
 
         WriteMeshBuffer(bound: ref bound[MeshSetRegion], buffer: m_meshStore.Buffer, member: SdfWorldPackage.MeshRegion, set: set);
         WriteMeshBuffer(bound: ref bound[MeshSetDraws], buffer: m_meshRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshDrawRecords, set: set);

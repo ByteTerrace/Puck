@@ -15,9 +15,9 @@ public static partial class SdfWorldPackage {
     /// its bounding sphere, its frame's position and scale, its frame's orientation, and its instance run, object key and
     /// flags. <c>SdfIsaHlsl</c> generates it as <c>SDF_FIELD_ENTRY_ROWS</c>.</summary>
     public const uint FieldEntryRows = 4;
-    /// <summary>The entries one field pass group keeps for its tile: the entries whose bounding spheres may answer a
-    /// pixel of the tile; a tile that finds more walks every entry. <c>SdfIsaHlsl</c> generates it as
-    /// <c>SDF_FIELD_TILE_ENTRIES</c>.</summary>
+    /// <summary>The entries one field pass group keeps for its tile, nearest first: the entries whose bounding spheres may
+    /// answer a pixel of the tile, up to the nearest that fit; a query whose best stays past them walks the rest.
+    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_FIELD_TILE_ENTRIES</c>.</summary>
     public const uint FieldTileEntries = 512;
     /// <summary>The edge, in pixels, of the square tile one field pass group shades. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_FIELD_TILE_EDGE</c>.</summary>

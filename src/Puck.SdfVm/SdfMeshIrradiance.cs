@@ -800,6 +800,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private int m_sweep = 1;
 
     private bool m_sweepMoved;
+    // Whether a probe landed since the last publication moved past the convergence bound. A publication of probes that
+    // all stayed within it (a history fill's relights) changes the light below what a still view shows, so it leaves the
+    // views' signature alone (m_publishStands). Under the gate.
+    private bool m_landedMoved;
+    private bool m_publishStands;
+    // Whether the latest publication was held back, so a view still shows the light before it.
+    private bool m_publishHeld;
     private int m_sweepsSince;
     private bool m_yield;
     private bool m_unconvergedReported;
@@ -986,7 +993,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private void WriteToTables(ReadOnlyMemory<uint> words) {
         var gpu = (GpuTrace ?? throw new InvalidOperationException(message: "The irradiance volume publishes into a residency's tables only through its probe service."));
 
-        if (gpu.FeedbackBuffer is { } feedback) { m_writeTables!.PublishMeshIrradiance(feedback: feedback); }
+        if (gpu.FeedbackBuffer is { } feedback) { m_writeTables!.PublishMeshIrradiance(feedback: feedback, moved: !m_publishStands); }
     }
     // A frame staging's entry into the gate: at once when it is free; otherwise the wait is counted (GateWaits) and timed
     // as the frame thread's lighting wait, so host.frames names a frame the volume's background work or another reader
@@ -1521,8 +1528,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             level.Published = window;
             m_wrote = true;
         }
-        if (copied) {
-            m_tracedLanded = false;
+        // A publication held back (m_publishStands) leaves the corrected light it carried unshown by a view that stands; the
+        // first publication after the worker has gone idle carries the final one, which moves the revision once.
+        var flush = (m_publishHeld && (m_worker is null or { IsCompleted: true }));
+
+        if (copied || flush) {
+            if (copied) { m_tracedLanded = false; }
+            m_publishStands = (copied && !m_landedMoved && !flush);
+            m_publishHeld = m_publishStands;
+            m_landedMoved = false;
             write(obj: GpuTrace is null ? m_volume.Memory[..(layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)] : ReadOnlyMemory<uint>.Empty);
         }
 
@@ -3347,6 +3361,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_traced += traced;
             m_tracedSinceScene += traced;
             m_sweepMoved |= moved;
+            m_landedMoved |= moved;
             m_sweepYoung |= young;
             m_historyOwed |= young;
             m_tracedLanded |= (traced > 0);

@@ -17,7 +17,8 @@ namespace Puck.SdfVm;
 /// <item>every other object of the program (an instance and those that join it), evaluated in world space through the
 /// frame's live transforms.</item>
 /// </list>
-/// A template no copy names, and a copy drawn from an authored mesh, adds no entry. Each entry's object key is the one its
+/// A template no copy names, a copy drawn from an authored mesh, and a form no row of its owner draws
+/// (<see cref="SdfMeshFormRange.Shows"/>) add no entry. Each entry's object key is the one its
 /// draws carry (<see cref="SdfMeshObjectKeys"/>), which the proximity view reads to leave a pixel's own object out.
 /// <para>An entry is <c>SdfWorldPackage.FieldEntryRows</c> rows of four 32-bit words: the sphere's centre and radius
 /// (negative for none: the entry may answer anywhere); the frame's position and uniform scale; the frame's orientation
@@ -37,7 +38,7 @@ public sealed class SdfFieldEntries {
 
     private uint[] m_words = new uint[EntryWords];
     private bool[] m_claimed = [];
-
+    private bool[] m_dormant = [];
     /// <summary>Gets how many entries the latest <see cref="Build"/> wrote.</summary>
     public int Count { get; private set; }
     /// <summary>Gets the latest entries' words, <see cref="EntryWords"/> an entry; valid until the next
@@ -58,6 +59,18 @@ public sealed class SdfFieldEntries {
         if (m_claimed.Length < instances.Count) { m_claimed = new bool[instances.Count]; }
         Array.Clear(array: m_claimed, index: 0, length: instances.Count);
         foreach (var range in frame.MeshTemplateRanges) { Claim(first: range.FirstInstance, end: (range.FirstInstance + range.InstanceCount), count: instances.Count); }
+        // A dormant form's instances (SdfMeshFormRange.Shows) are claimed by nothing that shows, so they add no entry.
+        if (m_dormant.Length < transforms.Count) { m_dormant = new bool[transforms.Count]; }
+        Array.Clear(array: m_dormant, index: 0, length: transforms.Count);
+        foreach (var form in frame.MeshForms) {
+            if (form.Shows) { continue; }
+            for (var slot = Math.Max(val1: form.FirstSlot, val2: 0); (slot < Math.Min(val1: (form.FirstSlot + form.SlotCount), val2: transforms.Count)); slot++) { m_dormant[slot] = true; }
+        }
+        for (var index = 0; (index < instances.Count); index++) {
+            var instance = instances[index];
+
+            if (instance.IsDynamic && (instance.Slot >= 0) && (instance.Slot < transforms.Count) && m_dormant[instance.Slot]) { m_claimed[index] = true; }
+        }
         for (var copy = 0; (copy < copies.Count); copy++) {
             if (copies[copy] is { TemplateRange: null, Mesh: null } riding) {
                 for (var index = 0; (index < instances.Count); index++) {

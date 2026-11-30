@@ -25,10 +25,14 @@ public sealed partial class SdfWorldTables {
     // which the next preparation unbinds.
     private IGpuBuffer? m_meshIrradiance;
     private UnboundTable? m_meshIrradianceUnbinding;
-    // Moves with every publication, which changes what the passes that gather the volume read behind one binding: the
+    // Moves with every publication that moved a probe past the convergence bound, which changes what the passes that gather the volume read behind one binding: the
     // tables' signature and the lighting passes' signature fold it (UpdateTablesSignature).
     private long m_meshIrradianceRevision;
 
+    /// <summary>Gets the irradiance revision a view's signature folds: it moves with a publication of the volume that a
+    /// still view must render again to show, and stands through the publications of a history fill whose probes all stay
+    /// within the convergence bound, until the fill ends.</summary>
+    public long MeshIrradianceRevision => m_meshIrradianceRevision;
     /// <summary>Gets the device bytes of the irradiance table the views read: the probe service's feedback table, which
     /// the service's own bytes count (<see cref="SdfMeshProbeGpuWork.OwnedBytes"/>), so no total adds them again.</summary>
     public GpuMemoryBytes MeshIrradianceBufferBytes => new(DeviceLocal: m_meshIrradiance?.SizeBytes ?? 0, HostVisible: 0);
@@ -37,13 +41,16 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets the residency's reservation of the lighting's device storage.</summary>
     public SdfLightingHold Lighting => m_lighting;
 
-    // Called at a publication, in the frame's pack: binds the feedback table the published slots lie in.
-    internal void PublishMeshIrradiance(IGpuBuffer feedback) {
+    // Called at a publication, in the frame's pack: binds the feedback table the published slots lie in. A publication
+    // whose probes all stayed within the convergence bound (moved false) leaves the revision, and so the views'
+    // signature, as it was, unless it bound a table the views did not read before.
+    internal void PublishMeshIrradiance(IGpuBuffer feedback, bool moved = true) {
         if (!ReferenceEquals(objA: m_meshIrradiance, objB: feedback)) {
             m_meshIrradiance = feedback;
             m_bindingRevision++;
+            moved = true;
         }
-        m_meshIrradianceRevision++;
+        if (moved) { m_meshIrradianceRevision++; }
     }
     // Called at every preparation before the volume stages, in the frame's pack: stops binding a table its probe service
     // retired, so its retirement can follow the upload this preparation leads to.

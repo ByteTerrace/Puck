@@ -185,8 +185,8 @@ public sealed partial class SdfWorldTables {
             throw new InvalidOperationException(message: "An upload is published only once it has reached the queue; hand it off first.");
         }
         m_shadows?.Submitted(slot: slot);
-        // The slot's posed vertices now stand for what this upload's posing read (a skipped posing read what they held).
-        m_poseStood[slot] = m_poseRecorded[slot];
+        // The buffer this upload posed now holds the vertices of what its posing read.
+        m_posedRing.Commit(slot: slot);
         m_uploads = checked((m_uploads + 1UL));
         if (m_meshStoreCopies) { m_meshStoreCopies = false; m_meshStore.SubmittedOwed(); }
         if (m_probeSceneCopies) { m_probeSceneCopies = false; m_meshStore.ProbeScenesIfCreated?.SubmittedOwed(); }

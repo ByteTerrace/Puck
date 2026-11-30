@@ -405,8 +405,9 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_previousMeshTransforms.Fit(MeshPoseBytes);
         for (var slot = 0; (slot < FrameRingSize); slot++) {
             m_posed[slot] = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf(part: "posed-vertices", index: slot), retire: RetireBuffer));
-            _ = m_posed[slot].Fit(bytes: PosedBytes(sets: 1, vertices: 0u));
         }
+        // One buffer, which every slot reads, until the posed vertices change (GpuStandingRing).
+        _ = m_posed[0].Fit(bytes: PosedBytes(sets: 1, vertices: 0u));
         m_meshHistoryCopies = scope.Own(created: new GpuBufferStridedCopy(buffers: gpu.BufferFactory, bindings: gpu.Bindings,
             recorder: gpu.Recorder, pipeline: m_regionCopyPipeline, frameSlotCount: FrameRingSize, recordingCount: 2,
             name: NameOf(part: "mesh-history-copy")));

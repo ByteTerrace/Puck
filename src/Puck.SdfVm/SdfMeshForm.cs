@@ -34,4 +34,9 @@ public sealed class SdfMeshForm(object Owner) {
 /// <param name="Lingers">Whether the producer keeps this form drawn after it loses the draws, while it plays a form
 /// transition out (<see cref="SdfFormBand"/>): a lingering form the bake does not draw stays out of the dormant forms,
 /// so its rows keep drawing beside its owner's drawn form until the producer lets it go. A named form never lingers.</param>
-public readonly record struct SdfMeshFormRange(SdfMeshForm Form, int FirstSlot, int SlotCount, bool Named, bool Lingers = false);
+public readonly record struct SdfMeshFormRange(SdfMeshForm Form, int FirstSlot, int SlotCount, bool Named, bool Lingers = false) {
+    /// <summary>Gets whether a row of its owner draws the form: the form the bake draws (<see cref="SdfMeshForm.Drawn"/>),
+    /// or one lingering out of the draws. Every other form is dormant: baked and resident for a switch, and drawn, shaded
+    /// or walked by nothing.</summary>
+    public bool Shows => (Form.Drawn || (Lingers && !Named));
+}
