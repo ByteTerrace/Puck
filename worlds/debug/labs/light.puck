@@ -20,6 +20,8 @@ basis: "../stage"
 documentId: "lab-light"
 
 import "light-noon"
+// The debug world's air: a clear day's density thinning with height, scattering the sun forward.
+import "../air"
 import "lab-standard"
 import "../gallery/look"
 import "../../standard/bounds"
@@ -48,20 +50,6 @@ bodies {
   localSeats: 4
   networkPlayers: 8
   seatSpawns [hero]
-}
-
-// The debug world's air (debug.puck): a clear day's density thinning with height, scattering the sun forward.
-render {
-  atmosphere {
-    fog {
-      density: 0.0006
-      anisotropy: 0.5
-      height {
-        base: 0
-        falloff: 900
-      }
-    }
-  }
 }
 
 // The rooms' walls, 0.3 m thick, and their inside height: tall enough for the stained bay's surround.

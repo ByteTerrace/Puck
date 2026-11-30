@@ -10,6 +10,7 @@
 
 import "../standard/skies"
 import "moon-frame"
+import "air"
 // The hall keys its exposure floor on the day.
 exports {
   reads [day]
