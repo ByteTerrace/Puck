@@ -50,8 +50,6 @@ public sealed class ConstraintLabTests {
 
         public long[] Reads(string prefix, int count) => [.. Enumerable.Range(0, count).Select(i => Read($"{prefix}{i}"))];
 
-        public bool Refused(TransformRefusal expected) => m_evaluator.Diagnostics().Any(diagnostic => diagnostic.Refusal.Equals(expected));
-
         private int Ordinal(string name) => RuleCompiler.ResolveRowOrdinal(context: WorldFactsCompiler.Context(m_definition), name: name);
     }
 
@@ -84,6 +82,9 @@ public sealed class ConstraintLabTests {
         AssertLegal(lab.Reads("formationCold", 6), open: 254);
         Assert.InRange(repairWork, 1L, lab.Read("formationColdWork") - 1);
         Assert.Equal(repaired, lab.Reads("formationSquad", 6));
+        // Repair and a fresh solve reach the same least cost, whichever equally good squads they place.
+        Assert.InRange(lab.Read("formationCost"), 1L, 999L);
+        Assert.Equal(lab.Read("formationCost"), lab.Read("formationColdCost"));
 
         // The saved certificate and the same edit reproduce the repair on a fresh arena.
         var replay = new Lab("formation");
@@ -101,7 +102,7 @@ public sealed class ConstraintLabTests {
         lab.Set("formationTile5", 0);
         lab.Set("formationTile7", 0);
         lab.Advance();
-        Assert.True(lab.Refused(TransformRefusal.FiniteConstraintsInfeasible));
+        Assert.Equal(1L, lab.Read("formationVerdict"));
         Assert.Equal(standing, lab.Reads("formationSquad", 6));
         Assert.StartsWith("REFUSED", lab.Text("formationReport"), StringComparison.Ordinal);
         Assert.NotEqual(lab.Read("formationSolvedOpen"), lab.Read("formationOpen"));
@@ -113,7 +114,7 @@ public sealed class ConstraintLabTests {
         // A budget of one is unknown, never infeasible.
         lab.Set("formationRequest", 4);
         lab.Advance();
-        Assert.True(lab.Refused(TransformRefusal.FiniteConstraintsUnknown));
+        Assert.Equal(2L, lab.Read("formationVerdict"));
         Assert.StartsWith("UNKNOWN", lab.Text("formationReport"), StringComparison.Ordinal);
 
         // A manual check needs distinct, open, permitted positions, not the cheapest ones.
@@ -158,22 +159,37 @@ public sealed class ConstraintLabTests {
         int[][] items = [[0, 1, 2, 3], [0, 1, 2, 3], [1, 2, 3], [0, 1, 2, 3, 4]];
 
         for (var capacity = 0; capacity <= 40; capacity++) {
-            var best = (from w in items[0]
-                        from a in items[1]
-                        from p in items[2]
-                        from c in items[3]
-                        where weights[0][w] + weights[1][a] + weights[2][p] + weights[3][c] <= capacity
-                        orderby values[0][w] + values[1][a] + values[2][p] + values[3][c] descending, w, a, p, c
-                        select new long[] { w, a, p, c }).FirstOrDefault();
+            var ranked = (from w in items[0]
+                          from a in items[1]
+                          from p in items[2]
+                          from c in items[3]
+                          where weights[0][w] + weights[1][a] + weights[2][p] + weights[3][c] <= capacity
+                          orderby values[0][w] + values[1][a] + values[2][p] + values[3][c] descending, w, a, p, c
+                          select new long[] { w, a, p, c }).ToList();
+            var best = ranked.FirstOrDefault();
+            var bestValue = best is null ? 0 : Enumerable.Range(0, 4).Sum(group => values[group][best[group]]);
+            var tied = ranked.Where(choice => Enumerable.Range(0, 4).Sum(group => values[group][choice[group]]) == bestValue).ToList();
             var standing = lab.Reads("loadoutPick", 4);
             lab.Set("loadoutCapacity", capacity);
             lab.Advance();
             if (best is not null) {
                 Assert.Equal(best, lab.Reads("loadoutPick", 4));
+                Assert.Equal(bestValue, lab.Read("loadoutBest"));
+                Assert.Equal((long)tied.Count, lab.Read("loadoutTies"));
+                Assert.Equal(0L, lab.Read("loadoutVerdict"));
                 Assert.Equal((long)capacity, lab.Read("loadoutSolvedCapacity"));
                 Assert.StartsWith("SOLVED", lab.Text("loadoutReport"), StringComparison.Ordinal);
+                // The variant reads the next of the equally good kits back in item order, and wraps modulo their count.
+                foreach (var variant in new[] { 1, tied.Count - 1, tied.Count, tied.Count + 1 }) {
+                    lab.Set("loadoutVariant", variant);
+                    lab.Set("loadoutRequest", 1);
+                    lab.Advance();
+                    Assert.Equal(tied[variant % tied.Count], lab.Reads("loadoutPick", 4));
+                    Assert.Equal(bestValue, lab.Read("loadoutBest"));
+                }
+                lab.Set("loadoutVariant", 0);
             } else {
-                Assert.True(lab.Refused(TransformRefusal.FiniteConstraintsInfeasible));
+                Assert.Equal(1L, lab.Read("loadoutVerdict"));
                 Assert.StartsWith("REFUSED", lab.Text("loadoutReport"), StringComparison.Ordinal);
                 Assert.Equal(standing, lab.Reads("loadoutPick", 4));
             }
@@ -184,10 +200,11 @@ public sealed class ConstraintLabTests {
         lab.Advance();
         Assert.Equal(3L, lab.Read("loadoutPick3"));
 
+
         // A capacity whose table costs more than the budget is unknown, not infeasible.
         lab.Set("loadoutCapacity", 300);
         lab.Advance();
-        Assert.True(lab.Refused(TransformRefusal.FiniteConstraintsUnknown));
+        Assert.Equal(2L, lab.Read("loadoutVerdict"));
         Assert.StartsWith("UNKNOWN", lab.Text("loadoutReport"), StringComparison.Ordinal);
         lab.Set("loadoutCapacity", 254);
         lab.Advance();
@@ -228,7 +245,7 @@ public sealed class ConstraintLabTests {
         lab.Set("seatingPinAda", 2);
         lab.Set("seatingPinFen", 4);
         lab.Advance();
-        Assert.True(lab.Refused(TransformRefusal.FiniteConstraintsInfeasible));
+        Assert.Equal(1L, lab.Read("seatingVerdict"));
         Assert.StartsWith("REFUSED", lab.Text("seatingReport"), StringComparison.Ordinal);
         Assert.Equal(seats, lab.Reads("seatingSeat", 6));
         lab.Set("seatingPinFen", 7);
@@ -241,7 +258,7 @@ public sealed class ConstraintLabTests {
         lab.Set("seatingPinAda", 7);
         lab.Set("seatingTables", 3);
         lab.Advance();
-        Assert.True(lab.Refused(TransformRefusal.FiniteConstraintsInfeasible));
+        Assert.Equal(1L, lab.Read("seatingVerdict"));
         Assert.Equal(pinned, lab.Reads("seatingSeat", 6));
 
         // A budget of one is unknown.
@@ -249,7 +266,7 @@ public sealed class ConstraintLabTests {
         lab.Advance();
         lab.Set("seatingRequest", 2);
         lab.Advance();
-        Assert.True(lab.Refused(TransformRefusal.FiniteConstraintsUnknown));
+        Assert.Equal(2L, lab.Read("seatingVerdict"));
         Assert.StartsWith("UNKNOWN", lab.Text("seatingReport"), StringComparison.Ordinal);
 
         void AssertSeated(long[] table) {

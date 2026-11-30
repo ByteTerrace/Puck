@@ -24,16 +24,23 @@ whose `open` is false keeps its door and plaque, its glass reading OPENING
 SOON, and names no destination, so it costs nothing until its lab lands.
 
 The doors stand on the aisle's second tile row in from the north wall, glass
-toward the nave, in a court either side of the tree's bay:
+toward the nave, in a court either side of the tree's bay. A door's plaque
+stands at its right, so a bay holds one door; once every bay but the tree's
+(and the corner stairs') is taken, a door stands on the pier between two bays,
+`labWingRowStagger` tile rows nearer the nave, clear of its neighbours' plaques
+(a plan row's `bay` is then a half number and its `row` is that nearer row):
 
 | Door | Bay | Lab | Open |
 |---|---|---|---|
+| `lab-seating` | 1 | [seating.puck](seating.puck) | yes |
 | `lab-climbing` | 2 | [climbing.puck](climbing.puck) | yes |
 | `lab-light` | 3 | [light.puck](light.puck) | yes |
 | `lab-surface` | 4 | [surface.puck](surface.puck) | yes |
+| `lab-formation` | 4.5, staggered | [formation.puck](formation.puck) | yes |
 | `lab-moth` | 5 | [moth.puck](moth.puck) | yes |
+| `lab-loadout` | 7 | [loadout.puck](loadout.puck) | yes |
 | `lab-shapes` | 8 | [shapes.puck](shapes.puck) | yes |
-| `lab-tree` | 9 | `tree.puck` (not yet landed) | no |
+| `lab-tree` | 9 | [tree.puck](tree.puck) | no |
 | `lab-board-games` | 10 | [board-games.puck](board-games.puck) | yes |
 | `lab-portals` | 11 | [portals.puck](portals.puck) | yes |
 
@@ -322,14 +329,20 @@ reads the false wall's state; `world.state.cell.set sizeTunnel-gallery due
 
 Three labs, each on the stage under a held midday, exercise one model of the
 `solveFinite` transform with authored console verbs and a text readout row.
-None stands a door in the wing yet, so each is booted directly.
+Each stands a door in the wing (`lab-formation`, `lab-loadout`, `lab-seating`).
+Each solve names a `refusal` slot, which records whether the solver answered,
+proved there is no answer or ran out of budget, so one rule branches on it
+instead of a second rule behind the same gate.
 
 - [formation.puck](formation.puck) ([notes](formation.md)): the weighted
   assignment model, with repair after one position closes, eligibility, manual
-  checks, refusals and a tie demonstration.
+  checks, refusals, a tie demonstration and the least total cost the solve
+  records.
 - [loadout.puck](loadout.puck) ([notes](loadout.md)): the multiple-choice
   knapsack, with a live capacity, zero-weight and negative-value items, a
-  required group and the difference between "nothing fits" and "out of budget".
+  required group, the difference between "nothing fits" and "out of budget", the
+  best value, how many kits reach it, and a variant that picks another equally
+  good kit.
 - [seating.puck](seating.puck) ([notes](seating.md)): the general pairwise
   compatibility model, with pins, closed tables and refusals by proof and by
   budget.

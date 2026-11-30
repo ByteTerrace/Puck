@@ -34,15 +34,18 @@ public abstract record ArenaTransform {
     /// <param name="Outputs">The destination row ordinals in declaration order.</param>
     /// <param name="Slot">The arena's scalar slot key.</param>
     /// <param name="Budget">The maximum solver work units for this firing.</param>
-    public sealed record SolveFinite(FiniteConstraintPlan Plan, IReadOnlyList<int> Inputs, IReadOnlyList<int> Outputs, CellKey Slot, int Budget) : ArenaTransform;
+    /// <param name="Refusal">The row recording the solve's verdict, or -1 to refuse the firing instead.</param>
+    public sealed record SolveFinite(FiniteConstraintPlan Plan, IReadOnlyList<int> Inputs, IReadOnlyList<int> Outputs, CellKey Slot, int Budget,
+        int Refusal = -1) : ArenaTransform;
 
-    /// <summary>A compiled minimum-cost assignment with resolved state addresses.</summary>
+    /// <summary>A compiled minimum-cost assignment with resolved state addresses; <c>Optimum</c>, <c>WorkRow</c> and
+    /// <c>Checkpoint</c> are -1 when unnamed.</summary>
     public sealed record SolveAssignment(WeightedAssignment Model, int OpenTargets, int Checkpoint, int WorkRow,
-        IReadOnlyList<int> Sources, CellKey Slot, int Budget, bool CheckOnly) : ArenaTransform;
+        IReadOnlyList<int> Sources, CellKey Slot, int Budget, bool CheckOnly, int Optimum = -1, int Refusal = -1) : ArenaTransform;
 
     /// <summary>A compiled multiple-choice knapsack with resolved state addresses.</summary>
     internal sealed record SolveKnapsack(ChoiceKnapsack Model, int Capacity, IReadOnlyList<int> Groups,
-        CellKey Slot, int Budget, bool CheckOnly) : ArenaTransform;
+        CellKey Slot, int Budget, bool CheckOnly, int Optimum = -1, int Refusal = -1, int Ties = -1, int Variant = -1) : ArenaTransform;
 
     /// <summary>Reorders an ordered zone into the arrangement at a Lehmer rank read from an integer cell.</summary>
     /// <param name="RowOrdinal">The ordered zone's catalog ordinal.</param>

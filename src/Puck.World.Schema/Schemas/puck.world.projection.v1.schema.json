@@ -19915,6 +19915,11 @@
           "$ref": "#/$defs/StateChannelRefNonNullable",
           "description": "An optional integer slot recording successful solver work, excluding verification.",
           "default": null
+        },
+        "optimum": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot receiving the minimum total cost of a successful solve.",
+          "default": null
         }
       },
       "required": [
@@ -19953,6 +19958,21 @@
           "description": "Validate the saved choices without changing them.",
           "type": "boolean",
           "default": false
+        },
+        "optimum": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot receiving the maximum total value of a successful solve.",
+          "default": null
+        },
+        "ties": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot receiving how many different choices reach that maximum (clamped at the largest integer), so an author learns whether the answer is the only best one.",
+          "default": null
+        },
+        "variant": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot read to pick among the equally good choices: choice n in item order, counted from 0 (the default, and the lowest item numbers), taken modulo the tie count, so any draw selects one.",
+          "default": null
         }
       },
       "required": [
@@ -19996,6 +20016,11 @@
         "knapsack": {
           "$ref": "#/$defs/KnapsackModel",
           "description": "Optional shared-capacity model. It cannot be combined with an assignment or binary relations.",
+          "default": null
+        },
+        "refusal": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "Optional integer slot that records a verdict instead of refusing the firing: 0 when the solver answered, 1 when it proved no legal answer exists (or a checked choice is illegal), 2 when its budget ran out first. A refusal that is not a verdict about the problem, such as an absent input, still refuses.",
           "default": null
         }
       },

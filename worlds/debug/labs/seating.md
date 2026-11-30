@@ -8,8 +8,9 @@ propagation, then searches in a fixed order within a counted budget, and returns
 the first assignment it finds. It does not optimize. The game around it is a
 dinner's seating: six guests, three tables.
 
-The lab boots on the stage like the others. It will be reached from the
-gallery's lab wing; no door stands for it yet.
+The lab boots on the stage like the others. The gallery's lab wing reaches it
+through its door `lab-seating`, and the `arrival` frame behind the seat leads
+back there.
 
 ## The rules of the table
 
@@ -26,7 +27,10 @@ SOLVED A0 B1 C2 D1 E1 F0 t111
 ```
 
 The status word, each guest's initial and table, and `t` the open tables (digit 0
-is table 0). `help seating` lists the verbs.
+is table 0). `help seating` lists the verbs. The solve names a `refusal` slot
+(`world.state seatingVerdict`: 0 answered, 1 the search proved no seating exists,
+2 the budget ran out), so one rule branches on the verdict instead of pairing
+the solve with a second rule behind the same gate.
 
 ## Scenarios
 
