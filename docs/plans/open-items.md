@@ -551,6 +551,9 @@ instance of an item below, so each fix also closes that item:
   pane), with no open edges. Fix it at its cause in the bake, owed a lane at
   the next free slot.
 - **Findings the walk's lanes handed back, each owed a lane at the next free slot:**
+  - `puck format` is not idempotent: a second run on `worlds/debug/gallery/shell.puck`
+    after a merge rewrote one more line. A formatter must reach a fixed point in
+    one run;
   - `puck schema --bootstrap`'s in-tree build leaves `obj` assets that need
     `dotnet restore --force` before an ordinary build. Not reproduced: a run
     wrote every restore asset under `obj/sb` and changed no file under a
