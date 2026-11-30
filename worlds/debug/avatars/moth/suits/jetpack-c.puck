@@ -1,0 +1,324 @@
+// Suit C Jetpack component: swept moth-wing elytra with mid-wing / \ chevron (cy=+0.030 ->
+// generous purple lower wingtips in Back & Side + clean Front waist silhouette!), sleek pointed
+// Side lower wingtip via podSideTaper, parallel 11.0 cm dorsal spine channel, beveled upper
+// hatches with etched seam to gold studs, cyan wingtip slits centered cleanly in purple, and
+// metallic pewter rocket bells under arched bays. ID range: 900..999. Pure library.
+import "../../../../standard/mirror"
+import "../../../../standard/rig"
+import "chassis"
+
+function jetpackCPodAt(isRight) = mirrorX(isRight, [-0.164, 1.215, 0.215])
+function jetpackCPodTurn(isRight) = compose(
+  suitHalfTurn,
+  mirrorRotation(isRight, rotate([0, 1, 0], 6)),
+  mirrorRotation(isRight, rotate([1, 0, 0], 4)),
+  mirrorRotation(isRight, rotate([0, 0, 1], 3))
+)
+
+let nozzleBellLathe = latheProfile([
+  [0.68, 1]
+  [0.86, 0.35]
+  [0.98, -0.55]
+  [1, -0.88]
+  [0.94, -1]
+])
+
+// True suit-c mid-wing / \ chevron (-38 deg: HIGH at central spine -> sweeping across mid-wing, leaving pure purple tips!).
+let chevronAngle = -38
+let chevronHalfWidth = 0.044
+let chevronNx = 0.61566
+let chevronNy = 0.78801
+
+// Paints contributed by Jetpack C (/ \ mid-wing chevron, beveled hatch + stud trace, cyan wingtip slit in purple).
+function jetpackCWingPaints(side, isRight, colors) = let cx = -0.01 in
+let cy = 0.03 in
+[
+  {
+    parent: $"pod-{side}"
+    type: "Box"
+    position: mirrorX(isRight, [cx, cy, 0])
+    rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
+    scale [0.76, chevronHalfWidth, 0.28]
+    color: colors.ivory
+  }
+  {
+    parent: $"pod-{side}"
+    type: "Box"
+    position: mirrorX(isRight, [cx + chevronNx * chevronHalfWidth, cy + chevronNy * chevronHalfWidth, 0])
+    rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
+    scale [0.76, 0.0044, 0.28]
+    color: colors.lavenderSeam
+  }
+  {
+    parent: $"pod-{side}"
+    type: "Box"
+    position: mirrorX(isRight, [cx - chevronNx * chevronHalfWidth, cy - chevronNy * chevronHalfWidth, 0])
+    rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
+    scale [0.76, 0.0044, 0.28]
+    color: colors.lavenderSeam
+  }
+  // Etched panel trace connecting upper hatch up/outward to gold shoulder stud
+  {
+    parent: $"pod-{side}"
+    type: "Box"
+    position: mirrorX(isRight, [0.002, 0.2, -0.062])
+    rotation: mirrorRotation(isRight, rotate([0, 0, 1], 52))
+    scale [0.036, 0.0034, 0.045]
+    color: "#2B1438"
+  }
+  // 3-layer beveled upper dorsal wing hatch port
+  {
+    parent: $"pod-{side}"
+    type: "Prism"
+    position: mirrorX(isRight, [-0.016, 0.175, -0.062])
+    scale [0.028, 0.02, 0.045]
+    profile { kind: "RoundedRectangle", cornerRadius: 0.22 }
+    color: "#A872BE"
+  }
+  {
+    parent: $"pod-{side}"
+    type: "Prism"
+    position: mirrorX(isRight, [-0.016, 0.175, -0.062])
+    scale [0.024, 0.017, 0.045]
+    profile { kind: "RoundedRectangle", cornerRadius: 0.22 }
+    color: "#3B1A4E"
+  }
+  {
+    parent: $"pod-{side}"
+    type: "Prism"
+    position: mirrorX(isRight, [-0.016, 0.175, -0.062])
+    scale [0.018, 0.012, 0.045]
+    profile { kind: "RoundedRectangle", cornerRadius: 0.2 }
+    color: "#191720"
+  }
+  // Compact inboard gold shoulder accent stud (no Side-profile smear)
+  {
+    parent: $"pod-{side}"
+    type: "Sphere"
+    position: mirrorX(isRight, [0.014, 0.22, -0.062])
+    scale [0.009, 0.009, 0.016]
+    color: colors.brass
+  }
+  // Crisp vertical cyan wingtip slit centered inside pure purple lower wing blade
+  {
+    parent: $"pod-{side}"
+    type: "Prism"
+    position: mirrorX(isRight, [0.108, -0.235, -0.06])
+    rotation: mirrorRotation(isRight, rotate([0, 0, 1], 10))
+    scale [0.0075, 0.036, 0.09]
+    profile { kind: "RoundedRectangle", cornerRadius: 0.4 }
+    color: "#136B84"
+  }
+  {
+    parent: $"pod-{side}"
+    type: "Prism"
+    position: mirrorX(isRight, [0.108, -0.235, -0.06])
+    rotation: mirrorRotation(isRight, rotate([0, 0, 1], 10))
+    scale [0.0052, 0.032, 0.09]
+    profile { kind: "RoundedRectangle", cornerRadius: 0.4 }
+    color: "#38E4FF"
+  }
+]
+
+function jetpackCPaints(colors) = {
+  podLeft: jetpackCWingPaints("left", 0, colors)
+  podRight: jetpackCWingPaints("right", 1, colors)
+}
+
+function jetpackCPodExhaust(side, isRight, seed) = {
+  kind: "flow"
+  parent: $"nozzleGlow-{side}"
+  position [0, -0.22, 0]
+  rotation [0, 0, 0, 1]
+  halfExtent [0.18, 0.25, 0.18]
+  axis: 0.48
+  width: 0.044
+  spread: 2.2
+  fade: 1.5
+  noiseScale: 0.08
+  noiseDepth: 0.4
+  speed: 1.5
+  seed: seed
+  steps: 40
+  intensity: 90000
+  extinction: 1.2
+  pulseAmplitude: 0.04
+  pulseFrequency: 14
+  intensityLane: 1
+  ramp: suitExhaustRamp
+}
+
+let jetpackCExhaust = [
+  jetpackCPodExhaust("left", 0, 31)
+  jetpackCPodExhaust("right", 1, 39)
+]
+
+template jetpackCShapes() {
+  for (side, isRight) in ["left", "right"] {
+    let base = 900 + isRight * 50
+
+    // ---- Group: grpPod (PARALLEL 11.0 cm spine gap + clean waist tuck + sweeping lower blade + tapered Side tip) ----
+    shape Prism $"pod-{side}" {
+      id: base
+      position: jetpackCPodAt(isRight)
+      rotation: jetpackCPodTurn(isRight)
+      scale [0.218, 0.335, 0.062]
+      material: bySide(isRight, matPodLeft, matPodRight)
+      group: grpPod(isRight)
+      parent: "torso"
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.002
+          contours [
+            {
+              start: mirror2(isRight, [-0.5, 0.96])
+              segments [
+                {
+                  end: mirror2(isRight, [-0.04, 0.94])
+                  control: mirror2(isRight, [-0.34, 1])
+                  control2: mirror2(isRight, [-0.18, 1])
+                }
+                {
+                  end: mirror2(isRight, [0.34, 0.24])
+                  control: mirror2(isRight, [0.1, 0.78])
+                  control2: mirror2(isRight, [0.22, 0.52])
+                }
+                {
+                  end: mirror2(isRight, [0.7, -0.88])
+                  control: mirror2(isRight, [0.54, -0.22])
+                  control2: mirror2(isRight, [0.72, -0.62])
+                }
+                {
+                  end: mirror2(isRight, [0.46, -0.94])
+                  control: mirror2(isRight, [0.64, -0.98])
+                  control2: mirror2(isRight, [0.54, -0.97])
+                }
+                {
+                  end: mirror2(isRight, [-0.04, -0.28])
+                  control: mirror2(isRight, [0.28, -0.44])
+                  control2: mirror2(isRight, [0.1, -0.26])
+                }
+                {
+                  end: mirror2(isRight, [-0.42, -0.78])
+                  control: mirror2(isRight, [-0.24, -0.36])
+                  control2: mirror2(isRight, [-0.34, -0.64])
+                }
+                {
+                  end: mirror2(isRight, [-0.5, -0.74])
+                  control: mirror2(isRight, [-0.46, -0.8])
+                  control2: mirror2(isRight, [-0.49, -0.78])
+                }
+                {
+                  end: mirror2(isRight, [-0.5, 0.56])
+                  control: mirror2(isRight, [-0.5, -0.22])
+                  control2: mirror2(isRight, [-0.5, 0.3])
+                }
+                {
+                  end: mirror2(isRight, [-0.5, 0.96])
+                  control: mirror2(isRight, [-0.5, 0.78])
+                  control2: mirror2(isRight, [-0.5, 0.9])
+                }
+              ]
+            }
+          ]
+        }
+      }
+      swings: suitPodSwings(isRight)
+    }
+
+    shape Superellipsoid $"podDome-{side}" {
+      id: base + 1
+      position: mirrorX(isRight, [-0.164, 1.235, 0.168])
+      rotation: jetpackCPodTurn(isRight)
+      scale [0.28, 0.345, 0.125]
+      material: bySide(isRight, matPodLeft, matPodRight)
+      blend: "CubicSmoothIntersection"
+      smooth: 0.024
+      group: grpPod(isRight)
+      parent: $"pod-{side}"
+      exponent: 2.15
+    }
+
+    shape Superellipsoid $"podHanger-{side}" {
+      id: base + 5
+      position: mirrorX(isRight, [-0.062, 1.44, 0.172])
+      scale [0.022, 0.048, 0.022]
+      material: matCharcoal
+      group: grpPod(isRight)
+      parent: $"pod-{side}"
+      exponent: 4
+    }
+
+    // ---- Group: grpNozzle (UNCLIPPED flared metallic steel rocket bell under arched wing bay) ----
+    shape Prism $"nozzle-{side}" {
+      id: base + 10
+      lift: "Revolve"
+      position: mirrorX(isRight, [-0.152, 0.985, 0.212])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
+      scale [0.06, 0.072, 0]
+      material: matSteel
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.06
+        vertices: nozzleBellLathe
+      }
+    }
+
+    shape Cylinder $"nozzleCollar-{side}" {
+      id: base + 11
+      position: mirrorX(isRight, [-0.152, 1.048, 0.206])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
+      scale [0.046, 0.02, 0.046]
+      material: matGunmetal
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+      rounding: 0.006
+    }
+
+    shape Cylinder $"nozzleBore-{side}" {
+      id: base + 12
+      position: mirrorX(isRight, [-0.152, 0.935, 0.217])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
+      scale [0.045, 0.05, 0.045]
+      material: matPupil
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.006
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+    }
+
+    shape Cylinder $"nozzleGlow-{side}" {
+      id: base + 13
+      position: mirrorX(isRight, [-0.152, 0.965, 0.214])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
+      scale [0.036, 0.009, 0.036]
+      material: matThrusterCyan
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+    }
+
+    shape Cylinder $"nozzleCore-{side}" {
+      id: base + 14
+      position: mirrorX(isRight, [-0.152, 0.958, 0.215])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
+      scale [0.019, 0.007, 0.019]
+      material: matThrusterGlow
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+    }
+
+    shape Cylinder $"podHinge-{side}" {
+      id: base + 15
+      position: mirrorX(isRight, [-0.06, 1.46, 0.172])
+      rotation [-suitDiagonal, 0, 0, suitDiagonal]
+      scale [0.016, 0.012, 0.016]
+      material: matCharcoal
+      group: grpTorso
+      parent: "torso"
+    }
+  }
+}

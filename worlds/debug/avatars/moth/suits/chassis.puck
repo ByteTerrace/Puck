@@ -1,0 +1,703 @@
+// Shared modular suit chassis: canonical bone pivots, animation swings/slides, drivers, IK effectors,
+// bake-group IDs (including dedicated hollow armor-shell groups on each bone slot), and the 32-slot
+// palette assembly shared by all swappable suit components (head, chest, legs, jetpack).
+// Pure library: emits no document.
+import "../../../../standard/styles"
+import "../../../../standard/mirror"
+import "../../../../standard/rig"
+import "../../../../standard/worn-screen"
+import "../../../companion-roster"
+import "../head"
+import "../contract"
+
+// ---- Shared geometry constants ----
+let suitSoftness = 2.15
+let suitDiagonal = 0.7071068
+let suitHalfTurn = rotate([0, 1, 0], 180)
+let suitVentSlot = "#1C1A22"
+
+// Mirrors a 2D [x, y] point across x = 0 when isRight == 1 (for symmetric Path/Convex contours).
+function mirror2(isRight, pt) = [isRight ? (0 - pt[0]) : pt[0], pt[1]]
+
+// Builds a strictly clockwise symmetric Convex profile from half-profile pairs [r, y] ordered top-to-bottom.
+// Ideal for solid `lift: "Revolve"` lathed limbs, bell greaves, gauntlets, and thruster bells.
+function latheProfile(rightSide) = concat(
+  map(reverse(rightSide), p => [0 - p[0], p[1]]),
+  rightSide
+)
+
+// ---- Canonical bake groups ----
+// Structural bone groups + dedicated hollow armor-shell groups riding the SAME bone slot
+// (zero extra moving slots, zero bicep/undersuit clipping when carving hollow shells!).
+// head.puck owns groups 6..9.
+let grpPelvis = 2
+let grpTorso = 3
+let grpHood = 4
+let grpBraid = 5
+let grpChestArmor = 10 // sculpted cream chest yoke riding torso
+let grpChestShield = 15 // sculpted lavender sternum shield riding torso
+let grpCollar = 16 // fitted lavender neck collar riding torso (isolated so collarLipCut never gouges neckColumn)
+let grpHelmetBrow = 17 // 3D concentric stepped forehead brow visor riding helmet (#02)
+let grpHelmetCheeks = 18 // 3D concentric stepped jawline cheek guards riding helmet (#02)
+let grpArmorShell = 11 // sculpted rear upper-back carapace riding torso
+let grpBackArmor = 11 // sculpted rear upper-back carapace riding torso
+let grpPelvisArmor = 12 // sculpted V-pelvis & rear hip shell riding pelvis
+function grpUpperArm(isRight) = 40 + isRight * 10
+function grpForearm(isRight) = 41 + isRight * 10
+function grpThigh(isRight) = 42 + isRight * 10
+function grpGreave(isRight) = 43 + isRight * 10
+function grpBoot(isRight) = 44 + isRight * 10
+function grpToe(isRight) = 45 + isRight * 10
+function grpPauldron(isRight) = 46 + isRight * 10 // hollow 3-tier dome pauldrons riding upperArm-*
+function grpGauntlet(isRight) = 47 + isRight * 10 // lathed gauntlet riding forearm-*
+function grpThighArmor(isRight) = 48 + isRight * 10 // contoured cream thigh shell + solid mint vent riding thigh-*
+function grpGreaveCollar(isRight) = 49 + isRight * 10 // 3D stepped arched cream ankle collar riding shin-*
+function grpThighVent(isRight) = 22 + isRight // raised muted-sage outer thigh vent pod + louver cuts riding thigh-*
+function grpPod(isRight) = 70 + isRight
+function grpNozzle(isRight) = 72 + isRight // lathed metallic rocket bells riding pod-*
+
+// ---- Canonical 32-slot palette map ----
+let matIvory = 0 // ivory plates (ear housing, trims, collars)
+let matLavender = 1 // dusty lavender ceramic armor (helmet, pelvis, sternum, boots, toes)
+let matCharcoal = 2 // #252630 undersuit, joints, pivots, gloves, soles
+let matSkin = 3 // #B76B3C Moth's skin
+let matHair = 4 // #171210 hair, lids, brows
+let matEyeWhite = 5 // eye whites
+let matSpine = 6 // #252630 charcoal spine channel with painted mechanical ribs
+let matLip = 7 // #754137 nostril/lip accent (mothHead)
+let matBrass = 8 // #E0A832 warm gold rivets, clasp & trim accents
+let matIris = 9 // #89481D iris (mothHead)
+let matPupil = 10 // #120D13 pupil & deep recessed thruster throats
+let matCatchlight = 11 // #FFF8EF emissive eye catchlight
+let matPauldronLeft = 12 // left shoulder armor
+let matPauldronRight = 13 // right shoulder armor
+let matPodLeft = 14 // left jetpack swept wing
+let matPodRight = 15 // right jetpack swept wing
+let matChest = 16 // ivory sculpted upper chest yoke
+let matPlainIvory = 17 // ivory sculpted shells (thighs, kneecaps, brow, cheeks, back yoke, collars)
+let matGreave = 18 // lavender lathed bell greaves
+let matGunmetal = 19 // #3E424C dark brushed gunmetal housings & inner sleeves
+let matSteel = 20 // #9AA0AE bright brushed metallic rocket bells & oblong heel rims
+let matThrusterGlow = 21 // #D8FDFF back-pod thruster core (lane 2)
+let matThrusterCyan = 22 // #1F9BAE back-pod thruster lens (lane 2)
+let matGauntletLeft = 23 // left ivory gauntlet
+let matGauntletRight = 24 // right ivory gauntlet
+let matBootCyan = 25 // #28D0EC cyan wingtip slits & heel thruster idle glow
+let matBootGlow = 26 // #E4FEFF bright cyan core
+let matAccent = 27 // secondary kit accent (Suit C mint-teal outer thigh vent pods)
+let matTorsoSuit = 28 // #1C1D24 charcoal torso undersuit
+let matWornScreenLeft = mothMechSuit.wornScreen.screens.left // slot 29
+let matWornScreenRight = mothMechSuit.wornScreen.screens.right // slot 30
+let matHoodLining = 31 // #19171E dark interior helmet lining
+
+// ---- Cel / Plain live style switch ----
+let suitCelStyle = celStyle with {
+  ink: standardInk with {
+    uneven: 0
+    wobble: 0
+    fold: 0.45
+    crease: 0.5
+    objects: 0.65
+  }
+}
+let suitStyles = {
+  state: "state.mothStyle"
+  cases [plainLook, celLook(suitCelStyle)]
+}
+
+let suitPlateWear = 0
+let suitLilacUndercoat = [
+  { threshold: 0.2, surface { color: "#C9B4CB", roughness: 0.6, metal: 0.05 } }
+  { threshold: 0.38, surface { color: "#51525C", roughness: 0.52, metal: 0.55 } }
+]
+let suitCreamUndercoat = [
+  { threshold: 0.2, surface { color: "#C9B9A6", roughness: 0.65, metal: 0.05 } }
+  { threshold: 0.38, surface { color: "#5B5D63", roughness: 0.52, metal: 0.55 } }
+]
+
+function suitPlateWeathering(seed, under) = {
+  edge: 0.55
+  lines: 0
+  settle: 0.025
+  reach: 0.014
+  seed: seed
+  scale: 75
+  floor: suitPlateWear
+  under: under
+  deposit { color: "#807568", roughness: 0.85, metal: 0 }
+}
+
+// Smooth soft satin-matte ceramic finish (ZERO plastic gloss blobs or edge weathering noise!).
+function suitPlateSlot(color, seed, under, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = []) = {
+  color: color
+  toonSelect: suitStyles
+  roughness: roughness
+  specular: specular
+  sheen: sheen
+  emissive: 0
+  coat: coat
+  paints: paints
+}
+
+// Canonical Suit C palette (warm rosy sand-bisque + satin plum-lavender + muted dusty sage + rich amber-gold).
+let suitColorsDefault = {
+  ivory: "#CCA289"
+  ivorySeam: "#7A5743"
+  lavender: "#864D9C"
+  lavenderSeam: "#452157"
+  accent: "#6FA196"
+  accentSeam: "#37554D"
+  brass: "#C4861C"
+}
+
+function buildSuitPalette(colors, headScale, p) = [
+  // 0: matIvory
+  suitPlateSlot(colors.ivory, 71, suitCreamUndercoat, paints: p.ivory)
+  // 1: matLavender
+  suitPlateSlot(
+    colors.lavender,
+    72,
+    suitLilacUndercoat,
+    roughness: 0.5,
+    specular: 0.025,
+    coat: 0,
+    sheen: 0.08,
+    paints: p.lavender
+  )
+  // 2: matCharcoal
+  { color: "#24252F", toonSelect: suitStyles, roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
+  // 3: matSkin
+  {
+    color: "#A45E37"
+    toonSelect: suitStyles with { cases [plainLook, celPaint({}, celStyle with { softness: 0.24, form: 0.7 })] }
+    roughness: 0.62
+    specular: 0.04
+    emissive: 0
+    coat: 0
+    wrap: 0.22
+    fill: "#663621"
+    paints: mothSkinPaints(headScale)
+  },
+  // 4: matHair
+  (mothHairSurface with { toonSelect: suitStyles }),
+  // 5: matEyeWhite
+  (mothEyeWhiteSurface with { paints: mothLidPaints(headScale) })
+  // 6: matSpine
+  {
+    color: "#24252F"
+    toonSelect: suitStyles
+    roughness: 0.56
+    specular: 0.05
+    emissive: 0
+    coat: 0
+    paints [
+      {
+        parent: "spine"
+        type: "Box"
+        position [0, 0, 0.015]
+        scale [0.036, 0.0065, 0.018]
+        color: "#434656"
+        repeat { cell [0, 0.046, 0] }
+      }
+    ]
+  }
+  // 7: matLip
+  { color: "#754137", toonSelect: suitStyles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
+  // 8: matBrass
+  { color: colors.brass, toonSelect: suitStyles, roughness: 0.4, specular: 0.08, emissive: 0, coat: 0.1, metal: 0.35 }
+  // 9: matIris
+  { color: "#89481D", toonSelect: suitStyles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
+  // 10: matPupil
+  { color: "#110D13", toonSelect: suitStyles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
+  // 11: matCatchlight
+  { color: "#FFF8EF", roughness: 0.2, specular: 0.04, emissive: 1200, coat: 0 }
+  // 12: matPauldronLeft
+  suitPlateSlot(
+    colors.lavender,
+    83,
+    suitLilacUndercoat,
+    roughness: 0.5,
+    specular: 0.025,
+    coat: 0,
+    sheen: 0.08,
+    paints: p.pauldronLeft
+  )
+  // 13: matPauldronRight
+  suitPlateSlot(
+    colors.lavender,
+    84,
+    suitLilacUndercoat,
+    roughness: 0.5,
+    specular: 0.025,
+    coat: 0,
+    sheen: 0.08,
+    paints: p.pauldronRight
+  )
+  // 14: matPodLeft
+  suitPlateSlot(
+    colors.lavender,
+    85,
+    suitLilacUndercoat,
+    roughness: 0.5,
+    specular: 0.025,
+    coat: 0,
+    sheen: 0.08,
+    paints: p.podLeft
+  )
+  // 15: matPodRight
+  suitPlateSlot(
+    colors.lavender,
+    86,
+    suitLilacUndercoat,
+    roughness: 0.5,
+    specular: 0.025,
+    coat: 0,
+    sheen: 0.08,
+    paints: p.podRight
+  )
+  // 16: matChest
+  suitPlateSlot(
+    colors.ivory,
+    87,
+    suitCreamUndercoat,
+    roughness: 0.54,
+    specular: 0.02,
+    coat: 0,
+    sheen: 0.06,
+    paints: p.chest
+  )
+  // 17: matPlainIvory
+  suitPlateSlot(
+    colors.ivory,
+    88,
+    suitCreamUndercoat,
+    roughness: 0.54,
+    specular: 0.02,
+    coat: 0,
+    sheen: 0.06,
+    paints: p.plainIvory
+  )
+  // 18: matGreave
+  suitPlateSlot(
+    colors.lavender,
+    89,
+    suitLilacUndercoat,
+    roughness: 0.5,
+    specular: 0.025,
+    coat: 0,
+    sheen: 0.08,
+    paints: p.greave
+  )
+  // 19: matGunmetal
+  { color: "#3E424C", roughness: 0.32, specular: 0.35, metal: 0.72, emissive: 0, coat: 0.18, paints: p.gunmetal }
+  // 20: matSteel (crisp metallic pewter-titanium rocket bells & heel rims)
+  { color: "#7B8292", roughness: 0.24, specular: 0.48, metal: 0.9, emissive: 0, coat: 0.24 }
+  // 21: matThrusterGlow
+  { color: "#D8FDFF", roughness: 0.2, specular: 0.04, emissive: 4500, emissiveLane: 2, coat: 0 }
+  // 22: matThrusterCyan
+  { color: "#1F9BAE", roughness: 0.25, specular: 0.04, emissive: 3600, emissiveLane: 2, coat: 0 }
+  // 23: matGauntletLeft
+  suitPlateSlot(colors.ivory, 94, suitCreamUndercoat, paints: p.gauntletLeft)
+  // 24: matGauntletRight
+  suitPlateSlot(colors.ivory, 95, suitCreamUndercoat, paints: p.gauntletRight)
+  // 25: matBootCyan (dark recessed shadow at rest so idle heel ports show zero cyan blotching; emissive fires on lane 3 boost)
+  { color: "#090C12", roughness: 0.35, specular: 0, emissive: 22000, emissiveLane: 3, coat: 0 }
+  // 26: matBootGlow
+  { color: "#0E121A", roughness: 0.28, specular: 0, emissive: 30000, emissiveLane: 3, coat: 0 }
+  // 27: matAccent
+  suitPlateSlot(colors.accent, 96, suitCreamUndercoat, roughness: 0.34, coat: 0.24, paints: p.accent)
+  // 28: matTorsoSuit
+  { color: "#1C1D24", toonSelect: suitStyles, roughness: 0.62, specular: 0.05 }
+  // 29: matWornScreenLeft
+  wornScreenGlass("left", rosterKinds, mothSuitScreenShape)
+  // 30: matWornScreenRight
+  wornScreenGlass("right", rosterKinds, mothSuitScreenShape)
+  // 31: matHoodLining
+  { color: "#19171E", roughness: 0.86, specular: 0.025 }
+]
+
+// ---- Canonical bone swings & slides ----
+let suitPelvisSwings = [
+  swing("gait", [0, 1, 0], 0.08, [0, 1.11, 0]) with { wave: "sine", phase: 0 }
+  swing("cruise", [-1, 0, 0], 0.6, [0, 1, 0]) with { wave: "constant", phase: 0 }
+  swing("gait", [0, 0, -1], 0.05, [0, 1.11, 0]) with { wave: "sine", phase: 0 }
+  swing("heading", [0, 1, 0], 0.7, [0, 1.11, 0]) with { wave: "sine" }
+  swing("trail", [0, 1, 0], -0.12, [0, 1.11, 0]) with { wave: "linear" }
+  swing("lean", [0, 0, -1], -0.016, [0, 0, 0]) with { wave: "linear" }
+  swing("surge", [-1, 0, 0], 0.006, [0, 0, 0]) with { wave: "linear" }
+  swing("land", [-1, 0, 0], -0.02, [0, 0, 0]) with { wave: "linear" }
+  swing("mantle", [-1, 0, 0], 0.25, [0, 1, 0]) with { wave: "curve:mantle-chest" }
+]
+
+let suitPelvisSlides = [
+  { driver: "bob", axis [0, 1, 0], amplitude: 0.022, phase: -1.5708, wave: "sine" }
+  { driver: "land", axis [0, 1, 0], amplitude: 0.025, wave: "linear" }
+  { driver: "mantle", axis [0, 1, 0], amplitude: -0.5, wave: "curve:mantle-fold" }
+]
+
+let suitTorsoSwings = [
+  swing("dash", [-1, 0, 0], 0.4, [0, 1.14, 0]) with { wave: "linear" }
+  swing("mantle", [-1, 0, 0], 0.55, [0, 1.14, 0]) with { wave: "curve:mantle-chest" }
+  swing("gait", [0, 1, 0], -0.16, [0, 1.14, 0]) with { wave: "sine", phase: 0 }
+  swing("bob", [-1, 0, 0], -0.025, [0, 1.14, 0]) with { wave: "sine", phase: -1.0708 }
+  swing("heading", [0, 1, 0], -0.4, [0, 1.14, 0]) with { wave: "sine" }
+  swing("trail", [0, 1, 0], 0.08, [0, 1.14, 0]) with { wave: "linear" }
+  swing("bank", [0, 0, -1], -0.2, [0, 1.14, 0]) with { wave: "linear", phase: 0 }
+  swing("run", [-1, 0, 0], 0.1, [0, 1.14, 0]) with { wave: "constant", phase: 0 }
+]
+
+let suitTorsoSlides = [
+  { driver: "breath", axis [0, 1, 0], amplitude: 0.003, phase: 0, wave: "sine" }
+]
+
+let suitHelmetSwings = [
+  swing("gait", [0, 1, 0], 0.08, [0, 1.6, 0]) with { wave: "sine", phase: 0.3 }
+  swing("heading", [0, 1, 0], -0.3, [0, 1.6, 0]) with { wave: "sine" }
+  swing("trail", [0, 1, 0], 0.07, [0, 1.6, 0]) with { wave: "linear" }
+  swing("cruise", [-1, 0, 0], -0.4, [0, 1.6, 0]) with { wave: "constant", phase: 0 }
+  swing("mantle", [-1, 0, 0], -0.35, [0, 1.6, 0]) with { wave: "curve:mantle-look" }
+]
+
+function suitUpperArmSwings(side, isRight) = concat(
+  [
+    swing("swim", [-1, 0, 0], 0.55, mirrorX(isRight, [-0.228, 1.455, 0])) with {
+      wave: "sine"
+      phase: bySide(isRight, 0, pi)
+    }
+    swing("swim", [0, 0, -1], flip(isRight, -0.85), mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "constant" }
+    swing("run", [0, 0, -1], flip(isRight, -0.15), mirrorX(isRight, [-0.228, 1.455, 0])) with {
+      wave: "constant"
+      phase: 0
+    }
+    swing("gait", signed(isRight, [-0.987688, -0.156434, 0], [1, -1, 1]), 0.42, mirrorX(isRight, [-0.228, 1.455, 0])) with {
+      wave: "sine"
+      phase: bySide(isRight, pi, 2 * pi)
+    }
+    swing("flight", [0, 0, -1], flip(isRight, -0.1), mirrorX(isRight, [-0.228, 1.455, 0])) with {
+      wave: "linear"
+      phase: 0
+    }
+    swing("air", [0, 0, -1], flip(isRight, 0.03), mirrorX(isRight, [-0.228, 1.455, 0])) with {
+      wave: "linear"
+      phase: 15
+    }
+    swing("air", signed(isRight, [-0.987688, -0.156434, 0], [1, -1, 1]), -0.015, mirrorX(isRight, [-0.228, 1.455, 0])) with {
+      wave: "linear"
+      phase: 8
+    }
+    swing("cling", [-1, 0, 0], -2.2, mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "constant" }
+    swing("mantle", [-1, 0, 0], -2.4, mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "curve:mantle-reach" }
+  ],
+  wornScreenSwings("upper", mothWristMount, side, isRight)
+)
+
+function suitForearmSwings(side, isRight) = concat(
+  [
+    swing(
+      "run",
+      signed(isRight, [-0.660568, -0.349483, 0.664463], [1, -1, -1]),
+      -0.7,
+      mirrorX(isRight, [-0.288, 1.225, 0])
+    ) with {
+      wave: "constant"
+      phase: 0
+    }
+    swing(
+      "cling",
+      signed(isRight, [-0.660568, -0.349483, 0.664463], [1, -1, -1]),
+      -0.6,
+      mirrorX(isRight, [-0.288, 1.225, 0])
+    ) with {
+      wave: "constant"
+      phase: 0
+    }
+    swing(
+      "gait",
+      signed(isRight, [-0.660568, -0.349483, 0.664463], [1, -1, -1]),
+      0.18,
+      mirrorX(isRight, [-0.288, 1.225, 0])
+    ) with {
+      wave: "sine"
+      phase: bySide(isRight, 3.6416, 0.5)
+    }
+    swing(
+      "flight",
+      signed(isRight, [-0.660568, -0.349483, 0.664463], [1, -1, -1]),
+      -0.25,
+      mirrorX(isRight, [-0.288, 1.225, 0])
+    ) with {
+      wave: "linear"
+      phase: 0
+    }
+    swing(
+      "air",
+      signed(isRight, [-0.660568, -0.349483, 0.664463], [1, -1, -1]),
+      -0.03,
+      mirrorX(isRight, [-0.288, 1.225, 0])
+    ) with {
+      wave: "linear"
+      phase: 12
+    }
+    swing(
+      "land",
+      signed(isRight, [-0.660568, -0.349483, 0.664463], [1, -1, -1]),
+      0.05,
+      mirrorX(isRight, [-0.288, 1.225, 0])
+    ) with {
+      wave: "linear"
+    }
+    swing(
+      "mantle",
+      signed(isRight, [-0.660568, -0.349483, 0.664463], [1, -1, -1]),
+      -1.4,
+      mirrorX(isRight, [-0.288, 1.225, 0])
+    ) with {
+      wave: "curve:mantle-elbow"
+    }
+  ],
+  wornScreenSwings("fore", mothWristMount, side, isRight)
+)
+
+function suitThighSwings(isRight) = [
+  swing("heading", [0, 1, 0], 0.7, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "sine" }
+  swing("heading", [0, 1, 0], -0.5, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear" }
+  swing("gait", [-1, 0, 0], 0.7, mirrorX(isRight, [-0.122, 1.045, 0])) with {
+    wave: "sine"
+    phase: bySide(isRight, 0, pi)
+  }
+  swing("heading", [0, 1, 0], 0.5, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear" }
+  swing("heading", [0, 1, 0], -0.7, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "sine" }
+  swing("flight", [-1, 0, 0], 0.898, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear", phase: 0 }
+  swing("air", [-1, 0, 0], -0.06, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear", phase: 13.3 }
+  swing("land", [-1, 0, 0], 0.1, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear" }
+  swing("mantle", [-1, 0, 0], -1.5, mirrorX(isRight, [-0.122, 1.045, 0])) with {
+    wave: bySide(isRight, "curve:mantle-tuck-lead", "curve:mantle-tuck-trail")
+  }
+]
+
+function suitShinSwings(isRight) = [
+  swing("swim", [-1, 0, 0], 0.45, mirrorX(isRight, [-0.168, 0.675, -0.006])) with {
+    wave: "sine"
+    phase: bySide(isRight, 0, pi)
+  }
+  swing("gait", [-1, 0, 0], 1.25, mirrorX(isRight, [-0.168, 0.675, -0.006])) with {
+    wave: "halfSine"
+    phase: bySide(isRight, 5.184, 2.0424)
+  }
+  swing("flight", [-1, 0, 0], -1, mirrorX(isRight, [-0.168, 0.675, -0.006])) with { wave: "linear", phase: 0 }
+  swing("air", [-1, 0, 0], 0.05, mirrorX(isRight, [-0.168, 0.675, -0.006])) with { wave: "linear", phase: 24 }
+  swing("land", [-1, 0, 0], -0.2, mirrorX(isRight, [-0.168, 0.675, -0.006])) with { wave: "linear" }
+  swing("mantle", [-1, 0, 0], 1.8, mirrorX(isRight, [-0.168, 0.675, -0.006])) with { wave: "curve:mantle-fold" }
+]
+
+function suitBootSwings(isRight) = [
+  swing("gait", [-1, 0, 0], 0.2, mirrorX(isRight, [-0.21, 0.155, -0.004])) with {
+    wave: "sine"
+    phase: bySide(isRight, 0, 3.1416)
+  }
+  swing("gait", [-1, 0, 0], -0.25, mirrorX(isRight, [-0.21, 0.155, -0.004])) with {
+    wave: "halfSine"
+    phase: bySide(isRight, 5.184, 2.0424)
+  }
+  swing("flight", [-1, 0, 0], 0.12, mirrorX(isRight, [-0.21, 0.155, -0.004])) with { wave: "linear", phase: 0 }
+  swing("air", [-1, 0, 0], 0.02, mirrorX(isRight, [-0.21, 0.155, -0.004])) with { wave: "linear", phase: 12.5 }
+  swing("land", [-1, 0, 0], 0.1, mirrorX(isRight, [-0.21, 0.155, -0.004])) with { wave: "linear" }
+  swing("mantle", [-1, 0, 0], 0.3, mirrorX(isRight, [-0.21, 0.155, -0.004])) with { wave: "curve:mantle-fold" }
+]
+
+function suitPodSwings(isRight) = [
+  swing("wings", [0, 0, -1], flip(isRight, 0.22), mirrorX(isRight, [-0.075, 1.49, 0.165])) with {
+    wave: "linear"
+    phase: 0
+  }
+  swing("wings", [-1, 0, 0], 0.1, mirrorX(isRight, [-0.075, 1.49, 0.165])) with { wave: "linear", phase: 0 }
+  swing("bank", [0, 1, 0], flip(isRight, 0.06), mirrorX(isRight, [-0.075, 1.49, 0.165])) with {
+    wave: "linear"
+    phase: 0
+  }
+]
+
+// ---- Shared drivers & IK effectors ----
+let suitDrivers = concat(
+  [
+    { name: "swim", signal: "time", cadence: 3.2, blendInSeconds: 0.3, blendOutSeconds: 0.2, when ["InMedium"] }
+    {
+      name: "cling"
+      signal: "time"
+      cadence: 1
+      blendInSeconds: 0.15
+      blendOutSeconds: 0.2
+      when ["HoldingUnwalkable"]
+    }
+    { name: "climb", signal: "travel", cadence: 4.2, when ["HoldingUnwalkable", "moving"] }
+    { name: "dash", signal: "state.dashPose.$body", cadence: 1, blendInSeconds: 0, blendOutSeconds: 0, when ["always"] }
+  ],
+  wornScreenDrivers,
+  [
+    { name: "pace", cadence: 1, signal: "speed", dynamics: "gait-pace", when ["always"] }
+    {
+      name: "stride"
+      cadence: 1
+      signal: "planarTravel"
+      cadenceBy { driver: "pace", curve: "moth-stride" }
+      when ["Grounded", "moving"]
+    }
+    {
+      name: "gait"
+      cadence: 1
+      signal: "driver.stride"
+      weightBy { driver: "pace", curve: "moth-gait" }
+      when ["Grounded", "moving"]
+    }
+    {
+      name: "run"
+      cadence: 1
+      signal: "driver.stride"
+      weightBy { driver: "pace", curve: "moth-run" }
+      when ["Grounded", "moving"]
+    }
+    {
+      name: "bob"
+      cadence: 2
+      signal: "driver.stride"
+      weightBy { driver: "pace", curve: "moth-run" }
+      when ["Grounded", "moving"]
+    }
+    { name: "breath", cadence: 1.7, signal: "time", when ["still"] }
+    { name: "flight", cadence: 1, signal: "state.airPose.$body", when ["always"] }
+    { name: "wings", cadence: 1, signal: "state.airWings.$body", when ["always"] }
+    { name: "bank", cadence: 0.26, signal: "turnRate", when ["state.airPose.$body", "Airborne"] }
+    { name: "cruise", cadence: 0.18, signal: "speed", when ["state.airPose.$body", "Airborne", "moving"] }
+    {
+      name: "heading"
+      cadence: 2
+      signal: "travelDirection"
+      blendInSeconds: 0.12
+      blendOutSeconds: 0.3
+      when ["Grounded", "moving"]
+    }
+    { name: "trail", cadence: 1, signal: "turnRate", dynamics: "body-turn", when ["always"] }
+    { name: "lean", cadence: 1, signal: "lateralAcceleration", dynamics: "body-lean", when ["Grounded"] }
+    { name: "surge", cadence: 1, signal: "forwardAcceleration", dynamics: "body-lean", when ["Grounded"] }
+    {
+      name: "air"
+      cadence: 1
+      signal: "verticalSpeed"
+      dynamics: "body-air"
+      blendInSeconds: 0.06
+      blendOutSeconds: 0.04
+      when ["Airborne"]
+    }
+    {
+      name: "land"
+      cadence: 1
+      signal: "verticalSpeed"
+      dynamics: "body-land"
+      blendInSeconds: 0
+      blendOutSeconds: 0.08
+      when ["Grounded"]
+    }
+    progressLayer(name: "mantle", row: "mantlePose")
+  ]
+)
+
+let suitEffectors = concat(
+  [
+    {
+      name: "foot-left"
+      chain ["thigh-left", "shin-left"]
+      tip: "boot-left"
+      align: 1
+      when ["Grounded"]
+      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072 }
+      plant {
+        driver: "stride"
+        swingWeight: 0
+        window [0, 3.1415925]
+        replant { distance: 0.09, seconds: 0.2, height: 0.07 }
+      }
+    }
+    {
+      name: "foot-right"
+      chain ["thigh-right", "shin-right"]
+      tip: "boot-right"
+      align: 1
+      when ["Grounded"]
+      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072 }
+      plant {
+        driver: "stride"
+        swingWeight: 0
+        window [3.1415925, 6.28]
+        replant { distance: 0.09, seconds: 0.2, height: 0.07 }
+      }
+    }
+  ],
+  map(
+    [
+      {
+        name: "hand-left"
+        chain ["upperArm-left", "forearm-left"]
+        tip: "palm-left"
+        reach: 0.75
+        standoff: 0.04
+        align: 0
+        window [0, 3.1415925]
+      }
+      {
+        name: "hand-right"
+        chain ["upperArm-right", "forearm-right"]
+        tip: "palm-right"
+        reach: 0.75
+        standoff: 0.04
+        align: 0
+        window [3.1415925, 6.28]
+      }
+      {
+        name: "toe-right"
+        chain ["thigh-right", "shin-right"]
+        tip: "boot-right"
+        reach: 0.7
+        standoff: 0.22
+        align: 1
+        window [0.7853981, 3.9269906]
+      }
+      {
+        name: "toe-left"
+        chain ["thigh-left", "shin-left"]
+        tip: "boot-left"
+        reach: 0.7
+        standoff: 0.22
+        align: 1
+        window [3.9269906, 0.7853981]
+      }
+    ],
+    limb => {
+      name: limb.name
+      chain: limb.chain
+      tip: limb.tip
+      align: limb.align
+      when ["HoldingUnwalkable"]
+      target { kind: "surface", direction [0, 0, -1], reach: limb.reach, standoff: limb.standoff }
+      plant { driver: "climb", window: limb.window }
+    }
+  ),
+  map(
+    ["left", "right"],
+    side => ledgeHand(
+      name: $"mantle-hand-{side}",
+      chain: [$"upperArm-{side}", $"forearm-{side}"],
+      tip: $"palm-{side}",
+      row: "mantlePose",
+      driver: "mantle",
+      weight: "mantle-plant",
+      window: [0.5, 5.03]
+    )
+  )
+)
+
+let suitExhaustRamp = [
+  { density: 0, color: "#134D8B" }
+  { density: 0.3, color: "#238EDB" }
+  { density: 0.65, color: "#57DCEE" }
+  { density: 1, color: "#DCFCFF" }
+]

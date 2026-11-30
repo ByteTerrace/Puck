@@ -1,0 +1,741 @@
+// Suit C Chest & Arms component (upper body 08): ~5.1-head compact athletic torso,
+// tucked A-pose arms reaching bottom of sage thigh vents, rounded deltoid-hugging 3-tier
+// pauldrons with 4 equator-aligned symmetric brass buttons + gold panel seams, clean
+// 22mm-proud bite-free outer gauntlet shield with 4 flush fitted dome pins, smooth
+// 3D beveled wrist cuff, and chunky gloved hands. ID range: 700..899 (plus wornScreen 2000..2099).
+import "../../../../standard/mirror"
+import "../../../../standard/rig"
+import "../../../../standard/worn-screen"
+import "../contract"
+import "chassis"
+
+let gauntletLathe = latheProfile([
+  [0.7, 1]
+  [0.86, 0.48]
+  [0.98, -0.08]
+  [1, -0.58]
+  [0.9, -0.8]
+  [0.74, -1]
+])
+
+// Paints contributed by Chest C (#08 chest bevels/rivets, clavicle seams, sternum bevel, golden pauldron panel traces).
+function chestCPaints(colors) = {
+  chest: concat(
+    [
+      {
+        parent: "chestYoke"
+        type: "Box"
+        position [-0.128, 0.01, 0.14]
+        rotation: rotate([0, 0, 1], 24)
+        scale [0.0034, 0.1, 0.12]
+        color: colors.ivorySeam
+      }
+      {
+        parent: "chestYoke"
+        type: "Box"
+        position [0.128, 0.01, 0.14]
+        rotation: rotate([0, 0, 1], -24)
+        scale [0.0034, 0.1, 0.12]
+        color: colors.ivorySeam
+      }
+      {
+        parent: "chestYoke"
+        type: "Sphere"
+        position [-0.104, 0.042, 0.155]
+        scale [0.0055, 0.0055, 0.04]
+        color: colors.ivorySeam
+      }
+      {
+        parent: "chestYoke"
+        type: "Sphere"
+        position [0.104, 0.042, 0.155]
+        scale [0.0055, 0.0055, 0.04]
+        color: colors.ivorySeam
+      }
+      {
+        parent: "chestYoke"
+        type: "Sphere"
+        position [-0.114, -0.042, 0.155]
+        scale [0.0055, 0.0055, 0.04]
+        color: colors.ivorySeam
+      }
+      {
+        parent: "chestYoke"
+        type: "Sphere"
+        position [0.114, -0.042, 0.155]
+        scale [0.0055, 0.0055, 0.04]
+        color: colors.ivorySeam
+      }
+    ],
+    flatMap(
+      ["left", "right"],
+      side => [
+        {
+          parent: $"clavicleBridge-{side}"
+          type: "Cylinder"
+          position [0, -0.064, -0.024]
+          rotation: rotate([1, 0, 0], 90)
+          scale [0.0058, 0.028, 0.0058]
+          color: colors.ivorySeam
+        }
+        {
+          parent: $"clavicleBridge-{side}"
+          type: "Cylinder"
+          position [0, 0.064, -0.024]
+          rotation: rotate([1, 0, 0], 90)
+          scale [0.0058, 0.028, 0.0058]
+          color: colors.ivorySeam
+        }
+        {
+          parent: $"clavicleBridge-{side}"
+          type: "Box"
+          position [0, 0, -0.024]
+          scale [0.052, 0.0024, 0.028]
+          color: colors.ivorySeam
+        }
+      ]
+    )
+  )
+  lavender [
+    {
+      parent: "chestShield"
+      type: "Prism"
+      position [0, 0, 0.04]
+      scale [0.102, 0.08, 0.15]
+      profile {
+        kind: "Convex"
+        vertices [[-0.78, 1], [0.78, 1], [1, 0.3], [0.34, -0.96], [-0.34, -0.96], [-1, 0.3]]
+        cornerRadius: 0.14
+      }
+      stroke: 0.0032
+      color: colors.lavenderSeam
+    }
+  ]
+  pauldronLeft [
+    // Subtle top cap seam + #08 etched golden circuit panel seams on Tier 2 & Tier 3
+    {
+      parent: "pauldronCap-left"
+      type: "Box"
+      position [0.02, 0, 0]
+      scale [0.115, 0.0028, 0.115]
+      color: colors.lavenderSeam
+    }
+    {
+      parent: "pauldronMid-left"
+      type: "Box"
+      position [0.02, 0, 0]
+      scale [0.12, 0.0032, 0.12]
+      color: colors.brass
+    }
+    {
+      parent: "pauldronLow-left"
+      type: "Box"
+      position [0.02, 0, 0]
+      scale [0.115, 0.0032, 0.115]
+      color: colors.brass
+    }
+  ]
+  pauldronRight [
+    {
+      parent: "pauldronCap-right"
+      type: "Box"
+      position [-0.02, 0, 0]
+      scale [0.115, 0.0028, 0.115]
+      color: colors.lavenderSeam
+    }
+    {
+      parent: "pauldronMid-right"
+      type: "Box"
+      position [-0.02, 0, 0]
+      scale [0.12, 0.0032, 0.12]
+      color: colors.brass
+    }
+    {
+      parent: "pauldronLow-right"
+      type: "Box"
+      position [-0.02, 0, 0]
+      scale [0.115, 0.0032, 0.115]
+      color: colors.brass
+    }
+  ]
+  gauntletLeft []
+  gauntletRight []
+}
+
+template chestCShapes() {
+  // ---- Group: grpTorso (compact ~5.1-head athletic torso + recessed collar socket & #08 tab) ----
+  shape Prism "torso" {
+    id: 700
+    lift: "Revolve"
+    position [0, 1.32, 0]
+    rotation: suitHalfTurn
+    scale [0.154, 0.195, 0]
+    material: matTorsoSuit
+    group: grpTorso
+    parent: "pelvis"
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.15
+      vertices: latheProfile([
+        [0.92, 1]
+        [1, 0.44]
+        [0.86, -0.28]
+        [0.68, -1]
+      ])
+    }
+    swings: suitTorsoSwings
+    slides: suitTorsoSlides
+  }
+
+  shape Cylinder "neckCollarRim" {
+    id: 701
+    position [0, 1.518, -0.032]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
+    scale [0.098, 0.02, 0.09]
+    rounding: 0.009
+    material: matCharcoal
+    group: grpTorso
+    parent: "torso"
+  }
+
+  shape Cylinder "neckSocketCut" {
+    id: 703
+    position [0, 1.534, -0.042]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
+    scale [0.072, 0.026, 0.068]
+    material: matCharcoal
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.008
+    group: grpTorso
+    parent: "torso"
+  }
+
+  shape Prism "collarFrontTab" {
+    id: 706
+    position [0, 1.495, -0.136]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 12))
+    scale [0.056, 0.018, 0.026]
+    material: matLavender
+    group: grpTorso
+    parent: "torso"
+    profile {
+      kind: "Convex"
+      vertices [[-1, 0.85], [1, 0.85], [0.74, -1], [-0.74, -1]]
+      cornerRadius: 0.2
+    }
+    rounding: 0.006
+  }
+
+  shape Superellipsoid "neckYoke" {
+    id: 702
+    position [0, 1.498, -0.006]
+    scale [0.188, 0.04, 0.11]
+    material: matCharcoal
+    group: grpTorso
+    parent: "torso"
+    exponent: 2.3
+  }
+
+  shape Superellipsoid "spine" {
+    id: 705
+    position [0, 1.32, 0.146]
+    scale [0.046, 0.18, 0.028]
+    material: matSpine
+    group: grpTorso
+    parent: "torso"
+    exponent: 3
+  }
+
+  shape Superellipsoid "spineTopMount" {
+    id: 707
+    position [0, 1.498, 0.152]
+    scale [0.06, 0.038, 0.032]
+    material: matCharcoal
+    group: grpTorso
+    parent: "torso"
+    exponent: 2.6
+  }
+
+  // ---- Group: grpChestArmor (beveled Convex #08 chest yoke + smooth U-neck cut + SmoothUnion clavicle straps) ----
+  shape Prism "chestYoke" {
+    id: 710
+    position [0, 1.43, -0.094]
+    rotation: suitHalfTurn
+    scale [0.196, 0.084, 0.09]
+    material: matChest
+    group: grpChestArmor
+    parent: "torso"
+    profile {
+      kind: "Convex"
+      vertices [[-0.82, 1], [0.82, 1], [1, 0.24], [0.76, -0.92], [0.38, -1], [-0.38, -1], [-0.76, -0.92], [-1, 0.24]]
+      cornerRadius: 0.18
+    }
+    rounding: 0.016
+  }
+
+  shape Superellipsoid "chestYokeCurve" {
+    id: 711
+    position [0, 1.425, -0.018]
+    scale [0.214, 0.124, 0.178]
+    material: matChest
+    blend: "CubicSmoothIntersection"
+    smooth: 0.018
+    group: grpChestArmor
+    parent: "torso"
+    exponent: 2.6
+  }
+
+  shape Cylinder "chestNeckCut" {
+    id: 708
+    position [0, 1.51, -0.115]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
+    scale [0.086, 0.048, 0.092]
+    material: matChest
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.014
+    group: grpChestArmor
+    parent: "torso"
+  }
+
+  for (side, isRight) in ["left", "right"] {
+    shape Prism $"clavicleBridge-{side}" {
+      id: 714 + isRight
+      position: mirrorX(isRight, [-0.142, 1.522, -0.006])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -8)), rotate([1, 0, 0], 86))
+      scale [0.058, 0.106, 0.03]
+      material: matChest
+      blend: "SmoothUnion"
+      smooth: 0.012
+      group: grpChestArmor
+      parent: "torso"
+      profile {
+        kind: "Convex"
+        vertices [[-0.86, 1], [0.86, 1], [1, 0.2], [0.84, -1], [-0.84, -1], [-1, 0.2]]
+        cornerRadius: 0.24
+      }
+      rounding: 0.015
+    }
+  }
+
+  // ---- Group: grpChestShield (flush +10 deg inward-tapered #08 sternum shield + compact ~3 cm black midriff) ----
+  shape Prism "chestShield" {
+    id: 712
+    position [0, 1.294, -0.082]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
+    scale [0.126, 0.1, 0.072]
+    material: matLavender
+    group: grpChestShield
+    parent: "torso"
+    profile {
+      kind: "Convex"
+      vertices [
+        [-0.78, 1]
+        [0.78, 1]
+        [1, 0.3]
+        [0.34, -0.96]
+        [-0.34, -0.96]
+        [-1, 0.3]
+      ]
+      cornerRadius: 0.14
+    }
+    rounding: 0.014
+  }
+
+  shape Superellipsoid "chestShieldCurve" {
+    id: 713
+    position [0, 1.298, -0.008]
+    scale [0.176, 0.19, 0.168]
+    material: matLavender
+    blend: "CubicSmoothIntersection"
+    smooth: 0.014
+    group: grpChestShield
+    parent: "torso"
+    exponent: 3
+  }
+
+  // ---- Group: grpBackArmor (clean SmoothUnion back carapace) ----
+  shape Prism "backYoke" {
+    id: 720
+    position [0, 1.445, 0.086]
+    rotation: suitHalfTurn
+    scale [0.194, 0.09, 0.084]
+    material: matPlainIvory
+    group: grpBackArmor
+    parent: "torso"
+    profile {
+      kind: "Convex"
+      vertices [[-0.76, 1], [0.76, 1], [1, 0.28], [0.8, -0.78], [0.36, -1], [-0.36, -1], [-0.8, -0.78], [-1, 0.28]]
+      cornerRadius: 0.2
+    }
+    rounding: 0.016
+  }
+
+  shape Superellipsoid "backYokeCurve" {
+    id: 721
+    position [0, 1.425, 0.014]
+    scale [0.208, 0.142, 0.15]
+    material: matPlainIvory
+    blend: "CubicSmoothIntersection"
+    smooth: 0.018
+    group: grpBackArmor
+    parent: "torso"
+    exponent: 2.35
+  }
+
+  shape Prism "backLower" {
+    id: 722
+    position [0, 1.288, 0.09]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], -6))
+    scale [0.118, 0.08, 0.044]
+    material: matPlainIvory
+    blend: "SmoothUnion"
+    smooth: 0.012
+    group: grpBackArmor
+    parent: "torso"
+    profile {
+      kind: "Convex"
+      vertices [[-0.86, 1], [0.86, 1], [0.68, -0.9], [-0.68, -0.9]]
+      cornerRadius: 0.22
+    }
+    rounding: 0.014
+  }
+
+  // ---- Left & Right Tucked Arms (reach bottom of sage thigh vents y=0.806!), Rounded Pauldrons & Bite-Free Gauntlets ----
+  for (side, isRight) in ["left", "right"] {
+    let base = 750 + isRight * 75
+
+    shape Sweep $"upperArm-{side}" {
+      id: base
+      position: mirrorX(isRight, [-0.228, 1.455, 0])
+      rotation: suitHalfTurn
+      material: matCharcoal
+      group: grpUpperArm(isRight)
+      parent: "torso"
+      curve {
+        a [0, 0, 0]
+        b: mirrorX(isRight, [0.03, -0.115, 0])
+        c: mirrorX(isRight, [0.06, -0.23, 0])
+        radiusStart: 0.056
+        radiusEnd: 0.056
+      }
+      swings: suitUpperArmSwings(side, isRight)
+    }
+
+    shape Superellipsoid $"shoulderPivot-{side}" {
+      id: base + 1
+      position: mirrorX(isRight, [-0.228, 1.455, 0])
+      scale [0.052, 0.052, 0.052]
+      material: matCharcoal
+      group: grpUpperArm(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 2.3
+    }
+
+    shape Superellipsoid $"elbow-{side}" {
+      id: base + 2
+      position: mirrorX(isRight, [-0.288, 1.225, 0])
+      rotation: suitHalfTurn
+      scale [0.058, 0.058, 0.058]
+      material: matCharcoal
+      group: grpUpperArm(isRight)
+      parent: $"upperArm-{side}"
+      exponent: suitSoftness
+    }
+
+    // ---- Group: grpPauldron (rounded deltoid-hugging #08 domes + equator-centered symmetric brass pins!) ----
+    shape Superellipsoid $"pauldronCap-{side}" {
+      id: base + 10
+      position: mirrorX(isRight, [-0.238, 1.505, 0])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -12)))
+      scale [0.104, 0.064, 0.108]
+      material: bySide(isRight, matPauldronLeft, matPauldronRight)
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 2.05
+    }
+
+    shape Superellipsoid $"pauldronMid-{side}" {
+      id: base + 11
+      position: mirrorX(isRight, [-0.258, 1.452, 0])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -18)))
+      scale [0.108, 0.054, 0.112]
+      material: bySide(isRight, matPauldronLeft, matPauldronRight)
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 2.15
+    }
+
+    shape Superellipsoid $"pauldronLow-{side}" {
+      id: base + 12
+      position: mirrorX(isRight, [-0.274, 1.404, 0])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -22)))
+      scale [0.104, 0.046, 0.106]
+      material: bySide(isRight, matPauldronLeft, matPauldronRight)
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 2.25
+    }
+
+    shape Superellipsoid $"pauldronHollow-{side}" {
+      id: base + 13
+      position: mirrorX(isRight, [-0.252, 1.388, 0])
+      scale [0.068, 0.072, 0.072]
+      material: matCharcoal
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.012
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 2.2
+    }
+
+    shape Box $"pauldronBottomCut-{side}" {
+      id: base + 14
+      position: mirrorX(isRight, [-0.286, 1.33, 0])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -20)))
+      scale [0.21, 0.048, 0.21]
+      material: matCharcoal
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.008
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+    }
+
+    // Equator-centered symmetric amber buttons seated flush into pauldron tiers.
+    shape Sphere $"pauldronRivetMidFront-{side}" {
+      id: base + 15
+      position: mirrorX(isRight, [-0.298, 1.44, -0.099])
+      scale [0.01, 0.01, 0.01]
+      material: matBrass
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+    }
+
+    shape Sphere $"pauldronRivetMidBack-{side}" {
+      id: base + 16
+      position: mirrorX(isRight, [-0.298, 1.44, 0.099])
+      scale [0.01, 0.01, 0.01]
+      material: matBrass
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+    }
+
+    shape Sphere $"pauldronRivetLowFront-{side}" {
+      id: base + 17
+      position: mirrorX(isRight, [-0.31, 1.388, -0.095])
+      scale [0.01, 0.01, 0.01]
+      material: matBrass
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+    }
+
+    shape Sphere $"pauldronRivetLowBack-{side}" {
+      id: base + 18
+      position: mirrorX(isRight, [-0.31, 1.388, 0.095])
+      scale [0.01, 0.01, 0.01]
+      material: matBrass
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+    }
+
+    // ---- Tucked Forearm, Smooth Cuff, 22mm-proud Bite-Free Gauntlet Shield + Flush Pins & Chunky Hands ----
+    shape Superellipsoid $"forearm-{side}" {
+      id: base + 25
+      position: mirrorX(isRight, [-0.302, 1.112, -0.004])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+      scale [0.05, 0.122, 0.052]
+      material: matCharcoal
+      group: grpForearm(isRight)
+      parent: $"upperArm-{side}"
+      exponent: 2.3
+      swings: suitForearmSwings(side, isRight)
+    }
+
+    shape Cylinder $"cuff-{side}" {
+      id: base + 26
+      position: mirrorX(isRight, [-0.312, 1, -0.007])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+      scale [0.044, 0.016, 0.044]
+      material: matCharcoal
+      group: grpForearm(isRight)
+      parent: $"forearm-{side}"
+    }
+
+    wornScreen(
+      mount: mothWristMount,
+      side: side,
+      isRight: isRight,
+      ids: [2000 + isRight * 68, 2001 + isRight * 68, 2002 + isRight * 68],
+      materials: {
+        bezel: matCharcoal
+        cover: matLavender
+        screen: bySide(isRight, matWornScreenLeft, matWornScreenRight)
+      },
+      shape: mothSuitScreenShape
+    )
+
+    // Chunky proportional gloved hand reaching y=0.806 (bottom of sage thigh vents!).
+    shape Superellipsoid $"palm-{side}" {
+      id: base + 30
+      position: mirrorX(isRight, [-0.318, 0.924, -0.003])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 3)))
+      scale [0.044, 0.056, 0.058]
+      material: matCharcoal
+      group: grpForearm(isRight)
+      parent: $"forearm-{side}"
+      exponent: 2.3
+    }
+
+    shape Sweep $"wrist-{side}" {
+      id: base + 31
+      position: mirrorX(isRight, [-0.312, 0.996, -0.007])
+      rotation: suitHalfTurn
+      material: matCharcoal
+      group: grpForearm(isRight)
+      parent: $"forearm-{side}"
+      curve {
+        a [0, 0, 0]
+        b: mirrorX(isRight, [0.002, -0.022, 0.002])
+        c: mirrorX(isRight, [0.005, -0.044, 0.004])
+        radiusStart: 0.046
+        radiusEnd: 0.042
+      }
+    }
+
+    for (finger, i) in [
+      { at [-0.32, 0.884, -0.03], b [0.003, -0.034, 0.005], c [-0.014, -0.068, 0.005] }
+      { at [-0.321, 0.88, -0.006], b [0.003, -0.036, 0.004], c [-0.016, -0.074, 0.001] }
+      { at [-0.32, 0.882, 0.018], b [0.002, -0.034, 0.003], c [-0.017, -0.068, -0.003] }
+      { at [-0.317, 0.888, 0.038], b [0.001, -0.028, 0], c [-0.016, -0.056, -0.005] }
+    ] {
+      shape Sweep $"finger-{side}-{i}" {
+        id: base + 32 + i
+        position: mirrorX(isRight, finger.at)
+        rotation: suitHalfTurn
+        material: matCharcoal
+        group: grpForearm(isRight)
+        parent: $"forearm-{side}"
+        curve {
+          a [0, 0, 0]
+          b: mirrorX(isRight, finger.b)
+          c: mirrorX(isRight, finger.c)
+          radiusStart: 0.0195
+          radiusEnd: 0.016
+        }
+      }
+    }
+
+    shape Sweep $"thumb-{side}" {
+      id: base + 36
+      position: mirrorX(isRight, [-0.292, 0.938, -0.03])
+      rotation: suitHalfTurn
+      material: matCharcoal
+      group: grpForearm(isRight)
+      parent: $"forearm-{side}"
+      curve {
+        a [0, 0, 0]
+        b: mirrorX(isRight, [-0.006, -0.028, 0.018])
+        c: mirrorX(isRight, [-0.014, -0.056, 0.02])
+        radiusStart: 0.0195
+        radiusEnd: 0.016
+      }
+    }
+
+    // ---- Group: grpGauntlet (22mm-proud bite-free shield + smooth beveled cuff + 4 flush pins!) ----
+    shape Prism $"bracer-{side}" {
+      id: base + 45
+      lift: "Revolve"
+      position: mirrorX(isRight, [-0.302, 1.116, -0.004])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+      scale [0.064, 0.106, 0]
+      material: bySide(isRight, matGauntletLeft, matGauntletRight)
+      group: grpGauntlet(isRight)
+      parent: $"forearm-{side}"
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.14
+        vertices: gauntletLathe
+      }
+    }
+
+    shape Cylinder $"bracerRim-{side}" {
+      id: base + 47
+      position: mirrorX(isRight, [-0.311, 1.016, -0.007])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+      scale [0.068, 0.022, 0.068]
+      rounding: 0.01
+      material: bySide(isRight, matGauntletLeft, matGauntletRight)
+      blend: "SmoothUnion"
+      smooth: 0.004
+      group: grpGauntlet(isRight)
+      parent: $"forearm-{side}"
+    }
+
+    shape Prism $"gauntletShield-{side}" {
+      id: base + 48
+      position: mirrorX(isRight, [-0.348, 1.126, -0.01])
+      rotation: compose(
+        suitHalfTurn,
+        mirrorRotation(isRight, rotate([0, 0, 1], 5)),
+        mirrorRotation(isRight, rotate([0, 1, 0], 78))
+      )
+      scale [0.06, 0.07, 0.032]
+      material: matLavender
+      group: grpGauntlet(isRight)
+      parent: $"forearm-{side}"
+      profile {
+        kind: "Convex"
+        vertices [[-0.78, 1], [0.78, 1], [1, 0.2], [0.72, -1], [-0.72, -1], [-1, 0.2]]
+        cornerRadius: 0.22
+      }
+      rounding: 0.009
+    }
+
+    shape Sphere $"gauntletPinTop-{side}" {
+      id: base + 49
+      position: mirrorX(isRight, [-0.368, 1.158, -0.047])
+      scale [0.008, 0.008, 0.008]
+      material: matBrass
+      group: grpGauntlet(isRight)
+      parent: $"forearm-{side}"
+    }
+
+    shape Sphere $"gauntletPinBot-{side}" {
+      id: base + 50
+      position: mirrorX(isRight, [-0.371, 1.094, -0.047])
+      scale [0.008, 0.008, 0.008]
+      material: matBrass
+      group: grpGauntlet(isRight)
+      parent: $"forearm-{side}"
+    }
+
+    shape Sphere $"gauntletPinTopBack-{side}" {
+      id: base + 51
+      position: mirrorX(isRight, [-0.381, 1.158, 0.014])
+      scale [0.008, 0.008, 0.008]
+      material: matBrass
+      group: grpGauntlet(isRight)
+      parent: $"forearm-{side}"
+    }
+
+    shape Sphere $"gauntletPinBotBack-{side}" {
+      id: base + 52
+      position: mirrorX(isRight, [-0.384, 1.094, 0.014])
+      scale [0.008, 0.008, 0.008]
+      material: matBrass
+      group: grpGauntlet(isRight)
+      parent: $"forearm-{side}"
+    }
+
+    shape Cylinder $"bracerBore-{side}" {
+      id: base + 46
+      position: mirrorX(isRight, [-0.313, 0.985, -0.007])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5)), rotate([1, 0, 0], 3))
+      scale [0.044, 0.022, 0.044]
+      material: matCharcoal
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.004
+      group: grpGauntlet(isRight)
+      parent: $"forearm-{side}"
+    }
+  }
+}

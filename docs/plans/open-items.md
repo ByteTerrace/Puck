@@ -6256,6 +6256,13 @@ reversal brake, then a sitting.
   placement reads the drawn pose (`WorldAnchorPoses.TryResolve`). An animated
   or inhabited subject is framed off its mark. Resolve the subject each frame
   through the same call.
+- [medium] `WorldBody.RideAttachedSupport`
+  (`src/Puck.World.Server/WorldBody.Contacts.cs`) only applies linear
+  translation from `WorldColliderSet.TryRideDisplacement` onto grounded riders
+  and never carries a rotating support's delta yaw onto the rider's facing or
+  orientation. Turning on `moth.turntable` in `worlds/debug/labs/moth.puck`
+  spins the disc under the Moth's boots while she stays frozen facing `-Z`
+  at the disc's center.
 - [low] From the reach lane's report: a part read of a body that arrives
   before its first pack answers from the origin (`LatchedShapePose`), and an
   effector's ease keeps its registration awake only through its restless
