@@ -1,9 +1,10 @@
 #include "../isa/sdf-probe-relight.interface.hlsli"
 #include "../isa/sdf-render.hlsli"
 // KEEP IN SYNC with sdf-probe-relight's partial layout (SdfMeshProbeRelight.PartialWords) and SdfMeshIrradiance.Relight.
-// One group a batch origin: sums the probe's relight slices in slice order into its lighting output (six RGB varying,
-// six local, the visibility bits, six RGB sky light) and packs its publication record. An origin the relight did not list (an invalid
-// probe) is left unwritten, as the host reads none of its words.
+// One group a batch origin: sums the probe's relight slices in slice order into its lighting output (six RGB radiance,
+// six local, the visibility bits, six RGB sky light, then the radiance and sky-light corrections) and packs its
+// publication record. An origin the relight did not list (an invalid probe) is left unwritten, as the host reads none of
+// its words.
 [numthreads(SDF_PROBE_GROUP_SIZE, 1, 1)]
 void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint count, stride;
@@ -14,30 +15,49 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint flags = sdfProbeInput[input];
     if ((flags & 1u) == 0) { return; }
     bool reuse = (flags & 2u) != 0;
+    bool traced = (flags & 4u) != 0;
     uint cache = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + SDF_PROBE_CACHE_RESULT_WORD;
     bool device = (flags & 8u) != 0;
+    uint before = device ? cache : input + SDF_PROBE_RELIGHT_PREVIOUS_WORD;
+    uint history = (flags >> SDF_PROBE_RELIGHT_HISTORY_SHIFT) & SDF_PROBE_RELIGHT_HISTORY_MASK;
     uint output = probe * SDF_PROBE_RELIGHT_RESULT_WORDS;
     uint partials = count * SDF_PROBE_RELIGHT_RESULT_WORDS + 1 + probe * SDF_PROBE_RELIGHT_SLICES * SDF_PROBE_RELIGHT_PARTIAL_WORDS;
     if (lane < 6) {
-        float3 varying = 0, local = 0, sky = 0;
+        float3 varying = 0, local = 0, sky = 0, correction = 0, skyCorrection = 0;
         for (uint slice = 0; slice < SDF_PROBE_RELIGHT_SLICES; slice++) {
             uint at = partials + slice * SDF_PROBE_RELIGHT_PARTIAL_WORDS + 3 * lane;
             varying += asfloat(uint3(sdfProbeHitsRW[at], sdfProbeHitsRW[at + 1], sdfProbeHitsRW[at + 2]));
             local += asfloat(uint3(sdfProbeHitsRW[at + 18], sdfProbeHitsRW[at + 19], sdfProbeHitsRW[at + 20]));
             uint open = at + SDF_PROBE_RELIGHT_PARTIAL_SKY_WORD;
             sky += asfloat(uint3(sdfProbeHitsRW[open], sdfProbeHitsRW[open + 1], sdfProbeHitsRW[open + 2]));
+            uint fix = at + SDF_PROBE_RELIGHT_PARTIAL_CORRECTION_WORD;
+            correction += asfloat(uint3(sdfProbeHitsRW[fix], sdfProbeHitsRW[fix + 1], sdfProbeHitsRW[fix + 2]));
+            skyCorrection += asfloat(uint3(sdfProbeHitsRW[fix + 18], sdfProbeHitsRW[fix + 19], sdfProbeHitsRW[fix + 20]));
         }
         float total = sdfProbeLighting[9 + lane / 4][lane % 4];
-        uint previous = input + SDF_PROBE_RELIGHT_PREVIOUS_WORD + 18 + 3 * lane;
-        float3 keptLocal = device ? asfloat(uint3(sdfProbeCache[cache + 18 + 3 * lane], sdfProbeCache[cache + 19 + 3 * lane], sdfProbeCache[cache + 20 + 3 * lane])) :
-            asfloat(uint3(sdfProbeInput[previous], sdfProbeInput[previous + 1], sdfProbeInput[previous + 2]));
+        float3 keptLocal, keptCorrection, keptSkyCorrection;
+        [unroll] for (uint c = 0; c < 3; c++) {
+            uint word = before + 3 * lane + c;
+            keptLocal[c] = asfloat(device ? sdfProbeCache[word + 18] : sdfProbeInput[word + 18]);
+            keptCorrection[c] = asfloat(device ? sdfProbeCache[word + SDF_PROBE_RELIGHT_CORRECTION_WORD] : sdfProbeInput[word + SDF_PROBE_RELIGHT_CORRECTION_WORD]);
+            keptSkyCorrection[c] = asfloat(device ? sdfProbeCache[word + SDF_PROBE_RELIGHT_CORRECTION_WORD + 18] : sdfProbeInput[word + SDF_PROBE_RELIGHT_CORRECTION_WORD + 18]);
+        }
         local = reuse ? keptLocal : local / total;
         varying = varying / total + local;
         sky /= total;
+        // The quarter's estimate of the correction (its jittered light less its centre light, over its share of the
+        // quadrature) blends into the probe's history at one over the samples it holds (SdfMeshProbeRelight.HistoryLimit);
+        // a trace starts it from none. KEEP IN SYNC with SdfMeshIrradiance.Relight.
+        float share = 1.0 / float(max(history, 1u));
+        float scale = SDF_PROBE_RELIGHT_RADIANCE_QUARTERS / total;
+        correction = lerp(traced ? 0 : keptCorrection, correction * scale, share);
+        skyCorrection = lerp(traced ? 0 : keptSkyCorrection, skyCorrection * scale, share);
         [unroll] for (uint c = 0; c < 3; c++) {
-            sdfProbeHitsRW[output + 3 * lane + c] = asuint(varying[c]);
+            sdfProbeHitsRW[output + 3 * lane + c] = asuint(max(varying[c] + correction[c], 0));
             sdfProbeHitsRW[output + 18 + 3 * lane + c] = asuint(local[c]);
-            sdfProbeHitsRW[output + SDF_PROBE_RELIGHT_SKY_OUTPUT_WORD + 3 * lane + c] = asuint(sky[c]);
+            sdfProbeHitsRW[output + SDF_PROBE_RELIGHT_SKY_OUTPUT_WORD + 3 * lane + c] = asuint(max(sky[c] + skyCorrection[c], 0));
+            sdfProbeHitsRW[output + SDF_PROBE_RELIGHT_CORRECTION_WORD + 3 * lane + c] = asuint(correction[c]);
+            sdfProbeHitsRW[output + SDF_PROBE_RELIGHT_CORRECTION_WORD + 18 + 3 * lane + c] = asuint(skyCorrection[c]);
         }
     }
     uint record = output + SDF_PROBE_RELIGHT_OUTPUT_WORDS;
@@ -61,14 +81,18 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     DeviceMemoryBarrierWithGroupSync();
     if (lane == 0) {
-        bool moved = (flags & 4u) != 0;
+        // Convergence reads the cubes without their corrections, the light the fixed rays answer, so a correction's
+        // sampling never holds the bounce iteration open nor its blend closes it early; a correction history short of its
+        // limit keeps the probe relighting until it is full.
+        bool moved = traced || history < SDF_PROBE_RELIGHT_HISTORY_LIMIT;
         if (!moved) {
             for (uint axis = 0; axis < 18; axis++) {
                 uint skyWord = SDF_PROBE_RELIGHT_SKY_OUTPUT_WORD + axis;
-                float now = asfloat(sdfProbeHitsRW[output + axis]);
-                float before = asfloat(sdfProbeCache[cache + axis]);
-                float skyNow = asfloat(sdfProbeHitsRW[output + skyWord]);
-                float skyBefore = asfloat(sdfProbeCache[cache + skyWord]);
+                uint fix = SDF_PROBE_RELIGHT_CORRECTION_WORD + axis;
+                float now = asfloat(sdfProbeHitsRW[output + axis]) - asfloat(sdfProbeHitsRW[output + fix]);
+                float before = asfloat(sdfProbeCache[cache + axis]) - asfloat(sdfProbeCache[cache + fix]);
+                float skyNow = asfloat(sdfProbeHitsRW[output + skyWord]) - asfloat(sdfProbeHitsRW[output + fix + 18]);
+                float skyBefore = asfloat(sdfProbeCache[cache + skyWord]) - asfloat(sdfProbeCache[cache + fix + 18]);
                 moved = moved || abs(now - before) > SDF_PROBE_CONVERGED_SHARE * max(abs(now), abs(before)) + SDF_PROBE_CONVERGED_FLOOR ||
                     abs(skyNow - skyBefore) > SDF_PROBE_CONVERGED_SHARE * max(abs(skyNow), abs(skyBefore)) + SDF_PROBE_CONVERGED_FLOOR;
             }

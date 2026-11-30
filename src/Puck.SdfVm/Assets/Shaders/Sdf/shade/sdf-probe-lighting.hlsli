@@ -1,6 +1,7 @@
 #ifndef SDF_PROBE_LIGHTING_HLSLI
 #define SDF_PROBE_LIGHTING_HLSLI
 #include "sdf-probe-trace.hlsli"
+#include "sdf-probe-radiance-rays.hlsli"
 struct ProbePass {
     float4 meshIrradianceLevels[3];
     float4 meshIrradianceSpacings[3];
