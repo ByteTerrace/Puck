@@ -15,6 +15,13 @@
 #error One group of the prefilter, 8x8 invocations of level two, reduces a 32 by 32 block to every level.
 #endif
 
+// The reflection pass writes the levels and reads them in one pass; a pass after it reads them only.
+#if defined(SDF_VIEWS_REFLECTIONS_PASS)
+#define sdfReflectionColorBuffer sdfReflectionColorRW
+#else
+#define sdfReflectionColorBuffer sdfReflectionColor
+#endif
+
 // The first word of a level's texel, from the level's base texel (sdfReflectDepthBaseOf over the history's extent).
 uint sdfReflectColorWord(uint base, uint2 dims, uint level, uint2 texel) {
     return (2u * sdfReflectDepthWord(base, dims, level, texel));
@@ -22,7 +29,7 @@ uint sdfReflectColorWord(uint base, uint2 dims, uint level, uint2 texel) {
 float4 sdfReflectColorTexel(uint base, uint2 dims, uint level, uint2 texel) {
     uint word = sdfReflectColorWord(base, dims, level, texel);
 
-    return puckUnpackHalf4(uint2(sdfReflectionColorRW[word], sdfReflectionColorRW[word + 1u]));
+    return puckUnpackHalf4(uint2(sdfReflectionColorBuffer[word], sdfReflectionColorBuffer[word + 1u]));
 }
 // The uniform cubic B-spline's four weights at a fraction `f` past the second of four texels, which sum to one.
 float4 sdfReflectSplineWeights(float f) {
