@@ -201,5 +201,42 @@ public sealed partial class SdfMeshPathBake {
             }
         }
         _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" forms={m_formDrawn.Count} forms-held={m_formsHeld} forms-handed={m_formsHanded} form-holds={m_formHolds} forms-dormant-groups={dormantGroups} forms-dormant-meshes={meshes.Count} forms-dormant-bytes={dormantBytes}B");
+        AppendHeldOn(line: line);
+    }
+    // Names, for each held form, the first group that keeps it from standing and why (FormStands), so a hold that never
+    // ends says what it waits on: a group not done, one drawing a stand-in, or one still owing its first detail.
+    private void AppendHeldOn(StringBuilder line) {
+        var listed = 0;
+
+        for (var index = 0; (index < m_forms.Count); index++) {
+            var range = m_forms[index];
+
+            if (!range.Named || range.Form.Drawn) { continue; }
+            if (FirstUnshown(range: range) is not { } group) {
+                // Every group shows its product, so a piece of some shown mesh has not landed in the region yet.
+                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{((listed == 0) ? " forms-held-on=[" : ",")}slots{range.FirstSlot}+{range.SlotCount}/landing");
+                listed++;
+                continue;
+            }
+
+            var why = ((group.Shown is null) ? (group.Done ? "done-with-mesh-unshown" : ((group.Leader is { Done: false }) ? "following" : "not-done"))
+                : !group.DrawsOwn ? "stand-in"
+                : "first-detail");
+
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{((listed == 0) ? " forms-held-on=[" : ",")}{group.Selector}/slot{group.Slot}/{why}");
+            listed++;
+        }
+        if (listed > 0) { _ = line.Append(value: ']'); }
+    }
+    // The first group riding a form's slots that does not show what a settled bake of it shows, or null.
+    private Group? FirstUnshown(SdfMeshFormRange range) {
+        for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) {
+            for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
+                var group = m_groups[at];
+
+                if (!group.Retired && !ShowsProduct(group: group)) { return group; }
+            }
+        }
+        return null;
     }
 }

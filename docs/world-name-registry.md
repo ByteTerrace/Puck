@@ -3504,6 +3504,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `looks.rows[].transition.leave.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `looks.rows[].transition.switches[].arrive.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `looks.rows[].transition.switches[].leave.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `looks.rows[].transition.detach.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `looks.rows[].transition.attach.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `looks.assignment.rows` | State | Binding | Binding | `WorldRowAssignment.Rows` |
 | `dynamics[].name` | Dynamics | Declares |  | `DynamicsRow.Name` |
 | `hud.defaults.cursor.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
@@ -8288,6 +8290,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `looks.rows[].transition.switches[].arrive.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `looks.rows[].transition.switches[].leave.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `looks.rows[].transition.switches[].leave.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
+| `looks.rows[].transition.detach.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
+| `looks.rows[].transition.detach.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
+| `looks.rows[].transition.attach.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
+| `looks.rows[].transition.attach.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `looks.assignment.sequence.name` | `WorldSequence.Name` | a sequence name |
 | `looks.assignment.select[].name` | `WorldRowSelector.Name` | a row selector's name |
 | `looks.assignment.select[].bodyState` | `WorldRowSelector.BodyState` | a per-body slot name |

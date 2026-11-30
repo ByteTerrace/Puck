@@ -14,11 +14,18 @@ namespace Puck.World;
 /// <param name="Switches">The effects that replace <paramref name="Arrive"/> and <paramref name="Leave"/> for a switch
 /// with one particular look (a suit shed piece by piece when the next form is another suit, dissolved when it is the bare
 /// body), or <see langword="null"/> for none.</param>
+/// <param name="Detach">What plays as a piece comes off by its lane while the look is worn (a creation shape's piece with a
+/// lane), outside any form change: played in pieces on that piece and what hangs from it. <see langword="null"/> takes the
+/// piece off at once.</param>
+/// <param name="Attach">What plays as such a piece goes back on, played in pieces the same way; <see langword="null"/> puts
+/// it back at once.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldFormTransition(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? Arrive = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? Leave = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldFormSwitch>? Switches = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldFormSwitch>? Switches = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? Detach = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? Attach = null
 ) {
     /// <summary>Returns what plays as the look starts to be worn after another: the switch's arrive effect for that look
     /// where one names it, else <see cref="Arrive"/>.</summary>
@@ -89,6 +96,8 @@ public sealed record WorldFormSwitch(
 /// <param name="PieceSeconds">How long a piece flies before its band sweeps it (shed) or how long an assembling piece takes
 /// to reach its place, seconds.</param>
 /// <param name="PieceStagger">The most a piece's start is delayed past the effect's, seconds, drawn per piece.</param>
+/// <param name="PieceLayerSeconds">How long after one layer of pieces starts the next does, seconds: a shed launches a
+/// creation's outermost layer first, an assembly lands its innermost first. Zero starts every layer together.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldFormEffect(
     float Seconds = 1f,
@@ -115,7 +124,8 @@ public sealed record WorldFormEffect(
     float PieceBounce = 0.3f,
     float PieceReach = 0.5f,
     float PieceSeconds = 0.5f,
-    float PieceStagger = 0f
+    float PieceStagger = 0f,
+    float PieceLayerSeconds = 0f
 ) {
     /// <summary>Gets the longest any part of the effect plays from the switch, seconds: its delay, its staggered pieces'
     /// flights and its sweep, and the last motes' lives after it; a form is let go once this has passed.</summary>

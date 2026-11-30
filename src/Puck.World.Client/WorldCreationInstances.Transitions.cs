@@ -121,6 +121,7 @@ public sealed partial class WorldCreationInstances {
                 WakeEntry(index: play.Index);
             }
         }
+        StepDetaches(transforms: transforms, client: client, moved: moved, slotBase: slotBase, deltaSeconds: deltaSeconds);
         if ((m_bandScratch.Count > 0) || hadBands) { m_poolBands = ((m_bandScratch.Count == 0) ? [] : [.. m_bandScratch]); }
     }
     // Begins a form's play: its seed, its sweep's extent along its direction at rest, and its pieces, each slot's reach and
@@ -133,47 +134,71 @@ public sealed partial class WorldCreationInstances {
         };
 
         if (effect.Pieces) {
-            var slots = live.Slots;
-            var radii = new float[slots];
-            var centres = new Vector3[slots];
-            var outward = new Vector3[slots];
-            var sums = new Vector3[slots];
-            var counts = new int[slots];
-            var reaches = ShapeReachesOf(live: live);
-            var shapeSlots = live.Motion.ShapeSlots;
-            var scale = live.Scale;
-            var rootPose = transforms[rootSlot];
+            var measure = MeasureSlots(live: live, transforms: transforms, rootSlot: rootSlot);
+            var pieces = live.Motion.Pieces;
+            var roles = Array.Empty<WorldFormPieceRole>();
 
-            for (var shape = 0; (shape < Math.Min(val1: shapeSlots.Length, val2: live.ShapeTransforms.Length)); shape++) {
-                var slot = shapeSlots[shape];
+            if (pieces.Any) {
+                var off = new bool[live.Slots];
 
-                if ((slot < 0) || (slot >= slots) || (reaches[shape] < 0f)) { continue; }
-                sums[slot] += live.ShapeTransforms[shape].Position;
-                counts[slot]++;
+                _ = pieces.Off(lanes: transforms[rootSlot].Lanes, off: off);
+                roles = new WorldFormPieceRole[live.Slots];
+                for (var slot = 0; (slot < roles.Length); slot++) {
+                    roles[slot] = (off[slot] ? WorldFormPieceRole.Hidden
+                        : (pieces.Layers[slot] >= 0) ? WorldFormPieceRole.Flies
+                        : (pieces.Parents[slot] >= 0) ? WorldFormPieceRole.Rides
+                        : (arriving ? WorldFormPieceRole.Still : WorldFormPieceRole.Hidden));
+                }
             }
-            for (var slot = 0; (slot < slots); slot++) {
-                if (counts[slot] > 0) { sums[slot] /= counts[slot]; }
-            }
-            for (var shape = 0; (shape < Math.Min(val1: shapeSlots.Length, val2: live.ShapeTransforms.Length)); shape++) {
-                var slot = shapeSlots[shape];
-
-                if ((slot < 0) || (slot >= slots) || (reaches[shape] < 0f)) { continue; }
-                radii[slot] = MathF.Max(x: radii[slot], y: (Vector3.Distance(value1: live.ShapeTransforms[shape].Position, value2: sums[slot]) + (reaches[shape] * scale)));
-            }
-            // Each piece's centre in its slot's frame, and its way out from the root in the root's frame.
-            var inverseRoot = Quaternion.Inverse(value: rootPose.Orientation);
-
-            for (var slot = 0; (slot < slots); slot++) {
-                if ((counts[slot] == 0) || ((rootSlot + slot) >= transforms.Length)) { continue; }
-
-                var slotPose = transforms[(rootSlot + slot)];
-
-                centres[slot] = Vector3.Transform(value: (sums[slot] - slotPose.Position), rotation: Quaternion.Inverse(value: slotPose.Orientation));
-                outward[slot] = Vector3.Transform(value: (sums[slot] - rootPose.Position), rotation: inverseRoot);
-            }
-            play.Pieces = new WorldFormPieces(effect: effect, arriving: arriving, seed: play.Play.Seed, radii: radii, centres: centres, outward: outward);
+            play.Pieces = new WorldFormPieces(effect: effect, arriving: arriving, seed: play.Play.Seed, radii: measure.Radii, centres: measure.Centres, outward: measure.Outward,
+                roles: roles, layers: pieces.Layers, parents: pieces.Parents);
         }
         m_formPlays[live] = play;
         WakeEntry(index: index);
+    }
+    // Each slot's reach about its centre, its centre in its own frame and its way out from the root in the root's frame,
+    // measured from the shapes riding it as the form stands now (their composed poses, and the slots' poses in the table the
+    // pool just wrote). A slot no shape with a reach rides has no reach.
+    private (float[] Radii, Vector3[] Centres, Vector3[] Outward) MeasureSlots(Registration live, DynamicTransform[] transforms, int rootSlot) {
+        var slots = live.Slots;
+        var radii = new float[slots];
+        var centres = new Vector3[slots];
+        var outward = new Vector3[slots];
+        var sums = new Vector3[slots];
+        var counts = new int[slots];
+        var reaches = ShapeReachesOf(live: live);
+        var shapeSlots = live.Motion.ShapeSlots;
+        var scale = live.Scale;
+        var rootPose = transforms[rootSlot];
+        var shapes = Math.Min(val1: shapeSlots.Length, val2: live.ShapeTransforms.Length);
+
+        for (var shape = 0; (shape < shapes); shape++) {
+            var slot = shapeSlots[shape];
+
+            if ((slot < 0) || (slot >= slots) || (reaches[shape] < 0f)) { continue; }
+            sums[slot] += live.ShapeTransforms[shape].Position;
+            counts[slot]++;
+        }
+        for (var slot = 0; (slot < slots); slot++) {
+            if (counts[slot] > 0) { sums[slot] /= counts[slot]; }
+        }
+        for (var shape = 0; (shape < shapes); shape++) {
+            var slot = shapeSlots[shape];
+
+            if ((slot < 0) || (slot >= slots) || (reaches[shape] < 0f)) { continue; }
+            radii[slot] = MathF.Max(x: radii[slot], y: (Vector3.Distance(value1: live.ShapeTransforms[shape].Position, value2: sums[slot]) + (reaches[shape] * scale)));
+        }
+
+        var inverseRoot = Quaternion.Inverse(value: rootPose.Orientation);
+
+        for (var slot = 0; (slot < slots); slot++) {
+            if ((counts[slot] == 0) || ((rootSlot + slot) >= transforms.Length)) { continue; }
+
+            var slotPose = transforms[(rootSlot + slot)];
+
+            centres[slot] = Vector3.Transform(value: (sums[slot] - slotPose.Position), rotation: Quaternion.Inverse(value: slotPose.Orientation));
+            outward[slot] = Vector3.Transform(value: (sums[slot] - rootPose.Position), rotation: inverseRoot);
+        }
+        return (radii, centres, outward);
     }
 }

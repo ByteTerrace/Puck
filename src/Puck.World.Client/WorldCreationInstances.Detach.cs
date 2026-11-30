@@ -1,0 +1,124 @@
+using System.Numerics;
+using Puck.SdfVm;
+using Puck.SignedDistance;
+
+namespace Puck.World.Client;
+
+// Pieces a body's lanes take off and put back while it wears a form (a creation shape's piece with a lane,
+// ShapePieceDocument.Lane), outside any form change. Each pack reads the drawn form's lanes off its root slot and works out
+// which slots are off (CreationPieceSlots.Off: a piece whose lane reads at or above its value, and everything hanging from
+// it). A slot that turns off plays the look's detach effect in pieces, flying off with whatever hangs from it, and one that
+// turns back on plays its attach effect; with no effect it changes at once. A slot that is off and that no running play
+// moves is drawn nowhere, every frame, under a band already past its end.
+//
+// The invariant: the off set a body is first seen with, and the one a form change starts from (whose play hides what is
+// off when it starts, BeginPlay), is adopted without a play, so only a lane crossing while the form is worn flies a piece.
+// Presentation only: lanes are evaluated from state the client already reads, and every draw is seeded by the body.
+public sealed partial class WorldCreationInstances {
+    // A drawn form's lane-driven pieces: which slots are off, each slot's reach and centre, and the plays still moving some.
+    private sealed class DetachState {
+        public required bool[] Off;
+        public required float[] Radii;
+        public required Vector3[] Centres;
+        public readonly List<DetachPlay> Plays = [];
+    }
+    // One detach or attach play: its timing and seed, its pieces, and the slots it moves.
+    private sealed class DetachPlay {
+        public required WorldFormPlay Play;
+        public required WorldFormPieces Pieces;
+        public required bool[] Moves;
+    }
+
+    // The bodies' drawn worn forms this pack found whose creations declare a piece with a lane, and each one's state.
+    private readonly List<(Registration Live, int Index)> m_detachBodies = [];
+    private readonly Dictionary<Registration, DetachState> m_detaches = new(comparer: ReferenceEqualityComparer.Instance);
+    private readonly List<Registration> m_detachGone = [];
+
+    // Reads each drawn form's off set, begins the plays a crossing owes, steps them, and hides what is off and unmoved.
+    private void StepDetaches(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, float deltaSeconds) {
+        // Every body's worn form while it is drawn, not only the bodies a form change keeps a second form for.
+        m_detachBodies.Clear();
+        for (var body = 0; (body < m_bodySlots.Length); body++) {
+            if ((m_bodySlots[body] <= 0) || !TryFindBody(bodyIndex: body, live: out var worn, poolIndex: out var wornIndex)) { continue; }
+            if ((worn.Form?.Drawn != false) && worn.Motion.Pieces.Detaches) { m_detachBodies.Add(item: (worn, wornIndex)); }
+        }
+        m_detachGone.Clear();
+        foreach (var live in m_detaches.Keys) {
+            if (!m_detachBodies.Exists(match: entry => ReferenceEquals(objA: entry.Live, objB: live))) { m_detachGone.Add(item: live); }
+        }
+        foreach (var live in m_detachGone) { _ = m_detaches.Remove(key: live); }
+        foreach (var (live, index) in m_detachBodies) {
+            if ((index >= m_poolCount) || !ReferenceEquals(objA: m_pool[index], objB: live)) { continue; }
+
+            var rootSlot = (slotBase + RootSlotOffset(index: index));
+            var pieces = live.Motion.Pieces;
+            var now = new bool[live.Slots];
+
+            _ = pieces.Off(lanes: transforms[rootSlot].Lanes, off: now);
+            if (!m_detaches.TryGetValue(key: live, value: out var state)) {
+                var measure = MeasureSlots(live: live, transforms: transforms, rootSlot: rootSlot);
+
+                m_detaches[live] = state = new DetachState { Off = now, Radii = measure.Radii, Centres = measure.Centres };
+            } else if (m_formPlays.ContainsKey(key: live)) {
+                state.Off = now;
+            } else {
+                BeginDetach(live: live, index: index, state: state, now: now, arriving: false, transforms: transforms, rootSlot: rootSlot);
+                BeginDetach(live: live, index: index, state: state, now: now, arriving: true, transforms: transforms, rootSlot: rootSlot);
+                state.Off = now;
+            }
+
+            var hider = (live.Look?.Transition?.Detach ?? HiddenEffect);
+
+            for (var at = (state.Plays.Count - 1); (at >= 0); at--) {
+                var play = state.Plays[at];
+                var elapsed = play.Play.Elapsed(clock: m_formClock);
+
+                play.Pieces.Step(bands: m_bandScratch, deltaSeconds: deltaSeconds, elapsed: elapsed, field: client.StaticField, firstSlot: rootSlot, moved: moved, root: transforms[rootSlot], table: transforms);
+                if (elapsed > play.Pieces.Length) {
+                    state.Plays.RemoveAt(index: at);
+                    WakeEntry(index: index);
+                }
+            }
+            for (var slot = 0; (slot < now.Length); slot++) {
+                if (!now[slot] || (state.Radii[slot] <= 0f) || ((rootSlot + slot) >= transforms.Length) || state.Plays.Exists(match: play => play.Moves[slot])) { continue; }
+                m_bandScratch.Add(item: WorldFormPieces.Hidden(effect: hider, seed: 0u, slot: (rootSlot + slot), pose: transforms[(rootSlot + slot)], centre: state.Centres[slot], radius: state.Radii[slot]));
+            }
+        }
+    }
+    // Begins the play that takes off the slots that turned off (or, arriving, puts back the ones that turned on): the piece
+    // at the top of each such run flies, what hangs from it rides it, and every other slot is left alone.
+    private void BeginDetach(Registration live, int index, DetachState state, bool[] now, bool arriving, DynamicTransform[] transforms, int rootSlot) {
+        var moves = new bool[now.Length];
+        var any = false;
+
+        for (var slot = 0; (slot < now.Length); slot++) {
+            moves[slot] = (arriving ? (!now[slot] && state.Off[slot]) : (now[slot] && !state.Off[slot]));
+            any |= moves[slot];
+        }
+        if (!any || ((arriving ? live.Look?.Transition?.Attach : live.Look?.Transition?.Detach) is not { } effect)) { return; }
+
+        var pieces = live.Motion.Pieces;
+        var roles = new WorldFormPieceRole[now.Length];
+
+        for (var slot = 0; (slot < now.Length); slot++) {
+            var parent = pieces.Parents[slot];
+
+            roles[slot] = (!moves[slot] ? WorldFormPieceRole.Still
+                : (((parent < 0) || !moves[parent]) && (pieces.Layers[slot] >= 0)) ? WorldFormPieceRole.Flies
+                : WorldFormPieceRole.Rides);
+        }
+
+        var play = WorldFormEffects.Begin(arriving: arriving, body: (live.BodyIndex ?? -1), creation: live.Creation, effect: effect, ordinal: m_formPlaysBegun++, start: m_formClock);
+        var measure = MeasureSlots(live: live, transforms: transforms, rootSlot: rootSlot);
+
+        state.Plays.Add(item: new DetachPlay {
+            Play = play,
+            Pieces = new WorldFormPieces(effect: effect, arriving: arriving, seed: play.Seed, radii: measure.Radii, centres: measure.Centres, outward: measure.Outward, roles: roles, parents: pieces.Parents),
+            Moves = moves,
+        });
+        WakeEntry(index: index);
+    }
+
+    // The effect a hidden piece's band is drawn under when the look names no detach effect: only its timing is read.
+    private static readonly WorldFormEffect HiddenEffect = new();
+}

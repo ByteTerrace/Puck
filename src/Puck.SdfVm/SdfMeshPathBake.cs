@@ -3552,8 +3552,14 @@ public sealed partial class SdfMeshPathBake {
 
                 if (Retired) { value?.Release(); }
                 if (ReferenceEquals(objA: old, objB: next)) {
-                    // The same product again: the claim handed in is one too many.
+                    // The same product again: the claim handed in is one too many. A stand-in handed back as the group's
+                    // own product (equal geometry, taken from the store or a replaced group) is its own from now on.
                     if (!Retired) { old?.Release(); }
+                    if ((next is not null) && ReferenceEquals(objA: next, objB: m_standIn)) {
+                        m_standIn = null;
+                        owner?.Touch(group: this);
+                        owner?.Judgeable(group: this);
+                    }
                     return;
                 }
                 if ((next is not null) && ((m_shown ?? old) is not null) && (owner is { LandsAhead: true })) {

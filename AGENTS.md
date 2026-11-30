@@ -104,6 +104,7 @@ Every rule below serves one principle: choose what is best for Puck in the long 
 `InternalsVisibleTo` is forbidden (IVT001); [widen members](docs/development/contributing.md#internalsvisibleto-is-forbidden).
 [experimental/](experimental/README.md) is prior art: never improve, build or run it; delete eclipsed code.
 Use forward slashes for Puck paths on every platform, MSBuild files included, and follow the [file-path convention](docs/development/contributing.md#file-paths) at output, storage and native interop boundaries.
+Write every shell command's program name out literally (`src/Puck.Cli/bin/Release/net11.0/Puck.Cli.exe compile …`, `powershell -File C:/…/sheet.ps1 …`), never computed at run time (`P=…; $P compile`, `& "$s\sheet.ps1"`, `cmd /c $x`): the harness's command policy cannot see inside a computed name, so it sends each one to the owner for approval. Variables in arguments are fine.
 
 Load [verification](.claude/skills/verification/SKILL.md) before claiming a change verified, and use the lane's built CLI and `puck lease` for granted GPU/heavy work.
 

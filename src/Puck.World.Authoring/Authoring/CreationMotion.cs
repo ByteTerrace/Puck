@@ -296,13 +296,15 @@ public static partial class CreationMotion {
 
     // Whether two motion owners (CreationRig.Owner; -1 for the creation root) move against each other. Motion their
     // common ancestor carries moves both alike, so only the shapes on each side below it count: any writer there other
-    // than a frame moves them apart, and otherwise every timeline frame must carry both sides by one rigid motion.
+    // than a frame or a piece (which follows its parent exactly) moves them apart, and otherwise every timeline frame must
+    // carry both sides by one rigid motion.
     private static bool OwnersMoveApart(CreationRig rig, int first, int second) {
         if (first == second) { return false; }
         var document = rig.Document;
         var (firstPath, secondPath) = Paths(first: first, parents: rig.Parents, second: second);
+        const CreationRigWriters Rigid = (CreationRigWriters.Frame | CreationRigWriters.Piece);
 
-        if (firstPath.Concat(second: secondPath).Any(predicate: index => ((rig.Writers(shape: index) & ~CreationRigWriters.Frame) != CreationRigWriters.None))) { return true; }
+        if (firstPath.Concat(second: secondPath).Any(predicate: index => ((rig.Writers(shape: index) & ~Rigid) != CreationRigWriters.None))) { return true; }
         const float Tolerance = 1.0e-4f;
 
         foreach (var frame in (document.Frames ?? [])) {

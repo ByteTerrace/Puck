@@ -48,8 +48,10 @@ text {
   ]
 }
 
-// Each form's look. Lane 0 stays 0: it is every weathering's default lane, so the suits' plates keep their pristine
-// floor (the worn screen's glass glows always, under its cover). Lane 1 is the jets: dark out of flight mode, a pilot
+// Each form's look. Lane 0 is every weathering's default lane, so it stays 0 and the suits' plates keep their pristine
+// floor (the worn screen's glass glows always, under its cover), except on the bell suit, where it carries armour damage
+// (armourDamage, 0 to 5): the plates chip as it rises and its pieces come off at their steps, the waist plates first and
+// the hood last. Lane 1 is the jets: dark out of flight mode, a pilot
 // flame at a fifth when flight mode is on, full burn as she flies. Lane 2 is flight mode itself, the heel and nozzle
 // glows it lights. Lane 3 is the heel jets' flame under the air jump. The scout suit grants no jetpack and no air jump,
 // so only its dash lights its pods.
@@ -104,7 +106,7 @@ looks [
       replayFrames: false
       secondsPerFrame: 0
       lanes [
-        0
+        armourDamage[$body]
         maximum(bodyState($body, flightFuel) / 1000 * (0.2 + 0.8 * airPose[$body]), dashPose[$body])
         maximum(bodyState($body, flightFuel) / 1000, dashPose[$body])
         bootBoost[$body]
@@ -504,6 +506,9 @@ state {
       "0" = 0
     }
     table blink capacity(1) {
+      "0" = 0
+    }
+    table armourDamage capacity(1) {
       "0" = 0
     }
     table blinkAt {

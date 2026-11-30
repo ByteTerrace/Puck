@@ -4451,6 +4451,10 @@ export type ShapeDocument = {
    * How the shape's surface lights its surroundings with what its material shows (null = it lights nothing): Face lights from a box's face (its local +Z). The light is the mean of the material's painted albedo times its emissive over the face, so a console's interface or a marquee's lettering lights the room in its own colours, and the shape keeps its material and paints.
    */
   lightsAs?: ShapeLightForm | null;
+  /**
+   * The shape as a separable piece (null = not one) — see ShapePieceDocument: it owns a transform slot of its own that follows its parent's motion exactly (Piece), so it and the shapes hanging from it mesh once and come off as one rigid part. A form played in pieces flies only a creation's pieces when it declares any, layer by layer, and draws everything else whole: armour comes off a body without the body coming apart.
+   */
+  piece?: ShapePieceDocument | null;
 };
 
 /**
@@ -4940,6 +4944,24 @@ export type ShapePanelDocument = {
    * The local direction the panel erodes and offsets against, read in the primitive's own local frame — before its placement transform, the same frame Domain ops read. Null defaults to +Z (the Prism extrude axis / a Box's front); a non-finite or zero-length authored value is refused by name, and a finite non-unit one is normalized at canonicalization, mirroring a domain op's own normal. Any primitive may author a curved face (a Cylinder's +X rim, say) — the erode/translate/blend recipe reads only Support along the axis, never the primitive's curvature.
    */
   face?: DocumentVector3;
+};
+
+/**
+ * A separable piece (Piece): a rigid part that owns a transform slot of its own, following its parent's motion exactly while it is attached, so it and the shapes hanging from it mesh once and come off as one part. Pieces nest along the Parent chain: a piece rides the nearest piece above it, or the body when none is, and a shape that is not a piece rides the nearest piece above it as part of that piece. A form played in pieces sheds the creation's pieces layer by layer and assembles them in the reverse order. A piece rides whatever it is attached to until its own layer comes due, so a plate on a pauldron flies off still riding the pauldron when its layer is later, and leaves the pauldron on the body when its layer is earlier. A piece with a Lane also comes off on its own, outside any form change, while that lane reads at or above At, and goes back on when it falls below: the author maps any state (damage, a pose, a toggle) onto the lane in the look's lane expressions. Presentation only: nothing reaches state.
+ */
+export type ShapePieceDocument = {
+  /**
+   * The piece's layer, in [0, MaxLayer] (null = 0): a shed launches layer 0 first and each later layer the effect's pieceLayerSeconds after the one before; an assembly lands the highest layer first.
+   */
+  layer?: number | null;
+  /**
+   * The body render lane (IsSlotLane; a world lane is the same for every body, so it cannot take one body's plate off) that detaches the piece while it reads at or above At (null = the piece comes off only with its form). Admitted only with At.
+   */
+  lane?: number | string | null;
+  /**
+   * The lane value at and above which the piece is off; finite. Admitted only with Lane.
+   */
+  at?: number | null;
 };
 
 /**
@@ -9008,6 +9030,10 @@ export type WorldFormEffect = {
    */
   pieceStagger?: number;
   /**
+   * How long after one layer of pieces starts the next does, seconds: a shed launches a creation's outermost layer first, an assembly lands its innermost first. Zero starts every layer together.
+   */
+  pieceLayerSeconds?: number;
+  /**
    * Gets the longest any part of the effect plays from the switch, seconds: its delay, its staggered pieces' flights and its sweep, and the last motes' lives after it; a form is let go once this has passed.
    */
   totalSeconds?: number;
@@ -9041,6 +9067,14 @@ export type WorldFormTransition = {
    * The effects that replace Arrive and Leave for a switch with one particular look (a suit shed piece by piece when the next form is another suit, dissolved when it is the bare body), or null for none.
    */
   switches?: (WorldFormSwitch | null)[] | null;
+  /**
+   * What plays as a piece comes off by its lane while the look is worn (a creation shape's piece with a lane), outside any form change: played in pieces on that piece and what hangs from it. null takes the piece off at once.
+   */
+  detach?: WorldFormEffect | null;
+  /**
+   * What plays as such a piece goes back on, played in pieces the same way; null puts it back at once.
+   */
+  attach?: WorldFormEffect | null;
 };
 
 export type WorldFrameBar = {
