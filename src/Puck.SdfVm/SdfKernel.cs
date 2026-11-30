@@ -38,6 +38,10 @@ public enum SdfKernel {
     /// flag, which the residency's shadow upload dispatches after each drawing into the pair and the surface pass
     /// classifies receivers by.</summary>
     ShadowBlocks,
+    /// <summary>The pose kernel, on the mesh interface: every skinned or displaced draw's vertices under the frame's
+    /// transforms, once a pose set, into the posed vertices every reader of a vertex fetches (<see cref="SdfMeshPosed"/>),
+    /// which the residency's upload dispatches ahead of its shadows.</summary>
+    MeshPose,
     /// <summary>The pyramid pass: the mesh depth pyramid the surface pass's occlusion reads, from the mesh target.</summary>
     MeshPyramid,
     /// <summary>The surface pass: every pixel's visibility record from the mesh target, screen-space occlusion and the

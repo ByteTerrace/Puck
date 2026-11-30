@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh-bake' (sha256/bd8b4717e5fd75c6d90e5143c35d0a1551a89a8e783933bed5cfb88472a56c0b). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh-bake' (sha256/76a36d910b6ec2952f8fdaa80651e4c40bfe4c13d55b70c0b3f60fb5aed40e63). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 #define PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 
@@ -143,6 +143,8 @@ struct SdfMeshBakeFrame {
 [[vk::binding(25, 1)]] StructuredBuffer<SdfOccluder> sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb : register(t25, space1);
 #define sdfOccluders sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb
 [[vk::binding(26, 1)]] StructuredBuffer<uint> sdfLightGrid : register(t26, space1);
+[[vk::binding(27, 1)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t27, space1);
+[[vk::binding(28, 1)]] StructuredBuffer<uint2> sdfMeshPosed : register(t28, space1);
 
 // The Pass group: descriptor set 3, register space 3.
 struct SdfMeshBakePass {

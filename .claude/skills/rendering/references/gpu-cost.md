@@ -650,6 +650,13 @@ Vulkan fence or timeline signal rides its `vkQueueSubmit`, so Vulkan's
 - **The views and glass kernels spill on Vulkan.** Their shared memory past the
   declared ([local memory](#local-memory-index-arrays-by-constants)) is register
   spill, so their live state, not their arrays, is what to cut.
+- **No pixel poses a vertex.** A skinned or displaced draw's vertices are posed
+  once an upload (`sdf-mesh-pose.comp`), and every vertex stage and per-pixel
+  reader fetches the posed corners (`sdfMeshWorldVertexOf`); a rigid draw's
+  corners cost a pose and a carry inline. Skinning three corners was the
+  surface pass's live-state peak and most of the glass kernels' code, so a new
+  per-pixel reader of a mesh vertex goes through that door rather than
+  posing.
 - **Probe arrays leave registers.** The gather's arrays (`SdfMeshProbes`'
   sixteen weights, a stage's eight in `SdfMeshProbeCage`) live in memory rather
   than registers: shared memory on NVIDIA's Vulkan driver (`Shared Memory Size`

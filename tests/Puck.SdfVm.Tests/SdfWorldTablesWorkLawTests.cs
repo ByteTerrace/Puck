@@ -25,12 +25,12 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     [Fact]
     public void TheUploadPassesArePinned() {
         Assert.Equal(
-            // The world's shadows draw in the residency's upload, ahead of every view (SdfWorldShadows).
-            expected: ["fillers", "upload", "environment", "shadows"],
+            // The posed vertices and the world's shadows draw in the residency's upload, ahead of every view (SdfWorldShadows).
+            expected: ["fillers", "upload", "environment", "pose", "shadows"],
             actual: SdfWorldTables.PassLabels.ToArray()
         );
         Assert.Equal(
-            expected: [WorkClass.Deterministic, WorkClass.PerBackendDeterministic, WorkClass.Deterministic, WorkClass.PerBackendDeterministic],
+            expected: [WorkClass.Deterministic, WorkClass.PerBackendDeterministic, WorkClass.Deterministic, WorkClass.Deterministic, WorkClass.PerBackendDeterministic],
             actual: SdfWorldTables.PassClasses.ToArray()
         );
     }

@@ -1,4 +1,5 @@
-// Shared by visibility, surface, glass, shadows and previous-position reprojection. No field walk.
+// Shared by the pose kernel (sdf-mesh-pose.comp.hlsl), which every current reader of a skinned vertex fetches from, and
+// previous-position reprojection. No field walk.
 #ifndef SDF_MESH_SKIN_HLSLI
 #define SDF_MESH_SKIN_HLSLI
 void sdfMeshMemberRest(uint entry, out float3 position, out float4 rotation) {

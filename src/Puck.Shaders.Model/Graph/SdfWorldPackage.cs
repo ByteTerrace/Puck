@@ -241,7 +241,8 @@ public static partial class SdfWorldPackage {
     /// <summary>The view-local stamp fade: first transform slot, slot count and opacity.</summary>
     public const string StampFade = "stampFade";
     /// <summary>The view-local pose overlay: first transform slot, slot count and first overlay row, each a whole number
-    /// (<c>SdfPoseOverlay</c>).</summary>
+    /// (<c>SdfPoseOverlay</c>), then the first vertex of the pose set posed through it in the posed vertices
+    /// (<see cref="MeshPosed"/>).</summary>
     public const string PoseOverlay = "poseOverlay";
     /// <summary>The program word stream.</summary>
     public const string ProgramWords = "sdfWords";
@@ -299,6 +300,15 @@ public static partial class SdfWorldPackage {
     /// offsets address the mesh region (<see cref="MeshRegion"/>). A reader that keeps both in one buffer binds it at
     /// both members.</summary>
     public const string MeshDrawRecords = "sdfMeshDraws";
+    /// <summary>A residency's pose table as a stream of words (<c>SdfMeshPosed</c>): each draw's first vertex in a pose set
+    /// of the posed vertices, or none for a rigid draw, then the pose kernel's jobs.</summary>
+    public const string MeshPoseTable = "sdfMeshPoseTable";
+    /// <summary>A residency's posed vertices, two words an element and three elements a vertex (<c>SdfMeshPosed</c>):
+    /// every skinned or displaced draw's vertices under the frame's transforms, a set of them for each pose overlay the
+    /// frame's views read, which every reader of such a draw's vertex fetches in place of posing it.</summary>
+    public const string MeshPosed = "sdfMeshPosed";
+    /// <summary>The pose kernel's writable binding of <see cref="MeshPosed"/>.</summary>
+    public const string MeshPosedWritten = "sdfMeshPosedRW";
     /// <summary>The mesh visibility target the mesh pass draws and the surface pass reads: per pixel the ray parameter, the
     /// draw index plus one (zero where no mesh covers it) and the triangle.</summary>
     public const string MeshVisibility = "meshVisibility";
@@ -439,7 +449,7 @@ public static partial class SdfWorldPackage {
         Value(name: ScreenFidelity, type: ShaderValueType.Float),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: ScreenSourceCount, name: ScreenWindows, type: ShaderValueType.Float4),
         Value(name: StampFade, type: ShaderValueType.Float3),
-        Value(name: PoseOverlay, type: ShaderValueType.Uint3),
+        Value(name: PoseOverlay, type: ShaderValueType.Uint4),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (MeshShadowEntries * MeshShadowCascadeRows), name: MeshShadowCascades, type: ShaderValueType.Float4),
         Value(name: MeshShadowCount, type: ShaderValueType.Uint),
         Value(name: MeshShadowParameters, type: ShaderValueType.Float4),

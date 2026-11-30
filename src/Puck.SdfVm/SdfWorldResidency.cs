@@ -245,6 +245,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             $"shadows {(m_tables?.DescribeShadows() is { Length: > 0 } shadows ? shadows : "none")}",
             ((m_tables is { } tables) ? $"{tables.Grant.Selector.Describe()}{tables.Grant.Selector.Work.Describe()}" : "selector=none"),
             (m_tables?.DescribeFixedCost() ?? "fixed-cost=none"),
+            (m_tables?.DescribePosedVertices() ?? "posed=none"),
             (m_tables?.Lighting.Describe() ?? "lighting=none"),
             DescribeParking(),
             DescribeCaptures(),

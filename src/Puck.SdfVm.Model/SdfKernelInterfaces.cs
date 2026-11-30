@@ -325,6 +325,12 @@ public sealed class SdfKernelInterfaces {
                 Read(element: ShaderValueType.Uint4, name: SdfWorldPackage.ProgramWords),
                 // The residency's draw records, apart from the presentation's mesh region their words address.
                 Read(element: ShaderValueType.Uint, name: SdfWorldPackage.MeshDrawRecords),
+                // The pose table and the posed vertices the vertex stages and the glass fragments fetch a posed draw's
+                // vertices from, and the pose kernel's (passes/sdf-mesh-pose.comp.hlsl) writable binding of the latter,
+                // which every other set binds the tables' dummy at.
+                Read(element: ShaderValueType.Uint, name: SdfWorldPackage.MeshPoseTable),
+                Read(element: ShaderValueType.Uint2, name: SdfWorldPackage.MeshPosed),
+                Written(element: ShaderValueType.Uint2, name: SdfWorldPackage.MeshPosedWritten),
             ],
             name: "sdf-mesh",
             pushesIndex: true
@@ -351,9 +357,10 @@ public sealed class SdfKernelInterfaces {
     /// table and the sky's block and tables, each a structured buffer of a record whose declaration is generated from
     /// its C# type (<see cref="ShaderInterfaceStructure.From{T}"/>), which the residency writes as a region of its
     /// tables, the sky's environment map, which its graph producer renders, the field view's entries, which only the field
-    /// pass reads, and last the analytic occluders, which the views and glass passes read. A kernel binds one only when it
-    /// reads it. A table added here goes last, so no binding
-    /// before it moves in the bake's interface, whose bytecode keys the stored meshes.</summary>
+    /// pass reads, the analytic occluders, which the views and glass passes read, the light grid, and the pose table and
+    /// the posed vertices every reader of a mesh vertex fetches through (<see cref="SdfMeshPosed"/>). A kernel binds one
+    /// only when it reads it. A table added here goes last, so no binding before it moves in the bake's interface, whose
+    /// bytecode keys the stored meshes.</summary>
     public static IReadOnlyList<ShaderInterfaceMember> LightAndSkyTables { get; } = [
         ShaderInterfaceMember.ReadOnlyBuffer(group: ShaderInterfaceGroup.World, name: Lights, structure: ShaderInterfaceStructure.From<SdfLight>()),
         ShaderInterfaceMember.ReadOnlyBuffer(group: ShaderInterfaceGroup.World, name: Sky, structure: ShaderInterfaceStructure.From<SdfSkyBlock>()),
@@ -364,6 +371,8 @@ public sealed class SdfKernelInterfaces {
         ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Float4, group: ShaderInterfaceGroup.World, name: SdfWorldPackage.FieldEntries),
         ShaderInterfaceMember.ReadOnlyBuffer(group: ShaderInterfaceGroup.World, name: Occluders, structure: ShaderInterfaceStructure.From<SdfOccluder>()),
         ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint, group: ShaderInterfaceGroup.World, name: LightGrid),
+        ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint, group: ShaderInterfaceGroup.World, name: SdfWorldPackage.MeshPoseTable),
+        ShaderInterfaceMember.ReadOnlyBuffer(element: ShaderValueType.Uint2, group: ShaderInterfaceGroup.World, name: SdfWorldPackage.MeshPosed),
     ];
     /// <summary>Gets the shared environment producer's typed interface. The map writes through its UAV; the reduction
     /// reads the same allocation through a read-only descriptor, matching its declared graph input access. The screen

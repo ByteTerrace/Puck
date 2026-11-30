@@ -388,6 +388,8 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_frameSampledRegion = scope.Own(created: CreateRegion(byteCount: 256, region: FrameSampledRegionIndex));
         // One entry's words until a view shows a field view, which grows it to the frame's entries (StageFieldView).
         m_fieldEntriesRegion = scope.Own(created: CreateRegion(byteCount: (SdfFieldEntries.EntryWords * sizeof(uint)), region: FieldEntriesRegionIndex));
+        // A few words until a staging lays out a posed draw (LayPosedVertices).
+        m_poseTableRegion = scope.Own(created: CreateRegion(byteCount: 256, region: PoseTableRegionIndex));
         m_shadowHandoffBuffer = scope.Own(created: gpu.BufferFactory.CreateDeviceLocal(
             name: RegionName(region: ShadowHandoffRegionIndex), sizeBytes: ((ulong)RecordBytes(records: m_shadowHandoffs)), usage: GpuBufferUsage.Storage));
         m_shadowHandoffRegion = scope.Own(created: new GpuRegion(
@@ -399,6 +401,10 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_previousDynamicTransforms.Fit((ulong)m_dynamicTransformRegion.ByteCount);
         m_previousMeshTransforms = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf("previous-mesh-transforms"), retire: RetireBuffer));
         m_previousMeshTransforms.Fit(MeshPoseBytes);
+        for (var slot = 0; (slot < FrameRingSize); slot++) {
+            m_posed[slot] = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf(part: "posed-vertices", index: slot), retire: RetireBuffer));
+            _ = m_posed[slot].Fit(bytes: PosedBytes(sets: 1, vertices: 0u));
+        }
         m_meshHistoryCopies = scope.Own(created: new GpuBufferStridedCopy(buffers: gpu.BufferFactory, bindings: gpu.Bindings,
             recorder: gpu.Recorder, pipeline: m_regionCopyPipeline, frameSlotCount: FrameRingSize, recordingCount: 2,
             name: NameOf(part: "mesh-history-copy")));
@@ -510,6 +516,7 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_meshGrant.Dispose();
         m_previousDynamicTransforms.Dispose();
         m_previousMeshTransforms.Dispose();
+        foreach (var posed in m_posed) { posed.Dispose(); }
         m_meshHistoryCopies.Dispose();
         m_skyEnvironment.Dispose();
         m_screenEmission.Dispose();
