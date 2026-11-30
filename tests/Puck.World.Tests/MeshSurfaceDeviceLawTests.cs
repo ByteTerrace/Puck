@@ -33,6 +33,8 @@ public sealed class MeshSurfaceDeviceLawTests {
     private const uint TransformsBinding = 3U;
     private const uint SampledBinding = 4U;
     private const uint DrawsBinding = 5U;
+    private const uint PoseTableBinding = 6U;
+    private const uint PosedBinding = 7U;
 
     // The slanted triangle on the plane x + y = 1, wound so its face normal is +(1, 1, 0), with that normal at every
     // vertex and palette entry 3 on its one triangle.
@@ -140,6 +142,8 @@ public sealed class MeshSurfaceDeviceLawTests {
                         new GpuGroupBinding(binding: TransformsBinding, kind: GpuBindingKind.ReadOnlyBuffer),
                         new GpuGroupBinding(binding: SampledBinding, kind: GpuBindingKind.ReadOnlyBuffer),
                         new GpuGroupBinding(binding: DrawsBinding, kind: GpuBindingKind.ReadOnlyBuffer),
+                        new GpuGroupBinding(binding: PoseTableBinding, kind: GpuBindingKind.ReadOnlyBuffer),
+                        new GpuGroupBinding(binding: PosedBinding, kind: GpuBindingKind.ReadOnlyBuffer),
                     ],
                     ordinal: Group
                 )],
@@ -200,6 +204,7 @@ public sealed class MeshSurfaceDeviceLawTests {
             sizes: GpuDescriptorPoolSizes.ForGroups(groups: description.Layout!.Groups)
         );
         ReadOnlyMemory<byte> values;
+        IGpuStorageBuffer[] poseStandIns = [];
 
         try {
             var set = bindings.AllocateSet(
@@ -207,6 +212,8 @@ public sealed class MeshSurfaceDeviceLawTests {
                 name: default,
                 poolHandle: pool
             );
+            poseStandIns = MeshPoseStandIns.Bind(posedBinding: PosedBinding, poseTableBinding: PoseTableBinding,
+                regionWords: words.Length, services: services, set: set);
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
 
@@ -310,6 +317,9 @@ public sealed class MeshSurfaceDeviceLawTests {
             );
         } finally {
             bindings.DestroyPool(poolHandle: pool);
+            foreach (var buffer in poseStandIns) {
+                buffer.Dispose();
+            }
         }
 
         return MemoryMarshal.Cast<byte, Vector4>(span: values.Span).ToArray();
