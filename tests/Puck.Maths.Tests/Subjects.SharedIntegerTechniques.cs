@@ -207,4 +207,115 @@ internal static partial class Subjects {
 
         return ((actual == expected) ? null : $"pair={x}: hash {actual} != {expected}");
     }
+    public static string? PrefixSumExclusive() {
+        int[][] runs = [[], [0], [7], [0, 3, 0, 5, 2], [4, 1, 9, 0, 6, 2]];
+
+        foreach (var run in runs) {
+            var offsets = new int[run.Length];
+            var withSentinel = new int[run.Length + 2];
+            withSentinel[^1] = -99;
+            var inPlace = (int[])run.Clone();
+            var total = PrefixSum.Exclusive(counts: run, offsets: offsets);
+            var totalSentinel = PrefixSum.Exclusive(counts: run, offsets: withSentinel);
+            var totalInPlace = PrefixSum.Exclusive(counts: inPlace, offsets: inPlace);
+            var expectedSum = System.Numerics.BigInteger.Zero;
+
+            for (var i = 0; (i < run.Length); i++) {
+                if ((offsets[i] != (int)expectedSum) || (withSentinel[i] != (int)expectedSum) || (inPlace[i] != (int)expectedSum)) {
+                    return $"bucket {i}: got ({offsets[i]}, {withSentinel[i]}, {inPlace[i]}), expected {expectedSum}";
+                }
+                expectedSum += run[i];
+            }
+            if ((total != (int)expectedSum) || (totalSentinel != (int)expectedSum) || (totalInPlace != (int)expectedSum)) {
+                return $"total ({total}, {totalSentinel}, {totalInPlace}) != {expectedSum}";
+            }
+            if ((withSentinel[run.Length] != (int)expectedSum) || (withSentinel[^1] != -99)) {
+                return "sentinel write missed total or overwrote past sentinel";
+            }
+        }
+        try {
+            _ = PrefixSum.Exclusive(counts: [1, 2], offsets: new int[1]);
+            return "accepted destination shorter than counts";
+        } catch (ArgumentException) { }
+        try {
+            _ = PrefixSum.Exclusive(counts: [1, -1], offsets: new int[2]);
+            return "accepted negative bucket count";
+        } catch (ArgumentOutOfRangeException) { }
+        try {
+            _ = PrefixSum.Exclusive(counts: [int.MaxValue, 1], offsets: new int[2]);
+            return "overflow wrapped instead of throwing";
+        } catch (OverflowException) { }
+
+        return null;
+    }
+    public static string? BoxCells3Deduplication() {
+        var dims = (X: 3, Y: 3, Z: 3);
+        var seen = new bool[27];
+        var cursor = 0;
+
+        for (var z = 0; (z < dims.Z); z++) {
+            for (var y = 0; (y < dims.Y); y++) {
+                for (var x = 0; (x < dims.X); x++) {
+                    var idx = BoxCells3.IndexOf(dims: dims, cell: (x, y, z));
+
+                    if ((idx != cursor) || seen[idx]) { return $"cell ({x},{y},{z}) mapped to {idx}, expected {cursor}"; }
+                    seen[idx] = true;
+                    cursor++;
+                }
+            }
+        }
+        if (BoxCells3.Clamp(dims: dims, cell: (-4, 1, 9)) != (0, 1, 2)) { return "Clamp did not clamp per axis"; }
+
+        var boxes = new List<((int X, int Y, int Z) Low, (int X, int Y, int Z) High)>();
+
+        for (var x0 = 0; (x0 < 3); x0++) {
+            for (var x1 = x0; (x1 < 3); x1++) {
+                for (var y0 = 0; (y0 < 2); y0++) {
+                    for (var z0 = 0; (z0 < 3); z0 += 2) {
+                        boxes.Add(((x0, y0, z0), (x1, y0 + 1, Math.Min(2, z0 + 1))));
+                    }
+                }
+            }
+        }
+        foreach (var (qLow, qHigh) in boxes) {
+            foreach (var (iLow, iHigh) in boxes) {
+                var overlaps = ((qLow.X <= iHigh.X) && (iLow.X <= qHigh.X) &&
+                    (qLow.Y <= iHigh.Y) && (iLow.Y <= qHigh.Y) &&
+                    (qLow.Z <= iHigh.Z) && (iLow.Z <= qHigh.Z));
+                var visits = 0;
+
+                for (var z = qLow.Z; (z <= qHigh.Z); z++) {
+                    for (var y = qLow.Y; (y <= qHigh.Y); y++) {
+                        for (var x = qLow.X; (x <= qHigh.X); x++) {
+                            var inItem = ((x >= iLow.X) && (x <= iHigh.X) && (y >= iLow.Y) && (y <= iHigh.Y) && (z >= iLow.Z) && (z <= iHigh.Z));
+
+                            if (inItem && BoxCells3.IsFirstVisit(cell: (x, y, z), queryLow: qLow, itemLow: iLow)) {
+                                visits++;
+                            }
+                        }
+                    }
+                }
+                if (visits != (overlaps ? 1 : 0)) {
+                    return $"query {qLow}..{qHigh} vs item {iLow}..{iHigh}: visits={visits}, expected {(overlaps ? 1 : 0)}";
+                }
+            }
+        }
+        foreach (var refused in (Action[])[
+            () => BoxCells3.Clamp(dims: (0, 1, 1), cell: (0, 0, 0)),
+            () => BoxCells3.Clamp(dims: (1, -1, 1), cell: (0, 0, 0)),
+            () => BoxCells3.Clamp(dims: (1, 1, 0), cell: (0, 0, 0)),
+            () => BoxCells3.IndexOf(dims: dims, cell: (-1, 0, 0)),
+            () => BoxCells3.IndexOf(dims: dims, cell: (3, 0, 0)),
+            () => BoxCells3.IndexOf(dims: dims, cell: (0, 3, 0)),
+            () => BoxCells3.IndexOf(dims: dims, cell: (0, 0, 3)),
+        ]) {
+            try { refused(); return "accepted out-of-range dims or cell"; } catch (ArgumentOutOfRangeException) { }
+        }
+        try {
+            _ = BoxCells3.IndexOf(dims: (65536, 65536, 2), cell: (0, 0, 0));
+            return "accepted overflowing grid product";
+        } catch (OverflowException) { }
+
+        return null;
+    }
 }

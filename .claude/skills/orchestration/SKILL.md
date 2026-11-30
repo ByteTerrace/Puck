@@ -76,6 +76,8 @@ The owner's direction: coordinate the whole, not one lane. The GPU, the machine'
 time are one shared resource, and velocity is lost when lanes each take it for themselves: the same
 expensive boots, bakes and timings then run once per lane and collide.
 
+- **One GPU leg per GPU at a time** ([machines](#schedule-machines)); builds and other CPU work run
+  beside it.
 - **Brief each lane for the resource it really needs.** The finish line is the code written
   properly and a build of what it touched (AGENTS.md, "Code first, verification after"). A lane
   boots no World and holds no GPU: every run, look or feel check comes back as a verification
@@ -145,8 +147,8 @@ ahead.
 Writing is cheap and verifying is expensive, so the work in flight is bounded by what the machine
 can verify, and only the leads verify. AGENTS.md caps the lead machine at two Claude and two
 Antigravity lanes at a time: the lead keeps a ranked queue of written briefs and starts the next as
-a lane hands back, and a lane resumed for a fix counts while it runs. The partner session on the RTX
-2060 machine is a peer lead under the same rule. The owner's intent is cooperation, not parallel
+a lane hands back, and a lane resumed for a fix counts while it runs. The cap is the lead machine's;
+the partner session on the RTX 2060 machine is a peer lead whose lanes it sizes itself. The owner's intent is cooperation, not parallel
 effort: each actor's work enhances another's (the partner measures and judges what the lead's lanes
 build, the lanes fix what the partner's readings find), and the tools they share (the CLI, the
 `puck` MCP server, the benchmark) are improved by whoever needs them to work well together. The
@@ -199,11 +201,11 @@ owner's direction:
     clear in its own worktree, and names how each fix is shown working. The lead schedules them by
     risk and churn: the areas a milestone changed most and those a silent invariant guards.
     Determinism, maths and renderer areas get an Opus `specialist`, Antigravity's Neon or Carbon,
-    or Sol where Codex is available; docs and world content get none. AGENTS.md says both that no
-    cross-family reviews run while the foundation is the only focus and that Antigravity takes
-    reviews where a review pays; how the two read together is open with the owner
-    ([review-passes](../review-passes/SKILL.md#when-a-lane-gets-a-review)), so the lead decides each
-    pass meanwhile and names the reading it followed. The passes below are for when they run.
+    or Sol where Codex is available; docs and world content get none. While the foundation is the
+    only focus no standing cross-family pass runs; a single review where one pays (a hazards class,
+    a large invariant change) still runs, by Antigravity on the lead machine (AGENTS.md,
+    "Structural change is the aim"; [review-passes](../review-passes/SKILL.md#when-a-lane-gets-a-review)).
+    The passes below are for when standing passes run again.
   - The reviewer of a review-only change gets the diff and the author's claim, not the author's
     reasoning, and tries to break it with a repro, a counterexample or a missed caller. A class
     caught twice gets a check or a structure, which retires its review.
@@ -316,8 +318,10 @@ design for the one chokepoint that makes it structural (a type or project bounda
 view), then migrate behind it. Better still, do it first: work whose correctness rests on an
 invariant (a cache and its invalidation, an oracle and what it records, a visibility term and the
 geometry it assumes, a concurrency primitive and its wakeups, a trust boundary) gets a short written
-design and a review from another family before its code, and its brief names the invariant and what
-enforces it: the compiler, a single door, or a derived view, never "every caller remembers".
+design, and its brief names the invariant and what enforces it: the compiler, a single door, or a
+derived view, never "every caller remembers". That design page is reviewed beside the build, not in
+front of it, and only where the one review pays (a hazards class, a large invariant change): by
+Antigravity on the lead machine, while the lane keeps building.
 
 Design is otherwise sized to what the build needs, never a phase in front of it (AGENTS.md, "Puck's
 purpose"): a feature, even a cross-world one, goes to a strong builder who settles its questions in
@@ -339,9 +343,10 @@ work without reducing it). If no round covers it, run one first (AGENTS.md, "Reg
 worth it"): researchers from several families, one focus each; one synthesis written by the model
 whose judgement best fits it, weighing Puck-native combinations beside the borrowed techniques
 (signed distance fields as the source, derived products identified from their inputs, behaviour as
-authored programs, change-proportional work, portals and nested views); and an adversarial,
-findings-only review of that synthesis by another family than its author, before any build lane is
-briefed.
+authored programs, change-proportional work, portals and nested views). A synthesis that shapes
+much later work gets one adversarial, findings-only review by another family than its author, run
+beside the first build lane rather than ahead of it; while the foundation is the only focus that
+review is Antigravity's, and a synthesis of lesser reach gets none.
 
 Verify any base claim yourself with `git merge-base --is-ancestor <base> <integration-head>`,
 checking its exit status, and count the commits behind with
@@ -488,7 +493,9 @@ a look is read from the world. At landing:
   gets one first, as a durable doc with its proportions, per-view silhouette targets and cited
   sources: lanes and critics that each judge against their own idea of the subject never converge.
 
-While AGENTS.md's focus holds, the visual pass waits; these rules govern look work when it runs.
+Visual flaws are engine flaws in this campaign (AGENTS.md, "Structural change is the aim"): the
+small labs are made clean first, the Moth lab's close views included, before the heavier gallery is
+judged. These rules govern that look work.
 
 ### The main checkout
 
@@ -643,7 +650,8 @@ The lead runs any merge an agent is denied. Agents resolve conflicts in generate
 their generators, never by hand-merging: the world schemas, the portal's TypeScript, the model table
 and the name registry (`puck schema --bootstrap`, one run for all four), the vocabulary page
 (`puck vocabulary`), the console verb catalog (`puck verbs`, which boots a headless and a windowed
-World, a GPU leg) and `packages.lock.json` (`puck locks`).
+World over `worlds/debug/gallery-root.puck`, a GPU leg only the lead runs, so a lane merging a
+conflicted catalog asks the lead for the regeneration) and `packages.lock.json` (`puck locks`).
 
 The integration branch is where the lead lands work. Work reaches `main` in complete milestones, by
 AGENTS.md's standing exception (a green bulk window and Azure validation run) or when the owner
@@ -653,8 +661,8 @@ asks, and never on a lane's request, because a push to `main` deploys to Azure
 ### Antigravity lanes
 
 On the lead machine Antigravity is a partner beside Claude's agents (AGENTS.md): its coding lanes are
-used liberally, and it takes reviews where a review pays, never a review of every change (how that
-reads beside AGENTS.md's "no cross-family reviews" is open with the owner,
+used liberally, and it takes the single review where one pays (a hazards class, a large invariant
+change), never a standing review of every change (AGENTS.md, "Structural change is the aim";
 [above](#spend-verification-not-writing)).
 
 - **Launch.** `agy -p "$(cat <brief>)" --model <slug> --effort <level> --settings
@@ -742,8 +750,8 @@ holds the companion's use for a review-and-fix pass).
   code is a correctness review: say what the code intends, ask whether it does it, keep "attack"
   and "exploit" out of the brief, and ask for the findings file to be written as it goes. A session
   the filter ends hands its probes and log to a Claude lane rather than a rerun.
-- A run that ends `Selected model is at capacity` is retried once on the other Codex model (Sol to
-  Astra or back). Stopping a Codex lane means stopping its `codex.exe` process tree and the builds it
+- A run that ends `Selected model is at capacity` is retried once on Sol a few minutes later, then
+  goes to Antigravity, since Astra is not routed for now (AGENTS.md). Stopping a Codex lane means stopping its `codex.exe` process tree and the builds it
   started; stopping the background task that launched it leaves them running.
 - The owner's own Codex Desktop thread holds a writer lock while it is open, so the lead never
   resumes it with `codex exec resume`; the lead and that thread talk through the owner, or through a
@@ -751,11 +759,14 @@ holds the companion's use for a review-and-fix pass).
 
 ## Schedule machines
 
+**Allocate one GPU leg per GPU at a time.** A second GPU leg on the same GPU waits or goes to
+another GPU. CPU work, builds included, runs beside a GPU leg: a correctness leg's verdict does not
+depend on load, and a leg that times out under load is re-run once alone and reported as a flake.
+
 Allocate by each machine's fixed capability (CPU class, GPU, RAM, OS, network), mapped once and
 checked every turn. Free-memory and free-disk snapshots fluctuate with what else is open and do not
-define a machine's capability. Allocate one GPU leg per GPU at a time, and let CPU work, builds
-included, run beside it: a correctness leg's verdict does not depend on load, and a leg that times
-out under load is re-run once alone and reported as a flake. Only wall-clock work needs a quiet
+define a machine's capability, so a machine with more free RAM at this instant is not the better
+home for a GPU leg. Only wall-clock work needs a quiet
 machine, and the lead takes it in a window it has cleared of every other build, suite, eval and
 World run. A brief that measures boot, compile or frame time takes no timing while other work runs;
 it files a measurement request.
@@ -786,11 +797,13 @@ Settle windows are how the lead clears the machine, scheduled by state, not the 
 - **Sweep the corpus:** a wave's closing window also sweeps the documentation
   ([keep documents from rotting](../../../docs/development/documentation.md#keep-documents-from-rotting)).
   1. Run `puck docs links` over every hand-written page.
-  2. Split the corpus into areas, one reader family each, and give the least reliable family's area
-     a second full reader.
+  2. Split the corpus into areas, one reader each, and give the least reliable reader's area a
+     second full reader.
   3. Each reader sorts every page and large section into keep, shrink (with a target size), merge or
      delete before writing fix findings.
-  4. A second family checks every finding against the code.
+  4. Every finding is checked against the code: by the lead, or by a second reader of another family
+     where one pays (a hazards class, a large invariant change) and the foundation's no-standing-review
+     ruling allows it (AGENTS.md, "Structural change is the aim").
   5. One lane applies the result; the lead reviews its diff.
 
   The report states each area's reader count, because consensus on findings is not coverage of
@@ -859,7 +872,8 @@ diagnosis, second opinions and implementation alike. On the lead machine, where 
 unavailable, that other family is Antigravity (AGENTS.md); the partner machines have only Claude.
 The owner also gave standing approval for continual work on visual quality and performance: the lead
 keeps lanes on both without asking each time, inside AGENTS.md's current focus (for now engine flaws
-and performance, while the visual pass waits), and still briefs the owner before a new direction.
+and performance, visual flaws counting as engine flaws), and still briefs the owner before a new
+direction.
 
 All families implement. Choose the model and effort per lane by the factors that matter for it
 (AGENTS.md, "Models are chosen intelligently, never religiously"), and state the one-line reason in
@@ -926,19 +940,20 @@ specified result goes to `implementer` even when it is large, since length alone
 stronger role. Escalate when quality or progress calls for it: a stalled lane moves to a stronger
 role or the other family, never to a third attempt on the same footing.
 
-`principal` (Fable) is not routed for now (AGENTS.md): Astra takes the work where the strongest
+`principal` (Fable) and Astra are not routed for now (AGENTS.md): the work where the strongest
 judgement changes the outcome (designs, architectures, design reviews, breaking a spiral, hard
-diagnoses). Where Astra is unavailable (the lead machine and the Claude-only partner machines), that
-work goes to a `specialist` at `xhigh` or `max` effort, or to Antigravity's Carbon, and the brief says
-why. Spread implementer briefs across `implementer` and the other family, so both families' slots
+diagnoses) goes to a `specialist` at `xhigh` or `max` effort, or to Antigravity's Carbon, and the
+brief says why. On the lead machine the non-Claude slots go to Codex (Sol) and Antigravity in turn,
+round-robin (AGENTS.md). Spread implementer briefs across `implementer` and the other family, so both families' slots
 stay busy, and give the other family specialist work whenever its slot is free (a diagnosis, an
 invariant-heavy implementation, and, when cross-family passes run, a fresh-eyes area fix pass over
 another family's recent work), not only the leftovers.
 
-Concept art and other image generation go to Codex as the primary artist and judge (the owner's
-ruling): its built-in `image_generation` tool makes the images and its verdicts decide which to keep,
-and a Claude partner writes the brief and checks verifiable constraints, overruling only a
-hard-constraint violation. A feature that needs visual reference gets an art lane beside it, its pack
+Concept art and other image generation go, where Codex is available, to Codex as the primary artist
+and judge (the owner's ruling): its built-in `image_generation` tool makes the images and its
+verdicts decide which to keep, and a Claude partner writes the brief and checks verifiable
+constraints, overruling only a hard-constraint violation. Where Codex is unavailable, art goes to
+Antigravity or a Claude lane. A feature that needs visual reference gets an art lane beside it, its pack
 under `docs/game/art/` written before or while the feature lane builds. Every panel passes the written
 audit in [concept art review](../../../docs/game/art/README.md#concept-art-review), and the lead
 reviews every panel before merging.
@@ -1115,9 +1130,10 @@ Every lane and the lead follow these rules, so that a failure costs one retry an
   wait for it.
 - The lead starts each lane as its own background task, so each lane's end arrives as its own
   notification; lanes launched together in one background command report only when the last one ends.
-- A design memo's one review finishes before its first build lane is briefed: a running Codex or
-  Antigravity lane takes no messages, so findings that land mid-build cost a stop and a relaunch. Code
-  reviews still run beside the next work.
+- A design memo's one review, where one pays (a hazards class, a large invariant change), runs beside
+  the build, never in front of it. A running Codex or Antigravity lane takes no messages, so its
+  findings go to the lane's next brief or a follow-up lane; a finding that overturns the invariant
+  stops the lane and relaunches it. Code reviews run beside the next work too.
 - Findings never bounce between a reviewer and an author: a finding goes into its work packet with its
   owner and is not argued back and forth.
 - Forward progress over review turns (the owner's ruling): the goal is to keep closing open items. A

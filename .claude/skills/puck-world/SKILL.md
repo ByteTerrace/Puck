@@ -703,9 +703,9 @@ composition of existing verbs expresses. The debug world's `places.puck`
 (`debug.go <place>`) is the live example. Adding, renaming or changing the
 bindability or audience of a C# verb owes `puck verbs` (regenerates the
 catalog `puck compile --validate` checks authored commands against). The verb
-boots `worlds/debug` headless and windowed and takes no `--world`, so it cannot
-run while the gallery ruling stands; name the owed regeneration in the hand-back
-until the verb boots a gallery root.
+boots `worlds/debug/gallery-root.puck` headless and windowed and takes no
+`--world`; it is a GPU leg, so a lane (which boots no World) names the owed
+regeneration in its hand-back and the lead runs it.
 
 **Rule faults and firings belong to the `state` skill.** An `Outcome` carries a fault to the deciding
 place, an operand never evaluates an expression, a firing is one journal scope closed through

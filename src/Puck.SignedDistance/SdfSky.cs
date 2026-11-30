@@ -457,7 +457,7 @@ public sealed class SdfSky {
             case SdfSkyLayerKind.Disc: {
                     ref var disc = ref PayloadOf<SdfSkyDisc>(layer: ref layer);
 
-                    if ((disc.Light < 0) || (disc.Light >= SdfLights.MaxLights)) {
+                    if ((disc.Light < 0) || (disc.Light >= lights.Count)) {
                         return false;
                     }
 

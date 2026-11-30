@@ -195,15 +195,14 @@ convex vertices, ellipse bisection, and every sweep strand/sample/refinement;
 the ellipse and sweep loop bounds are generated from the evaluator constants.
 `PixelWork` includes the bounded light walk, default phases and fixed stage work.
 `MaxOps` bounds allocated instructions separately from weighted work. Admission
-checks the allocated phases' `PixelWork` at `MaxLights` for a complete 8x8 group,
+checks the allocated phases' `PixelWork` at `MaxLightWalk` for a complete 8x8 group,
 including every glass interface a pixel shades (`SdfShadeProgram.GlassInterfaces`), against `MaxWork`. This admission bound is provisional;
 it is not a measured timeout margin. `SdfShadeDispatch.Plan` partitions the full
 padded extent into whole groups under that bound and the backend group-count
 limit; `SdfShadeDispatch.For` prices a pixel's walk at the view's light-walk
-maximum (the lights of its memoized mask from `SdfWorldTables.LightMaskOf`, rounded
-up to `SdfShadeDispatch.WalkStep`, plus active bound screens; every tile's walk
-narrows the mask and never widens it, so camera motion replans only when the mask
-crosses a step),
+bound (the count of lights `SdfWorldTables.SelectedLightCountOf` selects for the
+view, clamped at `MaxLightWalk` and rounded up to `SdfShadeDispatch.WalkStep`,
+with `glass: true` excluding face lights),
 and prices the tier the residency records the frame with (`SdfWorldResidency.ShadeTier`,
 an `SdfShadeTier`): no program for the plain kernels, a specialized selection's
 straight-line arms (`SdfShadeStraight.Costs`: each canonical value once, without the

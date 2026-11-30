@@ -42,7 +42,21 @@ public interface IGpuTimestampPool : IDisposable {
 /// <param name="PerFrameMs">The window's sampled milliseconds over its frames, a frame the pass did not render counting as
 /// zero: what the pass costs a frame on average.</param>
 /// <param name="LastSubmission">Newest submission that timed the pass, or zero if it has never been timed in this graph.</param>
-public readonly record struct GpuPassTiming(string Pass, double Milliseconds, int Samples, double PerFrameMs = 0, long LastSubmission = 0) {
+/// <param name="MaxMilliseconds">The longest sample in the window: the render that cost the most, zero with no samples.</param>
+/// <param name="MaxFrame">The render graph frame the longest sample was rendered in, or -1 with no samples.</param>
+public readonly record struct GpuPassTiming(string Pass, double Milliseconds, int Samples, double PerFrameMs = 0, long LastSubmission = 0, double MaxMilliseconds = 0, long MaxFrame = -1) {
     /// <summary>Whether this pass has timed work, all of it outside the current window.</summary>
     public bool Stale => (Samples == 0) && (LastSubmission != 0);
 }
+/// <summary>One timed submission of a node, as the node's timestamps read it back: the frame it rendered in, its passes'
+/// span on the recording queue's clock and the host's clock when it was handed to the queue.</summary>
+/// <param name="Frame">The render graph frame the submission rendered in.</param>
+/// <param name="Submission">The submission's identity, as the node's work ledger numbers it.</param>
+/// <param name="StartMilliseconds">When the first timed pass began, in milliseconds on the queue's timestamp clock, which
+/// every node and background job on that queue shares.</param>
+/// <param name="EndMilliseconds">When the last timed pass ended, on the same clock.</param>
+/// <param name="PassMilliseconds">The summed time of the timed passes: what the GPU spent on the frame's work, apart from
+/// the idle between them.</param>
+/// <param name="SubmittedAt">The host's <see cref="System.Diagnostics.Stopwatch.GetTimestamp"/> when the submission was
+/// handed to the queue.</param>
+public readonly record struct GpuFrameTiming(long Frame, long Submission, double StartMilliseconds, double EndMilliseconds, double PassMilliseconds, long SubmittedAt);

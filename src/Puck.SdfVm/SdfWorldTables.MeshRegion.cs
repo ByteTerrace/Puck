@@ -479,13 +479,14 @@ public sealed partial class SdfWorldTables {
             m_meshStore.RankLanding(client: this, sweep: true);
             EndMotionStaging();
             FinishMeshStaging(frame: frame);
+            LayPosedVertices(frame: frame);
         }
     }
     private void Unname(int row) {
         RowChanged(row: row);
         if (m_stagedDraws[row].IsStatic) { StaticDrawsChanged(); }
         if (m_stagedDraws[row].Mesh is { } mesh) { m_meshStore.Unname(client: this, mesh: mesh); m_meshClaims!.Release(mesh: mesh); m_clusterCommands -= ClusterCommandsOf(mesh: mesh); }
-        m_rowsByMesh.Remove(row: row); m_absentRows.Remove(item: row); m_glassIndices.Remove(item: row);
+        m_rowsByMesh.Remove(row: row); m_absentRows.Remove(item: row); m_glassIndices.Remove(item: row); ForgetPosedRow(row: row);
         m_stagedDraws[row] = default; m_stagedOccupancies[row] = 0; m_stagedCasterState[row] = CasterNeverStood;
     }
     private void FinishMeshStaging(SdfFrame frame) {
@@ -572,6 +573,7 @@ public sealed partial class SdfWorldTables {
                     var mask = StageMeshDraw(draw: in draw, index: index, posed: posed, record: record, tally: ref tally);
 
                     NoteStagedRow(row: index, wasLive: wasLive, before: in before, wasGlass: wasGlass, wasCaster: wasCaster, draw: in draw, record: record);
+                    NotePosedRow(row: index, record: record, draw: in draw, recordChanged: (mask != 0UL));
                     // A grown region's new bytes are unknown to its host copy, so its zeros are not evidence of device
                     // zeros: initialize every word of a newly exposed record, including zero placement words.
                     if (index >= m_stagedCount) { mask = (ulong.MaxValue >> (64 - SdfMeshRecord.DrawWords)); }

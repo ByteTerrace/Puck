@@ -3,11 +3,13 @@ namespace Puck.Abstractions.Gpu;
 /// <summary>
 /// The request buffers and copy sets of region-copy dispatches that state their own request each time
 /// (<see cref="GpuBufferStridedCopy"/>, a region's moves and gathers): per frame slot and independent recording, a
-/// host-visible request buffer of the most a request holds and a copy set, written again only when the buffers it binds
-/// change. A slot is reused only once its last submission has retired, which its owner guarantees, so its request buffer
-/// and set are free to rewrite when it records again.
+/// host-visible request buffer and a copy set, written again only when the buffers it binds change. A slot is reused only
+/// once its last submission has retired, which its owner guarantees, so its request buffer and set are free to rewrite
+/// when it records again, and a request longer than the buffer holds replaces the buffer then.
 /// </summary>
 internal sealed class GpuCopyRequests : IDisposable {
+    private readonly IGpuBufferFactory m_buffers;
+    private readonly GpuObjectName[] m_names;
     private readonly IGpuBindings m_bindings;
     private readonly IGpuRecorder m_recorder;
     private readonly IGpuComputePipeline m_pipeline;
@@ -30,9 +32,11 @@ internal sealed class GpuCopyRequests : IDisposable {
     /// <param name="name">The copy pool's name.</param>
     /// <param name="names">One name per independent recording within a slot, each slot's buffer and set named at the
     /// slot's index.</param>
-    /// <param name="requestWords">The most words one request holds: its header and run table.</param>
+    /// <param name="requestWords">The words each request buffer holds at first: its header and run table.</param>
     public GpuCopyRequests(IGpuBufferFactory buffers, IGpuBindings bindings, IGpuRecorder recorder, IGpuComputePipeline pipeline, int slotCount,
         in GpuObjectName name, ReadOnlySpan<GpuObjectName> names, int requestWords) {
+        m_buffers = buffers;
+        m_names = names.ToArray();
         m_bindings = bindings;
         m_recorder = recorder;
         m_pipeline = pipeline;
@@ -64,8 +68,9 @@ internal sealed class GpuCopyRequests : IDisposable {
         }
     }
 
-    /// <summary>Writes a request into a slot's request buffer, binds its set to the request, source and destination
-    /// when it names other buffers, and records the dispatch of the request's words.</summary>
+    /// <summary>Writes a request into a slot's request buffer, which a longer request than it holds replaces with one of
+    /// the next power of two of bytes, binds its set to the request, source and destination when it names other buffers,
+    /// and records the dispatch of the request's words.</summary>
     /// <param name="commandBuffer">The command buffer being recorded.</param>
     /// <param name="slot">A frame slot whose last submission has retired.</param>
     /// <param name="recording">An independent recording within the slot, used at most once per submission.</param>
@@ -77,7 +82,17 @@ internal sealed class GpuCopyRequests : IDisposable {
         var index = IndexOf(slot: slot, recording: recording);
         var buffer = m_requests[index]!;
         var set = m_pool.Region(index: recording).SetOf(slot: slot);
+        var bytes = (((ulong)request.Length) * sizeof(uint));
 
+        if (bytes > buffer.SizeBytes) {
+            // The slot's last submission has retired, so no recorded work reads the buffer it replaces, and the set is
+            // written again below.
+            buffer.Dispose();
+            m_requests[index] = null;
+            buffer = m_buffers.CreateHostVisible(name: m_names[recording].At(index: slot), sizeBytes: System.Numerics.BitOperations.RoundUpToPowerOf2(value: bytes), usage: GpuBufferUsage.Storage);
+            m_requests[index] = buffer;
+            m_written[index] = default;
+        }
         buffer.Write<uint>(data: request);
         if (!ReferenceEquals(objA: m_written[index].Source, objB: source) || !ReferenceEquals(objA: m_written[index].Destination, objB: destination)) {
             GpuRegion.WriteCopySet(bindings: m_bindings, destination: destination, request: buffer, set: set, source: source);

@@ -12,6 +12,8 @@ public sealed partial class ShaderPipelineRenderNode {
     private GpuPassTiming[] m_timings = [];
     // Each pass's latest TimingWindow samples, by the submission that took them and the render graph frame it rendered in.
     private (long Submission, long Frame, double Milliseconds)[] m_timingValues = [];
+    // Each timed submission's whole-frame record, by submission modulo the window, read from the same timestamps.
+    private GpuFrameTiming[] m_timingFrameRecords = [];
     // The frame the window was last computed for, and the first frame the current graph's timing covers.
     private long m_timingWindowAt = -1;
     private long m_timingSince;
@@ -63,6 +65,37 @@ public sealed partial class ShaderPipelineRenderNode {
         if (!HasCompletedTiming) { return []; }
         if (m_timingWindowAt != frame) { UpdateTimingWindow(frame: frame); }
         return m_timings;
+    }
+    /// <summary>Returns the timed submissions of the same window as <see cref="TimingsAt"/>, oldest first: each one's
+    /// frame, its span on the recording queue's clock, the time its passes took and when the host handed it to the queue,
+    /// so a frame whose GPU work was long can be told from one that began late. Empty while <see cref="TimingsAt"/> is.
+    /// Allocates; a readout calls it, never a frame.</summary>
+    /// <param name="frame">The render graph's latest frame.</param>
+    /// <returns>The submissions.</returns>
+    public GpuFrameTiming[] FrameTimingsAt(long frame) {
+        if (!HasCompletedTiming) { return []; }
+
+        var last = (frame - m_inFlight);
+        var first = Math.Max(val1: (last - TimingWindow + 1), val2: m_timingSince);
+
+        return [.. m_timingFrameRecords.Where(predicate: record => ((record.Submission != 0) && (record.Frame >= first) && (record.Frame <= last))).OrderBy(keySelector: static record => record.Frame)];
+    }
+    /// <summary>Returns each pass's time in the submission that rendered in a render graph frame, in the order of
+    /// <see cref="TimingsAt"/>; a pass the frame did not render, or whose sample left the window, reads zero. Allocates; a
+    /// readout calls it, never a frame.</summary>
+    /// <param name="renderedFrame">The render graph frame.</param>
+    /// <returns>The milliseconds, one a pass, or empty while <see cref="TimingsAt"/> is.</returns>
+    public double[] PassMillisecondsAt(long renderedFrame) {
+        if (!HasCompletedTiming) { return []; }
+
+        var milliseconds = new double[m_timings.Length];
+
+        for (var pass = 0; (pass < milliseconds.Length); pass++) {
+            foreach (var (submission, sampled, value) in m_timingValues.AsSpan(pass * TimingWindow, TimingWindow)) {
+                if ((submission != 0) && (sampled == renderedFrame)) { milliseconds[pass] = value; }
+            }
+        }
+        return milliseconds;
     }
     private bool HasCompletedTiming => m_timingCompleted && (m_timingRevision == m_revision);
     /// <summary>Gets the number of render graph frames the latest <see cref="TimingsAt"/> window covered: the window's
@@ -134,6 +167,7 @@ public sealed partial class ShaderPipelineRenderNode {
         if (m_timingRevision != m_revision) {
             m_timings = new GpuPassTiming[m_passLabels.Length];
             m_timingValues = new (long Submission, long Frame, double Milliseconds)[m_passLabels.Length * TimingWindow];
+            m_timingFrameRecords = new GpuFrameTiming[TimingWindow];
             m_timingCompleted = false;
             m_timingWindowAt = -1;
             m_timingSince = TimingFrame;
@@ -226,6 +260,7 @@ public sealed partial class ShaderPipelineRenderNode {
             m_timingSlots[slot].Fence = fence;
             m_timingSlots[slot].Submission = m_submissions;
             m_timingSlots[slot].Frame = TimingFrame;
+            m_timingSlots[slot].SubmittedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         }
     }
     private void PollTimings() {
@@ -262,6 +297,20 @@ public sealed partial class ShaderPipelineRenderNode {
                 }
             }
             // Several slots can complete in one poll, so the newest submission, not the last slot read, is the latest.
+            if (last >= first) {
+                var record = (int)(slot.Submission % TimingWindow);
+
+                if (m_timingFrameRecords[record].Submission < slot.Submission) {
+                    m_timingFrameRecords[record] = new GpuFrameTiming(
+                        Frame: slot.Frame,
+                        Submission: slot.Submission,
+                        StartMilliseconds: ((first * pool.NanosecondsPerTick) / 1_000_000),
+                        EndMilliseconds: ((last * pool.NanosecondsPerTick) / 1_000_000),
+                        PassMilliseconds: frame,
+                        SubmittedAt: slot.SubmittedAt
+                    );
+                }
+            }
             if (slot.Submission > m_timingLatestSubmission) {
                 m_timingLatest = frame;
                 m_timingLatestSubmission = slot.Submission;
@@ -283,15 +332,23 @@ public sealed partial class ShaderPipelineRenderNode {
         for (var pass = 0; pass < m_timings.Length; pass++) {
             var count = 0;
             var total = 0d;
+            var longest = 0d;
+            var longestFrame = -1L;
             foreach (var (submission, sampled, milliseconds) in m_timingValues.AsSpan(pass * TimingWindow, TimingWindow)) {
                 if ((submission == 0) || (sampled < first) || (sampled > last)) { continue; }
                 total += milliseconds;
                 count++;
+                if ((longestFrame < 0L) || (milliseconds > longest)) {
+                    longest = milliseconds;
+                    longestFrame = sampled;
+                }
             }
             m_timings[pass] = m_timings[pass] with {
                 Milliseconds = (count == 0 ? 0 : total / count),
                 Samples = count,
                 PerFrameMs = total / frames,
+                MaxMilliseconds = longest,
+                MaxFrame = longestFrame,
             };
         }
         m_timingWindowFrames = frames;
@@ -305,6 +362,7 @@ public sealed partial class ShaderPipelineRenderNode {
         m_timingRefusal = null;
         m_timings = [];
         m_timingValues = [];
+        m_timingFrameRecords = [];
         m_timingRevision = -1;
     }
 
@@ -318,7 +376,7 @@ public sealed partial class ShaderPipelineRenderNode {
         public long Epoch;
         public long Submission;
         public long Frame;
-
+        public long SubmittedAt;
 
         public void Dispose() {
             Pool?.Dispose();

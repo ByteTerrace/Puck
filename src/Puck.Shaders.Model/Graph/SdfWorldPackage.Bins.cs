@@ -11,13 +11,14 @@ public static partial class SdfWorldPackage {
     /// <summary>The views filter's record as the filter pass writes it.</summary>
     public const string ViewsFilterRecordsWritten = "sdfViewsFilterRecordsRW";
     /// <summary>The shade bins as the binned views pass reads them: per view a header of <see cref="ShadeTileHeaderWords"/>
-    /// words (each bin's tile count, its first entry in the tile list and the scatter's cursor), each tile's bin, the
-    /// tile list sorted by bin, then each tile's light masks, <see cref="ShadeTileLightWords"/> words a tile, then each
-    /// tile's traced-light shares, <see cref="ShadeTileShareWords"/> words a tile (<c>sdf-views-filter.hlsli</c> owns the
-    /// layout).</summary>
+    /// words (each bin's tile count, its first entry in the tile list, the scatter's cursor, and the view's light-pool
+    /// cursor), each tile's bin, the tile list sorted by bin, each tile's two depth-cluster headers and occluder mask
+    /// (<see cref="ShadeTileClusterWords"/> words a tile), each tile's traced-light shares
+    /// (<see cref="ShadeTileShareWords"/> words a tile), and the view's light-index pool
+    /// (<see cref="ShadeTileLightPoolWords"/> words a tile; <c>sdf-views-filter.hlsli</c> owns the layout).</summary>
     public const string ShadeTiles = "sdfShadeTiles";
-    /// <summary>The shade bins as the filter pass (tile bins and counts) and the bins pass (offsets and the tile list)
-    /// write them.</summary>
+    /// <summary>The shade bins as the filter pass (tile bins, counts and cluster light lists) and the bins pass (offsets
+    /// and the tile list) write them.</summary>
     public const string ShadeTilesWritten = "sdfShadeTilesRW";
     /// <summary>The binned views pass's indirect dispatch arguments as the bins pass writes them: per view and bin a
     /// record of three group counts for every tile, a bin's jobs in order, since a bin of jobs one tile wide holds a job a
@@ -31,19 +32,20 @@ public static partial class SdfWorldPackage {
     /// bin one the frame's shading selection over every other tile. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_SHADE_BINS</c>.</summary>
     public const uint ShadeBins = 2;
-    /// <summary>The words of a view's shade-bins header: each bin's tile count, its offset in the tile list and its
-    /// scatter cursor. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_HEADER_WORDS</c>.</summary>
-    public const uint ShadeTileHeaderWords = (3 * ShadeBins);
-    /// <summary>The words of one tile's light masks in the shade bins: a bit for each light of the lights table the tile's
-    /// walks visit (four words, one for every 32 lights of the table's capacity, a screen's or an emitter face's area light
-    /// among them), then a bit for each analytic occluder of the occluders table that reaches the tile (four words, one
-    /// for every 32 occluders). The filter pass writes them and the binned views kernels walk by them
-    /// (<c>sdf-views-lights.hlsli</c>). <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_LIGHT_WORDS</c>.</summary>
-    public const uint ShadeTileLightWords = 8;
-    /// <summary>The words of one tile's traced-light shares in the shade bins, after every tile's light masks: a light mask
-    /// of the traced lights the shares resolve, then for each cell of the four by four the tile's pixels blend, two
-    /// UNORM16 shares a word for each of those lights in mask order. The filter pass writes them and the binned views
-    /// kernels read a traced light's share of a pixel's slots there (<c>sdf-views-lights.hlsli</c> owns the layout).
+    /// <summary>The words of a view's shade-bins header: each bin's tile count, its offset in the tile list, its scatter
+    /// cursor, and the view's light-index pool cursor. <c>SdfIsaHlsl</c> generates it as
+    /// <c>SDF_SHADE_TILE_HEADER_WORDS</c>.</summary>
+    public const uint ShadeTileHeaderWords = ((3 * ShadeBins) + 1);
+    /// <summary>The words of one tile's depth-cluster headers and occluder mask in the shade bins: <c>(offset, count)</c>
+    /// for the near cluster, <c>(offset, count)</c> for the far cluster, the depth split float bits, then four words of
+    /// the analytic occluder mask. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_CLUSTER_WORDS</c>.</summary>
+    public const uint ShadeTileClusterWords = 9;
+    /// <summary>The words reserved per tile in a view's shared cluster light-index pool, after every tile's traced-light
+    /// shares. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_LIGHT_POOL_WORDS</c>.</summary>
+    public const uint ShadeTileLightPoolWords = 32;
+    /// <summary>The words of one tile's traced-light shares in the shade bins, after every tile's cluster headers: four
+    /// words of up to <see cref="ShadeTileSharedLights"/> packed 16-bit <c>(lightIndex + 1)</c> identifiers, then for each
+    /// cell of the four by four the tile's pixels blend, two UNORM16 shares a word for each of those lights in list order.
     /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_SHARE_WORDS</c>.</summary>
     public const uint ShadeTileShareWords = (4 + (16 * (ShadeTileSharedLights / 2)));
     /// <summary>The most traced lights a tile's shares resolve (<see cref="ShadeTileShareWords"/>); a tile's walk reads any
@@ -79,8 +81,8 @@ public static partial class SdfWorldPackage {
         // Every storage follows the visibility record's extent basis, the render extent's in a reduced or temporal view.
         var visibility = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Visibility));
         var pixels = visibility.Count!;
-        // Each tile's bin, its entry in the tile list, its light masks and its traced-light shares.
-        var tiles = PerTile(pixels: pixels, elements: ((2 + ShadeTileLightWords) + ShadeTileShareWords));
+        // Each tile's bin, its entry in the tile list, its cluster headers, its traced-light shares and its share of the light pool.
+        var tiles = PerTile(pixels: pixels, elements: (((2 + ShadeTileClusterWords) + ShadeTileShareWords) + ShadeTileLightPoolWords));
         var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 2));
 
         foreach (var pass in fragment.Passes) {

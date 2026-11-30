@@ -496,8 +496,11 @@ public readonly record struct RenderGraphPackageRegion(string Name, int ByteCoun
 /// <param name="InFlightFrames">The instance's frames in flight, the range of <see cref="RenderGraphPackageRecording.Slot"/>.</param>
 /// <param name="Width">The pass's extent width, in pixels, at which its graph installs.</param>
 /// <param name="Height">The pass's extent height, in pixels.</param>
-/// <param name="Inputs">The declarations of the versions bound to its input ports, in port order.</param>
-/// <param name="Outputs">The declarations of the versions bound to its output ports, in port order.</param>
+/// <param name="Inputs">The versions bound to its input ports, in port order: each the declaration of the storage that
+/// holds it (its kind, format and extent) under the name the pass bound, so a version forwarded from another keeps its
+/// own name.</param>
+/// <param name="Outputs">The versions bound to its output ports, in port order, named as <paramref name="Inputs"/>
+/// are.</param>
 /// <param name="Parameters">The pass's interface as the plan lays it out: the frame group at set 0, and the pass group at
 /// set 3, whose block holds the extent, the package's config and the values it declares, followed by its declared
 /// resources. A recorder creates its pipeline through its <see cref="ShaderInterfaceLayout.PipelineLayout"/> and reads

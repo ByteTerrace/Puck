@@ -175,6 +175,9 @@ public sealed partial class SdfWorldResidency {
         // The clients unwind now, so the lighting's worker waiting on a job the parked tables will never pump lets go
         // before the retirement disposes them.
         tables.GpuWork.StopClients();
+        // Its service leaves the host's waits now: the parked tables are never pumped again, and the registration would
+        // keep them reachable until the retirement disposes them.
+        tables.GpuWork.Unregister();
         device.Services.Retirement.Retire(item: tables);
 
         return true;

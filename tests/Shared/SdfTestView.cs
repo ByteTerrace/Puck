@@ -15,6 +15,7 @@ internal sealed class SdfTestView : IDisposable {
     public const string EnvironmentInstance = "world.environment";
     public const string Instance = "world";
 
+    private readonly IGpuDeviceContext m_device;
     private readonly uint m_extent;
 
     private bool m_disposed;
@@ -59,6 +60,7 @@ internal sealed class SdfTestView : IDisposable {
             set: set
         ), userMessage: refusal?.Message);
 
+        m_device = device;
         m_extent = extent;
         Residency = residency;
         Runtime = runtime;
@@ -81,6 +83,9 @@ internal sealed class SdfTestView : IDisposable {
         Runtime.Dispose();
         Environment.Dispose();
         Residency.Dispose();
+        // The released residency's tables wait in the device's retirement, and their background service stays registered on
+        // the thread, which pins them, until the host's teardown drains it.
+        m_device.Services.Retirement.Drain();
     }
     // Produces one graph frame, returning whether the view presented an image of its settled scene: one whose mesh bake
     // is not pending, so a law that waits on it measures the frame's steady state rather than a bake's frames.

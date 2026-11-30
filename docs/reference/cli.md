@@ -872,6 +872,7 @@ puck shaders cache prune --unused-minutes <n> [--cache <directory>]
 puck shaders collect <directory>
 puck shaders compare <expected> [<actual>] [--build [--cache <directory>]]
 puck shaders compile <source> --output <directory> [--name <name>] [--toolchain <directory>] [--stage compute|vertex|fragment] [--entry <name>]
+puck shaders function-memory [--tree <directory>] [--cache <directory>] [--world <world>]...
 puck shaders generate [--check]
 puck shaders interface <source> [--write] [--echo]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
@@ -889,6 +890,14 @@ plan returns exit code 1, and compilation errors identify the source location.
 A missing source, an unknown `--stage`, an unreadable file, a
 missing shader tool, or a source edited while it was read is a refusal: exit 2,
 reported as `puck shaders <verb>: <path>: <why>`.
+
+`function-memory` compiles every SDF kernel of a tree (`--tree`, the deployed
+tree by default) to SPIR-V through the shader cache, and with each `--world`
+that world's specialized kernels too, then prints each kernel's count of
+Function-storage variables. NVIDIA's Vulkan driver places such a variable in
+the group's shared memory, so it costs a kernel occupancy and memory traffic the
+DXIL build does not pay. It exits 1 when a kernel the verb does not allow holds
+any, naming each allowed kernel's reason. It needs no GPU.
 
 `specialize` composes one world's declared shade programs and plans the same
 per-program kernels as runtime specialization, without booting a World or opening a GPU
@@ -3128,7 +3137,8 @@ drift from the shape.
 With no `--enumeration`, the console-verb vocabulary is booted rather than
 read from a file: this verb resolves the Release `Puck.World` build (see
 [where the World artifact is built](#where-the-world-artifact-is-built)) and
-runs it twice—headless, then windowed—piping `help` over stdin to each and
+runs it twice—headless, then windowed—over `worlds/debug/gallery-root.puck`,
+piping `help` over stdin to each and
 unioning the two vocabularies, because some command modules register only
 under one boot shape. Both boots run in the run's own scratch directory, so
 nothing a world writes relative to its working directory lands in the
@@ -3971,8 +3981,8 @@ drift or an uncovered member, **2** usage error or missing repository root.
 
 ## `puck verbs`—console verb catalog
 
-Builds this checkout's `Puck.World` (Release), boots it over `worlds/debug`
-headless and then windowed (a GPU leg), reads each boot's `world.affordances`
+Builds this checkout's `Puck.World` (Release), boots it over
+`worlds/debug/gallery-root.puck` headless and then windowed (a GPU leg), reads each boot's `world.affordances`
 manifest and writes the union of the engine verbs (never the world's own
 authored commands) with their bindability and audience to
 `src/Puck.World.Vocabulary/Assets/puck.console.verbs.json`, which

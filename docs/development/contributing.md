@@ -10,8 +10,9 @@ and the [CI guide](ci.md) for hosted validation and release procedures.
 - A run uses a versioned `puck.world.definition.v1` JSON document. CLI conveniences
   synthesize the same model; they do not create a second execution path.
 - Vulkan and Direct3D 12 implement the same neutral GPU contracts. Direct3D 12 is the
-  development backend; a rendering or GPU change also gets a windowed Vulkan boot
-  of the debug world on the lead machine. Fix Vulkan regressions as ordinary work;
+  development backend; a rendering or GPU change also gets a windowed Vulkan boot in
+  the lead's batch pass (of a gallery root while the debug world is not validated).
+  Fix Vulkan regressions as ordinary work;
   full parity qualification waits for the owner's call.
 - `Puck.World` composes the running application. Run it to verify rendering and
   complete game interaction. The World test suite covers document, protocol,
@@ -151,8 +152,12 @@ into the repository.
   grant those actual paths in the permission profile. Do not require a fixed
   Windows checkout path. Login and hook trust remain per-user, never copied.
 - **Antigravity.** Install its CLI and sign in with the owner's account. Run
-  `agy -p "<brief>" --model <slug> --effort <level> --output-format stream-json`
-  from the worktree, without `--mode`.
+  `agy -p "<brief>" --model <slug> --effort <level> --settings
+  '{"enableTerminalSandbox":false}' --output-format stream-json` from a worktree
+  outside `.claude/` that the lead creates (`.tmp/wt/<lane>`), without `--mode`;
+  with the terminal sandbox on no lane can build. [Orchestration's Antigravity
+  section](../../.claude/skills/orchestration/SKILL.md#antigravity-lanes) holds the
+  rest of the launch.
   Headless auto behavior comes from `agentMode: "auto"` in the home-only
   `~/.gemini/antigravity-cli/settings.json`; the owner-approved settings below
   record its necessary non-secret policy. Auto mode does not consult the ask list; shared
@@ -440,15 +445,16 @@ fork-PR patch path. Never run a repository-wide sweep to fix one entry point.
 ### Edit to running
 
 The target is under 30 seconds from saving an engine C# or HLSL file to seeing
-it in the running debug world (the package `worlds/debug/`, booted with
-`--world worlds/debug`), on Direct3D 12, the World's default backend on Windows.
+it in the running world (a gallery root such as `worlds/debug/gallery-root.puck`
+while the debug world is not validated, booted with `--world
+worlds/debug/gallery-root.puck`), on Direct3D 12, the World's default backend on Windows.
 
 **C#**: run the World under `dotnet watch`, with the projects you are editing
 built unoptimized, and keep it running:
 
 ```powershell
 $env:DOTNET_WATCH_RESTART_ON_RUDE_EDIT = '1'
-dotnet watch --project src/Puck.World --non-interactive run -c Release --no-restore --property:PuckHotReload=Puck.World.Client -- --world worlds/debug --devices all
+dotnet watch --project src/Puck.World --non-interactive run -c Release --no-restore --property:PuckHotReload=Puck.World.Client -- --world worlds/debug/gallery-root.puck --devices all
 ```
 
 `PuckHotReload` names the projects, comma-separated
@@ -512,7 +518,7 @@ defaults lie outside it.
 Without hot reload, one command builds and boots:
 
 ```powershell
-dotnet run --project src/Puck.World -c Release --no-restore -- --world worlds/debug --devices none
+dotnet run --project src/Puck.World -c Release --no-restore -- --world worlds/debug/gallery-root.puck --devices none
 ```
 
 A Windows build of one project builds DXIL alone, so a Vulkan run
@@ -589,8 +595,8 @@ request settles. The reload writes into the build's shader cache, so the next
 build publishes those kernels without compiling them. A change to a C# struct,
 buffer layout or binding needs the C# loop instead.
 
-The engine's build compiles no world: the debug world boots from its source
-package (`--world worlds/debug`), compiled in memory and cached per user, so a
+The engine's build compiles no world: a world boots from its source
+(`--world worlds/debug/gallery-root.puck`), compiled in memory and cached per user, so a
 world edit is a `world.reload` and an engine edit rebuilds only the engine.
 
 Time each loop by its phases (the build, the boot to `world.wait ready`, the
@@ -799,7 +805,7 @@ that runner.
 Run the application to check composed game behavior, alongside relevant World tests:
 
 ```powershell
-dotnet run --project src/Puck.World -c Release -- --world worlds/debug --devices none --exit-after-seconds 2
+dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --devices none --exit-after-seconds 2
 ```
 
 `--devices none` opens no gamepad and drops the window's keyboard and mouse

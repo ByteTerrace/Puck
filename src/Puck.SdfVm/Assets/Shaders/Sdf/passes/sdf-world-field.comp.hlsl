@@ -57,6 +57,14 @@ struct SdfFieldEntry {
 };
 
 groupshared uint sdfFieldTileEntries[SDF_FIELD_TILE_ENTRIES];
+// Each kept entry's least distance from the tile's box (sdfFieldOrdered), by which the kept entries are sorted, nearest
+// first, so a query stops at the first that cannot beat its best.
+groupshared uint sdfFieldTileKeys[SDF_FIELD_TILE_ENTRIES];
+// The keys the table holds every entry at or below (sdfFieldOrdered), the tile's threshold past which no entry is read,
+// and a counting pass's tally.
+groupshared uint sdfFieldTileCut;
+groupshared uint sdfFieldTileThreshold;
+groupshared uint sdfFieldTileTally;
 groupshared uint sdfFieldTileCount;
 // The tile's box of query points as order-preserving words (sdfFieldOrdered): low xyz, then high xyz.
 groupshared uint sdfFieldTileBox[6];
@@ -111,18 +119,75 @@ void sdfFieldGrowBox(float3 low, float3 high) {
     InterlockedMax(sdfFieldTileBox[5], sdfFieldOrdered(high.z), previous);
 }
 
+// The least distance from the box to an entry's sphere, which bounds the entry's field over the box from below; an
+// unbounded entry may answer anywhere.
+float sdfFieldLeast(float4 sphere, float3 boxLow, float3 boxHigh) {
+    float3 near = max(max((boxLow - sphere.xyz), (sphere.xyz - boxHigh)), 0.0);
+
+    return ((sphere.w < 0.0) ? -SDF_FAR_DISTANCE : (length(near) - sphere.w));
+}
+// How many entries the box keys at or below `cut`, counted by the whole group.
+uint sdfFieldTileCountAtMost(uint cut, uint lane, uint entries, float3 boxLow, float3 boxHigh) {
+    if (lane == 0u) {
+        sdfFieldTileTally = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint index = lane; (index < entries); index += SdfFieldTilePixels) {
+        if (sdfFieldOrdered(sdfFieldLeast(sdfFieldEntries[index * SDF_FIELD_ENTRY_ROWS], boxLow, boxHigh)) <= cut) {
+            uint previous;
+
+            InterlockedAdd(sdfFieldTileTally, 1u, previous);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint tally = sdfFieldTileTally;
+
+    GroupMemoryBarrierWithGroupSync();
+    return tally;
+}
+
 // The field of every entry at p, split in two: the least of the entries of object `own`, and the least of the rest. Each
 // entry is walked as its run of instances in its own frame; one whose sphere cannot beat the least it would join is
 // skipped, and with skipBodies so is a body (sdfFieldEntryIsBody). Distances at or past SDF_FAR_DISTANCE answer nothing.
-void sdfFieldQuery(float3 p, uint own, bool skipBodies, bool overflow, out float ownDistance, out float otherDistance) {
+// The tile's kept entries come first, nearest first, and a query stops at the first whose key cannot beat its best: every
+// later one's cannot either, since the table holds every entry keyed at or below the cut. Only a query whose best is still
+// above the cut then walks the entries past it, up to the tile's threshold, in the same loop (one walk site in the kernel).
+void sdfFieldQuery(float3 p, uint own, bool skipBodies, out float ownDistance, out float otherDistance) {
     ownDistance = SDF_FAR_DISTANCE;
     otherDistance = SDF_FAR_DISTANCE;
 
-    uint count = (overflow ? sdfFieldEntryCount() : sdfFieldTileCount);
+    uint count = min(sdfFieldTileCount, SDF_FIELD_TILE_ENTRIES);
+    uint cut = sdfFieldTileCut;
+    uint total = (count + ((cut < sdfFieldTileThreshold) ? sdfFieldEntryCount() : 0u));
+    float3 boxLow = float3(sdfFieldUnordered(sdfFieldTileBox[0]), sdfFieldUnordered(sdfFieldTileBox[1]), sdfFieldUnordered(sdfFieldTileBox[2]));
+    float3 boxHigh = float3(sdfFieldUnordered(sdfFieldTileBox[3]), sdfFieldUnordered(sdfFieldTileBox[4]), sdfFieldUnordered(sdfFieldTileBox[5]));
 
     [loop]
-    for (uint candidate = 0u; (candidate < count); candidate++) {
-        SdfFieldEntry entry = sdfFieldEntryAt(overflow ? candidate : sdfFieldTileEntries[candidate]);
+    for (uint candidate = 0u; (candidate < total); candidate++) {
+        // A query that leaves no object out has no entry of its own, so only its best of the rest bounds the others.
+        uint bound = sdfFieldOrdered((own == SdfFieldNoObject) ? otherDistance : max(ownDistance, otherDistance));
+        uint index;
+
+        if (candidate < count) {
+            if (sdfFieldTileKeys[candidate] >= bound) {
+                break;
+            }
+            index = sdfFieldTileEntries[candidate];
+        } else {
+            if (bound <= cut) {
+                break;
+            }
+            index = (candidate - count);
+
+            uint key = sdfFieldOrdered(sdfFieldLeast(sdfFieldEntries[index * SDF_FIELD_ENTRY_ROWS], boxLow, boxHigh));
+
+            if ((key <= cut) || (key > sdfFieldTileThreshold)) {
+                continue;
+            }
+        }
+
+        SdfFieldEntry entry = sdfFieldEntryAt(index);
         bool mine = (entry.meta.z == own);
         float best = (mine ? ownDistance : otherDistance);
 
@@ -139,7 +204,6 @@ void sdfFieldQuery(float3 p, uint own, bool skipBodies, bool overflow, out float
         sdfInstanceRunFirst = entry.meta.x;
         sdfInstanceRunEnd = entry.meta.y;
         sdfMapOmitWorldSegments = ((entry.meta.w & SdfFieldWorldSegmentsFlag) == 0u);
-
         SdfHit hit = mapCore(local, SDF_INSTANCE_MASK_ALL, false);
         float distance = ((hit.distance < SDF_FAR_DISTANCE) ? (hit.distance * abs(scale)) : SDF_FAR_DISTANCE);
 
@@ -337,25 +401,83 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupLocal : SV_GroupThreadID,
     // proximity rings and march read.
     float threshold = max(((planeKind != 0u) ? sdfFieldUnordered(sdfFieldTileUpper) : 0.0), (proximity ? (2.0 * proximityReach) : 0.0));
 
+    // The cut: the threshold itself when every entry within it fits the table, else the greatest key at which the entries
+    // at or below it still fit, found by halving the key range with group-wide counts. A tile that shows nothing keeps
+    // no entry. Every count is the group's, so every thread takes the same branches.
+    uint thresholdKey = (tileShows ? sdfFieldOrdered(threshold) : 0u);
+    uint cut = thresholdKey;
+
+    if (tileShows && (sdfFieldTileCountAtMost(cut, lane, entries, boxLow, boxHigh) > SDF_FIELD_TILE_ENTRIES)) {
+        uint low = (sdfFieldOrdered(-SDF_FAR_DISTANCE) - 1u);
+        uint high = thresholdKey;
+
+        // low always fits (it keys below every entry) and high never does.
+        [loop]
+        while ((high - low) > 1u) {
+            uint middle = (low + ((high - low) >> 1u));
+
+            if (sdfFieldTileCountAtMost(middle, lane, entries, boxLow, boxHigh) <= SDF_FIELD_TILE_ENTRIES) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        cut = low;
+    }
+    if (lane == 0u) {
+        sdfFieldTileCut = cut;
+        sdfFieldTileThreshold = thresholdKey;
+    }
+
     if (tileShows) {
         [loop]
         for (uint index = lane; (index < entries); index += SdfFieldTilePixels) {
-            float4 sphere = sdfFieldEntries[index * SDF_FIELD_ENTRY_ROWS];
-            float3 near = max(max((boxLow - sphere.xyz), (sphere.xyz - boxHigh)), 0.0);
+            uint key = sdfFieldOrdered(sdfFieldLeast(sdfFieldEntries[index * SDF_FIELD_ENTRY_ROWS], boxLow, boxHigh));
 
-            if ((sphere.w < 0.0) || ((length(near) - sphere.w) <= threshold)) {
+            if (key <= cut) {
                 uint slot;
 
                 InterlockedAdd(sdfFieldTileCount, 1u, slot);
-                if (slot < SDF_FIELD_TILE_ENTRIES) {
-                    sdfFieldTileEntries[slot] = index;
-                }
+                sdfFieldTileEntries[slot] = index;
+                sdfFieldTileKeys[slot] = key;
             }
         }
     }
     GroupMemoryBarrierWithGroupSync();
 
-    bool overflow = (sdfFieldTileCount > SDF_FIELD_TILE_ENTRIES);
+    // Sort the kept entries by their keys: a bitonic network over the whole table, its unused slots keyed past every
+    // entry.
+    if (sdfFieldTileCount > 1u) {
+        for (uint pad = (sdfFieldTileCount + lane); (pad < SDF_FIELD_TILE_ENTRIES); pad += SdfFieldTilePixels) {
+            sdfFieldTileKeys[pad] = 0xFFFFFFFFu;
+            sdfFieldTileEntries[pad] = 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        for (uint run = 2u; (run <= SDF_FIELD_TILE_ENTRIES); run <<= 1u) {
+            for (uint stride = (run >> 1u); (stride > 0u); stride >>= 1u) {
+                for (uint first = lane; (first < SDF_FIELD_TILE_ENTRIES); first += SdfFieldTilePixels) {
+                    uint second = (first ^ stride);
+
+                    if (second > first) {
+                        bool ascending = ((first & run) == 0u);
+                        uint firstKey = sdfFieldTileKeys[first];
+                        uint secondKey = sdfFieldTileKeys[second];
+
+                        if ((firstKey > secondKey) == ascending) {
+                            uint firstEntry = sdfFieldTileEntries[first];
+
+                            sdfFieldTileKeys[first] = secondKey;
+                            sdfFieldTileKeys[second] = firstKey;
+                            sdfFieldTileEntries[first] = sdfFieldTileEntries[second];
+                            sdfFieldTileEntries[second] = firstEntry;
+                        }
+                    }
+                }
+                GroupMemoryBarrierWithGroupSync();
+            }
+        }
+    }
 
     // The pixel's queries, one walk a step: the visible surface and its march into its own object while the proximity
     // view shows, then the plane's point, or its four taps for the gradient.
@@ -377,7 +499,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupLocal : SV_GroupThreadID,
         float ownDistance;
         float otherDistance;
 
-        sdfFieldQuery(query, ((phase == 0u) ? own : SdfFieldNoObject), ((phase == 0u) && (passGroup.debugOptions.y <= 0.0)), overflow, ownDistance, otherDistance);
+        sdfFieldQuery(query, ((phase == 0u) ? own : SdfFieldNoObject), ((phase == 0u) && (passGroup.debugOptions.y <= 0.0)), ownDistance, otherDistance);
         if (phase == 0u) {
             float intersection = max(ownDistance, otherDistance);
             bool done = false;

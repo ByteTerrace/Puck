@@ -39,7 +39,7 @@ the debug world does not hold.
 The main view's rows are `world.gpu-timing` at the stage with the camera
 standing and the route's chapter means moving; the others are the route's.
 The `views-probes`, `surface` and `resolve` rows are readings of the kernels
-before steps 1, 3 and 5 changed them, and none has been read since.
+before steps 1 and 2 and the reconstruction changed them, and none has been read since.
 
 Ink's share is taken from shading, where the outline it replaced read its
 neighbours. Its row is the difference `SDF_VIEWS_OMIT_INK` makes
@@ -62,29 +62,32 @@ Per-pixel storage of the main view at 2560 by 1440 (`host.memory families 0`):
 |---|---|---|---|
 | Stationary window (`historyWindow`) | 127 by arithmetic | 250 | A colour word a phase and an air word (`SdfWorldPackage.HistoryWindowWords`), [below](#reconstruction) |
 | Probe records (`viewsProbes`) | 64 by arithmetic | 80 | A cell of four pixels a side with interpolation, as built |
-| Probe histories (`viewsProbeHistory`, `glassProbeHistory`) | 30 each, two copies, by arithmetic | 60 | One world-space cache a residency in place of a history a view |
-| Glass pool (sums and image) and tiles | 19 at the pool's floor and 297 with glass over every tile, by arithmetic, and 64 for the glass lookup's records | 40 | A slot for each tile the view's glass can cover ([step 8](#the-steps)); the lookup's records by coverage are step 8's open part |
+| Probe history (`viewsProbeHistory`) | 30, two copies, by arithmetic | 60 | One world-space cache a residency in place of a history a view; the glass lookup's history is the glass pool's |
+| Glass pool (sums, image, the glass lookup's records and history), tiles and arguments | 8 at the pool's floor, 81 with glass over a tenth of the tiles and 392 over every tile, by arithmetic | 40 | A slot for each tile the view's glass can cover ([step 8](#the-steps)), shrunk once the glass leaves |
 | History surface and colour | 141 by arithmetic | 120 | Three words a pixel (`SdfWorldPackage.HistorySurfaceWords`) in two copies; the transport is no longer accumulated |
-| Visibility records, mesh target and depth | 197 by arithmetic | 150 | The target's draw and triangle as two integer words and its distance from the depth ([step 8](#the-steps)) |
+| Visibility records, mesh target and depth | 211 by arithmetic, the barycentric plane's 14 included | 150 | The target's draw and triangle as two integer words and its distance from the depth ([step 8](#the-steps)) |
 | Lit images, sky runs, transport, reactivity, filter | 267 by arithmetic, the samples' air included | 200 | Sky runs at half size; a temporal view keeps no lit image of the output extent, since the composite reads the history colour |
 | The root's frame (`main`) | 230 | 60 | The stages are gone with the one placement pass; what is left is one published image a frame in flight |
-| **Total** | **about 1,130 for the main view by arithmetic, the glass pool at its floor** | **under 1,000** | |
+| **Total** | **about 1,025 for the main view by arithmetic, the glass pool at its floor** | **under 1,000** | |
 
 The arithmetic is each storage's declared bytes a pixel at 2,560 by 1,440
 (3,686,400 pixels, 57,600 tiles of 8 by 8) times its instances: one for a
 retained storage, two for history, three for the view's published `color`. The
-glass pool holds a slot of `SdfWorldPackage.GlassSlotWords` and
-`GlassImageSlotWords` words, 5,384 bytes, for each tile the view's glass can
-cover, and the glass tiles four words a tile: at the pool's floor of a sixteenth
-of the tiles (3,600 slots) that is 19 MiB, about 5 bytes a pixel, and with glass
-over every tile 297 MiB, 84 bytes a pixel; a bound of a tenth of the tiles, fitted
-at twice itself, holds 12,600 slots, 66 MiB. With the pool at its floor the view's
-own storages sum to about 322 bytes a pixel, 1,130 MiB; the window, the history
-surface and the lit image of the output extent held 96 more, 337 MiB, before
-[the reconstruction below](#reconstruction). Reaching 1,000 MiB, about 291 bytes
-a pixel, takes the remaining rows' steps: the target as integer words (8) and the
-sky runs at half size (24), with the glass lookup's records by coverage (18) as
-room beside them.
+glass pool holds, for each tile the view's glass can cover, a sums slot
+(`SdfWorldPackage.GlassSlotWords`, 4,616 bytes), an image slot
+(`GlassImageSlotWords`, 768), the lookup's records for the tile's four cells
+(`ViewsProbeWords` each, 1,168) and their history in two copies
+(`ViewsProbeHistoryWords` each, 544): 7,096 bytes a slot. The glass tiles hold
+seven words a tile (1.5 MiB) and the arguments three (0.7 MiB). At the pool's
+floor of one step, a sixty-fourth of the tiles (900 slots), that is 8 MiB, about 2
+bytes a pixel; a bound of a tenth of the tiles, fitted at twice itself in whole
+steps, holds 11,700 slots, 81 MiB; and glass over every tile 392 MiB. Before the
+pool, the glass held 460 MiB whatever was in view. With the pool at its floor the
+view's own storages sum to about 292 bytes a pixel, 1,025 MiB; the window, the
+history surface and the lit image of the output extent held 96 more, 337 MiB,
+before [the reconstruction below](#reconstruction). Reaching 1,000 MiB, about 284
+bytes a pixel, takes the remaining rows' steps: the target as integer words (8)
+and the sky runs at half size (24).
 
 ## Where the time goes
 
@@ -277,12 +280,12 @@ only some pixels need lies in a pool, not in every pixel's record.
 
 | Input | Resolved by | Record |
 |---|---|---|
-| Indirect light and traced-light visibility | `views-probes` | A slot: blended cubes, the lights' agreement, the lights the corners disagree on (`sdf-views-probes.hlsli`) |
+| Indirect light and traced-light visibility | `views-probes` | A slot: blended cubes, the corners' total weight, and the occluded traced lights (`sdf-views-probes.hlsli`) |
 | Lights that reach a sample | `views-filter`, by cluster | A list of light indices a cluster, any count |
 | Shadow visibility | `surface`, after a classification by each layer's block bounds, which the shadow upload reduces (`sdfMeshShadowClass`) | The record's shadow word |
 | The reflected scene on screen | `views-reflections`, in a reflecting temporal view | Four words a cell of one ray: the colour its mirror ray reached in the preceding frame's history colour with the air the composite added there, the shares the screen and the open sky answer, and the representative's tangent plane, by which views blends the cells about a pixel (`passes/sdf-views-reflections.hlsli`) |
 | The reflected environment | The environment node | A prefiltered map, one lookup a roughness |
-| Reconstruction's sample (motion, air) | The views pass's epilogue for the air, the surface pass for motion | One record a render pixel; the air is built (`SdfWorldPackage.SampleAir`), motion is step 6 |
+| Reconstruction's sample (motion, air) | The views pass's epilogue for the air, the surface pass for motion | One record a render pixel; the air is built (`SdfWorldPackage.SampleAir`), motion is step 5 |
 
 Indirect light is the first input built this way. Before it, 1.6 ms of the
 views pass at the stage was the code that read a gather's sixteen corners,
@@ -389,34 +392,31 @@ history colour's only writer.
 
 ### Lights at a city's scale
 
-The lights table holds `SdfLights.MaxLights` records, and every structure that
-selects lights is a mask of that many bits: a view's (`SdfWorldPackage.LightMask`),
-a tile's (`SdfWorldPackage.ShadeTileLightWords`), a probe's traced lights
-(`SdfMeshIrradianceProbe.LightWords`) and a slot's agreement. The resident
-screens' and emitter faces' face lights share the table after the frame's own
-(`SdfWorldTables.Lights`), so a slot past it lights nothing
-(`sdf.screens.face-lights-dropped`) and this replacement lifts their bound too.
-Cost follows the lights a tile keeps, which is the right shape, but nothing can
-name a light past the table. The replacement, in the order that keeps each step
-runnable:
+The lights table (`SdfLights`), the shadow selection (`WorldShadowAllocator`,
+`WorldShadowSelection`) and the resident screens' and emitter faces' face lights
+(`SdfWorldTables.Lights`) grow to any count without fixed-width masks:
 
-1. **Lists for the walk.** The filter pass writes each cluster's lights as
-   indices into a list buffer (a count and an offset a cluster, the entries
-   packed after a prefix sum, as `views-bins` does for tiles); the walk reads
-   the list. Clusters split a tile by depth, as the tile's two boxes do
-   (`sdfViewsTileLights`). The table grows to any size, and a cluster pays for
-   its own lights.
-2. **Selection ahead of the tiles.** At 500 lights a tile cannot test every
-   light. The host bins lights into a world grid as it stages them
-   (`SdfLightSelection`), and a tile tests the lights of the cells its boxes
-   meet.
-3. **Traced visibility without a bit a light.** A probe keeps the nearest
-   traced lights by index with a visibility each, and a slot's agreement
-   becomes the same list. A light past the list is unoccluded there and named
-   in the counters, never dropped silently
+1. **Lists for the walk.** The filter pass (and the unsplit views kernel in its
+   own group) writes each depth-split 8×8 cluster's lights as indices (`SdfLightList`,
+   packed into the view's light-index pool after a group prefix sum via
+   `Shared/prefix-sum.hlsli`); opaque and glass walks iterate the list directly,
+   with glass compacting its 8×8 tile's reaching lights below `frameLightCount`
+   (`sdfGlassTileLights`).
+2. **Selection ahead of the tiles.** As the host packs `SdfWorldTables.Lights`,
+   `SdfLightGrid` bins static and dynamic ranged lights into a bounded 3D CSR
+   world grid (`BoxCells3`), keeping directional, slot-carried and wide fill
+   lights in a global prefix; each tile tests only the global prefix and the
+   cells its boxes meet (`lights-dropped` and `cluster-lights` on
+   `sdf.world$views-filter`).
+3. **Traced visibility without a bit a light.** Each probe keeps up to
+   `SdfMeshIrradianceProbe.TracedLights` (16) nearest traced lights by index
+   with a visibility bit each, leaving any reaching light past the list
+   unoccluded and counted (`sdf.mesh-gi.traced-lights-overflow`), and each
+   lookup slot stores `allWeight` plus up to `SdfViewsProbeListedLights` (12)
+   occluded traced lights (`lights-rounded` on `sdf.world$views-probes`)
    ([the light lists decision](illumination.md#5-light-lists-area-lights-and-budgeted-local-shadows)).
-4. **Local shadows** for spot lights (headlights) from the budgeted atlas the
-   same decision describes.
+4. **Local shadows** (still to build) for spot lights (headlights) from the
+   budgeted atlas the same decision describes.
 
 ### Nested views by their footprint
 
@@ -482,22 +482,7 @@ pass's cost. Then the time:
    about 68 MiB at 2560 by 1440 by a reading of 21 MiB at 1280 by 900, and no
    cell shows in the hall or along the walk into it. Check, in the quiet
    window: `views-probes` under 0.8 ms at the stage and moving.
-2. **Light lists.** As above, as one change: a list in place of a tile's mask
-   moves nothing while the tile's test still fills a mask of the table's
-   width in group memory (`sdfViewsLightTile`), so the lists land with the
-   host's grid, which hands a tile the lights of the cells its boxes meet.
-   What holds the width today, each to be replaced in that change: the pass
-   block's `lightMask` and `SdfLightSelection`'s `UInt128`; a tile's eight
-   words (`SdfWorldPackage.ShadeTileLightWords`) and the walk's mask words
-   (`SdfLightWalk`); the unsplit kernels' group masks; a probe's four words of
-   traced bits and a slot's agreement (`SdfMeshIrradianceProbe.LightWords`,
-   `sdfMeshLightAgreement`); and the document's bound, the shadow
-   allocator's and the selection's fixed arrays (`WorldDefinitionValidator`,
-   `WorldShadowAllocator`, `WorldShadowSelection`). Check: the walk's visits
-   a pixel are unchanged in the debug world; `SdfLights.MaxLights` is gone; a
-   row of 512 point lights renders with each cluster's list holding only its
-   own.
-3. **The shadow classes' time.** A receiver's shadow is classified before it is
+2. **The shadow classes' time.** A receiver's shadow is classified before it is
    filtered ([the reference](../rendering/sdf/reference/shading-ao-shadows.md#shadows),
    `sdfMeshShadowClass`): each layer pair keeps, for every block of 32 texels a
    side, the layer's fitted plane and the least and greatest depth off it over
@@ -516,7 +501,7 @@ pass's cost. Then the time:
    `shadows` line, whose `blocks…in…` counts say how many blocks each entry
    reduced in how many dispatches, beside the pass's measured time under a
    turning sun.
-4. **A prefiltered environment, if its share is the environment's.** The
+3. **A prefiltered environment, if its share is the environment's.** The
    environment node writes the reflected sky, its panels included, at a few
    roughness levels; views takes one lookup. Read first what
    `SDF_VIEWS_OMIT_REFLECTION` removes, since the switch also compiles out the
@@ -532,7 +517,7 @@ pass's cost. Then the time:
    edge is then as sharp as a map texel, about three degrees, where views
    evaluates it exactly today, so a sky that authors panels keeps the loop
    for a mirror. Check: `SDF_VIEWS_OMIT_REFLECTION` removes under 0.4 ms.
-5. **The reflection pass's time.** `views-reflections` traces one mirror ray a
+4. **The reflection pass's time.** `views-reflections` traces one mirror ray a
    2 by 2 block of the render extent where the device table asks for half
    (`reflections { cell: 2 }`), its representative turning through the block's
    pixels, marched through the pyramid pass's nearest-depth chain
@@ -545,7 +530,7 @@ pass's cost. Then the time:
    bounded thickness, would skip more. Check, in the quiet window:
    `views-reflections` under 0.5 ms in the hall, and its `texels.written` and
    `march.steps` counts.
-6. **Motion in the sample record.** The history surface holds three words and
+5. **Motion in the sample record.** The history surface holds three words and
    the window nine ([reconstruction](#reconstruction)); the resolve reads one
    sample's air a pixel and no air in its tile. What is left: each render
    pixel's motion is written where the hit is resolved (the surface pass reads
@@ -564,47 +549,61 @@ pass's cost. Then the time:
    route shows each seat's view in its rect with `main$place$1` at one
    dispatch, on both backends.
 8. **Glass storage by coverage**, the mesh target as integer words, and one
-   published image a frame in flight. The glass is built: its sums and image are
-   a pool with a slot for each tile the view's glass can cover
-   (`ShaderPipelineCountBasis.GlassTiles`, `SdfGlassPool`), and the raster draws
-   with no attachment.
-   - The raster claims a tile's slot as it first writes in the tile, once a wave
-     for each tile the wave's lanes share (`sdfGlassClaimSlot` in
+   published image a frame in flight. The glass is built: its sums, its image
+   and the glass lookup's records and history are one pool with a slot for each
+   tile the view's glass can cover (`ShaderPipelineCountBasis.GlassTiles`,
+   `SdfGlassPool`), and the raster draws with no attachment.
+   - The raster claims a tile's slot as it first writes in the tile, each lane
+     for itself, so no lane depends on another's broadcast (`sdfGlassClaimTile` in
      `frame/sdf-glass.hlsli`): a wait-free insertion into an open-addressed
      table, walking from the slot the tile's hash names and taking the first
      free one by a compare-exchange of its owner word, so every claimant of one
      tile stops at the same slot, no lane waits on another, and no slot is spent
-     but by the tile that owns it. The tile's slot word names the slot; the clear
-     zeroes the listed tiles' slots and slot words; the probe lookup, the
-     shading pass and every reader of the sums and the image address a pixel
-     through it.
+     but by the tile that owns it. The owner words lie in a dense run before the
+     slots' sums, so a walk reads its neighbours from one cache line. The walk is
+     bounded at 128 slots (`SdfGlassClaimProbes`), twice the longest run a linear
+     walk meets in the largest pool at most half full; a tile it refuses takes a
+     refused slot word, which stops every later claimant of it at once, and shows no glass that frame
+     (`tiles-unslotted`). A pool of every tile the grid holds names each tile's
+     own slot and walks nothing. The tile's slot word names the slot; the clear
+     keeps it as the tile's previous slot word, then zeroes the listed tiles'
+     owners, runs and slot words; every reader of the pool addresses a pixel
+     through the slot word, and a new per-pixel storage joins the pool by its
+     count (`SdfWorldPackage.PerGlassSlot`) and its address
+     (`sdfGlassSlotPixelWord`), with no change to the claim or the clear.
    - The host bounds, as it prepares each render, the tiles the frame's glass
      can write in: each kept glass draw's box clipped to the near plane and
      bounded in the image (`CameraSnapshot.TryBound`), the parts' tiles united
-     at the grid the frame records at (`SdfGlassPool.TilesAt`). The capacity is
-     held at twice the bound and grown once the bound passes three quarters of
-     it. It shrinks to fit a bound below a quarter of it only while the device's
-     pool stands past its limit (`SdfResidencySelector.Excess`), the signal a
-     view's allocation ceiling shrinks under, since a larger pool costs nothing
-     until the device needs its bytes. It stays within a floor of a sixteenth of
-     the tiles (`SdfWorldPackage.GlassPoolFloorDivisor`) and all of them. A move
-     rebuilds the graph beside the installed one, which keeps rendering
+     at the grid the view last recorded at, which its opaque mesh pass notes
+     every frame. The capacity is fitted to twice the bound in steps of a
+     sixty-fourth of the grid's tiles (`SdfWorldPackage.GlassPoolFloorDivisor`),
+     one step at the least and every tile at the most, grown once the bound
+     passes half of it and shrunk once it has stood below a quarter
+     for `SdfGlassPool.ShrinkRenders` decisions, about a second. A move rebuilds
+     the graph beside the installed one, which keeps rendering and is not held
      (`IShaderPipelineStorageCounter.PreferredRevision`); the new graph carries
-     the history and the storages whose size did not change.
-     A frame whose bound exceeds the installed pool holds the view's last image
-     until a pool that holds it installs (`IShaderPipelineStorageCounter.Renders`),
-     and the check that holds it grows the pool when the bound at the frame's grid
-     is past it, so no tile goes without a slot and a grid that grows under the
-     glass cannot hold every frame after it.
+     the history and the storages whose size did not change. The first graph is
+     fitted to the latest decision, or is one step where none is made, and a view
+     whose program loses its glass forgets its decisions. A frame whose glass
+     outgrows the installed pool's headroom before the grown graph lands renders
+     with only its refused tiles missing glass, a local miss of a frame or two
+     rather than a held view.
    - The glass target and depth are gone: the layer list's first entry names the
      nearest visible front face, and the passes after the raster take its
      distance from its triangle's plane along the pixel's ray
-     (`frame/sdf-glass-front.hlsli`).
-   - Open: the glass lookup's records (64 MiB) and history (30 MiB) still cover
-     every tile. The lookup gathers over groups of cells with a ring about each,
-     so serving pooled tiles takes a lookup that walks the listed tiles, and its
-     slot layout waits on the light lists' change to a slot's agreement
-     ([lights at a city's scale](#lights-at-a-citys-scale)).
+     (`frame/sdf-glass-front.hlsli`). The layer key holds a 22-bit distance code
+     (four millionths of the distance: 0.04 mm at 10 m), a 22-bit draw and a
+     20-bit triangle; a face of a draw past the first four million or a triangle
+     past a mesh's first million absorbs but takes no entry. A per-frame dense
+     index of the glass draws' faces would lift that limit and is not built.
+   - The glass lookup runs a group for each block of four by four tiles the
+     glass tiles pass listed (a group's eight by eight cells), from the
+     arguments' last record, so it costs the blocks the glass covers. Its
+     records and history are numbered by slot (`sdfViewsProbeRecordAt`,
+     `sdfProbeHistoryEntryAt`): a cell of a tile no slot holds has no record and
+     writes nothing, and the preceding render's entry is found at the slot its
+     tile's previous slot word names, an entry another tile wrote there since
+     answering as any stale entry does (`passes/sdf-probe-history.hlsli`).
    The mesh target holds the draw and the triangle as floats beside the
    distance and the forward depth, and the two cannot share one word: each runs
    to 2^24 (`SdfMeshRegion.MaxDraws`, `SdfMesh.MaxTriangles`). As two integer words
@@ -614,24 +613,29 @@ pass's cost. Then the time:
    stage; the bay's glass unchanged in a presented burst turning toward it; and
    `world.counters gpu pass sdf.world$glass-tiles` reading `slots` at about twice
    the glass's tiles, `slots-claimed` at the tiles it wrote in and
-   `tiles-unslotted` at zero, with `world.counters sdf.glass`'s `holds` rare
-   against its `grows`.
-9. **Read what the slots give up.** A slot lists at most eight lights its
-    corners disagree on, and the pool holds one extra slot a cell. The lookup
-    counts the lights rounded and the groups that kept no extra
-    (`lights-rounded` and `groups-without-extras` on
+   `tiles-unslotted` at zero outside the frames just after
+   `world.counters sdf.glass` counts a grow.
+9. **Read what the slots give up.** A slot lists at most twelve occluded
+    traced lights (`SdfViewsProbeListedLights`), and the pool holds one extra
+    slot a cell. The lookup counts the lights rounded and the groups that kept
+    no extra (`lights-rounded` and `groups-without-extras` on
     `world.counters gpu pass sdf.world$views-probes`). A slot lists only the
-    traced lights that can light a pixel reading it (`sdfViewsProbesStoreSlot`),
-    which took the hall's `lights-rounded` from 3.3 million a frame to 35. Check:
-    both read zero over the route, or the list and the pool grow.
+    occluded traced lights that can light a pixel reading it
+    (`sdfViewsProbesStoreSlot`). Check: both read zero over the route, or the
+    list and the pool grow.
 
 ## The invariant the slots rest on
 
 A views kernel reads only its pixel's slot, and a slot holds the answer the
-corners would give: its cubes are `sdfMeshProbeCube`'s, its agreement
-`sdfMeshLightAgreement`'s, and every light whose bit is in "any" and not in
-"all" is in its list with `sdfMeshLightVisibility`'s share. One function writes
-a slot (`sdfViewsProbesStoreSlot`) and the views kernels include no reader of a
-corner, so a slot cannot disagree with a second path. The guarantee stops at
-the two limits the last step counts: a light past the list is rounded to seen or
-unseen, and a group of cells past the pool reads its representatives' slots.
+corners would give: its cubes are `sdfMeshProbeCube`'s, its `allWeight` is the
+sum of the answering corners' weights (`sdfMeshProbeTotalWeight`), and every
+reaching traced light whose visible corner weight (`sdfMeshLightVisibleWeight`)
+is less than `allWeight` is in its list with its visible share (`0` when wholly
+occluded, `(0, 1)` when the corners disagree), while any unlisted light is
+unoccluded (`1`). One function writes a slot (`sdfViewsProbesStoreSlot`) and the
+views kernels include no reader of a corner, so a slot cannot disagree with a
+second path. The guarantee stops at the two limits the last step counts: a
+traced light past a probe's list (`sdf.mesh-gi.traced-lights-overflow`) is
+unoccluded at that probe, a slot past `SdfViewsProbeListedLights` rounds a
+partially occluded light to seen or unseen (`lights-rounded`), and a group of
+cells past the pool reads its representatives' slots.

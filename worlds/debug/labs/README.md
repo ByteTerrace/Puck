@@ -35,6 +35,7 @@ stands at its right, so a bay holds one door; once every bay but the tree's
 | `lab-seating` | 1 | [seating.puck](seating.puck) | yes |
 | `lab-climbing` | 2 | [climbing.puck](climbing.puck) | yes |
 | `lab-light` | 3 | [light.puck](light.puck) | yes |
+| `lab-lights` | 3.5, staggered | [lights.puck](lights.puck) | yes |
 | `lab-surface` | 4 | [surface.puck](surface.puck) | yes |
 | `lab-formation` | 4.5, staggered | [formation.puck](formation.puck) | yes |
 | `lab-moth` | 5 | [moth.puck](moth.puck) | yes |
@@ -187,6 +188,22 @@ reaches another's:
 Places: `hero` on the plaza and `light-<room>` 3 m before each doorway. The
 night room and the haze hall settle only once the irradiance volume has
 converged; read `world.exposure`'s `camera=` there before judging.
+
+### Lights
+
+[lights.puck](lights.puck): one straight avenue of 512 point lights spaced every
+0.5 m across 255.5 m of neutral studio floor (`x = -127.75..127.75`, `z = -6`),
+grouped into 16-lamp colour bands (amber, warm gold, mint, ice blue) under a
+held midnight sky (`labHours.day = 0.0`). Each lamp's 450-lumen range reaches
+only its own ~8 m stretch, so the host's `SdfLightGrid` bins the row across 32
+cells and each depth-split 8×8 cluster lists only the ~17 local lamps whose
+spheres meet its box (`cluster-lights` and `lights-dropped` on
+`world.counters gpu pass sdf.world$views-filter`).
+
+`lights.look center|west|east|row` frames a band square on or sights down the
+whole 512-lamp avenue from the west end (`row`), separating near, middle and far
+depth clusters; `view.override camera auto` hands the chase camera back. Places:
+`hero`, `lights-west`, `lights-east`, `lights-row`.
 
 ### Surface
 

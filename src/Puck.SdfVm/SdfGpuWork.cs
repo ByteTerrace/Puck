@@ -97,6 +97,12 @@ public interface ISdfGpuWorkClient : IDisposable {
     /// <param name="job">The taken job.</param>
     /// <returns>The description; by default the job's type name.</returns>
     string Describe(object job) => job.GetType().Name;
+    /// <summary>Names a taken job's kind in a constant word, which the service's report of a unit of its work that ran
+    /// past the time a wait handed it adds to the client's name (<see cref="Puck.Abstractions.Waiting.WaitService.Doing"/>),
+    /// so the report names the work that ran over.</summary>
+    /// <param name="job">The taken job.</param>
+    /// <returns>The kind, one of a few constants; by default <see langword="null"/>, which names the client alone.</returns>
+    string? KindOf(object job) => null;
 
     /// <summary>Gets the bytes of the client's own buffers that outlive a job (its tables and caches), by the memory
     /// they live in. A slot's buffers are the service's (<see cref="SdfGpuWorkRecording.HostBuffer"/>) and are not
@@ -108,62 +114,42 @@ public interface ISdfGpuWorkClient : IDisposable {
 /// <summary>What a completed job of the background GPU work copied back (<see cref="ISdfGpuWorkClient.Complete"/>): the
 /// slot's readback, which its client reads and then releases, on any thread, giving the slot back to the service. The
 /// release is the client's acknowledgement: the slot's next job is taken only after it.</summary>
-public sealed class SdfGpuWorkReadback {
-    private readonly object m_gate = new();
-    private readonly SdfGpuWork m_owner;
+public readonly struct SdfGpuWorkReadback {
+    private readonly SdfGpuWork.SlotReadback? m_slot;
+    private readonly long m_generation;
 
-    private bool m_released;
-    private IGpuReadbackBuffer? m_buffer;
-
-    // A new token for each job, never reset or handed out again. An old holder cannot release a later job.
-    internal SdfGpuWorkReadback(SdfGpuWork owner, int slot, IGpuReadbackBuffer? buffer, int length, double? gpuSeconds) {
-        m_owner = owner;
-        Slot = slot;
-        m_buffer = buffer;
+    internal SdfGpuWorkReadback(SdfGpuWork.SlotReadback slot, long generation, int length, double? gpuSeconds) {
+        m_slot = slot;
+        m_generation = generation;
         Length = length;
         GpuSeconds = gpuSeconds;
     }
 
     /// <summary>Gets the slot the job ran in, from zero to <see cref="SdfGpuWork.SlotCount"/>.</summary>
-    public int Slot { get; }
+    public int Slot => (m_slot?.Index ?? 0);
     /// <summary>Gets the bytes the job copied back.</summary>
     public int Length { get; }
     /// <summary>The submission's GPU timestamp duration in seconds, held to the wall time the job was in flight
     /// (<see cref="SdfGpuWorkBudget.MeasuredWithin"/>), or null on a queue without timestamps.</summary>
     public double? GpuSeconds { get; }
 
-    internal bool Released { get { lock (m_gate) { return m_released; } } }
-
     /// <summary>Copies the bytes the job copied back into <paramref name="destination"/>; valid until
     /// <see cref="Release"/>.</summary>
     /// <param name="destination">The bytes to fill, at least <see cref="Length"/> long.</param>
     /// <exception cref="InvalidOperationException">The readback was released.</exception>
     public void Read(Span<byte> destination) {
-        lock (m_gate) {
-            if (m_released) { throw new InvalidOperationException(message: "A released readback is no longer the client's to read."); }
-            if (Length > 0) { m_buffer!.Read(destination: destination[..Length]); }
-        }
+        if (m_slot is null) { throw new InvalidOperationException(message: "A released readback is no longer the client's to read."); }
+        m_slot.Read(destination: destination, generation: m_generation, length: Length);
     }
     /// <summary>Gives the slot back to the service, once its client has read what it needs.</summary>
     /// <exception cref="InvalidOperationException">The readback was released already.</exception>
     public void Release() {
-        lock (m_gate) {
-            if (m_released) { throw new InvalidOperationException(message: "A background GPU job's readback is released once."); }
-            Revoke();
-        }
+        if (m_slot is null) { throw new InvalidOperationException(message: "A background GPU job's readback is released once."); }
+        m_slot.Release(generation: m_generation);
     }
 
     // A failed completion did not accept ownership. Serialize revocation with any read it started before throwing.
-    internal void Revoke() {
-        lock (m_gate) {
-            m_buffer = null;
-            m_released = true;
-            Monitor.PulseAll(obj: m_gate);
-        }
-        m_owner.Wake();
-    }
-    // There is no disposable event for a late release to race. The condition and the buffer share one gate.
-    internal void WaitReleased() { lock (m_gate) { while (!m_released) { Monitor.Wait(obj: m_gate); } } }
+    internal void Revoke() => m_slot?.Revoke(generation: m_generation);
 }
 /// <summary>A slot of the background GPU work a client records one job into (<see cref="ISdfGpuWorkClient.Record"/>),
 /// valid only during that call: its index, which a client's own per-slot resources follow, and its open command
@@ -284,8 +270,10 @@ public sealed class SdfGpuWorkDeferredException : Exception {
 /// slot it did not take.</para>
 /// <para>Invariant: a job's completion wakes the host's wait. One door submits a job (the service's own submit), and it
 /// asks the slot's fence for the wake as it does, so a job cannot be in flight without one; the wake may come early or
-/// twice, and a step reads the fences either way. It stops at the host: a thread that never paces (a host with no
-/// pacer wait, a swap chain's own wait or a blocked present) steps the work at its frame's pumps alone.</para>
+/// twice, and a step reads the fences either way. It stops at the host: a thread that never paces in a serviced wait
+/// (<see cref="HostWaits.Pace"/>, or <see cref="HostWaits.PaceOn"/> on Direct3D 12's frame-latency waitable; not Vulkan's
+/// present wait, which has no handle, nor a blocked present) steps the work at its frame's pumps alone, and a job taken
+/// at a pump reaches the queue only with the frame's batch.</para>
 /// <para>Invariant: a job's resources retire only after the device timeline passes their last use. Admission
 /// requires the tables' frame queue, so its checkpoint covers every background submission too. Pending copies remain
 /// explicit holds in the tables' retirement door. Ring-slot rewrites independently wait the jobs reading that slot
@@ -404,9 +392,12 @@ public sealed class SdfGpuWork : IDisposable {
 
     private readonly Slot[] m_slots = new Slot[SlotCount];
     private readonly List<ISdfGpuWorkClient> m_clients = [];
+    // What each client's units lately took, in the clients' order (m_clients).
+    private readonly List<ClientUnits> m_units = [];
 
     private readonly IGpuTimestampPool? m_timestamps;
     private readonly string m_name;
+    private readonly string m_debugLabel;
 
     // The registration that has the recording thread step the work while it waits between frames, and whose signal a
     // job's fence, a client's offer and a released readback set. Made at the first step, on the thread that steps.
@@ -480,6 +471,7 @@ public sealed class SdfGpuWork : IDisposable {
 
         m_gpu = device.Services;
         m_name = name;
+        m_debugLabel = $"{name} gpu-work";
         m_time = (selector?.Time ?? device.Time);
         m_budget = (selector?.Work ?? new SdfGpuWorkBudget(time: m_time));
         m_turn = m_budget.Join(name: name);
@@ -494,6 +486,7 @@ public sealed class SdfGpuWork : IDisposable {
             m_slots[slot] = new Slot(
                 Commands: scope.Own(created: gpu.CommandPoolFactory.Create(name: new GpuObjectName(index: slot, owner: name, part: "gpu-work"))),
                 Fence: scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence()),
+                Lease: new SlotReadback(index: slot, owner: this),
                 Times: scope.Own(created: gpu.BufferFactory.CreateReadback(name: new GpuObjectName(detail: "times", index: slot, owner: name, part: "gpu-work"), sizeBytes: (2 * sizeof(ulong))))
             );
         }
@@ -511,6 +504,19 @@ public sealed class SdfGpuWork : IDisposable {
     /// (<see cref="SdfGpuWorkBudget.OwedFrameSeconds"/>), which a client that cuts such jobs ahead of their take sizes them
     /// to. Safe to read from any thread.</summary>
     public double OwedAllowanceSeconds => m_budget.OwedFrameSeconds;
+    /// <summary>Gets the frames the presentation has passed (<see cref="SdfGpuWorkBudget.FramesPassed"/>), by which a
+    /// client counts the frames a job's round trip spans. Safe to read from any thread.</summary>
+    public long FramesPassed => m_budget.FramesPassed;
+    /// <summary>Gets the most host payload bytes the presentation's background uploads may stage now
+    /// (<see cref="SdfGpuWorkBudget.UploadAllowance"/>), which payload a frame's own upload carries for background work
+    /// (the probe scenes' words) is taken within. Safe to read from any thread.</summary>
+    public int UploadAllowance => m_budget.UploadAllowance;
+    /// <summary>Charges host payload bytes staged for background work outside a job (<see cref="UploadAllowance"/>) to the
+    /// presentation's upload budget.</summary>
+    /// <param name="bytes">The bytes staged.</param>
+    public void ChargeUpload(long bytes) {
+        if (bytes > 0L) { m_budget.ChargeUpload(bytes: bytes); }
+    }
 
     /// <summary>Weighs the service's draw on the presentation's budget by its residency's share of the display's pixels
     /// (<see cref="SdfGpuWorkBudget.Weigh"/>): two services that both have work divide the budget by their weights.</summary>
@@ -523,6 +529,7 @@ public sealed class SdfGpuWork : IDisposable {
         ArgumentNullException.ThrowIfNull(argument: client);
         ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
         m_clients.Add(item: client);
+        m_units.Add(item: new ClientUnits(client: client));
     }
     /// <summary>Answers every job whose submission completed, then fills every free slot with the clients' next jobs while
     /// the budget allows and the tables' World set may be bound outside a frame
@@ -734,7 +741,10 @@ public sealed class SdfGpuWork : IDisposable {
     private Stop Step(SdfWorldTables tables, TimeSpan? within) {
         m_pumps++;
         Volatile.Write(location: ref m_woken, value: 0);
-        Poll();
+
+        var began = m_time.GetTimestamp();
+
+        Poll(within: within);
         if (m_clients.Count == 0) {
             Rest(resting: true, tables: tables);
             return Stop.None;
@@ -743,9 +753,11 @@ public sealed class SdfGpuWork : IDisposable {
         var stop = Stop.None;
 
         m_refillRested = false;
-        if (tables.BindsBackgroundWork) { stop = Refill(budgeted: !m_driven, tables: tables, within: within); } else { m_unbound++; }
+        // What the completions left of the time the host handed this step is what the refill may spend.
+        if (tables.BindsBackgroundWork) { stop = Refill(budgeted: !m_driven, tables: tables, within: (within - m_time.GetElapsedTime(startingTimestamp: began))); } else { m_unbound++; }
         Rest(resting: ((stop == Stop.None) && m_refillRested), tables: tables);
-        ReleaseIdle();
+        // Giving buffers back destroys device objects, a unit of unknown length the frame's own pump takes instead.
+        if (within is null) { ReleaseIdle(); }
         return stop;
     }
     // Whether the latest refill ended with nothing it could take: every client declined with no deferral pending, or
@@ -819,6 +831,11 @@ public sealed class SdfGpuWork : IDisposable {
     public void StopClients() {
         foreach (var client in m_clients) { client.Stop(); }
     }
+    /// <summary>Ends the service's registration on the host's waits, for work whose tables were parked or released and
+    /// wait in the device's retirement: it neither wakes the thread nor keeps the work reachable through the thread's
+    /// registry until they are disposed. A pump afterward does not register it again. Callable on any thread, and again
+    /// after <see cref="Dispose"/>, which ends it too.</summary>
+    public void Unregister() => Volatile.Read(location: ref m_service)?.Dispose();
     /// <inheritdoc/>
     /// <remarks>Waits every job in flight, a host wait on its fence, then hands it back to its client unanswered; waits,
     /// on the host's monitor, for every client still reading a readback to release it; and disposes the clients, the
@@ -842,9 +859,10 @@ public sealed class SdfGpuWork : IDisposable {
             client.Abandon(job: job);
         }
         m_inFlight = 0;
-        foreach (var slot in m_slots) { slot.Lease?.WaitReleased(); }
+        foreach (var slot in m_slots) { slot.Lease.WaitReleased(); }
         foreach (var client in m_clients) { client.Dispose(); }
         m_clients.Clear();
+        m_units.Clear();
         foreach (var slot in m_slots) {
             foreach (var held in slot.Held) { Release(held: held); }
             slot.Held.Clear();
@@ -859,11 +877,24 @@ public sealed class SdfGpuWork : IDisposable {
 
     // Hands each job whose fence signaled to its client: its timestamps settle its charge, and the client reads what it
     // copied back, keeping the slot until it releases the readback.
-    private void Poll() {
+    // Answers the jobs whose fences have signaled. Inside a time the host handed the step (`within`) it answers a job only
+    // while the time left holds what a completion of its client's jobs lately took, since the completion runs on this thread
+    // whole; a signaled job it leaves stays in its slot, and the next step answers it.
+    private void Poll(TimeSpan? within) {
+        var began = m_time.GetTimestamp();
+
         for (var index = 0; (index < SlotCount); index++) {
             var slot = m_slots[index];
 
             if ((slot.Job is not { } job) || !slot.Fence.IsSignaled) { continue; }
+
+            var units = UnitsOf(client: slot.Client!);
+
+            if ((within is { } left) && !units.Complete.Fits(remaining: (left - m_time.GetElapsedTime(startingTimestamp: began)))) { continue; }
+
+            var unitBegan = m_time.GetTimestamp();
+
+            Doing(label: units.CompleteLabel);
             slot.Fence.Wait();
             // The fence proves the job's region copies read what they staged: each region gives that staging back now,
             // not at its slot's next flush.
@@ -884,9 +915,8 @@ public sealed class SdfGpuWork : IDisposable {
                     Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] slow {m_name} slot={index} {client.Category} {client.Describe(job: job)} gpu={(seconds * 1000.0):0.0}ms estimate={(slot.Estimate * 1000.0):0.0}ms"));
                 }
             }
-            var readback = new SdfGpuWorkReadback(buffer: slot.Readback, gpuSeconds: ((m_timestamps is null) ? null : seconds), length: ((int)slot.ReadbackBytes), owner: this, slot: index);
+            var readback = slot.Lease.Issue(buffer: slot.Readback, gpuSeconds: ((m_timestamps is null) ? null : seconds), length: ((int)slot.ReadbackBytes));
 
-            slot.Lease = readback;
             slot.Reader = client;
             Vacate(slot: slot);
             if (--m_inFlight == 0) { m_busyTicks += (m_time.GetTimestamp() - m_busySince); }
@@ -898,7 +928,41 @@ public sealed class SdfGpuWork : IDisposable {
                 client.Abandon(job: job);
                 throw;
             }
+            units.Complete.Note(took: m_time.GetElapsedTime(startingTimestamp: unitBegan));
         }
+    }
+    // What the units of one client's work lately took on the recording thread, each kind apart since a completion and a take
+    // differ widely and so do the clients' (landing a mesh, copying rows back, tracing probes). A step inside a time the host
+    // handed it starts a unit only when the time left holds its kind's longest recent unit, so no unit runs past the time it
+    // was given. A kind never run yet is held to HostBudget, the least a step spends. The labels name the unit for an
+    // overrun's report (WaitService.Doing).
+    private sealed class ClientUnits(ISdfGpuWorkClient client) {
+        public readonly ISdfGpuWorkClient Client = client;
+        public readonly WaitServiceUnit Complete = new(prior: HostBudget);
+        public readonly WaitServiceUnit Take = new(prior: HostBudget);
+        public readonly string CompleteLabel = $"completing a {client.GetType().Name} job";
+        public readonly string TakeLabel = $"taking a {client.GetType().Name} job";
+        private readonly string m_submitLabel = $"recording and submitting a {client.GetType().Name} job";
+        // The submit label of each job kind the client names (ISdfGpuWorkClient.KindOf), made the first time a kind is
+        // seen. Read and written on the recording thread.
+        private readonly Dictionary<string, string> m_submitLabels = new(comparer: StringComparer.Ordinal);
+
+        public string SubmitLabelOf(object job) {
+            if (Client.KindOf(job: job) is not { } kind) { return m_submitLabel; }
+            if (!m_submitLabels.TryGetValue(key: kind, value: out var label)) {
+                label = $"recording and submitting a {Client.GetType().Name} {kind} job";
+                m_submitLabels.Add(key: kind, value: label);
+            }
+            return label;
+        }
+    }
+    // The end of the time the host handed the step now refilling, as an m_time timestamp, or zero outside one; and whether a
+    // client was passed over for want of time since the refill began.
+    private long m_gateEnd;
+    private bool m_gated;
+    private ClientUnits UnitsOf(ISdfGpuWorkClient client) => m_units[m_clients.IndexOf(item: client)];
+    private void Doing(string label) {
+        if (Volatile.Read(location: ref m_service) is { } service) { service.Doing = label; }
     }
     // Gives back each buffer of a free slot that no job in the last window needed at its size: one no job used, and a
     // granular one whose largest use fits fewer granules, which the next job that needs it creates at its own size. A
@@ -950,6 +1014,7 @@ public sealed class SdfGpuWork : IDisposable {
             var begun = ((start * timestamps.NanosecondsPerTick) * 1e-9);
 
             m_budget.Ran(endSeconds: (begun + seconds), startSeconds: begun);
+            if (slot.Client is { } client) { SdfGpuJobLog.Record(kind: client.Category, startMilliseconds: (begun * 1000.0), endMilliseconds: ((begun + measured) * 1000.0)); }
         }
         m_gpuSeconds += seconds;
         return seconds;
@@ -982,15 +1047,21 @@ public sealed class SdfGpuWork : IDisposable {
         var hostBudget = TimeSpan.FromSeconds(value: Math.Clamp(value: (seconds * HostShare), min: HostBudget.TotalSeconds, max: MostHostBudget.TotalSeconds));
         var began = m_time.GetTimestamp();
 
+        m_gated = false;
+        m_gateEnd = 0L;
         if (within is { } left) {
             // The frame's own pump follows the wait: a job that could not be recorded before the deadline is its.
             if (left <= HostBudget) { return Stop.None; }
             hostBudget = (budgeted ? TimeSpan.FromTicks(value: Math.Min(val1: hostBudget.Ticks, val2: (left - HostBudget).Ticks)) : (left - HostBudget));
+            // A client is offered the slot only while the time left holds what its takes lately took (TryTake).
+            m_gateEnd = (began + ((long)(left.TotalSeconds * m_time.TimestampFrequency)));
         }
         for (var index = 0; (index < SlotCount); index++) {
             var slot = m_slots[index];
 
             if (!slot.IsFree) { continue; }
+
+            var unitBegan = m_time.GetTimestamp();
             // Work the frame owes comes first, under its own allowance and outside the credit: a job that waits
             // for room holds the step as a deadline hold, since the ordinary allowance it would fall back to is smaller.
             if (budgeted) {
@@ -1013,7 +1084,14 @@ public sealed class SdfGpuWork : IDisposable {
                         var owedUpload = owedClient.UploadBytes(job: owedJob);
 
                         // A job handed back for want of room leaves its slot to the other clients.
-                        if (!Submit(allowance: owed.Seconds, charged: true, client: owedClient, estimate: owedEstimate, index: index, job: owedJob, owed: true, slot: slot, tables: tables)) { index--; continue; }
+                        var owedUnits = UnitsOf(client: owedClient);
+
+                        Doing(label: owedUnits.SubmitLabelOf(job: owedJob));
+
+                        var owedSubmitted = Submit(allowance: owed.Seconds, charged: true, client: owedClient, estimate: owedEstimate, index: index, job: owedJob, owed: true, slot: slot, tables: tables);
+
+                        owedUnits.Take.Note(took: m_time.GetElapsedTime(startingTimestamp: unitBegan));
+                        if (!owedSubmitted) { index--; continue; }
                         m_budget.ChargeUpload(bytes: owedUpload);
                         m_owedJobs++;
                         continue;
@@ -1050,6 +1128,12 @@ public sealed class SdfGpuWork : IDisposable {
             // with the frame over its period it waits until the share has paid for it.
             if (!TryTake(allowance: fit, client: out var client, estimate: out var estimate, held: out var held, job: out var job, tables: tables, uploadBytes: allowance)) {
                 if (!held) {
+                    // A client the time left could not hold a take of had work this step could not do: the service does not
+                    // rest, and the frame's own pump or the next wait takes it.
+                    if (m_gated) {
+                        if (budgeted) { m_budgetHolds++; }
+                        return Stop.Host;
+                    }
                     // A service with nothing to take holds no other service to its pace.
                     if (budgeted) { m_budget.Idle(turn: m_turn); }
                     m_refillRested = true;
@@ -1064,7 +1148,14 @@ public sealed class SdfGpuWork : IDisposable {
             var uploadBytes = (budgeted ? client.UploadBytes(job: job) : 0);
 
             // A job handed back for want of room leaves its slot to the other clients.
-            if (!Submit(allowance: fit.Seconds, charged: budgeted, client: client, estimate: estimate, index: index, job: job, owed: false, slot: slot, tables: tables)) { index--; continue; }
+            var units = UnitsOf(client: client);
+
+            Doing(label: units.SubmitLabelOf(job: job));
+
+            var submitted = Submit(allowance: fit.Seconds, charged: budgeted, client: client, estimate: estimate, index: index, job: job, owed: false, slot: slot, tables: tables);
+
+            units.Take.Note(took: m_time.GetElapsedTime(startingTimestamp: unitBegan));
+            if (!submitted) { index--; continue; }
             if (budgeted) { m_budget.ChargeUpload(bytes: uploadBytes); }
         }
         // Every slot is busy: only a completion or a slot given back moves the service.
@@ -1088,6 +1179,16 @@ public sealed class SdfGpuWork : IDisposable {
             var waiting = WaitingOf(client: candidate);
 
             if ((waiting is not null) && (BusySlots() >= waiting.Busy) && (m_time.GetElapsedTime(startingTimestamp: waiting.At) < DeferralRetry)) { continue; }
+
+            var units = m_units[((first + turn) % m_clients.Count)];
+
+            // Inside a time the host handed the step, a client is offered the slot only while what is left holds what its
+            // takes lately took, since a take runs here whole.
+            if ((m_gateEnd != 0L) && !units.Take.Fits(remaining: m_time.GetElapsedTime(startingTimestamp: m_time.GetTimestamp(), endingTimestamp: m_gateEnd))) {
+                m_gated = true;
+                continue;
+            }
+            Doing(label: units.TakeLabel);
             if (owed
                 ? candidate.TryTakeOwed(allowance: allowance, estimatedSeconds: out estimate, job: out job, tables: tables, uploadBytes: uploadBytes)
                 : candidate.TryTake(allowance: allowance, estimatedSeconds: out estimate, job: out job, tables: tables, uploadBytes: uploadBytes)) {
@@ -1127,7 +1228,7 @@ public sealed class SdfGpuWork : IDisposable {
         slot.RingSlot = tables.CurrentSlot;
         try {
             recorder.BeginCommandBuffer(commandBufferHandle: commandBuffer);
-            recorder.BeginDebugGroup(commandBufferHandle: commandBuffer, label: $"{m_name} gpu-work");
+            recorder.BeginDebugGroup(commandBufferHandle: commandBuffer, label: m_debugLabel);
             m_timestamps?.Reset(command: commandBuffer, count: 2, first: first);
             m_timestamps?.Write(command: commandBuffer, index: first);
             try {
@@ -1336,25 +1437,78 @@ public sealed class SdfGpuWork : IDisposable {
         public long WindowStart { get; set; }
         public ulong WindowBytes { get; set; }
     }
+    internal sealed class SlotReadback(SdfGpuWork owner, int index) {
+        private readonly object m_gate = new();
+        private long m_generation;
+        private bool m_released = true;
+        private IGpuReadbackBuffer? m_buffer;
+
+        public int Index { get; } = index;
+        public bool Released { get { lock (m_gate) { return m_released; } } }
+
+        public SdfGpuWorkReadback Issue(IGpuReadbackBuffer? buffer, int length, double? gpuSeconds) {
+            long generation;
+            lock (m_gate) {
+                generation = ++m_generation;
+                m_buffer = buffer;
+                m_released = false;
+            }
+            return new SdfGpuWorkReadback(slot: this, generation: generation, length: length, gpuSeconds: gpuSeconds);
+        }
+
+        public void Read(long generation, int length, Span<byte> destination) {
+            lock (m_gate) {
+                if (m_released || (generation != m_generation)) { throw new InvalidOperationException(message: "A released readback is no longer the client's to read."); }
+                if (length > 0) { m_buffer!.Read(destination: destination[..length]); }
+            }
+        }
+
+        public void Release(long generation) {
+            lock (m_gate) {
+                if (m_released || (generation != m_generation)) { throw new InvalidOperationException(message: "A background GPU job's readback is released once."); }
+                m_buffer = null;
+                m_released = true;
+                Monitor.PulseAll(obj: m_gate);
+            }
+            owner.Wake();
+        }
+
+        public void Revoke(long generation) {
+            lock (m_gate) {
+                if (generation != m_generation) { return; }
+                m_buffer = null;
+                m_released = true;
+                Monitor.PulseAll(obj: m_gate);
+            }
+            owner.Wake();
+        }
+
+        public void WaitReleased() {
+            lock (m_gate) {
+                while (!m_released) { Monitor.Wait(obj: m_gate); }
+            }
+        }
+    }
+
     // One slot: its command buffer, fence and timestamp readback, the job in it and its client, the buffers it holds,
     // the readback its job copied into and how many bytes, the GPU seconds the job was charged and when it was
     // submitted, and the tables' ring slot the job leased.
-    private sealed class Slot(IGpuCommandPool Commands, IGpuSubmissionFence Fence, IGpuReadbackBuffer Times) {
+    private sealed class Slot(IGpuCommandPool Commands, IGpuSubmissionFence Fence, IGpuReadbackBuffer Times, SlotReadback Lease) {
         public IGpuCommandPool Commands { get; } = Commands;
         public IGpuSubmissionFence Fence { get; } = Fence;
         public IGpuReadbackBuffer Times { get; } = Times;
+        public SlotReadback Lease { get; } = Lease;
         public List<HeldBuffer> Held { get; } = [];
         // The regions the job in flight copied, each with the region slot it staged through.
         public List<(GpuRegion Region, int Slot)> Regions { get; } = [];
 
-        public SdfGpuWorkReadback? Lease { get; set; }
         // The client the slot's last answered job was, which holds Lease until it releases it.
         public ISdfGpuWorkClient? Reader { get; set; }
         public IGpuReadbackBuffer? Readback { get; set; }
         public ulong ReadbackBytes { get; set; }
         // Whether no job is in flight in the slot and its last readback was released: the one condition under which
         // Refill reuses the slot and ReleaseIdle releases its buffers.
-        public bool IsFree => ((Job is null) && (Lease is null or { Released: true }));
+        public bool IsFree => ((Job is null) && Lease.Released);
         public ISdfGpuWorkClient? Client { get; set; }
         public bool Copied { get; set; }
         // Whether the job being recorded consumed state (SdfGpuWork.Consume), so no buffer may be created for it.

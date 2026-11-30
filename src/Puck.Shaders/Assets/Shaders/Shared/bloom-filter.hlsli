@@ -4,6 +4,7 @@
 #ifndef PUCK_BLOOM_FILTER_HLSLI
 #define PUCK_BLOOM_FILTER_HLSLI
 
+#include "component.hlsli"
 #include "luma.hlsli"
 
 struct BloomAxis {
@@ -82,7 +83,7 @@ BloomAxis bloomLinearAxisLocal(int first, float left, float length, uint source)
 }
 
 float2 bloomAxisPair(BloomAxis axis, uint pair) {
-    if (pair < 3u) { return float2(axis.position[pair], axis.weight[pair]); }
+    if (pair < 3u) { return float2(puckComponent(axis.position, pair), puckComponent(axis.weight, pair)); }
     return bloomLinearPair(axis.first, axis.left, axis.length, axis.source, pair);
 }
 
@@ -101,12 +102,13 @@ BloomAxis bloomLinearAxisRange(float left, float length, uint source) {
 
 float3 bloomAreaSample(Texture2D<float4> image, SamplerState filter, BloomAxis x, BloomAxis y, float2 offset) {
     float3 color = 0.0;
-    // Keep the common pyramid/enlargement loop free of general-footprint evaluation per sample.
+    // Keep the common pyramid/enlargement loop free of general-footprint evaluation per sample. The taps are chosen by
+    // component (Shared/component.hlsli): these loops stay rolled, so an index would put the axes in function memory.
     if (x.count <= 3u && y.count <= 3u) {
         [loop] for (uint j = 0u; j < y.count; j++) {
             [loop] for (uint i = 0u; i < x.count; i++) {
-                color += x.weight[i] * y.weight[j] * image.SampleLevel(filter,
-                    bloomReflect(float2(x.position[i], y.position[j]) + offset), 0).rgb;
+                color += puckComponent(x.weight, i) * puckComponent(y.weight, j) * image.SampleLevel(filter,
+                    bloomReflect(float2(puckComponent(x.position, i), puckComponent(y.position, j)) + offset), 0).rgb;
             }
         }
         return color;

@@ -14,9 +14,9 @@ public interface IShaderPipelineStorageCounter {
     /// replacement package storage.</summary>
     long Revision { get; }
     /// <summary>Gets the revision of counts the installed graph still renders with: it moves when <see cref="CountsAt"/>
-    /// would return another value at an unchanged extent that a graph allocated at the earlier counts renders correctly
-    /// under (a pool sized ahead of what its frames fill, grown before they reach it or shrunk after they leave it), so
-    /// the node builds the new graph beside the installed one and keeps rendering the installed one until it lands. Zero,
+    /// would return another value at an unchanged extent that a graph allocated at the earlier counts renders under (a
+    /// pool whose frames find a slot or count the miss, grown as what they fill rises and shrunk once it falls), so the
+    /// node builds the new graph beside the installed one and keeps rendering the installed one until it lands. Zero,
     /// the default, for a counter whose counts never move that way.</summary>
     long PreferredRevision => 0L;
 
@@ -26,16 +26,6 @@ public interface IShaderPipelineStorageCounter {
     /// <returns>The counts, whose <see cref="ShaderPipelineStorageCounts.Width"/> and
     /// <see cref="ShaderPipelineStorageCounts.Height"/> are the extent.</returns>
     ShaderPipelineStorageCounts CountsAt(uint width, uint height);
-    /// <summary>Returns whether a graph allocated at <paramref name="installed"/> renders the frame about to record at
-    /// the grid it records at: false while the frame needs more of a counted storage than the graph holds (a pool smaller
-    /// than what the frame's draws can fill), when the node holds its last image until a graph allocated at the
-    /// counter's counts installs rather than render the frame with storage it overflows. True, the default, for a
-    /// counter whose counts cover every frame.</summary>
-    /// <param name="installed">The counts the installed graph was allocated by.</param>
-    /// <param name="width">The pixels across the grid the frame records at.</param>
-    /// <param name="height">The pixels down the grid the frame records at.</param>
-    /// <returns>Whether the installed graph renders the frame.</returns>
-    bool Renders(in ShaderPipelineStorageCounts installed, uint width, uint height) => true;
 }
 // The counts a graph's counted buffers are allocated by. A graph is built with the counts the counter its package passes'
 // factories state for this instance resolves at the extent it is built for, and a counter whose revision moves rebuilds
@@ -43,10 +33,10 @@ public interface IShaderPipelineStorageCounter {
 // state no counter resolves the extent alone, and a counted buffer scaling with any other basis is refused by name when
 // it is built.
 //
-// Invariant: no frame records with a graph whose counts the counter says cannot render it. Enforced at one door,
-// CountsChanged: it holds while the storage revision moved or the counter refuses the installed counts at the grid the
-// frame records at (IShaderPipelineStorageCounter.Renders), and Produce returns the last image while it holds. A moved
-// preferred revision rebuilds without holding: the installed graph renders until the new one installs.
+// Invariant: no frame records with a graph whose storage revision or render extent revision has moved since it was
+// allocated. Enforced at one door, CountsChanged, which Produce answers with the last image while it holds. It reads
+// revisions alone, never the frame, so a candidate's build key and the replacement's give-way stay fixed while it builds.
+// A moved preferred revision rebuilds without holding: the installed graph renders until the new one installs.
 public sealed partial class ShaderPipelineRenderNode {
     // The counter the installed graph was allocated by, the counts it resolved and their revisions, and whether the graph
     // must be rebuilt because the counter moved since.
@@ -101,18 +91,11 @@ public sealed partial class ShaderPipelineRenderNode {
         };
     }
 
-    // A changed counter can mean larger scratch or a replaced residency, and a counter can refuse the installed counts for
-    // the frame about to record at the grid it records at. Either way the old recorders cannot render current data.
+    // A changed counter can mean larger scratch or a replaced residency. Its old recorders cannot render current data.
     internal bool CountsChanged => (
-        ((m_installedCounter is { } counter) && ((counter.Revision != m_installedCountRevision) || !RendersInstalled(counter: counter))) ||
+        ((m_installedCounter is { } counter) && (counter.Revision != m_installedCountRevision)) ||
         ((m_installedRenderExtent is { } extent) && (extent.Revision != m_installedRenderRevision))
     );
-    // Whether the counter takes the installed counts for the frame at the grid it records at (UpdateRenderExtents).
-    private bool RendersInstalled(IShaderPipelineStorageCounter counter) {
-        var (width, height) = (m_installedRenderExtent?.FrameAt(height: m_height, width: m_width) ?? (m_width, m_height));
-
-        return counter.Renders(height: height, installed: in m_installedCounts, width: width);
-    }
 
     // Marks the installed graph for a rebuild when its counter has moved since it was allocated: its storage revision
     // (which also holds the last image, CountsChanged) or only its preferred one (which keeps the installed graph

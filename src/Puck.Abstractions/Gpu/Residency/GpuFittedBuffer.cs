@@ -74,6 +74,15 @@ public sealed class GpuFittedBuffer(Func<ulong, IGpuBuffer> allocate, GpuBufferS
         return true;
     }
 
+    /// <summary>Gives up the current allocation, which the retirement callback takes ownership of, or which is disposed
+    /// immediately without one; the holder then has no buffer until its next <see cref="Fit"/>.</summary>
+    public void Release() {
+        if (Buffer is not { } previous) { return; }
+
+        Buffer = null;
+        if (retire is { } release) { release(previous); } else { previous.Dispose(); }
+    }
+
     /// <inheritdoc/>
     public void Dispose() { Buffer?.Dispose(); Buffer = null; }
 }

@@ -44,11 +44,14 @@ public sealed partial class ShaderCompiler {
             ? ["-D", $"{QualityTiers.Define}={QualityTiers.DefineValue(tier: named).ToString(provider: CultureInfo.InvariantCulture)}"]
             : []);
 
-        // Both targets pin the capability floor, explicit -O3 and 16-bit types. SPIR-V renames the entry point to main;
-        // the vk:: attributes are SPIR-V's alone, so DXIL suppresses the warning that it ignores them.
+        // Both targets pin the capability floor, an explicit optimization level and 16-bit types. SPIR-V renames the entry
+        // point to main; the vk:: attributes are SPIR-V's alone, so DXIL suppresses the warning that it ignores them.
+        // SPIR-V compiles at -O0, which still legalizes: every Vulkan driver optimizes the module itself, and DXC's SPIR-V
+        // optimizer hoists and duplicates code across a long walk until the driver must spill (RADV's mapCore kernels
+        // needed twice the register file at -O3, and ACO miscompiled the spilling gradient kernel).
         return [
             new ShaderCompileStep(
-                Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", "-O3", "-T", profile, "-E", entryPoint, .. defines],
+                Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", "-O0", "-T", profile, "-E", entryPoint, .. defines],
                 Tool: DxcTool
             ),
             new ShaderCompileStep(

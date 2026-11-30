@@ -22,19 +22,25 @@
 // material key (SdfGlassMaterialWord) and the nearest back face (SdfGlassNearestBackWord).
 //
 // The sums are a pool of slots, one a tile of the render grid the frame's glass covers (SdfWorldPackage.GlassSumsWritten),
-// sized by the host for the tiles the view's glass draws can cover (SdfGlassPool). A slot is SDF_GLASS_SLOT_WORDS words:
-// its owner word (the tile that holds it, plus one; zero while free), a spare word that keeps the pixels' layer lists on
-// 64-bit words, then the tile's pixels' sums (sdfGlassSumWord). The raster claims a tile's slot as it first writes in the
-// tile (sdfGlassClaimSlot) and the tile's slot word names it (frame/sdf-glass-tiles.hlsli), so the clear zeroes the slots
-// of the tiles the last frame listed as whole runs.
+// sized by the host for the tiles the view's glass draws can cover (SdfGlassPool). The buffer holds every slot's
+// SDF_GLASS_SLOT_HEADER_WORDS-word header first, densely (sdfGlassOwnerWord: its owner word, the tile that holds it plus
+// one or zero while free, then a spare word), so a claim's walk reads neighbouring owners from one cache line; then each
+// slot's run of its tile's pixels' sums (sdfGlassSumWord). The headers end on a 64-bit word and a run is even, so every
+// pixel's layer list lies on 64-bit words. The raster claims a tile's slot as it first writes in the tile
+// (sdfGlassClaimSlot) and the tile's slot word names it (frame/sdf-glass-tiles.hlsli), so the clear zeroes the owner and
+// the run of each tile the last frame listed.
 //
 // The claim is a wait-free insertion into an open-addressed table: a tile starts at the slot its hash names and walks
 // forward, taking the first free slot by a compare-exchange of its owner word from zero, or stopping at the slot it
 // already owns. A slot is never freed during a frame, so every claimant of one tile stops at the same slot whichever
 // order they arrive in, no claimant waits on another (a lost exchange names the winner, and the loser either shares the
-// slot or walks on), and no slot is spent but by the tile that owns it. A pool of at least as many slots as the tiles
-// the frame's glass writes in therefore never refuses a claim; the host holds that bound (SdfGlassPool), and a refused
-// claim leaves its tile unslotted, which the glass tiles pass counts (tiles-unslotted).
+// slot or walks on), and no slot is spent but by the tile that owns it. The walk is bounded (SdfGlassClaimProbes): below
+// every tile the host grows the pool before the tiles its glass can cover pass half of it (SdfGlassPool), and a linear
+// walk of a table at most half full runs about the natural log of its slots over 0.19 at the longest (some sixty slots in
+// the largest pool), so the bound refuses a tile only while the frame's glass has outgrown the pool; a tile the walk
+// refuses takes the refused slot word, so every later claimant of it stops at once; the glass tiles
+// pass counts it (tiles-unslotted), and it shows no glass this frame. A pool of every tile the grid holds needs no walk:
+// a tile's slot is its own number.
 #ifndef FRAME_SDF_GLASS_HLSLI
 #define FRAME_SDF_GLASS_HLSLI
 #include "sdf-optical-depth.hlsli"
@@ -57,35 +63,53 @@ static const uint SdfGlassWindingWord = 1u;
 static const uint SdfGlassLayerWord = 8u;
 static const uint SdfGlassMaterialWord = (SdfGlassLayerWord + (2u * SDF_GLASS_LAYERS));
 static const uint SdfGlassNearestBackWord = (SdfGlassMaterialWord + 1u);
-// A layer key's fields, from the low bit: the triangle (24 bits), the draw (24 bits) and the distance's code (16 bits),
-// so every draw the mesh region holds and every triangle a mesh holds (SdfMeshRegion.MaxDraws, SdfMesh.MaxTriangles)
-// takes an entry, the list's first among them the near interface; only the last draw index, which would make a key of
-// all ones and read as empty, absorbs and takes none.
-static const uint SdfGlassLayerTriangleBits = 24u;
-static const uint SdfGlassLayerDrawBits = 24u;
+// A layer key's fields, from the low bit: the triangle (20 bits), the draw (22 bits) and the distance's code (22 bits).
+// A face of a draw at index SdfGlassLayerDrawLimit or past it, or of a triangle at SdfGlassLayerTriangleLimit or past it
+// within its mesh, absorbs through the sums but takes no entry, so it is shaded by no interface: a residency's first
+// four million draws and a mesh's first million triangles take entries (SdfMeshRegion.MaxDraws and SdfMesh.MaxTriangles
+// run to 2^24).
+static const uint SdfGlassLayerTriangleBits = 20u;
+static const uint SdfGlassLayerDrawBits = 22u;
 static const uint SdfGlassLayerDrawLimit = ((1u << SdfGlassLayerDrawBits) - 1u);
 static const uint SdfGlassLayerTriangleLimit = (1u << SdfGlassLayerTriangleBits);
-// The distance code: log2 of the ray distance over [2^-10, 2^16) metres in 2^16 steps, so a code orders faces about three
-// ten-thousandths of their distance apart, and ties go to the lower draw and triangle; the shading pass places each face at
-// its exact plane (frame/sdf-glass-front.hlsli).
+// The distance code: log2 of the ray distance over [2^-10, 2^16) metres in 2^22 steps, so a code orders faces about four
+// millionths of their distance apart (0.04 mm at 10 m, 0.4 mm at 100 m), and ties go to the lower draw and triangle; the
+// shading pass places each face at its exact plane (frame/sdf-glass-front.hlsli). The draw and triangle fill more than
+// the low word and leave the code wholly in the high one, which the decoders below read it from.
 static const float SdfGlassLayerCodeLow = -10.0;
 static const float SdfGlassLayerCodeOctaves = 26.0;
-static const float SdfGlassLayerCodeSteps = 65535.0;
+static const float SdfGlassLayerCodeSteps = 4194303.0;
 
 #if (SDF_GLASS_SLOT_WORDS != (SDF_GLASS_SLOT_HEADER_WORDS + (SDF_GLASS_TILE_PIXELS * SDF_GLASS_SUM_WORDS))) || ((SDF_GLASS_SLOT_WORDS % 2) != 0) || ((SDF_GLASS_SLOT_HEADER_WORDS % 2) != 0)
 #error A glass slot is its owner and spare words, then a tile's pixels' sums, every pixel's on 64-bit words.
 #endif
-// The slots a glass sums buffer of `words` words holds (SdfWorldPackage.GlassSlotCapacity).
+// The longest walk a claim takes before it refuses its tile: some twice the longest run of a half-full pool of every tile
+// a 4K grid holds, sixteen cache lines of owner words.
+static const uint SdfGlassClaimProbes = 128u;
+
+// The slots a glass sums buffer of `words` words holds.
 uint sdfGlassSlotCapacity(uint words) {
     return (words / SDF_GLASS_SLOT_WORDS);
 }
-// The first sums word of the pixel at `place` of the tile `slot` holds.
-uint sdfGlassSumWord(uint slot, uint place) {
-    return (((slot * SDF_GLASS_SLOT_WORDS) + SDF_GLASS_SLOT_HEADER_WORDS) + (SDF_GLASS_SUM_WORDS * place));
+// The slots the sums a kernel reads hold.
+uint sdfGlassSlots() {
+    uint words;
+    uint stride;
+
+    SDF_GLASS_SUMS_READ.GetDimensions(words, stride);
+    return sdfGlassSlotCapacity(words);
 }
-// The first sums word of a render pixel, from its tile's slot word; false for a pixel of a tile no slot holds, which holds
+// The owner word of a slot, in the dense run of headers.
+uint sdfGlassOwnerWord(uint slot) {
+    return (slot * SDF_GLASS_SLOT_HEADER_WORDS);
+}
+// The first sums word of the pixel at `place` of the tile `slot` holds, in a pool of `slots` slots.
+uint sdfGlassSumWord(uint slots, uint slot, uint place) {
+    return (((slots * SDF_GLASS_SLOT_HEADER_WORDS) + (slot * (SDF_GLASS_SLOT_WORDS - SDF_GLASS_SLOT_HEADER_WORDS))) + (SDF_GLASS_SUM_WORDS * place));
+}
+// The slot of the tile holding a render pixel, from its slot word; false for a pixel of a tile no slot holds, which holds
 // no glass this frame.
-bool sdfGlassPixelWord(uint2 pixel, uint2 extent, out uint word) {
+bool sdfGlassPixelSlot(uint2 pixel, uint2 extent, out uint slot) {
     uint words;
     uint stride;
 
@@ -93,10 +117,16 @@ bool sdfGlassPixelWord(uint2 pixel, uint2 extent, out uint word) {
 
     uint capacity = sdfGlassTileCapacity(words);
     uint tile = sdfGlassTileOf(pixel, extent);
-    uint slot = 0u;
-    bool held = ((tile < capacity) && sdfGlassSlotOf(SDF_GLASS_TILES_READ[sdfGlassTileSlotWord(capacity, tile)], slot));
 
-    word = sdfGlassSumWord(slot, sdfGlassTilePlace(pixel));
+    slot = 0u;
+    return ((tile < capacity) && sdfGlassSlotOf(SDF_CHECKED(SDF_GLASS_TILES_READ, sdfGlassTileSlotWord(capacity, tile), SdfGlassSiteTileSlot), slot));
+}
+// The first sums word of a render pixel (sdfGlassPixelSlot); false for a pixel of a tile no slot holds.
+bool sdfGlassPixelWord(uint2 pixel, uint2 extent, out uint word) {
+    uint slot;
+    bool held = sdfGlassPixelSlot(pixel, extent, slot);
+
+    word = sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel));
     return held;
 }
 // The clipped intervals' summed length, bounded to the segment being shaded.
@@ -105,11 +135,11 @@ float sdfGlassThickness(int sum, float front, float opaque) {
 }
 // The thickness of the pixel whose sums start at `word`.
 float sdfGlassThicknessAt(uint word, float front, float opaque) {
-    return sdfGlassThickness(asint(SDF_GLASS_SUMS_READ[word]), front, opaque);
+    return sdfGlassThickness(asint(SDF_CHECKED(SDF_GLASS_SUMS_READ, word, SdfGlassSiteSumsThickness)), front, opaque);
 }
 // One 64-bit optical depth sum, its low word at `word` and its high word after it, in optical depth.
 float sdfGlassDepthOf(uint word) {
-    return sdfOpticalDepthOf(SDF_GLASS_SUMS_READ[word], SDF_GLASS_SUMS_READ[word + 1u]);
+    return sdfOpticalDepthOf(SDF_CHECKED(SDF_GLASS_SUMS_READ, word, SdfGlassSiteSumsDepth), SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + 1u), SdfGlassSiteSumsDepth));
 }
 // The RGB optical depth through every glass material before the opaque hit, of the pixel whose sums start at `word`.
 // Each closed, homogeneous solid contributes its clipped intervals.
@@ -121,8 +151,8 @@ float3 sdfGlassOpticalDepthAt(uint word) {
 bool sdfGlassLayerAt(uint word, uint entry, out uint draw, out uint triangleIndex) {
     uint at = (word + SdfGlassLayerWord + (2u * entry));
     // The stored entry is the key inverted.
-    uint low = SDF_GLASS_SUMS_READ[at];
-    uint high = SDF_GLASS_SUMS_READ[(at + 1u)];
+    uint low = SDF_CHECKED(SDF_GLASS_SUMS_READ, at, SdfGlassSiteSumsLayer);
+    uint high = SDF_CHECKED(SDF_GLASS_SUMS_READ, (at + 1u), SdfGlassSiteSumsLayer);
     uint keyLow = ~low;
     uint keyHigh = ~high;
 
@@ -134,13 +164,13 @@ bool sdfGlassLayerAt(uint word, uint entry, out uint draw, out uint triangleInde
 // The ray distance a held layer list entry's face was entered at, decoded from its key's distance code: the raster's
 // distance to within three ten-thousandths of itself.
 float sdfGlassLayerDistanceAt(uint word, uint entry) {
-    uint code = ((~SDF_GLASS_SUMS_READ[((word + SdfGlassLayerWord + (2u * entry)) + 1u)]) >> (SdfGlassLayerDrawBits + SdfGlassLayerTriangleBits - 32u));
+    uint code = ((~SDF_CHECKED(SDF_GLASS_SUMS_READ, ((word + SdfGlassLayerWord + (2u * entry)) + 1u), SdfGlassSiteSumsLayerDistance)) >> (SdfGlassLayerDrawBits + SdfGlassLayerTriangleBits - 32u));
 
     return exp2(((float(code) / SdfGlassLayerCodeSteps) * SdfGlassLayerCodeOctaves) + SdfGlassLayerCodeLow);
 }
 // The ray distance of the nearest glass back face before the opaque hit, or -1 where none lies there.
 float sdfGlassNearestBackAt(uint word) {
-    uint key = SDF_GLASS_SUMS_READ[(word + SdfGlassNearestBackWord)];
+    uint key = SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + SdfGlassNearestBackWord), SdfGlassSiteSumsBack);
 
     return ((key == 0u) ? -1.0 : asfloat(~key));
 }
@@ -148,10 +178,10 @@ float sdfGlassNearestBackAt(uint word) {
 // A positive winding says the ray begins within a closed glass draw. For a single homogeneous medium
 // the material indices on all fully traversed solids cancel, leaving the containing material.
 int sdfGlassWindingAt(uint word) {
-    return asint(SDF_GLASS_SUMS_READ[word + SdfGlassWindingWord]);
+    return asint(SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + SdfGlassWindingWord), SdfGlassSiteSumsWinding));
 }
 int sdfGlassInsideMaterialAt(uint word) {
-    return asint(SDF_GLASS_SUMS_READ[word + SdfGlassMaterialWord]) - 1;
+    return asint(SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + SdfGlassMaterialWord), SdfGlassSiteSumsMaterial)) - 1;
 }
 
 #if defined(SDF_GLASS_ACCUMULATES)
@@ -180,12 +210,19 @@ void sdfGlassEnterLayer(uint word, float t, uint draw, uint triangleIndex) {
 uint sdfGlassSlotStart(uint tile, uint slots) {
     return (uint)((((uint64_t)(tile * SDF_HASH_STREAM_A)) * ((uint64_t)slots)) >> 32u);
 }
-// Claims the slot of a tile the raster writes in (the head of this file names the walk): marks the tile in the marked
-// mask, which the glass tiles pass compacts into the tile list, then takes the tile's slot, or the one a racing claimant
-// took for it, and writes it into the tile's slot word. Every tile the raster writes a sums word in passes through here
-// first, which keeps the words outside the listed tiles' slots zero (frame/sdf-glass-tiles.hlsli). False for a tile past
-// the tiles' capacity or one the full pool has no slot for.
-bool sdfGlassClaimTile(uint tile, out uint slot) {
+// Sets a mask's bit with one atomic, skipped where the bit already reads set.
+void sdfGlassMarkBit(uint word, uint bit) {
+    if ((sdfGlassTilesRW[word] & bit) == 0u) {
+        InterlockedOr(sdfGlassTilesRW[word], bit);
+    }
+}
+// Claims the slot of a tile the raster writes in on a render grid of `extent` pixels (the head of this file names the
+// walk): marks the tile in the marked mask, which the glass tiles pass compacts into the tile list, then takes the tile's
+// slot, or the one a racing claimant took for it, writes it into the tile's slot word and marks the tile's block, which
+// the probe lookup's groups walk. Every tile the raster writes a sums word in passes through here first, which keeps the
+// words outside the listed tiles' slots zero (frame/sdf-glass-tiles.hlsli). False for a tile past the tiles' capacity
+// and for one the pool refused, whose slot word then says so.
+bool sdfGlassClaimTile(uint tile, uint2 extent, out uint slot) {
     uint words;
     uint stride;
     uint sums;
@@ -197,64 +234,55 @@ bool sdfGlassClaimTile(uint tile, out uint slot) {
     uint slots = sdfGlassSlotCapacity(sums);
 
     slot = 0u;
-    if (tile >= capacity) {
+    if ((tile >= capacity) || (slots == 0u)) {
         return false;
     }
 
     uint slotWord = sdfGlassTileSlotWord(capacity, tile);
+    uint named = sdfGlassTilesRW[slotWord];
 
-    // A tile a claimant already holds needs neither a mark nor an atomic; the claimant marked it first.
-    if (sdfGlassSlotOf(sdfGlassTilesRW[slotWord], slot)) {
+    // A tile a claimant already holds or was refused needs neither a mark nor an atomic; its claimant marked it first.
+    if (named == SdfGlassSlotRefused) {
+        return false;
+    }
+    if (sdfGlassSlotOf(named, slot)) {
         return true;
     }
-
-    uint maskWord = sdfGlassTileMarkedWord(tile);
-    uint bit = (1u << (tile & 31u));
-
-    if ((sdfGlassTilesRW[maskWord] & bit) == 0u) {
-        InterlockedOr(sdfGlassTilesRW[maskWord], bit);
-    }
+    sdfGlassMarkBit(sdfGlassTileMarkedWord(tile), (1u << (tile & 31u)));
 
     uint owner = (tile + 1u);
-    uint at = sdfGlassSlotStart(tile, slots);
+    // A pool of every tile the grid holds gives each tile its own number, which no other tile claims.
+    bool own = (slots >= sdfGlassTileCount(extent));
+    uint at = (own ? tile : sdfGlassSlotStart(tile, slots));
+    uint probes = (own ? 1u : min(slots, SdfGlassClaimProbes));
 
-    [loop] for (uint step = 0u; (step < slots); step++) {
-        uint ownerWord = (at * SDF_GLASS_SLOT_WORDS);
+    [loop] for (uint step = 0u; (step < probes); step++) {
+        uint ownerWord = sdfGlassOwnerWord(at);
         uint held = sdfGlassSumsRW[ownerWord];
 
         if (held == 0u) {
             InterlockedCompareExchange(sdfGlassSumsRW[ownerWord], 0u, owner, held);
         }
         if ((held == 0u) || (held == owner)) {
+            uint block = sdfGlassBlockOf(tile, extent);
+
             slot = at;
             sdfGlassTilesRW[slotWord] = (at + 1u);
+            sdfGlassMarkBit(sdfGlassBlockMarkedWord(capacity, block), (1u << (block & 31u)));
             return true;
         }
         at = (((at + 1u) == slots) ? 0u : (at + 1u));
     }
+    sdfGlassTilesRW[slotWord] = SdfGlassSlotRefused;
     return false;
 }
-// The slot of a render pixel's tile, claimed once a wave for each tile its lanes share (sdfGlassClaimTile), so a wave that
-// spans several tiles claims each of them once. The caller excludes helper lanes.
+// The slot of a render pixel's tile, which the lane claims for itself (sdfGlassClaimTile): every claimant of one tile stops
+// at the same slot whatever order the lanes and waves arrive in, and a lane whose tile a claimant already holds reads its
+// slot word and takes no atomic. No lane takes its slot from another: a wave op that reads a value out of a branch only
+// some lanes took sees it only once those lanes reconverge, which neither DXIL nor SPIR-V promises, so a broadcast slot
+// could reach a lane as another's or as none. The caller excludes helper lanes.
 bool sdfGlassClaimSlot(uint2 pixel, uint2 extent, out uint slot) {
-    uint tile = sdfGlassTileOf(pixel, extent);
-    bool held = false;
-
-    slot = 0u;
-    [loop] for (;;) {
-        if (tile == WaveReadLaneFirst(tile)) {
-            uint claimed = 0u;
-            uint granted = 0u;
-
-            if (WaveIsFirstLane()) {
-                granted = (sdfGlassClaimTile(tile, claimed) ? 1u : 0u);
-            }
-            slot = WaveReadLaneFirst(claimed);
-            held = (WaveReadLaneFirst(granted) != 0u);
-            break;
-        }
-    }
-    return held;
+    return sdfGlassClaimTile(sdfGlassTileOf(pixel, extent), extent, slot);
 }
 // Writes one crossing to a render pixel's sums, claiming its tile's slot first, in the form the head of this file names:
 // from the opaque hit where `relative` (a draw no ray starts inside, or one a portal plane cuts), from the near plane
@@ -267,7 +295,7 @@ void sdfGlassAccumulate(uint2 pixel, uint2 extent, float t, float start, float o
 
     if (!sdfGlassClaimSlot(pixel, extent, slot)) return;
 
-    uint word = sdfGlassSumWord(slot, sdfGlassTilePlace(pixel));
+    uint word = sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel));
 
     float from = (relative ? t : start);
     float to = (relative ? opaque : max(start, min(t, opaque)));

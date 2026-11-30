@@ -391,7 +391,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private ulong[] CarriedScreens() {
         var screens = m_carryableScreens;
         var words = BitWords.WordsFor(members: screens.Length);
-        var carried = ((m_carriedScratch.Length == words) ? m_carriedScratch : new ulong[words]);
+        var carried = ((m_carriedScratch.Length == words) ? m_carriedScratch : (m_carriedScratch = new ulong[words]));
 
         Array.Clear(array: carried);
         for (var row = 0; (row < screens.Length); row++) {
@@ -456,8 +456,19 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         );
 
         m_screenSlots.Reconcile(definition.ScreenFrames, m_derivedFaceRows);
-        // The capacity probe sees the same registered stamps as the live emitter.
+        // The capacity probe sees the same registered stamps as the live emitter; latch what this reconcile read so the
+        // first frame does not reconcile an unchanged boot document a second time.
+        m_client.WriteRevision(destination: m_preparedRevision);
+        _ = m_animator.TryTakeFormsMove();
+        _ = m_census.TryTakeMove();
+        m_preparedFrames = definition.PlacementFrames;
+        m_prepared = true;
+        m_preparedHolding = m_client.HoldingRevision;
+        m_preparedOverlays = m_overlaysRevision;
+        m_preparedPresentation = m_continuum.PresentationRevision;
+        m_preparedCode = Puck.Abstractions.CodeRevision.Current;
         ReconcileStamps();
+        m_animator.Rigid.PresentHoldings(placements: definition.Placements);
     }
 
     /// <summary>The transform slots occupied by the creation pool.</summary>
@@ -492,13 +503,22 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             if (nets.Count == 0) { return pool; }
             if (pool.Count == 0) { return nets; }
             if (!ReferenceEquals(objA: pool, objB: m_joinedPoolBands) || !ReferenceEquals(objA: nets, objB: m_joinedNetBands)) {
-                m_joinedBands = [.. pool, .. nets];
+                var joined = (ReferenceEquals(objA: m_joinedBands, objB: m_joinedBandsA) ? m_joinedBandsB : m_joinedBandsA);
+
+                joined.Clear();
+                for (var index = 0; (index < pool.Count); index++) { joined.Add(item: pool[index]); }
+                for (var index = 0; (index < nets.Count); index++) { joined.Add(item: nets[index]); }
+                if ((m_joinedBands is not List<SdfFormBand> current) || !System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: current).SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: joined))) {
+                    m_joinedBands = joined;
+                }
                 m_joinedPoolBands = pool;
                 m_joinedNetBands = nets;
             }
             return m_joinedBands;
         }
     }
+    private readonly List<SdfFormBand> m_joinedBandsA = [];
+    private readonly List<SdfFormBand> m_joinedBandsB = [];
     private IReadOnlyList<SdfFormBand> m_joinedBands = [];
     private IReadOnlyList<SdfFormBand>? m_joinedPoolBands;
     private IReadOnlyList<SdfFormBand>? m_joinedNetBands;

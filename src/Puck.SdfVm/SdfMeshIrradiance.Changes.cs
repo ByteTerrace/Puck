@@ -213,7 +213,7 @@ public sealed partial class SdfMeshIrradiance {
     // hit segments lie in the box about that sphere's part inside the light's range, the light and the origin, which
     // holds the centre's segment too. The one rule for the CPU and the GPU relight.
     private static bool ReusesLocal(in ProbeData previous, bool trace, Lighting lighting, Vector3 origin, (int Geometry, ChangeTree? Tree)[] changes, int geometry) {
-        if (trace || (previous.Shading is null) || (previous.LocalVersion != lighting.LocalVersion)) { return false; }
+        if (trace || (previous.Shading is not { } shading) || (previous.LocalVersion != lighting.LocalVersion) || (shading.Inputs.Roles != lighting.Inputs.Roles)) { return false; }
         if (previous.Geometry == geometry) { return true; }
 
         var reach = previous.Reach;

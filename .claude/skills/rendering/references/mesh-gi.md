@@ -153,8 +153,13 @@ claimed by each of them, beside each client's own prefix (its two root words, to
 hierarchy, braid entries and instance records). Only new geometry gets uploaded. A
 worker packs the changed ranges into a bounded queue of
 `SdfGpuWork.UploadChunkBytes` blocks, and `SdfMeshProbeScenes.RecordOwed` copies
-about one block into whichever residency's upload opens next, in the order uploads
-were begun, a client's root words after its last chunk. No hierarchy serialization
+as many blocks as the presentation's upload allowance holds (`SdfGpuWork.UploadAllowance`,
+charged back as background payload, between one block and `SdfGpuWork.MostUploadJobBytes`)
+into whichever residency's upload opens next, in the order uploads were begun, a
+client's root words after its last chunk. Every probe query waits while a scene
+uploads, so a selection after a scene change waits about the change's bytes over
+the allowance in frames; `probe-scenes`' `largest-take` in `world.residency` shows
+what one upload carried. No hierarchy serialization
 runs on the frame thread. `SdfMeshProbeGpuWork.ServeSceneUpload` excludes queries
 during replacement and publishes once the upload carrying the root words has
 completed, freeing the old prefix and the geometries no claimant still claims. A
@@ -194,7 +199,7 @@ is taken and every earlier job of the batch ran; so every probe of a batch reads
 the bounce the volume held before it, as the CPU reference does. The batch
 lands only once that commit completed, then frame upload copies the ready slots
 into the published GPU table. The device owns all runtime probe payloads. The CPU keeps cell keys,
-placement and scheduling metadata, captured input identities and light visibility bits;
+placement and scheduling metadata, captured input identities and nearest-traced-light visibility entries;
 `VolumeWords` refuses payload access on that path and `LightBlock` refuses cube access.
 `RecordCommit` installs the previous-light history beside the hits at the same time as the records,
 so an abandoned batch cannot affect convergence or local-light reuse. CPU gather and light queries
@@ -209,17 +214,32 @@ never holds the coordinator or the camera sample behind it without bound.
 
 A relight's GPU time is rays, not probes: each hit texel traces toward every
 shadowing light that reaches the probe, and a probe that cannot reuse its
-local cube traces toward every point light in range. `RelightGpu` predicts each
+local cube traces toward every point light in range. `BeginRelightGpu` predicts each
 probe's rays and hands the batch to the probe service in one call, which cuts it
 into jobs to background work's frame share at the relight's measured rate
 (`RelightRaysWithinShare`): at most `RelightRaysPerJob` until a relight's
 timestamps measure the rate (always, on a queue without timestamps), and at most
-`RelightRaysCeiling` after. Every cut call (trace, select, relight) keeps up to
-`SdfGpuWork.SlotCount` of its jobs in flight (`SdfMeshProbeGpuWork.Run`), sizing
-each as it is submitted, so a call waits about one round trip through the frame
-queue per slot-count of jobs. The service log's
-`trace-jobs=[kind:jobs/units/latency]` (in `world.residency`) shows a volume's
-jobs, their mean size and their latency from submission to answer. A batch cut by probe count
+`RelightRaysCeiling` after. The coordinator keeps up to `SdfGpuWork.SlotCount`
+jobs in flight across every call it has begun and not finished
+(`SdfMeshProbeGpuWork.Begin`, `Finish`), sizing each as it is submitted, so a
+call of many jobs, or several waiting relight batches of one job each, wait
+about one round trip through the frame queue per slot-count of jobs. The service
+log's `trace-jobs=[kind:jobs/units/latency(take:…/…f,flight:…/…f,gpu:…,price:…)]`
+(in `world.residency`) shows a volume's jobs, their mean size and their mean
+latency from submission to answer, split into the wait to be taken (in
+milliseconds and frames passed) and the flight from the take to the answer,
+beside the GPU time within it and the price the take charged; `world.counters`
+carries the same as `sdf.mesh-gi.gpu-job-take-nanoseconds.<kind>`,
+`gpu-job-flight-nanoseconds`, `gpu-job-take-frames`, `gpu-job-flight-frames` and
+`gpu-job-price-nanoseconds`. `take-refusals=[reason:count,…]` follows, the
+`allowance` reason with the mean price it refused and the room left. A take that
+waits names admission (the budget's allowance, a pump-only host). A flight's
+frames count the frames that passed (`SdfGpuWork.FramesPassed`), so a job taken
+at a pump, inside the frame, reads one frame however short its flight in
+milliseconds; a flight many frames past its GPU time names the queue's depth
+behind the frames. The probe kinds that follow the mean (trace, relight,
+selection, and the bake's lattices) price a job as a fixed part plus a part a
+unit (`SdfGpuWorkRate`), since their jobs range from a few units to millions. A batch cut by probe count
 alone (384 fresh probes beside the stage, 78 point lights in range of each) ran
 one dispatch past the device timeout. The walk's step bound bounds one ray, never
 a dispatch. A slow job prints `[sdf.gpu-work] slow`, a device loss lists the
@@ -488,10 +508,21 @@ read again is refilled and republished whole.
   unfunded it waits for the next grant, and a lighting-converged frame asks it to yield
   at its next batch and its drain takes over its work (`m_yield`, `AwaitYield`, the spent-budget law).
   One worker task runs at a time, the drain included, so the worker's scratch
-  (`m_candidates`, `m_results`, the GPU arrays) has one owner. The batch-sized
-  GPU arrays (the hit block, the saved placement hits, the answers' array) are
-  rented for one batch and returned when it ends (`BatchEnded`), so a volume
-  whose lighting has settled holds none of them.
+  (`m_candidates`, the batches' `BatchState`, the GPU arrays) has one owner. The
+  hit block is rented for one batch and returned when it ends (`EndBatch`), and
+  the answers' arrays are given back as the worker leaves a listing or a drain
+  pass (`FinishAhead`), so a volume whose lighting has settled holds none of them.
+- A relight batch that traces nothing lands after the worker has listed and
+  submitted the next ones (`Batch` with `ahead`, `m_ahead`, `LandAhead`): up to
+  `RelightsAhead` batches wait on the device while the worker builds the next,
+  so the probe service's round trip overlaps theirs instead of pacing the
+  relights one round trip apart. Each waiting batch owns its arrays
+  (`BatchState`) and its unit until it lands; a batch that traces, a new
+  listing, a pass's end and a scene waiting to install (`LandForInstall`) land
+  every waiting batch first. On the device the coordinator's calls reach the
+  queue in the order they began (`SdfMeshProbeGpuWork.Begin`), so a later batch's
+  relights read the volume after the earlier batch's commit, and the bounce a
+  probe reads does not depend on how many batches wait.
 - The cube is two parts. The local part (the traced point and spot lights'
   bounce under their shadow rays, and the emitting patches' light at the
   probe's centre) is kept per probe with the lighting's local version, which

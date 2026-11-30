@@ -551,7 +551,7 @@ no collider.
 | `extinction` | ≥ 0 | 1 |
 | `pulseAmplitude` | [0, 1] | 0 |
 | `pulseFrequency` | ≥ 0 | 0 |
-| `intensityLane` | [0, 7] | null |
+| `intensityLane` | [0, 7]; its value scales emission and extinction both, so zero is no medium at all | null |
 | `enabled` | bool; a disabled volume is omitted from emission | true |
 | `coverage` | [0, 1]; cloud only | 0.55 |
 | `softness` | (0, 1]; cloud only | 0.18 |
@@ -573,11 +573,12 @@ few facts from it:
   without drawing in the sky. Unequal half-extents make strip highlights.
 - `render.environment` carries nonnegative `ambient` and `reflection` gains,
   each defaulting to one; zero turns that contribution off.
-- At most `SdfLights.MaxLights` lights. A point or spot light falls off as a
-  windowed inverse square that reaches exactly zero at its range; a static one
-  is occluded by the irradiance volume's visibility, a moving one lights
-  through walls (`SdfLightKind.Point`). An `anchor` lets a light ride a body or
-  a placement.
+- Lights (`SdfLights`) grow without a fixed table cap (`SdfLightGrid`). A point
+  or spot light falls off as a windowed inverse square that reaches exactly zero
+  at its range; a static one is occluded by the irradiance volume's visibility
+  (up to `SdfMeshIrradianceProbe.TracedLights` nearest traced lights per probe),
+  a moving one lights through walls (`SdfLightKind.Point`). An `anchor` lets a
+  light ride a body or a placement.
 - `render.tone` is absent (no curve) or a `WorldToneCurve` (`filmicTone` in
   `worlds/standard/tones.puck`). A palette hex is a display colour: an albedo of
   `#767676` is 18% reflectance, decoded where it enters shading.

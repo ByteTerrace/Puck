@@ -12,6 +12,11 @@
 #define PASSES_SDF_LIGHT_STAGE_HLSLI
 #include "../shade/sdf-environment.hlsli"
 #include "../shade/sdf-surface-shading.hlsli"
+#if defined(SDF_VIEWS_PASS) && !defined(SDF_VIEWS_BINNED)
+// The tile's near and far cluster lists lie at the start of its group memory (sdf-views-tile.hlsli).
+#include "sdf-views-tile.hlsli"
+#define SDF_CLUSTER_LIGHTS_BUFFER sdfViewsTile
+#endif
 #include "../shade/sdf-light.hlsli"
 #include "../isa/sdf-shade.hlsli"
 #include "../shade/sdf-grid.hlsli"
@@ -52,9 +57,9 @@ float3 sdfScreenImagePoint(SdfPixel p, int material, float3 surfacePoint, out fl
 }
 
 // The stage shades with what the views stage resolved before it (sdfViewsStage): the hit the mesh hit door resolved,
-// the hit's surface point, whether the view shades finally, the material the pixel shades with, the masks of the
-// lights its walk visits (sdfViewsTileLights), and the pixel's edges (sdf-views-filter.hlsli).
-float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 surfacePoint, bool useFinalShading, bool curvatureShading, int material, SdfLightMasks lights, SdfShadeEdges edges, out float coverage, out float reactivity) {
+// the hit's surface point, whether the view shades finally, the material the pixel shades with, the cluster light list
+// its walk visits (sdfViewsTileLights), and the pixel's edges (sdf-views-filter.hlsli).
+float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 surfacePoint, bool useFinalShading, bool curvatureShading, int material, SdfLightList lights, SdfShadeEdges edges, out float coverage, out float reactivity) {
     float3 color = float3(0.0, 0.0, 0.0);
 
     coverage = 0.0;
@@ -113,7 +118,6 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
         // coverage, which the light walk answers through (sdfShadowRoleAnswer); with shadows off every light takes the
         // probes' answer. A screen on standby can read the primary shadow role.
         float4 shadowVisibility = float4(1.0, 1.0, 1.0, 1.0);
-        float3 keyDirection = worldKeyDirection();
         bool cascaded = ((passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled());
 
         if (cascaded) {
@@ -124,7 +128,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // The sentinel never indexes the material table. A missing picture contributes zero light, and the
             // authored standby finish supplies the display-referred face.
             float4 standby = passGroup.screenStandby;
-            float keyDiffuse = (max(dot(normal, keyDirection), 0.0) * lerp(1.0, shadowVisibility.x, shadowVisibility.z));
+            float keyDiffuse = (max(dot(normal, worldKeyDirection()), 0.0) * lerp(1.0, shadowVisibility.x, shadowVisibility.z));
             color = (standby.rgb * lerp(1.0, keyDiffuse, standby.a) / max(passGroup.exposure, 1.0e-12));
         } else {
             float3 layerPoint;
@@ -132,7 +136,11 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             float3 layerRay;
             float4 frameRotation;
             float4 lanes;
-            sdfLayerFrame(meshHit, s.frameSlot, surfacePoint, normal, p.rayDirection, layerPoint, layerNormal, layerRay, frameRotation, lanes);
+            // A skin's layer frame interpolates by the weights the surface pass took of the posed triangle, so this pass
+            // never poses the triangle's corners again.
+            float4 barycentric = (((sdfMeshRecordWord(meshHit.record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u)
+                ? sdfLoadVisibilityBarycentric(worldVisibilityRecord(p.pixel, p.viewIndex)) : float4(0.0, 0.0, 0.0, 0.0));
+            sdfLayerFrame(meshHit, s.frameSlot, surfacePoint, normal, p.rayDirection, barycentric, layerPoint, layerNormal, layerRay, frameRotation, lanes);
             // The paints draw on the albedo before the rest of the material is loaded, so none of it is live across their
             // shape dispatch.
             uint paintFirst;
@@ -162,10 +170,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 #if defined(SDF_VIEWS_OMIT_MATERIALS)
                 revealed = 0.0;
 #else
-                applyInset(layerPoint, layerNormal, layerRay, shadeMaterial);
-                applyWeathering(layerPoint, layerNormal, normal.y, s.curvature, p.pixelFootprint * s.t, lanes, shadeMaterial);
+                applyInset(layerPoint, layerNormal, layerRay, material, shadeMaterial);
+                applyWeathering(layerPoint, layerNormal, normal.y, s.curvature, p.pixelFootprint * s.t, lanes, material, shadeMaterial);
                 normal = sdfShadeFlow(surfacePoint, normal, layerPoint, layerNormal, frameRotation, s.frameSlot, meshHit, p.pixelFootprint * s.t,
-                    lanes, 0.0, shadeMaterial, revealed);
+                    lanes, 0.0, material, shadeMaterial, revealed);
 #endif
             }
             sdfApplyEmissiveLane(lanes, shadeMaterial);
@@ -272,7 +280,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // Authored fill is the indirect-off look: a share of the key light's luminance on a white surface, where no
             // indirect light is applied. It never adds a second approximation to the volume's light.
             if (passGroup.indirectApply.w <= 0.0) {
-                float fill = 1.0 - max(dot(normal, keyDirection), 0.0);
+                // Read here, after the light walk, rather than held across it: the walk is where this stage's live
+                // state peaks.
+                float fill = 1.0 - max(dot(normal, worldKeyDirection()), 0.0);
                 color += shadeMaterial.albedo * shadeMaterial.fill * worldKeyRadiance() * fill * ambientLight * diffuseShare;
             }
 

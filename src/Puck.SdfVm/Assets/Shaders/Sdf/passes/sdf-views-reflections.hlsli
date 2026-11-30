@@ -3,15 +3,15 @@
 // (sdfViewsScreenReflection). The pass traces one ray a cell of passGroup.screenReflections pixels a side, from one pixel
 // of the cell, its representative (sdfViewsReflectionPhase), and a record is one cell's, a uint4 indexed by cell
 // (sdfViewsReflectionCell):
-// x: the colour the ray reached, red and green as halves, at the stored light scale (sdfStoredLightScale).
-// y: its blue as a half in the low bits; above it, as UNORM8, the share of the reflection the colour answers, then the
-//    share the open sky answers. Shares summing to zero leave the volume's reflection whole.
+// xy: what the ray answered (frame/sdf-reflection-answer.hlsli), its colour at the stored light scale
+//     (sdfStoredLightScale).
 // z: the representative's geometric normal as the visibility record packs it (sdfVisibilityPackNormal), or
 //    SDF_VISIBILITY_ZERO_NORMAL where the cell traced no ray, whose record no pixel reads.
 // w: the representative's tangent plane: its surface point's distance along that normal from the view's eye, as float
 //    bits, against which a pixel tests whether it lies on the representative's surface.
 #ifndef PASSES_SDF_VIEWS_REFLECTIONS_HLSLI
 #define PASSES_SDF_VIEWS_REFLECTIONS_HLSLI
+#include "../frame/sdf-reflection-answer.hlsli"
 
 #if SDF_VIEWS_REFLECTION_WORDS != 4
 #error The reflection record is one uint4 a cell (SdfWorldPackage.ViewsReflectionWords).
@@ -38,13 +38,18 @@ uint2 sdfViewsReflectionPhase(uint historyFrames, uint cellEdge) {
     return ((cellEdge > 1u) ? uint2((turn & 1u), ((turn >> 1u) ^ (turn & 1u))) : uint2(0u, 0u));
 }
 
-uint4 sdfViewsReflectionPack(float3 color, float hit, float open, uint normalWord, float plane) {
-    uint2 hitOpen = (uint2)round(saturate(float2(hit, open)) * 255.0);
-
-    return uint4((f32tof16(color.r) | (f32tof16(color.g) << 16u)), (f32tof16(color.b) | (hitOpen.x << 16u) | (hitOpen.y << 24u)), normalWord, asuint(plane));
+uint4 sdfViewsReflectionPack(SdfReflectAnswer answer, uint normalWord, float plane) {
+    return uint4(sdfReflectAnswerPack(answer), normalWord, asuint(plane));
 }
 
-#if !defined(SDF_VIEWS_REFLECTIONS_PASS)
+// The passes that write records read none.
+#if !defined(SDF_VIEWS_REFLECTIONS_PASS) && !defined(SDF_GLASS_REFLECTIONS_PASS)
+// The record of a cell, by its index: the views' records, unless the includer reads records of its own laid out alike
+// (the glass shading pass's, passes/sdf-glass-stage.hlsli).
+#if !defined(sdfReflectionRecordAt)
+#define sdfReflectionRecordAt(cell, viewIndex, cellEdge) sdfViewsReflections[sdfViewsReflectionCell((cell), (viewIndex), (cellEdge))]
+#endif
+
 // What the reflection records answer at a pixel: the shares of the reflection the colour the rays reached (`hit`) and the
 // open sky (`open`) answer, and the colour weighed by its share. `kept` is false where no record answers (a view whose
 // fragment holds no reflection pass, or no cell on the pixel's surface), and the volume's reflection stands whole.
@@ -107,7 +112,7 @@ SdfViewsScreenRead sdfViewsScreenRead(SdfPixel p, float3 surfacePoint, float3 no
             continue;
         }
 
-        uint4 record = sdfViewsReflections[sdfViewsReflectionCell(uint2(cell), p.viewIndex, cellEdge)];
+        uint4 record = sdfReflectionRecordAt(uint2(cell), p.viewIndex, cellEdge);
 
         if (record.z == SDF_VISIBILITY_ZERO_NORMAL) {
             continue;
@@ -120,12 +125,13 @@ SdfViewsScreenRead sdfViewsScreenRead(SdfPixel p, float3 surfacePoint, float3 no
         weight *= (saturate(2.0 * (1.0 - (gap / planeTolerance))) *
             saturate((dot(normal, representative) - SdfViewsProbeFacing) / (0.5 * (1.0 - SdfViewsProbeFacing))));
 
-        float cellHit = (weight * (float((record.y >> 16u) & 0xFFu) / 255.0));
+        SdfReflectAnswer answer = sdfReflectAnswerUnpack(record.xy);
+        float cellHit = (weight * answer.hit);
 
         kept += weight;
         hit += cellHit;
-        open += (weight * (float(record.y >> 24u) / 255.0));
-        color += (cellHit * float3(f16tof32(record.x), f16tof32(record.x >> 16u), f16tof32(record.y)));
+        open += (weight * answer.open);
+        color += (cellHit * answer.color);
     }
     if (kept <= 0.0) {
         return none;
@@ -150,16 +156,19 @@ bool sdfViewsReflectionReadsSky(SdfViewsScreenRead read, SdfReflectionShare shar
     }
     return ((read.open != 0.0) || ((share.sky != 0.0) && (saturate(1.0 - (read.hit + read.open)) != 0.0)));
 }
-// The environment a views pixel reflects: the volume's reflection (`share`, sdfViewsReflectionShare) where no ray answers
-// it, the colour the rays reached on screen and the open sky (`sky`, worldEnvironmentReflection) by the shares the records
-// hold. `sky` may be zero when sdfViewsReflectionReadsSky is false.
-float3 sdfViewsScreenReflection(SdfViewsScreenRead read, SdfReflectionShare share, float3 sky) {
-    float3 fallback = ((sky * share.sky) + share.added);
-
+// The environment a pixel reflects where the records answer `read`: `fallback`, the reflection the volume gives where no
+// ray answers, under the colour the rays reached and the open sky (`sky`) by the shares the records hold.
+float3 sdfViewsScreenOver(SdfViewsScreenRead read, float3 fallback, float3 sky) {
     if (!read.kept) {
         return fallback;
     }
     return (((fallback * saturate(1.0 - (read.hit + read.open))) + read.color) + (sky * read.open));
+}
+// The environment a views pixel reflects: the volume's reflection (`share`, sdfViewsReflectionShare) where no ray answers
+// it, the colour the rays reached on screen and the open sky (`sky`, worldEnvironmentReflection) by the shares the records
+// hold. `sky` may be zero when sdfViewsReflectionReadsSky is false.
+float3 sdfViewsScreenReflection(SdfViewsScreenRead read, SdfReflectionShare share, float3 sky) {
+    return sdfViewsScreenOver(read, ((sky * share.sky) + share.added), sky);
 }
 #endif
 

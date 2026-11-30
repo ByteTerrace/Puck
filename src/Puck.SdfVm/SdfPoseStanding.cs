@@ -1,0 +1,59 @@
+using Puck.Abstractions.Gpu;
+
+namespace Puck.SdfVm;
+
+/// <summary>Everything the pose kernel reads (<c>passes/sdf-mesh-pose.comp.hlsl</c>), as the revisions the tables already
+/// keep for them, taken when an upload records its posing. The posed vertices are a function of these alone, so a buffer
+/// that holds the vertices of the same values is what a new dispatch would write, and the upload skips the dispatch
+/// (<see cref="GpuStandingRing{TInputs}"/> keeps which buffer holds which).
+/// <para>
+/// Invariant: two stamps are equal only if the kernel would write the same vertices. Each revision moves whenever its
+/// bytes do (<see cref="Puck.Abstractions.Gpu.GpuRegion.ContentRevision"/> for the regions, the tables' own revisions
+/// for the transforms, the sampled values and the program, which each region write already compares bytes for), and a
+/// replaced buffer is a different object. The tables enforce the rest: a stamp is kept only once the upload that recorded
+/// it was published, and a landing mesh in flight (whose words no record names yet) leaves the stamp unequal to every
+/// other.
+/// </para>
+/// </summary>
+/// <param name="Program">The program revision (<c>SdfWorldTables</c>' program words, which the kernel's set binds).</param>
+/// <param name="Transforms">The revision of the posed draws and the transform rows they read: it moves with a posed draw's
+/// slots and with a change to a row one reads (a skin's members, a draw riding a slot, an overlay row replacing one), and
+/// stands for a transform no posed draw reads.</param>
+/// <param name="Sampled">The displacements' revision: a height field's heights and a sheet's node offsets, and which
+/// displacements the table holds. The form bands the table also carries do not move it.</param>
+/// <param name="Records">The revision of the posed draws' records: it moves when a posed draw's record words change or a
+/// draw begins to be posed, and stands for the records of draws the kernel does not pose.</param>
+/// <param name="Table">The pose table's content revision: the draws' first vertices, the jobs and each set's overlay.</param>
+/// <param name="Placement">The mesh store's placement version: where each mesh's vertices, indices and members lie.</param>
+/// <param name="Store">The mesh store's buffer.</param>
+/// <param name="Pipeline">The pose kernel's pipeline handle, which a shader reload replaces.</param>
+/// <param name="Sets">The pose sets one dispatch each runs for.</param>
+/// <param name="Draws">The staged draws the pushed index names.</param>
+/// <param name="Landing">Whether a mesh landing was in flight: its words are no record's yet, so such a stamp equals none.</param>
+public readonly record struct SdfPoseStanding(
+    ulong Program,
+    ulong Transforms,
+    ulong Sampled,
+    ulong Records,
+    long Table,
+    long Placement,
+    IGpuBuffer? Store,
+    nint Pipeline,
+    int Sets,
+    uint Draws,
+    long Landing = 0L
+) {
+    /// <summary>Names each input that differs from <paramref name="held"/> in <see cref="SdfCadenceMoves"/> as
+    /// <c>pose.&lt;input&gt;</c>, so <c>world.cadence status</c> says what made a dispatch run.</summary>
+    /// <param name="held">The inputs a buffer holds the vertices of.</param>
+    public void NoteMoves(in SdfPoseStanding held) {
+        if (Program != held.Program) { SdfCadenceMoves.Note(input: "pose.program"); }
+        if (Transforms != held.Transforms) { SdfCadenceMoves.Note(input: "pose.slots"); }
+        if (Sampled != held.Sampled) { SdfCadenceMoves.Note(input: "pose.displacements"); }
+        if (Records != held.Records) { SdfCadenceMoves.Note(input: "pose.records"); }
+        if (Table != held.Table) { SdfCadenceMoves.Note(input: "pose.table"); }
+        if (Placement != held.Placement) { SdfCadenceMoves.Note(input: "pose.placement"); }
+        if (!ReferenceEquals(objA: Store, objB: held.Store) || (Pipeline != held.Pipeline)) { SdfCadenceMoves.Note(input: "pose.buffers"); }
+        if ((Sets != held.Sets) || (Draws != held.Draws)) { SdfCadenceMoves.Note(input: "pose.layout"); }
+    }
+}

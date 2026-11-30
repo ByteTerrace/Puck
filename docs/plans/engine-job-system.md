@@ -187,8 +187,9 @@ worker counts do during a cold bake.
 The pool's foreground part exists: `JobPool` (`Puck.Hosting.Jobs`, a
 container singleton `AddWorldBoot` registers, which every authority's server
 and the presentation's stamp pools receive) holds `JobWorkers.Count - 1`
-threads at `JobPool.WorkerPriority`, above the background work's normal priority
-and below the frame thread's, so a partition the frame or a tick joins never
+threads in `JobPool.WorkerClass`, ahead of the background work's class and
+behind the frame thread (`HostThreads` carries each class to Windows' priorities
+and to Linux's nice values and policies), so a partition the frame or a tick joins never
 queues behind a bake on a loaded machine; idle, they wait on an operating-system
 semaphore. Its `Fork`
 takes a `JobClass` (`Frame`, then `Tick`) and hands out partition indices from
@@ -1321,12 +1322,14 @@ and its operation, never of the file the wait sits in.
   (`HostWaits.Serve`, a `WaitService`), and GPU completion
   (`IGpuSubmissionFence.SignalOnCompletion`) and work arrival set that wake.
   A held frame's drive (`SdfGpuWork.Drive`) waits on the same wake through
-  the door, clipped to the pump's allowance. What C0.6 still owes is present
-  readiness: on Direct3D 12 the frame latency waitable is a handle the door
-  can wait on beside the work's wake, so the swap chain's wait is serviced
-  once it passes the door; Vulkan's present wait has no handle, so there the
-  service would run in slices between zero-timeout readiness polls, if the
-  streaming plan's reading shows the loss is worth them.
+  the door, clipped to the pump's allowance. On Direct3D 12 the swap chain's
+  wait passes the door: the frame latency waitable is waited on beside the
+  work's wake (`HostWaits.PaceOn`, from
+  `DirectXSurfaceCompositor.TryWaitForFrame`), so it is serviced as the timer
+  is. What C0.6 still owes is Vulkan's present wait, which has no handle, so
+  there the service would run in slices between zero-timeout readiness polls,
+  if the streaming plan's reading shows the loss is worth them, and
+  `BeginFrame`'s wait on the pacing deadline.
 - **Device-loss recovery is an operation.** `DeviceLossRecovery` keeps its loss
   across iterations instead of looping inside one: it makes one rebuild attempt
   an iteration once its backoff deadline has passed, the frame answers waiting
@@ -1400,7 +1403,7 @@ Live requests (C0.8):
 Teardown, with [its three outcomes](#teardown): `BackgroundBuild`'s and
 `GpuBuildCache`'s waits at disposal, `RetiredBuilds` (`Task.WaitAll`),
 `GpuImageLeases`' disposer, `SdfMesh.Restore`'s
-workers, `SdfGpuWorkReadback.WaitReleased` and `SdfGpuWork.Dispose`'s fence
+workers, `SdfGpuWork.SlotReadback.WaitReleased` and `SdfGpuWork.Dispose`'s fence
 waits, `SdfMeshProbeGpuWork.Scene`'s upload, `JobPool.Dispose`,
 `QueuedWorkerLifecycle.Stop`, `QueuedMachineWorker`, `LinkedMachineGroup`,
 `GamepadDevice` (`Task.WaitAny` on a join's deadline),

@@ -186,7 +186,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
             number: ++m_count,
             shaderInstalls: (presented?.ShaderBatchesInstalled ?? 0L),
             started: started
-        ) { Supersedes = superseded, Code = code, LiveTick = (live ? feed.Tick.Tick : null), ShaderRequest = shaderRequest, PresentedAtStart = (m_probe?.Root?.FramesProduced ?? -1L), BuildsAtStart = (m_probe?.Composition?.ProgramBuilds ?? -1L), AppearancesAtStart = (m_probe?.Composition?.AppearanceBuilds ?? -1L), WorkAtStart = ReadWork() };
+        ) { Supersedes = superseded, Code = code, LiveTick = (live ? feed.CompletedTick : null), ShaderRequest = shaderRequest, PresentedAtStart = (m_probe?.Root?.FramesProduced ?? -1L), BuildsAtStart = (m_probe?.Composition?.ProgramBuilds ?? -1L), AppearancesAtStart = (m_probe?.Composition?.AppearanceBuilds ?? -1L), WorkAtStart = ReadWork() };
 
         m_loops.Add(item: loop);
         if (m_loops.Count > Kept) {
@@ -363,7 +363,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     // a hot-reload edit a program every emitter emitted under its code revision.
     private bool Reaches(SdfFrame frame, Loop loop, SdfWorldResidency residency, SdfCompositionFrameSource composition) =>
         ((frame.DiagnosticSource is WorldDocumentVersion version) && version.IsDelivered && !loop.After.Covers(other: version)) ||
-        (residency.ShaderBatchesInstalled > loop.ShaderInstalls) || ((loop.LiveTick is { } live) && (feed.Tick.Tick > (live + 1UL))) ||
+        (residency.ShaderBatchesInstalled > loop.ShaderInstalls) || ((loop.LiveTick is { } live) && (feed.CompletedTick > (live + 1UL))) ||
         ((loop.Code is { } code) && (composition.BuiltCodeRevision >= code));
 
     // Ends a loop whose only edit is a kernel reload that changed no pipeline or failed: no frame will ever show it.

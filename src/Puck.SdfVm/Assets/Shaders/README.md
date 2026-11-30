@@ -19,8 +19,10 @@ includes with `puck shaders generate`.
 optimization flags:
 
 ```text
--fspv-target-env=vulkan1.3 -T <stage>_6_6 -O3 -enable-16bit-types
+-fspv-target-env=vulkan1.3 -T <stage>_6_6 -enable-16bit-types
 ```
+
+with `-O0` for SPIR-V and `-O3` for DXIL.
 
 These options have one statement, `ShaderCompiler.StepsOf` in
 `Puck.Shaders.Model`, which the shader compiler runs for the build and at run
@@ -42,7 +44,12 @@ for the current hardware matrix.
 —`DirectXDeviceContext` enforces the same 6.6 floor post-device-creation,
   loud failure below it. Do not raise past 6.6 without evidence for every GPU
   in the supported hardware matrix.
-- **`-O3`**: stated explicitly rather than left to DXC's default.
+- **`-O0` (SPIR-V) and `-O3` (DXIL)**: stated explicitly rather than left to
+  DXC's default. SPIR-V at `-O0` is still legalized, and every Vulkan driver
+  optimizes the module itself; DXC's SPIR-V optimizer hoists and duplicates
+  code across `mapCore`'s walk until the driver must spill, which on RADV
+  doubled the gradient bake kernel's register demand (`StepsOf` says the
+  same).
 - **`-enable-16bit-types`**: inert today (no kernel spells `min16float` /
   `half` / `float16_t`); it exists purely so the four GPUs' 2×-rate fp16 (all
   four support it—Turing and RDNA2/RDNA3 both double-pump half-precision) is
@@ -83,7 +90,7 @@ beyond `puck parity`, so a kernel change is judged by running
 | `Sdf/passes/sdf-mesh-bake-mask.comp.hlsl` | Writes each of a bake batch's lattices' instance selection into its instance mask words, as the residency's background GPU work (`SdfMeshBakeGpuWork`) while its bake is pending. Both bake kernels read `isa/sdf-mesh-bake.interface.hlsli`, whose pass block `SdfMeshBakeBlock.Write` writes. | `SdfMeshPathBake`, the fragment's `instanceMasks` scratch |
 | `Sdf/passes/sdf-mesh-bake.comp.hlsl` | Samples a bake batch's lattices (values, gradients or material points) through `mapCore`, the one GPU walk of the SDF program, carrying a dynamic group's samples through its slot's transform, into `bakeSamples`, which the host reads back and contours. | `SdfMeshPathBake`, `SdfMeshBakeBlock.Write` |
 | `Sdf/passes/sdf-world-surface.comp.hlsl` | Writes every pixel's whole visibility record from the mesh target, misses included: the hit, its draw's frame slot and normal, a screen-space ambient occlusion and the stable shadow slots' cascade visibility into K. Calls no field query. | `SdfWorldTables` surface pipeline, `SdfMeshShadowCascades` |
-| `Sdf/passes/sdf-world-views.comp.hlsl` | Shading: materials, the lights, the irradiance volume, the volumes and the debug views over each visibility record, into the view's lit image (`output`), premultiplied by coverage with the coverage in alpha, sized to the view's render extent; a miss is left uncovered for the sky. Calls no field query. The render graph's `place` pass, not a kernel here, puts each output in its seat rect. The surface and views kernels each include the common head `passes/sdf-pixel-pass.hlsli`, then only their own stage module, then the entry point `passes/sdf-pixel-entry.hlsli`, so an edit to the light stage recompiles the views kernel alone. Every views kernel's group is one 8×8 tile, which narrows the view's light mask (screens' and emitter faces' area lights among its lights) to the lights that reach its hit points before shading (`sdfViewsTileLights`, `passes/sdf-views-lights.hlsli`). | `SdfWorldTables` views pipeline and dynamic transforms; `SdfWorldPassRecorder` screen-source bindings |
+| `Sdf/passes/sdf-world-views.comp.hlsl` | Shading: materials, the lights, the irradiance volume, the volumes and the debug views over each visibility record, into the view's lit image (`output`), premultiplied by coverage with the coverage in alpha, sized to the view's render extent; a miss is left uncovered for the sky. Calls no field query. The render graph's `place` pass, not a kernel here, puts each output in its seat rect. The surface and views kernels each include the common head `passes/sdf-pixel-pass.hlsli`, then only their own stage module, then the entry point `passes/sdf-pixel-entry.hlsli`, so an edit to the light stage recompiles the views kernel alone. Every views kernel's group is one 8×8 tile, which builds depth-clustered light index lists from `sdfLightGrid` (screens' and emitter faces' area lights among its lights) for the lights that reach its hit points before shading (`sdfViewsTileLights`, `passes/sdf-views-lights.hlsli`). | `SdfWorldTables` views pipeline and dynamic transforms; `SdfWorldPassRecorder` screen-source bindings |
 | `Sdf/passes/sdf-world-views-filter.comp.hlsl`, `Sdf/passes/sdf-world-views-bins.comp.hlsl` | A binned view's filter and bins passes (`SdfWorldPackage.WithBins`, a view of a frame that runs authored programs): the filter writes each hit's filtered occlusion and shadows into the filter record and each 8×8 tile's bin into the shade bins (`passes/sdf-views-filter.hlsli` owns both layouts); the bins pass turns the counts into offsets, scatters the tiles by bin and writes each job's indirect arguments. | `SdfWorldPassRecorder`, `SdfShadeDispatch`, `SdfWorldPasses.ShadePlanOf` |
 | `Sdf/passes/sdf-world-views-shade.comp.hlsl`, `Sdf/passes/sdf-world-views-shade-plain.comp.hlsl` | A binned view's shading (`SDF_VIEWS_BINNED`): the views stage over one bin's tiles, reading the filter record instead of gathering; the plain twin shades the tiles with no program, the other the rest (the interpreter, or its specialization of a program set). | `SdfShadeSlots.RecordSelection`, `SdfShadeDispatch.RecordBin` |
 | `Sdf/passes/sdf-resolve.comp.hlsl` | The view's one path from its render extent to its output extent, one invocation an output pixel, run only by a view that reconstructs: a render-scale ceiling below native, or a quality that asks for temporal reconstruction. It resolves the lit image and each sample's surface transport; spatially, it reconstructs the active render grid, and temporally (`passGroup.temporal`) it gathers the jittered samples over the history color and surface, rejecting history whose identity or ray distance moved. The sky never enters the history. Reads `isa/sdf-resolve.interface.hlsli`. | `SdfResolveRecorder`, `SdfKernel.Resolve`, `SdfWorldPipelines.OnDemand.cs` |

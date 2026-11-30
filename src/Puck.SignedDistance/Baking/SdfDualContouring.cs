@@ -302,9 +302,14 @@ internal static class SdfDualContouring {
     /// </summary>
     public static SdfSurface ExtractRefined<TLattice>(TLattice grid, RentedScope? products = null) where TLattice : ISdfRefinedContourLattice {
         var factor = grid.Refinement;
-        int[] cells = [grid.CellsX, grid.CellsY, grid.CellsZ];
-        int[] coarse = [(cells[0] / factor), (cells[1] / factor), (cells[2] / factor)];
-        var coarseCount = ((coarse[0] * coarse[1]) * coarse[2]);
+        var (cellsX, cellsY, cellsZ) = (grid.CellsX, grid.CellsY, grid.CellsZ);
+        var (coarseX, coarseY, coarseZ) = ((cellsX / factor), (cellsY / factor), (cellsZ / factor));
+        var cells = (stackalloc int[3]);
+        var coarse = (stackalloc int[3]);
+
+        (cells[0], cells[1], cells[2]) = (cellsX, cellsY, cellsZ);
+        (coarse[0], coarse[1], coarse[2]) = (coarseX, coarseY, coarseZ);
+        var coarseCount = ((coarseX * coarseY) * coarseZ);
         // The workspace is the scope's, released once the merged surface, which the result owns, is built.
         using var scope = new RentedScope(allocator: grid.Allocator, owner: grid.Workspace);
         var refined = scope.Buffer<bool>(length: coarseCount);
@@ -324,7 +329,7 @@ internal static class SdfDualContouring {
         // refined coarse cell, numbered by its coarse index, then the stride cells of measured cells of a stride past one,
         // numbered after the coarse cells as they are first met.
         using var strideBlocks = new OwnedLongMap<int>(allocator: grid.Allocator, observer: grid.Workspace);
-        var blocks = new List<(int X, int Y, int Z, int Size)>();
+        var blocks = scope.RentList<(int X, int Y, int Z, int Size)>();
         using var features = new OwnedBuffer<bool>(allocator: grid.Allocator, capacity: vertexEstimate, observer: grid.Workspace);
         using var solveds = new OwnedBuffer<bool>(allocator: grid.Allocator, capacity: vertexEstimate, observer: grid.Workspace);
         using var besides = new OwnedBuffer<sbyte>(allocator: grid.Allocator, capacity: vertexEstimate, observer: grid.Workspace);
@@ -343,8 +348,8 @@ internal static class SdfDualContouring {
         coarseMasks.GetSpan().Clear();
         coarseVertices.GetSpan().Fill(value: -1);
 
-        long FineKey(int x, int y, int z) => (x + (((long)cells[0]) * (y + (((long)cells[1]) * z))));
-        int CoarseIndex(int x, int y, int z) => (x + (coarse[0] * (y + (coarse[1] * z))));
+        long FineKey(int x, int y, int z) => (x + (((long)cellsX) * (y + (((long)cellsY) * z))));
+        int CoarseIndex(int x, int y, int z) => (x + (coarseX * (y + (coarseY * z))));
         int CoarseMask(int x, int y, int z) {
             var mask = 0;
 
@@ -452,10 +457,10 @@ internal static class SdfDualContouring {
             if (size <= 1) { return -1; }
 
             var (bx, by, bz) = (((fx / size) * size), ((fy / size) * size), ((fz / size) * size));
-            var key = ((((((long)bz * (cells[1] + 1L)) + by) * (cells[0] + 1L)) + bx) * 8L) + BitOperations.Log2(value: ((uint)size));
+            var key = ((((((long)bz * (cellsY + 1L)) + by) * (cellsX + 1L)) + bx) * 8L) + BitOperations.Log2(value: ((uint)size));
 
             if (!strideBlocks.TryGetValue(key: key, value: out var owner)) {
-                owner = (coarseCount + blocks.Count);
+                owner = (coarseCount + blocks.Length);
                 strideBlocks.Add(key: key, value: owner);
                 blocks.Add(item: (bx, by, bz, size));
             }
@@ -466,7 +471,7 @@ internal static class SdfDualContouring {
         (int X, int Y, int Z, int Size) Block(int owner) {
             if (owner >= coarseCount) { return blocks[(owner - coarseCount)]; }
 
-            var (bx, by, bz) = ((owner % coarse[0]), ((owner / coarse[0]) % coarse[1]), (owner / (coarse[0] * coarse[1])));
+            var (bx, by, bz) = ((owner % coarseX), ((owner / coarseX) % coarseY), (owner / (coarseX * coarseY)));
 
             return ((bx * factor), (by * factor), (bz * factor), factor);
         }
@@ -476,7 +481,7 @@ internal static class SdfDualContouring {
         int CellVertex(double x, double y, double z) {
             var (fx, fy, fz) = (((int)Math.Floor(x)), ((int)Math.Floor(y)), ((int)Math.Floor(z)));
 
-            if ((fx < 0) || (fy < 0) || (fz < 0) || (fx >= cells[0]) || (fy >= cells[1]) || (fz >= cells[2])) {
+            if ((fx < 0) || (fy < 0) || (fz < 0) || (fx >= cellsX) || (fy >= cellsY) || (fz >= cellsZ)) {
                 return -1;
             }
 

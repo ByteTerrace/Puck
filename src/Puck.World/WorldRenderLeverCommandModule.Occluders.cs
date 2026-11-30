@@ -12,15 +12,27 @@ public sealed partial class WorldRenderLeverCommandModule {
     // holds the view's own mask at any exposure.
     private static string DescribeOccluders(SdfFrame frame) {
         var occluders = frame.Occluders;
-        var kept = (((frame.Views.Count > 0) && (occluders.Count > 0))
-            ? SdfLightSelection.SelectOccluders(
+        var kept = UInt128.Zero;
+
+        if ((frame.Views.Count > 0) && (occluders.Count > 0)) {
+            var selected = new int[frame.Lights.Count];
+            var selectedCount = SdfLightSelection.Select(
+                camera: frame.Views[0].Camera,
+                destination: selected,
+                exposure: 0f,
+                far: frame.FarDistance,
+                lights: frame.Lights
+            );
+
+            kept = SdfLightSelection.SelectOccluders(
                 camera: frame.Views[0].Camera,
                 exposure: 0f,
                 far: frame.FarDistance,
-                lightMask: SdfLightSelection.Select(camera: frame.Views[0].Camera, exposure: 0f, far: frame.FarDistance, lights: frame.Lights),
+                selectedLights: selected.AsSpan(start: 0, length: selectedCount),
                 lights: frame.Lights,
-                occluders: occluders)
-            : UInt128.Zero);
+                occluders: occluders
+            );
+        }
         var text = new StringBuilder();
 
         _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"count={occluders.Count}/{SdfOccluders.MaxOccluders} view0-keeps={UInt128.PopCount(value: kept)}");

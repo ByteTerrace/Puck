@@ -359,10 +359,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void AGridMoveSettlesForOnePeriodWithoutDiscardingHistoryOrRebuilding() {
         using var rig = new TemporalRig(views: 1, cadence: true, temporal: true, renderScale: 0.75f);
 
-        for (var frame = 0U; (frame <= SdfWorldPackage.ConvergedRenders); frame++) {
-            rig.Produce();
-        }
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
         var revision = rig.World.WorkRevision;
 
         foreach (var grid in new[] { 0.5f, 0.625f }) {
@@ -457,8 +454,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void ARenderGridDipRendersAFullPeriodBeforeStandingAgain() {
         using var rig = new TemporalRig(views: 1, cadence: true, temporal: true, renderScale: 0.5f);
 
-        for (var frame = 0; (frame <= SdfWorldPackage.ConvergedRenders); frame++) { rig.Produce(); }
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
         foreach (var scale in new[] { 0.25f, 0.5f }) {
             rig.ResolvedScale = scale;
             for (var sample = 0U; (sample < SdfWorldPackage.TemporalPeriod); sample++) {
@@ -699,6 +695,20 @@ public sealed partial class SdfWorldPassesLawTests {
             return !(Selected.MeshIrradiance.Settling || (Second?.MeshIrradiance.Settling ?? false));
         }, building: () => (Selected.MeshIrradiance.HostWorking || (Second?.MeshIrradiance.HostWorking ?? false)),
             reason: () => $"The irradiance volume's lighting never settled within {SettleFrames} frames: {Selected.MeshIrradiance.Describe()}");
+        // Produces frames until the view has stood a converged period of frames in a row, within StandFrames: the
+        // irradiance volume's host work lands on the thread pool's schedule, so a relight can begin a period of renders at
+        // any frame after the rig was built, and a law that counts renders starts from a view that stands.
+        public void StandConverged() {
+            var standing = 0U;
+
+            for (var frame = 0; (frame < StandFrames); frame++) {
+                Produce();
+                standing = (Stood() ? (standing + 1U) : 0U);
+                if (standing >= SdfWorldPackage.ConvergedRenders) { return; }
+            }
+            Assert.Fail(message: $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Selected.MeshIrradiance.Describe()}");
+        }
+        private const int StandFrames = 4096;
         // Whether the latest frame let the view's previous output stand.
         public bool Stood() => (World.FrameCounter == m_rendered);
         // Refuses the next frame's render submission, after its passes recorded: the residency's table upload is the
@@ -706,6 +716,8 @@ public sealed partial class SdfWorldPassesLawTests {
         public void RefuseRenderSubmission() => m_gpu.FencedSubmissionsBeforeRefusal = 1;
         public uint HistoryFrames() => BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.HistoryFrames));
         public bool Temporal() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.Temporal)) != 0u);
+        // Whether the latest render settled from a moved change, the resolve's phase restart armed (passGroup.temporalMoved).
+        public bool TemporalMoved() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.TemporalMoved)) != 0u);
         public Vector2 Jitter() {
             var block = Block();
             var jitter = Offset(member: SdfWorldPackage.Jitter);
@@ -737,7 +749,16 @@ public sealed partial class SdfWorldPassesLawTests {
             m_environment?.Dispose();
             Selected?.Dispose();
             Second?.Dispose();
+            // A released residency's tables wait in the device's retirement until the host's teardown drains it, as the
+            // windowed host's does.
+            if (DrainsOnDispose) { m_gpu?.Services.Retirement.Drain(); }
         }
+        // Whether disposing the rig also drains the device's retirement, which a law reading what a release leaves there turns
+        // off.
+        public bool DrainsOnDispose { get; set; } = true;
+        public void Drain() => m_gpu.Services.Retirement.Drain();
+        // Moves the device's clock on without producing a frame.
+        public void Advance(TimeSpan by) => m_clock.Advance(by: by);
 
         // The composite's latest block. Its temporal values match the world passes, but its sky interface has different
         // offsets, so read the layout that the production sky recorder actually wrote.

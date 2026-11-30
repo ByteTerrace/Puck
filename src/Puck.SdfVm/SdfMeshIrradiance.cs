@@ -312,6 +312,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Counts each relight of a probe relit before under another geometry that kept the cube its point and
     /// spot lights send, since no change since reached the shadow segments of its hits.</summary>
     public static readonly WorkKind LocalKept = Registry.Declare(name: "sdf.mesh-gi.local-kept", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts reaching traced lights past a probe's <see cref="SdfMeshIrradianceProbe.TracedLights"/> list, which
+    /// evaluate unoccluded at that probe rather than dropping silently.</summary>
+    public static readonly WorkKind TracedLightsOverflow = Registry.Declare(name: "sdf.mesh-gi.traced-lights-overflow", unit: "lights", workClass: WorkClass.Pacing);
     /// <summary>Counts rays in completed GPU trace jobs, including placement trials and subsequently invalidated batches.</summary>
     public static readonly WorkKind GpuRays = Registry.Declare(name: "sdf.mesh-gi.gpu-rays", unit: "rays", workClass: WorkClass.Pacing);
     /// <summary>Measured GPU time of completed trace submissions, including their hierarchy upload and readback copy.</summary>
@@ -338,6 +341,24 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Counts the wall time, in nanoseconds, from a worker's submission of each answered probe job to its
     /// answer, indexed as <see cref="GpuJobs"/>.</summary>
     public static readonly WorkKind[] GpuJobWaitNanoseconds = DeclareJobKinds(measure: "job-wait-nanoseconds", unit: "nanoseconds");
+    /// <summary>Counts the wall time, in nanoseconds, from a worker's submission of each answered probe job to the probe
+    /// service's take of it, which records and submits it to the queue: the round trip's wait for admission, indexed as
+    /// <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobTakeNanoseconds = DeclareJobKinds(measure: "job-take-nanoseconds", unit: "nanoseconds");
+    /// <summary>Counts the wall time, in nanoseconds, from the probe service's take of each answered probe job to its
+    /// answer, read back once its fence signaled: the round trip's flight, whose GPU time the kind's GPU counter holds,
+    /// indexed as <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobFlightNanoseconds = DeclareJobKinds(measure: "job-flight-nanoseconds", unit: "nanoseconds");
+    /// <summary>Counts the frames the presentation passed (<see cref="SdfGpuWork.FramesPassed"/>) between a worker's
+    /// submission of each answered probe job and its take, indexed as <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobTakeFrames = DeclareJobKinds(measure: "job-take-frames", unit: "frames");
+    /// <summary>Counts the frames the presentation passed between the take of each answered probe job and its answer,
+    /// indexed as <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobFlightFrames = DeclareJobKinds(measure: "job-flight-frames", unit: "frames");
+    /// <summary>Counts the GPU time, in nanoseconds, each answered probe job was priced at as it was taken (its kind's
+    /// rate, <see cref="SdfGpuWorkRate.SecondsOf"/>), which the kind's GPU counter measures against, indexed as
+    /// <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobPriceNanoseconds = DeclareJobKinds(measure: "job-price-nanoseconds", unit: "nanoseconds");
     private static WorkKind[] DeclareJobKinds(string measure, string unit) =>
         [.. ((string[])["trace", "relight", "select", "camera-sample"]).Select(kind => Registry.Declare(name: $"sdf.mesh-gi.gpu-{measure}.{kind}", unit: unit, workClass: WorkClass.Pacing))];
     /// <summary>Measured GPU time spent selecting probes owing work.</summary>
@@ -523,15 +544,21 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // The bytes of the hit and light blocks the volume holds, kept as they are charged and returned (ProbeStorage).
     private long m_blockBytes;
 
-    // The worker's candidates and a batch's results, kept across batches: one worker runs at a time.
+    // The worker's candidates, kept across batches: one worker runs at a time.
     private readonly List<Candidate> m_candidates = [];
+    // The worker's batches whose relight is on the device and whose landing waits, oldest first (Batch, LandAhead), and the
+    // batches' storage not in use, kept across batches; the worker's alone. At most RelightsAhead batches wait, so with the
+    // one the worker builds, the probe service holds a batch's relight in each of its slots.
+    private const int RelightsAhead = (SdfGpuWork.SlotCount - 1);
+    private readonly Queue<BatchState> m_ahead = new();
+    private readonly Stack<BatchState> m_freeBatches = new();
+    private int m_batchesMade;
 
     private int m_selectionLighting;
     private int m_selectionSweep;
     private bool m_interleaving;
 
     private CameraSnapshot[] m_viewCameras = [];
-    private ProbeData[] m_results = [];
     private readonly List<float> m_ages = [];
     private readonly float[] m_listAgeMax = new float[SdfMeshIrradianceProbe.Levels];
     private readonly int[] m_listAgeCount = new int[SdfMeshIrradianceProbe.Levels];
@@ -754,6 +781,18 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // a geometry change owes: probes not yet traced against the current scene.
     private bool m_owed;
     private bool m_traceOwed;
+    // The correction histories' fill (SdfMeshProbeRelight.HistoryLimit): whether a relight landed a probe whose history is
+    // still short of its limit, and whether the running worker was started only to fill them. A fill relights those
+    // probes at the background share once nothing else is owed, and never holds the volume settling: the volume
+    // converges on the cubes without their corrections, and a young correction only weighs less until it fills. Under
+    // the gate. m_fillList is the listing worker's own: whether its current listing takes the young probes; m_drainFill the
+    // drain's: whether its passes fill the histories, which it starts once the bounce has converged. m_sweepYoung: whether
+    // a relight of the drain's pass left a history young.
+    private bool m_historyOwed;
+    private bool m_filling;
+    private bool m_fillList;
+    private bool m_drainFill;
+    private bool m_sweepYoung;
 
     // The bounce iteration: the sweep the worker is relighting the windows in (every probe once a sweep), whether a
     // probe of this sweep moved past the convergence bound, the sweeps since the inputs last changed, and whether a
@@ -761,6 +800,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private int m_sweep = 1;
 
     private bool m_sweepMoved;
+    // Whether a probe landed since the last publication moved past the convergence bound. A publication of probes that
+    // all stayed within it (a history fill's relights) changes the light below what a still view shows, so it leaves the
+    // views' signature alone (m_publishStands). Under the gate.
+    private bool m_landedMoved;
+    private bool m_publishStands;
+    // Whether the latest publication was held back, so a view still shows the light before it.
+    private bool m_publishHeld;
     private int m_sweepsSince;
     private bool m_yield;
     private bool m_unconvergedReported;
@@ -843,7 +889,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             names?.Add(item: name);
         }
         Term(holds: (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.CameraSample, name: Named(task: m_gpuCameraSampleTask, name: "camera-sample"));
-        Term(holds: (m_worker is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.Worker, name: Named(task: m_worker, name: (((names is not null) && (m_gpuTrace?.DescribeWait() is { } wait)) ? $"worker-{wait}" : "worker")));
+        Term(holds: ((m_worker is { IsFaulted: true }) || ((m_worker is { IsCompleted: false }) && (m_owed || !m_filling))), term: SdfMeshSettling.Worker, name: Named(task: m_worker, name: (((names is not null) && (m_gpuTrace?.DescribeWait() is { } wait)) ? $"worker-{wait}" : "worker")));
         Term(holds: (m_build is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.Build, name: Named(task: m_build, name: "build"));
         Term(holds: RecoveringFromFault, term: SdfMeshSettling.Recovering, name: ((names is null) ? "recovering" : $"recovering-from-{m_fault}"));
         Term(holds: ((m_scene is not null) && m_owed), term: SdfMeshSettling.Owed, name: "owed");
@@ -947,7 +993,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private void WriteToTables(ReadOnlyMemory<uint> words) {
         var gpu = (GpuTrace ?? throw new InvalidOperationException(message: "The irradiance volume publishes into a residency's tables only through its probe service."));
 
-        if (gpu.FeedbackBuffer is { } feedback) { m_writeTables!.PublishMeshIrradiance(feedback: feedback); }
+        if (gpu.FeedbackBuffer is { } feedback) { m_writeTables!.PublishMeshIrradiance(feedback: feedback, moved: !m_publishStands); }
     }
     // A frame staging's entry into the gate: at once when it is free; otherwise the wait is counted (GateWaits) and timed
     // as the frame thread's lighting wait, so host.frames names a frame the volume's background work or another reader
@@ -1125,9 +1171,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // background trace's work, and starts only from the windows it renders.
             if (!converging || (stage == SdfMeshConvergenceStage.None)) {
                 if (drain && !m_draining) { m_yield = true; }
-                if ((m_owed || drain) && (m_scene is not null) && (m_lighting is not null) && (m_worker is null or { IsCompleted: true }) && (Granted || drain) && !RecoveringFromFault && !m_sceneUnplaced) {
+                // Once arrived and owed nothing else, the worker fills the young correction histories at the background share.
+                var fill = (!m_owed && !drain && m_historyOwed && !m_arriving);
+
+                if ((m_owed || drain || fill) && (m_scene is not null) && (m_lighting is not null) && (m_worker is null or { IsCompleted: true }) && (Granted || drain) && !RecoveringFromFault && !m_sceneUnplaced) {
                     m_yield = false;
                     m_draining = drain;
+                    m_filling = fill;
                     if (drain) { (m_drainPass, m_drainDone, m_drainTotal) = (0, 0, 0); }
                     m_worker = StartWorker(drain: drain);
                 }
@@ -1478,8 +1528,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             level.Published = window;
             m_wrote = true;
         }
-        if (copied) {
-            m_tracedLanded = false;
+        // A publication held back (m_publishStands) leaves the corrected light it carried unshown by a view that stands; the
+        // first publication after the worker has gone idle carries the final one, which moves the revision once.
+        var flush = (m_publishHeld && (m_worker is null or { IsCompleted: true }));
+
+        if (copied || flush) {
+            if (copied) { m_tracedLanded = false; }
+            m_publishStands = (copied && !m_landedMoved && !flush);
+            m_publishHeld = m_publishStands;
+            m_landedMoved = false;
             write(obj: GpuTrace is null ? m_volume.Memory[..(layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)] : ReadOnlyMemory<uint>.Empty);
         }
 
@@ -1847,7 +1904,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             foreach (var level in m_levels) { cached += level.Cache.Count; }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] spacing={SpacingText(spacing: m_layout.Spacing)} dims={m_layout.Dims.X}x{m_layout.Dims.Y}x{m_layout.Dims.Z} levels={string.Join(separator: ',', values: m_layout.Levels.Select(selector: static level => SpacingText(spacing: level.Spacing)))} measured-from={m_layout.Finest} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] spacing={SpacingText(spacing: m_layout.Spacing)} dims={m_layout.Dims.X}x{m_layout.Dims.Y}x{m_layout.Dims.Z} levels={string.Join(separator: ',', values: m_layout.Levels.Select(selector: static level => SpacingText(spacing: level.Spacing)))} measured-from={m_layout.Finest} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
         }
     }
 
@@ -2625,6 +2682,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         while (true) {
             lock (m_gate) {
                 if (m_yield) { return; }
+                m_drainFill = false;
             }
             if (TakeSnapshot() is not { } snapshot) { return; }
             using var sceneBorrow = snapshot.Scene;
@@ -2649,7 +2707,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         m_readersFilled = true;
                         m_listed = false;
                         NoteSeenRelights(cursor: 0, end: 0);
-                        if (stale || m_sweepMoved || (snapshot.Lighting.Version != m_lightingVersion)) {
+                        // A fill's relights refine corrections the bounce already converged under; they never start a sweep,
+                        // which would owe every probe a relight.
+                        if (m_fillList) { m_sweepMoved = false; }
+                        if (!m_fillList && (stale || m_sweepMoved || (snapshot.Lighting.Version != m_lightingVersion))) {
                             // A partial interleaved sweep cannot certify bounce convergence or spend a full-sweep limit.
                             if (m_interleaving || (m_sweepsSince < MaxSweeps)) {
                                 m_sweep++;
@@ -2664,6 +2725,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         }
                         m_owed = false;
                         m_traceOwed = false;
+                        if (m_fillList) { m_historyOwed = false; }
                         Report(snapshot: in snapshot);
                         return;
                     }
@@ -2689,70 +2751,86 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 m_listRelightTicks = 0L;
             }
 
-            while (true) {
-                Lighting lighting;
-                int index;
-                int take;
-                bool trace;
+            var faulted = false;
+            bool leave;
 
-                lock (m_gate) {
-                    if (m_disposed || snapshot.Readers != m_readerCameras || !Stands(snapshot: in snapshot)) { break; }
-                    if (m_yield) {
-                        m_listed = false;
-                        NoteSeenRelights(cursor: 0, end: 0);
-                        return;
-                    }
-                    lighting = m_lighting!;
-
-                    // A part's whole probes of credit; a part probe waits for the next grant. An arriving volume spends no
-                    // credit: the per-frame counts bound what a settled volume's upkeep takes from frames, and an arrival's
-                    // work is metered by the GPU time the frame leaves idle instead (OwesFirstLightOf), as a drain's is by
-                    // its frame's wait.
-                    var traceCredits = (((m_budget.TracePerFrame > 0) && !m_arriving) ? ((long)m_traceCredits) : long.MaxValue);
-                    var relightCredits = (((m_budget.RelightPerFrame > 0) && !m_arriving) ? ((long)m_relightCredits) : long.MaxValue);
-                    var traces = ((m_listTraceCursor < m_listTraces) && (traceCredits > 0));
-                    var relights = ((m_listRelightCursor < candidates.Count) && (relightCredits > 0));
-
-                    if (!traces && !relights) {
-                        // Both parts are done, or what is left waits for the next grant, where the list resumes.
-                        if ((m_listTraceCursor >= m_listTraces) && (m_listRelightCursor >= candidates.Count)) { break; }
-                        return;
-                    }
-                    // A relight the share does not take yet waits behind the traces: one overdue or lighting-stale takes
-                    // half the worker's time while traces are owed, and any other follows them.
-                    trace = traces && (!relights || ((m_listRelightCursor >= m_listUrgent) ? true : (m_listTraceTicks <= m_listRelightTicks)));
-                    if (!trace && (m_listRelightCursor >= m_listUrgent) && (m_listTraceCursor < m_listTraces)) { return; }
-                    index = (trace ? m_listTraceCursor : m_listRelightCursor);
-
-                    var end = (trace ? m_listTraces : candidates.Count);
-                    var credits = (trace ? traceCredits : relightCredits);
-
-                    take = 0;
-                    var most = ((trace && !m_bakeSettled) ? BatchProbes : DrainBatchProbes);
-
-                    while (((index + take) < end) && (take < most) && (take < credits)) { take++; }
-                    if (!m_arriving && trace && (m_budget.TracePerFrame > 0)) {
-                        m_traceCredits -= take;
-                    } else if (!m_arriving && !trace && (m_budget.RelightPerFrame > 0)) {
-                        m_relightCredits -= take;
-                    }
-                }
-
-                var began = Stopwatch.GetTimestamp();
-
-                BeginUnit();
-                try { Batch(candidates: candidates, count: take, first: index, lighting: lighting, parallel: parallel, pass: -1, snapshot: in snapshot); } finally { EndUnit(); }
-                if (trace) {
-                    m_listTraceCursor += take;
-                    m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
-                } else {
-                    m_listRelightCursor += take;
-                    m_listRelightTicks += (Stopwatch.GetTimestamp() - began);
-                    Volatile.Write(location: ref m_seenRelightCursor, value: m_listRelightCursor);
-                }
+            // The list's relights go to the device several batches ahead of their landing (Batch), and every one waiting
+            // lands before the worker lists again or leaves (FinishAhead).
+            try { leave = WorkList(candidates: candidates, parallel: parallel, snapshot: in snapshot); } catch {
+                faulted = true;
+                throw;
+            } finally {
+                FinishAhead(faulted: faulted);
             }
+            if (leave) { return; }
             m_listed = false;
             NoteSeenRelights(cursor: 0, end: 0);
+        }
+    }
+    // Works through the worker's list a batch at a time while the frames' budget grants it (Work). Answers whether the
+    // worker leaves: it yields, or what is left waits for the next grant; false when the list is done or no longer stands,
+    // so the worker lists again.
+    private bool WorkList(List<Candidate> candidates, ParallelOptions parallel, in Snapshot snapshot) {
+        while (true) {
+            Lighting lighting;
+            int index;
+            int take;
+            bool trace;
+
+            LandForInstall();
+            lock (m_gate) {
+                if (m_disposed || snapshot.Readers != m_readerCameras || !Stands(snapshot: in snapshot)) { return false; }
+                if (m_yield) {
+                    m_listed = false;
+                    NoteSeenRelights(cursor: 0, end: 0);
+                    return true;
+                }
+                lighting = m_lighting!;
+
+                // A part's whole probes of credit; a part probe waits for the next grant. An arriving volume spends no
+                // credit: the per-frame counts bound what a settled volume's upkeep takes from frames, and an arrival's
+                // work is metered by the GPU time the frame leaves idle instead (OwesFirstLightOf), as a drain's is by
+                // its frame's wait.
+                var traceCredits = (((m_budget.TracePerFrame > 0) && !m_arriving) ? ((long)m_traceCredits) : long.MaxValue);
+                var relightCredits = (((m_budget.RelightPerFrame > 0) && !m_arriving) ? ((long)m_relightCredits) : long.MaxValue);
+                var traces = ((m_listTraceCursor < m_listTraces) && (traceCredits > 0));
+                var relights = ((m_listRelightCursor < candidates.Count) && (relightCredits > 0));
+
+                if (!traces && !relights) {
+                    // Both parts are done, or what is left waits for the next grant, where the list resumes.
+                    return !((m_listTraceCursor >= m_listTraces) && (m_listRelightCursor >= candidates.Count));
+                }
+                // A relight the share does not take yet waits behind the traces: one overdue or lighting-stale takes
+                // half the worker's time while traces are owed, and any other follows them.
+                trace = traces && (!relights || ((m_listRelightCursor >= m_listUrgent) ? true : (m_listTraceTicks <= m_listRelightTicks)));
+                if (!trace && (m_listRelightCursor >= m_listUrgent) && (m_listTraceCursor < m_listTraces)) { return true; }
+                index = (trace ? m_listTraceCursor : m_listRelightCursor);
+
+                var end = (trace ? m_listTraces : candidates.Count);
+                var credits = (trace ? traceCredits : relightCredits);
+
+                take = 0;
+                var most = ((trace && !m_bakeSettled) ? BatchProbes : DrainBatchProbes);
+
+                while (((index + take) < end) && (take < most) && (take < credits)) { take++; }
+                if (!m_arriving && trace && (m_budget.TracePerFrame > 0)) {
+                    m_traceCredits -= take;
+                } else if (!m_arriving && !trace && (m_budget.RelightPerFrame > 0)) {
+                    m_relightCredits -= take;
+                }
+            }
+
+            var began = Stopwatch.GetTimestamp();
+
+            // A relight batch publishes the relight cursor as it lands (EndBatch), so the views stay owed what has not.
+            Batch(ahead: !trace, candidates: candidates, count: take, first: index, lighting: lighting, parallel: parallel, pass: -1, seen: !trace, snapshot: in snapshot);
+            if (trace) {
+                m_listTraceCursor += take;
+                m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
+            } else {
+                m_listRelightCursor += take;
+                m_listRelightTicks += (Stopwatch.GetTimestamp() - began);
+            }
         }
     }
     // The span of the worker's list that holds the probes the views are owed after a lighting jump (Candidate.Seen, ordered
@@ -2790,20 +2868,34 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         BeginUnit();
         try { _ = List(ages: null, all: true, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
+        var filling = false;
+
         for (var pass = 0; (pass < MaxSweeps); pass++) {
             bool moved;
 
             lock (m_gate) {
                 m_sweepMoved = false;
+                m_sweepYoung = false;
+                m_drainFill = filling;
                 (m_drainPass, m_drainDone, m_drainTotal) = (pass, 0, candidates.Count);
             }
-            for (var index = 0; (index < candidates.Count); index += DrainBatchProbes) {
-                lock (m_gate) {
-                    if (!DrainStands(snapshot: in snapshot)) { return; }
-                    m_drainDone = index;
+            // A pass's batches go to the device ahead of their landing (Batch), and every one lands before the pass ends.
+            var faulted = false;
+
+            try {
+                for (var index = 0; (index < candidates.Count); index += DrainBatchProbes) {
+                    LandForInstall();
+                    lock (m_gate) {
+                        if (!DrainStands(snapshot: in snapshot)) { return; }
+                        m_drainDone = index;
+                    }
+                    Batch(ahead: true, candidates: candidates, count: Math.Min(val1: DrainBatchProbes, val2: (candidates.Count - index)), first: index, lighting: snapshot.Lighting, parallel: parallel, pass: pass, snapshot: in snapshot);
                 }
-                BeginUnit();
-                try { Batch(candidates: candidates, count: Math.Min(val1: DrainBatchProbes, val2: (candidates.Count - index)), first: index, lighting: snapshot.Lighting, parallel: parallel, pass: pass, snapshot: in snapshot); } finally { EndUnit(); }
+            } catch {
+                faulted = true;
+                throw;
+            } finally {
+                FinishAhead(faulted: faulted);
             }
             // A probe with no front hit reads no neighbour. Its first pass already computed its final light.
             if (pass == 0) {
@@ -2823,8 +2915,16 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 }
                 for (var index = 0; index < candidates.Count; index++) { candidates[index] = candidates[index] with { Trace = false }; }
             }
-            lock (m_gate) { moved = m_sweepMoved; }
-            if (candidates.Count == 0 || !(snapshot.Lighting.Feedback && snapshot.Layout.Bounce) || ((pass > 0) && !moved)) { break; }
+            bool young;
+
+            lock (m_gate) { (moved, young) = (m_sweepMoved, m_sweepYoung); }
+            if (candidates.Count == 0) { break; }
+            // A drained frame's light carries full correction histories: once the bounce has converged without sampling,
+            // the drain's further passes fill them, and a fill pass's corrections never restart the bounce.
+            if (filling || !(snapshot.Lighting.Feedback && snapshot.Layout.Bounce) || ((pass > 0) && !moved)) {
+                if (!young) { break; }
+                filling = true;
+            }
         }
         lock (m_gate) {
             m_sweepMoved = false;
@@ -2867,6 +2967,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_interleaving = true;
         }
         var interleave = m_interleaving;
+        lock (m_gate) { m_fillList = (!all && !m_owed); }
         m_inputChanges.Clear();
         m_listingLightCheck = 0;
 
@@ -3015,70 +3116,160 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Traces and relights one batch of the listed probes on the pool, then lands it. The batch reads the cache as it stood
     // before the batch, so its probes' bounce does not depend on the order the pool runs them in. A pass of zero or more
-    // is a drain's: zero relights with no bounce. A batch landing after its geometry or windows moved is dropped.
-    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot) {
+    // is a drain's: zero relights with no bounce. A batch landing after its geometry or windows moved is dropped. The batch
+    // is a trace unit (BeginUnit) until it ends (EndBatch), so no scene is installed under a relight still queued.
+    // With `ahead`, a batch that traces nothing and relights on the device lands later (m_ahead, LandAhead): the worker lists
+    // and submits the next batches of the same listing while its relight is in flight, keeping up to RelightsAhead of them
+    // on the device, so a relight's round trip through the probe service overlaps the next batches' instead of pacing them.
+    // Invariant: a batch whose landing waits shares nothing it writes with the batches built while it waits. Its probes are
+    // its own cells of one listing, since its caller lands every waiting batch before it lists again (FinishAhead) and
+    // passes `ahead` only for the relights of one listing; it traces nothing, since a batch that traces lands every waiting
+    // batch first (BatchHeld), a trace moving the hit cache's owners; every array its relight reads until it lands is its
+    // own (BatchState); and on the device a later batch's relights run after its commit on the one queue
+    // (SdfMeshProbeGpuWork.Begin). This method is the one door: m_ahead is filled only here.
+    // With `seen`, the batch's end moves the relight cursor of the probes the views are owed (m_seenRelightCursor) past it.
+    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
+        if (!ahead) { LandAhead(keep: 0); }
         // The words of blocks no reader can still reach go back to the pool before this batch rents its own.
         _ = m_blocks.Reclaim(release: static item => item.Reclaim());
-        var hold = m_blocks.Enter();
-        var blocks = new BatchBlocks();
 
+        var batch = (m_freeBatches.TryPop(out var free) ? free : new BatchState(index: m_batchesMade++));
+        var deferred = false;
+
+        (batch.Candidates, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Seen) = (candidates, first, count, pass, snapshot, seen);
+        BeginUnit();
+        batch.Hold = m_blocks.Enter();
         try {
-            BatchHeld(blocks: blocks, candidates: candidates, count: count, first: first, hold: hold, lighting: lighting, parallel: parallel, pass: pass, snapshot: in snapshot);
+            deferred = BatchHeld(ahead: (ahead && (GpuTrace is not null)), batch: batch, lighting: lighting, parallel: parallel);
         } finally {
-            hold.Dispose();
-            if ((blocks.Hits is not null) || (blocks.Lights is not null)) {
+            if (!deferred) { EndBatch(batch: batch); }
+        }
+        if (!deferred) { return; }
+        m_ahead.Enqueue(item: batch);
+        LandAhead(keep: RelightsAhead);
+    }
+    // Lands every batch that waits on the device while a scene waits for the worker's units to end (m_pendingInstall,
+    // EndUnit): the batches waiting hold their units until they land, so without this the scene would wait the whole
+    // listing out rather than installing between two batches, where the worker's next check finds its list no longer
+    // standing and lists again under the new geometry.
+    private void LandForInstall() {
+        if (m_ahead.Count == 0) { return; }
+
+        bool waits;
+
+        lock (m_gate) { waits = (m_pendingInstall is not null); }
+        if (waits) { LandAhead(keep: 0); }
+    }
+    // Lands the oldest batches whose relight is on the device until at most `keep` wait: each waits out its relight and
+    // lands as a batch that did not wait does. Every batch dequeued ends (EndBatch), whatever its landing throws.
+    private void LandAhead(int keep) {
+        while (m_ahead.Count > keep) {
+            var batch = m_ahead.Dequeue();
+
+            try { LandRelit(batch: batch); } finally { EndBatch(batch: batch); }
+        }
+    }
+    // Lands every batch still waiting as the worker leaves a listing, and gives back the GPU answers' arrays its batches'
+    // selections, traces and relights reused, so a volume whose lighting has settled holds none. When the worker leaves
+    // on a failure, or a landing here fails, each batch left waits out its relight and lands if it can, and the failure
+    // that is leaving stands.
+    private void FinishAhead(bool faulted) {
+        try {
+            if (!faulted) { LandAhead(keep: 0); }
+        } finally {
+            while (m_ahead.TryDequeue(out var batch)) {
+                try { LandRelit(batch: batch); } catch (Exception) { } finally { EndBatch(batch: batch); }
+            }
+            m_gpuAnswer?.Free();
+        }
+    }
+    // Ends a batch, landed or not: a relight it began and nobody waited out is waited out first, since its jobs read the
+    // batch's arrays; then its hold and its own references to the blocks it rented go, its unit ends and its storage goes
+    // back to the free batches.
+    private void EndBatch(BatchState batch) {
+        try {
+            if (batch.Call is { } call) {
+                batch.Call = null;
+                try { _ = batch.Service!.Answer(call: call); } catch (Exception) { }
+            }
+            batch.Hold.Dispose();
+            if ((batch.Hits is not null) || (batch.Lights is not null)) {
                 lock (m_gate) {
-                    blocks.Hits?.Release(epochs: m_blocks);
-                    blocks.Lights?.Release(epochs: m_blocks);
+                    batch.Hits?.Release(epochs: m_blocks);
+                    batch.Lights?.Release(epochs: m_blocks);
                 }
             }
+        } finally {
+            if (batch.Seen) { Volatile.Write(location: ref m_seenRelightCursor, value: (batch.First + batch.Count)); }
+            (batch.Hits, batch.Lights, batch.Service, batch.Candidates, batch.Snapshot) = (null, null, null, null, default);
+            m_freeBatches.Push(item: batch);
+            EndUnit();
         }
     }
-    // The blocks a batch rented, whose own references it releases once it has landed or been dropped.
-    private sealed class BatchBlocks {
+    // Lands a batch whose relight waited on the device: its answer, then its landing (LandBatch), or nothing where the
+    // relight did not commit.
+    private void LandRelit(BatchState batch) {
+        if (EndRelightGpu(batch: batch)) { LandBatch(batch: batch); } else { Array.Clear(array: batch.Results, index: 0, length: batch.Count); }
+    }
+    // One batch's storage, from its listing to its end (Batch, EndBatch): the batch, its reader hold and the blocks it
+    // rented, its results, and on the device the rows its relight reads and the call that answers it, which stay unchanged
+    // until the call is waited out. Kept across batches (m_freeBatches); `Index` names the answer rows it reads its relight
+    // into (SdfMeshProbeGpuWork.Answers.BatchRows).
+    private sealed class BatchState(int index) {
+        public readonly int Index = index;
+        public List<Candidate>? Candidates;
+        public int First;
+        public int Count;
+        public int Pass;
+        public bool Seen;
+        public Snapshot Snapshot;
+        public ReaderEpochs<Reclaimable>.Hold Hold;
         public ProbeBlock? Hits;
         public LightBlock? Lights;
+        public ProbeData[] Results = [];
+        public Vector4[] Origins = [];
+        public uint[] Input = [];
+        public long[] Rays = [];
+        public int[] Destinations = [];
+        public Vector4[]? LightingRows;
+        public SdfMeshProbeGpuWork? Service;
+        public SdfMeshProbeGpuWork.Call? Call;
     }
-    private void BatchHeld(BatchBlocks blocks, List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot, ReaderEpochs<Reclaimable>.Hold hold) {
-        var results = m_results;
+    // Answers whether the batch's relight waits on the device for its landing (`ahead` granted and the batch traces
+    // nothing); otherwise the batch has landed or been dropped.
+    private bool BatchHeld(BatchState batch, Lighting lighting, ParallelOptions parallel, bool ahead) {
+        var (candidates, first, count, pass) = (batch.Candidates!, batch.First, batch.Count, batch.Pass);
 
-        if (results.Length < count) {
-            results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)];
-            m_results = results;
-        }
-
-        if (GpuTrace is not null && pass <= 0) { SelectBatch(candidates, first, count, in snapshot, in hold); }
+        if (batch.Results.Length < count) { batch.Results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)]; }
+        if (GpuTrace is not null && pass <= 0) { SelectBatch(candidates, first, count, in batch.Snapshot, in batch.Hold); }
         var traces = false;
 
         for (var index = 0; (index < count); index++) { traces |= candidates[(first + index)].Trace; }
+        // A trace adopts and frees the hit cache's slots, which a waiting batch's relight names.
+        if (traces) { LandAhead(keep: 0); }
 
         // A whole batch's hit block even for a short batch. On the GPU the hit words only pass through the batch
         // (ReleaseHits), so the block borrows a buffer allocated for the batch alone and freed when it ends, as the GPU
-        // answers' array is returned (BatchEnded): a volume whose lighting has settled holds neither.
+        // answers' arrays are given back as the worker leaves its listing (FinishAhead): a volume whose lighting has settled
+        // holds neither.
         var blockProbes = Math.Max(val1: BatchProbes, val2: count);
         var borrowed = (traces && (GpuTrace is not null));
         var rentedHits = (borrowed ? ProbeBlock.HitBuffer(allocator: m_allocator, count: blockProbes) : null);
 
         try {
-            BatchTraced(blocks: blocks, candidates: candidates, count: count, first: first, lighting: lighting, parallel: parallel, pass: pass, snapshot: in snapshot, hold: hold,
-                results: results, traces: traces, blockProbes: blockProbes, rentedHits: rentedHits);
+            return BatchTraced(ahead: (ahead && !traces), batch: batch, blockProbes: blockProbes, lighting: lighting, parallel: parallel, rentedHits: rentedHits, traces: traces);
         } finally {
             if (rentedHits is not null) {
-                blocks.Hits?.ReleaseHits();
+                batch.Hits?.ReleaseHits();
                 rentedHits.Dispose();
             }
-            BatchEnded();
         }
     }
-    // Gives back the GPU answers' array the batch's selections, traces and relights reused.
-    private void BatchEnded() {
-        m_gpuAnswer?.Free();
-    }
-    private void BatchTraced(BatchBlocks blocks, List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot,
-        ReaderEpochs<Reclaimable>.Hold hold, ProbeData[] results, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits) {
+    private bool BatchTraced(BatchState batch, Lighting lighting, ParallelOptions parallel, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits, bool ahead) {
+        var (candidates, first, count, pass, snapshot, results, hold) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Results, batch.Hold);
         var borrowed = (rentedHits is not null);
-        var hits = blocks.Hits = (traces ? new ProbeBlock(allocator: m_allocator, count: blockProbes, hits: rentedHits) : null);
-        var lights = blocks.Lights = new LightBlock(allocator: m_allocator, count: count, inputs: lighting.Inputs, device: GpuTrace is not null);
+        var hits = batch.Hits = (traces ? new ProbeBlock(allocator: m_allocator, count: blockProbes, hits: rentedHits) : null);
+        var lights = batch.Lights = new LightBlock(allocator: m_allocator, count: count, inputs: lighting.Inputs, device: GpuTrace is not null);
 
         hits?.Charge(volume: this);
         lights.Charge(volume: this);
@@ -3102,13 +3293,29 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 results[index] = Process(candidate: candidate, changes: changes, feedback: feedback, geometry: geometry, hits: hits, index: index, layout: layout, lighting: lighting,
                     lights: lights, lows: lows, prepared: prepared?[index], scene: scene, sweep: sweep, hold: in hold);
             });
-            if (GpuTrace is not null) { committed = RelightGpu(candidates: candidates, count: count, feedback: feedback, first: first, lighting: lighting, lights: lights, probes: results, snapshot: in snapshot, hold: in hold); }
+            if (GpuTrace is not null) {
+                committed = BeginRelightGpu(batch: batch, feedback: feedback, lighting: lighting);
+                // A batch that waits traced nothing (BatchHeld), so no hit words pass through it to release.
+                if (committed && ahead) { return true; }
+                if (committed) { committed = EndRelightGpu(batch: batch); }
+            }
         } finally {
             if (traces && (GpuTrace is not null)) { FreeUnadoptedGpuHits(candidates: candidates, first: first, fresh: fresh.AsSpan(length: count, start: 0)); }
         }
 
         if (borrowed || (GpuTrace is not null)) { hits?.ReleaseHits(); }
-        if (!committed) { Array.Clear(array: results, index: 0, length: count); return; }
+        if (!committed) {
+            Array.Clear(array: results, index: 0, length: count);
+            return false;
+        }
+        LandBatch(batch: batch);
+        return false;
+    }
+    // Lands a batch's probes into the caches and the volume's keys, or drops them when the windows, layout or geometry it
+    // was listed under moved since.
+    private void LandBatch(BatchState batch) {
+        var (candidates, first, count, pass, results) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Results);
+        ref readonly var snapshot = ref batch.Snapshot;
 
         m_landed.Clear();
         lock (m_gate) {
@@ -3125,6 +3332,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var unreadTraced = 0;
             var unreadRelit = 0;
             var moved = false;
+            var young = false;
 
             for (var index = 0; (index < count); index++) {
                 var candidate = candidates[(first + index)];
@@ -3147,11 +3355,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 if (candidate.Trace) { traced++; }
                 m_geometryOwed |= held;
                 moved |= result.Moved;
+                young |= Young(probe: in result);
                 m_landed.Add(item: (candidate.Level, candidate.Cell));
             }
             m_traced += traced;
             m_tracedSinceScene += traced;
             m_sweepMoved |= moved;
+            m_landedMoved |= moved;
+            m_sweepYoung |= young;
+            m_historyOwed |= young;
             m_tracedLanded |= (traced > 0);
             m_relit += relit;
             m_rays += (((long)traced) * SdfMeshProbeDepth.HitCount);
@@ -3245,10 +3457,24 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // A probe never relit before (a fresh trace) owes no jump anything: it read no light from before one.
         var jumpRelights = ((probe.Lighting == 0) ? JumpRelights : ((probe.Lighting >= lighting.Jump) ? Math.Min(val1: (probe.JumpRelights + 1), val2: JumpRelights) : 1));
         var previous = probe;
+        // The radiance history starts afresh on a trace, on a probe never relit, and past a lighting jump (a directional
+        // turned or changed in power past DirectionalsJump's bounds, or the local version moved): a sun the clock turns
+        // smoothly keeps it, so the history converges while the light moves.
+        // A reset holds the correction it starts from (none after a trace, the one held after a jump) as no sample, so its
+        // first sample replaces it and a full history weighs each quarter alike (HistoryLimit, a multiple of the quarters).
+        // A relight samples its draw's quarter only in a history fill (m_fillList, m_drainFill) or as the first relight
+        // under a lighting the clock moved, which keeps a moving light's correction tracking it; every other relight
+        // holds the correction, so the bounce iteration under one lighting reads no sampling noise and converges as the
+        // fixed rays alone do.
+        var reset = (candidate.Trace || (previous.Lighting == 0) || (previous.Lighting < lighting.Jump));
+        var sampled = (m_fillList || m_drainFill || (!reset && (previous.Lighting != lighting.Version)));
+        var held = (reset ? 0 : previous.History);
+        var history = (sampled ? Math.Min(val1: (held + 1), val2: SdfMeshProbeRelight.HistoryLimit) : held);
+        var draws = (sampled ? unchecked(previous.Draws + 1u) : previous.Draws);
 
         // A listed probe either traced against this geometry or holds hits no change since its own geometry reaches.
         probe = (probe with { Geometry = geometry, LightIndex = index, Moved = false, Sweep = sweep, Lighting = lighting.Version, LocalVersion = lighting.LocalVersion, LitAt = lighting.CapturedAt, Passes = passes, ShadingBlock = lights.Index,
-            Epoch = lighting.Epoch, JumpRelights = jumpRelights });
+            Epoch = lighting.Epoch, JumpRelights = jumpRelights, History = history, Draws = draws, Sampled = sampled });
         if (!probe.Invalid && (GpuTrace is null)) {
             var origin = ((new Vector3(x: (candidate.Cell.X + 0.5f), y: (candidate.Cell.Y + 0.5f), z: (candidate.Cell.Z + 0.5f)) * layout.SpacingOf(level: candidate.Level)) + probe.Offset);
 
@@ -3260,9 +3486,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 previous.Local.CopyTo(destination: lights.Local(index: index));
                 previous.Lights.CopyTo(destination: lights.Lights(index: index));
             }
+            var spacing = layout.SpacingOf(level: candidate.Level);
             Relight(feedback: feedback, hits: probe.HitWords, layout: layout, lighting: lighting, lights: lights.Lights(index: index), local: lights.Local(index: index),
-                lows: lows, origin: origin, radiance: lights.Radiance(index: index), reuseLocal: reuseLocal, scene: scene, sky: lights.SkyLight(index: index), hold: in hold);
-            probe = (probe with { Moved = Moves(trace: candidate.Trace, previous: previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index)) });
+                lows: lows, origin: origin, radiance: lights.Radiance(index: index), reuseLocal: reuseLocal, scene: scene, sky: lights.SkyLight(index: index), hold: in hold,
+                receiverReach: SurfaceReachOf(spacing: spacing), draw: probe.Draws, history: probe.SampledHistory,
+                correction: lights.Correction(index: index), skyCorrection: lights.SkyCorrection(index: index),
+                previous: (candidate.Trace || (previous.Shading is null)) ? null : previous);
+            probe = (probe with { Moved = Moves(trace: candidate.Trace, previous: previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index),
+                correction: lights.Correction(index: index), skyCorrection: lights.SkyCorrection(index: index)) });
         }
         return probe;
     }
@@ -3270,15 +3501,24 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // a change past the convergence bound in either cube a later relight reads about its hits (Incoming: the radiance and
     // the sky light). Convergence is a fixed point of everything a relight reads, so a sweep that changes a sky-light
     // cube alone (an open probe under a new sky, whose radiance has no hit to move) still owes the sweep in which the
-    // probes that gather it relight. The one rule for the CPU and the GPU relight.
-    private static bool Moves(bool trace, ProbeData? previous, ReadOnlySpan<Vector3> radiance, ReadOnlySpan<Vector3> sky) =>
-        (trace || (previous is not { Shading: not null } before) || !Settled(after: radiance, before: before.Radiance) || !Settled(after: sky, before: before.SkyLight));
-    // Whether a relight left a cube within ConvergedShare of the one before it in every colour channel of every axis, or
-    // within ConvergedFloor nits where a channel is dark: a change of colour at one luminance still moves it.
-    private static bool Settled(ReadOnlySpan<Vector3> after, ReadOnlySpan<Vector3> before) {
+    // probes that gather it relight. It reads the cubes without their corrections (SdfMeshProbeRelight.HistoryLimit), so a
+    // young correction history never holds the iteration open; the history fill finishes it (Young). The one rule for the
+    // CPU and the GPU relight.
+    private static bool Moves(bool trace, ProbeData? previous, ReadOnlySpan<Vector3> radiance, ReadOnlySpan<Vector3> sky, ReadOnlySpan<Vector3> correction,
+        ReadOnlySpan<Vector3> skyCorrection) =>
+        (trace || (previous is not { Shading: not null } before) ||
+            !Settled(after: radiance, afterCorrection: correction, before: before.Radiance, beforeCorrection: before.Correction) ||
+            !Settled(after: sky, afterCorrection: skyCorrection, before: before.SkyLight, beforeCorrection: before.SkyCorrection));
+    // Whether a probe's correction history is still short of its limit, which owes the history fill (m_historyOwed).
+    private static bool Young(in ProbeData probe) =>
+        (!probe.Invalid && (probe.History < SdfMeshProbeRelight.HistoryLimit));
+    // Whether a relight left a cube, less its correction, within ConvergedShare of the one before it in every colour
+    // channel of every axis, or within ConvergedFloor nits where a channel is dark: a change of colour at one luminance
+    // still moves it.
+    private static bool Settled(ReadOnlySpan<Vector3> after, ReadOnlySpan<Vector3> afterCorrection, ReadOnlySpan<Vector3> before, ReadOnlySpan<Vector3> beforeCorrection) {
         for (var axis = 0; (axis < 6); axis++) {
-            var now = after[axis];
-            var then = before[axis];
+            var now = (after[axis] - afterCorrection[axis]);
+            var then = (before[axis] - beforeCorrection[axis]);
             var bound = ((ConvergedShare * Vector3.Max(value1: Vector3.Abs(value: now), value2: Vector3.Abs(value: then))) + new Vector3(value: ConvergedFloor));
             var change = Vector3.Abs(value: (now - then));
 
@@ -3334,16 +3574,23 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // radiance about it into `sky`. The same quadrature weighs the cubes as weighed its sky shares. When `open` is not
     // empty it receives each texel's reflectance its bounce leaves open (Shade's Open, zero for a miss or a back face).
     private void Relight(Vector3 origin, ReadOnlySpan<uint> hits, Layout layout, Lighting lighting, (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene,
-        bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default) {
+        bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default, float receiverReach = 0f, bool countOverflow = true,
+        uint? draw = null, int history = 2, Span<Vector3> correction = default, Span<Vector3> skyCorrection = default, ProbeData? previous = null) {
         var directions = SdfMeshProbeDepth.RayDirections;
         var weights = SdfMeshProbeDepth.RayWeights;
+        // Each texel's fixed light, its varying light for a hit and its sky for a miss, which a draw's quarter subtracts.
+        Span<Vector3> fixedLights = stackalloc Vector3[SdfMeshProbeDepth.HitCount];
+        Span<bool> fixedHits = stackalloc bool[SdfMeshProbeDepth.HitCount];
 
         radiance.Clear();
         sky.Clear();
         open.Clear();
+        fixedLights.Clear();
+        fixedHits.Clear();
         if (!reuseLocal) { local.Clear(); }
         for (var texel = 0; (texel < SdfMeshProbeDepth.HitCount); texel++) {
             if (!SdfMeshProbeDepth.TryHit(backFace: out var back, distance: out var distance, hits: hits, material: out var material, normal: out var normal, texel: texel)) {
+                fixedLights[texel] = lighting.SkyTexels[texel];
                 for (var axis = 0; (axis < 6); axis++) {
                     sky[axis] += (lighting.SkyTexels[texel] * (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: directions[texel], vector2: Axes[axis]))));
                 }
@@ -3356,6 +3603,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var (varying, fixedLight, texelOpen) = Shade(feedback: feedback, layout: layout, lighting: lighting, local: !reuseLocal, lows: lows, material: material, normal: normal,
                 point: (origin + (direction * distance)), scene: scene, hold: in hold, readback: readback.IsEmpty ? null : readback[texel]);
 
+            (fixedLights[texel], fixedHits[texel]) = (varying, true);
             if (!open.IsEmpty) { open[texel] = texelOpen; }
             if ((varying == Vector3.Zero) && (fixedLight == Vector3.Zero)) { continue; }
             for (var axis = 0; (axis < 6); axis++) {
@@ -3374,33 +3622,184 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             radiance[axis] = ((radiance[axis] / AxisTotals[axis]) + local[axis]);
             sky[axis] /= AxisTotals[axis];
         }
+        if ((draw is { } index) && !correction.IsEmpty) {
+            Correct(correction: correction, draw: index, feedback: feedback, fixedHits: fixedHits, fixedLights: fixedLights, history: history, hold: in hold, layout: layout,
+                lighting: lighting, lows: lows, origin: origin, previous: previous, radiance: radiance, scene: scene, sky: sky, skyCorrection: skyCorrection);
+        } else {
+            correction.Clear();
+            skyCorrection.Clear();
+        }
         if (lights.IsEmpty) { return; }
-        if (!reuseLocal) {
-            lights.Clear();
-            // A point light's bit is whether the probe sees its position, at any distance and whatever its power or range,
-            // so a light switched on or brightened shows at once; one at the probe's origin is seen.
-            foreach (var point in lighting.Points) {
+
+        Span<uint> selectedRows = stackalloc uint[SdfMeshIrradianceProbe.LightWords];
+        _ = SelectProbeLights(lighting: lighting, origin: origin, receiverReach: receiverReach, reuseLocal: reuseLocal, selectedRows: selectedRows, countOverflow: countOverflow);
+        if (!reuseLocal) { lights.Clear(); }
+        var dirTotal = lighting.Lights.Length;
+
+        for (var slot = 0; (slot < SdfMeshIrradianceProbe.LightWords); slot++) {
+            var ordinalPlusOne = selectedRows[slot];
+
+            if (ordinalPlusOne == 0u) { continue; }
+            var ordinal = ((int)ordinalPlusOne - 1);
+
+            if (ordinal < dirTotal) {
+                var dir = lighting.Lights[ordinal];
+                var visible = (!dir.CastsShadow || scene.Unblocked(direction: dir.Direction, maximum: layout.Reach, origin: origin));
+
+                lights[slot] = SdfMeshIrradianceProbe.PackLight(lightIndex: lighting.LightIndices[ordinal], visible: visible);
+            } else {
+                var point = lighting.Points[ordinal - dirTotal];
                 var toward = (point.Position - origin);
                 var length = toward.Length();
+                var visible = (!(length > SdfMeshIrradianceProbe.LightBias) || scene.ReachesLight(direction: (toward / length), maximum: (length - SdfMeshIrradianceProbe.LightBias), origin: origin));
 
-                if ((length > SdfMeshIrradianceProbe.LightBias) && !scene.ReachesLight(direction: (toward / length), maximum: (length - SdfMeshIrradianceProbe.LightBias), origin: origin)) { continue; }
-                lights[(point.Index >> 5)] |= (1u << (point.Index & 31));
+                lights[slot] = SdfMeshIrradianceProbe.PackLight(lightIndex: point.Index, visible: visible);
             }
         }
-        // A shadowing directional's bit is the probe's own ray toward it, at the hits' reach, and a moving sun moves it, so it
-        // is marked on every relight, a reused local part's bits included: a view with no cascade reads it for the light's
-        // visibility (sdfLightResponse, through sdfMeshLightVisibility).
-        for (var light = 0; (light < lighting.Lights.Length); light++) {
-            var index = lighting.LightIndices[light];
+    }
+    // Estimates a probe's radiance correction from its draw's quarter (SdfMeshProbeRelight.HistoryLimit): each sampled
+    // texel's light along a ray jittered inside its cell less its fixed light, over the quarter's share of the quadrature,
+    // blended into the correction history at one over the samples it holds (from none without `previous`), then adds the
+    // corrections to the radiance and sky-light cubes. KEEP IN SYNC with sdf-probe-relight-stage and sdf-probe-combine.
+    private void Correct(uint draw, int history, ReadOnlySpan<Vector3> fixedLights, ReadOnlySpan<bool> fixedHits, Vector3 origin, Layout layout, Lighting lighting,
+        (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene, bool feedback, in ReaderEpochs<Reclaimable>.Hold hold, ProbeData? previous, Span<Vector3> radiance,
+        Span<Vector3> sky, Span<Vector3> correction, Span<Vector3> skyCorrection) {
+        var directions = SdfMeshProbeDepth.RayDirections;
+        var weights = SdfMeshProbeDepth.RayWeights;
+        Span<uint> drawn = stackalloc uint[2];
 
-            if (((uint)index) >= (32u * SdfMeshIrradianceProbe.LightWords)) { continue; }
+        correction.Clear();
+        skyCorrection.Clear();
+        for (var sample = 0; ((history > 0) && (sample < SdfMeshProbeDepth.QuarterCount)); sample++) {
+            var texel = SdfMeshProbeDepth.QuarterTexel(draw: draw, index: sample);
+            var direction = SdfMeshProbeDepth.RadianceDirection(draw: draw, texel: texel);
+            var jittered = Vector3.Zero;
+            var hit = false;
 
-            var bit = (1u << (index & 31));
+            _ = SdfMeshProbeDepth.TraceHit(direction: direction, hits: drawn, maximum: layout.Reach, origin: origin, scene: scene, texel: 0);
+            if (!SdfMeshProbeDepth.TryHit(backFace: out var back, distance: out var distance, hits: drawn, material: out var material, normal: out var normal, texel: 0)) {
+                jittered = lighting.SkyTexels[texel];
+            } else if (!back) {
+                (jittered, _, _) = Shade(feedback: feedback, layout: layout, lighting: lighting, local: false, lows: lows, material: material, normal: normal,
+                    point: (origin + (direction * distance)), scene: scene, hold: in hold, readback: null);
+                hit = true;
+            }
+            for (var axis = 0; (axis < 6); axis++) {
+                var weight = (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: direction, vector2: Axes[axis])));
+                var fixedWeight = (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: directions[texel], vector2: Axes[axis])));
 
-            lights[(index >> 5)] &= ~bit;
-            if (lighting.Lights[light].CastsShadow && !scene.Unblocked(direction: lighting.Lights[light].Direction, maximum: layout.Reach, origin: origin)) { continue; }
-            lights[(index >> 5)] |= bit;
+                if (hit) { correction[axis] += (jittered * weight); } else { skyCorrection[axis] += (jittered * weight); }
+                if (fixedHits[texel]) { correction[axis] -= (fixedLights[texel] * fixedWeight); } else { skyCorrection[axis] -= (fixedLights[texel] * fixedWeight); }
+            }
         }
+        var share = ((history > 0) ? (1f / history) : 0f);
+
+        for (var axis = 0; (axis < 6); axis++) {
+            var scale = (SdfMeshProbeRelight.RadianceQuarters / AxisTotals[axis]);
+
+            correction[axis] = Vector3.Lerp(value1: (previous is { } before) ? before.Correction[axis] : Vector3.Zero, value2: (correction[axis] * scale), amount: share);
+            skyCorrection[axis] = Vector3.Lerp(value1: (previous is { } kept) ? kept.SkyCorrection[axis] : Vector3.Zero, value2: (skyCorrection[axis] * scale), amount: share);
+            radiance[axis] = Vector3.Max(value1: (radiance[axis] + correction[axis]), value2: Vector3.Zero);
+            sky[axis] = Vector3.Max(value1: (sky[axis] + skyCorrection[axis]), value2: Vector3.Zero);
+        }
+    }
+    // Selects up to SdfMeshIrradianceProbe.LightWords light rows for a probe at `origin`: directionals first in table
+    // order, then the nearest traced positional/face lights by squared distance (tie-broken by light index) sorted into
+    // ascending light-index order. Any reaching light past the list increments TracedLightsOverflow and evaluates
+    // unoccluded at this probe. Returns the number of centre shadow rays the selected entries trace.
+    private int SelectProbeLights(Lighting lighting, Vector3 origin, float receiverReach, bool reuseLocal, Span<uint> selectedRows, bool countOverflow = true) {
+        selectedRows.Clear();
+        var dirTotal = lighting.Lights.Length;
+        var dirCount = Math.Min(val1: dirTotal, val2: SdfMeshIrradianceProbe.LightWords);
+        var centreRays = 0;
+
+        for (var d = 0; (d < dirCount); d++) {
+            selectedRows[d] = (uint)(d + 1);
+            if (lighting.Lights[d].CastsShadow) { centreRays++; }
+        }
+
+        var overflow = 0;
+
+        for (var d = dirCount; (d < dirTotal); d++) {
+            if (lighting.Lights[d].CastsShadow) { overflow++; }
+        }
+
+        if (!reuseLocal) {
+            var pointCap = (SdfMeshIrradianceProbe.LightWords - dirCount);
+            var points = lighting.Points;
+
+            if (points.Length <= pointCap) {
+                for (var p = 0; (p < points.Length); p++) {
+                    selectedRows[dirCount + p] = (uint)(dirTotal + p + 1);
+                    centreRays++;
+                }
+            } else {
+                Span<(float DistSq, int PointOrdinal, int LightIndex)> best = stackalloc (float, int, int)[SdfMeshIrradianceProbe.LightWords];
+                var kept = 0;
+
+                for (var p = 0; (p < points.Length); p++) {
+                    var toward = (points[p].Position - origin);
+                    var distSq = ((toward.X * toward.X) + (toward.Y * toward.Y) + (toward.Z * toward.Z));
+
+                    if (kept < pointCap) {
+                        best[kept++] = (distSq, p, points[p].Index);
+                        continue;
+                    }
+                    if (pointCap == 0) {
+                        if (ReachesProbeReceivers(point: in points[p], distSq: distSq, receiverReach: receiverReach)) { overflow++; }
+                        continue;
+                    }
+
+                    var worstSlot = 0;
+
+                    for (var s = 1; (s < kept); s++) {
+                        if ((best[s].DistSq > best[worstSlot].DistSq) ||
+                            ((best[s].DistSq == best[worstSlot].DistSq) && (best[s].LightIndex > best[worstSlot].LightIndex))) {
+                            worstSlot = s;
+                        }
+                    }
+
+                    if ((distSq < best[worstSlot].DistSq) ||
+                        ((distSq == best[worstSlot].DistSq) && (points[p].Index < best[worstSlot].LightIndex))) {
+                        var evicted = best[worstSlot];
+
+                        if (ReachesProbeReceivers(point: in points[evicted.PointOrdinal], distSq: evicted.DistSq, receiverReach: receiverReach)) { overflow++; }
+                        best[worstSlot] = (distSq, p, points[p].Index);
+                    } else if (ReachesProbeReceivers(point: in points[p], distSq: distSq, receiverReach: receiverReach)) {
+                        overflow++;
+                    }
+                }
+
+                // Insertion sort the selected <= 16 entries by LightIndex ascending.
+                for (var i = 1; (i < kept); i++) {
+                    var current = best[i];
+                    var j = (i - 1);
+
+                    while ((j >= 0) && (best[j].LightIndex > current.LightIndex)) {
+                        best[j + 1] = best[j];
+                        j--;
+                    }
+                    best[j + 1] = current;
+                }
+                for (var i = 0; (i < kept); i++) {
+                    selectedRows[dirCount + i] = (uint)(dirTotal + best[i].PointOrdinal + 1);
+                    centreRays++;
+                }
+            }
+        }
+
+        if (countOverflow && (overflow > 0)) {
+            Counters.Add(kind: TracedLightsOverflow, amount: overflow);
+        }
+
+        return centreRays;
+    }
+    private static bool ReachesProbeReceivers(in TracedLight point, float distSq, float receiverReach) {
+        if (!(point.VisibilityReach > 0f)) { return false; }
+        if (float.IsPositiveInfinity(f: point.VisibilityReach)) { return true; }
+        var limit = (point.VisibilityReach + receiverReach);
+
+        return (distSq < (limit * limit));
     }
     // Adds the light the scene's emitting patches send the probe's centre to its local cube, in the cube's units (the
     // light a surface facing each axis receives, over pi). A patch is sampled where it stands rather than met by the
@@ -3581,7 +3980,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <param name="lightIndex">The lights-table index.</param>
     /// <returns>The weighted visible share, or zero while the receiver's bounded readback is pending.</returns>
     public float LightVisibility(Vector3 point, Vector3 normal, int lightIndex) {
-        if (((uint)lightIndex) >= (32u * SdfMeshIrradianceProbe.LightWords)) { return 1f; }
+        if (lightIndex < 0) { return 1f; }
         if (!CpuQueryReady(point, normal)) { return 0f; }
         lock (m_gate) {
             Span<(int X, int Y, int Z)> cells = stackalloc (int, int, int)[GatherSlots];
@@ -3594,7 +3993,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             for (var corner = 0; (corner < GatherSlots); corner++) {
                 if ((weights[corner] <= 0f) || !((corner < 8) ? selection.Measured : selection.RemainderMeasured)) { continue; }
-                if ((probes[corner].Lights[(lightIndex >> 5)] & (1u << (lightIndex & 31))) != 0u) { visible += weights[corner]; }
+                if (SdfMeshIrradianceProbe.SeesLight(probeLights: probes[corner].Lights, lightIndex: lightIndex)) { visible += weights[corner]; }
             }
             return visible;
         }
@@ -3930,13 +4329,18 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // in a trace batch's ProbeBlock, and the farthest its rays travelled, which every hit lies within), and its light (its radiance and sky-light cubes and traced-light visibility in a relight batch's
     // LightBlock, the lighting version and capture time it was relit under, and the relights it holds under that
     // version, the sweep it was last relit in and whether that relight moved it past the convergence bound, and the
-    // lighting epoch it was relit under and how many relights it holds since the latest jump, at most JumpRelights). A batch
+    // lighting epoch it was relit under and how many relights it holds since the latest jump, at most JumpRelights, and its
+    // radiance history: the quarters of fresh rays its cubes weigh, at most SdfMeshProbeRelight.HistoryLimit, and its
+    // latest draw, which names the quarter a relight draws and the R2 index it jitters their rays by). A batch
     // allocates one block of each rather than arrays a probe; a landed block is never written again, so
     // readers outside the gate read it whole. The blocks are named by their registry indices (ProbeStorage.Index), so a
     // probe holds no reference and the probe cache keeps its entries natively.
     private readonly record struct ProbeData(int Geometry, int HitsBlock, int HitIndex, bool Invalid, Vector3 Offset, float Inside,
         int ShadingBlock = 0, int LightIndex = 0, int Lighting = 0, long LitAt = 0L, int Passes = 0, int Sweep = 0, bool Moved = false, int LocalVersion = 0, uint GpuSlot = 0, ulong GpuToken = 0,
-        float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0) {
+        float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0, int History = 0, uint Draws = 0, bool Sampled = false) {
+        // The history a relight blends its quarter's sample at: zero where it holds the correction and draws no quarter
+        // (sdf-probe-relight-stage, sdf-probe-combine and Correct read zero so).
+        public int SampledHistory => (Sampled ? History : 0);
         public ProbeBlock? Hits => ProbeStorage.Find<ProbeBlock>(index: HitsBlock);
         public LightBlock? Shading => ProbeStorage.Find<LightBlock>(index: ShadingBlock);
         public ReadOnlySpan<float> Sky => Hits!.Sky(index: HitIndex);
@@ -3946,6 +4350,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public ReadOnlySpan<Vector3> Local => Shading!.Local(index: LightIndex);
         public ReadOnlySpan<uint> Lights => Shading!.Lights(index: LightIndex);
         public ReadOnlySpan<Vector3> SkyLight => Shading!.SkyLight(index: LightIndex);
+        public ReadOnlySpan<Vector3> Correction => Shading!.Correction(index: LightIndex);
+        public ReadOnlySpan<Vector3> SkyCorrection => Shading!.SkyCorrection(index: LightIndex);
     }
 
     // A batch's block storage: words rented from RentedArrays, zeroed, which a batch writes once and the probe cache's
@@ -4134,7 +4540,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private sealed class LightBlock(int count, LightInputs inputs, IAllocator? allocator, bool device = false) : ProbeStorage(length: (count * (device ? SdfMeshIrradianceProbe.LightWords : FloatsPerProbe)), allocator: allocator) {
         public LightInputs Inputs { get; } = inputs;
         public bool Device { get; } = device;
-        public const int FloatsPerProbe = (54 + SdfMeshIrradianceProbe.LightWords);
+        public const int FloatsPerProbe = (90 + SdfMeshIrradianceProbe.LightWords);
 
         public override long Bytes => FloatBytes;
 
@@ -4143,6 +4549,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public Span<uint> Lights(int index) => Words(length: SdfMeshIrradianceProbe.LightWords,
             start: Device ? index * SdfMeshIrradianceProbe.LightWords : ((index * FloatsPerProbe) + 36));
         public Span<Vector3> SkyLight(int index) => Cube(index, 36 + SdfMeshIrradianceProbe.LightWords);
+        public Span<Vector3> Correction(int index) => Cube(index, 54 + SdfMeshIrradianceProbe.LightWords);
+        public Span<Vector3> SkyCorrection(int index) => Cube(index, 72 + SdfMeshIrradianceProbe.LightWords);
         private Span<Vector3> Cube(int index, int offset) {
             if (Device) { throw new InvalidOperationException("Device lighting requires an explicit readback."); }
             return MemoryMarshal.Cast<float, Vector3>(Floats(index * FloatsPerProbe + offset, 18));
@@ -4185,7 +4593,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // A static point or spot light the probes trace: its index in the lights table, and its record's position, colour,
     // intensity over pi, range, cone and bounce gain.
-    private readonly record struct TracedLight(int Index, Vector3 Position, Vector3 Color, float Weight, float Range, Vector3 SpotAxis, float SpotOffset, float Bounce);
+    private readonly record struct TracedLight(int Index, Vector3 Position, Vector3 Color, float Weight, float Range, float VisibilityReach, Vector3 SpotAxis, float SpotOffset, float Bounce);
     // An emitting patch of the scene under a lighting: the patch, the radiance it emits in nits (its material's albedo
     // times emissive and bleed, times the emission gain), and its range, past which it gives a white surface facing it
     // less than SdfPhotometry.RangeThreshold of display white at the world's brightest exposure, as a point light's and a
@@ -4352,17 +4760,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     lights.Add(item: light with { Direction = SdfLights.UnitDirection(direction: light.Direction) });
                     indices.Add(item: index);
                 } else if (light.IsTraced && (light.Kind == SdfLightKind.Face)) {
-                    // A face is traced for its visibility bits alone: no range, weight or bounce, so no hit is shaded by
-                    // it (Shade, sdfProbeShade) and its bit is the probe's view of its center (Relight).
-                    points.Add(item: new TracedLight(Bounce: 0f, Color: Vector3.Zero, Index: index, Position: light.Direction, Range: 0f, SpotAxis: Vector3.Zero, SpotOffset: 1f, Weight: 0f));
+                    // A face is traced for its visibility entry alone: no bounce range, weight or bounce, so no hit is shaded by
+                    // it (Shade, sdfProbeShade) and its visibility entry is the probe's view of its center (Relight).
+                    points.Add(item: new TracedLight(Bounce: 0f, Color: Vector3.Zero, Index: index, Position: light.Direction, Range: 0f, VisibilityReach: light.Param, SpotAxis: Vector3.Zero, SpotOffset: 1f, Weight: 0f));
                 } else if (light.IsTraced) {
-                    // Every traced light, a dark one included: its visibility bits are the geometry's (Relight), and its
+                    // Every traced light, a dark one included: its visibility entry is the geometry's (Relight), and its
                     // range, zero while it is dark, bounds only its bounce. A line is traced as a point at its midpoint
                     // carrying its whole intensity, shining alike every way, its range widened by its half length so the
                     // point's sphere holds the line's capsule (SdfLightKind.Line).
+                    var lineReach = (light.Param + (0.5f * light.LineLength));
+
                     points.Add(item: ((light.Kind == SdfLightKind.Line)
-                        ? new TracedLight(Bounce: light.Bounce, Color: light.Color, Index: index, Position: light.Direction, Range: (light.Param + (0.5f * light.LineLength)), SpotAxis: Vector3.Zero, SpotOffset: 1f, Weight: (light.Weight * light.LineLength))
-                        : new TracedLight(Bounce: light.Bounce, Color: light.Color, Index: index, Position: light.Direction, Range: light.Param, SpotAxis: light.SpotAxis, SpotOffset: light.SpotOffset, Weight: light.Weight)));
+                        ? new TracedLight(Bounce: light.Bounce, Color: light.Color, Index: index, Position: light.Direction, Range: lineReach, VisibilityReach: lineReach, SpotAxis: Vector3.Zero, SpotOffset: 1f, Weight: (light.Weight * light.LineLength))
+                        : new TracedLight(Bounce: light.Bounce, Color: light.Color, Index: index, Position: light.Direction, Range: light.Param, VisibilityReach: light.Param, SpotAxis: light.SpotAxis, SpotOffset: light.SpotOffset, Weight: light.Weight)));
                 }
             }
 

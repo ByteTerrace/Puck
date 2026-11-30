@@ -36,6 +36,10 @@ public sealed partial class WorldCreationInstances {
     private IReadOnlyList<WorldLook>? m_switchingLooks;
     private WorldRowAssignment? m_switchingAssignment;
     private IReadOnlyList<WorldPrototype>? m_switchingCreations;
+    private readonly Dictionary<int, BodyStamp> m_reconcileStamps = [];
+    private readonly List<int> m_reconcileOwnerBodies = [];
+    private readonly List<int> m_reconcileKept = [];
+    private readonly Dictionary<string, BodyStamp> m_reconcileChoices = new(comparer: StringComparer.Ordinal);
 
     /// <summary>Gets the revision of what the pool's body registrations emit into a program: one more each time a reconcile
     /// admits, releases or newly latches a body's form (another creation, or the same one under another look), and never
@@ -86,23 +90,35 @@ public sealed partial class WorldCreationInstances {
     // selectors can choose stays, or is registered once, dormant; and any other stays while the bake draws it or its leave
     // effect plays, and leaves otherwise.
     private void ReconcileBodies(IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<WorldLook> looks, WorldRowAssignment? lookAssignment) {
-        var stamps = new Dictionary<int, BodyStamp>(capacity: bodyStamps.Count);
+        var stamps = m_reconcileStamps;
 
-        foreach (var stamp in bodyStamps) { _ = stamps.TryAdd(key: stamp.BodyIndex, value: stamp); }
+        stamps.Clear();
+        for (var index = 0; (index < bodyStamps.Count); index++) {
+            var stamp = bodyStamps[index];
+
+            _ = stamps.TryAdd(key: stamp.BodyIndex, value: stamp);
+        }
         for (var index = 0; (index < m_poolCount); index++) {
             if ((m_pool[index] is { BodyIndex: { } body }) && !stamps.ContainsKey(key: body)) {
                 Release(index: index);
                 if (body < m_bodySlots.Length) { m_bodySlots[body] = 0; }
             }
         }
-        foreach (var body in m_formOwners.Keys.ToArray()) {
-            if (stamps.ContainsKey(key: body)) { continue; }
+        m_reconcileOwnerBodies.Clear();
+        foreach (var body in m_formOwners.Keys) {
+            if (!stamps.ContainsKey(key: body)) {
+                m_reconcileOwnerBodies.Add(item: body);
+            }
+        }
+        for (var index = 0; (index < m_reconcileOwnerBodies.Count); index++) {
+            var body = m_reconcileOwnerBodies[index];
+
             _ = m_formOwners.Remove(key: body);
             _ = m_bodyForms.Remove(key: body);
         }
 
         var switching = SwitchingLooks(assignment: lookAssignment, creations: creations, looks: looks);
-        var kept = new List<int>();
+        var kept = m_reconcileKept;
 
         m_formBodies.Clear();
         foreach (var (body, stamp) in stamps) {
@@ -138,7 +154,8 @@ public sealed partial class WorldCreationInstances {
             var choices = Choices(stamp: stamp, switching: switching);
 
             kept.Clear();
-            foreach (var index in others) {
+            for (var otherAt = 0; (otherAt < others.Count); otherAt++) {
+                var index = others[otherAt];
                 var form = m_pool[index]!;
 
                 // A form that loses the name while drawn lingers if its look plays a leave effect, so the bake keeps it
@@ -168,11 +185,17 @@ public sealed partial class WorldCreationInstances {
                 }
             }
             // A body drawn in no form it keeps has nothing to hold, so the form it wears is drawn.
-            var drawn = (wearing.Form.Drawn || kept.Exists(match: index => (m_pool[index]!.Form?.Drawn == true)));
+            var drawn = wearing.Form.Drawn;
+
+            for (var keptAt = 0; (!drawn && (keptAt < kept.Count)); keptAt++) {
+                drawn = (m_pool[kept[keptAt]]!.Form?.Drawn == true);
+            }
 
             if (!drawn) { wearing.Form.Drawn = true; }
             if (kept.Count == 0) { continue; }
-            m_bodyForms[body] = [.. kept];
+            others.Clear();
+            others.AddRange(collection: kept);
+            m_bodyForms[body] = others;
             m_formBodies.Add(item: body);
         }
         m_formBodies.Sort();
@@ -248,12 +271,13 @@ public sealed partial class WorldCreationInstances {
     // The forms a body's selectors can choose besides the one it wears, by creation hash, each as the stamp the body would
     // wear it as: the look's scale in place of the worn look's, the body's live scale kept. Null for a body wearing a look
     // the selectors do not switch from.
-    private static Dictionary<string, BodyStamp>? Choices(BodyStamp stamp, Dictionary<string, (WorldLook Look, WorldPrototype? Creation)> switching) {
+    private Dictionary<string, BodyStamp>? Choices(BodyStamp stamp, Dictionary<string, (WorldLook Look, WorldPrototype? Creation)> switching) {
         if ((switching.Count == 0) || (stamp.Look.Name.Reference is not null) || !switching.ContainsKey(key: stamp.Look.Name.Value)) { return null; }
 
-        var choices = new Dictionary<string, BodyStamp>(comparer: StringComparer.Ordinal);
+        var choices = m_reconcileChoices;
         var unscaled = ((stamp.Look.Scale != 0f) ? (stamp.Scale / stamp.Look.Scale) : stamp.Scale);
 
+        choices.Clear();
         foreach (var (look, creation) in switching.Values) {
             if ((creation is null) || SameHash(creation: creation, other: stamp.Creation)) { continue; }
             _ = choices.TryAdd(key: creation.Hash, value: new BodyStamp(BodyIndex: stamp.BodyIndex, Creation: creation, Look: look, Scale: (unscaled * look.Scale)));

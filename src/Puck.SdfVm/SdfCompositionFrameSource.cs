@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
@@ -12,6 +13,9 @@ public interface ISdfFrameDresser {
     /// <summary>Gets whether this frame belongs to a tick-locked presentation, whose content builds finish before the
     /// frame reads them. Ordinary presentation may keep its previous program while a replacement builds.</summary>
     bool TickLocked => false;
+    /// <summary>Gets the dressed world's far distance (<see cref="ISdfFrameSource.FarDistance"/>) before its first frame is
+    /// captured.</summary>
+    float FarDistance => SdfFrame.DefaultFarDistance;
 
     /// <summary>Builds this frame's <see cref="SdfFrame"/> from the composed program/transforms.</summary>
     /// <param name="program">This frame's program (freshly rebuilt this call, or the same instance as last call when
@@ -257,6 +261,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         Volatile.Write(location: ref m_built, value: built);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>The dresser's (<see cref="ISdfFrameDresser.FarDistance"/>).</remarks>
+    public float FarDistance => m_dresser.FarDistance;
     /// <inheritdoc/>
     /// <remarks>The dresser's (<see cref="ISdfFrameDresser.GlyphAtlas"/>).</remarks>
     public SdfGlyphAtlas? GlyphAtlas => m_dresser.GlyphAtlas;
@@ -536,19 +543,27 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         if (same) { return m_composedFormBands; }
         m_formBandSources.Clear();
 
-        var joined = new List<SdfFormBand>();
+        var joined = (ReferenceEquals(objA: m_composedFormBands, objB: m_composedFormBandsA) ? m_composedFormBandsB : m_composedFormBandsA);
 
+        joined.Clear();
         for (var index = 0; (index < m_emitters.Count); index++) {
             var bands = m_emitters[index].FormBands;
 
             m_formBandSources.Add(item: bands);
-            joined.AddRange(collection: bands);
+            for (var at = 0; (at < bands.Count); at++) {
+                joined.Add(item: bands[at]);
+            }
+        }
+        if ((m_composedFormBands is List<SdfFormBand> current) && CollectionsMarshal.AsSpan(list: current).SequenceEqual(other: CollectionsMarshal.AsSpan(list: joined))) {
+            return m_composedFormBands;
         }
         m_composedFormBands = joined;
         return joined;
     }
 
     private readonly List<IReadOnlyList<SdfFormBand>> m_formBandSources = [];
+    private readonly List<SdfFormBand> m_composedFormBandsA = [];
+    private readonly List<SdfFormBand> m_composedFormBandsB = [];
     private IReadOnlyList<SdfFormBand> m_composedFormBands = [];
     // Reads every emitter's mesh draws after packing and recomposes the rows an emitter's journal names changed.
     private void ComposeMeshDraws() {
@@ -559,6 +574,41 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             m_meshDraws.Add(changes: emitter.MeshDrawChanges, draws: emitter.MeshDraws, revision: emitter.MeshDrawsRevision, serial: emitter.MeshDrawChangesSerial);
         }
         _ = m_meshDraws.End();
+    }
+    // The table as the frame before left it, which names the emitters whose slots moved (SdfCadenceMoves).
+    private DynamicTransform[] m_ledgerTransforms = [];
+    private bool m_ledgerValid;
+
+    // Names each emitter whose slots differ from the frame before's, with the rows they cover, so a still scene whose
+    // transforms keep moving names who moves them.
+    private void NoteEmitterMoves() {
+        if (m_ledgerValid && (m_ledgerTransforms.Length == m_transforms.Length)) {
+            for (var index = 0; (index < m_emitters.Count); index++) {
+                var emitter = m_emitters[index];
+                var start = m_slotBases[index];
+                var count = Math.Min(val1: emitter.DynamicSlotCount, val2: (m_transforms.Length - start));
+
+                if (count > 0) {
+                    var now = m_transforms.AsSpan(start: start, length: count);
+                    var before = m_ledgerTransforms.AsSpan(start: start, length: count);
+
+                    if (!now.SequenceEqual(other: before)) {
+                        // Whether the slice moved whole or a few slots did names where the repack's cost sits.
+                        var changed = 0;
+
+                        for (var slot = 0; (slot < count); slot++) {
+                            changed += ((now[slot] != before[slot]) ? 1 : 0);
+                        }
+
+                        SdfCadenceMoves.Note(input: $"emitter.{emitter.GetType().Name}[{start}+{emitter.DynamicSlotCount}] changed={((changed <= 8) ? changed.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}");
+                    }
+                }
+            }
+        } else {
+            m_ledgerTransforms = new DynamicTransform[m_transforms.Length];
+        }
+        m_transforms.CopyTo(array: m_ledgerTransforms, index: 0);
+        m_ledgerValid = true;
     }
     // The first frame and a moved park position owe the whole table, and a frame that adopts a rebuilt program repacks
     // it, since every slot's owner may have changed, owing only the rows the repack moved (SdfMovedTransforms.BeginRepack);
@@ -616,6 +666,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             );
         }
 
+        NoteEmitterMoves();
         // The template slots first: a frame whose slots moved owes every copy, since a copy's group membership reads them.
         var slots = 0;
         var slotsMoved = false;
@@ -889,6 +940,11 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 rebuilt = true;
                 fits = true;
             } else {
+                // Before any program is held, pack the emitters' initial slots once so the build observer plans the
+                // bake against the world's real boot poses instead of default zero transforms.
+                if ((m_program is null) && !m_transformsPacked) {
+                    PackTransforms(rebuilt: false);
+                }
                 StartBuild(builder: builder);
             }
         }

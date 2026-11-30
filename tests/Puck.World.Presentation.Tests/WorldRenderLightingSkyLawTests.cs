@@ -453,8 +453,8 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         );
 
         // The packed lights table (what the engine uploads, record for record) must carry the fifth light's direction
-        // and weight too.
-        var records = new SdfLight[SdfLights.MaxLights];
+        // and weight too, and documents past 128 lights validate and pack every light in order.
+        var records = new SdfLight[resolved.Lights.Count];
 
         resolved.Lights.Pack(records: records);
         Assert.Equal(
@@ -469,6 +469,16 @@ public sealed partial class WorldRenderLightingSkyLawTests {
             expected: SdfPhotometry.DirectionalWeight(lux: 0.9f),
             actual: records[4].Weight
         );
+
+        var cityLights = Enumerable.Range(start: 0, count: 200)
+            .Select(selector: static i => (WorldRenderLight)new WorldRenderLight.Point(Intensity: (i + 1f), Position: new Vector3(x: i, y: 1f, z: 0f)))
+            .ToArray();
+        var cityResolved = Resolve(defaults: BaseDefaults() with { Lighting = new WorldRenderLighting(Lights: cityLights) });
+        var cityPacked = new SdfLight[cityResolved.Lights.Count];
+
+        cityResolved.Lights.Pack(records: cityPacked);
+        Assert.Equal(expected: 200, actual: cityResolved.Lights.Count);
+        Assert.Equal(expected: SdfPhotometry.PositionalWeight(candela: 200f), actual: cityPacked[199].Weight);
     }
     [Fact]
     public void LightColor_MalformedHex_RefusesByName_ControlWellFormedClean() {

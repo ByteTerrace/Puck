@@ -286,8 +286,10 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
     uint previousIndex = SDF_MAX_VOLUMES;
     uint2 meets = uint2(0u, 0u);
 
+    // The words are chosen and set by comparison: these loops hold loops, so the SPIR-V path keeps them rolled, and an
+    // index would put the masks in function memory (Shared/component.hlsli).
     [unroll] for (uint word = 0u; word < 2u; word++) {
-        uint bits = candidates[word];
+        uint bits = ((word == 0u) ? candidates.x : candidates.y);
 
         [loop] while (bits != 0u) {
             uint bit = firstbitlow(bits);
@@ -296,7 +298,7 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
             float2 interval = sdfVolumeSlabInterval(sdfVolumeLocalPoint(v, rayOrigin), sdfVolumeLocalDirection(v, rayDirection), v.halfExtent);
 
             if (min(interval.y, spanEnd) > max(interval.x, nearDistance)) {
-                meets[word] |= (1u << bit);
+                meets |= ((word == 0u) ? uint2((1u << bit), 0u) : uint2(0u, (1u << bit)));
             }
         }
     }
@@ -304,7 +306,7 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
         uint selected = SDF_MAX_VOLUMES;
         float selectedNear = -3.402823e+38;
         [unroll] for (uint word = 0u; word < 2u; word++) {
-            uint bits = meets[word];
+            uint bits = ((word == 0u) ? meets.x : meets.y);
 
             [loop] while (bits != 0u) {
                 uint index = ((word * 32u) + firstbitlow(bits));
@@ -327,21 +329,27 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
         float begin = max(interval.x, nearDistance);
         float skyEnd = min(interval.y, farDistance);
         float surfaceEnd = min(interval.y, surfaceDistance);
-        v.intensity *= sdfVolumeIntensityScale(v);
-        float3 bodies = ((v.scatter > 0.0) ? (v.scatter * sdfAirBodies(rayDirection, SDF_VOLUME_SCATTER_ANISOTROPY)) : float3(0.0, 0.0, 0.0));
-        float3 radiance = float3(0.0, 0.0, 0.0);
-        float transmission = 1.0;
-        if (skyShare) {
-            sdfIntegrateVolume(v, localOrigin, localDirection, begin, skyEnd, dither, bodies, radiance, transmission);
-            sky = ((skyCoverage * radiance) + (transmission * sky));
-        }
-        if (surfaceShare && (surfaceEnd > begin)) {
-            if (!skyShare || (surfaceEnd < skyEnd)) {
-                sdfIntegrateVolume(v, localOrigin, localDirection, begin, surfaceEnd, dither, bodies, radiance, transmission);
+        // The lane's gain scales the medium: emission and extinction both, so a gain of zero is a medium that is not there,
+        // neither lit nor dark.
+        float gain = sdfVolumeIntensityScale(v);
+        v.intensity *= gain;
+        v.extinction *= gain;
+        if (gain > 0.0) {
+            float3 bodies = ((v.scatter > 0.0) ? (v.scatter * sdfAirBodies(rayDirection, SDF_VOLUME_SCATTER_ANISOTROPY)) : float3(0.0, 0.0, 0.0));
+            float3 radiance = float3(0.0, 0.0, 0.0);
+            float transmission = 1.0;
+            if (skyShare) {
+                sdfIntegrateVolume(v, localOrigin, localDirection, begin, skyEnd, dither, bodies, radiance, transmission);
+                sky = ((skyCoverage * radiance) + (transmission * sky));
             }
-            surface = ((surfaceCoverage * radiance) + (transmission * surface));
+            if (surfaceShare && (surfaceEnd > begin)) {
+                if (!skyShare || (surfaceEnd < skyEnd)) {
+                    sdfIntegrateVolume(v, localOrigin, localDirection, begin, surfaceEnd, dither, bodies, radiance, transmission);
+                }
+                surface = ((surfaceCoverage * radiance) + (transmission * surface));
+            }
+            covered = 1.0;
         }
-        covered = 1.0;
         previousNear = selectedNear;
         previousIndex = selected;
     }

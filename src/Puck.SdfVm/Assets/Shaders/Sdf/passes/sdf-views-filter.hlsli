@@ -2,9 +2,9 @@
 // search (each pixel's distance to the nearest edge of each class, which a shade program reads as its edge.* members),
 // and what a binned view keeps of both between its passes: the filter record each pixel's filtered values and edges
 // travel in from the filter pass to the shading bins, and the shade bins that sort the view's 8x8 tiles by the kernel
-// that shades them. The unsplit views stage gathers, filters and searches in its own group; the binned filter pass does
-// so there instead and writes the record, which the binned stage reads in their place. This module holds the one edge
-// search: nothing else seeds or measures an edge.
+// that shades them. The unsplit views stage searches and filters in its own group; the binned filter pass does so there
+// instead and writes the record, which the binned stage reads in their place. This module holds the one edge search:
+// nothing else seeds or measures an edge.
 #ifndef PASSES_SDF_VIEWS_FILTER_HLSLI
 #define PASSES_SDF_VIEWS_FILTER_HLSLI
 
@@ -71,45 +71,51 @@ SdfShadeEdges sdfViewsEdgesUnpack(uint word) {
 #endif
 
 #if defined(SDF_SHADE_HLSLI) && !defined(SDF_VIEWS_BINNED)
-// The group's tile: its pixels with the edge search's reach of apron on every side (SDF_EDGE_REACH; the pattern
-// filter reads two pixels before the group and one after), each as its surface point and the surface pass's occlusion,
-// a negative occlusion where it holds no hit, beside its K word and tint, its face, its distance and its keys.
-#define SDF_VIEWS_FILTER_TILE_EDGE (SDF_VISIBILITY_GROUP_EDGE + (2u * SDF_EDGE_REACH))
-#define SDF_VIEWS_FILTER_TILE_ENTRIES (SDF_VIEWS_FILTER_TILE_EDGE * SDF_VIEWS_FILTER_TILE_EDGE)
-// The pattern filter's window starts two pixels before the pixel.
-#define SDF_VIEWS_FILTER_WINDOW (SDF_EDGE_REACH - 2u)
-groupshared float4 sdfViewsFilterTile[SDF_VIEWS_FILTER_TILE_ENTRIES];
-groupshared uint sdfViewsFilterShadows[SDF_VIEWS_FILTER_TILE_ENTRIES];
-// An entry's tint plane word (sdfPackShadowTint), the key light's transmitted colour beside its K word's primary lane.
-groupshared uint sdfViewsFilterTints[SDF_VIEWS_FILTER_TILE_ENTRIES];
-// An entry's face: its unit normal, decoded once for every reader, and for the edge search its positive mean curvature
-// (SdfVisibilityShadingWord), which bounds a convex rim's silhouette reach. A miss holds zeros.
-groupshared float4 sdfViewsFilterFaces[SDF_VIEWS_FILTER_TILE_ENTRIES];
-// An entry's distance along its ray, which says which of two surfaces is the nearer.
-groupshared float sdfViewsFilterDepths[SDF_VIEWS_FILTER_TILE_ENTRIES];
-// An entry's keys, which the edge search compares and nothing else reads, as its visibility record holds them
-// (sdfVisibilityEdgeKeys): its material, then its draw's object key, with SdfViewsEdgeCut set where the entry seeds no
-// edge. Neither names a draw, so two chunks of one mesh have nothing to differ by, and the search reads no draw record.
-groupshared uint2 sdfViewsFilterKeys[SDF_VIEWS_FILTER_TILE_ENTRIES];
+#include "sdf-views-tile.hlsli"
+// The edge search's tile and the filter's window lie in the group's tile memory (sdf-views-tile.hlsli), one after the
+// other. An edge entry is four words: its distance along its ray as a float, -1 where it holds no hit; its normal as the
+// visibility record packs it; its material, with the low fifteen bits of its positive mean curvature as a half above it
+// (SdfVisibilityShadingWord's curvature, which bounds a convex rim's silhouette reach); and its draw's object key, with
+// SdfViewsEdgeCut set where the entry seeds no edge. The keys are what the search compares, as the visibility record holds
+// them (sdfVisibilityEdgeKeys): neither names a draw, so two chunks of one mesh have nothing to differ by, and the search
+// reads no draw record.
+#if (SDF_VISIBILITY_MATERIAL_BITS + 15) > 32
+#error An edge entry's material word holds the material and fifteen bits of a half above it.
+#endif
 // An entry that seeds no edge: one outside the image, and a hit beside its draw's clip plane, so a body cut by a
 // portal's glass draws no line along the cut.
 static const uint SdfViewsEdgeCut = 0x80000000u;
+static const float SdfViewsEdgeMiss = -1.0;
 
-// The tile's seeds. A seed lies between two neighbouring entries that jump, and each line of the tile (a row, then a
-// column) holds one mask a class of the pairs along it that do, bit i for the pair of entries i and i + 1: an occlusion
-// the first entry owns, an occlusion the second owns (the nearer surface owns an occlusion), a crease, an object
-// boundary, a material boundary, and the union of them all.
-#define SDF_VIEWS_EDGE_WORDS 6u
-#define SDF_VIEWS_EDGE_MASKS ((2u * SDF_VIEWS_FILTER_TILE_EDGE) * SDF_VIEWS_EDGE_WORDS)
+float sdfViewsEdgeDepth(uint entry) {
+    return asfloat(sdfViewsTile[SDF_VIEWS_EDGE_ENTRY_WORDS * entry]);
+}
+// An entry's unit normal and its positive mean curvature; a miss holds zeros.
+float4 sdfViewsEdgeFace(uint entry) {
+    uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * entry);
+
+    return float4(sdfVisibilityUnpackNormal(sdfViewsTile[base + 1u]), f16tof32(sdfViewsTile[base + 2u] >> SDF_VISIBILITY_MATERIAL_BITS));
+}
+// An entry's material and object key (sdfVisibilityEdgeKeys).
+uint2 sdfViewsEdgeKeys(uint entry) {
+    uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * entry);
+
+    return uint2((sdfViewsTile[base + 2u] & SdfVisibilityMaterialMask), sdfViewsTile[base + 3u]);
+}
+
+// The classes of the tile's seeds. A seed lies between two neighbouring entries that jump: an occlusion the first entry
+// owns, an occlusion the second owns (the nearer surface owns an occlusion), a crease, an object boundary, a material
+// boundary, and the union of them all, one mask a line and class (SDF_VIEWS_EDGE_MASK_BASE).
 static const uint SdfEdgeDepthFirst = 0u;
 static const uint SdfEdgeDepthSecond = 1u;
 static const uint SdfEdgeCrease = 2u;
 static const uint SdfEdgeObject = 3u;
 static const uint SdfEdgeMaterial = 4u;
 static const uint SdfEdgeAny = 5u;
-groupshared uint sdfViewsEdgeMasks[SDF_VIEWS_EDGE_MASKS];
-// Whether the tile holds any seed: a tile with none searches nothing.
-groupshared uint sdfViewsEdgeSeeded;
+
+uint sdfViewsEdgeMask(uint strip, uint edgeClass) {
+    return sdfViewsTile[(SDF_VIEWS_EDGE_MASK_BASE + (strip * SDF_VIEWS_EDGE_WORDS)) + edgeClass];
+}
 
 // The pixel footprints of non-crossing tangent-plane clearance past which a pair seeds an occlusion, and the clearance
 // at which the occlusion reaches full weight and suppresses contact classes on the occluded side. Across any flat plane
@@ -128,14 +134,40 @@ static const float SdfViewsEdgeCreaseCosine = 0.866;
 static const float SdfViewsShadowNormalLow = 0.5;
 static const float SdfViewsShadowNormalHigh = 0.9;
 
+// A tile entry as a pair reads it: its ray distance (SdfViewsEdgeMiss for none), its keys (sdfViewsEdgeKeys), and for a hit
+// its unit normal and positive mean curvature (sdfViewsEdgeFace) and its pixel's camera ray, zeros for a miss, which no
+// pair reads. The seeding reads a lane's own entry once for both pairs it seeds and each neighbour once.
+struct SdfViewsEdgeEntry {
+    float t;
+    uint2 keys;
+    float4 face;
+    float3 ray;
+};
+SdfViewsEdgeEntry sdfViewsEdgeEntryAt(ViewportData view, int2 origin, float2 invDims, uint entry) {
+    SdfViewsEdgeEntry read;
+
+    read.t = sdfViewsEdgeDepth(entry);
+    read.keys = sdfViewsEdgeKeys(entry);
+    read.face = float4(0.0, 0.0, 0.0, 0.0);
+    read.ray = float3(0.0, 0.0, 0.0);
+    if (read.t >= 0.0) {
+        uint2 at = uint2((entry % SDF_VIEWS_EDGE_TILE_EDGE), (entry / SDF_VIEWS_EDGE_TILE_EDGE));
+
+        read.face = sdfViewsEdgeFace(entry);
+        read.ray = cameraRayDirection(view, ((float2(origin + int2(at)) + 0.5) * invDims));
+    }
+
+    return read;
+}
+
 // The overhang clearance between two neighbouring tile entries, in render-pixel footprints at the nearer hit: SdfViewsEdgeGapMax
 // against the sky, zero across any flat plane, smooth surface or fold whose tangent planes cross within the pixel step,
 // and the perpendicular clearance where both rays keep the farther tangent plane behind the nearer surface.
-float sdfViewsEdgeClearance(ViewportData view, float pixelFootprint, int2 origin, float2 invDims, uint first, uint second) {
-    float4 a = sdfViewsFilterTile[first];
-    float4 b = sdfViewsFilterTile[second];
-    bool hitA = (a.w >= 0.0);
-    bool hitB = (b.w >= 0.0);
+float sdfViewsEdgeClearance(float pixelFootprint, SdfViewsEdgeEntry first, SdfViewsEdgeEntry second) {
+    float tA = first.t;
+    float tB = second.t;
+    bool hitA = (tA >= 0.0);
+    bool hitB = (tB >= 0.0);
 
     if (!hitA && !hitB) {
         return 0.0;
@@ -144,17 +176,11 @@ float sdfViewsEdgeClearance(ViewportData view, float pixelFootprint, int2 origin
         return SdfViewsEdgeGapMax;
     }
 
-    float tA = sdfViewsFilterDepths[first];
-    float tB = sdfViewsFilterDepths[second];
     bool firstNearer = (tA <= tB);
-    uint2 atA = uint2((first % SDF_VIEWS_FILTER_TILE_EDGE), (first / SDF_VIEWS_FILTER_TILE_EDGE));
-    uint2 atB = uint2((second % SDF_VIEWS_FILTER_TILE_EDGE), (second / SDF_VIEWS_FILTER_TILE_EDGE));
-    float3 rayA = cameraRayDirection(view, ((float2(origin + int2(atA)) + 0.5) * invDims));
-    float3 rayB = cameraRayDirection(view, ((float2(origin + int2(atB)) + 0.5) * invDims));
-    float3 nearRay = (firstNearer ? rayA : rayB);
-    float3 farRay = (firstNearer ? rayB : rayA);
-    float4 nearFace = (firstNearer ? sdfViewsFilterFaces[first] : sdfViewsFilterFaces[second]);
-    float4 farFace = (firstNearer ? sdfViewsFilterFaces[second] : sdfViewsFilterFaces[first]);
+    float3 nearRay = (firstNearer ? first.ray : second.ray);
+    float3 farRay = (firstNearer ? second.ray : first.ray);
+    float4 nearFace = (firstNearer ? first.face : second.face);
+    float4 farFace = (firstNearer ? second.face : first.face);
     float nearT = (firstNearer ? tA : tB);
     float farT = (firstNearer ? tB : tA);
     float nearCosine = abs(dot(nearFace.xyz, nearRay));
@@ -182,13 +208,13 @@ float sdfViewsEdgeClearance(ViewportData view, float pixelFootprint, int2 origin
 // whose tangent planes stay separated across the pixel step, seed an occlusion owned by the nearer surface; shallow
 // steps below SdfViewsEdgeDepthFull also retain crease, object and material boundaries so a tapering step hands off
 // without a width discontinuity.
-uint sdfViewsEdgePair(ViewportData view, float pixelFootprint, int2 origin, float2 invDims, uint first, uint second) {
-    float4 a = sdfViewsFilterTile[first];
-    float4 b = sdfViewsFilterTile[second];
-    uint2 keyA = sdfViewsFilterKeys[first];
-    uint2 keyB = sdfViewsFilterKeys[second];
-    bool hitA = (a.w >= 0.0);
-    bool hitB = (b.w >= 0.0);
+uint sdfViewsEdgePair(float pixelFootprint, SdfViewsEdgeEntry first, SdfViewsEdgeEntry second) {
+    float tA = first.t;
+    float tB = second.t;
+    uint2 keyA = first.keys;
+    uint2 keyB = second.keys;
+    bool hitA = (tA >= 0.0);
+    bool hitB = (tB >= 0.0);
 
     if ((((keyA.y | keyB.y) & SdfViewsEdgeCut) != 0u) || (!hitA && !hitB)) {
         return 0u;
@@ -197,13 +223,11 @@ uint sdfViewsEdgePair(ViewportData view, float pixelFootprint, int2 origin, floa
         return (1u << (hitA ? SdfEdgeDepthFirst : SdfEdgeDepthSecond));
     }
 
-    float gap = sdfViewsEdgeClearance(view, pixelFootprint, origin, invDims, first, second);
-    uint classes = ((gap > SdfViewsEdgeDepth)
-        ? (1u << ((sdfViewsFilterDepths[first] <= sdfViewsFilterDepths[second]) ? SdfEdgeDepthFirst : SdfEdgeDepthSecond))
-        : 0u);
+    float gap = sdfViewsEdgeClearance(pixelFootprint, first, second);
+    uint classes = ((gap > SdfViewsEdgeDepth) ? (1u << ((tA <= tB) ? SdfEdgeDepthFirst : SdfEdgeDepthSecond)) : 0u);
 
     if (gap < SdfViewsEdgeDepthFull) {
-        classes |= (((dot(sdfViewsFilterFaces[first].xyz, sdfViewsFilterFaces[second].xyz) < SdfViewsEdgeCreaseCosine) ? (1u << SdfEdgeCrease) : 0u)
+        classes |= (((dot(first.face.xyz, second.face.xyz) < SdfViewsEdgeCreaseCosine) ? (1u << SdfEdgeCrease) : 0u)
             | ((keyA.y != keyB.y) ? (1u << SdfEdgeObject) : 0u)
             | ((keyA.x != keyB.x) ? (1u << SdfEdgeMaterial) : 0u));
     }
@@ -216,101 +240,16 @@ void sdfViewsEdgeMark(uint strip, uint pair, uint classes) {
         return;
     }
 
-    uint base = (strip * SDF_VIEWS_EDGE_WORDS);
+    uint base = (SDF_VIEWS_EDGE_MASK_BASE + (strip * SDF_VIEWS_EDGE_WORDS));
     uint bit = (1u << pair);
 
     [unroll]
     for (uint c = 0u; (c < SdfEdgeAny); c++) {
         if ((classes & (1u << c)) != 0u) {
-            InterlockedOr(sdfViewsEdgeMasks[base + c], bit);
+            InterlockedOr(sdfViewsTile[base + c], bit);
         }
     }
-    InterlockedOr(sdfViewsEdgeMasks[base + SdfEdgeAny], bit);
-    InterlockedOr(sdfViewsEdgeSeeded, 1u);
-}
-
-// Loads the group's tile from the visibility records: the pattern filter's window alone unless `edges` asks for the
-// whole tile, the K words and tints only when `shadows` asks for them (the tints in the window alone), the keys only for
-// `edges`. With `edges` it then seeds the tile: every pair of neighbouring entries, once, into the masks of its row or
-// its column. Every lane of the group calls it, a lane past the render extent included, since it ends at the group's
-// barriers.
-void sdfViewsGatherFilter(SdfPixel p, bool shadows, bool edges) {
-    uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
-    uint first = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
-    int2 origin = (int2(p.pixel - lane) - (int)SDF_EDGE_REACH);
-    int2 dims = int2(worldViewDims(p.view));
-    uint tintPlane = (shadows ? sdfVisibilityTintPlane() : 0u);
-    uint index;
-
-    for (index = first; (index < SDF_VIEWS_FILTER_TILE_ENTRIES); index += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-        uint2 at = uint2((index % SDF_VIEWS_FILTER_TILE_EDGE), (index / SDF_VIEWS_FILTER_TILE_EDGE));
-        int2 pixel = (origin + int2(at));
-        float4 entry = float4(0.0, 0.0, 0.0, -1.0);
-        uint word = 0u;
-        uint tint = 0u;
-        float4 face = float4(0.0, 0.0, 0.0, 0.0);
-        float depth = 0.0;
-        uint2 keys = uint2(0u, SdfViewsEdgeCut);
-        bool windowed = (all(at >= SDF_VIEWS_FILTER_WINDOW) && all(at < ((SDF_VIEWS_FILTER_WINDOW + SDF_VISIBILITY_GROUP_EDGE) + 3u)));
-
-        if ((edges || windowed) && all(pixel >= 0) && all(pixel < dims)) {
-            uint record = worldVisibilityRecord(uint2(pixel), p.viewIndex);
-            float t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
-
-            keys.y = 0u;
-            // A miss records the far distance.
-            if (t < p.farDistance) {
-                float3 direction = cameraRayDirection(p.view, ((float2(pixel) + 0.5) / float2(dims)));
-                uint shading = sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord];
-                entry = float4((p.rayOrigin + (direction * t)), f16tof32(shading >> 16u));
-                word = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] : 0u);
-                tint = ((shadows && windowed) ? sdfVisibilityRecordBuffer[sdfVisibilityTintWord(tintPlane, record)] : 0u);
-                depth = t;
-                if (shadows || edges) {
-                    face.xyz = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
-                }
-                if (edges) {
-                    face.w = max(f16tof32(shading & 0xFFFFu), 0.0);
-
-                    keys = sdfVisibilityEdgeKeys(record);
-                }
-            }
-        }
-
-        sdfViewsFilterTile[index] = entry;
-        sdfViewsFilterShadows[index] = word;
-        sdfViewsFilterTints[index] = tint;
-        sdfViewsFilterFaces[index] = face;
-        sdfViewsFilterDepths[index] = depth;
-        sdfViewsFilterKeys[index] = keys;
-    }
-    if (edges) {
-        for (index = first; (index < SDF_VIEWS_EDGE_MASKS); index += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            sdfViewsEdgeMasks[index] = 0u;
-        }
-        if (first == 0u) {
-            sdfViewsEdgeSeeded = 0u;
-        }
-    }
-
-    GroupMemoryBarrierWithGroupSync();
-
-    if (edges) {
-        float2 invDims = (1.0 / float2(dims));
-
-        for (index = first; (index < SDF_VIEWS_FILTER_TILE_ENTRIES); index += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            uint2 at = uint2((index % SDF_VIEWS_FILTER_TILE_EDGE), (index / SDF_VIEWS_FILTER_TILE_EDGE));
-
-            if (at.x < (SDF_VIEWS_FILTER_TILE_EDGE - 1u)) {
-                sdfViewsEdgeMark(at.y, at.x, sdfViewsEdgePair(p.view, p.pixelFootprint, origin, invDims, index, (index + 1u)));
-            }
-            if (at.y < (SDF_VIEWS_FILTER_TILE_EDGE - 1u)) {
-                sdfViewsEdgeMark((SDF_VIEWS_FILTER_TILE_EDGE + at.x), at.y, sdfViewsEdgePair(p.view, p.pixelFootprint, origin, invDims, index, (index + SDF_VIEWS_FILTER_TILE_EDGE)));
-            }
-        }
-
-        GroupMemoryBarrierWithGroupSync();
-    }
+    InterlockedOr(sdfViewsTile[base + SdfEdgeAny], bit);
 }
 
 // One line of the tile from position `at`, ahead or behind: for each class (occlusion, crease, object, material) the
@@ -318,12 +257,11 @@ void sdfViewsGatherFilter(SdfPixel p, bool shadows, bool edges) {
 // a seed of the class this side of it draws. A search never crosses an occlusion or an object boundary, so a pixel
 // measures to edges on its own surface alone, and each side of a boundary draws its own half of the line.
 void sdfViewsEdgeLine(uint strip, uint at, bool ahead, out uint4 steps, out bool4 seeded, out uint4 pairs) {
-    uint base = (strip * SDF_VIEWS_EDGE_WORDS);
-    uint depthFirst = sdfViewsEdgeMasks[base + SdfEdgeDepthFirst];
-    uint depthSecond = sdfViewsEdgeMasks[base + SdfEdgeDepthSecond];
-    uint crease = sdfViewsEdgeMasks[base + SdfEdgeCrease];
-    uint object = sdfViewsEdgeMasks[base + SdfEdgeObject];
-    uint material = sdfViewsEdgeMasks[base + SdfEdgeMaterial];
+    uint depthFirst = sdfViewsEdgeMask(strip, SdfEdgeDepthFirst);
+    uint depthSecond = sdfViewsEdgeMask(strip, SdfEdgeDepthSecond);
+    uint crease = sdfViewsEdgeMask(strip, SdfEdgeCrease);
+    uint object = sdfViewsEdgeMask(strip, SdfEdgeObject);
+    uint material = sdfViewsEdgeMask(strip, SdfEdgeMaterial);
     uint surface = ((depthFirst | depthSecond) | object);
     uint4 stops = uint4((depthFirst | depthSecond), (surface | crease), surface, (surface | material));
     // Ahead the pixel is on the pair's first side, behind on its second.
@@ -344,13 +282,13 @@ void sdfViewsEdgeLine(uint strip, uint at, bool ahead, out uint4 steps, out bool
 // own column and then along a row, at the pair's midpoint, in render pixels; a tile with no seed searches nothing.
 // Every bound is the reach and none is the tile's, so a pixel reads the same edges whichever tile holds it.
 uint sdfViewsEdgesWord(SdfPixel p) {
-    if (sdfViewsEdgeSeeded == 0u) {
+    if (sdfViewsTile[SDF_VIEWS_EDGE_SEEDED_WORD] == 0u) {
         return SdfViewsEdgesNone;
     }
 
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     uint2 at = (lane + SDF_EDGE_REACH);
-    uint entry = ((at.y * SDF_VIEWS_FILTER_TILE_EDGE) + at.x);
+    uint entry = ((at.y * SDF_VIEWS_EDGE_TILE_EDGE) + at.x);
     float reach = float(SDF_EDGE_REACH * SDF_EDGE_REACH);
     float4 nearest = float4(1.0e6, 1.0e6, 1.0e6, 1.0e6);
     // The occlusion's and the crease's two entries.
@@ -363,26 +301,26 @@ uint sdfViewsEdgesWord(SdfPixel p) {
     bool4 seeded;
     uint c;
 
-    sdfViewsEdgeLine((SDF_VIEWS_FILTER_TILE_EDGE + at.x), at.y, true, up, seeded, pairs);
+    sdfViewsEdgeLine((SDF_VIEWS_EDGE_TILE_EDGE + at.x), at.y, true, up, seeded, pairs);
     [unroll]
     for (c = 0u; (c < 4u); c++) {
         float d = ((float(up[c]) + 0.5) * (float(up[c]) + 0.5));
 
         if (seeded[c] && (d < nearest[c])) {
             nearest[c] = d;
-            if (c == 0u) { occluded = uint2(((pairs[c] * SDF_VIEWS_FILTER_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_FILTER_TILE_EDGE) + at.x)); }
-            if (c == 1u) { creased = uint2(((pairs[c] * SDF_VIEWS_FILTER_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_FILTER_TILE_EDGE) + at.x)); }
+            if (c == 0u) { occluded = uint2(((pairs[c] * SDF_VIEWS_EDGE_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_EDGE_TILE_EDGE) + at.x)); }
+            if (c == 1u) { creased = uint2(((pairs[c] * SDF_VIEWS_EDGE_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_EDGE_TILE_EDGE) + at.x)); }
         }
     }
-    sdfViewsEdgeLine((SDF_VIEWS_FILTER_TILE_EDGE + at.x), at.y, false, down, seeded, pairs);
+    sdfViewsEdgeLine((SDF_VIEWS_EDGE_TILE_EDGE + at.x), at.y, false, down, seeded, pairs);
     [unroll]
     for (c = 0u; (c < 4u); c++) {
         float d = ((float(down[c]) + 0.5) * (float(down[c]) + 0.5));
 
         if (seeded[c] && (d < nearest[c])) {
             nearest[c] = d;
-            if (c == 0u) { occluded = uint2(((pairs[c] * SDF_VIEWS_FILTER_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_FILTER_TILE_EDGE) + at.x)); }
-            if (c == 1u) { creased = uint2(((pairs[c] * SDF_VIEWS_FILTER_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_FILTER_TILE_EDGE) + at.x)); }
+            if (c == 0u) { occluded = uint2(((pairs[c] * SDF_VIEWS_EDGE_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_EDGE_TILE_EDGE) + at.x)); }
+            if (c == 1u) { creased = uint2(((pairs[c] * SDF_VIEWS_EDGE_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_EDGE_TILE_EDGE) + at.x)); }
         }
     }
 
@@ -393,7 +331,7 @@ uint sdfViewsEdgesWord(SdfPixel p) {
         uint rows = (uint)abs(offset);
         bool4 reached = ((offset >= 0) ? (uint4(rows, rows, rows, rows) <= up) : (uint4(rows, rows, rows, rows) <= down));
 
-        if ((sdfViewsEdgeMasks[(row * SDF_VIEWS_EDGE_WORDS) + SdfEdgeAny] == 0u) || !any(reached)) {
+        if ((sdfViewsEdgeMask(row, SdfEdgeAny) == 0u) || !any(reached)) {
             continue;
         }
 
@@ -406,8 +344,8 @@ uint sdfViewsEdgesWord(SdfPixel p) {
 
                 if (reached[c] && seeded[c] && (d < nearest[c])) {
                     nearest[c] = d;
-                    if (c == 0u) { occluded = uint2(((row * SDF_VIEWS_FILTER_TILE_EDGE) + pairs[c]), (((row * SDF_VIEWS_FILTER_TILE_EDGE) + pairs[c]) + 1u)); }
-                    if (c == 1u) { creased = uint2(((row * SDF_VIEWS_FILTER_TILE_EDGE) + pairs[c]), (((row * SDF_VIEWS_FILTER_TILE_EDGE) + pairs[c]) + 1u)); }
+                    if (c == 0u) { occluded = uint2(((row * SDF_VIEWS_EDGE_TILE_EDGE) + pairs[c]), (((row * SDF_VIEWS_EDGE_TILE_EDGE) + pairs[c]) + 1u)); }
+                    if (c == 1u) { creased = uint2(((row * SDF_VIEWS_EDGE_TILE_EDGE) + pairs[c]), (((row * SDF_VIEWS_EDGE_TILE_EDGE) + pairs[c]) + 1u)); }
                 }
             }
         }
@@ -417,22 +355,171 @@ uint sdfViewsEdgesWord(SdfPixel p) {
     float2 invDims = (1.0 / float2(worldViewDims(p.view)));
 
     return sdfViewsEdgesPack(sqrt(nearest),
-        ((nearest.y <= reach) ? dot(sdfViewsFilterFaces[creased.x].xyz, sdfViewsFilterFaces[creased.y].xyz) : 1.0),
-        ((nearest.x <= reach) ? sdfViewsEdgeClearance(p.view, p.pixelFootprint, origin, invDims, occluded.x, occluded.y) : 0.0));
+        ((nearest.y <= reach) ? dot(sdfViewsEdgeFace(creased.x).xyz, sdfViewsEdgeFace(creased.y).xyz) : 1.0),
+        ((nearest.x <= reach) ? sdfViewsEdgeClearance(p.pixelFootprint, sdfViewsEdgeEntryAt(p.view, origin, invDims, occluded.x),
+            sdfViewsEdgeEntryAt(p.view, origin, invDims, occluded.y)) : 0.0));
 }
-// The pixel's occlusion and shadow visibilities averaged over the 4x4 window at offsets -2 to 1 around it, which holds
-// each of the surface pass's sixteen tap patterns once (sdfMeshPattern in sdf-surface-stage.hlsli). A pixel joins the
-// average only while its surface point lies within two pixel footprints of this pixel's tangent plane, so neither
-// crosses a depth edge or a silhouette; the pixel itself always joins. A slot's shadow average takes only the pixels
-// whose slot the surface pass queried: a side turned from a light holds no measurement, and its decoded full visibility
-// would light the band beside it on the side that faces the light (on a curved surface, along the whole terminator),
-// with the light's whole illuminance under a cosine just above zero wherever the cascades shadow it. A pixel joins the
-// shadows' average only while its normal also turns little from this pixel's, so a crease's two lit faces keep their
-// own shadows. A slot no pixel of the window queried reads fully visible. `tint` is the key light's transmitted colour
-// over the same pixels, each weighed by its share of the primary visibility's sum, so the filtered visibility times it
-// is the window's mean of each channel's light; white where the window keeps none.
-void sdfViewsFilter(SdfPixel p, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadows, out float3 tint) {
-    uint2 lane = ((p.pixel % SDF_VISIBILITY_GROUP_EDGE) + SDF_VIEWS_FILTER_WINDOW);
+
+// The edge search: loads the group's tile from the visibility records, seeds it (every pair of neighbouring entries,
+// once, into the masks of its row or its column), and returns a hit's edges as their record word (sdfViewsEdgesWord),
+// SdfViewsEdgesNone for a lane that is no hit. Every lane of the group calls it, a lane past the render extent included,
+// since it holds the group's barriers, and its last barrier frees the tile memory for the next phase.
+uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
+    uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
+    uint first = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
+    int2 origin = (int2(p.pixel - lane) - (int)SDF_EDGE_REACH);
+    int2 dims = int2(worldViewDims(p.view));
+    uint index;
+
+    // Each lane's entries are loaded together, every word a hit needs read whether or not the entry is a hit, so the
+    // lane waits on memory once.
+    [unroll]
+    for (uint k = 0u; (k < ((SDF_VIEWS_EDGE_TILE_ENTRIES + (SDF_VIEWS_TILE_LANES - 1u)) / SDF_VIEWS_TILE_LANES)); k++) {
+        index = (first + (k * SDF_VIEWS_TILE_LANES));
+        if (index < SDF_VIEWS_EDGE_TILE_ENTRIES) {
+            int2 pixel = (origin + int2((index % SDF_VIEWS_EDGE_TILE_EDGE), (index / SDF_VIEWS_EDGE_TILE_EDGE)));
+            uint4 words = uint4(asuint(SdfViewsEdgeMiss), SDF_VISIBILITY_ZERO_NORMAL, 0u, SdfViewsEdgeCut);
+
+            if (all(pixel >= 0) && all(pixel < dims)) {
+                uint record = worldVisibilityRecord(uint2(pixel), p.viewIndex);
+                float t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
+                uint normal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
+                // The curvature's half with its sign and a NaN cleared, as max(curvature, 0) clears them.
+                uint curvature = (f32tof16(max(f16tof32(sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] & 0xFFFFu), 0.0)) & 0x7FFFu);
+                uint2 keys = sdfVisibilityEdgeKeys(record);
+
+                // A miss records the far distance.
+                words = ((t < p.farDistance)
+                    ? uint4(asuint(t), normal, (keys.x | (curvature << SDF_VISIBILITY_MATERIAL_BITS)), keys.y)
+                    : uint4(asuint(SdfViewsEdgeMiss), SDF_VISIBILITY_ZERO_NORMAL, 0u, 0u));
+            }
+
+            uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * index);
+
+            sdfViewsTile[base] = words.x;
+            sdfViewsTile[base + 1u] = words.y;
+            sdfViewsTile[base + 2u] = words.z;
+            sdfViewsTile[base + 3u] = words.w;
+        }
+    }
+    // The masks and the seeded word after them.
+    for (index = first; (index < (SDF_VIEWS_EDGE_MASKS + 1u)); index += SDF_VIEWS_TILE_LANES) {
+        sdfViewsTile[SDF_VIEWS_EDGE_MASK_BASE + index] = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    float2 invDims = (1.0 / float2(dims));
+    uint column = (first % SDF_VIEWS_EDGE_TILE_EDGE);
+    uint top = ((first / SDF_VIEWS_EDGE_TILE_EDGE) * SDF_VIEWS_EDGE_SEED_ROWS);
+    SdfViewsEdgeEntry entry = sdfViewsEdgeEntryAt(p.view, origin, invDims, ((top * SDF_VIEWS_EDGE_TILE_EDGE) + column));
+    bool marked = false;
+
+    // A lane seeds a run of one column's entries, each with the entry across and the entry below it, so the entry below
+    // is the next one's and every entry it holds is read once. Both pairs' classes are decided before either marks.
+    for (uint run = 0u; (run < SDF_VIEWS_EDGE_SEED_ROWS); run++) {
+        uint row = (top + run);
+        uint at = ((row * SDF_VIEWS_EDGE_TILE_EDGE) + column);
+        SdfViewsEdgeEntry below = entry;
+        uint across = 0u;
+        uint down = 0u;
+
+        if (column < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
+            across = sdfViewsEdgePair(p.pixelFootprint, entry, sdfViewsEdgeEntryAt(p.view, origin, invDims, (at + 1u)));
+        }
+        if (row < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
+            below = sdfViewsEdgeEntryAt(p.view, origin, invDims, (at + SDF_VIEWS_EDGE_TILE_EDGE));
+            down = sdfViewsEdgePair(p.pixelFootprint, entry, below);
+        }
+        sdfViewsEdgeMark(row, column, across);
+        sdfViewsEdgeMark((SDF_VIEWS_EDGE_TILE_EDGE + column), row, down);
+        marked = (marked || ((across | down) != 0u));
+        entry = below;
+    }
+    // A lane that marked any pair says so once.
+    if (marked) {
+        InterlockedOr(sdfViewsTile[SDF_VIEWS_EDGE_SEEDED_WORD], 1u);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    uint word = (hit ? sdfViewsEdgesWord(p) : SdfViewsEdgesNone);
+
+    GroupMemoryBarrierWithGroupSync();
+    return word;
+}
+
+// The filter: loads the window its taps read from the visibility records (the normals, K words and tints only when
+// `shadows` asks for them), and returns a hit's occlusion and shadow visibilities averaged over the 4x4 window at offsets
+// -2 to 1 around it, which holds each of the surface pass's sixteen tap patterns once (sdfMeshPattern in
+// sdf-surface-stage.hlsli). A pixel joins the average only while its surface point lies within two pixel footprints of
+// this pixel's tangent plane, so neither crosses a depth edge or a silhouette; the pixel itself always joins. A slot's
+// shadow average takes only the pixels whose slot the surface pass queried: a side turned from a light holds no
+// measurement, and its decoded full visibility would light the band beside it on the side that faces the light (on a
+// curved surface, along the whole terminator), with the light's whole illuminance under a cosine just above zero wherever
+// the cascades shadow it. A pixel joins the shadows' average only while its normal also turns little from this pixel's,
+// so a crease's two lit faces keep their own shadows. A slot no pixel of the window queried reads fully visible. `tint`
+// is the key light's transmitted colour over the same pixels, each weighed by its share of the primary visibility's sum,
+// so the filtered visibility times it is the window's mean of each channel's light; white where the window keeps none.
+// A lane that is no hit returns no occlusion, full visibility and white. Every lane of the group calls it, a lane past
+// the render extent included, since it holds the group's barriers, and its last barrier frees the tile memory for the
+// next phase.
+void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadowsOut, out float3 tint) {
+    uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
+    uint first = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
+    int2 origin = (int2(p.pixel - lane) - 2);
+    int2 dims = int2(worldViewDims(p.view));
+    uint tintPlane = (shadows ? sdfVisibilityTintPlane() : 0u);
+
+    [unroll]
+    for (uint k = 0u; (k < ((SDF_VIEWS_FILTER_WINDOW_ENTRIES + (SDF_VIEWS_TILE_LANES - 1u)) / SDF_VIEWS_TILE_LANES)); k++) {
+        uint index = (first + (k * SDF_VIEWS_TILE_LANES));
+
+        if (index < SDF_VIEWS_FILTER_WINDOW_ENTRIES) {
+            int2 pixel = (origin + int2((index % SDF_VIEWS_FILTER_WINDOW_EDGE), (index / SDF_VIEWS_FILTER_WINDOW_EDGE)));
+            float4 entry = float4(0.0, 0.0, 0.0, -1.0);
+            float3 face = float3(0.0, 0.0, 0.0);
+            uint word = 0u;
+            uint tintWord = 0u;
+
+            if (all(pixel >= 0) && all(pixel < dims)) {
+                uint record = worldVisibilityRecord(uint2(pixel), p.viewIndex);
+                float entryT = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
+                uint shading = sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord];
+                uint packedNormal = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord] : SDF_VISIBILITY_ZERO_NORMAL);
+                uint shadowWord = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] : 0u);
+                uint transmitted = (shadows ? sdfVisibilityRecordBuffer[sdfVisibilityTintWord(tintPlane, record)] : 0u);
+
+                // A miss records the far distance.
+                if (entryT < p.farDistance) {
+                    float3 direction = cameraRayDirection(p.view, ((float2(pixel) + 0.5) / float2(dims)));
+
+                    entry = float4((p.rayOrigin + (direction * entryT)), f16tof32(shading >> 16u));
+                    face = sdfVisibilityUnpackNormal(packedNormal);
+                    word = shadowWord;
+                    tintWord = transmitted;
+                }
+            }
+
+            uint position = (4u * index);
+            uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (4u * index));
+            uint shadowPair = (SDF_VIEWS_FILTER_SHADOW_BASE + (2u * index));
+
+            sdfViewsTile[position] = asuint(entry.x);
+            sdfViewsTile[position + 1u] = asuint(entry.y);
+            sdfViewsTile[position + 2u] = asuint(entry.z);
+            sdfViewsTile[position + 3u] = asuint(entry.w);
+            sdfViewsTile[facing] = asuint(face.x);
+            sdfViewsTile[facing + 1u] = asuint(face.y);
+            sdfViewsTile[facing + 2u] = asuint(face.z);
+            sdfViewsTile[facing + 3u] = 0u;
+            sdfViewsTile[shadowPair] = word;
+            sdfViewsTile[shadowPair + 1u] = tintWord;
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
     float tolerance = (2.0 * (p.pixelFootprint * t));
     float ambientSum = 0.0;
     float4 shadowSum = float4(0.0, 0.0, 0.0, 0.0);
@@ -440,31 +527,37 @@ void sdfViewsFilter(SdfPixel p, float3 surfacePoint, float3 normal, float t, out
     float weight = 0.0;
     float4 shadowWeight = float4(0.0, 0.0, 0.0, 0.0);
 
-    [unroll]
-    for (uint y = 0u; (y < 4u); y++) {
+    if (hit) {
         [unroll]
-        for (uint x = 0u; (x < 4u); x++) {
-            uint index = ((((lane.y + y) * SDF_VIEWS_FILTER_TILE_EDGE) + lane.x) + x);
-            float4 entry = sdfViewsFilterTile[index];
-            float w = ((entry.w < 0.0) ? 0.0 : saturate(1.0 - (abs(dot((entry.xyz - surfacePoint), normal)) / tolerance)));
+        for (uint y = 0u; (y < 4u); y++) {
+            [unroll]
+            for (uint x = 0u; (x < 4u); x++) {
+                uint index = ((((lane.y + y) * SDF_VIEWS_FILTER_WINDOW_EDGE) + lane.x) + x);
+                uint position = (4u * index);
+                uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (4u * index));
+                uint shadowPair = (SDF_VIEWS_FILTER_SHADOW_BASE + (2u * index));
+                float4 entry = asfloat(uint4(sdfViewsTile[position], sdfViewsTile[position + 1u], sdfViewsTile[position + 2u], sdfViewsTile[position + 3u]));
+                float3 face = asfloat(uint3(sdfViewsTile[facing], sdfViewsTile[facing + 1u], sdfViewsTile[facing + 2u]));
+                uint word = sdfViewsTile[shadowPair];
+                float w = ((entry.w < 0.0) ? 0.0 : saturate(1.0 - (abs(dot((entry.xyz - surfacePoint), normal)) / tolerance)));
+                float turn = dot(face, normal);
+                float4 ws = ((w * saturate((turn - SdfViewsShadowNormalLow) / (SdfViewsShadowNormalHigh - SdfViewsShadowNormalLow))) * sdfShadowQueried(word));
+                float4 visibility = (ws * sdfUnpackShadowVisibility(word));
 
-            float turn = dot(sdfViewsFilterFaces[index].xyz, normal);
-            uint word = sdfViewsFilterShadows[index];
-            float4 ws = ((w * saturate((turn - SdfViewsShadowNormalLow) / (SdfViewsShadowNormalHigh - SdfViewsShadowNormalLow))) * sdfShadowQueried(word));
-
-            float4 visibility = (ws * sdfUnpackShadowVisibility(word));
-
-            ambientSum += (w * entry.w);
-            shadowSum += visibility;
-            tintSum += (visibility.x * sdfUnpackShadowTint(sdfViewsFilterTints[index]));
-            weight += w;
-            shadowWeight += ws;
+                ambientSum += (w * entry.w);
+                shadowSum += visibility;
+                tintSum += (visibility.x * sdfUnpackShadowTint(sdfViewsTile[shadowPair + 1u]));
+                weight += w;
+                shadowWeight += ws;
+            }
         }
     }
 
-    ambient = (ambientSum / max(weight, 1.0e-4));
+    GroupMemoryBarrierWithGroupSync();
+
+    ambient = (hit ? (ambientSum / max(weight, 1.0e-4)) : 1.0);
     tint = ((shadowSum.x > 0.0) ? saturate(tintSum / shadowSum.x) : float3(1.0, 1.0, 1.0));
-    shadows = float4(
+    shadowsOut = float4(
         ((shadowWeight.x > 0.0) ? (shadowSum.x / shadowWeight.x) : 1.0),
         ((shadowWeight.y > 0.0) ? (shadowSum.y / shadowWeight.y) : 1.0),
         ((shadowWeight.z > 0.0) ? (shadowSum.z / shadowWeight.z) : 1.0),
@@ -495,13 +588,17 @@ void sdfViewsFilterUnpack(uint2 words, out float ambient, out float4 shadows) {
 }
 
 // A view's shade bins (SdfWorldPackage.ShadeTiles), over its 8x8 tiles in row order from the render extent's corner: a
-// header of each bin's tile count, the bin's first entry in the tile list and the scatter's cursor, SDF_SHADE_BINS words
-// each; then each tile's program mask; then the tile list, every bin's tiles together in bin order; then each tile's light masks,
-// SDF_SHADE_TILE_LIGHT_WORDS words a tile (sdf-views-lights.hlsli). Bin zero holds the tiles no pixel of which has a
-// program, which the plain kernel shades; bin one every other tile, which the frame's shading selection shades.
+// header of each bin's tile count, the bin's first entry in the tile list, the scatter's cursor (SDF_SHADE_BINS words
+// each) and the view's light-index pool cursor; then each tile's program mask; then the tile list, every bin's tiles
+// together in bin order; then each tile's depth-cluster headers and occluder mask, SDF_SHADE_TILE_CLUSTER_WORDS words a
+// tile (sdf-views-lights.hlsli); then each tile's traced-light shares, SDF_SHADE_TILE_SHARE_WORDS words a tile; and last
+// the view's cluster light-index pool, SDF_SHADE_TILE_LIGHT_POOL_WORDS words a tile. Bin zero holds the tiles no pixel
+// of which has a program, which the plain kernel shades; bin one every other tile, which the frame's shading selection
+// shades.
 static const uint SdfShadeCountWord = 0u;
 static const uint SdfShadeOffsetWord = SDF_SHADE_BINS;
 static const uint SdfShadeCursorWord = (2u * SDF_SHADE_BINS);
+static const uint SdfShadeLightPoolCursorWord = (3u * SDF_SHADE_BINS);
 static const uint SdfShadeBinPlain = 0u;
 static const uint SdfShadeBinShaded = 1u;
 
@@ -512,7 +609,7 @@ uint sdfShadeTileCount() {
     return (sdfShadeTilesAcross() * ((passGroup.imageExtent.y + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE));
 }
 uint sdfShadeBinsBase(uint viewIndex) {
-    return (viewIndex * (SDF_SHADE_TILE_HEADER_WORDS + (((2u + SDF_SHADE_TILE_LIGHT_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount())));
+    return (viewIndex * (SDF_SHADE_TILE_HEADER_WORDS + ((((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) + SDF_SHADE_TILE_LIGHT_POOL_WORDS) * sdfShadeTileCount())));
 }
 uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
     return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + tile);
@@ -520,14 +617,23 @@ uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
 uint sdfShadeListWord(uint viewIndex, uint entry) {
     return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + sdfShadeTileCount()) + entry);
 }
-// The first word of a tile's light masks: the tile's light mask words, then its occluder mask.
+// The first word of a tile's depth-cluster headers and occluder mask: near (offset, count), far (offset, count), depth
+// split float bits, then four words of the analytic occluder mask.
 uint sdfShadeTileLightsWord(uint viewIndex, uint tile) {
-    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (2u * sdfShadeTileCount())) + (SDF_SHADE_TILE_LIGHT_WORDS * tile));
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (2u * sdfShadeTileCount())) + (SDF_SHADE_TILE_CLUSTER_WORDS * tile));
 }
-// The first word of a tile's traced-light shares (sdf-views-lights.hlsli), after every tile's light masks.
+// The first word of a tile's traced-light shares (sdf-views-lights.hlsli), after every tile's cluster headers.
 uint sdfShadeTileSharesWord(uint viewIndex, uint tile) {
-    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + ((2u + SDF_SHADE_TILE_LIGHT_WORDS) * sdfShadeTileCount()))
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + ((2u + SDF_SHADE_TILE_CLUSTER_WORDS) * sdfShadeTileCount()))
         + (SDF_SHADE_TILE_SHARE_WORDS * tile));
+}
+// The first word and word capacity of a view's cluster light-index pool, after every tile's traced-light shares.
+uint sdfShadeLightPoolBase(uint viewIndex) {
+    return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS)
+        + (((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()));
+}
+uint sdfShadeLightPoolCapacity() {
+    return (SDF_SHADE_TILE_LIGHT_POOL_WORDS * sdfShadeTileCount());
 }
 // The tile a pixel lies in, in the row order the bins count tiles in.
 uint sdfShadeTileOf(uint2 pixel) {
@@ -535,7 +641,7 @@ uint sdfShadeTileOf(uint2 pixel) {
 }
 // A bin's job width in tiles (SdfShadeDispatch), zero for a bin the frame records no job of.
 uint sdfShadeBinWidth(uint bin) {
-    return sdfComponent(passGroup.shadeBinWidths, bin);
+    return puckComponent(passGroup.shadeBinWidths, bin);
 }
 // The first word of a bin's job's indirect arguments (SdfWorldPackage.ShadeArgumentsWritten): three group counts, a
 // record for every tile of the view a bin, since a bin's jobs are at least one tile wide.

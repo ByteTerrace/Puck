@@ -154,7 +154,7 @@ The real outcome may regress. Register improvements can accelerate code beyond t
 
 **First candidate:** specialize the active material-program structure and view-wide features while retaining the coherent pixel layout. This can expose dead paths without paying a full reorder. **Second candidate:** classifying coherent tiles/quads by program. **Third candidate:** compact pixel bins plus a separate spatial filter, if measured register/divergence savings cover the new traffic. All are hypotheses to test against the same quality and authored semantics.
 
-The current filter is a critical constraint: `sdfViewsGatherFilter` derives a group's origin from screen coordinates and requires every group lane at its barrier. Sending arbitrary packed material pixels into it would break its assumptions. A binned implementation must retain coherent tiles, or execute the spatial stage once before compaction and provide its outputs to the material pass. This follows directly from `passes/sdf-views-stage.hlsli:24–58`, not from analogy with Nanite.
+The current filter is a critical constraint: `sdfViewsSearchEdges` and `sdfViewsFilter` derive a group's origin from screen coordinates and require every group lane at their barriers. Sending arbitrary packed material pixels into it would break its assumptions. A binned implementation must retain coherent tiles, or execute the spatial stage once before compaction and provide its outputs to the material pass. This follows directly from `passes/sdf-views-stage.hlsli:24–58`, not from analogy with Nanite.
 
 ### Measurement handoff to the lead
 

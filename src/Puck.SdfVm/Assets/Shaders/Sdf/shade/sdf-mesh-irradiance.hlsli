@@ -8,7 +8,7 @@
 #define SHADE_SDF_MESH_IRRADIANCE_HLSLI
 #include "../isa/sdf-render.hlsli"
 #include "../field/sdf-octahedral.hlsli"
-#include "../field/sdf-component.hlsli"
+#include "Shared/component.hlsli"
 
 // Whether a slot holds a written probe of `cell`, whatever lighting epoch it was relit under: what every reader of the
 // published light takes (the views, the glass and the camera sample's corners), so a lighting jump keeps showing the
@@ -286,22 +286,34 @@ uint sdfMeshProbeCageWord(uint level, int3 first, int3 dims) {
 }
 // A cage's corners as word addresses in the volume: its first corner's, and the step to the corner one cell along each
 // axis, which wraps back by the window's size where the first corner stands on the window's last probe along that axis.
-// The steps add in unsigned arithmetic, so a wrapping step is the stride times one less the size, modulo 2^32.
+// The steps add in unsigned arithmetic, so a wrapping step is the stride times one less the size, modulo 2^32. `held`
+// says whether every corner lies in the bound volume: the cage names a level the pass block lays out, its first corner
+// lies inside that level's window, and the window's last slot lies inside the buffer. Every corner's probe lies in its
+// level's window, so a held cage reads nothing past the buffer whatever wrote it; a cage a reader carried from a history
+// or an older layout is held only where it still fits.
 struct SdfMeshProbeStage {
     uint first;
     uint3 step;
+    bool held;
 };
 SdfMeshProbeStage sdfMeshProbeStageOf(uint cage) {
     uint level = (cage >> 30);
+    // The pass block lays out SDF_MESH_IRRADIANCE_LEVELS levels; a cage past them reads the last one's and is not held.
+    uint laid = min(level, (SDF_MESH_IRRADIANCE_LEVELS - 1u));
     uint3 wrapped = uint3((cage & 1023u), ((cage >> 10) & 1023u), ((cage >> 20) & 1023u));
-    uint3 size = (uint3)sdfMeshIrradianceDims(level);
+    uint3 size = (uint3)sdfMeshIrradianceDims(laid);
     uint3 stride = uint3(1u, size.x, (size.x * size.y));
     uint3 back = (stride * (1u - size));
+    uint base = sdfMeshIrradianceBase(laid);
+    uint words;
+    uint wordStride;
     SdfMeshProbeStage stage;
 
-    stage.first = ((sdfMeshIrradianceBase(level) + wrapped.x + (stride.y * wrapped.y) + (stride.z * wrapped.z)) * SDF_MESH_IRRADIANCE_PROBE_WORDS);
+    sdfMeshIrradiance.GetDimensions(words, wordStride);
+    stage.first = ((base + wrapped.x + (stride.y * wrapped.y) + (stride.z * wrapped.z)) * SDF_MESH_IRRADIANCE_PROBE_WORDS);
     stage.step = (uint3((((wrapped.x + 1u) == size.x) ? back.x : stride.x), (((wrapped.y + 1u) == size.y) ? back.y : stride.y),
         (((wrapped.z + 1u) == size.z) ? back.z : stride.z)) * SDF_MESH_IRRADIANCE_PROBE_WORDS);
+    stage.held = ((level == laid) && all(wrapped < size) && ((base + (size.x * size.y * size.z)) <= (words / SDF_MESH_IRRADIANCE_PROBE_WORDS)));
     return stage;
 }
 // The first word of a cage corner's probe; corner bits 0, 1 and 2 step along x, y and z. KEEP IN SYNC with
@@ -357,7 +369,7 @@ SdfMeshProbeStages sdfMeshProbeStagesOf(SdfMeshProbes probes) {
     stages.remainder = sdfMeshProbeStageOf(probes.remainderCage);
     return stages;
 }
-// A gathered corner's weight at a runtime index, chosen by comparison (field/sdf-component.hlsli): indexing the weights
+// A gathered corner's weight at a runtime index, chosen by comparison (Shared/component.hlsli): indexing the weights
 // with a loop counter would copy all sixteen into local memory on every gather that reads them.
 float sdfMeshProbeWeight(SdfMeshProbes probes, uint corner) {
     float4 quarter = ((corner < 8u)
@@ -366,12 +378,15 @@ float sdfMeshProbeWeight(SdfMeshProbes probes, uint corner) {
         : ((corner < 12u) ? float4(probes.weight[8], probes.weight[9], probes.weight[10], probes.weight[11])
             : float4(probes.weight[12], probes.weight[13], probes.weight[14], probes.weight[15])));
 
-    return sdfComponent(quarter, (corner & 3u));
+    return puckComponent(quarter, (corner & 3u));
 }
-// Whether a gathered corner answers, and its probe's first word where it does.
+// Whether a gathered corner answers, and its probe's first word where it does: never for a corner of a stage the volume
+// does not hold (SdfMeshProbeStage.held), so no reader of a gather, fresh or carried, reads past the volume.
 bool sdfMeshProbeAt(SdfMeshProbes probes, SdfMeshProbeStages stages, uint corner, out uint address) {
-    address = ((corner < 8u) ? sdfMeshProbeStageAddress(stages.chosen, corner) : sdfMeshProbeStageAddress(stages.remainder, corner));
-    return (sdfMeshProbeWeight(probes, corner) > 0.0);
+    bool chosen = (corner < 8u);
+
+    address = (chosen ? sdfMeshProbeStageAddress(stages.chosen, corner) : sdfMeshProbeStageAddress(stages.remainder, corner));
+    return ((chosen ? stages.chosen.held : stages.remainder.held) && (sdfMeshProbeWeight(probes, corner) > 0.0));
 }
 // One level's eight probes about the pushed receiver, its lookup clamped to the level's boundary probes: each corner's
 // weight is its trilinear share times the facing fade (at least `behind`, so a receiver whose every visible probe lies
@@ -381,9 +396,6 @@ bool sdfMeshProbeAt(SdfMeshProbes probes, SdfMeshProbeStages stages, uint corner
 // floor) over every present probe, invalid ones included: the support a share is measured against. KEEP IN SYNC with
 // SdfMeshIrradiance.Gather.
 float sdfMeshProbesGather(uint level, float3 spacing, int3 low, int3 dims, float3 position, float3 normal, float3 pushed, bool bounded, float behind, out float front, out float missing, out SdfMeshProbeCage probes) {
-    uint count, stride;
-    sdfMeshIrradiance.GetDimensions(count, stride);
-
     // The pushed receiver, never the clamped lookup, is tested against the probes' surface samples, so leaving the
     // window cannot invent open sky.
     float3 unclamped = ((pushed / spacing) - 0.5);
@@ -419,7 +431,7 @@ float sdfMeshProbesGather(uint level, float3 spacing, int3 low, int3 dims, float
         float trilinear = (axes.x * axes.y * axes.z);
         uint address = sdfMeshProbeStageAddress(stage, corner);
 
-        if ((address + SDF_MESH_IRRADIANCE_PROBE_WORDS) > count) {
+        if (!stage.held) {
             continue;
         }
         uint key = sdfMeshIrradiance[address];
@@ -705,20 +717,29 @@ void sdfMeshProbeCube(SdfMeshProbes probes, out float sky[6], out float3 radianc
         skyLight[scaled] *= scale;
     }
 }
+// Whether a gathered probe at `address` sees `lightIndex`; a light past the probe's list is unoccluded (true).
+// KEEP IN SYNC with SdfMeshIrradianceProbe.SeesLight.
+bool sdfMeshProbeSeesLight(uint address, uint lightIndex) {
+    uint target = ((lightIndex + 1u) & SDF_MESH_IRRADIANCE_LIGHT_ID_MASK);
+    bool visible = true;
+
+    [unroll] for (uint w = 0u; (w < SDF_MESH_IRRADIANCE_LIGHT_WORDS); w++) {
+        uint entry = sdfMeshIrradiance[(address + SDF_MESH_IRRADIANCE_LIGHTS_WORD) + w];
+
+        if ((entry & SDF_MESH_IRRADIANCE_LIGHT_ID_MASK) == target) {
+            visible = ((entry & SDF_MESH_IRRADIANCE_LIGHT_VISIBLE) != 0u);
+        }
+    }
+
+    return visible;
+}
 // The visibility of a light of the lights table at the surface (a traced point or spot light, or a shadowing directional
 // in a view with no cascade): the weight of the gathered probes read bounded by their
 // measured reach whose centre sees it, so a fixture lights nothing through the wall or slab between them and its light
 // scales with the measured share of the answer; zero where no measured probe takes part. KEEP IN SYNC with
 // SdfMeshIrradiance.LightVisibility.
 float sdfMeshLightVisibility(SdfMeshProbes probes, uint lightIndex) {
-    uint word = (SDF_MESH_IRRADIANCE_LIGHTS_WORD + (lightIndex >> 5u));
-    uint bit = (1u << (lightIndex & 31u));
     float visible = 0.0;
-
-    if (lightIndex >= (32u * SDF_MESH_IRRADIANCE_LIGHT_WORDS)) {
-        return 1.0;
-    }
-
     SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
 
     [loop] for (uint corner = 0u; (corner < 16u); corner++) {
@@ -726,39 +747,12 @@ float sdfMeshLightVisibility(SdfMeshProbes probes, uint lightIndex) {
         if (!sdfMeshProbeAt(probes, stages, corner, address) || !((corner < 8u) ? probes.measured : probes.remainderMeasured)) {
             continue;
         }
-        if ((sdfMeshIrradiance[address + word] & bit) != 0u) {
-            visible += probes.weight[corner];
+        if (sdfMeshProbeSeesLight(address, lightIndex)) {
+            visible += sdfMeshProbeWeight(probes, corner);
         }
     }
 
     return visible;
-}
-// The traced lights the corners sdfMeshLightVisibility sums hold, over every light at once: in `all` the light bits
-// every measured answering corner holds (none where no such corner answers), in `any` those some such corner holds, and
-// in `weight` those corners' weights summed in corner order. sdfMeshLightVisibility of a light is `weight` where its bit
-// is in `all` and zero where it is not in `any`, to the bit.
-void sdfMeshLightAgreement(SdfMeshProbes probes, out uint4 all, out uint4 any, out float weight) {
-    SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
-    bool measured = false;
-
-    all = uint4(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);
-    any = uint4(0u, 0u, 0u, 0u);
-    weight = 0.0;
-    [loop] for (uint corner = 0u; (corner < 16u); corner++) {
-        uint address;
-        if (!sdfMeshProbeAt(probes, stages, corner, address) || !((corner < 8u) ? probes.measured : probes.remainderMeasured)) {
-            continue;
-        }
-
-        uint4 bits = uint4(sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_LIGHTS_WORD], sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_LIGHTS_WORD + 1u],
-            sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_LIGHTS_WORD + 2u], sdfMeshIrradiance[address + SDF_MESH_IRRADIANCE_LIGHTS_WORD + 3u]);
-
-        all &= bits;
-        any |= bits;
-        weight += sdfMeshProbeWeight(probes, corner);
-        measured = true;
-    }
-    all = (measured ? all : uint4(0u, 0u, 0u, 0u));
 }
 // The mesh path's indirect light at a surface point, in the views pass's units (the cosine-weighted mean radiance about
 // the normal): the sky light the probes' open rays carry and the surfaces' reflected radiance, whose sources and gains

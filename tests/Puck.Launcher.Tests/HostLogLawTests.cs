@@ -11,7 +11,12 @@ namespace Puck.Launcher.Tests;
 /// tick anchored when it was written; the ring evicts the oldest past its line capacity or character budget, and the
 /// verb selects by sequence, tick range, category, stream and text.
 /// </summary>
-public sealed class HostLogLawTests {
+public sealed partial class HostLogLawTests {
+    // The seconds since the process started that each held line shows after its tick (` +0.602s`), which the laws read
+    // apart from the line's text.
+    [System.Text.RegularExpressions.GeneratedRegex(@" \+(\d+\.\d{3})s")]
+    private static partial System.Text.RegularExpressions.Regex Timestamp();
+
     [Fact]
     public void TeedLinesAreHeldWithTheirTagTickAndStreamAndTheVerbSelectsThem() {
         var log = new HostLog(capacity: 8, characterBudget: 4096);
@@ -56,12 +61,17 @@ public sealed class HostLogLawTests {
                 "#6 t9 err ",
                 "#7 t9 err [host.refused] by the buffered output",
             ]),
-            actual: all.Output
+            actual: Timestamp().Replace(input: all.Output, replacement: string.Empty)
         );
-        Assert.Contains(expectedSubstring: "#2 t- err   group one", actualString: registry.Submit(line: "host.log category sdf.mesh-bake").Output);
+        // Each line carries the seconds since the process started, which never run backwards from one line to the next.
+        var seconds = Timestamp().Matches(input: all.Output).Select(selector: static match => double.Parse(s: match.Groups[1].Value, provider: System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+
+        Assert.Equal(expected: 7, actual: seconds.Length);
+        Assert.Equal(expected: seconds.Order(), actual: seconds);
+        Assert.Contains(expectedSubstring: "#2 t- err   group one", actualString: Timestamp().Replace(input: registry.Submit(line: "host.log category sdf.mesh-bake").Output, replacement: string.Empty));
         Assert.Contains(expectedSubstring: "2 of 3 matching", actualString: registry.Submit(line: "host.log category [sdf last 2").Output);
         Assert.StartsWith(expectedStartString: "[host.log: 1 of 1 matching", actualString: registry.Submit(line: "host.log stream out").Output);
-        Assert.Contains(expectedSubstring: "#5 t9 err [sdf.mesh-gi] two words", actualString: registry.Submit(line: "host.log text \"TWO words\" ticks 8..").Output);
+        Assert.Contains(expectedSubstring: "#5 t9 err [sdf.mesh-gi] two words", actualString: Timestamp().Replace(input: registry.Submit(line: "host.log text \"TWO words\" ticks 8..").Output, replacement: string.Empty));
         Assert.StartsWith(expectedStartString: "[host.log: 2 of 2 matching", actualString: registry.Submit(line: "host.log ticks ..7").Output);
         Assert.StartsWith(expectedStartString: "[host.log: 1 of 1 matching", actualString: registry.Submit(line: "host.log since 6 stream err ticks 9..9").Output);
 

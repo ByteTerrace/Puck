@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh-bake' (sha256/94739880e474fc8281cf63a773728eb46dfe7a93034d1a3713c1b53fff8baf75). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh-bake' (sha256/76a36d910b6ec2952f8fdaa80651e4c40bfe4c13d55b70c0b3f60fb5aed40e63). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 #define PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 
@@ -142,6 +142,9 @@ struct SdfMeshBakeFrame {
 [[vk::binding(24, 1)]] StructuredBuffer<float4> sdfFieldEntries : register(t24, space1);
 [[vk::binding(25, 1)]] StructuredBuffer<SdfOccluder> sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb : register(t25, space1);
 #define sdfOccluders sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb
+[[vk::binding(26, 1)]] StructuredBuffer<uint> sdfLightGrid : register(t26, space1);
+[[vk::binding(27, 1)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t27, space1);
+[[vk::binding(28, 1)]] StructuredBuffer<uint2> sdfMeshPosed : register(t28, space1);
 
 // The Pass group: descriptor set 3, register space 3.
 struct SdfMeshBakePass {
@@ -152,8 +155,8 @@ struct SdfMeshBakePass {
     [[vk::offset(15376)]] uint workCounterRow;
     [[vk::offset(15380)]] uint workCounterRowDetail;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfMeshBakePass> passGroupIsaD39055F8 : register(b0, space3);
-#define passGroup passGroupIsaD39055F8
+[[vk::binding(0, 3)]] ConstantBuffer<SdfMeshBakePass> passGroupIsa16E9CD4E : register(b0, space3);
+#define passGroup passGroupIsa16E9CD4E
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfInstanceMasks : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfInstanceMasksRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<uint> meshBakeSamplesRW : register(u3, space3);

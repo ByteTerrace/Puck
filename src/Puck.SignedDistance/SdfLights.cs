@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 
 namespace Puck.SignedDistance;
 
@@ -34,9 +35,9 @@ public readonly record struct SdfCurvature(float Cavity, float Rim, float Ink, f
     );
 }
 /// <summary>
-/// A frame's lights table: up to <see cref="MaxLights"/> <see cref="SdfLight"/> records, the stable shadow slots and
-/// active handoffs, and the curvature shading the lit path applies. The tables pack the records into the World-group
-/// table the shadow and views passes read (<see cref="Pack"/>).
+/// A frame's lights table: an arbitrary-length sequence of <see cref="SdfLight"/> records, the stable shadow slots and
+/// active handoffs, and the curvature shading the lit path applies. The tables pack the active records into the World-group
+/// table the shadow and views passes read (<see cref="Pack"/>), and bin them into <see cref="SdfLightGrid"/> for tile selection.
 /// </summary>
 public sealed class SdfLights {
     /// <summary>The default point or spot light's luminous intensity, in candela: about a 1,000-lumen bulb's.</summary>
@@ -45,14 +46,11 @@ public sealed class SdfLights {
     public const float DefaultRimPower = 3f;
     /// <summary>The pinned sun's illuminance, in lux: a clear midday sun.</summary>
     public const float DefaultSunIlluminance = 100000f;
-    /// <summary>The most lights a frame carries: the records of the lights table. Each view shades only the lights it
-    /// can see (<see cref="SdfLightSelection"/>), whose mask its pass block carries one bit a record.</summary>
-    public const int MaxLights = 128;
     /// <summary>The largest penumbra half-slope a directional light admits; the shadow gather's cone is three times
     /// it and must stay a valid chord.</summary>
     public const float MaxPenumbraSlope = 0.3f;
 
-    private readonly SdfLight[] m_lights = new SdfLight[MaxLights];
+    private SdfLight[] m_lights = [];
 
     private int m_count;
 
@@ -66,18 +64,18 @@ public sealed class SdfLights {
     /// <summary>Gets or sets the curvature shading.</summary>
     public SdfCurvature Curvature { get; set; } = SdfCurvature.Default;
 
-    /// <summary>Gets or sets the number of lights, clamped to [0, <see cref="MaxLights"/>].</summary>
+    /// <summary>Gets or sets the number of active lights, clamped to non-negative values.</summary>
     public int Count {
         get => m_count;
-        set => m_count = Math.Clamp(
-            max: MaxLights,
-            min: 0,
-            value: value
-        );
+        set {
+            var clamped = Math.Max(val1: 0, val2: value);
+
+            ArrayCapacity.EnsureLength(array: ref m_lights, required: clamped);
+            m_count = clamped;
+        }
     }
-    /// <summary>Gets every record of the table, <see cref="MaxLights"/> of them; those at or past <see cref="Count"/> are
-    /// never lit.</summary>
-    public ReadOnlySpan<SdfLight> Records => m_lights;
+    /// <summary>Gets the active records of the table, <see cref="Count"/> of them.</summary>
+    public ReadOnlySpan<SdfLight> Records => m_lights.AsSpan(start: 0, length: m_count);
 
     /// <summary>Gets the frame's explicit stable owners, policy and active handoffs.</summary>
     public SdfShadowSlots ShadowSlots { get; } = new();
@@ -136,30 +134,31 @@ public sealed class SdfLights {
     public void CopyFrom(SdfLights source) {
         ArgumentNullException.ThrowIfNull(argument: source);
 
-        source.m_lights.CopyTo(
-            array: m_lights,
-            index: 0
-        );
+        ArrayCapacity.EnsureLength(array: ref m_lights, required: source.m_lights.Length);
+        source.m_lights.AsSpan().CopyTo(destination: m_lights);
+        if (m_lights.Length > source.m_lights.Length) {
+            Array.Clear(array: m_lights, index: source.m_lights.Length, length: (m_lights.Length - source.m_lights.Length));
+        }
         m_count = source.m_count;
         ShadowSlots.CopyFrom(source: source.ShadowSlots);
         Curvature = source.Curvature;
     }
-    /// <summary>Packs the records into the lights table the kernels read: each record as set, a directional's direction
-    /// normalized in double and rounded once (DXC's DXIL backend constant-folds a <c>normalize()</c> while its SPIR-V
-    /// backend emits a runtime call; a value the host uploads has no such asymmetry), and a zero directional the pinned
-    /// sun's.</summary>
-    /// <param name="records">The table, at least <see cref="MaxLights"/> records.</param>
-    /// <exception cref="ArgumentException"><paramref name="records"/> holds fewer than <see cref="MaxLights"/>
+    /// <summary>Packs the active records into the lights table the kernels read: each record as set, a directional's
+    /// direction normalized in double and rounded once (DXC's DXIL backend constant-folds a <c>normalize()</c> while its
+    /// SPIR-V backend emits a runtime call; a value the host uploads has no such asymmetry), and a zero directional the
+    /// pinned sun's.</summary>
+    /// <param name="records">The table, at least <see cref="Count"/> records.</param>
+    /// <exception cref="ArgumentException"><paramref name="records"/> holds fewer than <see cref="Count"/>
     /// records.</exception>
     public void Pack(Span<SdfLight> records) {
-        if (records.Length < MaxLights) {
+        if (records.Length < m_count) {
             throw new ArgumentException(
-                message: $"The lights table holds {MaxLights} records; the span holds {records.Length}.",
+                message: $"The lights table holds {m_count} records; the span holds {records.Length}.",
                 paramName: nameof(records)
             );
         }
 
-        for (var index = 0; (index < MaxLights); index++) {
+        for (var index = 0; (index < m_count); index++) {
             var light = m_lights[index];
 
             if (light.Kind == SdfLightKind.Directional) {
@@ -170,19 +169,14 @@ public sealed class SdfLights {
         }
     }
     /// <summary>Sets one light independently of the frame's explicit shadow-slot selection.</summary>
-    /// <param name="index">The light's index in the table.</param>
+    /// <param name="index">The light's non-negative index in the table.</param>
     /// <param name="light">The light.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is outside the table, or a point or
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative, or a point or
     /// line light's <see cref="SdfLight.DynamicSlot"/> is neither <see cref="SdfProgram.NoDynamicTransformSlot"/>
     /// nor a slot in [0, <see cref="SdfProgram.MaxDynamicTransformSlot"/>], or its
     /// <see cref="SdfLight.Bounce"/> is negative or nonfinite.</exception>
     public void Set(int index, SdfLight light) {
-        if (
-            (index < 0) ||
-            (index >= MaxLights)
-        ) {
-            throw new ArgumentOutOfRangeException(paramName: nameof(index));
-        }
+        ArgumentOutOfRangeException.ThrowIfNegative(value: index);
         if (
             SdfLight.IsPositional(kind: light.Kind) &&
             (light.DynamicSlot != SdfProgram.NoDynamicTransformSlot) &&
@@ -198,6 +192,7 @@ public sealed class SdfLights {
             throw new ArgumentOutOfRangeException(paramName: nameof(light), message: $"light {index}'s bounce must be finite and nonnegative.");
         }
 
+        ArrayCapacity.EnsureLength(array: ref m_lights, required: checked(index + 1));
         m_lights[index] = (light with {
             DynamicSlot = (SdfLight.IsPositional(kind: light.Kind) ? light.DynamicSlot : 0),
             Shadows = ((light.Shadows != 0u) ? 1u : 0u),

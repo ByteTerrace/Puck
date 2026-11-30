@@ -52,6 +52,10 @@ public sealed partial class SdfWorldTables {
     }
     // The pool the shadows' layers lie in, which their reservation promises in: the mesh regions' (SdfResidencySelector.Pool).
     internal Puck.Abstractions.Memory.PhysicalMemory ShadowPool => m_meshGrant.Selector.Pool;
+    // What a view reads of the world's shadow layers (SdfWorldShadows.ContentRevisionOf), or -1 before the shadows exist:
+    // the key of the view's memoized inputs (InputsOf), and a change a temporal view settles from as from a moved draw's
+    // (SdfWorldPasses.UpdateSurfaceInputs). Read after the view's cascades, whose decision it follows.
+    internal long ShadowContentRevisionOf(int view) => (m_shadows?.ContentRevisionOf(view: view) ?? -1L);
     /// <summary>Describes the world's shadow entries for <c>world.residency</c>.</summary>
     /// <returns>The description, empty before the shadows exist.</returns>
     public string DescribeShadows() => (m_shadows?.Describe() ?? string.Empty);

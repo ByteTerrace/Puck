@@ -428,6 +428,13 @@ internal sealed class UploadModelGpu :
 
                 sourceWord = ((blockBase + (row * request[5])) + column);
                 destinationWord = ((destinationBase + (row * request[6])) + column);
+            } else if (request[5] != 0) {
+                // A run with its own source word, which follows the run table: a move reads the destination, a gather the
+                // source.
+                var runSource = (request[((int)((Header + (runCount * 2u)) + run))] + (thread - request[((int)((Header + (run * 2u)) + 1u))]));
+
+                destination[((int)destinationWord)] = ((request[5] == GpuRegion.CopyMoveMode) ? destination[((int)(destinationBase + runSource))] : source[((int)(blockBase + runSource))]);
+                continue;
             }
 
             destination[((int)destinationWord)] = source[((int)sourceWord)];

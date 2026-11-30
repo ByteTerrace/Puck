@@ -163,7 +163,10 @@ public sealed class SdfFrameBlockLawTests {
             ],
             Time: 7f
         ) {
-            Settings = new SdfFrameSettings { AmbientObscurance = new SdfAmbientOcclusion(Radius: 0.75f, Strength: 2.5f) },
+            Settings = new SdfFrameSettings {
+                AmbientObscurance = new SdfAmbientOcclusion(Radius: 0.75f, Strength: 2.5f, DistanceShare: 0.125f),
+                ScreenStandby = new Vector4(x: 0.1f, y: 0.2f, z: 0.3f, w: 0.4f),
+            },
             DisableScreenLights = true,
             FarDistance = 30f,
             IndirectTier = SdfIndirectTier.High,
@@ -183,15 +186,17 @@ public sealed class SdfFrameBlockLawTests {
 
         return occluders;
     }
-    // Lights whose count, shadow light and curvature gains are none of them zero, and a full table of directionals, which
-    // every view shades, so every word of the view's light mask is set.
+    // Lights whose count, shadow light and curvature gains are none of them zero, and 200 lights (past any 128-bit width)
+    // so the pass block proves it carries arbitrary table and frame light counts.
+    private const int LightFixtureCount = 200;
+
     private static SdfLights Lights() {
         var lights = SdfEnvironmentFixture.ShadowedDirectional();
 
-        for (var index = 2; (index < SdfLights.MaxLights); index++) {
+        for (var index = 2; (index < LightFixtureCount); index++) {
             lights.Set(index: index, light: lights[0]);
         }
-        lights.Count = SdfLights.MaxLights;
+        lights.Count = LightFixtureCount;
         // The primary role is the brightest directional's and the secondary the next's (SdfLights.RoleSlot), so with a point
         // light in slot 0 neither role's slot, nor any stable slot's light, is zero.
         lights.Set(index: 1, light: (lights[0] with { Shadows = 1u, Weight = (lights[0].Weight * 2f) }));
@@ -252,12 +257,14 @@ public sealed class SdfFrameBlockLawTests {
             ) {
                 DebugOptions = new DebugViewOptions(Tolerance: 0.25f, Bodies: true, Band: 0.5f),
                 Field = new SdfFieldValues(Plane: new Vector4(x: 1f, y: 2f, z: 3f, w: 4f), Style: new Vector4(x: 5f, y: 6f, z: 7f, w: 8f), Scope: new Vector4(x: 9f, y: 0.25f, z: 0.75f, w: 1f)),
+                // The view's overlay is the frame's first, so it reads the second pose set, which starts this far in.
+                PosedVertices = 9u,
             },
             view: 0,
             width: 300u
         );
 
-        SdfFrameBlock.WriteTemporal(block: block, jitter: new Vector2(x: 0.25f, y: -0.125f), historyFrames: 3, temporal: true);
+        SdfFrameBlock.WriteTemporal(block: block, jitter: new Vector2(x: 0.25f, y: -0.125f), historyFrames: 3, temporal: true, moved: true);
         var parameters = SdfWorldInterfaces.WorldParameters;
 
         // The row names the pass, so the view's writer leaves it to the recorder.
@@ -312,7 +319,7 @@ public sealed class SdfFrameBlockLawTests {
         );
         Assert.Equal(
             actual: (BitConverter.ToUInt32(value: block, startIndex: ((int)parameters.BlockOffsetOf(member: SdfWorldPackage.LightCount))), BitConverter.ToInt32(value: block, startIndex: ((int)parameters.BlockOffsetOf(member: SdfWorldPackage.ShadowSlots)))),
-            expected: (((uint)SdfLights.MaxLights), 3)
+            expected: (((uint)LightFixtureCount), 3)
         );
     }
     // Each shading lever, on the frame or in a view's quality, lands in its own pass-block member and nowhere else: from

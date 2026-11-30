@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -81,7 +82,7 @@ public static class SdfSurfaceTextLayout {
         while (true) {
             var perUnit = new Vector2(x: (columns / extent.X), y: (rows / extent.Y));
             var cells = (columns * rows);
-            var counts = new int[(cells + 1)];
+            var counts = new int[cells];
             var total = 0L;
 
             for (var glyph = 0; (glyph < glyphs); glyph++) {
@@ -102,7 +103,7 @@ public static class SdfSurfaceTextLayout {
             // Counts become each cell's first index (an exclusive prefix sum), then the glyphs are scattered by cell.
             var starts = new int[(cells + 1)];
 
-            for (var cell = 0; (cell < cells); cell++) { starts[(cell + 1)] = (starts[cell] + counts[cell]); }
+            _ = PrefixSum.Exclusive(counts: counts, offsets: starts);
 
             var indices = new ushort[(int)total];
             var cursor = (int[])starts.Clone();

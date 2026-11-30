@@ -58,6 +58,16 @@ public sealed partial class RenderGraphRuntimeLawTests {
         Assert.Equal(expected: (2d * SdfWorldPackage.NativeFragment.Passes.Count), actual: node.LatestTimingMilliseconds);
         // Every fake pass ran over the same two milliseconds of the queue's clock, so the submission spans just those.
         Assert.Equal(expected: (0d, 2d), actual: node.LatestTimingSpan);
+        // The same timestamps give the whole frame's record and each pass's longest sample with the frame it rendered in.
+        var latest = runtime.Latest!.Frame;
+        var record = Assert.Single(collection: node.FrameTimingsAt(frame: latest));
+
+        Assert.Equal(expected: (0d, 2d, (2d * SdfWorldPackage.NativeFragment.Passes.Count)), actual: (record.StartMilliseconds, record.EndMilliseconds, record.PassMilliseconds));
+        Assert.True(condition: (record.SubmittedAt != 0L));
+        foreach (var timing in node.TimingsAt(frame: latest)) {
+            Assert.Equal(expected: (2d, record.Frame), actual: (timing.MaxMilliseconds, timing.MaxFrame));
+        }
+        Assert.All(collection: node.PassMillisecondsAt(renderedFrame: record.Frame), action: static milliseconds => Assert.Equal(expected: 2d, actual: milliseconds));
         Assert.True(condition: node.TryGetRenderGrid(grid: out var grid, submission: completed.Submission));
         Assert.Equal(actual: grid, expected: 1d);
         for (var frame = 0; (frame < 12); frame++) {

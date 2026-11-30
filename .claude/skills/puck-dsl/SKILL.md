@@ -410,8 +410,8 @@ commands [
   (`world.debug-view`, `world.slice`) is fine in a line: a headless boot
   admits it and refuses only that line when it runs ("not available in this
   host"). Regenerate the catalog with `puck verbs` after adding or changing a
-  verb (it boots the debug world, so while the gallery ruling stands the
-  regeneration is owed in the hand-back, as
+  verb (it boots the gallery root headless and windowed, a GPU leg, so a lane
+  owes the regeneration in its hand-back and the lead runs it, as
   [puck-world](../puck-world/SKILL.md#contracts-that-bite) says).
 - `commands` is keyed by `name`, so each imported document authors its own
   rows. Bind one like any verb (`command: "debug.go", text: "chess"`), or run

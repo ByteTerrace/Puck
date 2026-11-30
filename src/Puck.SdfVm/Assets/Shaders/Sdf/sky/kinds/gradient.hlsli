@@ -11,28 +11,31 @@ float4 sdfSkyGradientLayer(SdfSkyGradient gradient, SdfSkyLayer layer, SdfSkySam
     float elevations[SDF_SKY_MAX_STOPS] = { gradient.Elevation0, gradient.Elevation1, gradient.Elevation2, gradient.Elevation3 };
     uint stops = min(gradient.Count, SDF_SKY_MAX_STOPS);
     float elevation = sample.local.y;
-    float3 previousColor = colors[0];
+    // The previous stop's colour until the stop above the elevation is found, then the colour there.
+    float3 color = colors[0];
     float previousElevation = elevations[0];
+    bool found = (elevation <= previousElevation);
 
-    if (elevation <= previousElevation) {
-        return float4(previousColor, 1.0);
-    }
+    // Unrolled to the stops' capacity and guarded, with no early return, so every index is a constant: a rolled loop
+    // would put the stops in function memory on the SPIR-V path (Shared/component.hlsli).
+    [unroll]
+    for (uint index = 1u; (index < SDF_SKY_MAX_STOPS); index++) {
+        if (!found && (index < stops)) {
+            float3 nextColor = colors[index];
+            float nextElevation = elevations[index];
 
-    [loop]
-    for (uint index = 1u; (index < stops); index++) {
-        float3 nextColor = colors[index];
-        float nextElevation = elevations[index];
+            if (elevation <= nextElevation) {
+                float t = saturate((elevation - previousElevation) / max((nextElevation - previousElevation), 1.0e-5));
 
-        if (elevation <= nextElevation) {
-            float t = saturate((elevation - previousElevation) / max((nextElevation - previousElevation), 1.0e-5));
-
-            return float4(lerp(previousColor, nextColor, t), 1.0);
+                color = lerp(color, nextColor, t);
+                found = true;
+            } else {
+                color = nextColor;
+                previousElevation = nextElevation;
+            }
         }
-
-        previousColor = nextColor;
-        previousElevation = nextElevation;
     }
 
-    return float4(previousColor, 1.0);
+    return float4(color, 1.0);
 }
 #endif

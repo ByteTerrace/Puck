@@ -118,11 +118,38 @@ public static class FontAtlasCatalogPacker {
             );
         }
 
-        var rgba = new byte[checked(((width * height) * 4))];
         var remapped = new Dictionary<string, FontAtlas>(
             capacity: fonts.Count,
             comparer: StringComparer.Ordinal
         );
+
+        if ((placements.Count == 1) && (placements[0] is { X: 0, Y: 0 } single) && (single.Atlas.Width == width) && (single.Atlas.Height == height)) {
+            var singleImage = single.Atlas.ImageData!;
+
+            remapped.Add(
+                key: single.Name,
+                value: new FontAtlas(
+                    kind: single.Atlas.Kind,
+                    imagePath: $"catalog://{singleImage.ContentHash}/{single.Name}",
+                    size: single.Atlas.Size,
+                    distanceRange: single.Atlas.DistanceRange,
+                    width: width,
+                    height: height,
+                    metrics: single.Atlas.Metrics,
+                    glyphs: single.Atlas.Glyphs,
+                    kerningPairs: single.Atlas.KerningPairs,
+                    imageData: singleImage
+                )
+            );
+
+            return new PackedFontAtlasCatalog(
+                defaultFont: defaultFont,
+                fonts: remapped,
+                imageData: singleImage
+            );
+        }
+
+        var rgba = new byte[checked(((width * height) * 4))];
 
         foreach (var placement in placements) {
             CopyImage(

@@ -6,7 +6,7 @@ namespace Puck.SdfVm;
 
 // The host-written tables: program words, dynamic transforms, screen surfaces, screen mappings,
 // volumes, glyph decals, mesh draws, the lights and the sky's block and layers, the staged
-// shadow handoff controls and the frame's sampled values. Each table uses a GpuRegion under the policy GpuResidency.Select chooses for
+// shadow handoff controls, the frame's sampled values and the pose table. Each table uses a GpuRegion under the policy GpuResidency.Select chooses for
 // its size with the upload ring's readers in flight, a ring's buffers in the memory GpuResidency.RingMemory chooses. A
 // frame writes each table into its region, which owes only the words that differ; the upload flushes its ring slot's
 // share (the previous upload's fence has retired the views that read it), records each staged region's copy, then one
@@ -21,7 +21,7 @@ public sealed partial class SdfWorldTables {
     private const int MeshRegionIndex = 6;
     private const int ProgramRegionIndex = 0;
     // The per-frame regions RegionAt names.
-    private const int RegionCount = 14;
+    private const int RegionCount = 16;
     private const int ScreenMappingRegionIndex = 5;
     private const int ScreenSurfaceRegionIndex = 2;
     private const int VolumeRegionIndex = 3;
@@ -142,11 +142,11 @@ public sealed partial class SdfWorldTables {
 
     /// <summary>Gets the bytes of the buffers the tables' regions hold, by the memory they live in
     /// (<see cref="GpuRegion.OwnedBytes"/>): every per-frame table, the previous transform tables and the mesh region,
-    /// and the world's shadow layers (<see cref="SdfWorldShadows.Bytes"/>). Read at the time asked, since a region
+    /// the posed vertices, and the world's shadow layers (<see cref="SdfWorldShadows.Bytes"/>). Read at the time asked, since a region
     /// grows by replacing its buffers. View-local readbacks remain charged to their recorders.</summary>
     public GpuMemoryBytes TableBytes {
         get {
-            var bytes = (new GpuMemoryBytes(DeviceLocal: ((((m_previousDynamicTransforms.Buffer!.SizeBytes + m_previousMeshTransforms.Buffer!.SizeBytes) + m_shadowHandoffBuffer.SizeBytes) + ScreenEmission.SizeBytes) + (ulong)(m_shadows?.Bytes ?? 0L)), HostVisible: 0));
+            var bytes = (new GpuMemoryBytes(DeviceLocal: (((((m_previousDynamicTransforms.Buffer!.SizeBytes + m_previousMeshTransforms.Buffer!.SizeBytes) + m_shadowHandoffBuffer.SizeBytes) + ScreenEmission.SizeBytes) + PosedBufferBytes) + (ulong)(m_shadows?.Bytes ?? 0L)), HostVisible: 0));
 
             bytes += m_meshHistoryCopies.OwnedBytes;
 
@@ -191,6 +191,8 @@ public sealed partial class SdfWorldTables {
         FrameSampledRegionIndex => m_frameSampledRegion,
         FieldEntriesRegionIndex => m_fieldEntriesRegion,
         OccluderRegionIndex => m_occluderRegion,
+        LightGridRegionIndex => m_lightGridRegion,
+        PoseTableRegionIndex => m_poseTableRegion,
         _ => m_shadowHandoffRegion,
     };
     // The debug name of region index's objects, its reserved copy sets included: its table's role.
@@ -210,6 +212,8 @@ public sealed partial class SdfWorldTables {
         FrameSampledRegionIndex => "frame-sampled",
         FieldEntriesRegionIndex => "field-entries",
         OccluderRegionIndex => "occluders",
+        LightGridRegionIndex => "light-grid",
+        PoseTableRegionIndex => "pose-table",
         _ => "shadow-handoffs",
     };
     /// <summary>Describes what the latest upload flushed of the tables' regions (<see cref="GpuRegion.LastFlushedBytes"/>):

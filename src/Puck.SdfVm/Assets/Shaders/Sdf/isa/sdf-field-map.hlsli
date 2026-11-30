@@ -100,17 +100,17 @@ case SDF_OP_ROTATE_PLANE:
     uint v = (SDF_INSTRUCTION_SHAPE(instructionHeader) == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z;
     uint driver = SDF_INSTRUCTION_BLEND(instructionHeader);
     if (driver >= 3u) { return sdfIsaErrorHit(); }
-    float angle = data0.x * (sdfComponent(localPosition, driver) - data0.y);
+    float angle = data0.x * (puckComponent(localPosition, driver) - data0.y);
     float c = cos(angle), sn = sin(angle);
-    float pu = sdfComponent(localPosition, u), pv = sdfComponent(localPosition, v);
+    float pu = puckComponent(localPosition, u), pv = puckComponent(localPosition, v);
 #ifdef SDF_FIELD_DUAL
-    float3 turn = (sdfComponent(localJacobian, driver) * data0.x);
-    float3 rowU = sdfComponent(localJacobian, u), rowV = sdfComponent(localJacobian, v);
-    sdfSetComponent(localJacobian, u, ((c * rowU) + (sn * rowV)) + (turn * ((-sn * pu) + (c * pv))));
-    sdfSetComponent(localJacobian, v, ((-sn * rowU) + (c * rowV)) - (turn * ((c * pu) + (sn * pv))));
+    float3 turn = (puckComponent(localJacobian, driver) * data0.x);
+    float3 rowU = puckComponent(localJacobian, u), rowV = puckComponent(localJacobian, v);
+    puckSetComponent(localJacobian, u, ((c * rowU) + (sn * rowV)) + (turn * ((-sn * pu) + (c * pv))));
+    puckSetComponent(localJacobian, v, ((-sn * rowU) + (c * rowV)) - (turn * ((c * pu) + (sn * pv))));
 #endif
-    sdfSetComponent(localPosition, u, c * pu + sn * pv);
-    sdfSetComponent(localPosition, v, -sn * pu + c * pv);
+    puckSetComponent(localPosition, u, c * pu + sn * pv);
+    puckSetComponent(localPosition, v, -sn * pu + c * pv);
     break;
 }
 case SDF_OP_ELONGATE:
@@ -255,11 +255,11 @@ case SDF_OP_WALLPAPER_FOLD:
     uint axisA = ((plane == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X);
     uint axisB = ((plane == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z);
     float2 cellIndex;
-    float2 cellPoint = float2(sdfComponent(localPosition, axisA), sdfComponent(localPosition, axisB));
+    float2 cellPoint = float2(puckComponent(localPosition, axisA), puckComponent(localPosition, axisB));
     float2 folded = sdfWallpaperFoldCell(cellPoint, group, data0.xy, data0.zw, data1.xy, cellIndex);
 
-    sdfSetComponent(localPosition, axisA, folded.x);
-    sdfSetComponent(localPosition, axisB, folded.y);
+    puckSetComponent(localPosition, axisA, folded.x);
+    puckSetComponent(localPosition, axisB, folded.y);
 
     // The stride recolors the shapes the fold repeats: the cell key strides their declared material, so
     // each lattice cell selects its own row of the palette. Distances never depend on it.
@@ -398,10 +398,10 @@ case SDF_OP_REPEAT_POLAR:
         float turnCos = cos(sectorAngle * sector), turnSin = sin(sectorAngle * sector);
         uint axisU = ((polarAxis == SDF_AXIS_X) ? SDF_AXIS_Y : SDF_AXIS_X);
         uint axisV = ((polarAxis == SDF_AXIS_Z) ? SDF_AXIS_Y : SDF_AXIS_Z);
-        float3 rowU = sdfComponent(localJacobian, axisU), rowV = sdfComponent(localJacobian, axisV);
+        float3 rowU = puckComponent(localJacobian, axisU), rowV = puckComponent(localJacobian, axisV);
         float mirror = (((SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) && (a < 0.0)) ? -1.0 : 1.0);
-        sdfSetComponent(localJacobian, axisU, (turnCos * rowU) + (turnSin * rowV));
-        sdfSetComponent(localJacobian, axisV, ((turnCos * rowV) - (turnSin * rowU)) * mirror);
+        puckSetComponent(localJacobian, axisU, (turnCos * rowU) + (turnSin * rowV));
+        puckSetComponent(localJacobian, axisV, ((turnCos * rowV) - (turnSin * rowU)) * mirror);
     }
 #endif
     if (SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) { a = abs(a); }             // mirror: reflect across the sector bisector

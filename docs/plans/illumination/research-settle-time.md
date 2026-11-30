@@ -352,7 +352,7 @@ and runs above; none is measured on changed code.
    GPU that the 1 ms floor stretches to minutes; the frames the floor's oversized jobs cost. *Check:* leg 1 repeated:
    level 0 publishes in seconds behind a held first frame, and `most-behind` falls under the frame's headroom.
    *Built differently:* no frame is held; a seen volume's first light takes the owed allowance an arrival's bake work takes,
-   the GPU time the frame leaves idle (`SdfMeshIrradiance.OwesFirstLight`, `SdfGpuWorkBudget.OwedFrameSecondsOf`), and
+   the GPU time the frame leaves idle (`SdfMeshIrradiance.OwesFirstLight`, `SdfGpuWorkBudget.OwedAllowance`), and
    compactions are cut to the allowance by their own measured rate; the check is owed.
 8. **Pace every rebuild by trace progress, not only while the bake owes meshes.** Apply `ScenePendingDue`'s gate
    whatever `bakePending` says. *Saving:* bounds the loss while fixes 2 and 4 are built, at the cost of lighting a

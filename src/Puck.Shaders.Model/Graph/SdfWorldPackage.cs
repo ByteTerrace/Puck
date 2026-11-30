@@ -56,6 +56,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The pass-group value set to one when the view runs <see cref="TemporalFragment"/>: the views pass
     /// then writes the reactivity buffer and the resolve reconstructs over time (<c>uint</c>).</summary>
     public const string Temporal = "temporal";
+    /// <summary>The pass-group value set to one while a temporal view settles from a change that moved only draws it shows
+    /// (<c>SdfTemporalHistory.Moving</c>): the resolve then restarts the window and the history of a still pixel whose
+    /// phase changed, which a shadow or a body the draws carried across it leaves (<c>uint</c>).</summary>
+    public const string TemporalMoved = "temporalMoved";
     /// <summary>The pass-group value holding the forward distance of the view camera's own near plane, in world units,
     /// zero for a camera whose image begins at its eye (<c>float</c>).</summary>
     public const string NearDistance = "nearDistance";
@@ -70,12 +74,12 @@ public static partial class SdfWorldPackage {
     /// <summary>The pass-group value holding the debug view mode, an index into the debug view names; zero renders the
     /// final image (<c>uint</c>).</summary>
     public const string DebugMode = "debugMode";
-    /// <summary>The pass-group value holding the lights the lights table holds this frame, at most its records
-    /// (<c>uint</c>).</summary>
+    /// <summary>The pass-group value holding the lights the lights table holds this frame, resident screen and emitter
+    /// face lights included (<c>uint</c>).</summary>
     public const string LightCount = "lightCount";
-    /// <summary>The pass-group value holding the lights the view shades, one bit a record of the lights table, which
-    /// <c>SdfLightSelection</c> chooses by whether each light can reach what the view shows (<c>uint4</c>).</summary>
-    public const string LightMask = "lightMask";
+    /// <summary>The pass-group value holding the frame's own lights before the resident screens' and emitter faces'
+    /// face lights (<c>uint</c>), where the glass light list stops.</summary>
+    public const string FrameLightCount = "frameLightCount";
     /// <summary>The pass-group value holding the analytic occluders the occluders table holds this frame, at most its
     /// records (<c>uint</c>).</summary>
     public const string OccluderCount = "occluderCount";
@@ -241,7 +245,8 @@ public static partial class SdfWorldPackage {
     /// <summary>The view-local stamp fade: first transform slot, slot count and opacity.</summary>
     public const string StampFade = "stampFade";
     /// <summary>The view-local pose overlay: first transform slot, slot count and first overlay row, each a whole number
-    /// (<c>SdfPoseOverlay</c>).</summary>
+    /// (<c>SdfPoseOverlay</c>), then the first vertex of the pose set posed through it in the posed vertices
+    /// (<see cref="MeshPosed"/>).</summary>
     public const string PoseOverlay = "poseOverlay";
     /// <summary>The program word stream.</summary>
     public const string ProgramWords = "sdfWords";
@@ -299,6 +304,15 @@ public static partial class SdfWorldPackage {
     /// offsets address the mesh region (<see cref="MeshRegion"/>). A reader that keeps both in one buffer binds it at
     /// both members.</summary>
     public const string MeshDrawRecords = "sdfMeshDraws";
+    /// <summary>A residency's pose table as a stream of words (<c>SdfMeshPosed</c>): each draw's first vertex in a pose set
+    /// of the posed vertices, or none for a rigid draw, then the pose kernel's jobs.</summary>
+    public const string MeshPoseTable = "sdfMeshPoseTable";
+    /// <summary>A residency's posed vertices, two words an element and two elements a vertex (<c>SdfMeshPosed</c>):
+    /// every skinned or displaced draw's vertices under the frame's transforms, a set of them for each pose overlay the
+    /// frame's views read, which every reader of such a draw's vertex fetches in place of posing it.</summary>
+    public const string MeshPosed = "sdfMeshPosed";
+    /// <summary>The pose kernel's writable binding of <see cref="MeshPosed"/>.</summary>
+    public const string MeshPosedWritten = "sdfMeshPosedRW";
     /// <summary>The mesh visibility target the mesh pass draws and the surface pass reads: per pixel the ray parameter, the
     /// draw index plus one (zero where no mesh covers it) and the triangle.</summary>
     public const string MeshVisibility = "meshVisibility";
@@ -323,9 +337,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The bytes of one visibility record: the eight words <c>sdf-visibility.hlsli</c> lays out
     /// (<c>SdfVisibilityWords</c>), which the records hold pixel after pixel.</summary>
     public const int VisibilityRecordByteLength = (8 * sizeof(uint));
-    /// <summary>The bytes the visibility storage holds for each pixel: its record, and its word of the tint plane that
-    /// follows every record (the key light's transmitted colour, <c>sdfVisibilityTintWord</c>).</summary>
-    public const int VisibilityPixelByteLength = (VisibilityRecordByteLength + sizeof(uint));
+    /// <summary>The bytes the visibility storage holds for each pixel: its record, its word of the tint plane that follows
+    /// every record (the key light's transmitted colour, <c>sdfVisibilityTintWord</c>), and its word of the barycentric
+    /// plane after that (a hit's weights of its posed triangle, <c>sdfVisibilityBarycentricWord</c>).</summary>
+    public const int VisibilityPixelByteLength = (VisibilityRecordByteLength + (2 * sizeof(uint)));
     /// <summary>The format of the mesh visibility target: per pixel the ray parameter, the draw index plus one and the
     /// triangle, each a whole number a float holds exactly.</summary>
     public const GpuPixelFormat MeshTargetFormat = GpuPixelFormat.R32G32B32A32Float;
@@ -376,13 +391,14 @@ public static partial class SdfWorldPackage {
         Value(name: Jitter, type: ShaderValueType.Float2),
         Value(name: HistoryFrames, type: ShaderValueType.Uint),
         Value(name: Temporal, type: ShaderValueType.Uint),
+        Value(name: TemporalMoved, type: ShaderValueType.Uint),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: 6, name: PreviousView, type: ShaderValueType.Float4),
         Value(name: NearDistance, type: ShaderValueType.Float),
         Value(name: FarDistance, type: ShaderValueType.Float),
         Value(name: DebugMode, type: ShaderValueType.Uint),
         Value(name: DebugOptions, type: ShaderValueType.Float4),
         Value(name: LightCount, type: ShaderValueType.Uint),
-        Value(name: LightMask, type: ShaderValueType.Uint4),
+        Value(name: FrameLightCount, type: ShaderValueType.Uint),
         Value(name: OccluderCount, type: ShaderValueType.Uint),
         Value(name: OccluderMask, type: ShaderValueType.Uint4),
         Value(name: Exposure, type: ShaderValueType.Float),
@@ -438,7 +454,7 @@ public static partial class SdfWorldPackage {
         Value(name: ScreenFidelity, type: ShaderValueType.Float),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: ScreenSourceCount, name: ScreenWindows, type: ShaderValueType.Float4),
         Value(name: StampFade, type: ShaderValueType.Float3),
-        Value(name: PoseOverlay, type: ShaderValueType.Uint3),
+        Value(name: PoseOverlay, type: ShaderValueType.Uint4),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (MeshShadowEntries * MeshShadowCascadeRows), name: MeshShadowCascades, type: ShaderValueType.Float4),
         Value(name: MeshShadowCount, type: ShaderValueType.Uint),
         Value(name: MeshShadowParameters, type: ShaderValueType.Float4),

@@ -30,14 +30,14 @@ public sealed partial class SdfWorldPasses {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Forced);
             return null;
         }
-        UpdateSurfaceInputs(entry: entry, instance: instance, tables: tables, view: view);
+        UpdateSurfaceInputs(entry: entry, instance: instance, tables: tables, view: view, displayHertz: context.DisplayHertz);
         if (entry.CadenceFrame != m_frame) {
             entry.CadenceFrame = m_frame;
             // The upload has run, so the scope's poses are the ones this frame's tables hold: the history continues
             // only while they are the poses its latest render read, which a draw moving outside the view leaves so.
             if (!entry.Temporal.Stands(epoch: EpochOf(entry: entry, view: view, width: entry.Temporal.Epoch.Width,
                 height: entry.Temporal.Epoch.Height, debug: tables.PassValues.DebugMode, temporal: temporal,
-                unread: entry.UnreadFrames), previousPoses: PosesOf(entry: entry, tables: tables).Poses)) {
+                unread: entry.UnreadFrames), previousPoses: PosesOf(entry: entry, tables: tables).Poses, frame: m_frame)) {
                 entry.SampleRevision++;
                 SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Resampled);
             }
@@ -51,19 +51,33 @@ public sealed partial class SdfWorldPasses {
         return hash.Value;
     }
 
-    private void UpdateSurfaceInputs(Entry entry, string instance, SdfWorldView view, SdfWorldTables tables) {
+    // Classifies what changed of the inputs the view's pixels are rendered from since the last frame that asked, for its
+    // temporal history: a moved change (draws the view shows, or the shadow layers it reads) settles over
+    // SdfTemporalHistory.MovedRenders and recurs under its window; any other over a period. The view's shadow revision is
+    // read after the views signature, whose inputs decide the frame's shadow upload (SdfWorldTables.InputsOf).
+    private void UpdateSurfaceInputs(Entry entry, string instance, SdfWorldView view, SdfWorldTables tables, int displayHertz) {
         var frame = view.Residency.Frame!;
         var signature = tables.PassSignature(
             frame: frame,
             motion: MotionOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables, view: view),
             scopeLighting: LightingOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables),
             part: SdfWorldPackage.Parts.Views,
-            view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1))
+            view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)),
+            motionless: out var motionless
         );
+        var shadows = tables.ShadowContentRevisionOf(view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)));
+        var rescaled = (entry.RenderedScale != entry.CurrentScale);
 
-        if ((entry.SurfaceSignature != signature) || (entry.RenderedScale != entry.CurrentScale)) {
+        if ((entry.SurfaceSignature != signature) || (entry.SurfaceShadows != shadows) || rescaled) {
+            // A change the motion scope's revision alone carries moved draws the view shows and nothing else, which the
+            // history reprojects pixel by pixel; a shadow a caster moved, in view or out of it, changes the pixels it
+            // crosses as a moved draw does, which the resolve's phase restart takes back from the old shadow.
+            var moved = (!rescaled && (entry.SurfaceSignature is not null) && (entry.SurfaceMotionless == motionless));
+
             entry.SurfaceSignature = signature;
-            entry.Temporal.Changed();
+            entry.SurfaceMotionless = motionless;
+            entry.SurfaceShadows = shadows;
+            entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz);
         }
     }
 
@@ -72,6 +86,10 @@ public sealed partial class SdfWorldPasses {
 
     private sealed partial class Entry {
         public ulong? SurfaceSignature { get; set; }
+        // The views pass's signature without its motion scope's revision, as of SurfaceSignature.
+        public ulong SurfaceMotionless { get; set; }
+        // What the view read of the shadow layers as of SurfaceSignature (SdfWorldTables.ShadowContentRevisionOf).
+        public long SurfaceShadows { get; set; }
         public long CadenceFrame { get; set; } = -1;
         public long SampleRevision { get; set; }
         // The plan a binned view's passes share (ShadePlanOf).

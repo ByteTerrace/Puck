@@ -506,8 +506,7 @@ public sealed partial class ShaderPipelineRenderNode {
         );
         InitializeResources(
             command: handle,
-            recorder: recorder,
-            slot: slot
+            recorder: recorder
         );
 
         var mayStandIn = MayStandIn(pass: pass, slot: slot);

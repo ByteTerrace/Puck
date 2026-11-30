@@ -46,7 +46,8 @@ public sealed partial class SdfWorldTables {
     /// selects: the shared frame tables and the shadow handoff controls, then the pools of the presentation's mesh region
     /// (<see cref="SdfMeshRegionStore.DescriptorPools"/>), which the first tables attached to it create. Construction
     /// creates these, the strided history-copy pool and the pools of the shadow entries the world cannot shadow without,
-    /// and the residency the mesh bake's and the probe trace's background work pools, so no later frame, the first to draw
+    /// and the residency the mesh bake's and the probe trace's background work pools (its scatters' copy pool among them),
+    /// so no later frame, the first to draw
     /// a mesh or a shadow or a growing program included, takes a descriptor range; a later shadow anchor is made only
     /// where the heaps admit it then.</summary>
     public static GpuDescriptorPoolSizes[] DescriptorPools => [
@@ -57,6 +58,7 @@ public sealed partial class SdfWorldTables {
         .. ShadowPoolSizes,
         SdfMeshBakeGpuWork.PoolSizes,
         SdfMeshProbeGpuWork.PoolSizes,
+        GpuBufferStridedCopy.PoolSizes(frameSlotCount: SdfGpuWork.SlotCount, recordingCount: SdfMeshProbeGpuWork.ScatterRecordings),
     ];
     /// <summary>Returns every descriptor pool the tables create on a device: <see cref="DescriptorPools"/>, then the probe
     /// trace's ray-query pool on a device that runs the probe kernels' ray-query variants
@@ -67,14 +69,17 @@ public sealed partial class SdfWorldTables {
     public static GpuDescriptorPoolSizes[] DescriptorPoolsOf(IGpuDeviceContext device) =>
         SdfMeshProbeGpuWork.RunsRays(device: device) ? [.. DescriptorPools, SdfMeshProbeGpuWork.RaysPoolSizes] : DescriptorPools;
     /// <summary>Gets the one descriptor pool the tables create themselves, the statement their construction creates the
-    /// pool from: the World set per ring slot, holding the World group of <see cref="SdfWorldInterfaces.World"/>.</summary>
+    /// pool from: the World set per ring slot, holding the World group of <see cref="SdfWorldInterfaces.World"/>, and the
+    /// pose kernel's set per ring slot, a pass group of the mesh interface.</summary>
     public static GpuDescriptorPoolSizes DescriptorPoolSizes {
         get {
             var sizes = default(GpuDescriptorPoolSizes);
             var world = GpuDescriptorPoolSizes.ForGroups(groups: PipelineLayouts.World.Groups.Where(predicate: static group => (group.Ordinal == WorldGroup)).ToArray());
+            var pose = GpuDescriptorPoolSizes.ForGroups(groups: PipelineLayouts.MeshOcclusion.Groups);
 
             for (var slot = 0; (slot < FrameRingSize); slot++) {
                 sizes += world;
+                sizes += pose;
             }
 
             return sizes;

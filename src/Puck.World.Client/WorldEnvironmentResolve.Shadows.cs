@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Puck.Abstractions.Collections;
 using Puck.Hosting;
 using Puck.SignedDistance;
 
@@ -11,6 +12,7 @@ public sealed partial class WorldEnvironmentResolve {
     private readonly WorldShadowHandoff[] m_shadowHandoffs = new WorldShadowHandoff[WorldShadowAllocator.MaxFadeSlots];
     private readonly WorldShadowQueued[] m_shadowQueued = new WorldShadowQueued[WorldShadowAllocator.MaxSlots];
     private readonly int[] m_shadowRoles = new int[SdfShadowSlots.Roles];
+    private readonly MarkedIndexSet m_selectedShadowLights = new();
 
     private WorldShadowSelection? m_externalShadows;
     private WorldStateMirror? m_shadowMirror;
@@ -57,9 +59,8 @@ public sealed partial class WorldEnvironmentResolve {
             var authored = (m_lighting?.Lights ?? []);
             var gpuSlots = lights.ShadowSlots;
             Span<SdfShadowHandoff> controls = stackalloc SdfShadowHandoff[SdfShadowSlots.MaxFadeSlots];
-            Span<bool> selected = stackalloc bool[SdfLights.MaxLights];
 
-            selected.Clear();
+            m_selectedShadowLights.Clear();
             gpuSlots.Configure(slots: settings.Slots, fadeCapacity: settings.FadeSlots);
 
             for (var index = 0; (index < readout.StableCount); index++) {
@@ -70,7 +71,7 @@ public sealed partial class WorldEnvironmentResolve {
                 m_shadowSlots[index] = held with { Candidate = candidate };
                 gpuSlots.SetSlot(slot: held.Slot, light: candidate.LightIndex);
                 gpuSlots.SetOwner(slot: held.Slot, owner: candidate.Name);
-                if (candidate.LightIndex >= 0) { selected[candidate.LightIndex] = true; }
+                if (candidate.LightIndex >= 0) { _ = m_selectedShadowLights.Add(index: candidate.LightIndex); }
             }
             for (var index = 0; (index < readout.FadeCount); index++) {
                 var handoff = m_shadowHandoffs[index];
@@ -78,7 +79,7 @@ public sealed partial class WorldEnvironmentResolve {
                 handoff = handoff with { Outgoing = FrameLight(authored, handoff.Outgoing), Incoming = FrameLight(authored, handoff.Incoming) };
                 m_shadowHandoffs[index] = handoff;
                 controls[index] = handoff.Control;
-                if (handoff.Incoming.LightIndex >= 0) { selected[handoff.Incoming.LightIndex] = true; }
+                if (handoff.Incoming.LightIndex >= 0) { _ = m_selectedShadowLights.Add(index: handoff.Incoming.LightIndex); }
             }
             for (var role = 0; (role < SdfShadowSlots.Roles); role++) { m_shadowRoles[role] = lights.RoleSlot(role: role); }
             gpuSlots.SetHandoffs(handoffs: controls[..readout.FadeCount]);
@@ -95,7 +96,7 @@ public sealed partial class WorldEnvironmentResolve {
                 var light = lights[index];
 
                 if (light.Kind != SdfLightKind.Directional) { continue; }
-                lights.Set(index: index, light: light with { Shadows = (selected[index] ? 1u : 0u) });
+                lights.Set(index: index, light: light with { Shadows = (m_selectedShadowLights.Contains(index: index) ? 1u : 0u) });
             }
             m_shadowReported = true;
             m_shadowReportSettings = settings;

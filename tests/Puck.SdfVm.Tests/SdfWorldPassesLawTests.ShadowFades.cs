@@ -44,6 +44,9 @@ public sealed partial class SdfWorldPassesLawTests {
         lights.ShadowSlots.SetSlot(light: 0, slot: 0);
         lights.ShadowSlots.SetHandoffs(handoffs: [new SdfShadowHandoff(Incoming: 0, Outgoing: 0, Slot: 0, Weight: 0.5f)]);
         Assert.Equal(expected: 1, actual: view.Residency.Frame!.Lights.ShadowSlots.FadeCount);
+        // The pass block carries the fade count the tables packed with the frame's handoffs (SdfWorldTables.Lights), so the
+        // frame that starts the handoff is packed before its recording reads it.
+        _ = view.Produce(context: in frame);
         using var block = gpu.Services.BufferFactory.CreateHostVisible(name: default, sizeBytes: ((uint)IGpuBindings.ConstantBufferBytes(blockBytes: ((uint)SdfFrameBlock.SizeBytes))), usage: GpuBufferUsage.Uniform);
         using var scratch = gpu.Services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: 4096, usage: GpuBufferUsage.Storage);
         var pool = gpu.Services.Bindings.CreatePool(name: default,

@@ -167,6 +167,37 @@ public sealed partial class SdfWorldTables {
     }
 
     // SdfVolume.VectorsPerEntry float4 rows, paired with shade-volumes.hlsli's sdfLoadVolume. Unused trailing slots carry zero bounds.
+    /// <summary>Gets the revision of the bounded media's table, which moves whenever a pack changes a medium's words (its
+    /// advection and pulse integrate from the frame's clock).</summary>
+    public long VolumeContentRevision => m_volumeRegion.ContentRevision;
+    // The volume table as the frame before packed it, which names the bounded media that moved (SdfCadenceMoves).
+    private byte[] m_ledgerVolumes = [];
+
+    // Names each bounded medium whose packed entry differs from the frame before's.
+    private void NoteVolumeMoves(int count) {
+        if (m_ledgerVolumes.Length == m_volumeScratch.Length) {
+            for (var index = 0; (index < count); index++) {
+                var entry = (index * VolumeByteLength);
+
+                if (!m_volumeScratch.AsSpan(start: entry, length: VolumeByteLength).SequenceEqual(other: m_ledgerVolumes.AsSpan(start: entry, length: VolumeByteLength))) {
+                    SdfCadenceMoves.Note(input: $"volume[{index}]");
+                }
+            }
+        } else {
+            m_ledgerVolumes = new byte[m_volumeScratch.Length];
+        }
+        m_volumeScratch.CopyTo(array: m_ledgerVolumes, index: 0);
+    }
+    // The gain a medium's lane gives it in the frame, as shade-volumes.hlsli reads it (sdfVolumeIntensityScale): one for a
+    // medium with no lane, else the lane's value, never below zero. A slot lane reads the riding slot's lanes, and zero
+    // for a medium that rides none; a world lane reads the frame's world lanes.
+    private static float VolumeGainOf(SdfFrame frame, in SdfVolume volume) {
+        if (volume.IntensityLane is not { } lane) { return 1f; }
+        if (lane >= SdfLanes.FirstWorld) { return MathF.Max(x: frame.WorldLanes[(lane - SdfLanes.FirstWorld)], y: 0f); }
+        if (((uint)volume.DynamicSlot) >= ((uint)frame.DynamicTransforms.Count)) { return 0f; }
+
+        return MathF.Max(x: frame.DynamicTransforms[volume.DynamicSlot].Lanes[lane], y: 0f);
+    }
     private void PackVolumes(SdfFrame frame) {
         Array.Clear(array: m_volumeScratch);
 
@@ -191,9 +222,11 @@ public sealed partial class SdfWorldTables {
             floats[(b + 0)] = volume.Position.X; floats[(b + 1)] = volume.Position.Y; floats[(b + 2)] = volume.Position.Z; floats[(b + 3)] = volume.DynamicSlot;
             floats[(b + 4)] = rotation.X; floats[(b + 5)] = rotation.Y; floats[(b + 6)] = rotation.Z; floats[(b + 7)] = rotation.W;
             floats[(b + 8)] = volume.HalfExtent.X; floats[(b + 9)] = volume.HalfExtent.Y; floats[(b + 10)] = volume.HalfExtent.Z; floats[(b + 11)] = volume.Axis;
-            var motion = SdfVolumeMotion.At(
-                clock: frame.Clock,
-                volume: volume
+            // A medium whose lane gain is zero is not there (shade-volumes.hlsli): its noise and pulse are not packed moving,
+            // so its entry stands while it idles instead of moving the media table every frame.
+            var motion = ((VolumeGainOf(frame: frame, volume: in volume) > 0f)
+                ? SdfVolumeMotion.At(clock: frame.Clock, volume: volume)
+                : new SdfVolumeMotion(Advection: 0f, AdvectionZ: 0f, Pulse: 1f)
             );
 
             floats[(b + 12)] = volume.Width; floats[(b + 13)] = motion.Advection;
@@ -223,16 +256,18 @@ public sealed partial class SdfWorldTables {
     public SdfViewExposures? ViewExposures { get; set; }
     /// <summary>Gets what every pass block of the latest packed frame takes from the tables: the bound screens, the
     /// instance-mask width, the mesh draws (the bound of the mesh hit door, zero on a frame <see cref="ForceHitBound"/>
-    /// armed), the debug view mode, the views' exposures, the field views and the lights the residency shades
-    /// (<see cref="Lights"/>).</summary>
+    /// armed), the debug view mode, the views' exposures, the field views, the lights the residency shades
+    /// (<see cref="Lights"/>) and the vertices a pose set holds (<see cref="PosedVertices"/>).</summary>
     public SdfPassValues PassValues => new(
         DebugMode: DebugMode,
         DebugOptions: DebugOptions,
         Exposures: ViewExposures,
         Field: m_fieldValues,
+        FrameLightCount: (uint)m_faceLightBase,
         InstanceMaskWordCount: InstanceMaskWordCount,
         Lights: m_shadedLights,
         MeshDraws: (m_hitBoundForced ? 0u : MeshDrawCount),
+        PosedVertices: m_posedVertices,
         ScreenCount: BoundScreenCount(),
         ShadeDefaultFirst: m_shadeDefaultFirst,
         ShadeDefaultReady: m_shadeDefaultReady
@@ -280,8 +315,9 @@ public sealed partial class SdfWorldTables {
     /// <param name="frame">The frame.</param>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
     /// <exception cref="ObjectDisposedException">The tables are disposed.</exception>
-    /// <exception cref="ArgumentException">The frame has no view, supplies fewer dynamic transforms than the program
-    /// requires, or a far distance that is not finite and positive.</exception>
+    /// <exception cref="ArgumentException">The frame has no view, its views carry more distinct pose overlays than
+    /// <see cref="MostPoseSets"/> sets hold, it supplies fewer dynamic transforms than the program requires, or a far
+    /// distance that is not finite and positive.</exception>
     public void Pack(SdfFrame frame) {
         ArgumentNullException.ThrowIfNull(frame);
         ObjectDisposedException.ThrowIf(
@@ -293,6 +329,12 @@ public sealed partial class SdfWorldTables {
         if (frame.Views.Count == 0) {
             throw new ArgumentException(
                 message: "A frame renders at least one view.",
+                paramName: nameof(frame)
+            );
+        }
+        if (SdfPoseOverlay.SetCount(views: frame.Views) > MostPoseSets) {
+            throw new ArgumentException(
+                message: $"A frame's views carry at most {MostPoseSets - 1} distinct pose overlays.",
                 paramName: nameof(frame)
             );
         }
@@ -330,6 +372,7 @@ public sealed partial class SdfWorldTables {
         // SetScreenSurface patches it, and SetScreenDecal/ClearScreenDecal patch the decal table.
         PackLightsAndSky(frame: frame);
         PackVolumes(frame: frame);
+        NoteVolumeMoves(count: frame.Volumes.Count);
         _ = m_volumeRegion.Write(
             bytes: m_volumeScratch,
             offset: 0

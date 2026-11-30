@@ -21,6 +21,9 @@ import "../shapes"
 import "../../standard/frame"
 import "../shape-station"
 import "lab-kit"
+// The swallow on its post, 3 m to the console's side and 4 m before it: a creature of blended shapes for the blend
+// exhibits to be read beside. Its blend is baked static, so it is not a skinned draw and no proof of the pose kernel.
+import "../birds"
 
 metadata {
   title: "Shape lab"

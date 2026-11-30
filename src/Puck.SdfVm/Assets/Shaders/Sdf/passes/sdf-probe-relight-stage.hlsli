@@ -6,13 +6,33 @@
 groupshared float3 probeVarying[6 * SDF_PROBE_GROUP_SIZE];
 groupshared float3 probeLocal[6 * SDF_PROBE_GROUP_SIZE];
 groupshared float3 probeSky[6 * SDF_PROBE_GROUP_SIZE];
-groupshared uint probeSet[SDF_MESH_IRRADIANCE_LIGHT_WORDS];
-groupshared uint probeCleared[SDF_MESH_IRRADIANCE_LIGHT_WORDS];
+groupshared float3 probeCorrection[6 * SDF_PROBE_GROUP_SIZE];
+groupshared float3 probeSkyCorrection[6 * SDF_PROBE_GROUP_SIZE];
+groupshared uint probeLights[SDF_MESH_IRRADIANCE_LIGHT_WORDS];
+// Adds one shaded ray to a lane's sums: its varying and local light into `varying` and `local` when it hit, its sky into
+// `sky` when it missed, each about the six axes at the ray's quadrature weight.
+void probeAccumulate(uint lane, float4 ray, bool hit, float3 varying, float3 local, float3 sky, float sign, bool correction) {
+    [unroll] for (uint axis = 0; axis < 6; axis++) {
+        float weight = sign * ray.w * max(0, ray[axis / 2] * ((axis & 1) == 0 ? 1 : -1));
+        uint at = axis * SDF_PROBE_GROUP_SIZE + lane;
+        if (correction) {
+            probeCorrection[at] += hit ? varying * weight : 0;
+            probeSkyCorrection[at] += hit ? 0 : sky * weight;
+        } else {
+            probeVarying[at] += hit ? varying * weight : 0;
+            probeLocal[at] += hit ? local * weight : 0;
+            probeSky[at] += hit ? 0 : sky * weight;
+        }
+    }
+}
 // KEEP IN SYNC with SdfMeshIrradiance.Shade and Relight. CPU is the diagnostic/reference path.
-// One group is one slice of one listed probe: its SDF_PROBE_GROUP_SIZE hit texels, one a lane (a hit shaded, a miss the
-// sky's radiance about its ray), and every
-// SDF_PROBE_RELIGHT_SLICES-th group of its light visibility rays. The slice writes its partial sums behind the batch's
-// results and fault word; sdf-probe-combine sums a probe's slices into its output and record.
+// One group is one slice of one listed probe's SDF_PROBE_HIT_COUNT + SDF_PROBE_HIT_COUNT / SDF_PROBE_RELIGHT_RADIANCE_QUARTERS
+// lanes, and every SDF_PROBE_RELIGHT_SLICES-th group of its light visibility rays. A lane below the hit count shades its
+// texel's cached hit along the texel's centre (a hit shaded, a miss the sky's radiance about its texel); a lane past it
+// traces and shades one jittered radiance ray of the draw's quarter (sdf-probe-radiance-rays), and the quarter's texels
+// subtract their centre's light, so the correction sums hold the quarter's jittered light less its centre light. The
+// slice writes its partial sums behind the batch's results and fault word; sdf-probe-combine sums a probe's slices into
+// its output and record.
 [numthreads(SDF_PROBE_GROUP_SIZE, 1, 1)]
 void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint slice = group.x % SDF_PROBE_RELIGHT_SLICES;
@@ -20,6 +40,9 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint input = probe * SDF_PROBE_RELIGHT_INPUT_WORDS;
     uint hits = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + 2;
     uint flags = sdfProbeInput[input];
+    uint draw = flags >> SDF_PROBE_RELIGHT_DRAW_SHIFT;
+    // A relight whose history is zero holds its correction: it draws no quarter (SdfMeshIrradiance.ProbeData.SampledHistory).
+    bool sampled = ((flags >> SDF_PROBE_RELIGHT_HISTORY_SHIFT) & SDF_PROBE_RELIGHT_HISTORY_MASK) != 0;
     bool valid = (flags & 1u) != 0;
     bool reuse = (flags & 2u) != 0;
     float3 origin = sdfProbeOrigins[probe].xyz;
@@ -31,42 +54,55 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         probeVarying[axis * SDF_PROBE_GROUP_SIZE + lane] = 0;
         probeLocal[axis * SDF_PROBE_GROUP_SIZE + lane] = 0;
         probeSky[axis * SDF_PROBE_GROUP_SIZE + lane] = 0;
+        probeCorrection[axis * SDF_PROBE_GROUP_SIZE + lane] = 0;
+        probeSkyCorrection[axis * SDF_PROBE_GROUP_SIZE + lane] = 0;
     }
     for (uint w = lane; w < SDF_MESH_IRRADIANCE_LIGHT_WORDS; w += SDF_PROBE_GROUP_SIZE) {
-        probeSet[w] = 0;
-        probeCleared[w] = 0;
+        probeLights[w] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint texel = slice * SDF_PROBE_GROUP_SIZE + lane;
-    float distance = (valid && texel < SDF_PROBE_HIT_COUNT) ? asfloat(sdfProbeCache[hits + 2 * texel]) : -1;
-    if (isfinite(distance) && distance >= 0) {
-        uint packed = sdfProbeCache[hits + 1 + 2 * texel];
-        float3 normal = sdfOctDecode(float2((int)(packed << 8) >> 24, (int)packed >> 24) / SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE);
+    uint place = slice * SDF_PROBE_GROUP_SIZE + lane;
+    if (valid && place < SDF_PROBE_HIT_COUNT) {
+        uint texel = place;
+        float distance = asfloat(sdfProbeCache[hits + 2 * texel]);
         float4 ray = sdfProbeDirections[texel];
-        float3 local, unanswered;
-        float3 varying = sdfProbeShade(origin + ray.xyz * distance, normal, packed & 65535u, reuse, lane, local, unanswered);
-        [unroll] for (uint axis = 0; axis < 6; axis++) {
-            float cosine = max(0, ray[axis / 2] * ((axis & 1) == 0 ? 1 : -1));
-            probeVarying[axis * SDF_PROBE_GROUP_SIZE + lane] = varying * (ray.w * cosine);
-            probeLocal[axis * SDF_PROBE_GROUP_SIZE + lane] = local * (ray.w * cosine);
+        bool hit = isfinite(distance) && distance >= 0;
+        if (hit || distance > 0) {
+            float3 varying = 0, local = 0;
+            if (hit) {
+                uint packed = sdfProbeCache[hits + 1 + 2 * texel];
+                float3 normal = sdfOctDecode(float2((int)(packed << 8) >> 24, (int)packed >> 24) / SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE);
+                float3 unanswered;
+                varying = sdfProbeShade(origin + ray.xyz * distance, normal, packed & 65535u, reuse, lane, local, unanswered);
+            }
+            float3 sky = sdfProbeLighting[SDF_PROBE_RELIGHT_SKY_ROW + texel].xyz;
+            probeAccumulate(lane, ray, hit, varying, local, sky, 1, false);
+            if (sampled && sdfProbeInQuarter(texel, draw)) { probeAccumulate(lane, ray, hit, varying, local, sky, -1, true); }
         }
-    } else if (valid && texel < SDF_PROBE_HIT_COUNT && distance > 0) {
-        // A miss carries the sky's radiance about its own ray.
-        float4 ray = sdfProbeDirections[texel];
-        float3 sky = sdfProbeLighting[SDF_PROBE_RELIGHT_SKY_ROW + texel].xyz;
-        [unroll] for (uint axis = 0; axis < 6; axis++) {
-            float cosine = max(0, ray[axis / 2] * ((axis & 1) == 0 ? 1 : -1));
-            probeSky[axis * SDF_PROBE_GROUP_SIZE + lane] = sky * (ray.w * cosine);
+    } else if (valid && sampled && place < SDF_PROBE_HIT_COUNT + SDF_PROBE_HIT_COUNT / SDF_PROBE_RELIGHT_RADIANCE_QUARTERS) {
+        uint texel = sdfProbeQuarterTexel(place - SDF_PROBE_HIT_COUNT, draw);
+        float4 ray = float4(sdfProbeRadianceDirection(texel, draw), sdfProbeDirections[texel].w);
+        uint2 identity;
+        uint2 drawn = sdfProbeHit(origin, ray.xyz, sdfProbeOrigins[probe].w, lane, identity);
+        float distance = asfloat(drawn.x);
+        bool hit = isfinite(distance) && distance >= 0;
+        if (hit || distance > 0) {
+            float3 varying = 0, local, unanswered;
+            if (hit) {
+                uint packed = drawn.y;
+                float3 normal = sdfOctDecode(float2((int)(packed << 8) >> 24, (int)packed >> 24) / SDF_MESH_IRRADIANCE_DEPTH_NORMAL_SCALE);
+                varying = sdfProbeShade(origin + ray.xyz * distance, normal, packed & 65535u, true, lane, local, unanswered);
+            }
+            probeAccumulate(lane, ray, hit, varying, 0, sdfProbeLighting[SDF_PROBE_RELIGHT_SKY_ROW + texel].xyz, 1, true);
         }
     }
-    for (uint light = slice * SDF_PROBE_GROUP_SIZE + lane; valid && light < lightCount; light += SDF_PROBE_RELIGHT_SLICES * SDF_PROBE_GROUP_SIZE) {
-        uint row = lightBase + light * SDF_PROBE_RELIGHT_LIGHT_ROWS;
+    for (uint slot = (slice + (lane * SDF_PROBE_RELIGHT_SLICES)); (valid && (slot < SDF_MESH_IRRADIANCE_LIGHT_WORDS)); slot += (SDF_PROBE_RELIGHT_SLICES * SDF_PROBE_GROUP_SIZE)) {
+        uint ordinalPlusOne = sdfProbeInput[(input + SDF_PROBE_SELECTED_LIGHTS_WORD) + slot];
+        if ((ordinalPlusOne == 0u) || ((ordinalPlusOne - 1u) >= lightCount)) { continue; }
+        uint row = (lightBase + ((ordinalPlusOne - 1u) * SDF_PROBE_RELIGHT_LIGHT_ROWS));
         float4 position = sdfProbeLighting[row];
         float4 mode = sdfProbeLighting[row + 3];
         uint index = (uint)mode.y;
-        if (index >= 32 * SDF_MESH_IRRADIANCE_LIGHT_WORDS || (reuse && mode.w != 0)) { continue; }
-        // A point light's bit is whether the probe sees its position, at any distance and whatever its power or range:
-        // geometry alone decides it, so a light switched on or brightened shows at once (KEEP IN SYNC with Relight).
         bool visible = true;
         float3 direction = position.xyz;
         float reach = counts.w;
@@ -77,9 +113,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             reach = length - SDF_MESH_IRRADIANCE_LIGHT_BIAS;
         }
         if (mode.z != 0 && reach > 0) { visible = probeClear(origin, direction, reach, lane, mode.w != 0); }
-        uint bit = 1u << (index & 31);
-        if (visible) { InterlockedOr(probeSet[index >> 5], bit); }
-        else { InterlockedOr(probeCleared[index >> 5], bit); }
+        probeLights[slot] = (((index + 1u) & SDF_MESH_IRRADIANCE_LIGHT_ID_MASK) | (visible ? SDF_MESH_IRRADIANCE_LIGHT_VISIBLE : 0u));
     }
     // The emitting patches, a share of them a lane as the lights are shared, into the lane's local sums at the weight the
     // combine divides by (the axis totals), so the combined local cube holds what they send the centre.
@@ -96,20 +130,23 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     sdfProbeOrigins.GetDimensions(count, stride);
     uint partial = count * SDF_PROBE_RELIGHT_RESULT_WORDS + 1 + (probe * SDF_PROBE_RELIGHT_SLICES + slice) * SDF_PROBE_RELIGHT_PARTIAL_WORDS;
     if (lane < 6) {
-        float3 varying = 0, local = 0, sky = 0;
+        float3 varying = 0, local = 0, sky = 0, correction = 0, skyCorrection = 0;
         for (uint i = 0; i < SDF_PROBE_GROUP_SIZE; i++) {
             varying += probeVarying[lane * SDF_PROBE_GROUP_SIZE + i];
             local += probeLocal[lane * SDF_PROBE_GROUP_SIZE + i];
             sky += probeSky[lane * SDF_PROBE_GROUP_SIZE + i];
+            correction += probeCorrection[lane * SDF_PROBE_GROUP_SIZE + i];
+            skyCorrection += probeSkyCorrection[lane * SDF_PROBE_GROUP_SIZE + i];
         }
         [unroll] for (uint c = 0; c < 3; c++) {
             sdfProbeHitsRW[partial + 3 * lane + c] = asuint(varying[c]);
             sdfProbeHitsRW[partial + 18 + 3 * lane + c] = asuint(local[c]);
             sdfProbeHitsRW[partial + SDF_PROBE_RELIGHT_PARTIAL_SKY_WORD + 3 * lane + c] = asuint(sky[c]);
+            sdfProbeHitsRW[partial + SDF_PROBE_RELIGHT_PARTIAL_CORRECTION_WORD + 3 * lane + c] = asuint(correction[c]);
+            sdfProbeHitsRW[partial + SDF_PROBE_RELIGHT_PARTIAL_CORRECTION_WORD + 18 + 3 * lane + c] = asuint(skyCorrection[c]);
         }
     }
     for (uint v = lane; v < SDF_MESH_IRRADIANCE_LIGHT_WORDS; v += SDF_PROBE_GROUP_SIZE) {
-        sdfProbeHitsRW[partial + 36 + v] = probeSet[v];
-        sdfProbeHitsRW[partial + 36 + SDF_MESH_IRRADIANCE_LIGHT_WORDS + v] = probeCleared[v];
+        sdfProbeHitsRW[partial + 36 + v] = probeLights[v];
     }
 }

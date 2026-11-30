@@ -26,13 +26,48 @@ public static partial class HostMemory {
     [return: MarshalAs(unmanagedType: UnmanagedType.Bool)]
     private static partial bool GlobalMemoryStatusEx(ref MemoryStatusEx status);
     // A /proc/meminfo field in bytes, or null when the file or the field cannot be read.
-    private static long? MemInfoBytes(string field, string path = "/proc/meminfo") {
+    private static long? MemInfoBytes(ReadOnlySpan<byte> field, string path = "/proc/meminfo") {
         try {
-            var line = File.ReadLines(path: path).FirstOrDefault(predicate: line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: field));
+            using var stream = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: FileShare.ReadWrite, bufferSize: 1);
+            Span<byte> buffer = stackalloc byte[4096];
+            ReadOnlySpan<byte> view = buffer;
+            var held = 0;
 
-            return (((line is not null) && long.TryParse(provider: CultureInfo.InvariantCulture, result: out var kilobytes, s: line.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ')[1], style: NumberStyles.None))
-                ? (kilobytes * 1024)
-                : null);
+            while (true) {
+                var read = stream.Read(buffer: buffer[held..]);
+                var total = (held + read);
+                var start = 0;
+
+                while (true) {
+                    var slice = view.Slice(start: start, length: (total - start));
+                    var newline = slice.IndexOf(value: ((byte)'\n'));
+
+                    if ((newline < 0) && (read > 0)) { break; }
+
+                    var line = ((newline < 0) ? slice : slice[..newline]);
+
+                    start = ((newline < 0) ? total : (start + newline + 1));
+                    if (line.StartsWith(value: field)) {
+                        var rest = line[field.Length..];
+
+                        while (!rest.IsEmpty && ((rest[0] == ((byte)' ')) || (rest[0] == ((byte)'\t')))) { rest = rest[1..]; }
+                        var end = 0;
+                        while ((end < rest.Length) && (rest[end] >= ((byte)'0')) && (rest[end] <= ((byte)'9'))) { end++; }
+                        return ((end > 0) && System.Buffers.Text.Utf8Parser.TryParse(source: rest[..end], value: out long kilobytes, bytesConsumed: out _))
+                            ? (kilobytes * 1024L)
+                            : null;
+                    }
+                    if (start >= total) { break; }
+                }
+                if (read == 0) { return null; }
+                var leftover = (total - start);
+                if (leftover >= buffer.Length) {
+                    held = 0;
+                } else {
+                    view.Slice(start: start, length: leftover).CopyTo(destination: buffer);
+                    held = leftover;
+                }
+            }
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return null;
         }
@@ -88,9 +123,11 @@ public static partial class HostMemory {
     /// the system predates the counter, or the host is neither Windows nor Linux).</returns>
     public static long? PrivateResidentBytes(int processId) {
         if (OperatingSystem.IsLinux()) {
-            var status = $"/proc/{processId.ToString(provider: CultureInfo.InvariantCulture)}/status";
+            var status = ((processId == Environment.ProcessId)
+                ? "/proc/self/status"
+                : $"/proc/{processId.ToString(provider: CultureInfo.InvariantCulture)}/status");
 
-            return ((MemInfoBytes(field: "RssAnon:", path: status) is { } anonymous) ? (anonymous + (MemInfoBytes(field: "RssShmem:", path: status) ?? 0L)) : null);
+            return ((MemInfoBytes(field: "RssAnon:"u8, path: status) is { } anonymous) ? (anonymous + (MemInfoBytes(field: "RssShmem:"u8, path: status) ?? 0L)) : null);
         }
         if (!OperatingSystem.IsWindows()) {
             return null;
@@ -119,7 +156,7 @@ public static partial class HostMemory {
             return ((Status() is { } status) ? ((long)Math.Min(val1: status.AvailablePhysical, val2: long.MaxValue)) : null);
         }
         if (OperatingSystem.IsLinux()) {
-            return MemInfoBytes(field: "MemAvailable:");
+            return MemInfoBytes(field: "MemAvailable:"u8);
         }
 
         return null;
@@ -158,7 +195,7 @@ public static partial class HostMemory {
             return ((Status() is { } status) ? ((long)Math.Min(val1: status.TotalPhysical, val2: long.MaxValue)) : null);
         }
         if (OperatingSystem.IsLinux()) {
-            return MemInfoBytes(field: "MemTotal:");
+            return MemInfoBytes(field: "MemTotal:"u8);
         }
 
         return null;
@@ -178,12 +215,19 @@ public static partial class HostMemory {
         }
         if (OperatingSystem.IsLinux()) {
             try {
-                if (File.ReadAllText(path: "/proc/sys/vm/overcommit_memory").Trim() != "2") { return null; }
+                using var stream = new FileStream(path: "/proc/sys/vm/overcommit_memory", mode: FileMode.Open, access: FileAccess.Read, share: FileShare.ReadWrite, bufferSize: 1);
+                Span<byte> overcommit = stackalloc byte[16];
+                var read = stream.Read(buffer: overcommit);
+                ReadOnlySpan<byte> trimmed = overcommit[..read];
+
+                while (!trimmed.IsEmpty && ((trimmed[0] == ((byte)' ')) || (trimmed[0] == ((byte)'\t')) || (trimmed[0] == ((byte)'\r')) || (trimmed[0] == ((byte)'\n')))) { trimmed = trimmed[1..]; }
+                while (!trimmed.IsEmpty && ((trimmed[^1] == ((byte)' ')) || (trimmed[^1] == ((byte)'\t')) || (trimmed[^1] == ((byte)'\r')) || (trimmed[^1] == ((byte)'\n')))) { trimmed = trimmed[..^1]; }
+                if (!trimmed.SequenceEqual(other: "2"u8)) { return null; }
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 return null;
             }
 
-            return (((MemInfoBytes(field: "Committed_AS:") is { } charge) && (MemInfoBytes(field: "CommitLimit:") is { } limit) && (limit > 0)) ? (charge, limit) : null);
+            return (((MemInfoBytes(field: "Committed_AS:"u8) is { } charge) && (MemInfoBytes(field: "CommitLimit:"u8) is { } limit) && (limit > 0)) ? (charge, limit) : null);
         }
 
         return null;

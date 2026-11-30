@@ -25,12 +25,12 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     [Fact]
     public void TheUploadPassesArePinned() {
         Assert.Equal(
-            // The world's shadows draw in the residency's upload, ahead of every view (SdfWorldShadows).
-            expected: ["fillers", "upload", "environment", "shadows"],
+            // The posed vertices and the world's shadows draw in the residency's upload, ahead of every view (SdfWorldShadows).
+            expected: ["fillers", "upload", "environment", "pose", "shadows"],
             actual: SdfWorldTables.PassLabels.ToArray()
         );
         Assert.Equal(
-            expected: [WorkClass.Deterministic, WorkClass.PerBackendDeterministic, WorkClass.Deterministic, WorkClass.PerBackendDeterministic],
+            expected: [WorkClass.Deterministic, WorkClass.PerBackendDeterministic, WorkClass.Deterministic, WorkClass.Deterministic, WorkClass.PerBackendDeterministic],
             actual: SdfWorldTables.PassClasses.ToArray()
         );
     }
@@ -92,7 +92,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     public void AViewsCadenceSignatureTracksOnlyItsOwnQuality() {
         using var rig = new Rig();
         var views = new[] { rig.Frame.Views[0], rig.Frame.Views[0] };
-        var frame = rig.Frame with { Views = views };
+        // An authored obscurance profile, without which no view's ambient occlusion switch changes what it shades.
+        var frame = rig.Frame with { Views = views, Settings = rig.Frame.Settings with { AmbientObscurance = new SdfAmbientOcclusion(Radius: 1f, Strength: 1f) } };
         var first = rig.Engine.ViewSignature(frame: frame, view: 0);
 
         Assert.Equal(actual: rig.Engine.ViewSignature(frame: frame, view: 1), expected: first);
@@ -116,10 +117,11 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         // Tables create region-copy, the first attached tables the presentation's mesh-region store's (its region's copy,
         // moves and gathers), then strided-history-copy and World pools, then one for each shadow entry the world cannot
         // shadow without, which the shadows take when they are made. Admission also reserves the bake and probe clients'
-        // pools, which the residency creates after the tables; a standalone tables fixture has none.
+        // pools (the probe's scatters' copy pool among them), which the residency creates after the tables; a standalone
+        // tables fixture has none.
         var copyPool = SdfWorldTables.DescriptorPools[1];
         var stridedPool = GpuBufferStridedCopy.PoolSizes(frameSlotCount: SdfWorldTables.FrameRingSize, recordingCount: 2);
-        var shadowPools = SdfWorldTables.DescriptorPools[^6..^2];
+        var shadowPools = SdfWorldTables.DescriptorPools[^7..^3];
 
         Assert.Equal(
             expected: [copyPool, .. SdfMeshRegionStore.DescriptorPools, stridedPool, SdfWorldTables.DescriptorPoolSizes, .. shadowPools],
@@ -127,7 +129,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         );
         Assert.Equal(
             expected: [SdfWorldTables.DescriptorPoolSizes, copyPool, .. SdfMeshRegionStore.DescriptorPools, stridedPool, .. shadowPools],
-            actual: SdfWorldTables.DescriptorPools[..^2]
+            actual: SdfWorldTables.DescriptorPools[..^3]
         );
     }
     [Fact]

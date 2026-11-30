@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
@@ -521,11 +522,7 @@ public sealed partial class SdfMeshPathBake {
         if (WorkerThreads is null) {
             WorkerThreads = new Thread[Workers];
             for (var index = 0; (index < WorkerThreads.Length); index++) {
-                WorkerThreads[index] = new Thread(start: Work) {
-                    IsBackground = true,
-                    Name = $"Puck mesh bake worker {index}",
-                };
-                WorkerThreads[index].Start();
+                WorkerThreads[index] = HostThreads.Start(start: Work, name: $"Puck mesh bake worker {index}", threadClass: HostThreadClass.Background);
             }
         }
 
@@ -1038,7 +1035,7 @@ public sealed partial class SdfMeshPathBake {
             // The detail budget's debt (SdfMeshTier): the groups drawing a coarser tier than their demand asks, the worst
             // such group's cell in display pixels and the longest wait, now and since the bake started, the finer tiers
             // landed, and the resident triangles by the tier they were baked at.
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused}");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name
             // against it, the meshes the region refuses, the groups drawing a finer tier than their demand asks, the
             // finer tiers the budget holds back, the coarser tiers landed to make room, and the half rungs every demand
