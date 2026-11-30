@@ -31,7 +31,8 @@ public enum GpuAccelerationStructureLevel {
 /// <param name="InstanceOffsetBytes">The byte offset of a top level's first instance record in
 /// <paramref name="Source"/>, a multiple of 16.</param>
 /// <param name="TransformOffsetBytes">The byte offset in <paramref name="Source"/> of the 3x4 row-major float transform
-/// that places a bottom level's vertices in its geometry's frame, a multiple of 16.</param>
+/// that places a bottom level's vertices in its geometry's frame, a multiple of 16; its first three columns must form an
+/// invertible matrix, as Vulkan requires of <c>VkTransformMatrixKHR</c>.</param>
 public readonly record struct GpuAccelerationStructureInputs(
     GpuAccelerationStructureLevel Level,
     IGpuBuffer Source,
