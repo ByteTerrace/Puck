@@ -359,9 +359,9 @@ in one process, the tick paused (`world.rate pause`), the exposure pinned to an
 explicit EV and the camera fixed (`view.override camera look`), on Direct3D 12
 and Vulkan, with the debug sweep's still tolerance (`worlds/debug/sweep.json`:
 a channel more than 16 levels apart, amber past 2 % of pixels). Fresh lockstep
-processes do not repeat. The debug world's stills drift between captures even
-paused (two back-to-back captures of one mode differ in 0.2 to 0.5 % of pixels
-past the tolerance, and more as wall time passes), so a comparison reads each
+processes do not repeat. A large world's stills drift between captures even
+paused (two back-to-back captures of one mode differ in a fraction of a percent
+of pixels past the tolerance, and more as wall time passes), so a comparison reads each
 cross-mode pair beside a same-mode pair taken over the same interval; confirm
 the graph a still came from before it (`world.counters gpu pass <label>` names
 a binned pass only while the binned graph is installed). Check backfaces
