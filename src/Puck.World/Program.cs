@@ -438,6 +438,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         return 1;
     }
     var machineCatalogFingerprint = WorldBootComposition.MachineCatalogFingerprint(machineCatalog: machineCatalog);
+    ProcessClock.Mark(name: "extensions");
     // The federation identity door — deny-by-default, mirroring --listen's own absent-means-closed posture: an
     // unconfigured authenticator refuses the federation dialect outright at WorldPeerHost's IsConfigured gate, leaving
     // ordinary admitted-peer listening (the interactive attestation door) untouched. A configured one signs
@@ -882,6 +883,19 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     );
     var host = (batchHost?.Build(builder: builder) ?? builder.Build());
     ProcessClock.Mark(name: "services");
+    // The Direct3D 12 device's bring-up (the driver's own, seconds on some adapters) needs no window, so it runs beside
+    // the wiring and the render root's build rather than inside the presenter's activation, which waits for it if it is
+    // still under way. A failure here is the first use's to report: that use tries the bring-up again.
+    if (!hostSettings.Headless && hostSettings.HostsOnDirectX && (host.Services.GetService<IGpuDeviceContext>() is { } bootDevice)) {
+        _ = Task.Run(action: () => {
+            try {
+                bootDevice.Open();
+                ProcessClock.Mark(name: "device");
+            } catch (Exception) {
+                // The presenter's activation brings the device up again and reports why it cannot.
+            }
+        });
+    }
     // The signing oracle is configured before DI exists; each fresh batch host binds its own live definition.
     admissionServer = host.Services.GetRequiredService<Puck.World.Server.WorldServer>();
     // The every-shape post-build wiring step: affordance install, the boot document's genuine binding-vocabulary

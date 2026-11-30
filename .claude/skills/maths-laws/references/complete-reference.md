@@ -15,10 +15,8 @@ Read the relevant section when `SKILL.md` routes here.
 - [Deliberate corrections](#9-rule-4--a-deliberate-correction-is-expected-to-move-values)
 
 How the suite is shaped, what a declaration owes, and how to check that a new
-law discriminates. It does not design the kernel under test. The owner's target
-for the suite (the smallest set of tests that reaches 100% line coverage, plus
-an approved keep-list) is in `AGENTS.md` and governs which laws to write at
-all: [what a law is for](../SKILL.md#what-a-law-is-for).
+law discriminates. It does not design the kernel under test. Which laws to
+write at all is [what a law is for](../SKILL.md#what-a-law-is-for).
 
 Sources of record, all more detailed than this file:
 [tests/Puck.Maths.Tests/README.md](../../../../tests/Puck.Maths.Tests/README.md)
@@ -172,10 +170,12 @@ explicit, so plain `dotnet test` runs the Default tier.
 |---|---|---|---|
 | Default | a plain run | ordinary | the everyday check of a law; a change picks it when it needs the evidence |
 | Deep | `--explicit on --filter-trait tier=Deep` | broader | a rounding change or a domain Default cannot reach |
-| Exhaustive | `--explicit on --filter-trait tier=Exhaustive` | long | full-carrier sweeps and explicitly selected expensive combinatorial-prime checks |
+| Exhaustive | `--explicit on --filter-trait tier=Exhaustive` | long | full-carrier sweeps and explicitly selected expensive finite checks |
 
-Which tier a change runs is its own decision while the campaign suspends test
-requirements.
+No change owes a tier while the campaign suspends test requirements. A lane
+runs a filtered law when its brief names one; the whole Default run and the
+Deep and Exhaustive tiers are the lead's batch pass
+([Run a tier](../SKILL.md#run-a-tier)).
 
 Explicit cases never fire on a plain `dotnet test`, and without
 `--explicit on` a `tier=Exhaustive` filter selects no test. Select an opt-in
@@ -184,16 +184,18 @@ tier with `--explicit on` and its trait, and narrow it with
 the word "exhaustive."** `Exhaustive` is for sweeping every value of a carrier —
 a 2³² word sweep qualifies; a 240×240 pair sweep is milliseconds and belongs at
 `Default` or `Deep`. Parking a cheap case in an opt-in tier silently costs it its
-everyday coverage. The expensive combinatorial-prime checks also use this tier
-so high-bound counts and rank inversion do not extend the ordinary Deep run.
-Their declarations name the finite operands and explicitly disclaim a
-full-carrier proof; the tier is a scheduling choice, not an evidence upgrade.
+everyday coverage. An expensive finite check that is not a full-carrier sweep
+(a primality decision over a published range) also uses this tier, so it does
+not extend the ordinary Deep run. Its declaration names the finite operands and
+explicitly disclaims a full-carrier proof; the tier is a scheduling choice, not
+an evidence upgrade.
 Cases without a measured runtime state their estimated algorithmic work;
 they do not claim a measured budget. `Exhaustive` is also the one tier whose cases must NOT consume
 a `Domain`: a domain hands out a sample by construction. Use `Laws.Claim` with its own complete
 basis there.
 
-No law measures time; performance measurements belong to `puck bench`.
+No law measures time; performance measurements belong to `puck bench`, in the
+lead's quiet window.
 
 **Tier placement.**
 
@@ -291,8 +293,8 @@ and updating the authored leg.
 
 **What they cannot check: whether a leg is TRUE.** Nothing reads the bodies the
 strings describe. A leg declared classical that actually shares an algorithm
-passes every gate. Only a reader who opens both bodies catches that: the
-adversarial reviewer does it on review, and you do it when you write the leg.
+passes every gate. Only a reader who opens both bodies catches that: you, when
+you write the leg, and any review pass that reads it.
 
 ---
 
@@ -342,13 +344,16 @@ independent oracles when changing a domain.
 
 ## 6. Structural law completeness
 
-The owner's ruling removes the coverage ratchet, its floor, recorded registers
-and their generator. `LawCompletenessTests.EveryDeclaredMemberAndWaiverResolves`
-checks declared references and waiver reasons against the current public surface.
+`LawCompletenessTests.EveryDeclaredMemberAndWaiverResolves` checks declared
+references and waiver reasons against the current public surface.
 `LawDeclarationTests` checks declaration/binding completeness. No check reads or
-writes a recorded artifact. A whole-public-surface law check needs the uncovered
-API classified first; the retired ratchet grandfathered it through saved state.
-A new or renamed member lands with its law or a precise waiver in the same change.
+writes a recorded artifact (AGENTS.md, no recorded ledgers). Nothing checks the
+whole public surface yet: that needs the uncovered API classified first. A new
+member is classified by a law or a precise waiver when the change needs one
+([what a law is for](../SKILL.md#what-a-law-is-for)). A rename updates every
+law `Members` entry and waiver that names the old member in the same change, since
+`EveryDeclaredMemberAndWaiverResolves` fails on a reference that resolves to
+no public member.
 
 Details that decide a declaration:
 
@@ -434,10 +439,9 @@ is decorative and its text must say so as an `ENVELOPE`.
 
 **The mutation probe** — the empirical version, an optional tool:
 
-1. Work in an **isolated worktree** (the harness's `EnterWorktree`, or
-   `git worktree add`), so the broken kernel never meets another session's
-   build. Never record during a probe: a plain run writes only to the build
-   output.
+1. Work in **your own worktree** (a lane's worktree is already its own; the
+   lead creates any other), so the broken kernel never meets another session's
+   build. Commit your work first.
 2. Break the kernel the case claims to pin, **one line**.
 3. Run the tier the case lives in.
 4. **The new case should go red.** If it stays green, it does not bite — the
@@ -445,7 +449,8 @@ is decorative and its text must say so as an `ENVELOPE`.
    *other* cases went red tells you what the case adds over its neighbours (a
    mutation that reddens only mirrors of the same statement means the new case
    is a duplicate).
-5. Restore the kernel, discard the worktree. Never commit probe artifacts.
+5. Restore the kernel from your commit. Never commit the mutation or probe
+   artifacts.
 
 Commands (`maths-usage` owns the routing; these are the ones a probe needs).
 Build first with `dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj

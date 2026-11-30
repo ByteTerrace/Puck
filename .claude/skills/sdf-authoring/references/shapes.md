@@ -81,7 +81,7 @@ by the geometric mean of X and Y: a stroke stretched in one axis keeps its
 width round rather than flattening with the stretch. Panel, trims (including a trim referencing a Path), rounding, and
 chamfer are refused. Curves compile once into a packed edge table. Consult
 [curved path profiles](../../../../docs/rendering/sdf/reference/materials-and-primitives.md#curved-path-profiles)
-for fields and semantics; `experimental/tests/Puck.Parity/paths.puck` is the forcing fixture.
+for fields and semantics.
 
 A convex hull's points must lie in [-1, 1] on both axes, be distinct and
 non-collinear, and wind **strictly clockwise**.

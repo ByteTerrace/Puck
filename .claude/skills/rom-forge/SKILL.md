@@ -36,22 +36,42 @@ into a C# template. `Puck.GamingBricks.Forge` depends on Abstractions, Assets an
 1. Edit the `.puck` source.
 2. `puck compile <name>.cgb.puck --output .claude/scratch/<lane>-cartridge.cartridge.json --validate`.
    `--validate` runs `CartridgeDocuments.Validate` over the lowered JSON;
-   lowering alone proves only that the source was well formed.
-3. In a running `Puck.World`, `forge.open <file>.cartridge.json` loads the
-   compiled JSON as the console's draft, then `forge.play <screen-index>
-   <file>.cartridge.json` hot-loads the draft into a screen. `forge.open` reads JSON only; machine content binding accepts authored `.puck`
-   sources directly.
+   lowering alone proves only that the source was well formed. This is a
+   lane's finish line: a lane boots no World (AGENTS.md), so steps 3 and 4 go
+   in its hand-back as a verification request.
+3. In a running `Puck.World` (a gallery root, whose rental and toybox stations
+   host the bricks and the Deck, never the debug world), `forge.open
+   <file>.cartridge.json` loads the compiled JSON (the scratch output of step 2)
+   as the console's draft, then `forge.play <screen-index> <play>.cartridge.json`
+   hot-loads the draft into a screen, where `<play>` is a file directly in one of
+   the target machine's `contentFolders` (`*.cartridge.json` is git-ignored
+   under `worlds/`). In a gallery root only the toybox's Deck stations name
+   folders (`toyboxLibrary`, so `worlds/debug/cartridges/deck/`); the rental
+   bricks name none, so `forge.play` refuses there and a cgb or agb cartridge is
+   seen through the machine's configured content path instead (below). The console cannot
+   compile `.puck`, so `forge.open` reads JSON only.
    `forge.play` needs a draft first (`forge: create or open a draft first`
    otherwise), and its path is an output: it writes the draft's canonical source
-   there, then inserts it, and refuses a path not ending in `.cartridge.json`.
-   A world screen whose `source` is a machine may instead name the
-   `.puck` source as its `contentPath`; its content provider resolves imports
-   and compiles the source at bind.
+   there, then inserts it through the screen's named machine
+   (`WorldMachineCommandModule.InsertContent`), and refuses a path not ending in
+   `.cartridge.json`. A screen with no declared machine refuses; the path must
+   be a file in one of that machine's `contentFolders`, as every mount must, and
+   the play needs Control over the screen and the machine. Failed draft edits
+   leave the draft intact; check, save, build, export and play always validate.
+   A machine's configured content path may instead name the `.puck` source, as
+   the gallery's rental bricks do (`brickMachine` in
+   `worlds/standard/machines.puck`); the source's imports resolve and it
+   compiles at bind.
 4. Look at it with `world.screenshot`. Cartridges are verified in a
    world, never in a bespoke driver.
 
 `puck decompile <name>.cartridge.json --output <name>.cgb.puck` turns a document
 back into source; the source it writes compiles back to the same bytes.
+
+Cartridge JSON twins are derived caches (AGENTS.md): never commit them or
+compare a run against them. Commit the authored source, compile into scratch
+when needed, and keep semantic compile/decompile round trips over freshly
+compiled documents.
 
 A prepared cartridge (image, source hash and symbols) is a derived product too:
 `CartridgeContentProvider.Prepare` keeps it in `DerivedBytes`, one cache per
@@ -61,19 +81,6 @@ counts the hit (`[derived] cartridge-<engine> ...`). A player build's baking
 boots fill that cache under its `--cache-dir` (`puck world player`). Lowering a
 `.puck` source to that JSON still runs at each bind; only the native compile is
 cached.
-
-The owner's ruling treats cartridge JSON twins as derived caches: never commit
-them or compare a run against them. Commit the authored source, compile when
-needed, and keep semantic compile/decompile round trips over freshly compiled
-documents. The machine content provider accepts source directly; the forge
-console still opens a compiled JSON draft.
-
-`forge.play <screen> <path>` saves the source and inserts it through the
-screen's named machine (`WorldMachineCommandModule.InsertContent`); a screen
-with no declared machine refuses. The path must be a file in one of that
-machine's `contentFolders`, as every mount must, and the play needs Control
-over the screen and the machine. Failed draft edits leave the draft intact; check, save, build,
-export and play always validate.
 
 ## Contracts that bite
 
@@ -134,7 +141,6 @@ export and play always validate.
   ports.
 - **Saves.** `AgbSaveModule` needs its identifier text in the image or nothing
   persists; saves persist every byte.
-
 - **The Deck (hgd) is its own picture.** Palette entries are master-palette
   indices 0-63, four palettes a bank, colour zero shared. The map wraps at 256 by
   240 (rows 30-31 never show) and a cell's palette colours its 2x2 quadrant, so
@@ -180,22 +186,30 @@ freshly derived images; there is no committed image or verify mode.
 
 The AGB BIOS derives from C and ARM sources through `AgbFirmwareCompiler` and
 `DerivedBytes`, keyed by sources, deriving code and LLVM identity. A miss needs
-clang and ld.lld from [machine setup](../../../docs/development/contributing.md#setting-up-a-machine);
+clang and ld.lld from [machine setup](../../../docs/development/contributing.md#setting-up-a-machine),
+found by `ChildProcess.FindExecutable` (PATH, standard installations and the
+setup's tool directory overrides, shared with DXC and Rust guests); a missing
+compiler's diagnostic links that setup (`ToolchainBuild.Setup`).
 `puck firmware agb` exports through that same path. Player publishing and
 `world prepare` ship prewarmed caches, so players need neither tool. No binary
 or verify mode compares with repository bytes.
 
 ## Seeing it work
 
-- Compile a cartridge and play it in a world (above). For World integration,
-  drive the real host over stdin (`puck-world`); a build alone is not a play
-  test.
+- Compile a cartridge and play it in a world (above). A build alone is not a
+  play test; the lead drives the real host (`puck-world`) from a lane's
+  verification request.
 - The cartridge suites are `tests/Puck.AdvancedGamingBrick.Forge.Tests`
   (`CartridgeCompilerTests`, `CartridgeMemoryTests` and the per-feature
   `Cartridge*Tests` run cartridges on both real emulators),
   `tests/Puck.GamingBricks.Transpiler.Tests` (the round trip) and
   `tests/Puck.HumbleGamingBrick.Forge.Tests` (boot ROM and bundle container).
-  Run them when they reach the change: `dotnet build <project> -c Release -nodeReuse:false`, then `dotnet test <project> -c Release --no-build`.
+  No change owes them while the campaign lifts test requirements. Where one
+  shows an exact result running cannot, a lane whose brief names it builds the
+  project (`dotnet build <project> -c Release -nodeReuse:false`) and runs the
+  classes it reaches (`dotnet test <project> -c Release --no-build
+  --filter-class "*<Class>"`); otherwise it files the run as a verification
+  request. Whole suites are the lead's batch pass (AGENTS.md).
 - **Settle out of OAM DMA before reading the bus.** A fixed stepping boundary
   can land inside OAM DMA, where WRAM reads 0xFF. Every SM83 verifier calls
   `VerifyMachineSettle.SettleOutOfOamDma` after stepping frames; use
@@ -205,12 +219,13 @@ or verify mode compares with repository bytes.
   position once and hand it out with `VerifyMachineDriver.Snapshot`/`Restore`.
 
 [references/backend-contracts.md](references/backend-contracts.md) holds memory
-addresses, register bits and the native compilers' instruction-level behavior.
+addresses, register bits and the cgb/dmg and agb compilers' instruction-level
+behavior; the Deck's memory map and frame are in `DeckCartridgeEmitter`'s remarks.
 
 ## Route adjacent work
 
 | Skill | Route there for |
 |---|---|
-| `puck-dsl` | `.puck` grammar, the compile/lint/format verbs, PUCKnnn diagnostics. |
-| `gaming-bricks` | Emulator core behavior and the Post batteries. |
-| `puck-world` | Driving the World over stdin; screens and authority. |
+| [`puck-dsl`](../puck-dsl/SKILL.md) | `.puck` grammar, the compile/lint/format verbs, PUCKnnn diagnostics. |
+| [`gaming-bricks`](../gaming-bricks/SKILL.md) | Emulator core behavior, firmware identity and the Post batteries. |
+| [`puck-world`](../puck-world/SKILL.md) | Driving the World over stdin; screens and authority. |

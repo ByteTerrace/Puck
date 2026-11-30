@@ -1,4 +1,4 @@
-# Prime kernel rules and measured evidence
+# Prime kernel rules
 
 Read [prime exploration](../../../../docs/reference/prime-exploration.md)
 before changing `IsPrime`, `NthPrime(uint)`, `PrimeKernels` or
@@ -14,10 +14,11 @@ algebra or oracle wings.
 - Keep shared primitives: the base-prime table also serves narrow nth-prime,
   primality, factorization and quadratic arithmetic. Witness bounds serve
   arbitrary-width primality, and modular reductions serve finite fields.
-- Use counted work and generated instructions to judge a change. Warm tiered
-  code unpinned before measuring: pinning a harness before warmup can starve
-  the tiering thread and measure Tier0. Read timing on a quiet machine beside
-  those counts; code layout alone has moved cycles by 1–3%.
+- Use counted work and generated instructions to judge a change. Timing comes
+  only from the lead's quiet window (AGENTS.md, code first), read beside those
+  counts: code layout alone moves cycles by a few percent. Warm tiered code
+  unpinned before measuring: pinning a harness before warmup can starve the
+  tiering thread and measure Tier0.
 - A structural table can accelerate arithmetic, but a table of answers over a
   query range is not a substitute for it. The small hashed-witness certificate
   remains an [owner decision](../../../../docs/plans/open-items.md#owner-decisions), because

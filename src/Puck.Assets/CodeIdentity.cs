@@ -8,11 +8,13 @@ namespace Puck.Assets;
 
 /// <summary>
 /// The identity of the code reachable from a set of roots in a deployed build (<see cref="CodeClosure"/>), remembered
-/// across processes: the walk reads every reached assembly's IL and costs seconds on a large closure, so a build walks
-/// each set of roots once and every later process of the same build reads the hash back. What it remembers is the hash
-/// and the module version identity of every assembly the walk read; an entry stands while each of those assemblies still
-/// carries the identity it was walked under, so an edit to code the closure never read keeps the entry, and an edit to
-/// an assembly it read walks again. The walk itself runs only when the hash is not remembered or a caller asks what the
+/// across processes and builds: the walk reads every reached assembly's IL and costs seconds on a large closure, so each
+/// set of roots is walked once per distinct code and every later process reads the hash back, whichever build directory
+/// it runs from (a checkout's bin, a World artifact published per source state). What it remembers is the hash and the
+/// module version identity of every assembly the walk read, for the few builds most recently walked; a record stands
+/// while each of those assemblies still carries the identity it was walked under, so an edit to code the closure never
+/// read keeps the record (deterministic builds give an unchanged assembly the same identity), and an edit to an assembly
+/// it read walks again. The walk itself runs only when the hash is not remembered or a caller asks what the
 /// closure reads (<see cref="Reads"/>, which a hot-reloaded process asks to fold <see cref="CodeRevision.AppliedTo"/>).
 /// The entries are derived products in a content-addressed store (<see cref="DerivedBytes.DefaultDirectory"/>, else the
 /// per-user derived directory); an absent, damaged or stale entry is an ordinary miss.
@@ -75,16 +77,24 @@ public sealed class CodeIdentity {
 
     private CodeClosure Walk() => CodeClosure.Of(directory: m_directory, roots: m_roots, stopTypes: m_stopTypes);
 
-    // The hash a remembered entry holds while every assembly it names still carries the version it was walked under,
-    // else the walk's, which is remembered for the next process.
+    // The records an entry keeps, newest first: enough for the builds one machine runs side by side (a checkout's bin, a
+    // World artifact per source state, a worktree's), so none walks again because another took the entry's place.
+    private const int KeptRecords = 8;
+
+    // The hash a remembered record holds while every assembly it names still carries the version it was walked under,
+    // else the walk's, which is remembered for the next process beside the records it did not replace.
     private UInt128 Remembered() {
         var input = InputPin();
         ContentAddressedStore? store = null;
+        string[] records = [];
 
         try {
             store = new ContentAddressedStore(root: Path.Combine(path1: (DerivedBytes.DefaultDirectory ?? PuckUserDirectory.Resolve(name: "derived")), path2: "code"), retention: new CacheBound(MaxBytes: 4L << 20, MaxEntries: 4096));
-            if (store.TryResolveDerived(kind: Kind, inputHash: input, hash: out var pin) && store.TryGet(pin: pin, content: out var entry) && TryStand(entry: entry, hash: out var held)) {
-                return held;
+            if (store.TryResolveDerived(kind: Kind, inputHash: input, hash: out var pin) && store.TryGet(pin: pin, content: out var entry)) {
+                records = Encoding.UTF8.GetString(bytes: entry).Split(separator: RecordSeparator, options: StringSplitOptions.RemoveEmptyEntries);
+                foreach (var record in records) {
+                    if (TryStand(record: record, hash: out var held)) { return held; }
+                }
             }
         } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
             store = null;
@@ -94,7 +104,10 @@ public sealed class CodeIdentity {
 
         if (store is not null) {
             try {
-                store.SetDerived(inputHash: input, kind: Kind, outputHash: store.Put(content: Encoding.UTF8.GetBytes(s: Entry(closure: closure))));
+                var walked = Record(closure: closure);
+                var kept = string.Join(separator: RecordSeparator, values: records.Where(predicate: record => !string.Equals(a: record, b: walked, comparisonType: StringComparison.Ordinal)).Prepend(element: walked).Take(count: KeptRecords));
+
+                store.SetDerived(inputHash: input, kind: Kind, outputHash: store.Put(content: Encoding.UTF8.GetBytes(s: kept)));
             } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
                 // A refused write only costs the next process a walk.
             }
@@ -102,13 +115,12 @@ public sealed class CodeIdentity {
         return closure.Hash;
     }
 
-    // What the walk is asked: the build directory, the roots and the stop types, in order, each delimited by its
-    // length. The directory keeps builds apart: the store is shared by every build on the machine, and two builds
-    // asked the same roots would otherwise take turns overwriting one entry, each walking again on every process.
+    // What the walk is asked: the roots and the stop types, in order, each delimited by its length. The build directory
+    // is not asked: a closure's hash is a function of the code it reads, which its record pins by module version, so
+    // every build on the machine (a checkout's bin, each World artifact, a worktree's) that carries the same assemblies
+    // reads the one walk's record, and a build that differs keeps its own record beside the others (KeptRecords).
     private ContentPin InputPin() {
         var text = new StringBuilder();
-
-        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"d{m_directory.Length}:{m_directory}");
 
         foreach (var (assembly, type, method) in m_roots) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"r{assembly.Length}:{assembly}{type.Length}:{type}{(method?.Length ?? -1)}:{method}");
@@ -119,23 +131,26 @@ public sealed class CodeIdentity {
         return ContentPin.OfText(text: text);
     }
 
-    // An entry: the hash, then each assembly the walk read and its module version, one a line.
-    private static string Entry(CodeClosure closure) {
+    // Records are separated by a blank line; a record's own lines are never empty.
+    private const string RecordSeparator = "\n\n";
+
+    // A record: the hash, then each assembly the walk read and its module version, one a line.
+    private static string Record(CodeClosure closure) {
         var text = new StringBuilder();
 
-        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"{closure.Hash:x32}\n");
+        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"{closure.Hash:x32}");
         foreach (var (assembly, version) in closure.Assemblies) {
-            _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"{assembly} {version:N}\n");
+            _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{assembly} {version:N}");
         }
         return text.ToString();
     }
 
-    // Whether an entry stands in this build: every assembly it names carries the module version it names, or is still
+    // Whether a record stands in this build: every assembly it names carries the module version it names, or is still
     // absent when it names none.
-    private bool TryStand(byte[] entry, out UInt128 hash) {
+    private bool TryStand(string record, out UInt128 hash) {
         hash = default;
 
-        var lines = Encoding.UTF8.GetString(bytes: entry).Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries);
+        var lines = record.Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries);
 
         if ((lines.Length == 0) || !UInt128.TryParse(s: lines[0], style: NumberStyles.HexNumber, provider: CultureInfo.InvariantCulture, result: out var held)) { return false; }
         for (var index = 1; (index < lines.Length); index++) {
@@ -147,15 +162,22 @@ public sealed class CodeIdentity {
         return true;
     }
 
+    // The module versions this process has read, by file: every identity of a build asks about many of the same
+    // assemblies. A file rewritten since (its length or write time moved) is read again.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, DateTime Written, Guid Version)> Versions = new(comparer: StringComparer.OrdinalIgnoreCase);
+
     // An assembly's module version identity in the build, or the empty identity when the build holds no such assembly.
     private Guid VersionOf(string assembly) {
-        var path = Path.Combine(path1: m_directory, path2: (assembly + ".dll"));
+        var file = new FileInfo(fileName: Path.Combine(path1: m_directory, path2: (assembly + ".dll")));
 
-        if (!File.Exists(path: path)) { return Guid.Empty; }
-        using var stream = File.OpenRead(path: path);
+        if (!file.Exists) { return Guid.Empty; }
+        if (Versions.TryGetValue(key: file.FullName, value: out var read) && (read.Length == file.Length) && (read.Written == file.LastWriteTimeUtc)) { return read.Version; }
+        using var stream = file.OpenRead();
         using var pe = new PEReader(peStream: stream);
         var metadata = pe.GetMetadataReader();
+        var version = metadata.GetGuid(handle: metadata.GetModuleDefinition().Mvid);
 
-        return metadata.GetGuid(handle: metadata.GetModuleDefinition().Mvid);
+        Versions[file.FullName] = (file.Length, file.LastWriteTimeUtc, version);
+        return version;
     }
 }

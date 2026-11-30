@@ -7,9 +7,7 @@ description: "Maps Puck's SDF renderer and GPU code: mapCore, mesh bake, HLSL ke
 
 A map of Puck's GPU presentation code: where each part lives, the contracts
 that bite when you change it, and how to see a change. [Rendering](../../../docs/rendering/README.md)
-and its handbook explain the renderer; package READMEs own the detail. When this
-file and the code disagree, the code wins and this file is corrected in the
-same change.
+and its handbook explain the renderer; package READMEs own the detail.
 
 Rendering is presentation: floats are legal, and nothing here may feed back
 into simulation state. The deterministic contract lives with the fixed-point
@@ -457,7 +455,6 @@ delta by member slot offset in the group frame and audits against the posed fiel
 envelope extremes. A build cannot prove motion: request a 60-frame presented burst on both backends,
 with motion diagnostics on still parts, as the [moving-blends memo](../../../docs/plans/moving-blends.md) specifies.
 Opaque and glass shading share `sdfLayerFrame` for material coordinates and lanes.
-The striped-neck burst and quiet cost window remain lead readings.
 
 A retained separate bake group must still ride the newly planned `Slot`, even
 when its instance selector and local geometry stay unchanged. Rigid draw poses
@@ -480,7 +477,7 @@ templates, parented paints and volumes, text and authored meshes.
 machine memory, evicting oldest geometries rather than clearing the library.
 Measure draw/vertex
 counts, actual transform rows, program/material bytes, region residency and
-bakes; the lead measures frame times and edit-to-running on a quiet machine.
+bakes; frame times and edit-to-running are the lead's quiet-window readings.
 
 ## GPU residency
 
@@ -680,7 +677,7 @@ records the options weighed.
   can change, and the glass flags alone under a redrawn extinction. A new drawing into a pair that views read owes a
   reduction there, or the surface pass classifies by bounds of what the layers held before; a change to what a tap
   reads (the filter's radius `SdfKernelInterfaces.MeshShadowFilterTexels`, the slope or cone clearances, a new term
-  in `sdfMeshShadowGap`) changes `sdfMeshShadowClass`'s bounds in the same change. `SDF_SURFACE_OMIT_SHADOW_CLASSES`
+  in `sdfMeshShadowSearchGap`) changes `sdfMeshShadowClass`'s bounds in the same change. `SDF_SURFACE_OMIT_SHADOW_CLASSES`
   compiles the classes out for a reload, which must leave a paused still unchanged.
 - **Memory.** Every layer, block-bounds and extinction buffer is held under one fixed `MemoryAccount` reservation
   (`Hold`, `TryHold`), counted in `SdfWorldTables.TableBytes`. An anchor no view has read for `AnchorKeptUploads`
@@ -922,7 +919,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   above zero under the 100 klx sun), and no debug view shows it, since
   `shadow` shows the visibility without its cosine. The average also leaves out neighbours whose normal
   turns away, so a crease's two lit faces keep their own shadows. A sunlit spot on a wall's top under a slab is the
-  filter's (`sdfMeshShadowGap`): a tap counts the light hidden only inside the
+  filter's (`sdfMeshShadowSearchGap`): a tap counts the light hidden only inside the
   light's cone over the point, and the penumbra is the nearest in-cone
   blocker's. The slope clearance that keeps a grazing receiver off its own surface grows as `1 / |n·l|`, so the
   depth a tap clears is capped (`sdfMeshShadowCleared`); thin lit or violet bands along every silhouette in
@@ -1782,10 +1779,11 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   idle, the companion's hover, the lawn's grass), which reads as half a percent
   of the frame changing: frame a view that holds none
   (`view.override camera look`), or read the burst's files and take each
-  pixel's luma range over the still region. The debug world's day runs on the
-  engine's clock, a whole day in 24 minutes, so two captures minutes apart show
-  different sun, haze and exposure: compare captures taken within a minute, or
-  hold the day.
+  pixel's luma range over the still region. A world whose day runs on the
+  engine's clock shows different sun, haze and exposure in captures minutes
+  apart (the gallery roots' day, through `day-alone.puck`, lasts
+  `sharedDaySeconds` of `worlds/debug/moon-frame.puck`): compare captures taken
+  within a minute, or hold the day.
 - **A `views.graphs` pane is not an SDF image.** It is a render-graph instance
   with its own shader; it reloads with `pipeline.reload`, not
   `world.shaders.reload`.
@@ -1837,8 +1835,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   `sdfMeshWord`, and a vertex of a vertex section through `sdfMeshVertexPosition` and `sdfMeshVertexNormal`, the one
   decoder of `SdfMeshVertexGrid`'s layout, and then makes `sdfMeshRegion` an undeclared name, so a read around it does
   not compile.
-  Both reads use the one region binding. The retired slab-index prototype is recorded with its revision in
-  [step 7](../../../docs/plans/streaming-and-memory.md#the-prototype-as-built).
+  Both reads use the one region binding.
 - **Check screen eligibility before reading a screen table.** A material is
   not a screen index: `sdfScreenSurfaceShades` checks the sentinel, bounds and
   source before `material - SDF_SCREEN_MATERIAL - 1` names a screen. Temporal
@@ -2040,6 +2037,14 @@ paired arithmetic. Carry author-facing parameters through
   bracketed upper bound) to trace a group whose step scale fails.
 - **Unbounded is a state, not a number** (`SdfBoundAlgebra.Unbounded`); bounds
   compose through the set operations in `SdfBoundAlgebra`.
+- **CPU cull certificates live in `SdfFieldEvaluator.Cull.cs`.** A scoped
+  instance's lowering candidates include its finite `FarDistance` seed after
+  slack and pop scaling, not just its shapes, and slack accumulation must fit
+  independently of the point carrier.
+  `SdfProgram.RequireSegmentsStartAtTheWorldPoint` rejects inherited moved
+  points across segment and instance boundaries; `ClosesAtScopeEdge` checks
+  reads within the segment. `SdfCullAdversarialLawTests` compares cull
+  certificates with the cull-off walk.
 - **An interval rule whose width compounds shrinks the whole evaluator.** The
   CPU evaluator's frame (`SdfFieldEvaluator.Frame`) is the widest cube its box
   walk keeps bounded, and every query outside it is refused, which a sphere
@@ -2345,35 +2350,39 @@ phase; an exact coplanar depth tie across phases can depend on prior visibility.
 Attribute shading cost by toggling the live levers (`world.shadows`, `world.ao`,
 `world.indirect`, `world.render-scale`) and isolate the raster with
 `world.debug-view depth`. Compare the whole frame, not one pass. `puck counters`
-boots a workload on both backends and `puck counters compare <before> <after>`
-holds two reports to each other; a deterministic count must agree on both
-backends. `world.debug-view` lists the diagnostic images.
+boots a workload offscreen on both backends and `puck counters compare <before>
+<after>` holds two reports to each other; a deterministic count must agree on
+both backends. Its default workload is `tests/Puck.Counters/debug.puck`, and
+`--world` and `--script` select another, such as the seated-avatar
+`avatar.puck`. Both are based on the debug world, which no agent runs while the
+gallery is the focus (AGENTS.md), and no gallery-based counters workload exists
+yet, so a counters reading waits for one. `world.debug-view` lists the
+diagnostic images.
 
-On the lead machine the frame bar is read at 2560 by 1440 on the RTX 4070, the
-device the work meets first (AGENTS.md, "Upper hardware enhances"), on the
-benchmark route in motion, and it must hold in both topologies; the RTX 2060
-and the Steam Deck have their own sizes and budgets. `puck benchmark` and `bench frames` open that
-size by default (`BenchmarkCommand`'s `--width` and `--height`); a reading at a
-smaller window says where time goes and is not a bar reading, and it can hide a
-defect that shows only at the bar's size. The route at that
-size runs once per integration batch, in the lead's quiet window, with the
-authority in process: the benchmark has no remote endpoint, so it says nothing
-about the remote topology, and a verdict names the device, size, backend and
-topology it read. A lane that claims frame time names the passes, counters and
-`host.frames` split it expects to move, with frozen builds from before and
-after its change, as a measurement request for that window; it takes the
-windowed before/after readings itself only when its brief grants a GPU leg
-for them.
+The frame bar, its devices, sizes and topologies are AGENTS.md's ("The bars").
+`puck benchmark` takes its world with `--world` (default `worlds/debug`) and a
+`--route` that world authors (a `routes` row, or a `.puck` source whose test
+blocks are the chapters); omitted, `--route` runs the standing set, whose legs
+play the debug world's `debug` route. It opens the device profile's bar size
+unless `--width` and `--height` name one. `bench frames` takes its world as a
+positional argument (default `worlds/debug`) and opens 2560 by 1440 unless
+given `--width` and `--height`. A reading at a smaller window says where time
+goes and is not a bar reading, and it can hide a defect that shows only at the
+bar's size. No gallery root authors a benchmark route yet: a gallery reading needs
+one written first, as a `.puck` route source passed with `--route`. The
+benchmark plays the authority in process unless `--remote` names one, and a
+verdict names the device, size, backend and topology it read. The route runs in
+the lead's quiet window: a lane that claims frame time names the passes,
+counters and `host.frames` split it expects to move, with frozen builds from
+before and after its change, as a measurement request for that window.
 
-A technique is judged first by what it gives the RTX 4070, and a target that
-lacks a capability never vetoes it. What the device can do is read at device
-creation (`GpuDeviceCapabilities`, printed on `world.counters gpu`'s
-`capabilities` line), and each device meets its bar by the path its authored
-quality table enables. A path that needs a capability is a second
-implementation: it reads the same data as the path it replaces, gives the same
-result within the still tolerance, is measured to pay on that hardware, and
-falls back automatically where the capability is missing, so every device keeps
-a working path. A device's table is its `render.devices` row's own `table`, or
+What the device can do is read at device creation (`GpuDeviceCapabilities`,
+printed on `world.counters gpu`'s `capabilities` line), and each device meets
+its bar by the path its authored quality table enables. A path that needs a
+capability is a second implementation, held to AGENTS.md's "Upper hardware
+enhances": it reads the same data, gives the same result within the still
+tolerance, is measured to pay, and falls back automatically where the
+capability is missing. A device's table is its `render.devices` row's own `table`, or
 its tier's preset (`WorldDeviceProfile.TableIn`); a windowed boot applies it once
 the device names its adapter, and the benchmark applies it again before its first
 chapter (`--profile`). A table sizes storage through the levers it sets: its
@@ -2631,22 +2640,23 @@ counts in `sdf.transforms`, never in `records.posed`.
   build or with `-p:PuckShaderSpirvEnabled=true`. A build of one suite under
   `tests/` builds SPIR-V (`tests/Directory.Build.rsp`). Shader outputs come
   from the per-user shader cache; never copy bytecode between trees.
-- Run it and look: start a World with `puck_world_start`
+- Run it and look: the lead starts a World with `puck_world_start`
   ([puck-world](../puck-world/SKILL.md#the-live-world-is-shared); `windowed: true`
-  only for a granted GPU leg), edit, `world.shaders.reload`, capture, and end it
-  with `puck_world_stop`. A claim about
-  how something renders rests on an inspected capture; say which backends you
-  looked at. A lane without a GPU leg builds, boots headless once and asks for
-  the windowed check as a verification request; the lead's batch pass boots the
-  debug world windowed on Vulkan as well whenever the batch changed rendering
-  or GPU code (AGENTS.md). A boot bakes the groups the mesh store does not hold; a reboot of
+  under a GPU lease), edits, runs `world.shaders.reload`, captures, and ends it
+  with `puck_world_stop`. A lane boots no World: it builds and asks for the run
+  as a verification request (AGENTS.md, "Code first, verification after"). A
+  claim about how something renders rests on an inspected capture of a settled
+  scene; say which backends were looked at. The lead's batch pass adds a
+  windowed Vulkan boot whenever the batch changed rendering or GPU code
+  (AGENTS.md, "The bars"), on a gallery root while the debug world is not
+  validated. A boot bakes the groups the mesh store does not hold; a reboot of
   an unchanged world loads its completed meshes, and an empty `--cache-dir`
-  bakes all of them. A cold debug-world bake can span thousands of rendered
+  bakes all of them. A cold bake of a large world can span thousands of rendered
   frames, while simulation advances many ticks per frame. Before capturing the
   finished scene, use `world.wait bakes <seconds>` and require its settled
   result, then check for `[sdf.mesh-gi] done` in the log. A tick wait or
   `world.wait ready` alone does not establish that all meshes are present.
-  The debug world's full probe convergence takes minutes after the bakes
+  A large world's full probe convergence takes minutes after the bakes
   settle, and before it a view shows the sky-only ambient: whites and shadowed
   faces read blue-grey where the converged lawn bounce reads warm green-yellow.
   A backend pair captured without lockstep at different convergence states
@@ -2675,17 +2685,20 @@ counts in `sdf.transforms`, never in `records.posed`.
   gradient taps lie `SdfMeshBakeRequest.TapSpacing` out, which the kernel reads from the lattice's record;
   the fixed-point evaluator widens only what it cannot resolve (`SdfMeshCpuField.TapSpacing`), and
   `mesh audit --cpu` counts those samples on a `cpu taps:` line. Cross-backend
-  parity (`puck parity --world <file>`) needs a parity world with its contract
-  beside it, and none exists while the debug world is the one live world; until
-  one does, compare the two backends' captures and counts yourself.
-- Capture fixtures in a sandbox without a desktop monitor must replace both
-  the debug desktop graph and its screen producer with `source.color`, and
-  remove that screen's `padPointer`. Offscreen hosting alone still tries to
-  open the authored capture source. Use a private copy of the whole package
-  with the same entry filenames: a renamed wrapper changes document identity,
-  so garden/night back-references can instantiate another debug world. Keep
-  device-machine screens intact and disclose the desktop substitution in the
-  capture report. After a suit change, allow its rule to run and check the
+  parity (`puck parity --world <file>`) needs a parity world with its
+  `<stem>.contract.json` and `<stem>.sdf.json` beside it, and the only ones
+  committed sit under `experimental/`, which is never run; until a live one
+  exists, compare the two backends' captures and counts.
+- A capture fixture in a sandbox without a desktop monitor replaces every
+  authored desktop capture source (a desktop graph and the screen it produces
+  for) with `source.color`, and removes that screen's `padPointer`. Offscreen
+  hosting alone still tries to open the authored capture source. Today only the
+  debug world authors one (`worlds/debug/desktop.puck`), and it waits until the
+  owner restores debug-world validation. Use a private copy of
+  the whole package with the same entry filenames: a renamed wrapper changes
+  document identity, so a back-reference into the package can instantiate a
+  second copy of the world. Keep device-machine screens intact and disclose the
+  desktop substitution in the capture report. After a suit change, allow its rule to run and check the
   residency's `[sdf.mesh-bake] done` log before capturing with
   `world.wait bakes <seconds>`: a tick wait alone can show the old form,
   which draws until every group of the new one has landed

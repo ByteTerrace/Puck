@@ -37,10 +37,11 @@ techniques and the defects review found are what transfer. Each technique cites 
   counts, `world.budget` work counts, and `puck bench world`'s contact counts.
   They hold beside other lanes' builds; a timing taken there does not
   ([the frame bar](../../../../docs/plans/engine-job-system.md#what-the-measurements-say)).
-- **Wall-clock claims are interleaved A/B rounds** against a base build the
-  lane built: base, candidate, base, candidate, reversed once, three pairs or
-  more, every round reported. They run in the lead's quiet window through
-  `puck measure run` or `puck lease quiet`, never beside other lanes' work
+- **Wall-clock claims are interleaved A/B rounds** against a frozen base
+  build: base, candidate, base, candidate, reversed once, three pairs or more,
+  every round reported. A lane queues them with `puck measure request`; the
+  lead runs them in its quiet window through `puck measure run` or
+  `puck lease quiet`, never beside other lanes' work
   ([orchestration](../../orchestration/SKILL.md#spend-verification-not-writing)).
   Read `BenchReport.HostLoad` before interpreting the result: the reservation
   coordinates leased work, and another test launched without a lease can still
@@ -77,7 +78,7 @@ cited by section and pull request).
 | Puck reading | What moves it | Post section; pull request |
 |---|---|---|
 | Allocated bytes that include a delegate | Every CoreCLR delegate is 8 bytes smaller | Deabstraction; dotnet/runtime#99200 |
-| Allocated bytes of a span sort with a struct comparer | The comparer is not boxed, and `Compare` inlines. Since .NET 10 boxed a struct comparer on every span sort (per the post), the irradiance hierarchy's median split (`CentroidOrder`) boxed its comparer once per split node; its trace has not been retaken | Strings and Spans; dotnet/runtime#116109 |
+| Allocated bytes of a span sort with a struct comparer | The comparer is not boxed, and `Compare` inlines. Since .NET 10 boxed a struct comparer on every span sort (per the post), the irradiance hierarchy's median split (`CentroidOrder`) boxed its comparer once per split node | Strings and Spans; dotnet/runtime#116109 |
 | A gen0 pause | Young collections skip old `ConditionalWeakTable` entries | Write Barriers and Garbage Collection; dotnet/runtime#78746 |
 | `puck bench startup` | ReadyToRun precompiles default comparer initialization, and the host builds its assembly list with less work | Startup and Deployment; dotnet/runtime#126204, #123568, #123919, #125251 |
 | Thread-pool threads while a child process runs | Redirected stdout and stderr are overlapped reads on Windows, so `ChildProcess`'s two pumps hold no thread | I/O; dotnet/runtime#125643 |

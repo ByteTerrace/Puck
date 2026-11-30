@@ -63,4 +63,12 @@ public interface IGpuDeviceContext {
     /// <summary>Blocks until the device is idle — all queued work has completed. A device that was never brought up
     /// has run no work, so waiting on it returns at once and never attempts the bring-up; teardown relies on this.</summary>
     void WaitIdle();
+    /// <summary>Brings the device up now when it is not up yet, so a host can overlap the driver's device creation with
+    /// the rest of its start (building its render root, opening its window) rather than paying it at the first call
+    /// that needs the device. Safe to call from any thread, once or many times; a caller that needs the device while
+    /// the bring-up runs waits for it. A context whose device needs nothing brought up ahead (a test device, a backend
+    /// whose device waits for a surface) does nothing.</summary>
+    /// <exception cref="GpuDeviceUnavailableException">No device could be created; the next call that needs the device
+    /// tries again.</exception>
+    void Open() { }
 }

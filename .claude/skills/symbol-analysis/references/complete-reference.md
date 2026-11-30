@@ -221,10 +221,8 @@ Output is `path:line:col decl <kind> <qualified name>[ : <base list>]`, sorted b
 path then position, with a `cref` relation under `--doc`. Exit codes are the same
 0/1/2. Verified properties:
 
-- **Inventory counts are outputs, not skill constants.** To establish a
-  regression baseline, run `puck declarations src/Puck.Maths` against the
-  revision under test and retain that run's output with the test evidence.
-  Re-run after either the verb or the tree changes.
+- **Inventory counts are outputs of a run, never constants to quote.** Re-run
+  after either the verb or the tree changes.
 - **One record is one line.** Base lists, parameter lists and crefs are written
   across source lines often enough that this matters. Only the tokens are
   rendered: comments between them are dropped, two tokens the source separated
@@ -268,8 +266,10 @@ The common questions are the table in `SKILL.md`. The rest:
 
 Comment, lock and clone sweeps are `puck scan`. For code metrics, call-graph
 shape, or any other walk the flags do not express, write a
-single-file .NET file-based app in the **session scratchpad** (never in the repo)
-and run it with
+single-file .NET file-based app outside tracked files: the **session scratchpad**
+where the harness lets you write, otherwise your lane scratch
+(`.claude/scratch/<lane>-*`), where the repository's `Directory.Build.props`
+applies and warnings are errors. Run it with
 `dotnet run -c Release -p:NuGetAudit=false <file>.cs -- <args>`. Release is
 required by this repository's machine policy; disabling the audit prevents an
 otherwise package-free probe from failing only because the vulnerability feed
