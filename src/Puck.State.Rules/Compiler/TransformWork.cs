@@ -17,6 +17,16 @@ public static class TransformWork {
     public const long Door = 4L;
     /// <summary>The flat price a generate effect's one emission carries, whatever its source walks.</summary>
     public const long GeneratorFiring = 4_096L;
+    /// <summary>The register operations a constraint solver performs (a mask test, a compare, an add, a queue step) that
+    /// one element operation's price covers. A solver's inner loop touches no arena cell or journal, so it is counted
+    /// in these operations and converted, rounding up; <c>ConstraintSolvers</c> in <c>puck bench kernels</c> measures
+    /// what they cost against the element figure <c>puck bench rules</c> calibrates.</summary>
+    public const long SolverOperationsPerUnit = 32L;
+
+    /// <summary>Returns the element operations a constraint solver's register operations are priced at.</summary>
+    /// <param name="operations">The register operations, at most.</param>
+    /// <returns>The units, rounded up.</returns>
+    public static long SolverOperations(long operations) => ((operations + (SolverOperationsPerUnit - 1L)) / SolverOperationsPerUnit);
 
     // A board cell store records its number and presence lanes; a lattice carries no trait and feeds no derived board.
     private const long BoardEntries = 2L;

@@ -65,5 +65,6 @@ public static partial class RuleCompiler {
 
     private static RuleWork KnapsackWork(RuleCompileContext context, ArenaTransform.SolveKnapsack solve) => solve.CheckOnly
         ? RuleWork.Known(units: 64L + (16L * solve.Groups.Count)) + SolverWrites(context: context, [], solve.Refusal)
-        : RuleWork.Known(units: 2048L + (16L * solve.Budget)) + SolverWrites(context: context, solve.Groups, solve.Optimum, solve.Ties, solve.Refusal);
+        : RuleWork.Known(units: TransformWork.SolverOperations(operations: 2048L +
+            (16L * Math.Min(solve.Budget, solve.Model.SolveWork(capacity: ChoiceKnapsack.MaxCapacity))))) + SolverWrites(context: context, solve.Groups, solve.Optimum, solve.Ties, solve.Refusal);
 }

@@ -72,5 +72,5 @@ public static partial class RuleCompiler {
     // Heap operations are logarithmic in a frontier bounded by the fixed candidate graph.
     private static RuleWork AssignmentWork(RuleCompileContext context, ArenaTransform.SolveAssignment solve) => solve.CheckOnly
         ? RuleWork.Known(units: 64L + (12L * solve.Sources.Count)) + SolverWrites(context: context, [], solve.Refusal)
-        : RuleWork.Known(units: 12_288L + (24L * solve.Budget)) + SolverWrites(context: context, solve.Sources, solve.WorkRow, solve.Optimum, solve.Refusal);
+        : RuleWork.Known(units: TransformWork.SolverOperations(operations: 12_288L + (24L * solve.Budget))) + SolverWrites(context: context, solve.Sources, solve.WorkRow, solve.Optimum, solve.Refusal);
 }
