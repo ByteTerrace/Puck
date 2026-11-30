@@ -385,6 +385,11 @@ camera's own sheet for the part you changed; `puck motion --reproduce` shows
 that a repeat stills the same poses. Add a case by editing
 `worlds/debug/motion.scenarios.json`
 ([the verb](../../../../docs/reference/cli.md#puck-motiontick-pinned-motion-stills-and-contact-sheets)).
+`puck motion` is a windowed GPU run, so it is the lead's: a lane asks for it as
+a verification request. It boots `worlds/debug` unless `--world` names another
+world, and the debug world is not booted while the gallery is the focus
+(AGENTS.md). The `motion` layout lives in `worlds/debug/studio.puck`, which only
+the debug world imports, so no gallery root or lab can run the scenarios yet.
 
 The root shape is the pelvis, so a swing on it carries the whole body; the
 upper body undoes part of it through the torso and helmet, and each thigh's
