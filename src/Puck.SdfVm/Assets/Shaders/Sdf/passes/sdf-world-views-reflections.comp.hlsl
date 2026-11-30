@@ -17,8 +17,9 @@
 // rough surface's blur is the same every frame and adds no noise for the resolve to reject in motion; with it, the air's
 // in-scatter the composite added to that pixel and the history does not hold. A ray that passes in front of everything it
 // crosses and ends over a pixel no mesh covers answers the open sky, as far as its end stands from the screen's edge. A
-// hit's share fades toward the screen's edge, over the last steps of the budget and over the pixels a ray walked behind
-// an occluder before it, so where rays stop answering the volume takes over smoothly rather than at a line.
+// hit's share fades toward the screen's edge and over the pixels a ray walked behind an occluder before it, so where rays
+// stop answering the volume takes over smoothly rather than at a line. A hit is never faded by the reads it took: how many
+// a ray takes follows its alignment to the pyramid's blocks, so such a fade draws the blocks over the reflection.
 // Views blends the records over the irradiance volume's reflection, which still answers whatever leaves the screen, hides
 // behind a nearer face, or belongs to a rough surface.
 #define SDF_VIEWS_REFLECTIONS_PASS
@@ -50,8 +51,6 @@ static const float SdfReflectBehindPixels = 4.0;
 static const float SdfReflectNudge = 0.005;
 // The share of the screen's shorter side over which a hit fades toward the screen's edge.
 static const float SdfReflectEdge = 0.08;
-// The share of the step budget a hit may take at full confidence; past it a hit's share falls to none at the budget's end.
-static const float SdfReflectBudgetFade = 0.75;
 
 // Step zero's sums of the level-two texels the group's lanes hold and the history pixels each sum counts.
 groupshared float4 sdfReflectColorSums[64];
@@ -179,12 +178,11 @@ int sdfReflectEnteredFace(float4 rows[6], ViewportData view, uint viewIndex, Sdf
 }
 // Marches a ray's projected segment, from `start` along `delta` in render pixels, from where it leaves its own pixel,
 // for at most `budget` reads of the pyramid, and returns the share of the segment at which it meets a surface, or -1 for
-// none. `open` says whether the march passed in front of everything to the segment's end, `taken` how many reads it took,
-// and `walked` how many render pixels it walked behind occluders just before the surface it met. A cell of a coarse level
+// none. `open` says whether the march passed in front of everything to the segment's end, and `walked` how many render pixels it walked behind occluders just before the surface it met. A cell of a coarse level
 // the ray stays in front of is skipped whole; a render pixel's own surface is its sample's tangent plane (its visibility
 // record's distance along the pixel's ray and normal), which the ray meets where it crosses that plane from the front
 // inside the pixel. A face turned from the ray is never met: the ray passes in front of it, or behind it.
-float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 start, float2 delta, SdfReflectRay ray, uint budget, out bool open, out uint taken, out float walked) {
+float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 start, float2 delta, SdfReflectRay ray, uint budget, out bool open, out float walked) {
     uint2 dims = passGroup.imageExtent;
     float2 grid = float2(worldViewDims(view));
     SdfReflectDepthBases bases = sdfReflectDepthBases(dims);
@@ -199,7 +197,6 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
     uint level = 0u;
 
     open = false;
-    taken = 0u;
     walked = 0.0;
 
     [loop]
@@ -214,7 +211,6 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
         float leave = min(edges.x, edges.y);
 
         sdfWorkSteps++;
-        taken++;
         if ((level > 0u) && (cellInverse > 0.0)) {
             // A block on one plane the ray stays in front of from where it enters to where it leaves: its gap to the plane
             // is linear across it, so it meets nothing there and leaves whole, though the block's nearest depth (a floor's
@@ -401,9 +397,8 @@ uint4 sdfReflectTrace(SdfPixel p) {
     }
 
     bool open;
-    uint taken;
     float walked;
-    float hitShare = sdfReflectMarch(rows, p.view, p.viewIndex, start, delta, ray, passGroup.reflectionSteps, open, taken, walked);
+    float hitShare = sdfReflectMarch(rows, p.view, p.viewIndex, start, delta, ray, passGroup.reflectionSteps, open, walked);
 
     if (hitShare < 0.0) {
         // A ray that passed in front of everything it crossed and ended over open sky, away from the eye, sees the sky,
@@ -464,15 +459,13 @@ uint4 sdfReflectTrace(SdfPixel p) {
 
     // The history is premultiplied by coverage: what of the footprint no surface covered is the open sky beyond it.
     float2 edge = (min(at, (dims - at)) / (SdfReflectEdge * min(dims.x, dims.y)));
-    float budget = float(max(passGroup.reflectionSteps, 1u));
-    float late = smoothstep((SdfReflectBudgetFade * budget), budget, float(taken));
     // The farther a ray walked behind an occluder before what it met, the likelier the occluder is thicker than taken and
     // hides that surface: its share falls to none where the march gives such a ray up.
     float hidden = smoothstep(0.0, SdfReflectBehindPixels, walked);
     // After a cut the destination colour has only the sample phases its resolve has actually accumulated.
     // Give it those phases' share of the reflection, leaving the rest to the volume until a full period lands.
     float phases = saturate(float(passGroup.historyFrames) / float(SDF_TEMPORAL_PERIOD));
-    float confidence = (phases * glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - late) * (1.0 - hidden));
+    float confidence = (phases * glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - hidden));
     float coverage = saturate(sum.a);
 
     if (!all(isfinite(sum)) || (confidence <= 0.0)) {
