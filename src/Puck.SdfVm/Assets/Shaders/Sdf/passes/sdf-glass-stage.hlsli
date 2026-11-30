@@ -47,13 +47,29 @@
 #include "../shade/sdf-transport.hlsli"
 #include "../frame/sdf-pixel.hlsli"
 #include "sdf-views-probes.hlsli"
-// The glass reflections (passes/sdf-glass-reflections.comp.hlsl) are laid out as the views' records, a cell a uint4.
-uint4 sdfGlassReflectionRecord(uint cell) {
-    uint word = (4u * cell);
+// The glass reflections (passes/sdf-glass-reflections.comp.hlsl) are laid out as the views' records, a cell a uint4, but
+// written this frame only in the tiles holding a slot of the glass pool: a cell of any other tile, which a pane's edge
+// pixel reaches among its nearest cells, holds an earlier frame's record or a fresh buffer's words, and reads as none.
+uint sdfViewsReflectionCell(uint2 cell, uint viewIndex, uint cellEdge);
+uint4 sdfGlassReflectionRecord(uint2 cell, uint viewIndex, uint cellEdge) {
+    uint words;
+    uint stride;
+    uint slot;
+
+    sdfGlassTilesRW.GetDimensions(words, stride);
+
+    uint capacity = sdfGlassTileCapacity(words);
+    uint tile = sdfGlassTileOf(min((cell * cellEdge), (passGroup.imageExtent - 1u)), passGroup.imageExtent);
+
+    if ((tile >= capacity) || !sdfGlassSlotOf(sdfGlassTilesRW[sdfGlassTileSlotWord(capacity, tile)], slot)) {
+        return uint4(0u, 0u, SDF_VISIBILITY_ZERO_NORMAL, 0u);
+    }
+
+    uint word = (4u * sdfViewsReflectionCell(cell, viewIndex, cellEdge));
 
     return uint4(sdfGlassReflectionsRW[word], sdfGlassReflectionsRW[word + 1u], sdfGlassReflectionsRW[word + 2u], sdfGlassReflectionsRW[word + 3u]);
 }
-#define sdfReflectionRecordAt(cell) sdfGlassReflectionRecord(cell)
+#define sdfReflectionRecordAt(cell, viewIndex, cellEdge) sdfGlassReflectionRecord((cell), (viewIndex), (cellEdge))
 #include "sdf-views-reflections.hlsli"
 
 // The pass's detail rows (SdfGlassRecorder.WorkDetails, in its order).

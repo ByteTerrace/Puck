@@ -47,7 +47,7 @@ uint4 sdfViewsReflectionPack(SdfReflectAnswer answer, uint normalWord, float pla
 // The record of a cell, by its index: the views' records, unless the includer reads records of its own laid out alike
 // (the glass shading pass's, passes/sdf-glass-stage.hlsli).
 #if !defined(sdfReflectionRecordAt)
-#define sdfReflectionRecordAt(cell) sdfViewsReflections[(cell)]
+#define sdfReflectionRecordAt(cell, viewIndex, cellEdge) sdfViewsReflections[sdfViewsReflectionCell((cell), (viewIndex), (cellEdge))]
 #endif
 
 // What the reflection records answer at a pixel: the shares of the reflection the colour the rays reached (`hit`) and the
@@ -112,7 +112,7 @@ SdfViewsScreenRead sdfViewsScreenRead(SdfPixel p, float3 surfacePoint, float3 no
             continue;
         }
 
-        uint4 record = sdfReflectionRecordAt(sdfViewsReflectionCell(uint2(cell), p.viewIndex, cellEdge));
+        uint4 record = sdfReflectionRecordAt(uint2(cell), p.viewIndex, cellEdge);
 
         if (record.z == SDF_VISIBILITY_ZERO_NORMAL) {
             continue;
