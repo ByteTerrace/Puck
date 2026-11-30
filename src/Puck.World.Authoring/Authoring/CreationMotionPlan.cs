@@ -38,6 +38,7 @@ public sealed class CreationMotionPlan {
             }
         }
         Owners = owners.ToArray();
+        Pieces = CreationPieceSlots.Of(owners: Owners, parents: parents, shapes: shapes, shapeSlots: ShapeSlots);
         if ((document.Noise is not null) && (Owners.Length > 0)) {
             throw new ArgumentException(message: "Noise relief requires every shape to ride the creation root; independently moving parts cannot share its field.", paramName: nameof(document));
         }
@@ -146,6 +147,8 @@ public sealed class CreationMotionPlan {
     public int[] ShapeSlots { get; }
     /// <summary>Gets the independently moving shapes in slot order.</summary>
     public int[] Owners { get; }
+    /// <summary>Gets the creation's separable pieces by slot: their layers, detaching lanes and the tree they hang in.</summary>
+    public CreationPieceSlots Pieces { get; }
     /// <summary>Gets the presentation document with rejected seams partitioned by motion owner.</summary>
     public CreationDocument RenderDocument { get; }
     /// <summary>Gets the root plus independently moving part count.</summary>

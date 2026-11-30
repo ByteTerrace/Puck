@@ -99,6 +99,9 @@ let bellGroup = 72
 // Wear is a faint floor on a pristine suit: its coverage stays under the primer's threshold except at the tightest
 // edges, where pale primer shows first, then the dark alloy.
 let plateWear = 0
+// The body lane carrying the bell suit's armour damage (the moth-bell look's lane 0 in moth.puck): it chips the plates
+// through their weathering and knocks pieces off at their thresholds.
+let armourDamageLane = 0
 let lilacUndercoat = [
   { threshold: 0.2, surface { color: "#C9B4CB", roughness: 0.6, metal: 0.05 } }
   { threshold: 0.38, surface { color: "#51525C", roughness: 0.52, metal: 0.55 } }
@@ -456,7 +459,8 @@ template mothLimbs(side, isRight, scout, bell) {
       group: upperArmGroup(isRight)
       parent: $"upperArm-{side}"
       exponent: 2.5
-      piece: true
+      // The pauldrons go first, and at the second step of armour damage.
+      piece { layer: 0, lane: armourDamageLane, at: 2 }
     }
   } else {
     shape Prism $"shoulderSlab-{side}" {
@@ -598,7 +602,7 @@ template mothLimbs(side, isRight, scout, bell) {
     group: forearmGroup(isRight)
     parent: $"forearm-{side}"
     exponent: 3.6
-    piece: bell
+    if bell { piece { layer: 1, lane: armourDamageLane, at: 3 } }
   }
 
   // The gauntlet's open mouth at the wrist: on a suit whose gauntlet is a piece it rides the gauntlet, so the cut and the
@@ -762,9 +766,10 @@ template mothLimbs(side, isRight, scout, bell) {
       group: thighGroup(isRight)
       parent: $"thigh-{side}"
       exponent: 3
-      piece: true
+      piece { layer: 2, lane: armourDamageLane, at: 4 }
     }
 
+    // The ivory plate rides the thigh plate off and parts from it in flight.
     shape Superellipsoid $"thighPlateLower-{side}" {
       id: 2102 + isRight * 20
       position: mirrorX(isRight, [-0.21, 0.85, -0.105])
@@ -774,6 +779,7 @@ template mothLimbs(side, isRight, scout, bell) {
       group: thighGroup(isRight)
       parent: $"thighPlate-{side}"
       exponent: 2.6
+      piece { layer: 3 }
     }
 
     shape Box $"thighLight-{side}" {
@@ -847,7 +853,7 @@ template mothLimbs(side, isRight, scout, bell) {
     material: skin
     group: thighGroup(isRight)
     parent: $"thigh-{side}"
-    piece: bell
+    if bell { piece { layer: 2 } }
     profile {
       kind: "Convex"
       vertices [
@@ -1489,7 +1495,7 @@ template bellJetpack() {
     group: bellGroup
     parent: "torso"
     exponent: 2.3
-    piece: true
+    piece { layer: 0, lane: armourDamageLane, at: 4 }
     // It sways back a little as flight mode deploys the pack and rolls with a banking turn, about the yoke.
     swings [
       swing("wings", [-1, 0, 0], 0.08, bellPivot) with { wave: "linear", phase: 0 }
@@ -2137,7 +2143,7 @@ prototypes {
         material: violet
         group: pelvisGroup
         parent: "pelvis"
-        piece: bell
+        if bell { piece { layer: 2 } }
         profile {
           kind: "Convex"
           vertices [[-1, 1], [1, 1], [0.85, 0.2], [0.3, -1], [-0.3, -1], [-0.85, 0.2]]
@@ -2154,7 +2160,7 @@ prototypes {
         group: pelvisGroup
         parent: "pelvis"
         exponent: softness
-        piece: bell
+        if bell { piece { layer: 1 } }
       }
 
       shape Prism "beltClasp" {
@@ -2224,7 +2230,8 @@ prototypes {
           material: chestArmor
           group: torsoGroup
           parent: "torso"
-          piece: true
+          // The chest plate comes off carrying its waist plates, which part from it in flight.
+          piece { layer: 1, lane: armourDamageLane, at: 3 }
           profile {
             kind: "Convex"
             vertices [[-0.75, 1], [0.75, 1], [1, 0.45], [0.8, -0.55], [0.35, -1], [-0.35, -1], [-0.8, -0.55], [-1, 0.45]]
@@ -2246,6 +2253,8 @@ prototypes {
             material: plainIvory
             group: torsoGroup
             parent: "chestPlate"
+            // The first armour damage knocks the waist plates off the chest plate.
+            piece { layer: 2, lane: armourDamageLane, at: 1 }
             profile { kind: "Convex", vertices [[-1, 1], [1, 1], [0.85, -1], [-0.85, -1]], cornerRadius: 0.2 }
             rounding: 0.01
           }
@@ -2377,7 +2386,8 @@ prototypes {
           group: hoodGroup
           parent: "helmet"
           exponent: softness
-          piece: true
+          // The hood comes off last, and only at the heaviest armour damage.
+          piece { layer: 3, lane: armourDamageLane, at: 5 }
         }
       }
 

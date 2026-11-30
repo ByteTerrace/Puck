@@ -231,6 +231,16 @@
                   "title": "WorldFormSwitch"
                 },
                 "default": null
+              },
+              "detach": {
+                "$ref": "./common.schema.json#/$defs/WorldFormEffect",
+                "description": "What plays as a piece comes off by its lane while the look is worn (a creation shape\u0027s piece with a lane), outside any form change: played in pieces on that piece and what hangs from it. null takes the piece off at once.",
+                "default": null
+              },
+              "attach": {
+                "$ref": "./common.schema.json#/$defs/WorldFormEffect",
+                "description": "What plays as such a piece goes back on, played in pieces the same way; null puts it back at once.",
+                "default": null
               }
             },
             "additionalProperties": false,

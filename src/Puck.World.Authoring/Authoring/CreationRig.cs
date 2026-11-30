@@ -638,7 +638,7 @@ public sealed class CreationRig {
             }
             if (terms.Count > termStarts[index]) { writers[index] |= CreationRigWriters.Term; }
             if (FramesMove(document: document, shape: shape)) { writers[index] |= CreationRigWriters.Frame; }
-            if (shape.Piece == true) { writers[index] |= CreationRigWriters.Piece; }
+            if (shape.Piece is not null) { writers[index] |= CreationRigWriters.Piece; }
         }
         termStarts[shapes.Count] = terms.Count;
 

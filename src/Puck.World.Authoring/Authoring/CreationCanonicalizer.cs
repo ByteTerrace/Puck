@@ -2251,7 +2251,7 @@ public static partial class CreationCanonicalizer {
         if (shape.Panel is not null) { yield return "panel"; }
         if (shape.Trims is { Count: > 0 }) { yield return "trims"; }
         if (shape.Detail == true) { yield return "detail"; }
-        if (shape.Piece == true) { yield return "piece"; }
+        if (shape.Piece is not null) { yield return "piece"; }
         if (shape.Flare is not null) { yield return "flare"; }
         if (shape.Bumps is { Count: > 0 }) { yield return "bumps"; }
         if (shape.Shear is not null) { yield return "shear"; }
@@ -2673,6 +2673,16 @@ public static partial class CreationCanonicalizer {
             ValidateGlassShape(document: document, errors: errors, index: i, shape: shape, shapes: document.Shapes!);
             if ((shape.Exponent is { } exponent) && ((shape.Type != SdfSolidPrimitive.Superellipsoid) || !float.IsFinite(f: exponent) || (exponent < SdfProgramBuilder.MinSuperellipsoidExponent) || (exponent > SdfProgramBuilder.MaxSuperellipsoidExponent))) {
                 errors.Add(item: new(Message: $"exponent requires Superellipsoid and a finite value in [{SdfProgramBuilder.MinSuperellipsoidExponent}, {SdfProgramBuilder.MaxSuperellipsoidExponent}].", Path: $"shapes[{i}].exponent"));
+            }
+            if (shape.Piece is { } piece) {
+                if ((piece.Layer is { } layer) && ((layer < 0) || (layer > ShapePieceDocument.MaxLayer))) {
+                    errors.Add(item: new(Message: $"piece layer must be in [0, {ShapePieceDocument.MaxLayer}].", Path: $"shapes[{i}].piece.layer"));
+                }
+                if ((piece.Lane is null) != (piece.At is null)) {
+                    errors.Add(item: new(Message: "piece lane and at are written together: the lane detaches the piece while it reads at or above at.", Path: $"shapes[{i}].piece"));
+                } else if ((piece.Lane is { } lane) && (!SdfLanes.IsSlotLane(lane: lane) || !float.IsFinite(f: piece.At!.Value))) {
+                    errors.Add(item: new(Message: "piece lane must be a body lane in [0, 3] and at a finite value.", Path: $"shapes[{i}].piece"));
+                }
             }
             if (
                 (shape.Blend is { } blend) &&

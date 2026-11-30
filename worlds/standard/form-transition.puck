@@ -25,7 +25,13 @@
 //   pieces   the form part by part: each moving part of the outgoing form is launched off with a seeded impulse, tumbles,
 //            bounces off the world's real floors and walls and dissolves where it lies; each part of the incoming form
 //            materializes a reach out from its place, flies in along an arc and overshoots as it locks on (formShed,
-//            formAssemble; formPieces pairs them)
+//            formAssemble; formPieces pairs them). A creation that declares pieces (a shape's `piece`) flies only those,
+//            outermost layer first, each riding the piece above it until its own layer comes due, so a plate leaves
+//            still riding its pauldron and parts from it in flight; assembly lands them in the reverse order. A piece
+//            with a lane also comes off on its own while its lane reads at or above its step (`detach`, `attach`)
+//
+// The layers: a shed sends the next layer a little under a fifth of a second after the one before, so each layer reads
+// as its own wave before the last has landed; an assembly a little faster, since it has the whole suit to build.
 //
 // The values: an edge the colour of a cold arc light at about the luminance of a lit sign, so it reads under the noon sun
 // and blooms at night; motes a centimetre across, a little brighter, living about half a second; a front roughened by a
@@ -74,7 +80,7 @@ function formMaterialize(seconds = 0.9, delay = 0.15, color = formTransitionColo
 
 // The outgoing form's moving parts blown off: each launched out and up from the body, tumbling, bouncing off what it
 // strikes, and dissolving into motes once it has flown.
-function formShed(color = formTransitionColor, speed = 2.6, spin = 7, motes = 220) = {
+function formShed(color = formTransitionColor, speed = 2.6, spin = 7, motes = 220, layers = 0.18) = {
   pieces: true
   seconds: 0.35
   direction: [0, -1, 0]
@@ -97,10 +103,11 @@ function formShed(color = formTransitionColor, speed = 2.6, spin = 7, motes = 22
   pieceBounce: 0.35
   pieceSeconds: 0.7
   pieceStagger: 0.12
+  pieceLayerSeconds: layers
 }
 
 // The incoming form's moving parts flown on: each materializing a reach out from its place and locking into it.
-function formAssemble(color = formTransitionColor, reach = 0.6, motes = 160) = {
+function formAssemble(color = formTransitionColor, reach = 0.6, motes = 160, layers = 0.15) = {
   pieces: true
   seconds: 0.25
   delay: 0.1
@@ -120,6 +127,7 @@ function formAssemble(color = formTransitionColor, reach = 0.6, motes = 160) = {
   pieceReach: reach
   pieceSeconds: 0.45
   pieceStagger: 0.3
+  pieceLayerSeconds: layers
 }
 
 // A look's transition in the motes family: dissolve out, materialize in.
@@ -128,10 +136,13 @@ function formMotes(color = formTransitionColor) = {
   leave: formDissolve(color: color)
 }
 
-// A look's transition in the pieces family: shed out, assemble in.
+// A look's transition in the pieces family: shed out, assemble in, and a piece its lane knocks off flown off and flown
+// back the same way.
 function formPieces(color = formTransitionColor) = {
   arrive: formAssemble(color: color)
   leave: formShed(color: color)
+  detach: formShed(color: color)
+  attach: formAssemble(color: color)
 }
 
 // A net parting (a net facet's `opening.effect`, WorldNetOpening): a ring of light that grows out from the opening's centre

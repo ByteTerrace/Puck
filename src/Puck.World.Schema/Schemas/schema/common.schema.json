@@ -10505,6 +10505,11 @@
           "type": "number",
           "default": 0
         },
+        "pieceLayerSeconds": {
+          "description": "How long after one layer of pieces starts the next does, seconds: a shed launches a creation\u0027s outermost layer first, an assembly lands its innermost first. Zero starts every layer together.",
+          "type": "number",
+          "default": 0
+        },
         "totalSeconds": {
           "description": "Gets the longest any part of the effect plays from the switch, seconds: its delay, its staggered pieces\u0027 flights and its sweep, and the last motes\u0027 lives after it; a form is let go once this has passed.",
           "type": "number"
@@ -13682,6 +13687,42 @@
         "Face": "A box\u0027s face (its local \u002BZ, the face its half-extents along X and Y span; a box turned a half turn about up faces its creation\u0027s front) lights what stands before it as a screen\u0027s face does."
       }
     },
+    "ShapePieceDocument": {
+      "description": "A separable piece (Piece): a rigid part that owns a transform slot of its own, following its parent\u0027s motion exactly while it is attached, so it and the shapes hanging from it mesh once and come off as one part. Pieces nest along the Parent chain: a piece rides the nearest piece above it, or the body when none is, and a shape that is not a piece rides the nearest piece above it as part of that piece. A form played in pieces sheds the creation\u0027s pieces layer by layer and assembles them in the reverse order. A piece rides whatever it is attached to until its own layer comes due, so a plate on a pauldron flies off still riding the pauldron when its layer is later, and leaves the pauldron on the body when its layer is earlier. A piece with a Lane also comes off on its own, outside any form change, while that lane reads at or above At, and goes back on when it falls below: the author maps any state (damage, a pose, a toggle) onto the lane in the look\u0027s lane expressions. Presentation only: nothing reaches state.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "layer": {
+          "description": "The piece\u0027s layer, in [0, MaxLayer] (null = 0): a shed launches layer 0 first and each later layer the effect\u0027s pieceLayerSeconds after the one before; an assembly lands the highest layer first.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "lane": {
+          "description": "The body render lane (IsSlotLane; a world lane is the same for every body, so it cannot take one body\u0027s plate off) that detaches the piece while it reads at or above At (null = the piece comes off only with its form). Admitted only with At.",
+          "type": [
+            "integer",
+            "null",
+            "string"
+          ],
+          "default": null
+        },
+        "at": {
+          "description": "The lane value at and above which the piece is off; finite. Admitted only with Lane.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "title": "ShapePieceDocument"
+    },
     "ShapeDocument": {
       "description": "The persisted form of a placed shape. Position and Rotation are in the creation\u0027s frame, the engine\u0027s own (\u002BY up, \u2212Z the creation\u0027s front, \u002BX its right), and Scale is the primitive\u0027s size directly: see CreationGeometry\u0027s unit table.",
       "type": [
@@ -13950,11 +13991,8 @@
           "default": null
         },
         "piece": {
-          "description": "Whether the shape is a separable piece (null = false): it owns a transform slot of its own that follows its parent\u0027s motion exactly (Piece), so it and the shapes hanging from it mesh once and move as one rigid part apart from the bone they ride. A form played in pieces flies only a creation\u0027s pieces when it declares any, and draws everything else whole: armour comes off a body without the body coming apart.",
-          "type": [
-            "boolean",
-            "null"
-          ],
+          "$ref": "#/$defs/ShapePieceDocument",
+          "description": "The shape as a separable piece (null = not one) \u2014 see ShapePieceDocument: it owns a transform slot of its own that follows its parent\u0027s motion exactly (Piece), so it and the shapes hanging from it mesh once and come off as one rigid part. A form played in pieces flies only a creation\u0027s pieces when it declares any, layer by layer, and draws everything else whole: armour comes off a body without the body coming apart.",
           "default": null
         }
       },

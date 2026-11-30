@@ -6,6 +6,8 @@ public static partial class WorldDefinitionValidator {
         if (transition is null) { return; }
         ValidateFormEffect(effect: transition.Arrive, path: $"{path}.arrive", errors: errors);
         ValidateFormEffect(effect: transition.Leave, path: $"{path}.leave", errors: errors);
+        ValidateFormEffect(effect: transition.Detach, path: $"{path}.detach", errors: errors);
+        ValidateFormEffect(effect: transition.Attach, path: $"{path}.attach", errors: errors);
         for (var index = 0; (index < (transition.Switches?.Count ?? 0)); index++) {
             var change = transition.Switches![index];
             var at = $"{path}.switches[{index}]";
@@ -27,7 +29,7 @@ public static partial class WorldDefinitionValidator {
             (effect.Delay, ".delay"), (effect.EdgeLuminance, ".edgeLuminance"), (effect.EdgeWidth, ".edgeWidth"), (effect.Roughness, ".roughness"),
             (effect.MoteLuminance, ".moteLuminance"), (effect.MoteSize, ".moteSize"), (effect.MoteSeconds, ".moteSeconds"), (effect.MoteSpeed, ".moteSpeed"),
             (effect.PieceSpeed, ".pieceSpeed"), (effect.PieceSpin, ".pieceSpin"), (effect.PieceGravity, ".pieceGravity"), (effect.PieceReach, ".pieceReach"),
-            (effect.PieceSeconds, ".pieceSeconds"), (effect.PieceStagger, ".pieceStagger"),
+            (effect.PieceSeconds, ".pieceSeconds"), (effect.PieceStagger, ".pieceStagger"), (effect.PieceLayerSeconds, ".pieceLayerSeconds"),
         ]) {
             RequireNonNegative(value: value, name: new Subject(Member: member, Path: path), errors: errors);
         }
