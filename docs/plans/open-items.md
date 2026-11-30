@@ -249,14 +249,16 @@ form): no `[sdf.mesh-bake] start` line and no program build per swap
 count unchanged), `world.residency` `forms-handed` one more per swap, and frame
 times at the bar through the cycle. The cost to read beside it: the dormant
 forms' groups and bytes on `world.residency`'s forms line, and the rest pose
-the dormant forms write while the body moves. Still open: a swap frame whose
-start (`host.frames` `begin`) blocks for about 94 ms, with the pacer's wait as
-long after it, while the frame thread's own work stays about 1 ms. `begin`
-prints its memory service's parts now, so one reading splits a frame-thread
-memory call (the device reservation, a pressure trim) from GPU back-pressure;
-the Direct3D 12 reservation moves only by whole granules, so a draw-record
-growth during a hand-over no longer calls it. If the wait is GPU back-pressure,
-`world.gpu-timing` across the hand-over names the pass and its clock.
+the dormant forms write while the body moves. Still open: one GPU stall of
+about 185 ms at a fixed iteration about 25 s into a Moth lab session
+(`host.frames` `begin` about 85 ms with every memory part zero, then the pacer's
+wait about 99 ms), not tied to a swap. The two causes the code allows at a fixed
+point now name themselves on stderr: a view's graph rebuilt at a lower render
+ceiling once it has stood below the allocation for 600 frames
+(`[world.render] allocation-shrink`, `SdfWorldPasses`' `AllocationShrinkFrames`,
+which `world.render-scale auto` sets off by lowering a native view's ceiling to
+the three-quarter tier), and a residency parked after
+`SdfWorldResidency.IdleParkSeconds` unobserved (`[sdf.residency] park`).
 
 **Engine flaws seen this round, still open:** the gallery entrance's haze, the
 blocky reflection inside its doorway and a floating black blob seen through
