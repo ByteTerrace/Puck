@@ -66,7 +66,6 @@ public sealed partial class WorldCreationInstances {
     // publishing its bands, and ends the plays that finished. Runs once a pack, after the pool's slots are written.
     private void StepFormTransitions(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, float deltaSeconds) {
         m_formClock += Math.Max(val1: deltaSeconds, val2: 0f);
-        m_detachBodies.Clear();
         foreach (var body in m_formBodies) {
             if (!TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var namedIndex)) { continue; }
 
@@ -88,7 +87,6 @@ public sealed partial class WorldCreationInstances {
                 }
             }
             m_formDrawn[body] = drawn;
-            if (drawn.Motion.Pieces.Detaches) { m_detachBodies.Add(item: (drawn, drawnIndex)); }
         }
         foreach (var body in m_formDrawn.Keys.Where(predicate: body => !m_formBodies.Contains(item: body) && !TryFindBody(bodyIndex: body, live: out _, poolIndex: out _)).ToArray()) {
             _ = m_formDrawn.Remove(key: body);

@@ -311,6 +311,23 @@ special case. A shape carrying `domain` folds may not also carry a swing or
 slide. Details, caps, every refusal, and the Moth's driver map are in
 `references/rig.md`.
 
+Armour that comes off a body is a `piece { layer: n, lane: k, at: v }`
+(`ShapePieceDocument`). A piece owns a slot and follows its parent exactly.
+Shapes hanging from it come off with it, and pieces nest along `parent`, so a
+plate on a pauldron is a piece under a piece. A form played in pieces flies
+only the pieces:
+- A shed takes layer 0 first and each later layer the effect's
+  `pieceLayerSeconds` later; an assembly lands the highest layer first.
+- A piece rides its parent until its own layer comes due, so it parts from the
+  parent in flight.
+
+`lane`/`at` take a piece off on its own while that body lane reads at or above
+`at`, played with the look's transition `detach`/`attach`. Map damage or a
+toggle onto the lane in the look's lane expressions, as the bell suit's
+`armourDamage` does. Every piece is one more slot and bake group, so mark only
+parts that really separate. A piece never needs a sculpt change: the body under
+it is whatever is not a piece.
+
 A relief takes `masks`, regions drawn with shapes that scale its displacement down
 (`CreationReliefMaskDocument`: `fade`, `start`, `inside`, `outside`, `shapes`): with `inside: 0` the relief is exactly
 zero on and inside a region, so a carve or pad that is also its own region keeps its authored surface, in the bake and

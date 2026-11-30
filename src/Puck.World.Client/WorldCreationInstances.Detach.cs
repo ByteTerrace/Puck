@@ -29,13 +29,19 @@ public sealed partial class WorldCreationInstances {
         public required bool[] Moves;
     }
 
-    // The drawn forms this pack found whose creations declare a piece with a lane, and each one's state.
+    // The bodies' drawn worn forms this pack found whose creations declare a piece with a lane, and each one's state.
     private readonly List<(Registration Live, int Index)> m_detachBodies = [];
     private readonly Dictionary<Registration, DetachState> m_detaches = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly List<Registration> m_detachGone = [];
 
     // Reads each drawn form's off set, begins the plays a crossing owes, steps them, and hides what is off and unmoved.
     private void StepDetaches(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, float deltaSeconds) {
+        // Every body's worn form while it is drawn, not only the bodies a form change keeps a second form for.
+        m_detachBodies.Clear();
+        for (var body = 0; (body < m_bodySlots.Length); body++) {
+            if ((m_bodySlots[body] <= 0) || !TryFindBody(bodyIndex: body, live: out var worn, poolIndex: out var wornIndex)) { continue; }
+            if ((worn.Form?.Drawn != false) && worn.Motion.Pieces.Detaches) { m_detachBodies.Add(item: (worn, wornIndex)); }
+        }
         m_detachGone.Clear();
         foreach (var live in m_detaches.Keys) {
             if (!m_detachBodies.Exists(match: entry => ReferenceEquals(objA: entry.Live, objB: live))) { m_detachGone.Add(item: live); }
