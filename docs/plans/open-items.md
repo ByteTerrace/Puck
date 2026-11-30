@@ -68,9 +68,11 @@ Two rulings from the last session lead the queue below:
 **Lanes on the lead machine** (AGENTS.md):
 - At most two Claude lanes and two non-Claude lanes at a time.
 - The non-Claude lanes go to Codex (Sol; never Astra) and Antigravity in turn.
-  Launch them with `.claude/scratch/codex-lane.sh` and `agy-lane.sh`
-  (`<lane> <worktree> <model> <effort>`), from a worktree the lead creates
-  under `.tmp/wt/`, with the brief at `<worktree>/.claude/scratch/brief.md`.
+  Launch them as [orchestration](../../.claude/skills/orchestration/SKILL.md#codex-lanes)
+  describes, from a worktree the lead creates under `.tmp/wt/`, with the
+  brief in that worktree's scratch folder. The previous lead's local launch
+  scripts (`codex-lane.sh`, `agy-lane.sh`, taking `<lane> <worktree> <model>
+  <effort>`) sit in the main checkout's scratch folder.
 - An Antigravity lane that has written no code after about 15 minutes is
   stopped (the owner's direction: they can loop and burn tokens).
 - Fast-forward the main checkout to `lead/next` before launching any lane:
