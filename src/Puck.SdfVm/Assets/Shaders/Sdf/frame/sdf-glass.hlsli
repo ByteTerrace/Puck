@@ -276,27 +276,13 @@ bool sdfGlassClaimTile(uint tile, uint2 extent, out uint slot) {
     sdfGlassTilesRW[slotWord] = SdfGlassSlotRefused;
     return false;
 }
-// The slot of a render pixel's tile, claimed once a wave for each tile its lanes share (sdfGlassClaimTile), so a wave that
-// spans several tiles claims each of them once. The caller excludes helper lanes.
+// The slot of a render pixel's tile, which the lane claims for itself (sdfGlassClaimTile): every claimant of one tile stops
+// at the same slot whatever order the lanes and waves arrive in, and a lane whose tile a claimant already holds reads its
+// slot word and takes no atomic. No lane takes its slot from another: a wave op that reads a value out of a branch only
+// some lanes took sees it only once those lanes reconverge, which neither DXIL nor SPIR-V promises, so a broadcast slot
+// could reach a lane as another's or as none. The caller excludes helper lanes.
 bool sdfGlassClaimSlot(uint2 pixel, uint2 extent, out uint slot) {
-    uint tile = sdfGlassTileOf(pixel, extent);
-    bool held = false;
-
-    slot = 0u;
-    [loop] for (;;) {
-        if (tile == WaveReadLaneFirst(tile)) {
-            uint claimed = 0u;
-            uint granted = 0u;
-
-            if (WaveIsFirstLane()) {
-                granted = (sdfGlassClaimTile(tile, extent, claimed) ? 1u : 0u);
-            }
-            slot = WaveReadLaneFirst(claimed);
-            held = (WaveReadLaneFirst(granted) != 0u);
-            break;
-        }
-    }
-    return held;
+    return sdfGlassClaimTile(sdfGlassTileOf(pixel, extent), extent, slot);
 }
 // Writes one crossing to a render pixel's sums, claiming its tile's slot first, in the form the head of this file names:
 // from the opaque hit where `relative` (a draw no ray starts inside, or one a portal plane cuts), from the near plane
