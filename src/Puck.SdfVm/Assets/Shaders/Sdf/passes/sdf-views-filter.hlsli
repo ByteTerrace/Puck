@@ -591,16 +591,21 @@ void sdfViewsFilterUnpack(uint2 words, out float ambient, out float4 shadows) {
 // header of each bin's tile count, the bin's first entry in the tile list, the scatter's cursor (SDF_SHADE_BINS words
 // each) and the view's light-index pool cursor; then each tile's program mask; then the tile list, every bin's tiles
 // together in bin order; then each tile's depth-cluster headers and occluder mask, SDF_SHADE_TILE_CLUSTER_WORDS words a
-// tile (sdf-views-lights.hlsli); then each tile's traced-light shares, SDF_SHADE_TILE_SHARE_WORDS words a tile; and last
-// the view's cluster light-index pool, SDF_SHADE_TILE_LIGHT_POOL_WORDS words a tile. Bin zero holds the tiles no pixel
-// of which has a program, which the plain kernel shades; bin one every other tile, which the frame's shading selection
-// shades.
+// tile (sdf-views-lights.hlsli); then each tile's traced-light shares, SDF_SHADE_TILE_SHARE_WORDS words a tile. Past
+// every view's block lie the views' cluster light-index pools, one share each of what the buffer holds there, whose
+// words the host fits to what the filter pass's cursor last asked for (SdfShadeLightPool): the cursor counts every word
+// a tile asks for, those past the pool included, and a tile whose lists do not fit stores none and walks the view's
+// whole light table (SdfShadeTileUnpooled). Bin zero holds the tiles no pixel of which has a program, which the plain
+// kernel shades; bin one every other tile, which the frame's shading selection shades.
 static const uint SdfShadeCountWord = 0u;
 static const uint SdfShadeOffsetWord = SDF_SHADE_BINS;
 static const uint SdfShadeCursorWord = (2u * SDF_SHADE_BINS);
-static const uint SdfShadeLightPoolCursorWord = (3u * SDF_SHADE_BINS);
+static const uint SdfShadeLightPoolCursorWord = SDF_SHADE_LIGHT_POOL_CURSOR_WORD;
 static const uint SdfShadeBinPlain = 0u;
 static const uint SdfShadeBinShaded = 1u;
+// A cluster count that says the tile's lists found no room in the pool: its pixels walk the view's whole light table
+// (sdfViewLightList), which leaves out no light the lists would hold.
+static const uint SdfShadeTileUnpooled = 0xFFFFFFFFu;
 
 uint sdfShadeTilesAcross() {
     return ((passGroup.imageExtent.x + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE);
@@ -608,8 +613,13 @@ uint sdfShadeTilesAcross() {
 uint sdfShadeTileCount() {
     return (sdfShadeTilesAcross() * ((passGroup.imageExtent.y + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE));
 }
+// The words of one view's block, its pool aside. KEEP IN SYNC with SdfWorldPackage.ShadeBinsViewWords, by which the filter
+// pass's recorder clears the blocks.
+uint sdfShadeViewWords() {
+    return (SDF_SHADE_TILE_HEADER_WORDS + (((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()));
+}
 uint sdfShadeBinsBase(uint viewIndex) {
-    return (viewIndex * (SDF_SHADE_TILE_HEADER_WORDS + ((((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) + SDF_SHADE_TILE_LIGHT_POOL_WORDS) * sdfShadeTileCount())));
+    return (viewIndex * sdfShadeViewWords());
 }
 uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
     return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + tile);
@@ -627,13 +637,18 @@ uint sdfShadeTileSharesWord(uint viewIndex, uint tile) {
     return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + ((2u + SDF_SHADE_TILE_CLUSTER_WORDS) * sdfShadeTileCount()))
         + (SDF_SHADE_TILE_SHARE_WORDS * tile));
 }
-// The first word and word capacity of a view's cluster light-index pool, after every tile's traced-light shares.
-uint sdfShadeLightPoolBase(uint viewIndex) {
-    return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS)
-        + (((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()));
+// The word capacity of each view's cluster light-index pool in shade bins of `bufferWords` words: an equal share of what
+// they hold past every view's block, which the host sized for the pool it fitted (SdfShadeLightPool), and the first word
+// of a view's pool. Only the filter pass, which allocates from the pool and stores each tile's lists as absolute words in
+// its cluster header, reads them.
+uint sdfShadeLightPoolCapacity(uint bufferWords) {
+    uint views = max(passGroup.viewportCount, 1u);
+    uint blocks = (views * sdfShadeViewWords());
+
+    return ((bufferWords > blocks) ? ((bufferWords - blocks) / views) : 0u);
 }
-uint sdfShadeLightPoolCapacity() {
-    return (SDF_SHADE_TILE_LIGHT_POOL_WORDS * sdfShadeTileCount());
+uint sdfShadeLightPoolBase(uint viewIndex, uint capacity) {
+    return ((max(passGroup.viewportCount, 1u) * sdfShadeViewWords()) + (viewIndex * capacity));
 }
 // The tile a pixel lies in, in the row order the bins count tiles in.
 uint sdfShadeTileOf(uint2 pixel) {

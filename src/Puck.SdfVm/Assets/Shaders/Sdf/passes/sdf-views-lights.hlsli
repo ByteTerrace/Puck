@@ -8,7 +8,8 @@
 // One workgroup decides a tile (sdfViewsTileLights): the unsplit views kernels hold the two cluster lists in the tile's
 // group memory (sdf-views-tile.hlsli), and for a binned view the filter pass allocates slices in the view's light-index pool in
 // sdfShadeTiles and writes the nine cluster header words at sdfShadeTileLightsWord; the binned views kernels read them
-// there (SDF_VIEWS_BINNED) with no barrier and no group state of their own.
+// there (SDF_VIEWS_BINNED) with no barrier and no group state of their own. A tile the pool has no room for walks the view's
+// whole light table instead (SdfShadeTileUnpooled), and the host grows the pool to what the tiles asked for.
 //
 // A tile also leaves out a traced ranged light (sdfLightTraces) that every answering probe slot blended by the tile's lit
 // pixels marks completely occluded: a slot's occluded-light list holds every reaching light whose share is zero at a
@@ -29,8 +30,10 @@
 #include "sdf-views-filter.hlsli"
 
 static const uint SdfShadeTileShareHeaderWords = (SDF_SHADE_TILE_SHARED_LIGHTS / 2u);
+// The filter pass's detail rows, in SdfWorldPassRecorder.FilterDetails' order.
 static const uint SdfViewsFilterDroppedDetail = 0u;
 static const uint SdfViewsFilterClustersDetail = 1u;
+static const uint SdfViewsFilterUnpooledDetail = 2u;
 
 #if SDF_SHADE_TILE_CLUSTER_WORDS != 9
 #error A tile's cluster words are near (offset, count), far (offset, count), split depth, and four occluder-mask words.
@@ -54,7 +57,8 @@ void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p) {
 #endif
 }
 // A binned kernel's depth-cluster light list and narrowed occluder mask, as the filter pass stored them for the pixel's
-// tile and ray distance `t`.
+// tile and ray distance `t`; the view's whole table for a tile whose lists found no room in the pool
+// (SdfShadeTileUnpooled), under the same mask, which the tile narrowed by every light its lists keep.
 SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfacePoint, float t) {
     SdfLightList list = sdfViewLightList();
 
@@ -66,10 +70,13 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     uint word = sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel));
     float split = asfloat(sdfShadeTiles[word + 4u]);
     bool farCluster = (max(t, 0.0) > split);
+    uint count = sdfShadeTiles[word + (farCluster ? 3u : 1u)];
 
-    list.offset = sdfShadeTiles[word + (farCluster ? 2u : 0u)];
-    list.count = sdfShadeTiles[word + (farCluster ? 3u : 1u)];
-    list.direct = 0u;
+    if (count != SdfShadeTileUnpooled) {
+        list.offset = sdfShadeTiles[word + (farCluster ? 2u : 0u)];
+        list.count = count;
+        list.direct = 0u;
+    }
     list.occluders = uint4(sdfShadeTiles[word + 5u], sdfShadeTiles[word + 6u], sdfShadeTiles[word + 7u], sdfShadeTiles[word + 8u]);
 #endif
     return list;
@@ -499,30 +506,37 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint poolCap = sdfShadeLightPoolCapacity();
-    uint poolBase = sdfShadeLightPoolBase(p.viewIndex);
-    uint poolOffset = sdfViewsPoolOffset;
-    uint avail = ((poolOffset < poolCap) ? (poolCap - poolOffset) : 0u);
-    uint nearStored = min(nearBuffered, avail);
-    uint farStored = min(farBuffered, (avail - nearStored));
-    uint nearPoolWord = (poolBase + poolOffset);
-    uint farPoolWord = (nearPoolWord + nearStored);
+    uint bufferWords;
+    uint bufferStride;
 
-    [loop]
-    for (uint i = lane; (i < nearStored); i += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-        sdfShadeTilesRW[nearPoolWord + i] = (SDF_CLUSTER_LIGHTS_BUFFER[i] >> 1u);
-    }
-    [loop]
-    for (uint j = lane; (j < farStored); j += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-        sdfShadeTilesRW[farPoolWord + j] = (SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + j] >> 1u);
+    sdfShadeTilesRW.GetDimensions(bufferWords, bufferStride);
+
+    // A tile holds both its lists or neither. The cursor has counted the tile's words either way, so the host fits the
+    // pool to every word its tiles asked for (SdfShadeLightPool), and a tile past the pool walks the view's whole light
+    // table this frame rather than losing any light its lists keep.
+    uint poolCap = sdfShadeLightPoolCapacity(bufferWords);
+    uint poolOffset = sdfViewsPoolOffset;
+    bool pooled = ((poolOffset <= poolCap) && (totalBuffered <= (poolCap - poolOffset)));
+    uint nearPoolWord = (sdfShadeLightPoolBase(p.viewIndex, poolCap) + poolOffset);
+    uint farPoolWord = (nearPoolWord + nearBuffered);
+
+    if (pooled) {
+        [loop]
+        for (uint i = lane; (i < nearBuffered); i += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+            sdfShadeTilesRW[nearPoolWord + i] = (SDF_CLUSTER_LIGHTS_BUFFER[i] >> 1u);
+        }
+        [loop]
+        for (uint j = lane; (j < farBuffered); j += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+            sdfShadeTilesRW[farPoolWord + j] = (SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + j] >> 1u);
+        }
     }
     if (lane == 0u) {
         uint word = sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel));
 
-        sdfShadeTilesRW[word] = nearPoolWord;
-        sdfShadeTilesRW[word + 1u] = nearStored;
-        sdfShadeTilesRW[word + 2u] = farPoolWord;
-        sdfShadeTilesRW[word + 3u] = farStored;
+        sdfShadeTilesRW[word] = (pooled ? nearPoolWord : 0u);
+        sdfShadeTilesRW[word + 1u] = (pooled ? nearBuffered : SdfShadeTileUnpooled);
+        sdfShadeTilesRW[word + 2u] = (pooled ? farPoolWord : 0u);
+        sdfShadeTilesRW[word + 3u] = (pooled ? farBuffered : SdfShadeTileUnpooled);
         sdfShadeTilesRW[word + 4u] = asuint(split);
         sdfShadeTilesRW[word + 5u] = occluders.x;
         sdfShadeTilesRW[word + 6u] = occluders.y;
@@ -530,8 +544,10 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         sdfShadeTilesRW[word + 8u] = occluders.w;
     }
 
-    uint dropped = ((lane == 0u) ? ((nearCount - nearStored) + (farCount - farStored)) : 0u);
-    uint written = ((lane == 0u) ? (nearStored + farStored) : 0u);
+    // Entries past the group's lists (SDF_MAX_CLUSTER_LIGHTS a cluster) are dropped; a tile past the pool drops none.
+    uint dropped = ((lane == 0u) ? ((nearCount - nearBuffered) + (farCount - farBuffered)) : 0u);
+    uint written = (((lane == 0u) && pooled) ? totalBuffered : 0u);
+    uint unpooled = (((lane == 0u) && !pooled) ? totalBuffered : 0u);
     uint litClusters = ((lane == 0u) ? ((nearHeld ? 1u : 0u) + (farHeld ? 1u : 0u)) : 0u);
 
     if (WaveActiveAnyTrue(dropped != 0u)) {
@@ -540,13 +556,18 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     if (WaveActiveAnyTrue(litClusters != 0u)) {
         puckCountDetail(SdfViewsFilterClustersDetail, written, litClusters, 0u, 0u, 0u);
     }
+    if (WaveActiveAnyTrue(unpooled != 0u)) {
+        puckCountDetail(SdfViewsFilterUnpooledDetail, unpooled, ((unpooled != 0u) ? 1u : 0u), 0u, 0u, 0u);
+    }
 
-    SdfLightList outList;
+    SdfLightList outList = viewList;
     bool farPixel = (clampedT > split);
 
-    outList.offset = (farPixel ? farPoolWord : nearPoolWord);
-    outList.count = (farPixel ? farStored : nearStored);
-    outList.direct = 0u;
+    if (pooled) {
+        outList.offset = (farPixel ? farPoolWord : nearPoolWord);
+        outList.count = (farPixel ? farBuffered : nearBuffered);
+        outList.direct = 0u;
+    }
     outList.occluders = occluders;
     return outList;
 #else

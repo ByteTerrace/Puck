@@ -140,8 +140,8 @@
 #define SDF_SURFACE_TILE_EDGE               16u
 #define SDF_SHADE_BINS                      2u
 #define SDF_SHADE_TILE_HEADER_WORDS         7u
+#define SDF_SHADE_LIGHT_POOL_CURSOR_WORD    6u
 #define SDF_SHADE_TILE_CLUSTER_WORDS        9u
-#define SDF_SHADE_TILE_LIGHT_POOL_WORDS     32u
 #define SDF_SHADE_TILE_SHARE_WORDS          68u
 #define SDF_SHADE_TILE_SHARED_LIGHTS        8u
 #define SDF_VIEWS_FILTER_WORDS              4u
