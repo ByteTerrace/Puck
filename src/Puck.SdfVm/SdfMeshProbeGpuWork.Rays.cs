@@ -313,10 +313,9 @@ internal sealed partial class SdfMeshProbeGpuWork {
                 var instanceBytes = (ulong)Math.Max(val1: 1, val2: bottoms.Length) * (ulong)RecordBytes;
                 var instances = recording.HostBuffer(part: "structure-instances", bytes: instanceBytes, sizing: GpuBufferSizing.Fit, usage: (GpuBufferUsage.Storage | GpuBufferUsage.AccelerationStructureInput));
                 var inputs = GpuAccelerationStructureInputs.Instances(instanceCount: 0U, instanceOffsetBytes: 0UL, source: instances);
-                var records = RentedArrays.Rent<byte>(minimumLength: (int)instanceBytes);
                 var written = 0U;
 
-                try {
+                using (var records = OwnedBuffer<byte>.OfLength(allocator: null, clear: false, length: (int)instanceBytes)) {
                     for (var index = 0; (index < bottoms.Length); index++) {
                         if (bottoms[index] is not { Structure: { } bottom }) { continue; }
                         var transform = job.Scene!.GpuInstance(index: index).ObjectToWorld;
@@ -325,8 +324,6 @@ internal sealed partial class SdfMeshProbeGpuWork {
                         written++;
                     }
                     instances.Write<byte>(data: records.AsSpan(start: 0, length: (int)(written * (uint)RecordBytes)));
-                } finally {
-                    RentedArrays.Return(array: records);
                 }
 
                 inputs = inputs with { Count = written };

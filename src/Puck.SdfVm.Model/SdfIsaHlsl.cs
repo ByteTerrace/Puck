@@ -509,6 +509,10 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SHADOW_OPTICAL_TILE_EDGE", value: SdfWorldPackage.ShadowOpticalTileEdge);
         declarations.Count(name: "SDF_SHADOW_OPTICAL_TEXEL_WORDS", value: SdfWorldPackage.ShadowOpticalTexelWords);
         declarations.Count(name: "SDF_SHADOW_OPTICAL_COLOR_WORDS", value: SdfWorldPackage.ShadowOpticalColorTexelWords);
+        // The cascade glass raster encodes the sums and the surface pass decodes them; the raster does not hot reload, so
+        // the scales stay in the interface stamp.
+        declarations.Real(name: "SDF_SHADOW_OPTICAL_DISTANCE_SCALE", value: SdfWorldPackage.ShadowOpticalDistanceScale);
+        declarations.Real(name: "SDF_SHADOW_OPTICAL_ABSORPTION_SCALE", value: SdfWorldPackage.ShadowOpticalAbsorptionScale);
         declarations.Count(name: "SDF_OCCLUSION_COUNT_STEP", value: SdfKernelInterfaces.MeshOcclusionCountStep);
         declarations.Count(name: "SDF_OCCLUSION_COMPACT_STEP", value: SdfKernelInterfaces.MeshOcclusionCompactStep);
         declarations.Count(name: "SDF_COMPACT_ROW", value: SdfKernelInterfaces.MeshCompactRow);

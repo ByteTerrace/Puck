@@ -1,5 +1,6 @@
-// The cascade's glass draws run after its opaque depths. Integrate extinction to the first opaque receiver using the
-// same signed optical-depth arithmetic as the camera glass pass, one sum a channel where the buffer holds the colour
+// The cascade's glass draws run after its opaque depths. Integrate extinction to the first opaque receiver with the
+// camera glass pass's signed optical-depth terms in one wrapping word a channel (sdfShadowOpticalAccumulate), one sum a
+// channel where the buffer holds the colour
 // plane (frame/sdf-shadow-optical.hlsli) and the red sum alone otherwise. Returning zero depth forces the late depth
 // test to fail under the Greater compare (the exit depth is non-negative), preserving the cascade's opaque exit layer
 // while every glass face contributes, irrespective of draw order.
@@ -40,15 +41,15 @@ float PSMain(MeshRasterVertex input, uint primitive : SV_PrimitiveID) : SV_Depth
         uint words;
         uint stride;
         sdfGlassSumsRW.GetDimensions(words, stride);
-        sdfOpticalDepthAccumulate(sdfGlassSumsRW, word, t, receiver, front, extinction.x);
+        sdfShadowOpticalAccumulate(sdfGlassSumsRW, word, t, receiver, front, extinction.x);
         if (sdfShadowOpticalHoldsColor(words, width)) {
             uint color = sdfShadowOpticalColorWord(width, pixel);
-            sdfOpticalDepthAccumulate(sdfGlassSumsRW, color, t, receiver, front, extinction.y);
-            sdfOpticalDepthAccumulate(sdfGlassSumsRW, color + 2u, t, receiver, front, extinction.z);
+            sdfShadowOpticalAccumulate(sdfGlassSumsRW, color, t, receiver, front, extinction.y);
+            sdfShadowOpticalAccumulate(sdfGlassSumsRW, color + 1u, t, receiver, front, extinction.z);
         }
         if (front) {
             uint ignored;
-            InterlockedMax(sdfGlassSumsRW[word + 2u], ~asuint(max(t, 0.0)), ignored);
+            InterlockedMax(sdfGlassSumsRW[sdfShadowOpticalEntryWord(word)], ~asuint(max(t, 0.0)), ignored);
         }
     }
     puckCountFragmentWork(0u, 1u);

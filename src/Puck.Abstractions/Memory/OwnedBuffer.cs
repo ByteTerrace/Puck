@@ -69,6 +69,11 @@ public interface IAllocatorStatistics {
     bool Owns(nint address);
     /// <summary>Asks the allocator to release idle storage. Live allocations are unaffected.</summary>
     void Collect();
+    /// <summary>Returns the free pages the calling thread's own heap holds to the allocator's shared storage, from which
+    /// the allocator gives them back to the system on its own schedule. Unforced and bounded by the thread's own pages: what
+    /// a worker calls as it goes idle. An allocator with no heap per thread does nothing. Live allocations are
+    /// unaffected.</summary>
+    void ReturnThreadPages();
 }
 /// <summary>
 /// One owner's growable run of reference-free elements: a build's workspace list or table, or a product's storage. The

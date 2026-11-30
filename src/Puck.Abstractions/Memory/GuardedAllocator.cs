@@ -119,6 +119,8 @@ public sealed unsafe class GuardedAllocator(IAllocator inner, long quarantineByt
         _ = Verify();
         (inner as IAllocatorStatistics)?.Collect();
     }
+    /// <inheritdoc/>
+    public void ReturnThreadPages() => (inner as IAllocatorStatistics)?.ReturnThreadPages();
     /// <summary>Checks every quarantined block for a write after its free, ending the process on the first found.</summary>
     /// <returns>The number of quarantined blocks checked.</returns>
     public int Verify() {

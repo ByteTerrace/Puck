@@ -385,11 +385,14 @@ public sealed class JobPool : IDisposable {
     // partitions and only then reads the idle count (both through interlocked operations, which order them), so either
     // the fork counts this worker and signals it or this look finds the fork's partitions: no fork's wake is lost. A
     // signal sent to a worker that found work anyway stays pending and wakes it, or another idle worker, once more.
+    // A worker about to wait first gives back the free pages its own native heap holds (MemoryAccount.ReturnThreadMemory),
+    // which no other thread's collection reaches: the partitions it ran freed their workspace there.
     private void Work(int workerIndex) {
         var consumer = HostWaits.ClaimConsumer(IdleWait);
         while (true) {
             _ = Interlocked.Increment(location: ref m_idleWorkers);
             if (!m_stopping && !HasUntaken()) {
+                MemoryAccount.Shared.ReturnThreadMemory();
                 HostWaits.Idle(m_wake, consumer);
                 _ = Interlocked.Decrement(location: ref m_pendingWakes);
             }
