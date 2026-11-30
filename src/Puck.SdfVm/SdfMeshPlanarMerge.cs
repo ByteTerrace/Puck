@@ -55,9 +55,9 @@ public static class SdfMeshPlanarMerge {
     /// normals turn by at most <paramref name="degrees"/> from its first triangle's face normal and whose vertices lie within
     /// <paramref name="distance"/> of that triangle's plane. Each vertex of a region of two or more triangles moves onto
     /// the region's plane and takes its normal; a vertex belongs to one region at most. Unlike <see cref="Merge"/> this
-    /// moves surface and changes shading, so it serves a coarser level whose error is measured after it, never level
-    /// zero: a field level's gradient normals differ in their last bits across a flat face, which <see cref="Merge"/>
-    /// reads as different faces. A pure function of the mesh, deterministic in triangle order.
+    /// moves the surface and changes shading within the supplied bounds. Field levels and glass use it before merging
+    /// because sampled gradients on one flat face can vary, which <see cref="Merge"/> reads as different faces.
+    /// A pure function of the mesh, deterministic in triangle order.
     /// </summary>
     /// <param name="mesh">The mesh.</param>
     /// <param name="distance">The farthest a vertex moves onto its region's plane, in metres; zero or less moves
@@ -176,8 +176,8 @@ public static class SdfMeshPlanarMerge {
         }
         if (planes.Count == 0) { return mesh; }
 
-        var moved = positions.ToArray();
-        var turned = normals.ToArray();
+        var moved = RentedScope.Copy<Vector3>(mesh.Products, positions.Span);
+        var turned = RentedScope.Copy<Vector3>(mesh.Products, normals.Span);
 
         for (var vertex = 0; (vertex < positions.Length); vertex++) {
             if (siteRegion[site.Span[vertex]] < 0) { continue; }
@@ -186,13 +186,18 @@ public static class SdfMeshPlanarMerge {
             var point = positions.Span[vertex];
             var off = (VectorFunctions.DotWide(first: normal, second: point) - offset);
 
-            moved[vertex] = new Vector3(x: ((float)(point.X - (off * normal.X))), y: ((float)(point.Y - (off * normal.Y))), z: ((float)(point.Z - (off * normal.Z))));
+            moved.Span[vertex] = new Vector3(x: ((float)(point.X - (off * normal.X))), y: ((float)(point.Y - (off * normal.Y))), z: ((float)(point.Z - (off * normal.Z))));
         }
         for (var at = 0; (at < indices.Length); at++) {
-            if (regionOf[(at / 3)] >= 0) { turned[indices.Span[at]] = planes[regionOf[(at / 3)]].Normal; }
+            if (regionOf[(at / 3)] >= 0) { turned.Span[(int)indices.Span[at]] = planes[regionOf[(at / 3)]].Normal; }
         }
 
-        return new SdfMesh(indices: indices, members: mesh.Members, normals: turned, positions: moved, triangleMaterials: materials, vertexMembers: mesh.VertexMembers, influences: mesh.Influences) { BakeCell = mesh.BakeCell, Encloses = mesh.Encloses };
+        return new SdfMesh(indices: (mesh.LetsGoPlanes ? indices.ToArray() : indices), members: mesh.Members, normals: turned, positions: moved,
+            triangleMaterials: (mesh.LetsGoPlanes ? materials.ToArray() : materials), vertexMembers: mesh.VertexMembers, influences: mesh.Influences) {
+            BakeCell = mesh.BakeCell,
+            Encloses = mesh.Encloses,
+            Products = mesh.Products,
+        };
     }
 
     // One merge's state: the triangles as a pool of three half-edges each (half-edge h runs from corner h to the next corner

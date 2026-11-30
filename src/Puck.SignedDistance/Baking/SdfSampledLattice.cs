@@ -1877,34 +1877,35 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// about 0.4 m.</summary>
     public const float SilhouetteError = 2.0e-4f;
 
-    // The fine cells along each axis a coarse cell's surface needs to contour smooth by its turn (RoundCell): the field's
-    // largest second difference along an axis at any of its corners, over that axis's step squared, is the surface's
-    // curvature across it, or past a crease its turn over a step. One for a cell its samples hold flat: a plane's field is
-    // affine, every second difference zero, and the coarse contour holds it exactly.
+    // Convert each axis's second difference to a split using that axis's step. Curvature across a short axis would
+    // overrefine every direction if measured against the longest step. Keep the largest of the three required splits.
     private int CurvedSplit(int x, int y, int z) {
-        var curvature = 0f;
+        var bend = Vector3.Zero;
+        // Stencils in the short axis's surface band track the zero surface. Farther out, a plate's field bends
+        // around its edge even though the plate faces themselves are flat.
+        var surfaceBand = (0.5f * MathF.Min(x: m_cell.X, y: MathF.Min(x: m_cell.Y, y: m_cell.Z)));
 
         for (var corner = 0; (corner < 8); corner++) {
             var (sx, sy, sz) = ((x + (corner & 1)), (y + ((corner >> 1) & 1)), (z + ((corner >> 2) & 1)));
             var value = Values[Index(x: sx, y: sy, z: sz)];
 
+            if (MathF.Abs(x: value) > surfaceBand) { continue; }
+
             if ((sx > 0) && ((sx + 1) < m_samplesX)) {
-                curvature = MathF.Max(x: curvature, y: (MathF.Abs(x: ((Values[Index(x: (sx - 1), y: sy, z: sz)] - (2f * value)) + Values[Index(x: (sx + 1), y: sy, z: sz)])) / (m_cell.X * m_cell.X)));
+                bend.X = MathF.Max(x: bend.X, y: MathF.Abs(x: ((Values[Index(x: (sx - 1), y: sy, z: sz)] - (2f * value)) + Values[Index(x: (sx + 1), y: sy, z: sz)])));
             }
             if ((sy > 0) && ((sy + 1) < m_samplesY)) {
-                curvature = MathF.Max(x: curvature, y: (MathF.Abs(x: ((Values[Index(x: sx, y: (sy - 1), z: sz)] - (2f * value)) + Values[Index(x: sx, y: (sy + 1), z: sz)])) / (m_cell.Y * m_cell.Y)));
+                bend.Y = MathF.Max(x: bend.Y, y: MathF.Abs(x: ((Values[Index(x: sx, y: (sy - 1), z: sz)] - (2f * value)) + Values[Index(x: sx, y: (sy + 1), z: sz)])));
             }
             if ((sz > 0) && ((sz + 1) < m_samplesZ)) {
-                curvature = MathF.Max(x: curvature, y: (MathF.Abs(x: ((Values[Index(x: sx, y: sy, z: (sz - 1))] - (2f * value)) + Values[Index(x: sx, y: sy, z: (sz + 1))])) / (m_cell.Z * m_cell.Z)));
+                bend.Z = MathF.Max(x: bend.Z, y: MathF.Abs(x: ((Values[Index(x: sx, y: sy, z: (sz - 1))] - (2f * value)) + Values[Index(x: sx, y: sy, z: (sz + 1))])));
             }
         }
 
-        if (!(curvature > 0f)) { return 1; }
+        var split = MathF.Max(x: Needed(step: m_cell.X, bend: bend.X), y: MathF.Max(x: Needed(step: m_cell.Y, bend: bend.Y), y: Needed(step: m_cell.Z, bend: bend.Z)));
+        return (int)MathF.Min(x: 64f, y: MathF.Ceiling(x: split));
 
-        var spacing = RoundCell(radius: (1f / curvature));
-        var coarse = MathF.Max(x: m_cell.X, y: MathF.Max(x: m_cell.Y, y: m_cell.Z));
-
-        return ((spacing >= coarse) ? 1 : (int)MathF.Min(x: 64f, y: MathF.Ceiling(x: (coarse / spacing))));
+        static float Needed(float step, float bend) => ((bend > 0f) ? (step / RoundCell(radius: ((step * step) / bend))) : 1f);
     }
     // The most the field changes per world unit between a coarse sample and any of its six neighbours: the scale of the
     // field there, which a step's change is measured against (PassesBetween).

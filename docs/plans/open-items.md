@@ -548,6 +548,11 @@ one says so:
 see ranks at the top and has a lane on its cause. Most of these are an
 instance of an item below, so each fix also closes that item:
 
+- **The railing pane's crease:** `puck mesh audit --cpu` on the gallery root's
+  `gallery-rail-53125-11` reports three folds and one flipped triangle at the
+  glass pane's crease (`worlds/standard/architecture.puck`, the balustrade's
+  pane), with no open edges. Fix it at its cause in the bake, owed a lane at
+  the next free slot.
 - **Findings the walk's lanes handed back, each owed a lane at the next free slot:**
   - two admission doors check the same material, `SdfAppearance.cs` (about lines
     250–282) and `SdfProgramBuilder.Instances.cs` (about 40–110): one door;

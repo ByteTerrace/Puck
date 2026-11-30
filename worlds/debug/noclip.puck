@@ -14,7 +14,8 @@ import "../standard/kits"
 // keeps in step with both; a craft (../standard/ship.puck's register, on the launch field's ship) is form 4 whatever the
 // other two hold, and 5 while its `space` register says nothing pulls it, as craft-form.puck has it on the moon, so a
 // ship crossing the sky seam either way keeps the form it flew in. The look assignment reads the same register, and
-// both refine the player module's `form` selectors by name (../standard/player/player.puck). The garden
+// both refine the player module's `form` selectors by name (../standard/player/player.puck). Ship-rows.puck adds the
+// two craft cases where a ship flies. The garden
 // and the night field import neither: noclip is the debug world's, and a crossing lands her with her suit's kit there.
 
 import "../standard/ship"
@@ -62,8 +63,6 @@ looks {
           { value: 7, row: "moth-scout" }
           { value: 8, row: "moth-bell" }
           { value: 9, row: "moth-bell" }
-          { value: 4, row: "ship" }
-          { value: 5, row: "ship" }
         ]
       }
     ]
@@ -84,8 +83,6 @@ kits {
           { value: 7, row: "noclip" }
           { value: 8, row: "bell" }
           { value: 9, row: "noclip" }
-          { value: 4, row: "ship" }
-          { value: 5, row: "ship-space" }
         ]
       }
     ]
