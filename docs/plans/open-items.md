@@ -642,6 +642,31 @@ and is reached through a portal on level 3 of the gallery:
   2. **Then the loop**, which the debug world started (`worlds/debug/water*.puck`,
      the source to port from): melt feeds the fall, the fall feeds evaporation,
      evaporation feeds the weather.
+- **See-through lens, and its lab** (the owner's request): a view a player turns
+  on and keeps on while running about, with zoom levels that step through
+  successive walls along the line of sight, one wall per level. It is a
+  debugging tool and a play feature at once, and it is the forcing function for
+  the machinery that puts what someone can actually see first. The engine gets
+  a mechanism; the lens is standard-package data on it, a view mode made of:
+  - camera ops: zoom and field of view;
+  - a cut placed just past wall *k*, reusing the camera's cutaway;
+  - a view-level shade override for the see-through look;
+  - a field query that finds the *k*-th surface the centre ray crosses.
+
+  "Visor" and "x-ray" are the owner's illustrative words and stay out of
+  engine names. Done when, on the 4070 at the frame bar, a running route in
+  the lab (`worlds/debug/labs/lens.puck`) shows all of these:
+  - The cut holds steady while the player runs and turns. The focus wall
+    changes only when its wall leaves the line or the player steps the zoom,
+    and every change eases.
+  - The cone the lens is about to reveal becomes residency demand before it
+    is drawn, so no arrival placeholder is ever seen through the lens.
+  - Pixels the cut uncovers start with fresh temporal history, with no smear
+    or ghosting from reflections, filtering or probe lighting.
+  - With the lens on, the frame bar holds on the lab's route, which the lab's
+    benchmark route measures.
+  - The authority decides what the lens reveals: geometry is seen through,
+    and entities behind a wall only when the server sends them.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its
