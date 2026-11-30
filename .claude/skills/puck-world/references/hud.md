@@ -520,9 +520,9 @@ no `EchoTap` tick-later arrival, and a refusal leaves the document untouched.
 
 `HudFrameElementValidationLawTests`/`HudBindingTargetFacetTests` (`tests/Puck.World.Schema.Tests`),
 `HudFrameSourceGenerationLawTests` (`tests/Puck.World.Client.Tests`), `WorldHudRoutedSeatLawTests`
-(`tests/Puck.World.Tests`) and the `hud-frame-slots` canary cover parts of the HUD; validate the
-rest by RUNNING THE APP;
-the ad hoc recipes below are the live method.
+(`tests/Puck.World.Tests`) cover parts of the HUD (the `hud-frame-slots` canary is quarantined
+under `experimental/`); the rest is shown by running the app, and the ad hoc recipes below are
+the live method (the lead runs them; a lane files them as a verification request).
 Ad hoc, world scope: `world.row.set hud.panels` a panel with a bound gauge,
 `world.wait`, read `world.hud`, screenshot for the pixel assertion, then
 exercise one refusal (a fifth panel, or an unknown binding) and confirm the
