@@ -13,7 +13,8 @@
 // - the history at the moved position is rejected when the receiver the history surface there names matches no 3x3 tap's
 //   identity within SdfHistoryDepthTolerance of its ray distance; the pixel then shows this frame's samples and its history
 //   restarts from them;
-// - surviving history is clipped to the 3x3's YCoCg and coverage box, its weight lowered by the reactivity, and joined by
+// - surviving history is clipped to the 3x3's YCoCg box narrowed to its mean within a multiple of its deviation
+//   (sdfResolveVarianceBox) and to its coverage box, its weight lowered by the reactivity, and joined by
 //   this frame's samples; until a full sample's weight is gathered the spatial path shows through, and a reactive pixel
 //   shows it by its reactivity;
 // - a stationary, nonreactive receiver with a complete phase window instead shows that window's mean, the supersampled
@@ -110,6 +111,22 @@ float3 sdfFromYCoCg(float3 color) {
 // difference into a luminance change: moving toward the box's center couples those otherwise independent corrections.
 float3 sdfClipToBox(float3 color, float3 boxMin, float3 boxMax) {
     return clamp(color, boxMin, boxMax);
+}
+// How many of the neighbourhood's standard deviations about its mean the history may stand at (Salvi's variance
+// clipping): a box of the neighbourhood's extremes is as wide as its brightest sample, so one bright reflected or
+// emissive sample among dark ones lets a stale reflection the size of that sample survive across the whole
+// neighbourhood, while the deviation of one sample in nine is about a third of its height.
+static const float SdfResolveVarianceDeviations = 1.25;
+// Narrows a neighbourhood's YCoCg box (`boxMin`, `boxMax`, its extremes) to its mean `mean` within
+// SdfResolveVarianceDeviations of its deviation, from its mean of squares `square`: what light the history carries
+// must be what this frame's samples support, not only what the brightest of them reaches. The pixel's receiver
+// carries its history by the receiver's own motion, so light that moves otherwise (a reflection, whose own history the
+// reflection pass reads at the mirrored hit's motion) stands in it only as far as this box admits.
+void sdfResolveVarianceBox(float3 mean, float3 square, inout float3 boxMin, inout float3 boxMax) {
+    float3 deviation = (SdfResolveVarianceDeviations * sqrt(max((square - (mean * mean)), 0.0)));
+
+    boxMin = max(boxMin, (mean - deviation));
+    boxMax = min(boxMax, (mean + deviation));
 }
 // Whether a phase's gather (its coverage code and its color over its coverage) changed from the window's stored phase past
 // SdfResolvePhaseChange, in coverage or in the light of its premultiplied term.
@@ -373,6 +390,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     float weightSum = 0.0;
     float3 boxMin = float3(3.402823e+38, 3.402823e+38, 3.402823e+38);
     float3 boxMax = -boxMin;
+    // The 3x3's first and second moments in YCoCg, which bound what the history may carry (sdfResolveVarianceBox).
+    float3 momentOne = float3(0.0, 0.0, 0.0);
+    float3 momentTwo = float3(0.0, 0.0, 0.0);
     float coverageMin = 1.0;
     float coverageMax = 0.0;
     bool hit = false;
@@ -435,6 +455,8 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             weightSum += weight;
             boxMin = min(boxMin, ycocg);
             boxMax = max(boxMax, ycocg);
+            momentOne += ycocg;
+            momentTwo += (ycocg * ycocg);
             coverageMin = min(coverageMin, color.a);
             coverageMax = max(coverageMax, color.a);
         }
@@ -664,9 +686,13 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             // Clipping infinity can produce NaN, and even zero history weight cannot remove it (NaN * 0 is NaN).
             result.accepted = all(isfinite(previous));
             if (result.accepted) {
+                float3 clipMin = boxMin;
+                float3 clipMax = boxMax;
+
+                sdfResolveVarianceBox((momentOne / 9.0), (momentTwo / 9.0), clipMin, clipMax);
                 historyWeight = (clamp(historyWeightGathered, 0.0, SDF_HISTORY_WEIGHT_CAP) * (1.0 - reactive));
                 history = float4(
-                    sdfFromYCoCg(sdfClipToBox(sdfToYCoCg(max(previous.rgb, 0.0)), boxMin, boxMax)),
+                    sdfFromYCoCg(sdfClipToBox(sdfToYCoCg(max(previous.rgb, 0.0)), clipMin, clipMax)),
                     clamp(previous.a, coverageMin, coverageMax)
                 );
             }

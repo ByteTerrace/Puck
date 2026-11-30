@@ -1498,14 +1498,18 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   occluder's assumed thickness decides only where a nearer surface hides the crossing, since
   a fixed thickness thickened every reflected silhouette by pixel steps. A ray walks at most
   `SdfReflectBehindPixels` render pixels behind occluders before it gives up, and at most `passGroup.reflectionSteps`
-  reads; a hit's share fades over the pixels it walked behind an occluder before it and
-  toward the screen's edge, never by the reads it took (how many a ray takes follows its
-  alignment to the pyramid's blocks, so a fade by reads draws the blocks), and an
-  open-sky answer fades as the ray's end nears the edge, so where rays stop answering the
-  volume takes over with no line. Every per-cell answer must stay continuous in the ray's
+  reads; a hit's share and an open-sky answer's both fade over the most pixels the ray
+  walked behind an occluder in one walk, so the give-up is where they reach none, and toward the
+  screen's edge, never by the reads it took (how many a ray takes follows its
+  alignment to the pyramid's blocks, so a fade by reads draws the blocks); an open-sky
+  answer also takes the uncovered share of the render pixels about the ray's end
+  (`sdfReflectOpenAt`), so where rays stop answering the volume takes over with no line.
+  Every per-cell answer must stay continuous in the ray's
   direction: on a smooth mirror neighbouring cells trace nearly the same ray, and an answer
-  that switches whole between them (a toward-eye test, a count of pixels) shows as
-  stair-steps and streaks along the switch. At level zero the march judges a covered pixel
+  that switches whole between them (a toward-eye test, a count of pixels, a history test
+  that passes or fails whole) shows as stair-steps and streaks along the switch, and in
+  motion the resolve smears them into dotted and stair-stepped trails, since its
+  neighbourhood box admits whatever a stray bright sample reaches. At level zero the march judges a covered pixel
   by its sample's tangent plane (`sdfReflectMarch`, the record's distance and normal, the
   ray's travel at a share from `SdfReflectRay`): it meets the pixel only where it crosses
   that plane from the front inside the pixel, and a face turned from the ray is never met,
@@ -1513,8 +1517,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   stopping on them. The hit is that crossing (`sdfReflectCrossing`), so what a ray reads
   moves continuously rather than a render pixel at a time along a reflected silhouette. What it
   reaches is read from the preceding frame's history colour (a `PreviousFrame` port,
-  bound through `SdfHistoryPorts`) at the hit's previous position (`sdfPreviousPoint`),
-  as one filtered sample of the level of that colour the specular lobe's footprint spans:
+  bound through `SdfHistoryPorts`) at the hit's previous position (`sdfPreviousPoint`, the
+  hit's own triangle's motion): the one place a reflection's history is reprojected, by
+  the mirrored hit's motion. Only history pixels whose receiver stands no nearer than the
+  hit count (`sdfReflectHistoryRead`): one nearer showed an occluder the hit stood behind,
+  one farther lies across the hit's own silhouette, and the hit's share is the bilinear
+  weight of those that count, so it falls continuously behind an occluder's edge and a
+  thin bright strip reads as the edge the screen showed rather than a hole. The read is
+  one filtered sample of the level of that colour the specular lobe's footprint spans:
   the pass's first dispatch prefilters the history into levels of means
   (`frame/sdf-reflection-color.hlsli`, `SdfWorldPackage.ReflectionColorWritten`), so a
   rough floor's blur is the same every frame and adds no noise the resolve must reject in
@@ -1543,7 +1553,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   operator camera's delta moves (`view.override camera turn|swing|move|fov`) continue its
   shot (`WorldCompositionState.OperatorShot`) and keep the history; a pose, look or orbit
   is a new shot and cuts it. `world.counters gpu pass sdf.world$views-reflections`
-  counts the rays it traced (texels) and the pyramid reads (steps).
+  counts the rays it traced (texels) and the pyramid reads (steps), and splits both into
+  a detail row by what each ray answered (`SdfWorldPackage.ReflectionOutcomes`: `hit`,
+  `history-rejected`, `hit-unread`, `faded`, `behind-surface`, `open-sky`,
+  `march-missed`, `march-exhausted`, `unmarched`; `sdfReflectAlong` names the outcome at
+  each of its returns). The resolve carries a reflecting pixel's history by its
+  receiver's motion, which a reflection does not share; what keeps a stale reflection
+  out of it is the neighbourhood box narrowed by variance (`sdfResolveVarianceBox`), which
+  holds only while the per-ray answers above stay continuous.
 - **Glass is a material, a group and a pass, never a blend.** A palette slot's
   `glass` (`SdfGlass`, material row 21) makes its shapes bake into groups of
   their own (`SdfMeshBakeGroup.Glass`; the stampers emit them as instances

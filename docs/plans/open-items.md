@@ -792,7 +792,9 @@ measured.**
 24. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view
     shimmers on an 8-frame cycle. The fix is the reconstruction's
     ([rendering P15](rendering.md#p15--temporal-reconstruction)): a jitter
-    period that follows the render scale and history clipped by variance.
+    period that follows the render scale. History is already clipped by
+    variance (`sdfResolveVarianceBox`), which a still pixel's complete window
+    never reads.
 25. [high] [Bake proportional to change](#bake-proportional-to-change): the
     bake samples a dense lattice in about twenty round trips a group. Its
     replacement is sampling in one round trip a stage from one root-search

@@ -27,10 +27,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // a row for every bin a plan gives a width (SdfShadeDispatch.PlanBins); the probe lookup counts its rate tiles by
     // spacing (sdf-views-rate.hlsli) and then what its slots gave up (sdf-world-views-probes.comp.hlsl): in
     // `lights-rounded` the lights a slot's list had no room for, as steps, and in `groups-without-extras` the groups of
-    // cells the pool had no room for, as steps, with the extra gathers they asked for, as texels.
+    // cells the pool had no room for, as steps, with the extra gathers they asked for, as texels; the reflection pass
+    // counts each mirror ray, as a texel with its reads as steps, by what it answered (SdfWorldPackage.ReflectionOutcomes).
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_part switch {
         SdfWorldPackage.Parts.Views => m_view.Residency.SkyDetails.Labels,
         SdfWorldPackage.Parts.ViewsProbes => ProbeDetails,
+        SdfWorldPackage.Parts.ViewsReflections => SdfWorldPackage.ReflectionOutcomes,
         SdfWorldPackage.Parts.GlassProbes => GlassProbeDetails,
         SdfWorldPackage.Parts.ViewsFilter => FilterDetails,
         SdfWorldPackage.Parts.ViewsBins => BinDetails,

@@ -1102,7 +1102,15 @@ ray distance more than 5% from the reprojected one; the pixel then shows the
 spatial path at this frame's sample grid and its history restarts. Surviving
 history is clamped component by component to the 3x3's YCoCg box, so correcting
 chroma leaves an already valid luminance alone, including when a chroma interval
-has zero width. It is weighted down by the reactivity and joined by this frame's
+has zero width. The box is the 3x3's extremes narrowed to its mean within a few
+of its standard deviations (`SdfResolveVarianceDeviations` in
+`sdfResolveVarianceBox`, Salvi's variance clipping):
+the extremes alone reach as far as the brightest sample, so one bright reflected
+or emissive sample among dark ones would let a stale reflection survive across
+the whole neighbourhood. The receiver carries its history by its own motion,
+which a reflection on it does not share; the reflection's own history is read by
+the reflection pass at the mirrored hit's motion, and the variance box is what
+keeps the receiver's stale copy of it out. It is weighted down by the reactivity and joined by this frame's
 samples. The reactivity the resolve reads is the pixel's own sample's, the tap
 nearest its center, so a steady pixel beside a screen keeps its history. A
 reactive pixel shows the spatial path by its reactivity, on the

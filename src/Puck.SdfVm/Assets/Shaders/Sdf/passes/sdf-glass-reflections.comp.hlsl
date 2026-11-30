@@ -74,11 +74,13 @@ uint4 sdfGlassReflectionTrace(uint2 pixel, uint slot, uint2 extent, inout uint r
 
     float4 rows[6];
     float footprint = ((2.0 * view.right.w) / max(float(extent.y), 1.0));
+    // The glass shading pass counts its rays in one row, whatever each answered.
+    uint outcome;
 
     sdfCurrentViewRows(rows);
     rays++;
     return sdfViewsReflectionPack(sdfReflectAlong(rows, view, 0u, surfacePoint, face, direction, (footprint * t), material.roughness, glossy,
-        worldFarDistance(view)), sdfVisibilityPackNormal(face), dot((surfacePoint - view.position.xyz), face));
+        worldFarDistance(view), outcome), sdfVisibilityPackNormal(face), dot((surfacePoint - view.position.xyz), face));
 }
 
 [numthreads(16, 1, 1)]

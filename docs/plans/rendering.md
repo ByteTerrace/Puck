@@ -1083,18 +1083,15 @@ timing as its fallback; without timing or a display period it holds its grid
 ([frame handbook](../rendering/sdf/handbook/frame-rendering.md)).
 
 The [state-of-the-art audit](state-of-the-art/audit.md#10-temporal-reconstruction-details)
-names four open improvements, each a step of this package with its own check
-and each judged on presented frames in motion:
+names four improvements. History is clipped by variance
+(`sdfResolveVarianceBox`); the other three stay open, each a step of this
+package with its own check and each judged on presented frames in motion:
 
 - **The jitter period scales with the upscale ratio.** It is fixed at eight
   samples (`SdfWorldPackage.TemporalPeriod`), where FSR 2 scales the phase
   count with the squared ratio, about 14 at a render scale of 0.75. Check:
   at 0.75 a pan across thin geometry shows no more shimmer than at full scale,
   and the history weight a pixel saturates at follows the period.
-- **History is clipped by variance, not by a min and max box.** Variance
-  clipping on luma (Salvi 2016) keeps more of a stable history than the box.
-  Check: a pan past specular and ink detail shows less ghosting at equal
-  shimmer, with a still pixel's history unchanged.
 - **A coarser shading rate does not pay as built.** No device row authors a
   `viewsRate` above 1: read on the 4070 at `maxRate` 2, the views pass does not
   move and the probe lookup costs more, so the RTX 2060's row
