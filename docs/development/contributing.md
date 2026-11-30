@@ -425,9 +425,10 @@ Compile it without executing its operational code:
 MSBUILDDISABLENODEREUSE=1 dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release
 ```
 
-A file-based app takes no MSBuild switch: `-nodeReuse:false` makes the SDK
-read the `.cs` file as a project file and fail (MSB4025), so node reuse is
-turned off through the environment instead.
+A file-based app takes no MSBuild switch: `-nodeReuse:false`, or any other,
+makes the SDK read the `.cs` file as a project file and fail (MSB4025), so node
+reuse is turned off through the environment instead, which the node-reuse hook
+accepts.
 
 Use `puck format --file-list files.json` from the repository root, with a JSON array
 of paths relative to the working directory, such as `["src/Puck.Azure.Resources/bootstrap.cs"]`. The CLI converts a
@@ -444,10 +445,13 @@ fork-PR patch path. Never run a repository-wide sweep to fix one entry point.
 
 ### Edit to running
 
-The target is under 30 seconds from saving an engine C# or HLSL file to seeing
-it in the running world (a gallery root such as `worlds/debug/gallery-root.puck`
-while the debug world is not validated, booted with `--world
-worlds/debug/gallery-root.puck`), on Direct3D 12, the World's default backend on Windows.
+The forcing function is about half a minute from saving an engine C# or HLSL
+file to seeing it in the running world (AGENTS.md, "Waits are judged with
+judgement"): a gallery root such as `worlds/debug/gallery-root.puck` while the
+debug world is not validated, booted with `--world
+worlds/debug/gallery-root.puck`, on Direct3D 12, the World's default backend on
+Windows. The figure is not a finish line; a change is judged by what it does
+for the person waiting.
 
 **C#**: run the World under `dotnet watch`, with the projects you are editing
 built unoptimized, and keep it running:
@@ -536,12 +540,10 @@ What the C# loop costs:
   `src/Puck.World` (every `CoreCompile` skipped, no file copied)
   takes markedly longer than a warm one. Idle nodes exit after a while,
   so the first build after a long pause is cold. The `-nodeReuse:false` every
-  agent build and restore passes ([verification](../../.claude/skills/verification/SKILL.md))
+  agent build and restore passes
+  ([verification](../../.claude/skills/verification/SKILL.md#build-before-you-test))
   keeps shared agent machines free of lingering nodes and makes every agent
-  build cold; an agent timing this loop says which it measured. The switch
-  belongs to the build and the restore alone
-  ([verification](../../.claude/skills/verification/SKILL.md#build-before-you-test)
-  says why): build with `-nodeReuse:false`, then run `dotnet test --no-build`.
+  build cold; an agent timing this loop says which it measured.
 - **One compile.** An edit that keeps its project's public surface keeps its
   reference assembly, so no dependent recompiles: a body edit in `Puck.SdfVm`
   compiles `Puck.SdfVm` alone. The rest of the build is MSBuild's check of the
@@ -600,8 +602,9 @@ The engine's build compiles no world: a world boots from its source
 world edit is a `world.reload` and an engine edit rebuilds only the engine.
 
 Time each loop by its phases (the build, the boot to `world.wait ready`, the
-save to `applied` or `installed`) and state the machine's load beside the
-reading; the 30-second edit-to-running ruling in AGENTS.md is the bar.
+save to `applied` or `installed`), from the edit to the first frame showing it
+and to the settled frame, and state the machine's load and the window beside
+the reading ([readings](../../.claude/skills/verification/SKILL.md#readings-and-measurement)).
 
 The render-capacity probe is measured from its emission
 (`SdfProgramBuilder.MeasureCapacity`) and packs no program, so it allocates no
@@ -625,9 +628,11 @@ world's header: the compiled world names its composed bytes
 ### Verify a change
 
 The [verification skill](../../.claude/skills/verification/SKILL.md) owns the
-landing bar, CLI-copy procedure, GPU/heavy leases and interpretation of results.
-Run the changed behavior and the affected tests on the merged head. Broader
-qualification runs when the owner asks for it.
+landing bar, the CLI-copy procedure, GPU and heavy leases and how to read a
+result. While test requirements are lifted for the refactoring campaign
+(AGENTS.md), a lane builds what it touched on the merged head and runs the
+checks that read its tree; the lead runs the change, and any tests it reaches,
+in its batch pass. Broader qualification runs when the owner asks for it.
 
 `puck gate` performs batch qualification: locked restore, solution build,
 affected selection and static repository checks; `--gpu` adds device work.
@@ -637,15 +642,10 @@ ordered steps, concurrency, admission, recording and output, and
 A package or project-reference change that drifts a locked restore needs
 [`puck locks`](../reference/cli.md#puck-locksrestore-lock-files).
 
-A World start (`puck_world_start`, a verb that boots one) passes host admission first: it needs the commit headroom to
-cover its expected peak and free memory to cover its expected resident memory above the pressure floor. The expectation is
-this machine's own recorded peak for that kind of start (World shape, backend, warm or cold mesh store), kept under the
-lease root and learned from each World that stops after reporting ready; before the first record it is the World's memory
-budget on this machine (three quarters of installed memory, at most the large-machine figure), with its resident share held
-to what the idle machine can give, so a 16 GB release-target machine runs its first windowed World, which then teaches
-the figure. `puck host load` prints the figure and whether it is measured (`workingSet=unmeasured`); the
-[CLI reference](../reference/cli.md#puck-host-loadadmission-lines-for-the-machine) and the
-[tooling skill](../../.claude/skills/tooling/SKILL.md) own the rules.
+A World start (`puck_world_start`, a verb that boots one) passes host admission
+first, against this machine's own recorded peak for that kind of start; the
+[CLI reference](../reference/cli.md#puck-host-loadadmission-lines-for-the-machine)
+and the [tooling skill](../../.claude/skills/tooling/SKILL.md) own the rules.
 
 When a red proof would help, optionally run `puck laws prove <law> --fix <commit>`,
 or pass `--file-list` naming the files of an uncommitted fix. It withholds the fix in a
@@ -669,7 +669,8 @@ canary, parity, determinism, qualification, verdict and game fixtures sit under
 until the owner calls for qualification
 ([quarantined gates](../plans/open-items.md#quarantined-gates)). Until then
 the live checks are the build, the suites' remaining laws, the generator
-`--check` forms, and running the debug world.
+`--check` forms, and running a gallery root or a lab (the debug world itself is
+not validated for now, AGENTS.md).
 
 The [World suites](../../tests/Puck.World.Tests/README.md) cover documents,
 protocol, authoritative simulation, and shipped game state programs. The
@@ -757,9 +758,9 @@ per-tick component other than the declared topologies is exercised by no
 scenario. The manifest covers no portal transfer, since that needs more than one
 world instance.
 
-For changes under `src/Puck.Maths`, also run the maths law suite. A plain
-`dotnet test` runs the Default tier, the everyday gate and the only tier whose
-line coverage CI counts ;
+When a change under `src/Puck.Maths` needs the maths law suite's evidence, or
+its brief names it, run the suite as below. A plain `dotnet test` runs the
+Default tier, the everyday tier and the only one whose line coverage CI counts;
 Deep and Exhaustive cases are explicit, so a run opts into them, and each tier
 is selected by its `tier` trait. Pass `-nodeReuse:false` to the build and the
 restore only ([verification](../../.claude/skills/verification/SKILL.md#build-before-you-test)
@@ -802,14 +803,15 @@ that runner.
 
 ### Game changes
 
-Run the application to check composed game behavior, alongside relevant World tests:
+Composed game behavior is checked by running the application. The lead runs it
+in its batch pass; a lane boots no World and files the run as a verification
+request (AGENTS.md, "Code first, verification after"):
 
 ```powershell
 dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --devices none --exit-after-seconds 2
 ```
 
-`--devices none` opens no gamepad and drops the window's keyboard and mouse
-events, so the person at the machine never drives the run; agents always pass it
+Every World an agent boots passes `--devices none`
 ([the ruling](../../.claude/skills/puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).
 
 Use `Puck.World` for game verification. Do not add a `--validate-*` mode or
@@ -853,12 +855,9 @@ BIOS: a retail image is a local, by-hand input and is never committed.
 There is no maintained cross-engine benchmark score. `experimental/Puck.Bench` remains
 quarantined; do not build or revive its old suite.
 
-Performance is judged by counted work, code and disassembly, and only counts
-set a ceiling or gate a change. Timings (`puck bench`, `world.gpu-timing`,
-`world.fps`) are evidence read beside the counts of the same run, never alone,
-and are taken on a quiet machine with no build, test or other GPU work beside
-them ([the rule](../decisions/rendering.md#the-pipeline-foundation)).
-
+How a performance change is judged (counts first, timing only beside them on a
+quiet machine, every reading naming its window and settled state) is in
+[verification](../../.claude/skills/verification/SKILL.md#readings-and-measurement).
 Two tools read the counts. For a live World workload, wait for rendered
 frames, then sample `world.counters`: its `gpu` section is the per-pass counted
 work (dispatches, barriers, uploads, created objects), its `allocation` section
@@ -881,11 +880,6 @@ boots the authored counters workload offscreen on each backend, writes a report
 with every count tagged by class, and fails when a deterministic count differs
 between the backends. Keep the report from before a change and compare it with
 the one after, using `puck counters compare`.
-
-Compare the same document, camera, resolution, quality settings, backend and
-build configuration before and after the change. Report these conditions with
-the result. See
-[World graphics options](../../src/Puck.World/README.md#graphics-options).
 
 What the data and the kernels cost on the hardware has two agent references:
 [CPU data and memory](../../.claude/skills/dotnet-performance/references/data-and-memory.md)
@@ -1047,12 +1041,6 @@ unverified when no device run exists.
   `puck world host fetch` install a host release locally, and `puck azure
   test-world-host --install <root>` and `puck world release rehearse --install
   <root>` run it.
-- `dotnet build <file>.cs` builds a file-based app (`src/Puck.Azure.Resources/bootstrap.cs`)
-  only while the command carries no MSBuild switch: with `-nodeReuse:false` or
-  any other the SDK loads the `.cs` file as a project and fails with `MSB4025`.
-  Disable node reuse through the environment instead
-  (`MSBUILDDISABLENODEREUSE=1 dotnet build <file>.cs -c Release`), which the
-  node-reuse hook accepts.
 - A build cut off by a power loss or a killed session can leave a truncated
   assembly under a project's `obj/` (seen as `obj/Release/<tfm>/ref/<Project>.dll`),
   and the next build fails reading it. Delete that project's `obj/` and build
@@ -1060,7 +1048,10 @@ unverified when no device run exists.
   one worktree running at once leave the same damage, so run one at a time
   there. A missing-namespace error for a project the build does reference
   (CS0234), seen once right after a merge and gone on the next build, is
-  treated the same way until its cause is found.
+  treated the same way until its cause is found. Incremental builds can also
+  retain corrupted reference assemblies: confirm suspicious behavior in a fresh
+  worktree before attributing it to source changes, then clean only the
+  affected `bin` and `obj` directories.
 - In PowerShell, quote colon-bearing switches forwarded after `--`: use
   `puck lease heavy --holder <lane> -- dotnet build Puck.slnx -c Release '-nodeReuse:false'`.
   Without the quotes, PowerShell can hand the child `-nodeReuse:` and `false`
@@ -1256,9 +1247,6 @@ unverified when no device run exists.
   block is found when the block leaves the 1 GiB quarantine, on
   `host.memory collect`, or at exit, which prints how many quarantined blocks
   it checked.
-- Incremental builds can retain corrupted reference assemblies. Confirm
-  suspicious behavior in a fresh worktree before attributing it to source
-  changes, then clean only the affected `bin`/`obj` directories.
 - GBA co-simulation compares instruction deltas because mGBA rebases cumulative
   cycle counters each frame. Puck's exposed PC is four bytes ahead of mGBA's
   pipeline representation.
@@ -1286,7 +1274,10 @@ unverified when no device run exists.
 ## Verification practices
 
 These practices keep each result tied to the behavior and configuration it is
-meant to establish.
+meant to establish. The verification skill holds how to tell
+[a flake from a failure](../../.claude/skills/verification/SKILL.md#flake-or-failure)
+and how a reading names
+[its window and settled state](../../.claude/skills/verification/SKILL.md#readings-and-measurement).
 
 - Every durable artifact declares its own falsifier. A canary names what in
   the observation is bound to the variable under test — a pixel diff where
@@ -1313,14 +1304,9 @@ meant to establish.
 - Read the refusal or failure reason. A control must fail at the intended check,
   with the intended message and error signal, rather than merely returning a
   failure.
-- Prove a new law or canary by withholding the fix it pins: with the fix
-  reverted and the law kept, the law must fail at its intended assertion, and
-  with the fix restored it must pass. A law that passes with the fix withheld
-  pins nothing.
-- Re-run a failure seen under load once, alone, before believing it. A timeout
-  or a wait for a port, listener or readiness that passes alone is a flake to
-  report with its message; a wrong pixel, hash, count, refusal or asserted value
-  is a failure whatever the load.
+- A law that passes with the fix it pins withheld pins nothing; when a red
+  proof pays for itself, `puck laws prove` shows it
+  ([verify a change](#verify-a-change)).
 - When converting a prose rule into an automated check, ensure the derived rule
   rejects every prohibited case. Prefer a strict, observable check when the
   intended scope is uncertain; an overly broad check can pass without testing
@@ -1476,20 +1462,17 @@ meant to establish.
 
 ## Documentation policy
 
-Follow [Writing documentation](documentation.md) for prose, titles, filenames,
-and navigation. Keep each document useful to the current tree, and give each fact one
-authoritative home. Architecture manuals belong under docs/architecture;
-contributor and CI procedures belong under docs/development; active plans and
-settled cross-project decisions belong under docs/plans and docs/decisions.
-Project-owned contracts and implementation detail belong beside their source
-project. Other documents summarize and link to the owner.
-
-Docs name no dates and no commit SHAs; verification evidence belongs in the
-commit message that lands a change (see
-[Write examples and claims precisely](documentation.md#write-examples-and-claims-precisely)).
-Retire rollout logs, audits, migration diaries, commit archaeology, and
-superseded plans. When moving or retiring a document, move every live contract,
-limitation, and procedure to its canonical home before removing the old copy.
+[Writing documentation](documentation.md) owns prose, titles, filenames,
+navigation, [each fact's home](documentation.md#choose-the-authoritative-home),
+and [leaving out dates and commit SHAs](documentation.md#leave-out-dates-and-commit-shas).
+Architecture manuals belong under `docs/architecture`; contributor and CI
+procedures under `docs/development`; active plans and settled cross-project
+decisions under `docs/plans` and `docs/decisions`. Project-owned contracts and
+implementation detail belong beside their source project. Other documents
+summarize and link to the owner.
+Retire rollout logs, audits, migration diaries, commit archaeology and
+superseded plans, after moving every live contract, limitation and procedure
+to its home ([keep documents from rotting](documentation.md#keep-documents-from-rotting)).
 The root [README](../../README.md) routes to the document set; update its
 routing whenever the set changes.
 
