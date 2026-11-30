@@ -1,107 +1,64 @@
 using System.Buffers.Binary;
 using System.Numerics;
-using Puck.Abstractions.Gpu;
 using Puck.Shaders;
 using Puck.SignedDistance.Illumination;
 
 namespace Puck.SdfVm;
 
-// Each slot owns one readback buffer per demand: a pick's copies the record's first four words, an inspector's its first six. Every record
-// of the render extent is stamped with the mesh target's row epoch. A copy is read only once the node proves
-// its slot complete (RenderGraphSlotResults), which precedes the next copy into that slot's buffers; changing demand never
-// replaces an in-flight buffer.
+// Copies a pick's or an inspector's one visibility record's first six words, a frame slot's readback buffer
+// (RenderGraphSlotReadback), against the request it was prepared for. Every record of the render extent is stamped with the
+// mesh target's row epoch. A copy is read only once the node proves its slot complete, which precedes the next copy into that
+// slot's buffer; a copy that never reached a submission ends unanswered, so its request records again.
 internal sealed class SdfWorldPickReadback : IDisposable {
-    // Words 0 to 3: the ray parameter, the identity, the material and the triangle (sdf-visibility.hlsli).
-    private const int PickBytes = 16;
-    // Words 0 to 5: an inspector's surface normal (word 5) too.
-    private const int SurfaceBytes = 24;
+    // Words 0 to 3 are the ray parameter, the identity, the material and the triangle (sdf-visibility.hlsli); words 4 and 5
+    // are the draw's frame slot and the surface normal an inspector reads.
+    private const int RecordBytes = 24;
     private const int NormalOffset = 20;
 
     private readonly SdfWorldPicker m_picker;
-    private readonly RenderGraphPackageRecorderContext m_context;
-    private readonly Slot[] m_slots;
-    private readonly RenderGraphSlotResults<Slot> m_copies;
-    private readonly byte[] m_bytes = new byte[SurfaceBytes];
+    private readonly RenderGraphSlotReadback<SdfPickResult> m_readback;
 
     private bool m_disposed;
 
     public SdfWorldPickReadback(SdfWorldPicker picker, RenderGraphPackageRecorderContext context) {
         m_picker = picker;
-        m_context = context;
-        m_slots = new Slot[context.InFlightFrames];
-        for (var index = 0; (index < m_slots.Length); index++) {
-            m_slots[index] = new Slot();
-        }
-        // A copy that never reached a submission ends unanswered, so its request records again.
-        m_copies = new RenderGraphSlotResults<Slot>(slots: m_slots.Length,
-            complete: slot => m_picker.Complete(readback: this, result: Answer(slot: slot)),
-            discard: _ => m_picker.Complete(readback: this, result: null));
+        m_readback = new RenderGraphSlotReadback<SdfPickResult>(
+            complete: (bytes, request) => m_picker.Complete(readback: this, result: Answer(bytes: bytes, request: request)),
+            context: context,
+            detail: "pick",
+            discard: _ => m_picker.Complete(readback: this, result: null),
+            sizeBytes: RecordBytes
+        );
         picker.Attach(readback: this);
     }
 
-    public void Prepare(int slot, uint width, uint height, SdfFrame frame, string visibility, SdfReprojectionView sample, long cut, SdfMeshRowStamp rowStamp) {
-        var target = m_slots[slot];
+    public ulong ReadbackBytes => m_readback.ReadbackBytes;
 
-        if (target.Prepared) {
-            // The slot's last request was prepared but its copy never recorded: it records again.
-            target.Prepared = false;
-            m_picker.Complete(readback: this, result: null);
-        }
+    public void Prepare(int slot, uint width, uint height, SdfFrame frame, string visibility, SdfReprojectionView sample, long cut, SdfMeshRowStamp rowStamp) {
+        // The slot's last request was prepared but its copy never recorded: it records again, before the picker hands out
+        // the next one.
+        m_readback.Withdraw(slot: slot);
         if (!m_picker.Take(cut: cut, frame: frame, height: height, readback: this, request: out var request, rowStamp: rowStamp, sample: sample, width: width)) {
             return;
         }
-        if (request.Sample is not null) {
-            target.SurfaceBuffer ??= m_context.Services.BufferFactory.CreateReadback(sizeBytes: SurfaceBytes,
-                name: new GpuObjectName(owner: m_context.Instance, part: m_context.Pass, detail: "pick-surface", index: slot));
-        } else {
-            target.IdentityBuffer ??= m_context.Services.BufferFactory.CreateReadback(sizeBytes: PickBytes,
-                name: new GpuObjectName(owner: m_context.Instance, part: m_context.Pass, detail: "pick", index: slot));
-        }
-        target.Request = request;
-        target.Visibility = visibility;
-        target.Prepared = true;
+        m_readback.Prepare(slot: slot, version: visibility, state: request,
+            sourceOffsetBytes: (((((ulong)request.Y) * request.Width) + request.X) * SdfWorldPackage.VisibilityRecordByteLength));
     }
-
-    public ulong ReadbackBytes => m_slots.Aggregate(0UL, static (bytes, slot) => checked(((bytes
-        + (slot.IdentityBuffer?.SizeBytes ?? 0UL)) + (slot.SurfaceBuffer?.SizeBytes ?? 0UL))));
-
     // Takes the slot's prepared copy, once, capturing it with the recording.
-    public bool Take(int slot, out RenderGraphBufferReadback readback) {
-        var target = m_slots[slot];
-
-        if (!target.Prepared) {
-            readback = default;
-            return false;
-        }
-        var request = target.Request;
-
-        target.Prepared = false;
-        m_copies.Record(result: target, slot: slot);
-        readback = new RenderGraphBufferReadback(Version: target.Visibility!,
-            SourceOffsetBytes: (((((ulong)request.Y) * request.Width) + request.X) * SdfWorldPackage.VisibilityRecordByteLength),
-            SizeBytes: ((ulong)target.RecordBytes), Destination: target.Buffer!);
-        return true;
-    }
-    public void Submitted(int slot) => m_copies.Submitted(slot: slot);
-    public void Completed(int slot) => m_copies.Completed(slot: slot);
-    public void Abandoned(int slot) => m_copies.Abandoned(slot: slot);
+    public bool Take(int slot, out RenderGraphBufferReadback readback) => m_readback.Take(slot: slot, readback: out readback);
+    public void Submitted(int slot) => m_readback.Submitted(slot: slot);
+    public void Completed(int slot) => m_readback.Completed(slot: slot);
+    public void Abandoned(int slot) => m_readback.Abandoned(slot: slot);
     public void Dispose() {
         if (m_disposed) {
             return;
         }
         m_disposed = true;
         m_picker.Detach(readback: this);
-        foreach (var slot in m_slots) {
-            slot.IdentityBuffer?.Dispose();
-            slot.SurfaceBuffer?.Dispose();
-        }
+        m_readback.Dispose();
     }
 
-    private SdfPickResult Answer(Slot slot) {
-        var bytes = m_bytes.AsSpan(start: 0, length: slot.RecordBytes);
-
-        slot.Buffer!.Read(destination: bytes);
-        var request = slot.Request;
+    private static SdfPickResult Answer(ReadOnlySpan<byte> bytes, SdfPickResult request) {
         var identity = BinaryPrimitives.ReadUInt32LittleEndian(source: bytes[4..]);
         var normal = (((identity != 0) && (request.Sample is not null))
             ? DecodeNormal(packed: BinaryPrimitives.ReadUInt32LittleEndian(source: bytes[NormalOffset..]))
@@ -128,18 +85,5 @@ internal sealed class SdfWorldPickReadback : IDisposable {
         );
 
         return (normal.X, normal.Y, normal.Z);
-    }
-
-    private sealed class Slot {
-        public IGpuReadbackBuffer? IdentityBuffer;
-        public IGpuReadbackBuffer? SurfaceBuffer;
-
-        public IGpuReadbackBuffer? Buffer => ((Request.Sample is null) ? IdentityBuffer : SurfaceBuffer);
-        public int RecordBytes => ((Request.Sample is null) ? PickBytes : SurfaceBytes);
-
-        public SdfPickResult Request;
-        public string? Visibility;
-        // Whether Prepare took a request whose copy the slot's recording has not yet taken.
-        public bool Prepared;
     }
 }
