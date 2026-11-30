@@ -250,6 +250,85 @@ and advances a site's cursor, and it works on any keyed row or ordered pile of
 any size. `arrange` is deterministic: the same rank always gives the same order,
 it consumes nothing, and it stops at 20 tokens.
 
+## Solve finite compatibility constraints
+
+Three relays share a site. Any two that can hear each other must use
+different channels. A rule can assign all three without knowing the
+channels in advance:
+
+```puck
+rule "assign-relay-frequencies" {
+  when requested == 1
+  transform solveFinite(
+    budget: 40,
+    variables: [
+      { into: north, domain: 7, from: northAllowed },
+      { into: east, domain: 7 },
+      { into: south, domain: 7 }
+    ],
+    relations: [
+      { left: 0, right: 1, allowed: [6, 5, 3] },
+      { left: 1, right: 2, allowed: [6, 5, 3] },
+      { left: 2, right: 0, allowed: [6, 5, 3] }
+    ]
+  )
+  requested = 0
+}
+```
+
+Each `into` names a different integer state slot. Bit *n* of `domain` admits
+value *n*, so mask `7` admits channels 0, 1, and 2. An optional `from` reads
+an integer mask from a separate slot and intersects it with the declared
+domain. Setting `northAllowed` to `2` therefore pins the north relay to
+channel 1. The relation endpoints index the variable list. For each left
+value, its entry in `allowed` gives the right values it accepts. For example,
+`allowed[0] = 6` permits channels 1 and 2, but not 0.
+
+The solver narrows the domains and tries choices in a deterministic order.
+It returns the first feasible assignment, not an optimum. The firing checks
+the finished assignment again before publishing it. If the problem is
+infeasible or the budget expires without a verdict, the firing refuses and
+leaves the previous channels and `requested` unchanged. The two refusals are
+distinct: exhaustion does not prove impossibility. See
+`StateTransform.SolveFinite`, `FiniteUnknown`, and `FiniteRelation` for the
+model, and `FiniteConstraintPlan.Solve` for the work units.
+
+### Find or check a minimum-cost assignment
+
+Use `assignment` with an empty `relations` list when each variable (a source)
+must take a distinct target, its domain is fixed, and the goal is to minimize
+the sum of its target costs. Give it one cost vector per source and an
+`openTargets` slot whose bits say which targets are available. The compiler
+selects weighted matching for this shape and rejects relations between two
+selected targets. Set `checkOnly: true` to check the current choices without
+optimizing them or writing outputs.
+
+For repair, give the solver a text `checkpoint` slot with `ruleOwned: true`.
+World compilation rejects an unprotected checkpoint. A single
+closed target uses the saved matching; broad edits and openings solve from
+scratch. An optional `work` integer slot records counted solver
+operations on success. The work count is not elapsed time and excludes
+decoding, verification and arena publication. If the target mask changes
+but the solve refuses, the previous choices are still in the arena;
+keep a separate applied-mask slot if readers need to know they are stale.
+See the [formation lab](../../../worlds/debug/labs/formation.puck) for the
+rule pattern.
+
+### Choose one item per group under a shared capacity
+
+Use `knapsack` (the multiple-choice knapsack) with an empty `relations` list when each variable chooses one
+item from its own group. Give the plan aligned `weights` and `values`
+vectors, plus the live integer `capacity` slot. Reusing an ordinal across
+different groups is allowed. The solver maximizes total value and chooses
+the lexicographically smallest item sequence on ties. Set
+`checkOnly: true` to test a manual choice against the same rules.
+
+This plan allows capacities from 0 through 1024 and uses bounded integer
+dynamic programming. It solves anew each time, without any retained
+certificate. A caller with too little work budget gets a work refusal
+rather than an infeasibility verdict. See the
+[loadout lab](../../../worlds/debug/labs/loadout.puck) for a complete rule.
+
 ## Rewrite a board
 
 These transforms write a board row: a row over a topology's cells. The cell and

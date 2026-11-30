@@ -1,0 +1,324 @@
+using System.Buffers.Binary;
+using System.Numerics;
+
+namespace Puck.State.Rules;
+
+/// <summary>Exact rectangular minimum-cost assignment for independent source-to-target costs.</summary>
+/// <remarks>Only the declared edges are legal. The output is deterministic for a fixed solve history;
+/// a warm and cold optimum can use different equally good targets. One target can be withdrawn without
+/// rebuilding the rest of the matching. This planner kernel does not own world state.</remarks>
+public sealed class WeightedAssignment {
+    private const long Infinity = long.MaxValue / 4;
+    private const long MaxCheckpointLabel = 1L << 47;
+    private const byte CheckpointFormat = 1;
+    private readonly int[,] m_costs;
+    private readonly ulong[] m_allowed;
+    private readonly int m_targets;
+
+    /// <summary>Counts residual edges inspected, priority queue removals, and potential entries updated.</summary>
+    public readonly record struct Work(int Edges, int Pops, int Potentials, bool Exhausted = false) {
+        /// <summary>Gets the sum of these three counts, not an estimate in CPU cycles.</summary>
+        public int Total => Edges + Pops + Potentials;
+    }
+
+    /// <summary>An immutable matching and its dual certificate, bound to the model that produced it.</summary>
+    public sealed class Solution {
+        internal readonly WeightedAssignment Owner;
+        internal readonly int[] Assignment;
+        internal readonly long[] SourcePotential;
+        internal readonly long[] TargetPotential;
+
+        internal Solution(WeightedAssignment owner, ulong available, int[] assignment, long[] sourcePotential, long[] targetPotential) {
+            Owner = owner;
+            Available = available;
+            Assignment = assignment;
+            SourcePotential = sourcePotential;
+            TargetPotential = targetPotential;
+
+            for (var source = 0; source < assignment.Length; source++) {
+                Cost += owner.m_costs[source, assignment[source]];
+            }
+        }
+
+        /// <summary>Gets the targets currently available.</summary>
+        public ulong Available { get; }
+        /// <summary>Gets the total integer cost.</summary>
+        public long Cost { get; }
+        /// <summary>Gets the target assigned to each source, in source order.</summary>
+        public ReadOnlySpan<int> Targets => Assignment;
+    }
+
+    /// <summary>Creates a fixed model, copying the supplied costs and legal edges.</summary>
+    /// <param name="costs">Integer costs, indexed by source and target.</param>
+    /// <param name="allowed">One target bit mask per source. An unset bit disallows that edge.</param>
+    public WeightedAssignment(int[,] costs, ReadOnlySpan<ulong> allowed) {
+        ArgumentNullException.ThrowIfNull(costs);
+        m_targets = costs.GetLength(1);
+        if (m_targets is < 1 or > 64 || allowed.Length != costs.GetLength(0) || allowed.Length > m_targets) {
+            throw new ArgumentException(message: "Expected at most 64 targets and no more sources than targets.", paramName: nameof(costs));
+        }
+
+        m_costs = (int[,])costs.Clone();
+        m_allowed = allowed.ToArray();
+    }
+
+    /// <summary>Finds a certified minimum-cost assignment, or returns null if not all sources fit.</summary>
+    /// <param name="available">The enabled target bits.</param>
+    /// <param name="work">The operations performed by the solver.</param>
+    /// <returns>The optimum, if feasible.</returns>
+    /// <param name="budget">Maximum counted solver operations.</param>
+    public Solution? Solve(ulong available, out Work work, int budget = int.MaxValue) {
+        ArgumentOutOfRangeException.ThrowIfNegative(budget);
+        var sources = m_allowed.Length;
+        var assignment = new int[sources];
+        var dualSources = new long[sources];
+        var dualTargets = new long[m_targets];
+        var owners = new int[m_targets];
+        Array.Fill(assignment, -1);
+        Array.Fill(owners, -1);
+        available &= TargetMask;
+        work = default;
+
+        // This label is feasible for every int cost without a matrix pass.
+        Array.Fill(dualSources, int.MinValue);
+
+        // Reuse the frontier across a cold solve's augmentations. It is local
+        // to this call so the immutable model can be used by multiple worlds.
+        var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
+        for (var source = 0; source < sources; source++) {
+            if (!Augment(source, available, assignment, owners, dualSources, dualTargets, queue, ref work, budget)) {
+                return null;
+            }
+        }
+
+        return new Solution(this, available, assignment, dualSources, dualTargets);
+    }
+
+    /// <summary>Withdraws one target and repairs the existing optimum without solving the other assignments again.</summary>
+    /// <param name="previous">A certificate produced by this model.</param>
+    /// <param name="target">The target ordinal to close.</param>
+    /// <param name="work">The operations performed by the repair.</param>
+    /// <returns>A new optimum, or null if the reduced graph has no full assignment.</returns>
+    /// <param name="budget">Maximum counted solver operations.</param>
+    public Solution? Withdraw(Solution previous, int target, out Work work, int budget = int.MaxValue) {
+        ArgumentOutOfRangeException.ThrowIfNegative(budget);
+        ArgumentNullException.ThrowIfNull(previous);
+        if (!ReferenceEquals(previous.Owner, this) || (uint)target >= (uint)m_targets) {
+            throw new ArgumentException(message: "Expected this model's solution and an admitted target.");
+        }
+
+        var available = previous.Available & ~(1UL << target);
+        work = default;
+        if (available == previous.Available) {
+            return previous;
+        }
+        var displaced = Array.IndexOf(previous.Assignment, target);
+        if (displaced < 0) {
+            // The closed target was unused, so its label was zero and no matching edge changed.
+            return new Solution(this, available, previous.Assignment, previous.SourcePotential, previous.TargetPotential);
+        }
+
+        var assignment = (int[])previous.Assignment.Clone();
+        var dualTargets = (long[])previous.TargetPotential.Clone();
+        var dualSources = (long[])previous.SourcePotential.Clone();
+        dualTargets[target] = 0;
+        var owners = new int[m_targets];
+        Array.Fill(owners, -1);
+        assignment[displaced] = -1;
+        for (var source = 0; source < assignment.Length; source++) {
+            if (assignment[source] >= 0) {
+                owners[assignment[source]] = source;
+            }
+        }
+
+        var queue = new PriorityQueue<int, (long Distance, int Vertex)>();
+        return Augment(displaced, available, assignment, owners, dualSources, dualTargets, queue, ref work, budget)
+            ? new Solution(this, available, assignment, dualSources, dualTargets)
+            : null;
+    }
+
+    /// <summary>Checks whether manually chosen targets form a legal assignment, without needing them to be optimal.</summary>
+    /// <param name="assignment">One target ordinal per source.</param>
+    /// <param name="available">The current target mask.</param>
+    /// <returns>Whether every source has a distinct, available and allowed target.</returns>
+    public bool Satisfies(ReadOnlySpan<int> assignment, ulong available) {
+        if (assignment.Length != m_allowed.Length) {
+            return false;
+        }
+
+        var occupied = 0UL;
+        for (var source = 0; source < assignment.Length; source++) {
+            var target = assignment[source];
+            if ((uint)target >= (uint)m_targets) {
+                return false;
+            }
+            var bit = 1UL << target;
+            if ((m_allowed[source] & available & bit) == 0 || (occupied & bit) != 0) {
+                return false;
+            }
+            occupied |= bit;
+        }
+        return true;
+    }
+
+    /// <summary>Verifies freshness, feasibility and optimality without running the solver.</summary>
+    /// <param name="solution">The result to check.</param>
+    /// <param name="currentAvailable">The current target mask, not the mask previously submitted to the solver.</param>
+    /// <returns>Whether its primal and dual are feasible with equal objective values.</returns>
+    public bool Verify(Solution solution, ulong currentAvailable) {
+        ArgumentNullException.ThrowIfNull(solution);
+        if (!ReferenceEquals(solution.Owner, this) || solution.Available != (currentAvailable & TargetMask) ||
+            !Satisfies(solution.Assignment, currentAvailable)) {
+            return false;
+        }
+
+        var occupied = 0UL;
+        var dual = 0L;
+        for (var source = 0; source < m_allowed.Length; source++) {
+            var target = solution.Assignment[source];
+            var legal = m_allowed[source] & solution.Available;
+            occupied |= 1UL << target;
+            dual += solution.SourcePotential[source];
+            for (; legal != 0; legal &= legal - 1) {
+                var candidate = BitOperations.TrailingZeroCount(legal);
+                if (solution.SourcePotential[source] + solution.TargetPotential[candidate] > m_costs[source, candidate]) {
+                    return false;
+                }
+            }
+        }
+        for (var target = 0; target < m_targets; target++) {
+            var label = solution.TargetPotential[target];
+            if (label > 0 || ((occupied & (1UL << target)) == 0 && label != 0)) {
+                return false;
+            }
+            dual += label;
+        }
+
+        return dual == solution.Cost;
+    }
+
+    internal string Encode(Solution solution) {
+        Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_targets))];
+        bytes[0] = CheckpointFormat;
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes[1..], solution.Available);
+        var offset = 9;
+        foreach (var target in solution.Assignment) { bytes[offset++] = (byte)target; }
+        WriteLabels(bytes, ref offset, solution.SourcePotential);
+        WriteLabels(bytes, ref offset, solution.TargetPotential);
+        return Convert.ToBase64String(bytes);
+    }
+
+    internal Solution? Decode(string text) {
+        Span<byte> bytes = stackalloc byte[9 + m_allowed.Length + (8 * (m_allowed.Length + m_targets))];
+        if (!Convert.TryFromBase64String(text, bytes, out var n) || n != bytes.Length || bytes[0] != CheckpointFormat) { return null; }
+        var available = BinaryPrimitives.ReadUInt64LittleEndian(bytes[1..]);
+        var assignment = new int[m_allowed.Length];
+        var offset = 9;
+        for (var i = 0; i < assignment.Length; i++) { assignment[i] = bytes[offset++]; }
+        if ((available & ~TargetMask) != 0 || !Satisfies(assignment, available)) { return null; }
+        var u = new long[assignment.Length];
+        var v = new long[m_targets];
+        if (!TryReadLabels(bytes, ref offset, u) || !TryReadLabels(bytes, ref offset, v)) { return null; }
+        var result = new Solution(this, available, assignment, u, v);
+        return Verify(result, available) ? result : null;
+    }
+
+    private static void WriteLabels(Span<byte> bytes, ref int offset, ReadOnlySpan<long> labels) {
+        foreach (var value in labels) {
+            BinaryPrimitives.WriteInt64LittleEndian(bytes[offset..], value);
+            offset += sizeof(long);
+        }
+    }
+
+    private static bool TryReadLabels(ReadOnlySpan<byte> bytes, ref int offset, Span<long> labels) {
+        for (var i = 0; i < labels.Length; i++) {
+            var value = BinaryPrimitives.ReadInt64LittleEndian(bytes[offset..]);
+            // Reject an out-of-range serialized label before it enters any
+            // summed verification or reduced-cost arithmetic.
+            if (value is < -MaxCheckpointLabel or > MaxCheckpointLabel) { return false; }
+            labels[i] = value;
+            offset += sizeof(long);
+        }
+        return true;
+    }
+
+    private ulong TargetMask => m_targets == 64 ? ulong.MaxValue : (1UL << m_targets) - 1;
+    internal ulong NormalizeTargets(ulong targets) => targets & TargetMask;
+
+    private bool Augment(int start, ulong available, int[] assignment, int[] owners, long[] u, long[] v,
+        PriorityQueue<int, (long Distance, int Vertex)> queue, ref Work work, int budget) {
+        var sources = assignment.Length;
+        Span<long> distance = stackalloc long[sources + m_targets];
+        Span<int> parent = stackalloc int[m_targets];
+        distance.Fill(Infinity);
+        distance[start] = 0;
+        queue.Clear();
+        queue.Enqueue(start, (0, start));
+
+        while (queue.Count != 0) {
+            if (!Charge(ref work, budget, pops: 1)) { return false; }
+            if (!queue.TryDequeue(out var vertex, out var entry)) { break; }
+            if (entry.Distance != distance[vertex]) {
+                continue;
+            }
+            if (vertex < sources) {
+                for (var legal = m_allowed[vertex] & available; legal != 0; legal &= legal - 1) {
+                    var target = BitOperations.TrailingZeroCount(legal);
+                    if (!Charge(ref work, budget, edges: 1)) { return false; }
+                    if (assignment[vertex] == target) {
+                        continue;
+                    }
+                    var next = sources + target;
+                    var step = entry.Distance + m_costs[vertex, target] - u[vertex] - v[target];
+                    if (step < distance[next]) {
+                        distance[next] = step;
+                        parent[target] = vertex;
+                        queue.Enqueue(next, (step, next));
+                    }
+                }
+                continue;
+            }
+
+            var column = vertex - sources;
+            var owner = owners[column];
+            if (owner >= 0) {
+                if (!Charge(ref work, budget, edges: 1)) { return false; }
+                // A matched reverse arc is tight, so it adds zero reduced cost.
+                if (entry.Distance < distance[owner]) {
+                    distance[owner] = entry.Distance;
+                    queue.Enqueue(owner, (entry.Distance, owner));
+                }
+                continue;
+            }
+
+            if (!Charge(ref work, budget, potentials: distance.Length)) { return false; }
+            var shortest = entry.Distance;
+            for (var i = 0; i < sources; i++) {
+                u[i] += shortest - Math.Min(shortest, distance[i]);
+            }
+            for (var i = 0; i < m_targets; i++) {
+                v[i] -= shortest - Math.Min(shortest, distance[sources + i]);
+            }
+
+            while (column >= 0) {
+                var source = parent[column];
+                var prior = assignment[source];
+                assignment[source] = column;
+                owners[column] = source;
+                column = prior;
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool Charge(ref Work work, int limit, int edges = 0, int pops = 0, int potentials = 0) {
+        if (work.Total > limit - (edges + pops + potentials)) {
+            work = work with { Exhausted = true };
+            return false;
+        }
+        work = new Work(work.Edges + edges, work.Pops + pops, work.Potentials + potentials);
+        return true;
+    }
+}

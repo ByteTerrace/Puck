@@ -56,6 +56,7 @@ public enum BoardCombineOp : byte {
 [JsonDerivedType(typeof(StateTransform.PushRay), "pushRay")]
 [JsonDerivedType(typeof(StateTransform.Shuffle), "shuffle")]
 [JsonDerivedType(typeof(StateTransform.Sort), "sort")]
+[JsonDerivedType(typeof(StateTransform.SolveFinite), "solveFinite")]
 [JsonDerivedType(typeof(StateTransform.WriteSet), "writeSet")]
 [JsonDerivedType(typeof(StateTransform.BoardCombine), "boardCombine")]
 [JsonDerivedType(typeof(StateTransform.Arrange), "arrange")]
@@ -82,6 +83,34 @@ public abstract record StateTransform {
     /// did not list here would compose past every per-row check its host makes.</para></summary>
     /// <returns>The addressed names and their access, writes first, each in the operation's own order.</returns>
     public abstract IReadOnlyList<StateSubject> Subjects();
+
+    /// <summary>Finds and publishes a satisfying assignment to integer state slots as one firing.</summary>
+    /// <param name="Variables">Unknowns in deterministic tie-break order.</param>
+    /// <param name="Relations">Binary compatibility tables, all required to hold.</param>
+    /// <param name="Budget">Maximum work units for the selected solver.</param>
+    /// <param name="Assignment">Optional weighted distinct-target model. It cannot be combined with binary relations.</param>
+    /// <param name="Knapsack">Optional shared-capacity model. It cannot be combined with an assignment or binary relations.</param>
+    public sealed record SolveFinite(
+        IReadOnlyList<FiniteUnknown> Variables,
+        IReadOnlyList<FiniteRelation> Relations,
+        int Budget = 128,
+        AssignmentModel? Assignment = null,
+        KnapsackModel? Knapsack = null
+    ) : StateTransform {
+        /// <inheritdoc/>
+        public override IReadOnlyList<StateSubject> Subjects() => Addressing(
+            writes: (ChecksOnly ? [] : Destinations()).Concat(
+                Named(name: Assignment?.Checkpoint?.Spelling).Concat(Named(name: Assignment?.Work?.Spelling))),
+            reads: (Variables ?? []).Where(static variable => variable?.From is not null).Select(static variable => variable.From!.Spelling)
+                .Concat(Named(name: Assignment?.OpenTargets?.Spelling))
+                .Concat(Named(name: Knapsack?.Capacity?.Spelling))
+                .Concat(ChecksOnly ? Destinations() : [])
+        );
+
+        private bool ChecksOnly => Assignment is { CheckOnly: true } || Knapsack is { CheckOnly: true };
+        private IEnumerable<string> Destinations() =>
+            (Variables ?? []).Where(static variable => variable?.Into is not null).Select(static variable => variable.Into.Spelling);
+    }
 
     // Lists the written names, then each read name not already listed.
     private static StateSubject[] Addressing(IEnumerable<string> writes, IEnumerable<string>? reads = null) {

@@ -54,6 +54,10 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     private string? m_identityNamespace;
 
     /// <inheritdoc/>
+    public override bool AdmitsSolverCheckpoint(string name) =>
+        WorldDefinitionRows.FindStateRow(rows: Definition.State, name: name) is { RuleOwned: true, Verdict: null, Witness: null, Follows: null };
+
+    /// <inheritdoc/>
     public override Puck.State.Rules.RuleIteration? CompileIteration(StateChannelRef reference, string ruleName) {
         if (reference.Call is { Channel: "region" } region) {
             var placementId = string.Join(':', region.Texts());

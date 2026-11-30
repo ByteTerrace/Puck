@@ -801,6 +801,7 @@ internal sealed class WorldStateRowJsonConverter : StateRowJsonConverter<WorldSt
     /// <inheritdoc/>
     protected override IReadOnlyList<ClaimedShapeMember> ClaimedShapeMembers { get; } = [
         new(After: "overflow", Name: "gatesDrive", Spelling: """ "gatesDrive":… """),
+        new(After: "overflow", Name: "ruleOwned", Spelling: """ "ruleOwned":true """),
         new(After: "cycle", Name: "field", Spelling: """ "field":{"initial":…,"min":…,"max":…,"heightScale":…,"color":…,"paint":[…]} """),
         new(After: "inverse", Name: "verdict", Spelling: """ "verdict":{"gate":…,"status":…} """),
         new(After: "inverse", Name: "witness", Spelling: """ "witness":… """),
@@ -846,6 +847,8 @@ internal sealed class WorldStateRowJsonConverter : StateRowJsonConverter<WorldSt
                 context: $"state row '{members.Name}'.witness"
             )
         : null),
+        ruleOwned: (members.Claimed.TryGetValue(key: "ruleOwned", value: out var ruleOwned) &&
+            RequireBool(context: $"state row '{members.Name}'.ruleOwned", element: ruleOwned)),
         follows: (members.Claimed.TryGetValue(
             key: "follows",
             value: out var follows
@@ -861,6 +864,7 @@ internal sealed class WorldStateRowJsonConverter : StateRowJsonConverter<WorldSt
     protected override bool DeclaresDrawSite(RowMembers members) => members.Claimed.ContainsKey(key: "field");
     /// <inheritdoc/>
     protected override IReadOnlyList<SchemaClaimedMember> SchemaClaimedMembers(Func<Type, JsonNode> exportType) => [
+        new(Name: "ruleOwned", Schema: new JsonObject { ["type"] = "boolean" }),
         new(
             Name: "gatesDrive",
             Schema: new JsonObject { ["type"] = "boolean" }
@@ -893,6 +897,7 @@ internal sealed class WorldStateRowJsonConverter : StateRowJsonConverter<WorldSt
     }
     /// <inheritdoc/>
     protected override void WriteFlags(Utf8JsonWriter writer, WorldStateRow row) {
+        if (row.RuleOwned) { writer.WriteBoolean(propertyName: "ruleOwned", value: true); }
         if (row.GatesDrive) {
             writer.WriteBoolean(
                 propertyName: "gatesDrive",

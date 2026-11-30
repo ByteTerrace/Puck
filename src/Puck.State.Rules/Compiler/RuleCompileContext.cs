@@ -70,6 +70,11 @@ public class RuleCompileContext : IRuleCostContext {
     /// <summary>Resolves a document-owned each source; null leaves resolution to the core row and body vocabulary.</summary>
     public virtual RuleIteration? CompileIteration(StateChannelRef reference, string ruleName) => null;
 
+    /// <summary>Determines whether this host admits a slot for a persisted solver checkpoint.</summary>
+    /// <param name="name">The already resolved slot name.</param>
+    /// <returns>Whether its writes are under the rule host's control.</returns>
+    public virtual bool AdmitsSolverCheckpoint(string name) => true;
+
     private bool[]? m_rowRests;
 
     /// <summary>Gets a value indicating whether the host the section runs on answers one search ply to every read

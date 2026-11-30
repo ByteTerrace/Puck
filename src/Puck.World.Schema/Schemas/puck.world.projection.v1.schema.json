@@ -19809,6 +19809,188 @@
       "additionalProperties": false,
       "title": "StateTransformSort"
     },
+    "FiniteUnknown": {
+      "description": "A finite unknown whose selected ordinal is written to a state slot.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "into": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The destination integer slot."
+        },
+        "domain": {
+          "description": "The possible ordinals, represented as a signed 64-bit mask.",
+          "type": "integer"
+        },
+        "from": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "Optional integer slot holding a live mask to intersect with the declared domain.",
+          "default": null
+        }
+      },
+      "required": [
+        "into",
+        "domain"
+      ],
+      "additionalProperties": false,
+      "title": "FiniteUnknown"
+    },
+    "FiniteRelation": {
+      "description": "Allowed values of a right unknown indexed by a left unknown\u0027s value ordinal.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "left": {
+          "description": "The left unknown\u0027s ordinal in the solve\u0027s variable list.",
+          "type": "integer"
+        },
+        "right": {
+          "description": "The right unknown\u0027s ordinal in the solve\u0027s variable list.",
+          "type": "integer"
+        },
+        "allowed": {
+          "description": "One right-value mask per left value; omitted entries support nothing.",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "left",
+        "right",
+        "allowed"
+      ],
+      "additionalProperties": false,
+      "title": "FiniteRelation"
+    },
+    "AssignmentModel": {
+      "description": "Specializes a finite solve to a minimum-cost assignment: every variable takes a distinct target, and the total of their additive integer costs is minimal.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "costs": {
+          "description": "One target-cost vector per variable.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Int32List"
+          }
+        },
+        "openTargets": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The scalar integer mask of currently open targets."
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional rule-owned text slot for the authoritative matching certificate.",
+          "default": null
+        },
+        "checkOnly": {
+          "description": "Check the chosen slots for legality without changing them.",
+          "type": "boolean",
+          "default": false
+        },
+        "work": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional integer slot recording successful solver work, excluding verification.",
+          "default": null
+        }
+      },
+      "required": [
+        "costs",
+        "openTargets"
+      ],
+      "additionalProperties": false,
+      "title": "AssignmentModel"
+    },
+    "KnapsackModel": {
+      "description": "Chooses one item per group under a shared nonnegative capacity and additive integer value (the multiple-choice knapsack).",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "weights": {
+          "description": "Per-group weights indexed by item ordinal.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Int32List"
+          }
+        },
+        "values": {
+          "description": "Per-group values in the same order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Int32List"
+          }
+        },
+        "capacity": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The current integer capacity slot."
+        },
+        "checkOnly": {
+          "description": "Validate the saved choices without changing them.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "weights",
+        "values",
+        "capacity"
+      ],
+      "additionalProperties": false,
+      "title": "KnapsackModel"
+    },
+    "StateTransformSolveFinite": {
+      "description": "Finds and publishes a satisfying assignment to integer state slots as one firing.",
+      "properties": {
+        "$type": {
+          "const": "solveFinite"
+        },
+        "variables": {
+          "description": "Unknowns in deterministic tie-break order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FiniteUnknown"
+          }
+        },
+        "relations": {
+          "description": "Binary compatibility tables, all required to hold.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FiniteRelation"
+          }
+        },
+        "budget": {
+          "description": "Maximum work units for the selected solver.",
+          "type": "integer",
+          "default": 128
+        },
+        "assignment": {
+          "$ref": "#/$defs/AssignmentModel",
+          "description": "Optional weighted distinct-target model. It cannot be combined with binary relations.",
+          "default": null
+        },
+        "knapsack": {
+          "$ref": "#/$defs/KnapsackModel",
+          "description": "Optional shared-capacity model. It cannot be combined with an assignment or binary relations.",
+          "default": null
+        }
+      },
+      "required": [
+        "variables",
+        "relations"
+      ],
+      "additionalProperties": false,
+      "title": "StateTransformSolveFinite"
+    },
     "StateTransformWriteSet": {
       "description": "Writes one value into every cell of a board whose bit is set in a cell-set mask read from a state cell: the way a set built from $board:mask and the and/or/xor/not/shift/image expression ops lands back on the board. The one board-writing form for every topology of at most 64 cells; a wider topology has no transform of its own and composes through per-cell rules instead.",
       "properties": {
@@ -20221,6 +20403,9 @@
         },
         {
           "$ref": "#/$defs/StateTransformSort"
+        },
+        {
+          "$ref": "#/$defs/StateTransformSolveFinite"
         },
         {
           "$ref": "#/$defs/StateTransformWriteSet"

@@ -182,6 +182,7 @@ public sealed record WorldStateSection(
 /// <param name="HostOwned">See <see cref="StateRowShape.HostOwned"/>.</param>
 /// <param name="Verdict">The test-verdict trait (see <see cref="WorldVerdictTrait"/>) — this row is a test
 /// expectation's answer; <see langword="null"/> for every other row.</param>
+/// <param name="RuleOwned">Whether writes are reserved for rules rather than external mutations.</param>
 /// <param name="Witness">The verdict row whose gate this row records (see <see cref="WorldVerdict"/>): the row holds
 /// the values that gate saw of rows of this row's own kind; <see langword="null"/> for every other row.</param>
 /// <param name="Follows">The federated import this row holds (see <see cref="WorldStateFollow"/>): another world's row
@@ -218,7 +219,8 @@ public sealed record WorldStateRow(
     WorldVerdictTrait? Verdict = null,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] CellName? Witness = null,
     bool CellVisibility = false,
-    WorldStateFollow? Follows = null
+    WorldStateFollow? Follows = null,
+    bool RuleOwned = false
 ) : StateRow(
     Name,
     Kind,
@@ -258,7 +260,8 @@ public sealed record WorldStateRow(
     /// <param name="verdict">The test-verdict trait, or <see langword="null"/>.</param>
     /// <param name="witness">The verdict row this row is a witness of, or <see langword="null"/>.</param>
     /// <param name="follows">The federated import the row holds, or <see langword="null"/>.</param>
-    public WorldStateRow(StateRow row, bool gatesDrive, WorldStateFieldTrait? field, WorldVerdictTrait? verdict = null, CellName? witness = null, WorldStateFollow? follows = null) : this(
+    /// <param name="ruleOwned">Whether external mutations are forbidden.</param>
+    public WorldStateRow(StateRow row, bool gatesDrive, WorldStateFieldTrait? field, WorldVerdictTrait? verdict = null, CellName? witness = null, WorldStateFollow? follows = null, bool ruleOwned = false) : this(
         Name: row.Name,
         Kind: row.Kind,
         Min: row.Min,
@@ -289,17 +292,17 @@ public sealed record WorldStateRow(
         HostOwned: row.HostOwned,
         Verdict: verdict,
         Witness: witness,
-        Follows: follows
+        Follows: follows,
+        RuleOwned: ruleOwned
     ) {
         this.Generated = row.Generated;
         ReservedCapacity = row.ReservedCapacity;
         CellSlots = row.CellSlots;
     }
 
-    /// <summary>Gets a value indicating whether only a rule's own effect may write this row: it is a verdict, or a
-    /// witness of one.</summary>
+    /// <summary>Gets whether external mutations are forbidden for a rule-owned row, verdict or witness.</summary>
     [JsonIgnore]
-    public bool IsRuleWritten => ((Verdict is not null) || (Witness is not null));
+    public bool IsRuleWritten => (RuleOwned || (Verdict is not null) || (Witness is not null));
     /// <inheritdoc/>
     /// <remarks>The engine knows a verdict needs its firing stamp before the first rule runs. Reserve its slot
     /// at load without minting the cell: an unevaluated verdict still has no stamp, and firing any number of

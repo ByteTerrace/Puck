@@ -76,6 +76,24 @@ public static partial class ArenaTransforms {
                 if ((binding.Each is not { } each) || (each == read.Member)) { Read(row: read.RowOrdinal); }
             }
             switch (transform) {
+                case ArenaTransform.SolveFinite solve:
+                    foreach (var input in solve.Inputs) { Read(row: input); }
+                    foreach (var output in solve.Outputs) { Write(row: output); }
+                    break;
+                case ArenaTransform.SolveAssignment assignment:
+                    Read(row: assignment.OpenTargets);
+                    Write(row: assignment.Checkpoint, read: true);
+                    Write(row: assignment.WorkRow);
+                    foreach (var source in assignment.Sources) {
+                        if (assignment.CheckOnly) { Read(row: source); } else { Write(row: source); }
+                    }
+                    break;
+                case ArenaTransform.SolveKnapsack knapsack:
+                    Read(row: knapsack.Capacity);
+                    foreach (var group in knapsack.Groups) {
+                        if (knapsack.CheckOnly) { Read(row: group); } else { Write(row: group); }
+                    }
+                    break;
                 case ArenaTransform.Arrange value:
                     Write(row: value.RowOrdinal, read: true); Read(row: value.FromRowOrdinal); Read(row: value.DomainRowOrdinal); break;
                 case ArenaTransform.BoardCombine value:

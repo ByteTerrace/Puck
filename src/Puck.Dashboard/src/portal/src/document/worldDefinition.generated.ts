@@ -898,6 +898,32 @@ export type ActionTrigger = {
  */
 export type ActionTriggerMode = "Level" | "Edge";
 
+/**
+ * Specializes a finite solve to a minimum-cost assignment: every variable takes a distinct target, and the total of their additive integer costs is minimal.
+ */
+export type AssignmentModel = {
+  /**
+   * One target-cost vector per variable.
+   */
+  costs: (Int32List | null)[];
+  /**
+   * The scalar integer mask of currently open targets.
+   */
+  openTargets: StateChannelRefNonNullable;
+  /**
+   * An optional rule-owned text slot for the authoritative matching certificate.
+   */
+  checkpoint?: StateChannelRefNonNullable;
+  /**
+   * Check the chosen slots for legality without changing them.
+   */
+  checkOnly?: boolean;
+  /**
+   * An optional integer slot recording successful solver work, excluding verification.
+   */
+  work?: StateChannelRefNonNullable;
+};
+
 export type BindableAngle = number | string | ShapeNonNullable5;
 
 export type BindableColor = string | ShapeNonNullable3;
@@ -2038,6 +2064,42 @@ export type ExpressionProgramNonNullable2 = {
   [k: string]: unknown;
 };
 
+/**
+ * Allowed values of a right unknown indexed by a left unknown's value ordinal.
+ */
+export type FiniteRelation = {
+  /**
+   * The left unknown's ordinal in the solve's variable list.
+   */
+  left: number;
+  /**
+   * The right unknown's ordinal in the solve's variable list.
+   */
+  right: number;
+  /**
+   * One right-value mask per left value; omitted entries support nothing.
+   */
+  allowed: number[];
+};
+
+/**
+ * A finite unknown whose selected ordinal is written to a state slot.
+ */
+export type FiniteUnknown = {
+  /**
+   * The destination integer slot.
+   */
+  into: StateChannelRefNonNullable;
+  /**
+   * The possible ordinals, represented as a signed 64-bit mask.
+   */
+  domain: number;
+  /**
+   * Optional integer slot holding a live mask to intersect with the declared domain.
+   */
+  from?: StateChannelRefNonNullable;
+};
+
 export type FrameDocument = {
   /**
    * The frame's name (rest is the live pose).
@@ -2235,6 +2297,28 @@ export type Int32List = number[];
 export type Int64List = number[];
 
 export type IntentSource = "Live" | "Idle" | ShapeNonNullable8;
+
+/**
+ * Chooses one item per group under a shared nonnegative capacity and additive integer value (the multiple-choice knapsack).
+ */
+export type KnapsackModel = {
+  /**
+   * Per-group weights indexed by item ordinal.
+   */
+  weights: (Int32List | null)[];
+  /**
+   * Per-group values in the same order.
+   */
+  values: (Int32List | null)[];
+  /**
+   * The current integer capacity slot.
+   */
+  capacity: StateChannelRefNonNullable;
+  /**
+   * Validate the saved choices without changing them.
+   */
+  checkOnly?: boolean;
+};
 
 export type LatticeTopology = LatticeTopologyGrid | LatticeTopologyRing | LatticeTopologyHex | LatticeTopologyBox | LatticeTopologyGraph | LatticeTopologyTiling | WorldFieldTopology | null;
 
@@ -5424,7 +5508,7 @@ export type StateSpace = {
 /**
  * The closed set of atomic state transforms. Each folds one candidate document and journals once.
  */
-export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | null;
+export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | null;
 
 /**
  * Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell — the inverse of $reduce:arrangementRank: rank 0 is the token domain's own order, and a rank at or past k! refuses.
@@ -5720,6 +5804,33 @@ export type StateTransformShuffle = {
    * The integer streamDraw site supplying the samples.
    */
   draw: StateChannelRefNonNullable;
+};
+
+/**
+ * Finds and publishes a satisfying assignment to integer state slots as one firing.
+ */
+export type StateTransformSolveFinite = {
+  $type?: "solveFinite";
+  /**
+   * Unknowns in deterministic tie-break order.
+   */
+  variables: (FiniteUnknown | null)[];
+  /**
+   * Binary compatibility tables, all required to hold.
+   */
+  relations: (FiniteRelation | null)[];
+  /**
+   * Maximum work units for the selected solver.
+   */
+  budget?: number;
+  /**
+   * Optional weighted distinct-target model. It cannot be combined with binary relations.
+   */
+  assignment?: AssignmentModel | null;
+  /**
+   * Optional shared-capacity model. It cannot be combined with an assignment or binary relations.
+   */
+  knapsack?: KnapsackModel | null;
 };
 
 /**
@@ -15505,7 +15616,7 @@ export type WorldSearchMove = {
   /**
    * The offsets along the topology's own axes (CompiledTopology.TryOffset): [dx, dz] on a grid or ring, [dq, dr] on a hex, plus a third layer step on a box. At least one, none all zero.
    */
-  offsets: (number[] | null)[];
+  offsets: (Int32List | null)[];
   /**
    * The token codes the pattern applies to; absent or empty, every token.
    */
@@ -16534,6 +16645,10 @@ export type WorldStateRow = {
    * The integer values' symbolic domain.
    */
   enum?: CellName;
+  /**
+   * Whether writes are reserved for rules rather than external mutations.
+   */
+  ruleOwned?: boolean;
   /**
    * Whether this row is a drive-admission gate. When set, this must be a keyed row (IsKeyed) whose per-body cell — keyed by the body's 0-based entity index — is consulted before admitting a drive or action intent for that body: a nonzero cell refuses the body's intents until the cell reads zero again, checked fresh every tick. The engine does not interpret the row's name; several independently named gate rows may exist at once, any one of which can refuse. Legitimate only on a row declaring Capacity, and only for Int/Fixed/ Bool. Default false.
    */

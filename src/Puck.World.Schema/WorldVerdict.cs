@@ -86,6 +86,10 @@ public static class WorldVerdict {
     public static string RefuseWrite(WorldStateRow row) {
         ArgumentNullException.ThrowIfNull(argument: row);
 
+        if (row.RuleOwned) {
+            return $"state row '{row.Name}' is rule-owned; external mutations cannot write, replace or remove it";
+        }
+
         return ((row.Witness is { } witnessed)
             ? $"state row '{row.Name}' is a witness of the verdict '{witnessed}' — only the rule firing that writes the verdict writes what its gate saw; no mutation, submitted operation or scheduled command may write it"
             : $"state row '{row.Name}' carries the verdict trait — only a rule's own effect writes a verdict, so the firing that wrote it stays named by '{FiredTickKey}'; no mutation, submitted operation or scheduled command may write it"

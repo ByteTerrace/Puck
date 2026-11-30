@@ -317,3 +317,22 @@ own controls (`world.benchmark run tunnel-walk`), and
 reads the false wall's state; `world.state.cell.set sizeTunnel-gallery due
 <seconds>` holds it open until that time on the tunnel's clock
 (`sizeTunnel-gallery-clock`).
+
+### Constraint solvers
+
+Three labs, each on the stage under a held midday, exercise one model of the
+`solveFinite` transform with authored console verbs and a text readout row.
+None stands a door in the wing yet, so each is booted directly.
+
+- [formation.puck](formation.puck) ([notes](formation.md)): the weighted
+  assignment model, with repair after one position closes, eligibility, manual
+  checks, refusals and a tie demonstration.
+- [loadout.puck](loadout.puck) ([notes](loadout.md)): the multiple-choice
+  knapsack, with a live capacity, zero-weight and negative-value items, a
+  required group and the difference between "nothing fits" and "out of budget".
+- [seating.puck](seating.puck) ([notes](seating.md)): the general pairwise
+  compatibility model, with pins, closed tables and refusals by proof and by
+  budget.
+
+`ConstraintLabTests` (`tests/Puck.World.Transpiler.Tests`) drives the same rows
+headlessly.
