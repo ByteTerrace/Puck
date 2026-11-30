@@ -85,6 +85,58 @@ public readonly record struct SdfMaterial(Vector3 Albedo, float Emissive = 0f, f
     public bool IsGlassValid => ((Glass is not { } glass) ||
         (glass.IsValid && SdfGlass.IsTint(tint: Albedo) && (!glass.HasContact || (Flow?.Surface is not null))));
 
+    /// <summary>Refuses a material the packed tables cannot carry: the one admission door both
+    /// <see cref="SdfProgramBuilder.AddMaterial"/> and <see cref="SdfAppearance"/> pass every material through. The packed
+    /// tables are written straight into GPU words, so every strength must be finite and non-negative, the unit-range ones
+    /// within [0, 1], the lane a render lane, and the glass, layers and paints admissible. Nothing else enforces these
+    /// domains, so a caller assembling an appearance directly meets the same refusal a builder gives.</summary>
+    /// <param name="paramName">The parameter the refusal names.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A component or layer is out of its domain.</exception>
+    internal void Require(string paramName) {
+        SdfProgramBuilder.RequireNonNegative(value: Albedo, paramName: paramName, subject: "A material albedo");
+        SdfProgramBuilder.RequireNonNegative(value: Emissive, paramName: paramName, subject: "A material emissive strength");
+        SdfProgramBuilder.RequireNonNegative(value: Specular, paramName: paramName, subject: "A material specular strength");
+        SdfProgramBuilder.RequireUnitRange(value: Roughness, paramName: paramName, subject: "A material roughness");
+        SdfProgramBuilder.RequireUnitRange(value: Sheen, paramName: paramName, subject: "A material sheen strength");
+        SdfProgramBuilder.RequireUnitRange(value: Metal, paramName: paramName, subject: "A material metalness");
+        SdfProgramBuilder.RequireUnitRange(value: Coat, paramName: paramName, subject: "A material coat strength");
+        SdfProgramBuilder.RequireUnitRange(value: Wrap, paramName: paramName, subject: "A material wrap-lighting share");
+        SdfProgramBuilder.RequireUnitRange(value: Soften, paramName: paramName, subject: "A material shading-normal soften");
+        SdfProgramBuilder.RequireNonNegative(value: Fill, paramName: paramName, subject: "A material fill tint");
+        SdfProgramBuilder.RequireNonNegative(value: (Bleed ?? Vector3.One), paramName: paramName, subject: "A material bleed tint");
+        SdfProgramBuilder.RequireNonNegative(value: Receive, paramName: paramName, subject: "A material indirect receive gain");
+        SdfProgramBuilder.RequireUnitRange(value: EmissiveAdaptation, paramName: paramName, subject: "A material emissive adaptation");
+        if (!SdfLanes.IsLane(lane: EmissiveLane)) {
+            throw new ArgumentOutOfRangeException(
+                paramName,
+                $"A material emissive lane must name a render lane in [0, {(SdfLanes.Count - 1)}]; got {EmissiveLane}."
+            );
+        }
+        if (!SdfMaterialLayers.IsValid(
+            inset: Inset,
+            weathering: Weathering,
+            paints: Paints,
+            flow: Flow
+        )) {
+            throw new ArgumentOutOfRangeException(
+                paramName,
+                $"Invalid inset, weathering, paint or flow layer: inset {Inset}, weathering {Weathering}, paints [{string.Join(separator: ", ", values: (Paints ?? []))}], flow {Flow}."
+            );
+        }
+        if (!IsGlassValid) {
+            throw new ArgumentOutOfRangeException(
+                paramName,
+                $"A glass material needs a finite, positive depth, an index of refraction in [{SdfGlass.MinIor}, {SdfGlass.MaxIor}], an albedo (its tint) and a scatter colour in [0, 1], a finite non-negative shadowDensity, castsColor, scattering and contact reach, a contact coverage in [0, 1], and for a contact a flow naming the surface its coverage reveals; got {Glass} with albedo {Albedo} and flow {Flow}."
+            );
+        }
+        if (Paints is { Count: > SdfAppearance.MaxPaintsPerMaterial } paints) {
+            throw new ArgumentOutOfRangeException(
+                paramName,
+                $"A material paints at most {SdfAppearance.MaxPaintsPerMaterial} paints; got {paints.Count}."
+            );
+        }
+    }
+
     /// <summary>The roughness whose GGX alpha (<c>sqrt(roughness^2 + SdfRoughnessFloorSquared)</c>, see
     /// <see cref="Roughness"/>) equals the Walter et al. (2007) Blinn-Phong-equivalent alpha of exponent 32,
     /// <c>sqrt(2 / (32 + 2))</c>. KEEP IN SYNC with <c>SdfRoughnessFloorSquared</c> in <c>shade/sdf-material.hlsli</c>

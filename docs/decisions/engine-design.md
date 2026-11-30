@@ -662,7 +662,11 @@ rules where a node needs one (a dual's chain rule, its activity analysis). A
 new evaluation of the field is a new carrier, never a hand-written copy of the
 formulas, and one carrier class serves every target that evaluates over it:
 the bake kernel's `SdfDual` and the evaluator's `FixedGradient` come from one
-dual emitter.
+dual emitter. A CPU answer that stands in for a kernel's (an offline bake, a
+replay's oracle) evaluates over the carrier the kernel does: the bake's
+gradients over duals (`SdfMeshCpuField`), with a stencil only where the
+fixed-point dual has no rule, since a stencil's spacing and the carrier's
+2⁻¹⁶ steps put an error into the oracle that the kernel does not have.
 
 Options weighed: a generic method per formula over operator interfaces would
 emit one body, but a guard means something different per carrier (a lane mask

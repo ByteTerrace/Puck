@@ -98,6 +98,17 @@ public class RuleCompileContext : IRuleCostContext {
 
         return false;
     }
+    /// <summary>Returns whether a host fact that does not rest still moves one binding at a time: one read for the body
+    /// bound to <c>$each</c> that the host versions per body, such as its pose, so that only a body that moved is judged
+    /// again. Such a fact is priced by change, one change for each body that moves on a tick
+    /// (<see cref="MovingBodies"/>).</summary>
+    /// <param name="fact">The compiled fact.</param>
+    /// <returns><see langword="true"/> when the fact moves per binding; the default answers <see langword="false"/>,
+    /// since only a host knows its own.</returns>
+    public virtual bool FactMovesPerBinding(ICompiledFact fact) => false;
+    /// <summary>Gets the most bodies the host expects to move on one tick of play, which prices a fact that moves per
+    /// binding (<see cref="FactMovesPerBinding"/>); the default is every body.</summary>
+    public virtual long MovingBodies => BodyCapacity;
     /// <summary>Returns the values a read can answer, from declarations: what <see cref="RuleBounds"/> carries through
     /// a program. A read of one cell of a fixed row answers the row's declared range, every whole number of it when
     /// the row is an Int row and the range is short; a derived context answers for its host's facts.</summary>

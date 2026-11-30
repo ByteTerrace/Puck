@@ -14,6 +14,7 @@ public sealed class RenderGraphSlotReadback<TState> : IDisposable {
     private readonly ulong m_sizeBytes;
     private readonly string m_detail;
     private readonly Action<ReadOnlySpan<byte>, TState> m_complete;
+    private readonly Action<TState>? m_discard;
     private readonly Slot[] m_slots;
     private readonly RenderGraphSlotResults<Slot> m_results;
     private readonly byte[] m_bytes;
@@ -27,11 +28,13 @@ public sealed class RenderGraphSlotReadback<TState> : IDisposable {
     /// <param name="detail">The detail each slot's buffer is named by.</param>
     /// <param name="complete">Receives each completed copy's bytes, valid only during the call, with its frame's
     /// state.</param>
+    /// <param name="discard">Receives the state of a copy that was never read: one prepared and never taken, replaced or
+    /// withdrawn, recorded and never submitted, or submitted and abandoned; or <see langword="null"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="context"/>, <paramref name="detail"/> or
     /// <paramref name="complete"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="sizeBytes"/> is zero or past
     /// <see cref="int.MaxValue"/>.</exception>
-    public RenderGraphSlotReadback(RenderGraphPackageRecorderContext context, ulong sizeBytes, string detail, Action<ReadOnlySpan<byte>, TState> complete) {
+    public RenderGraphSlotReadback(RenderGraphPackageRecorderContext context, ulong sizeBytes, string detail, Action<ReadOnlySpan<byte>, TState> complete, Action<TState>? discard = null) {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: detail);
         ArgumentNullException.ThrowIfNull(argument: complete);
@@ -41,22 +44,34 @@ public sealed class RenderGraphSlotReadback<TState> : IDisposable {
         m_sizeBytes = sizeBytes;
         m_detail = detail;
         m_complete = complete;
+        m_discard = discard;
         m_bytes = new byte[(int)sizeBytes];
         m_slots = new Slot[context.InFlightFrames];
         for (var index = 0; (index < m_slots.Length); index++) { m_slots[index] = new Slot(); }
-        m_results = new RenderGraphSlotResults<Slot>(slots: m_slots.Length, complete: Read);
+        m_results = new RenderGraphSlotResults<Slot>(slots: m_slots.Length, complete: Read, discard: (discard is null) ? null : (slot => discard(slot.State)));
     }
 
     /// <summary>Gets the bytes of the readback buffers created so far, which the recorder owns until it disposes this.</summary>
     public ulong ReadbackBytes => m_slots.Aggregate(0UL, static (bytes, slot) => checked((bytes + (slot.Buffer?.SizeBytes ?? 0UL))));
 
-    /// <summary>Prepares the frame's copy of a slot, replacing one prepared for it that the node never took.</summary>
+    /// <summary>Drops the slot's prepared copy that the node never took, giving its state to the discard callback.</summary>
+    /// <param name="slot">The frame slot.</param>
+    public void Withdraw(int slot) {
+        var target = m_slots[slot];
+
+        if (!target.Prepared) { return; }
+        target.Prepared = false;
+        m_discard?.Invoke(target.State);
+    }
+    /// <summary>Prepares the frame's copy of a slot, withdrawing one prepared for it that the node never took
+    /// (<see cref="Withdraw"/>).</summary>
     /// <param name="slot">The frame slot recorded into.</param>
     /// <param name="version">The version of the pass's output the copy reads.</param>
     /// <param name="sourceOffsetBytes">The first byte of the output the copy reads.</param>
     /// <param name="state">What the frame's reading is read against.</param>
     public void Prepare(int slot, string version, ulong sourceOffsetBytes, TState state) {
         ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
+        Withdraw(slot: slot);
 
         var target = m_slots[slot];
 

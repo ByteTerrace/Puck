@@ -19,10 +19,8 @@ namespace Puck.Cli.Bench;
 /// (<c>summary.md</c>); <c>puck benchmark compare</c> and <c>--against</c> compare two reports. The World plays each route
 /// itself (<c>world.benchmark</c>); this verb launches, collects and compares, and holds no copy of a route.
 /// </summary>
-/// <remarks>Without <c>--route</c> it runs the standing set (<see cref="StandingLegs"/>): the debug route on every
-/// backend, the moon round trip, the debug route against a remote authority on this machine, and the four-seat route. A
-/// leg whose dependency the World does not have yet is reported unrun with the World's own reason, never skipped
-/// silently.</remarks>
+/// <remarks>Without <c>--route</c> it runs the standing set (<see cref="StandingLegs"/>). A leg whose dependency the
+/// World does not have yet is reported unrun with the World's own reason.</remarks>
 public static partial class BenchmarkCommand {
     private const string Verb = "benchmark";
     // Seconds the verb's own budget outlasts the run's wall-time limit: the boot, the renderer's readiness and the
@@ -32,7 +30,10 @@ public static partial class BenchmarkCommand {
     // The most loops world.benchmark plays; the World refuses more.
     private const int MaxLoops = 16;
     private const int MaxSeats = 4;
-    // The routes the standing set plays: the debug walk, and the moon round trip once the world authors it.
+    private const string GalleryDocument = "gallery-root.puck";
+    private const string GalleryWorld = "worlds/debug/" + GalleryDocument;
+    private const string GalleryRoute = "gallery";
+    private const string GalleryQuickRoute = "gallery-quick";
     private const string DebugRoute = "debug";
     private const string MoonRoute = "moon";
     // What world.benchmark answers while a route waits for the navigation it plans over, and while a run plays.
@@ -57,8 +58,8 @@ public static partial class BenchmarkCommand {
     private sealed record Leg(string Name, WorldBackendPreference? Backend, string? Remote, int Seats, IReadOnlyList<Play> Plays);
 
     private sealed class RunOptions {
-        public readonly Option<string> World = new("--world") { DefaultValueFactory = _ => "worlds/debug", Description = "The world's asset package folder, .puck source or .world.json document (default worlds/debug). A player install's package (its world folder) and its Puck.World.dll (--world-artifact) run the release a player runs." };
-        public readonly Option<string?> Route = new("--route") { Description = "The route: the name of a `routes` row of the world's document (each chapter a list of places its seat program walks to), or a .puck source whose test blocks are the route, each a chapter. Omitted runs the standing set: the debug route on every backend, the moon round trip, the debug route against a remote authority on this machine and the four-seat route." };
+        public readonly Option<string> World = new("--world") { DefaultValueFactory = _ => GalleryWorld, Description = $"The world's asset package folder, .puck source or .world.json document (default {GalleryWorld}). A player install's package (its world folder) and its Puck.World.dll (--world-artifact) run the release a player runs." };
+        public readonly Option<string?> Route = new("--route") { Description = "The name of a `routes` row of the world's document, or a .puck source whose test blocks are the route, each a chapter. Omitted runs the standing set." };
         public readonly Option<string?> Chapter = new("--chapter") { Description = "Play only the chapters whose names start with this prefix; omitted plays every chapter in declaration order." };
         public readonly Option<string[]> Backends = new("--backend") { AllowMultipleArgumentsPerToken = true, Description = "Windowed graphics backends to play on, each in its own fresh World: directx and vulkan. Omitted plays both on Windows and vulkan elsewhere. Ignored with --headless." };
         public readonly Option<bool> Headless = new("--headless") { Description = "Play without a window or renderer: the arrival, state hash and host iterations are reported and every reading that needs a renderer is absent." };
@@ -96,11 +97,10 @@ public static partial class BenchmarkCommand {
 
         options.Command.SetAction((parse, token) => Task.FromResult(Run(options, parse, sampleHost, token)));
         options.Command.Detail($"""
-            Without --route it runs the standing set, one World per leg: the debug route on each backend, then the moon round
-            trip in the same World (reported unrun, with the reason, until the world authors a `moon` route); the debug route
-            against a listening World started on this machine (--remote local); and the debug route on four seats of one
-            client against such a World. With --route it plays that route on each backend, in process or against --remote,
-            on --seats seats.
+            Without --route the gallery root plays gallery-quick and gallery in fresh Worlds on each backend. If --world
+            names another document, the standing set plays debug and moon in the same World on each backend, plus debug
+            against a listening World on this machine with one seat and with four. With --route it plays that route on each
+            backend, in process or against --remote, on --seats seats.
             Each World boots paused before its first tick, waits for the renderer with authority held, applies the device
             profile, arms the route at the named tick and resumes, so every line of a fresh run lands on the same absolute tick
             from the boot image. A client of a remote authority boots running, since a paused boot commits no transfer, waits
@@ -288,7 +288,7 @@ public static partial class BenchmarkCommand {
         var routeName = ((route is null) ? null : (File.Exists(path: route) ? RouteName(root: root, path: route) : route));
         var prefix = (parse.GetValue(options.Chapter) ?? string.Empty);
         var legs = ((route is null)
-            ? StandingLegs(backends: backends)
+            ? StandingLegs(backends: backends, gallery: PuckPaths.Comparer.Equals(x: Path.GetFileName(path: world), y: GalleryDocument))
             : backends.Select(selector: backend => new Leg(Backend: backend, Name: routeName!, Plays: [new Play(Name: routeName!, Route: route)], Remote: remote, Seats: parse.GetValue(options.Seats))).ToArray());
         var runs = new JsonArray();
         var unrun = new JsonArray();
@@ -370,16 +370,21 @@ public static partial class BenchmarkCommand {
         return exit;
     }
 
-    // The standing set: on each backend, one World plays the debug route and then the moon round trip; then, on the first
-    // backend, the debug route against a listening World on this machine, and the debug route on four seats.
-    private static Leg[] StandingLegs(WorldBackendPreference?[] backends) => [
-        .. backends.Select(selector: static backend => new Leg(Backend: backend, Name: DebugRoute, Plays: [
-            new Play(Name: DebugRoute, Route: DebugRoute),
-            new Play(Name: MoonRoute, Route: MoonRoute, WaitsOn: "the world authors no `moon` route: the round trip (the pad, the sky seam, a landing on the moon and back) plays here once it does"),
-        ], Remote: null, Seats: 1)),
-        new Leg(Backend: backends[0], Name: "remote", Plays: [new Play(Name: "remote", Route: DebugRoute)], Remote: "local", Seats: 1),
-        new Leg(Backend: backends[0], Name: "four-seat", Plays: [new Play(Name: "four-seat", Route: DebugRoute)], Remote: "local", Seats: MaxSeats),
-    ];
+    private static Leg[] StandingLegs(WorldBackendPreference?[] backends, bool gallery) => gallery
+        ? [
+            .. backends.SelectMany(selector: static backend => new[] {
+                new Leg(Backend: backend, Name: GalleryQuickRoute, Plays: [new Play(Name: GalleryQuickRoute, Route: GalleryQuickRoute)], Remote: null, Seats: 1),
+                new Leg(Backend: backend, Name: GalleryRoute, Plays: [new Play(Name: GalleryRoute, Route: GalleryRoute)], Remote: null, Seats: 1),
+            }),
+        ]
+        : [
+            .. backends.Select(selector: static backend => new Leg(Backend: backend, Name: DebugRoute, Plays: [
+                new Play(Name: DebugRoute, Route: DebugRoute),
+                new Play(Name: MoonRoute, Route: MoonRoute, WaitsOn: "the world authors no `moon` route: the round trip (the pad, the sky seam, a landing on the moon and back) plays here once it does"),
+            ], Remote: null, Seats: 1)),
+            new Leg(Backend: backends[0], Name: "remote", Plays: [new Play(Name: "remote", Route: DebugRoute)], Remote: "local", Seats: 1),
+            new Leg(Backend: backends[0], Name: "four-seat", Plays: [new Play(Name: "four-seat", Route: DebugRoute)], Remote: "local", Seats: MaxSeats),
+        ];
 
     // The backends to play on: none for a headless run (one World, no device), the ones named, or both on Windows and
     // Vulkan elsewhere. A report holds one run per backend and says which, so automatic selection is no backend.
@@ -562,7 +567,9 @@ public static partial class BenchmarkCommand {
                 var resident = live.Run($"world.wait residency {settle}", settle + 10);
                 var shot = live.Run($"world.screenshot {CommandEcho.Quote(path)} presented 1", 30);
                 var written = live.Run("world.wait captures 30", 40);
-                var settled = (bakes.Ok && resident.Ok);
+                var stateAnswer = live.Run("world.benchmark settled", 30);
+                var stamp = ParseSettledStamp(answer: stateAnswer);
+                var settled = string.Equals(a: stamp, b: Puck.Abstractions.Counting.MeasurementState.Settled, comparisonType: StringComparison.Ordinal);
 
                 captures.Add(item: new JsonObject {
                     ["name"] = name,
@@ -571,7 +578,8 @@ public static partial class BenchmarkCommand {
                     ["path"] = ((aim.Ok && shot.Ok && written.Ok && File.Exists(path)) ? path : null),
                     ["refused"] = (aim.Ok ? (shot.Ok ? (written.Ok ? null : written.Output) : shot.Output) : aim.Output),
                     ["partial"] = !settled,
-                    ["settle"] = $"{bakes.Output.Trim()} {resident.Output.Trim()}",
+                    ["settled"] = stamp,
+                    ["settle"] = (settled ? stamp : $"{stamp}; {bakes.Output.Trim()} {resident.Output.Trim()}".Trim()),
                 });
             }
             print($"{Verb}: captured {place} from {CaptureYaws.Length} sides\n");
@@ -579,6 +587,18 @@ public static partial class BenchmarkCommand {
         _ = live.Run("view.override camera auto", 30);
 
         return captures;
+    }
+
+    // Reads the World's one settled-state stamp from "[world.benchmark: <stamp>]".
+    private static string ParseSettledStamp(SweepAnswer answer) {
+        const string Prefix = "[world.benchmark: ";
+
+        if (!answer.Ok) { return Puck.Abstractions.Counting.MeasurementState.Unknown; }
+        var text = answer.Output.Trim();
+
+        return ((text.StartsWith(value: Prefix, comparisonType: StringComparison.Ordinal) && text.EndsWith(value: ']'))
+            ? text[Prefix.Length..^1]
+            : Puck.Abstractions.Counting.MeasurementState.Unknown);
     }
 
     // How long a windowed World may take to build its pipelines and produce its first frame, and the round each wait

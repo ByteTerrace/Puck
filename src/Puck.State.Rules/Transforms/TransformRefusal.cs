@@ -143,15 +143,16 @@ public enum TransformRefusal : byte {
     [Refusal(door: "state.transform", condition: "an observe's declared source or visibility mask is not a board over the knowledge board's topology", kind: RefusalKind.Verdict)]
     ObserveSources,
 
-    /// <summary>A finite constraint system has no assignment for the current inputs.</summary>
+    /// <summary>A <c>solveFinite</c> model (compatibility, assignment or knapsack) has no answer for the current
+    /// inputs; every kernel the transform lowers to shares this verdict.</summary>
     [Refusal(door: "state.transform", condition: "the finite constraint system has no assignment", kind: RefusalKind.Verdict)]
-    FiniteConstraintsInfeasible,
+    SolveFiniteInfeasible,
 
-    /// <summary>Solving stopped without deciding whether an assignment exists.</summary>
+    /// <summary>A <c>solveFinite</c> kernel stopped without deciding whether an answer exists.</summary>
     [Refusal(door: "state.transform", condition: "finite constraint work was exhausted before a result", kind: RefusalKind.Verdict)]
-    FiniteConstraintsUnknown,
+    SolveFiniteUnknown,
 
-    /// <summary>A finite constraint input or output slot cannot be used.</summary>
+    /// <summary>A <c>solveFinite</c> kernel's input or output slot cannot be used.</summary>
     [Refusal(door: "state.transform", condition: "a finite constraint input is absent or an output refuses its assignment", kind: RefusalKind.Verdict)]
-    FiniteConstraintsState,
+    SolveFiniteState,
 }

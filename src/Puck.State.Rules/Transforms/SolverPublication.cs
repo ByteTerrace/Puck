@@ -34,10 +34,10 @@ public static partial class ArenaTransforms {
                 return Applied(refusal: out refusal);
             }
             if (!m_arena.TryWriteLive(rowOrdinal: row, key: m_slot, operand: wanted, write: StateWriteKind.Set, time: m_time, reason: out var reason)) {
-                return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
+                return Refuse(code: TransformRefusal.SolveFiniteState, reason: reason, refusal: out refusal);
             }
             if (!m_arena.TryReadLiveNumber(rowOrdinal: row, key: m_slot, time: m_time, value: out var after) || after != wanted) {
-                return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "solver destination did not retain the verified value", refusal: out refusal);
+                return Refuse(code: TransformRefusal.SolveFiniteState, reason: "solver destination did not retain the verified value", refusal: out refusal);
             }
             m_changed = true;
             return Applied(refusal: out refusal);
@@ -46,7 +46,7 @@ public static partial class ArenaTransforms {
         /// <summary>Stores a text cell.</summary>
         public bool TryText(int row, string text, out EffectRefusal refusal) {
             if (!m_arena.TryWriteText(rowOrdinal: row, key: m_slot, text: text, reason: out var reason)) {
-                return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
+                return Refuse(code: TransformRefusal.SolveFiniteState, reason: reason, refusal: out refusal);
             }
             m_changed = true;
             return Applied(refusal: out refusal);
@@ -78,7 +78,7 @@ public static partial class ArenaTransforms {
             return Refuse(code: code, reason: reason, refusal: out refusal);
         }
         using var publish = new SolverPublication(in context, slot);
-        return publish.TryCell(row: refusalRow, wanted: code == TransformRefusal.FiniteConstraintsUnknown ? SolverUnknown : SolverInfeasible, refusal: out refusal) &&
+        return publish.TryCell(row: refusalRow, wanted: code == TransformRefusal.SolveFiniteUnknown ? SolverUnknown : SolverInfeasible, refusal: out refusal) &&
             publish.Commit(moved: out moved, refusal: out refusal);
     }
 }

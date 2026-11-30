@@ -1,3 +1,4 @@
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 
 namespace Puck.Abstractions.Presentation;
@@ -20,6 +21,9 @@ public sealed record FrameCaptureResult(string Path, Exception? Error, ulong? Ti
     /// <summary>Gets the region a presented capture measured its differences over, or <see langword="null"/> for the
     /// whole frame and for a settled capture.</summary>
     public FrameCaptureRegion? Region { get; init; }
+    /// <summary>Gets the host's settled-state stamp (<see cref="MeasurementState.Stamp"/>) read when the capture was
+    /// taken, or <see langword="null"/> when none was recorded.</summary>
+    public string? MeasurementStamp { get; init; }
 }
 /// <summary>One process-local capture request, forwarded unchanged through a render chain. Arming and serving
 /// happen on the render host's pump. Workers may await <see cref="Completion"/>; cancelling that wait does not
@@ -130,6 +134,13 @@ public sealed class FrameCaptureRequest {
     /// <summary>Gets or sets the simulation tick the arming host holds a settled capture at, the tick
     /// <see cref="StateStamp"/> names; <see langword="null"/> when the host records none.</summary>
     public ulong? StateTick { get; set; }
+    /// <summary>Gets or sets the host's measurement state, read on the render pump as the frame is captured so the
+    /// capture stamps itself <c>settled</c> or <c>partial(...)</c>; <see langword="null"/> when the host registers
+    /// none.</summary>
+    public IMeasurementState? Measurement { get; set; }
+    /// <summary>Gets the measurement stamp (<see cref="MeasurementState.Stamp"/>) taken as the capture was served, or
+    /// <see langword="null"/> before it is served or when no <see cref="Measurement"/> was supplied.</summary>
+    public string? MeasurementStamp { get; private set; }
 
     /// <summary>Returns the PNG path of one of the capture's frames: <see cref="Path"/> itself for a one-frame capture,
     /// otherwise <see cref="Path"/> with the frame's three-digit index before its extension (frame 2 of
@@ -185,6 +196,13 @@ public sealed class FrameCaptureRequest {
         }
 
         m_lastPresentation = presentation;
+        if (Measurement is { } measurement) {
+            var stamp = MeasurementState.Stamp(state: measurement);
+
+            if ((MeasurementStamp is null) || (MeasurementStamp == MeasurementState.Settled)) {
+                MeasurementStamp = stamp;
+            }
+        }
 
         var index = m_frames.Count;
         var path = PathOf(index: index);
@@ -290,6 +308,10 @@ public sealed class FrameCaptureRequest {
             throw new InvalidOperationException(message: "The capture request has already been served or refused.");
         }
 
+        if (Measurement is { } measurement) {
+            MeasurementStamp ??= MeasurementState.Stamp(state: measurement);
+        }
+
         Exception? error = null;
 
         try {
@@ -300,7 +322,7 @@ public sealed class FrameCaptureRequest {
                 exception,
                 tick,
                 frame
-            ));
+            ) { MeasurementStamp = MeasurementStamp });
             throw;
         } catch (Exception exception) {
             error = exception;
@@ -311,7 +333,7 @@ public sealed class FrameCaptureRequest {
             error,
             tick,
             frame
-        );
+        ) { MeasurementStamp = MeasurementStamp };
 
         m_completion.SetResult(result: result);
         return result;
@@ -336,6 +358,7 @@ public sealed class FrameCaptureRequest {
             Path: Path,
             Tick: ((frames.Count > 0) ? frames[0].Tick : null)
         ) {
+            MeasurementStamp = MeasurementStamp,
             Presented = ((error is null) ? frames : []),
             Region = Region,
         });

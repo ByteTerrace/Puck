@@ -104,7 +104,7 @@ public sealed class WorldSharedGeometryRegressionLawTests {
             }
         }
 
-        public void Deliver(byte look, ulong tick, string? placement = null, Vector3 position = default, EntityContinuity? continuity = null, Quaternion? orientation = null) {
+        public void Deliver(ushort look, ulong tick, string? placement = null, Vector3 position = default, EntityContinuity? continuity = null, Quaternion? orientation = null) {
             var snapshot = new WorldSnapshot(tick, ((int)tick), 1, new[] { new EntitySnapshot(8, position, (orientation ?? Quaternion.Identity), Vector3.One, true, 0, look, (continuity ?? EntityContinuity.Continuous), 1, placement) }, "a");
 
             Client.DeliverSnapshot(snapshot, stream: default);

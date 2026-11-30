@@ -11,7 +11,8 @@
 //   }
 //
 // A layer the presets name can be keyed like any authored layer. Omitted sky and atmosphere contribute no sky radiance
-// or fog. Call gradientBackdrop and studioAir for a simple gradient and uniform fog.
+// or fog. Call gradientBackdrop and studioAir for a simple gradient and uniform fog, and waterAir for the view under a
+// water surface.
 //
 // A layer's colours are in units of its `luminance`, in nits. Day presets use a clear day's 10,000 nits,
 // so its pale horizon shows about 7,000 and its sky stands beside a 100,000-lux sun as the real one does; a night preset
@@ -26,7 +27,20 @@ function gradientBackdrop(name = "backdrop") = gradient(name: name, luminance: 1
 ])
 
 template studioAir(density = 0.015) {
-  fog { density: density }
+  fog {
+    density: density
+  }
+}
+
+// The standard's water seen from under its level surface at `surface`: light thins by `extinction` per metre below it
+// and a deep view takes on `radiance` (linear RGB, in nits), a clear turquoise. Expand it inside a world's `atmosphere`
+// block. A water field's own `medium {}` row marks the fluid a body swims in; this is what the camera sees through it.
+template waterAir(surface = 0, extinction = 0.35, radiance = [100, 900, 1200]) {
+  medium {
+    surface: surface
+    extinction: extinction
+    radiance: radiance
+  }
 }
 
 // A clear day: a pale horizon under a deep zenith, a sun disc about the first shadowed light, and a cloud layer whose
@@ -256,7 +270,14 @@ template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 
             { elevation: 0.4, color: dayStops[2] }
             { elevation: 1, color: dayStops[3] }
           ])
-          stars(name: "stars", luminance: starLuminance, density: starDensity, brightness: starBrightness, seed: starSeed, opacity: starOpacity)
+          stars(
+            name: "stars",
+            luminance: starLuminance,
+            density: starDensity,
+            brightness: starBrightness,
+            seed: starSeed,
+            opacity: starOpacity
+          )
           starDisc(of: daySun)
         ],
         bodies,

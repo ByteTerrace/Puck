@@ -580,15 +580,15 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         var words = Array.Empty<uint>();
         var parameters = default(SdfMeshIrradianceParameters);
 
-        // One frame a step; the worker that traces runs on the thread pool, which the liveness bound waits for.
-        TestLiveness.Until(reason: volume.Describe, step: () => {
-
+        // One frame a step on the virtual clock; waits out the thread-pool worker between frames so frame counts, not
+        // wall time, bound the trace.
+        TestLiveness.Within(frames: 200_000, step: () => {
             Step(volume: volume);
             parameters = volume.Stage(bakePending: false, frame: frame, tier: tier, write: memory => {
                 words = memory.ToArray();
             });
             return !volume.Settling;
-        });
+        }, building: () => volume.HostWorking, reason: volume.Describe);
 
         Assert.True(condition: (words.Length > 0), userMessage: volume.Describe());
 
@@ -1147,11 +1147,11 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         };
         var volume = Volume();
 
-        TestLiveness.Until(reason: volume.Describe, step: () => {
+        TestLiveness.Within(frames: 200_000, step: () => {
             Step(volume: volume);
             _ = volume.Stage(bakePending: true, frame: frame, tier: SdfIndirectTier.Medium, write: static _ => { });
             return !volume.Settling;
-        });
+        }, building: () => volume.HostWorking, reason: volume.Describe);
 
         Assert.NotNull(@object: volume.DiagnosticScene(frame: frame));
         Assert.True(condition: volume.SampleLuminance(forward: Vector3.UnitX, luminance: out var luminance, position: frame.Views[0].Camera.Position, skyVisibility: out _, source: out var source));
@@ -1301,5 +1301,57 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         for (var overflowIndex = 200; (overflowIndex < 204); overflowIndex++) {
             Assert.True(condition: SdfMeshIrradianceProbe.SeesLight(probeLights: lowerLights, lightIndex: overflowIndex));
         }
+    }
+    /// <summary>THE LAW: the probe readout picks the answering probe with the largest gather weight at the named
+    /// receiver (never a behind-wall or zero-weight corner), orders the full readout by descending weight, and in
+    /// <c>pickedOnly</c> mode emits only that probe together with its six cube faces.</summary>
+    [Fact]
+    public void ProbeReadoutPicksTheHighestWeightProbeAtTheNamedReceiver() {
+        var volume = Volume();
+        _ = Trace(frame: OpenFloor() with { ConvergesLighting = true }, tier: SdfIndirectTier.High, volume: volume);
+
+        var receiver = new Vector3(x: 0.7f, y: 0.05f, z: 0.35f);
+        var normal = Vector3.UnitY;
+        var cells = new (int X, int Y, int Z)[SdfMeshIrradiance.GatherSlots];
+        var weights = new float[SdfMeshIrradiance.GatherSlots];
+        var reports = new SdfMeshProbeReport[SdfMeshIrradiance.GatherSlots];
+
+        Assert.True(condition: volume.TryGather(cells: cells, normal: normal, point: receiver, reports: reports, selection: out var gatherSelection, weights: weights));
+        Assert.True(condition: volume.TryPickProbe(normal: normal, picked: out var picked, point: receiver, selection: out var pickSelection));
+        Assert.Equal(expected: gatherSelection, actual: pickSelection);
+
+        var slotCount = ((gatherSelection.RemainderLevel >= 0) ? SdfMeshIrradiance.GatherSlots : 8);
+        var maxWeight = reports.Take(count: slotCount).Max(selector: static report => report.Weight);
+
+        Assert.True(condition: (picked.Weight > 0f));
+        Assert.Equal(expected: maxWeight, actual: picked.Weight);
+
+        var full = volume.DescribeProbes(measurementStamp: "settled", normal: normal, point: receiver);
+        var expectedTag = $"picked=level{picked.Level}:({picked.Cell.X}, {picked.Cell.Y}, {picked.Cell.Z})@";
+
+        Assert.Contains(expectedSubstring: expectedTag, actualString: full[0]);
+        Assert.Contains(expectedSubstring: " settled]", actualString: full[0]);
+        Assert.Contains(expectedSubstring: $"level={picked.Level} cell=({picked.Cell.X}, {picked.Cell.Y}, {picked.Cell.Z})", actualString: full[2]);
+
+        var previous = float.PositiveInfinity;
+        for (var i = 2; (i < full.Count); i++) {
+            var idx = full[i].IndexOf(value: "weight=", comparisonType: StringComparison.Ordinal);
+
+            if (idx < 0) { continue; }
+            var tail = full[i][(idx + "weight=".Length)..];
+            var end = tail.IndexOfAny(anyOf: [' ', ']']);
+            var parsed = float.Parse(s: tail[..end], provider: System.Globalization.CultureInfo.InvariantCulture);
+
+            Assert.True(condition: (parsed <= (previous + 1e-5f)), userMessage: $"line {i} weight {parsed} exceeded previous {previous}: {full[i]}");
+            previous = parsed;
+        }
+
+        var only = volume.DescribeProbes(measurementStamp: "settled", normal: normal, pickedOnly: true, point: receiver);
+
+        Assert.Equal(expected: 9, actual: only.Count);
+        Assert.Contains(expectedSubstring: expectedTag, actualString: only[0]);
+        Assert.Contains(expectedSubstring: $"level={picked.Level} cell=({picked.Cell.X}, {picked.Cell.Y}, {picked.Cell.Z})", actualString: only[2]);
+        Assert.Contains(expectedSubstring: "face=+X", actualString: only[3]);
+        Assert.Contains(expectedSubstring: "face=-Z", actualString: only[8]);
     }
 }

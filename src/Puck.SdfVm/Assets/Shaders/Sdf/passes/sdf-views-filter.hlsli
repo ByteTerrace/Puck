@@ -613,8 +613,8 @@ uint sdfShadeTilesAcross() {
 uint sdfShadeTileCount() {
     return (sdfShadeTilesAcross() * ((passGroup.imageExtent.y + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE));
 }
-// The words of one view's block, its pool aside. KEEP IN SYNC with SdfWorldPackage.ShadeBinsViewWords, by which the filter
-// pass's recorder clears the blocks.
+// The words of one view's block, its pool aside. The filter pass's recorder clears only its first SDF_SHADE_TILE_HEADER_WORDS
+// words (SdfWorldPackage.ShadeTiles holds why every other word is written before it is read).
 uint sdfShadeViewWords() {
     return (SDF_SHADE_TILE_HEADER_WORDS + (((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()));
 }

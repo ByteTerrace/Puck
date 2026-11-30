@@ -32,6 +32,8 @@ namespace Puck.SdfVm;
 /// <param name="Selector">The presentation's selector the tables register their residency with, which reserves their
 /// mesh region and budgets their bake; <see langword="null"/> takes the device's
 /// (<see cref="SdfResidencySelector.Of"/>).</param>
+/// <param name="CadenceMoves">The residency's per-residency change ledger (<see cref="SdfCadenceMoves"/>), or
+/// <see langword="null"/> to create one owned by the tables.</param>
 public sealed record SdfWorldTablesOptions(
     SdfProgram Program,
     int DynamicTransformCapacity = 1,
@@ -40,5 +42,6 @@ public sealed record SdfWorldTablesOptions(
     GpuWorkLedger? WorkLedger = null,
     SdfSkyDetails? SkyDetails = null,
     SdfShadeProgram? ShadeDefault = null,
-    SdfResidencySelector? Selector = null
+    SdfResidencySelector? Selector = null,
+    SdfCadenceMoves? CadenceMoves = null
 );

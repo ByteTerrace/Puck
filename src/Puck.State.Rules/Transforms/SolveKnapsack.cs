@@ -7,20 +7,20 @@ public static partial class ArenaTransforms {
         var arena = context.Arena;
         if (!arena.TryReadLiveNumber(rowOrdinal: solve.Capacity, key: solve.Slot, time: context.Time, value: out var capacity) ||
             capacity is < 0 or > ChoiceKnapsack.MaxCapacity) {
-            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "knapsack capacity must be 0–1024", refusal: out refusal);
+            return Refuse(code: TransformRefusal.SolveFiniteState, reason: "knapsack capacity must be 0–1024", refusal: out refusal);
         }
         Span<int> items = stackalloc int[solve.Groups.Count];
         if (solve.CheckOnly) {
             for (var i = 0; i < items.Length; i++) {
                 if (!arena.TryReadLiveNumber(rowOrdinal: solve.Groups[i], key: solve.Slot, time: context.Time, value: out var item) ||
                     item is < 0 or > 63) {
-                    return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                    return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteInfeasible,
                         reason: "knapsack choice is illegal", moved: out moved, refusal: out refusal);
                 }
                 items[i] = (int)item;
             }
             if (!solve.Model.Satisfies(items, (int)capacity)) {
-                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteInfeasible,
                     reason: "knapsack choice is illegal", moved: out moved, refusal: out refusal);
             }
             if (solve.Refusal < 0) { return Applied(refusal: out refusal); }
@@ -30,24 +30,24 @@ public static partial class ArenaTransforms {
         }
         var limit = (int)capacity;
         if (solve.Model.SolveWork(limit) > solve.Budget) {
-            return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+            return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteUnknown,
                 reason: "knapsack budget exhausted", moved: out moved, refusal: out refusal);
         }
         var variant = 0L;
         if (solve.Variant >= 0 && !arena.TryReadLiveNumber(rowOrdinal: solve.Variant, key: solve.Slot, time: context.Time, value: out variant)) {
-            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "knapsack variant is absent", refusal: out refusal);
+            return Refuse(code: TransformRefusal.SolveFiniteState, reason: "knapsack variant is absent", refusal: out refusal);
         }
         using var table = arena.Scratch.Rent<long>(length: solve.Model.TableLength(limit));
         switch (solve.Model.Solve(limit, items, solve.Budget, variant, table.Span, out var ties)) {
             case FiniteConstraintResult.WorkLimit:
-                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteUnknown,
                     reason: "knapsack budget exhausted", moved: out moved, refusal: out refusal);
             case FiniteConstraintResult.Unsatisfiable:
-                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.SolveFiniteInfeasible,
                     reason: "no legal knapsack choice", moved: out moved, refusal: out refusal);
         }
         if (!solve.Model.Satisfies(items, limit)) {
-            return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "knapsack proposal failed verification", refusal: out refusal);
+            return Refuse(code: TransformRefusal.SolveFiniteState, reason: "knapsack proposal failed verification", refusal: out refusal);
         }
 
         using var publish = new SolverPublication(in context, solve.Slot);

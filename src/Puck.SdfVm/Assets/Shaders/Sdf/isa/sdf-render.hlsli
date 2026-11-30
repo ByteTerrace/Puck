@@ -333,6 +333,18 @@
 #define SDF_TEMPORAL_PERIOD        8u
 #define SDF_HISTORY_WEIGHT_CAP     8.0
 
+// The reflection pass's ray outcomes (SdfWorldPackage.ReflectionOutcomes): the count, and each outcome's named detail row.
+#define SDF_REFLECT_OUTCOME_COUNT            9u
+#define SDF_REFLECT_OUTCOME_HIT              0u
+#define SDF_REFLECT_OUTCOME_HISTORY_REJECTED 1u
+#define SDF_REFLECT_OUTCOME_HIT_UNREAD       2u
+#define SDF_REFLECT_OUTCOME_FADED            3u
+#define SDF_REFLECT_OUTCOME_BEHIND_SURFACE   4u
+#define SDF_REFLECT_OUTCOME_OPEN_SKY         5u
+#define SDF_REFLECT_OUTCOME_MARCH_MISSED     6u
+#define SDF_REFLECT_OUTCOME_MARCH_EXHAUSTED  7u
+#define SDF_REFLECT_OUTCOME_UNMARCHED        8u
+
 // The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile, the tile's edge in pixels and the words of the evaluation count past the field colours.
 #define SDF_FIELD_ENTRY_ROWS    4u
 #define SDF_FIELD_TILE_ENTRIES  512u

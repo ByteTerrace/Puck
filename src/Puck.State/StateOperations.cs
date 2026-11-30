@@ -93,22 +93,28 @@ public abstract record StateTransform {
     /// <param name="Refusal">Optional integer slot that records a verdict instead of refusing the firing: 0 when the
     /// solver answered, 1 when it proved no legal answer exists (or a checked choice is illegal), 2 when its budget ran
     /// out first. A refusal that is not a verdict about the problem, such as an absent input, still refuses.</param>
+    /// <param name="Count">Optional count of every answer a compatibility solve admits, under its own budget; not with
+    /// an assignment or a knapsack.</param>
     public sealed record SolveFinite(
         IReadOnlyList<FiniteUnknown> Variables,
         IReadOnlyList<FiniteRelation> Relations,
         int Budget = 128,
         AssignmentModel? Assignment = null,
         KnapsackModel? Knapsack = null,
-        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Refusal = null
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Refusal = null,
+        FiniteCount? Count = null
     ) : StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(
             writes: (ChecksOnly ? [] : Destinations()).Concat(
                 Named(name: Assignment?.Checkpoint?.Spelling).Concat(Named(name: Assignment?.Work?.Spelling))
-                    .Concat(Named(name: Assignment?.Optimum?.Spelling)).Concat(Named(name: Knapsack?.Optimum?.Spelling))
-                    .Concat(Named(name: Knapsack?.Ties?.Spelling)).Concat(Named(name: Refusal?.Spelling))),
+                    .Concat(Named(name: Assignment?.Optimum?.Spelling)).Concat(Named(name: Assignment?.Alternatives?.Spelling))
+                    .Concat(Named(name: Knapsack?.Optimum?.Spelling))
+                    .Concat(Named(name: Knapsack?.Ties?.Spelling)).Concat(Named(name: Refusal?.Spelling))
+                    .Concat(Named(name: Count?.Into?.Spelling)).Concat(Named(name: Count?.Exact?.Spelling))),
             reads: (Variables ?? []).Where(static variable => variable?.From is not null).Select(static variable => variable.From!.Spelling)
                 .Concat(Named(name: Assignment?.OpenTargets?.Spelling))
+                .Concat(Named(name: Assignment?.Variant?.Spelling))
                 .Concat(Named(name: Knapsack?.Capacity?.Spelling))
                 .Concat(Named(name: Knapsack?.Variant?.Spelling))
                 .Concat(ChecksOnly ? Destinations() : [])

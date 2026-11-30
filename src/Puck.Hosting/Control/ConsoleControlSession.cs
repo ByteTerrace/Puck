@@ -1,5 +1,6 @@
 using Puck.Abstractions;
 using System.Security.AccessControl;
+using Puck.Abstractions.Counting;
 using Puck.Networking;
 using Puck.Abstractions.Presentation;
 using Puck.Commands;
@@ -13,6 +14,7 @@ public sealed class ConsoleControlSession : IControlSession {
 
     private readonly Action<FrameCaptureRequest> m_capture;
     private readonly TimeProvider m_clock;
+    private readonly IMeasurementState? m_measurement;
     private readonly TextCommandSession m_session;
 
     private bool m_busy;
@@ -29,9 +31,11 @@ public sealed class ConsoleControlSession : IControlSession {
     /// <param name="principal">The fixed acting principal; null uses the Console principal.</param>
     /// <param name="authorize">Optional command-metadata predicate forwarded to the dedicated text session.</param>
     /// <param name="clock">Drives each request's deadline; <see langword="null"/> is <see cref="TimeProvider.System"/>.</param>
-    public ConsoleControlSession(TextCommandSource source, Action<FrameCaptureRequest> capture, int slot = 0, Func<IDisposable>? scope = null, Principal? principal = null, Func<CommandMetadata, bool>? authorize = null, TimeProvider? clock = null) {
+    /// <param name="measurement">The host's settled-state answer stamped on each capture, or <see langword="null"/>.</param>
+    public ConsoleControlSession(TextCommandSource source, Action<FrameCaptureRequest> capture, int slot = 0, Func<IDisposable>? scope = null, Principal? principal = null, Func<CommandMetadata, bool>? authorize = null, TimeProvider? clock = null, IMeasurementState? measurement = null) {
         m_capture = capture;
         m_clock = (clock ?? TimeProvider.System);
+        m_measurement = measurement;
         m_session = source.CreateSession(
             (principal ?? Principal.Console),
             slot: slot,
@@ -86,6 +90,7 @@ public sealed class ConsoleControlSession : IControlSession {
                 region: ((options.Region is [var x, var y, var width, var height]) ? new FrameCaptureRegion(Height: height, Width: width, X: x, Y: y) : null)
             )
             : new FrameCaptureRequest(path: path));
+        request.Measurement = m_measurement;
         FrameCaptureRequest? capture = null;
         var pinned = options?.Tick;
         TaskCompletionSource<CommandResult>? waited = null;
@@ -130,12 +135,14 @@ public sealed class ConsoleControlSession : IControlSession {
                 true
             );
             }
+            var measurementStamp = (result.MeasurementStamp ?? MeasurementState.Stamp(state: m_measurement));
+
             // A burst's frames stay on this host for the caller to read; its answer is their report.
             if (burst) {
                 return new(
                     id,
                     "completed",
-                    PresentedFrameReport.Format(frames: result.Presented, region: result.Region)
+                    PresentedFrameReport.Format(frames: result.Presented, region: result.Region, measurementStamp: measurementStamp)
                 );
             }
             await using var file = new FileStream(
@@ -159,10 +166,10 @@ public sealed class ConsoleControlSession : IControlSession {
                 id,
                 "completed",
                 (presented
-                    ? $"Next presented frame, read as the display showed it; completion does not certify an earlier mutation or an exact simulation tick.\n{PresentedFrameReport.Format(frames: result.Presented, region: result.Region)}"
+                    ? $"Next presented frame ({measurementStamp}), read as the display showed it; completion does not certify an earlier mutation or an exact simulation tick.\n{PresentedFrameReport.Format(frames: result.Presented, region: result.Region, measurementStamp: measurementStamp)}"
                     : ((request.StateStamp is { } stamp)
-                        ? $"Settled still held at {stamp}; the frame shows tick {(result.Tick?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "unknown")}."
-                        : "Next composed frame; completion does not certify an earlier mutation or an exact simulation tick.")),
+                        ? $"Settled still ({measurementStamp}) held at {stamp}; the frame shows tick {(result.Tick?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "unknown")}."
+                        : $"Next composed frame ({measurementStamp}); completion does not certify an earlier mutation or an exact simulation tick.")),
                 Png: png
             );
         } finally {

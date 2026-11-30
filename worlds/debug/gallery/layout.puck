@@ -82,15 +82,18 @@ let galleryFloorsAll = [
   galleryFloorOf(3, ["lifts", "portals"])
 ]
 // The storey that owns each module. The lifts and central tube pass through the whole building.
-let galleryModuleFrames = concat(flatMap(
-  galleryFloorsAll,
-  floor => map(filter(floor.modules, m => (m != "lifts")), m => { name: m, floor: floor.level })
-), [
-  { name: "lifts", floor: -1 }, { name: "stainedGlass", floor: 3 }, { name: "holiday", floor: 0 }, {
-    name: "flaw"
-    floor: -1
-  }
-])
+let galleryModuleFrames = concat(
+  flatMap(
+    galleryFloorsAll,
+    floor => map(filter(floor.modules, m => (m != "lifts")), m => { name: m, floor: floor.level })
+  ),
+  [
+    { name: "lifts", floor: -1 }, { name: "stainedGlass", floor: 3 }, { name: "holiday", floor: 0 }, {
+      name: "flaw"
+      floor: -1
+    }
+  ]
+)
 // The debug world's: every module but level 2's game stations, since the debug world stands its own station beside the
 // board game room's older tables (../game-station-deck.puck).
 let galleryFloorsDebug = map(galleryFloorsAll, f => (f with { modules: filter(f.modules, m => (m != "gameStations")) }))

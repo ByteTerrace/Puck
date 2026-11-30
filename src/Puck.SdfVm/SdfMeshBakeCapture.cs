@@ -8,7 +8,7 @@ namespace Puck.SdfVm;
 /// same inputs with any SPIR-V and its every sample compared against the CPU (<c>puck shaders replay-bake</c>): the pass
 /// block, every buffer the gradient kernel reads (the program's words, the dynamic transforms, the sampled table, the
 /// point table and the instance masks the mask kernel wrote), the samples the device wrote, and the CPU's answer to each
-/// lattice that asks for gradients (<see cref="SdfMeshCpuField.Answer"/>).
+/// lattice that asks for gradients (<see cref="SdfMeshCpuField.Answer"/>) with which of its gradients are exact.
 /// <para>The file is the magic <c>PUCKBKC1</c>, then named sections: each a UTF-8 name prefixed by its byte length (one
 /// byte), then its byte length (a little-endian 64-bit integer), then its bytes. Readers ignore sections they do not
 /// know.</para>
@@ -30,6 +30,10 @@ public sealed class SdfMeshBakeCapture {
     public const string DeviceSamples = "device-samples";
     /// <summary>The section holding the CPU's samples in the same layout, zero for a lattice the CPU does not answer.</summary>
     public const string OracleSamples = "oracle-samples";
+    /// <summary>The section holding one byte a sample of the batch, the lattices' samples back to back in dispatch order:
+    /// one where the CPU's gradient took the four taps (<see cref="SdfMeshCpuField"/>), zero where it is the exact walk's
+    /// or the CPU did not answer the sample's lattice.</summary>
+    public const string OracleTaps = "oracle-taps";
     /// <summary>The section holding each lattice's description, five little-endian 32-bit integers a lattice: its output's
     /// byte offset, its samples, its output mode (3 for a points lattice with gradients), whether the oracle answered it
     /// (one or zero), and its selector.</summary>

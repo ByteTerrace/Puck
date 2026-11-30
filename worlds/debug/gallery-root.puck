@@ -1,7 +1,7 @@
 // The gallery on its own: the whole building (gallery/building.puck) with every module the owner laid out on its floors
 // (gallery/layout.puck's `galleryFloorsAll`, the board game room's twelve stations included), at full size, under the
-// debug world's day (day-alone.puck, the day with the clocks it reads), booted alone so a change to the gallery bakes and
-// boots only the gallery. gallery-shell.puck boots the shell and its theme alone, and gallery-half.puck and
+// debug world's day (day-alone.puck, the day with the clocks it reads). The ground-floor paintings and lab doors
+// bring their destinations into view as the walks in gallery-route.puck pass them. gallery-shell.puck boots the shell and its theme alone, and gallery-half.puck and
 // gallery-double.puck the whole building at half and twice its size. Boot it with
 // `--world worlds/debug/gallery-root.puck`.
 
@@ -13,9 +13,9 @@ import "day-alone"
 import "moon-frame"
 import "set-controls"
 import "noclip"
-import "ship-rows"
 import "exposure"
 import "../standard/place"
+import "../standard/benchmark"
 import "fir-fiber"
 // Every player's hand torch, switched by 6 (the standard's flashlight.puck).
 import "../standard/flashlight"
@@ -23,6 +23,10 @@ import "../standard/flashlight"
 import "size"
 import "gallery/layout"
 import "gallery/root"
+import "gallery/regions"
+import "lab-wing"
+import "paintings"
+import "gallery-route"
 
 metadata {
   title: "Gallery"
@@ -30,6 +34,10 @@ metadata {
 }
 
 galleryRoot(frame: galleryFrame, floors: galleryFloorsAll)
+galleryRegions(places: galleryStoreyPlaces)
+
+// The paintings across the room and the endless fall both lead back into this instance.
+references [{ document: "gallery-root", name: "self" }]
 
 // The board game room's chess vocabularies (game-stations.puck's header), which the stations' rules fold.
 state {

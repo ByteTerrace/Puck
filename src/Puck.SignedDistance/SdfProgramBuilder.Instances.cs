@@ -25,90 +25,9 @@ public sealed partial class SdfProgramBuilder {
     /// <exception cref="InvalidOperationException">The composed palette already holds <see cref="ScreenMaterialId"/>
     /// materials (see the ceiling check below).</exception>
     public int AddMaterial(SdfMaterial material) {
-        // Packed shading inputs retain their authored values; admission rejects invalid domains before either
-        // the view or indirect transport can propagate a non-finite or negative color into its output.
-        RequireNonNegative(
-            value: material.Albedo,
-            paramName: nameof(material),
-            subject: "A material albedo"
-        );
-        RequireNonNegative(
-            value: material.Emissive,
-            paramName: nameof(material),
-            subject: "A material emissive strength"
-        );
-        RequireNonNegative(
-            value: material.Specular,
-            paramName: nameof(material),
-            subject: "A material specular strength"
-        );
-        RequireUnitRange(
-            value: material.Roughness,
-            paramName: nameof(material),
-            subject: "A material roughness"
-        );
-        RequireUnitRange(
-            value: material.Sheen,
-            paramName: nameof(material),
-            subject: "A material sheen strength"
-        );
-        RequireUnitRange(
-            value: material.Metal,
-            paramName: nameof(material),
-            subject: "A material metalness"
-        );
-        RequireUnitRange(
-            value: material.Coat,
-            paramName: nameof(material),
-            subject: "A material coat strength"
-        );
-        RequireUnitRange(
-            value: material.Wrap,
-            paramName: nameof(material),
-            subject: "A material wrap-lighting share"
-        );
-        RequireUnitRange(
-            value: material.Soften,
-            paramName: nameof(material),
-            subject: "A material shading-normal soften"
-        );
-        RequireNonNegative(
-            value: material.Fill,
-            paramName: nameof(material),
-            subject: "A material fill tint"
-        );
-        RequireNonNegative(value: (material.Bleed ?? Vector3.One), paramName: nameof(material), subject: "A material bleed tint");
-        RequireNonNegative(value: material.Receive, paramName: nameof(material), subject: "A material indirect receive gain");
-        RequireUnitRange(value: material.EmissiveAdaptation, paramName: nameof(material), subject: "A material emissive adaptation");
-        if (!SdfLanes.IsLane(lane: material.EmissiveLane)) {
-            throw new ArgumentOutOfRangeException(
-                nameof(material),
-                $"A material emissive lane must name a render lane in [0, {(SdfLanes.Count - 1)}]; got {material.EmissiveLane}."
-            );
-        }
-        if (!SdfMaterialLayers.IsValid(
-            inset: material.Inset,
-            weathering: material.Weathering,
-            paints: material.Paints,
-            flow: material.Flow
-        )) {
-            throw new ArgumentOutOfRangeException(
-                nameof(material),
-                $"Invalid inset, weathering, paint or flow layer: inset {material.Inset}, weathering {material.Weathering}, paints [{string.Join(separator: ", ", values: (material.Paints ?? []))}], flow {material.Flow}."
-            );
-        }
-        if (!material.IsGlassValid) {
-            throw new ArgumentOutOfRangeException(
-                nameof(material),
-                $"A glass material needs a finite, positive depth, an index of refraction in [{SdfGlass.MinIor}, {SdfGlass.MaxIor}], an albedo (its tint) and a scatter colour in [0, 1], a finite non-negative shadowDensity, castsColor, scattering and contact reach, a contact coverage in [0, 1], and for a contact a flow naming the surface its coverage reveals; got {material.Glass} with albedo {material.Albedo} and flow {material.Flow}."
-            );
-        }
-        if (material.Paints is { Count: > SdfAppearance.MaxPaintsPerMaterial } paints) {
-            throw new ArgumentOutOfRangeException(
-                nameof(material),
-                $"A material paints at most {SdfAppearance.MaxPaintsPerMaterial} paints; got {paints.Count}."
-            );
-        }
+        // Packed shading inputs retain their authored values; the material's own admission door refuses invalid domains
+        // before either the view or indirect transport can propagate a non-finite or negative color into its output.
+        material.Require(paramName: nameof(material));
 
         // THE PALETTE/SENTINEL COLLISION GATE. A shape's material id is a plain composed index below ScreenMaterialId,
         // or a screen sentinel AT OR ABOVE it (ScreenMaterialId itself, or ScreenMaterialId + 1 + screenIndex — see

@@ -910,6 +910,24 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         return ((SettlingTerms(names: names) != SdfMeshSettling.None) ? string.Join(separator: ',', values: names) : "none");
     }
+    /// <summary>Names what keeps this irradiance volume from being at rest for measurement: every active settling term
+    /// (<see cref="SettlingNow"/>) and any background history fill running or owed; <see langword="null"/> when at
+    /// rest. Safe to read from any thread.</summary>
+    /// <returns>The active terms separated by <c>,</c>, or <see langword="null"/>.</returns>
+    public string? MeasurementPending() {
+        lock (m_gate) {
+            var names = new List<string>();
+
+            _ = SettlingTerms(names: names);
+            if (m_filling && (m_worker is { IsCompleted: false })) {
+                names.Add(item: "history-fill");
+            } else if (m_historyOwed) {
+                names.Add(item: "history-fill-owed");
+            }
+
+            return ((names.Count > 0) ? string.Join(separator: ',', values: names) : null);
+        }
+    }
 
     /// <summary>Gets whether the volume's background work is computing on the host: a scene build runs, or the worker runs
     /// while its probe service waits on no answer from the device. A frame driven while this holds advances nothing the
@@ -3999,18 +4017,50 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             return visible;
         }
     }
-    /// <summary>Describes the probes about a receiver as the views pass gathers them: the level the chosen stage reads,
-    /// whether it reads its probes bounded by their measured reach, its share of the answer, the remainder stage's level
-    /// and boundedness, and the chosen level's spacing and window, then one line a slot with its cell, where its probe
-    /// stands (its centre plus the offset the trace moved it by), the share of its rays that met back faces, whether it is
-    /// valid, the relights it holds under the current lighting, and the terms of its weight at the receiver (trilinear
-    /// share, facing, the depth visibility, whether it lies in front) with the weight it answers with. The remainder's
-    /// eight lines follow only where a remainder stage answers. The cubes a relight in progress has not reached yet read
-    /// as they were last relit.</summary>
+    /// <summary>Picks the answering probe with the largest gather weight at a named receiver, using the exact same
+    /// <see cref="Select"/> gather as shading and <see cref="TryGather(Vector3, Vector3, Span{ValueTuple{int, int, int}}, Span{float}, Span{SdfMeshProbeReport}, out SdfMeshProbeSelection)"/>.
+    /// Ties are broken deterministically by stage and corner order (finest stage first).</summary>
     /// <param name="point">The receiver's position, in world units.</param>
     /// <param name="normal">The receiver's unit surface normal.</param>
+    /// <param name="picked">Receives the highest-weight probe's report when an answering probe exists.</param>
+    /// <param name="selection">Receives the stages chosen for the receiver.</param>
+    /// <returns><see langword="true"/> when the volume holds a settled window and at least one probe answers with
+    /// positive weight; otherwise <see langword="false"/>.</returns>
+    public bool TryPickProbe(Vector3 point, Vector3 normal, out SdfMeshProbeReport picked, out SdfMeshProbeSelection selection) {
+        picked = default;
+        selection = default;
+        if (!CpuQueryReady(point, normal)) { return false; }
+
+        lock (m_gate) {
+            if ((m_lighting is null) || !m_windowValid || GeometrySettling || Dirty) { return false; }
+
+            Span<(int X, int Y, int Z)> cells = stackalloc (int, int, int)[GatherSlots];
+            Span<float> weights = stackalloc float[GatherSlots];
+            Span<SdfMeshProbeReport> reports = stackalloc SdfMeshProbeReport[GatherSlots];
+            var probes = new Corners();
+            using var hold = m_blocks.Enter();
+
+            selection = Select(cells: cells, cornerProbes: ref probes, cornerWeights: weights, layout: m_layout, lows: Lows(), normal: normal, point: point, reports: reports, hold: in hold);
+            var slotCount = ((selection.RemainderLevel >= 0) ? GatherSlots : 8);
+            var best = PickSlotByWeight(reports: reports[..slotCount]);
+
+            if (best < 0) { return false; }
+            picked = reports[best];
+            return true;
+        }
+    }
+
+    /// <summary>Describes the gather about a receiver for <c>world.probe</c>: one summary line naming the picked
+    /// highest-weight probe, the volume's own line, then either every corner ordered by descending weight or (when
+    /// <paramref name="pickedOnly"/> holds) only the highest-weight probe and its six cube faces. The cubes a relight
+    /// in progress has not reached yet read as they were last relit.</summary>
+    /// <param name="point">The receiver's position, in world units.</param>
+    /// <param name="normal">The receiver's unit surface normal.</param>
+    /// <param name="pickedOnly">When <see langword="true"/>, emits only the highest-weight probe at the receiver and
+    /// its six directional cube faces.</param>
+    /// <param name="measurementStamp">Optional measurement settled stamp appended to the header line.</param>
     /// <returns>The lines; one line while the volume holds no window to read or its geometry is still changing.</returns>
-    public IReadOnlyList<string> DescribeProbes(Vector3 point, Vector3 normal) {
+    public IReadOnlyList<string> DescribeProbes(Vector3 point, Vector3 normal, bool pickedOnly = false, string? measurementStamp = null) {
         if (!CpuQueryReady(point, normal, references: true)) { return ["[world.probe: pending bounded device readback; repeat the query after presentation advances]"]; }
         var cells = new (int X, int Y, int Z)[GatherSlots];
         var weights = new float[GatherSlots];
@@ -4037,13 +4087,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             selection = Select(cells: cells, cornerProbes: ref probes, cornerWeights: weights, layout: layout, lows: Lows(), normal: normal, point: point, reports: reports, hold: in hold);
             low = m_levels[selection.Level].Low;
 
-            var lines = new List<string>(capacity: (2 + GatherSlots));
+            var slotCount = ((selection.RemainderLevel >= 0) ? GatherSlots : 8);
+            var pickedSlot = PickSlotByWeight(reports: reports.AsSpan(start: 0, length: slotCount));
+            var pickedText = ((pickedSlot >= 0)
+                ? string.Create(provider: CultureInfo.InvariantCulture, $"level{reports[pickedSlot].Level}:({reports[pickedSlot].Cell.X}, {reports[pickedSlot].Cell.Y}, {reports[pickedSlot].Cell.Z})@{reports[pickedSlot].Weight:0.####}")
+                : "none");
+            var stampText = (string.IsNullOrEmpty(value: measurementStamp) ? string.Empty : $" {measurementStamp}");
+            var lines = new List<string>(capacity: (2 + (pickedOnly ? 7 : slotCount)));
             var total = 0f;
             var answering = 0;
 
-            foreach (var weight in weights) {
-                if (weight > 0f) {
-                    total += weight;
+            for (var slot = 0; (slot < slotCount); slot++) {
+                if (weights[slot] > 0f) {
+                    total += weights[slot];
                     answering++;
                 }
             }
@@ -4052,27 +4108,83 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var (sky, bounce, _) = IncomingParts(epoch: AnyEpoch, layout: layout, lows: Lows(), normal: normal, point: point, hold: in hold);
 
             lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture,
-                $"[world.probe: point=({point.X:0.###}, {point.Y:0.###}, {point.Z:0.###}) normal=({normal.X:0.##}, {normal.Y:0.##}, {normal.Z:0.##}) level={level} measured={(selection.Measured ? 1 : 0)} share={selection.Share:0.####} remainder-level={selection.RemainderLevel} remainder-measured={(selection.RemainderMeasured ? 1 : 0)} spacing={SpacingText(spacing: layout.SpacingOf(level: level))} window=({low.X}, {low.Y}, {low.Z})+{layout.DimsOf(level: level).X}x{layout.DimsOf(level: level).Y}x{layout.DimsOf(level: level).Z} answering={answering} weight={total:0.####} relighting={(m_owed ? 1 : 0)} indirect-sky=({sky.X:0.#}, {sky.Y:0.#}, {sky.Z:0.#}) indirect-bounce=({bounce.X:0.#}, {bounce.Y:0.#}, {bounce.Z:0.#})]"));
+                $"[world.probe: point=({point.X:0.###}, {point.Y:0.###}, {point.Z:0.###}) normal=({normal.X:0.##}, {normal.Y:0.##}, {normal.Z:0.##}) level={level} measured={(selection.Measured ? 1 : 0)} share={selection.Share:0.####} remainder-level={selection.RemainderLevel} remainder-measured={(selection.RemainderMeasured ? 1 : 0)} spacing={SpacingText(spacing: layout.SpacingOf(level: level))} window=({low.X}, {low.Y}, {low.Z})+{layout.DimsOf(level: level).X}x{layout.DimsOf(level: level).Y}x{layout.DimsOf(level: level).Z} answering={answering} weight={total:0.####} picked={pickedText} relighting={(m_owed ? 1 : 0)} indirect-sky=({sky.X:0.#}, {sky.Y:0.#}, {sky.Z:0.#}) indirect-bounce=({bounce.X:0.#}, {bounce.Y:0.#}, {bounce.Z:0.#}){stampText}]"));
             lines.Add(item: Describe());
-            for (var slot = 0; (slot < ((selection.RemainderLevel >= 0) ? GatherSlots : 8)); slot++) {
-                var report = reports[slot];
-                var description = report.Describe();
 
-                if (report.Present && !report.Invalid && (m_scene is { } scene)) {
-                    var toward = ((point + (normal * SdfMeshIrradianceProbe.NormalBias)) - report.Position);
-                    var distance = toward.Length();
-                    var clear = ((distance <= 1e-3f) || scene.Unblocked(report.Position, (toward / distance), (distance - 1e-3f)));
-
-                    description = description.Insert(startIndex: (description.Length - 1), value: $" reference-clear={(clear ? 1 : 0)}");
-                    if ((GpuTrace is not null) && !m_owed && m_queryReferences.TryGetValue((slot < 8 ? selection.Level : selection.RemainderLevel, report.Cell), out var reference)) {
-                        description = description.Insert(startIndex: (description.Length - 1), value: reference);
-                    }
+            if (pickedOnly) {
+                if (pickedSlot < 0) {
+                    lines.Add(item: "[world.probe: picked=none (no probe carries positive weight at this receiver)]");
+                } else {
+                    lines.Add(item: FormatCornerReport(point: point, normal: normal, report: reports[pickedSlot]));
+                    AppendProbeFaces(lines: lines, probe: in probes[pickedSlot]);
                 }
-                lines.Add(item: description);
+                return lines;
+            }
+
+            Span<int> order = stackalloc int[slotCount];
+            for (var slot = 0; (slot < slotCount); slot++) { order[slot] = slot; }
+            for (var i = 1; (i < slotCount); i++) {
+                var slot = order[i];
+                var weight = reports[slot].Weight;
+                var j = (i - 1);
+
+                while ((j >= 0) && (reports[order[j]].Weight < weight)) {
+                    order[j + 1] = order[j];
+                    j--;
+                }
+                order[j + 1] = slot;
+            }
+            for (var i = 0; (i < slotCount); i++) {
+                lines.Add(item: FormatCornerReport(point: point, normal: normal, report: reports[order[i]]));
             }
 
             return lines;
         }
+    }
+
+    private string FormatCornerReport(Vector3 point, Vector3 normal, SdfMeshProbeReport report) {
+        var description = report.Describe();
+
+        if (report.Present && !report.Invalid && (m_scene is { } scene)) {
+            var toward = ((point + (normal * SdfMeshIrradianceProbe.NormalBias)) - report.Position);
+            var distance = toward.Length();
+            var clear = ((distance <= 1e-3f) || scene.Unblocked(report.Position, (toward / distance), (distance - 1e-3f)));
+
+            description = description.Insert(startIndex: (description.Length - 1), value: $" reference-clear={(clear ? 1 : 0)}");
+            if ((GpuTrace is not null) && !m_owed && m_queryReferences.TryGetValue((report.Level, report.Cell), out var reference)) {
+                description = description.Insert(startIndex: (description.Length - 1), value: reference);
+            }
+        }
+        return description;
+    }
+
+    private static void AppendProbeFaces(List<string> lines, in ProbeData probe) {
+        ReadOnlySpan<string> faceNames = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
+
+        for (var axis = 0; (axis < 6); axis++) {
+            var sky = probe.Sky[axis];
+            var skyLight = probe.SkyLight[axis];
+            var local = probe.Local[axis];
+            var radiance = probe.Radiance[axis];
+
+            lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture,
+                $"[world.probe: face={faceNames[axis]} sky={sky:0.###} sky-light=({skyLight.X:0.##}, {skyLight.Y:0.##}, {skyLight.Z:0.##}) local=({local.X:0.##}, {local.Y:0.##}, {local.Z:0.##}) radiance=({radiance.X:0.##}, {radiance.Y:0.##}, {radiance.Z:0.##})]"));
+        }
+    }
+
+    private static int PickSlotByWeight(ReadOnlySpan<SdfMeshProbeReport> reports) {
+        var best = -1;
+        var bestWeight = 0f;
+
+        for (var slot = 0; (slot < reports.Length); slot++) {
+            var weight = reports[slot].Weight;
+
+            if (weight > bestWeight) {
+                bestWeight = weight;
+                best = slot;
+            }
+        }
+        return best;
     }
 
     // KEEP IN SYNC with sdfMeshProbesAt. Chooses the probes a receiver reads from a chain of stages, finest first: each
@@ -4237,7 +4349,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             cells[index] = cell;
             cornerWeights[index] = 0f;
-            if (!reports.IsEmpty) { reports[index] = new SdfMeshProbeReport(Cell: cell, Position: ((new Vector3(x: (cell.Item1 + 0.5f), y: (cell.Item2 + 0.5f), z: (cell.Item3 + 0.5f)) * spacing))); }
+            if (!reports.IsEmpty) { reports[index] = new SdfMeshProbeReport(Cell: cell, Position: ((new Vector3(x: (cell.Item1 + 0.5f), y: (cell.Item2 + 0.5f), z: (cell.Item3 + 0.5f)) * spacing)), Level: level); }
             if (
                 (cell.Item1 < low.X) || (cell.Item1 >= (low.X + dims.X)) ||
                 (cell.Item2 < low.Y) || (cell.Item2 >= (low.Y + dims.Y)) ||
@@ -4281,7 +4393,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     luminance += (SdfPhotometry.LuminanceOf(color: probe.Radiance[axis]) / 6f);
                 }
                 reports[index] = new SdfMeshProbeReport(Cell: cell, Facing: facing, Front: (ahead > 0f), Inside: probe.Inside, Invalid: probe.Invalid, Luminance: luminance,
-                    Offset: probe.Offset, Position: probePoint, Present: true, Sky: sky, Passes: probe.Passes, Trilinear: trilinear, Visibility: visibility);
+                    Offset: probe.Offset, Position: probePoint, Present: true, Sky: sky, Passes: probe.Passes, Trilinear: trilinear, Visibility: visibility, Level: level);
             }
             if (probe.Invalid || (weight <= 0f)) { continue; }
 

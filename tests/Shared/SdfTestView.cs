@@ -15,6 +15,9 @@ internal sealed class SdfTestView : IDisposable {
     public const string EnvironmentInstance = "world.environment";
     public const string Instance = "world";
 
+    private const int SettleFrames = 200_000;
+    private const int StandFrames = 4096;
+
     private readonly IGpuDeviceContext m_device;
     private readonly uint m_extent;
 
@@ -88,8 +91,13 @@ internal sealed class SdfTestView : IDisposable {
         m_device.Services.Retirement.Drain();
     }
     // Produces one graph frame, returning whether the view presented an image of its settled scene: one whose mesh bake
-    // is not pending, so a law that waits on it measures the frame's steady state rather than a bake's frames.
+    // is not pending, so a law that waits on it measures the frame's steady state rather than a bake's frames. When the
+    // device runs on a VirtualClock, each produced frame steps that clock by one display period (VirtualClock.Frame).
     public bool Produce(in FrameContext context) {
+        if (m_device.Time is VirtualClock clock) {
+            clock.Advance(by: VirtualClock.Frame);
+        }
+
         var frame = new RenderGraphFrame(
             DisplayHeight: ((int)m_extent),
             DisplayHertz: 60,
@@ -106,5 +114,37 @@ internal sealed class SdfTestView : IDisposable {
             context: in context,
             frame: in frame
         ).IsEmpty && !Residency.MeshPathBake.Pending);
+    }
+    // Produces frames on the device's VirtualClock until the irradiance volume has settled (SdfMeshIrradiance.Settling),
+    // waiting out host work between frames so frame counts decide completion rather than wall time.
+    public void SettleLighting(in FrameContext context) {
+        var frameContext = context;
+
+        TestLiveness.Within(
+            frames: SettleFrames,
+            step: () => (Produce(context: in frameContext) && !Residency.MeshIrradiance.Settling),
+            building: () => (Residency.MeshIrradiance.Settling && Residency.MeshIrradiance.HostWorking),
+            reason: () => $"The irradiance volume never settled within {SettleFrames} frames: {Residency.MeshIrradiance.Describe()}"
+        );
+    }
+    // Produces frames until the view has stood a converged period in a row and its irradiance volume has settled
+    // (modeled on TemporalRig.StandConverged).
+    public void StandConverged(in FrameContext context) {
+        var frameContext = context;
+        var node = Runtime.NodeOf(instance: Instance)!;
+        var standing = 0U;
+
+        TestLiveness.Within(
+            frames: StandFrames,
+            step: () => {
+                var rendered = node.FrameCounter;
+
+                _ = Produce(context: in frameContext);
+                standing = ((node.FrameCounter == rendered) ? (standing + 1U) : 0U);
+                return ((standing >= SdfWorldPackage.ConvergedRenders) && !Residency.MeshIrradiance.Settling);
+            },
+            building: () => (Residency.MeshIrradiance.Settling && Residency.MeshIrradiance.HostWorking),
+            reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Residency.MeshIrradiance.Describe()}"
+        );
     }
 }

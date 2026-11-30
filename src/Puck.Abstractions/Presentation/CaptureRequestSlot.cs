@@ -17,6 +17,10 @@ public sealed class CaptureRequestSlot {
 
     private FrameCaptureRequest? m_request;
 
+    /// <summary>Gets the request currently being written inside <see cref="Serve"/>, or <see langword="null"/> outside
+    /// it, so a cached writer can read its <see cref="FrameCaptureRequest.MeasurementStamp"/>.</summary>
+    public FrameCaptureRequest? Serving { get; private set; }
+
     /// <summary>Gets the path armed on this slot, or <see langword="null"/>. A busy diagnostic, not a success
     /// signal: the completed write is observed through the request's own
     /// <see cref="FrameCaptureRequest.Completion"/>. A withdrawn request is not pending.</summary>
@@ -98,13 +102,17 @@ public sealed class CaptureRequestSlot {
         }
 
         m_request = null;
-
-        if (request.Write(
-            frame: frame,
-            tick: tick,
-            writer: writer
-        ).Error is { } error) {
-            Console.Error.WriteLine(value: $"{failureLabel} -> {request.Path} ({error.Message})");
+        Serving = request;
+        try {
+            if (request.Write(
+                frame: frame,
+                tick: tick,
+                writer: writer
+            ).Error is { } error) {
+                Console.Error.WriteLine(value: $"{failureLabel} -> {request.Path} ({error.Message})");
+            }
+        } finally {
+            Serving = null;
         }
     }
 

@@ -113,8 +113,33 @@ public sealed class FiniteConstraintPlan {
     /// <param name="workUsed">The number of units consumed.</param>
     /// <returns>Success, proof of impossibility, or exhaustion without proof.</returns>
     public FiniteConstraintResult Solve(ReadOnlySpan<ulong> restrictions, Span<int> assignment, int workLimit, out int workUsed) {
-        ArgumentOutOfRangeException.ThrowIfNotEqual(value: restrictions.Length, other: m_domains.Length);
         ArgumentOutOfRangeException.ThrowIfNotEqual(value: assignment.Length, other: m_domains.Length);
+        var found = 0L;
+        return Run(restrictions: restrictions, assignment: assignment, workLimit: workLimit, counting: false, workUsed: out workUsed, found: ref found);
+    }
+
+    /// <summary>Counts every complete assignment by searching on past each one found, in the same work units as
+    /// <see cref="Solve"/>; propagation removes no solution, so the count is exact when the search finishes.</summary>
+    /// <param name="restrictions">One additional mask per variable, intersected with its declared domain.</param>
+    /// <param name="workLimit">A deterministic allowance, apart from any solve's.</param>
+    /// <param name="workUsed">The number of units consumed.</param>
+    /// <param name="count">The assignments found: every one when the result is <see cref="FiniteConstraintResult.Solved"/>
+    /// or <see cref="FiniteConstraintResult.Unsatisfiable"/> (none), a lower bound when it is
+    /// <see cref="FiniteConstraintResult.WorkLimit"/>.</param>
+    /// <returns><see cref="FiniteConstraintResult.Solved"/> when at least one exists and all were counted,
+    /// <see cref="FiniteConstraintResult.Unsatisfiable"/> when none exists, or <see cref="FiniteConstraintResult.WorkLimit"/>
+    /// when the allowance ran out first.</returns>
+    public FiniteConstraintResult Count(ReadOnlySpan<ulong> restrictions, int workLimit, out int workUsed, out long count) {
+        Span<int> assignment = stackalloc int[m_domains.Length];
+        count = 0L;
+        var result = Run(restrictions: restrictions, assignment: assignment, workLimit: workLimit, counting: true, workUsed: out workUsed, found: ref count);
+        return (result == FiniteConstraintResult.WorkLimit) ? result
+            : (count > 0) ? FiniteConstraintResult.Solved : FiniteConstraintResult.Unsatisfiable;
+    }
+
+    private FiniteConstraintResult Run(ReadOnlySpan<ulong> restrictions, Span<int> assignment, int workLimit, bool counting,
+        out int workUsed, ref long found) {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(value: restrictions.Length, other: m_domains.Length);
         ArgumentOutOfRangeException.ThrowIfNegative(value: workLimit);
 
         var count = m_domains.Length;
@@ -128,7 +153,7 @@ public sealed class FiniteConstraintPlan {
 
         var remainingWork = workLimit;
         var result = Search(scratch: scratch, assignment: assignment, queue: queue, queued: queued,
-            changedVariable: -1, remainingWork: ref remainingWork);
+            changedVariable: -1, remainingWork: ref remainingWork, counting: counting, found: ref found);
         workUsed = workLimit - remainingWork;
 
         return result;
@@ -160,7 +185,7 @@ public sealed class FiniteConstraintPlan {
     }
 
     private FiniteConstraintResult Search(Span<ulong> scratch, Span<int> assignment, Span<int> queue, Span<bool> queued,
-        int changedVariable, ref int remainingWork) {
+        int changedVariable, ref int remainingWork, bool counting, ref long found) {
         if (remainingWork == 0) {
             return FiniteConstraintResult.WorkLimit;
         }
@@ -237,6 +262,11 @@ public sealed class FiniteConstraintPlan {
         }
 
         if (variable < 0) {
+            // Arc-consistent singletons are one solution; a count records it and searches on.
+            if (counting) {
+                found++;
+                return FiniteConstraintResult.Unsatisfiable;
+            }
             for (var i = 0; i < domains.Length; i++) {
                 assignment[i] = BitOperations.TrailingZeroCount(value: domains[i]);
             }
@@ -255,7 +285,7 @@ public sealed class FiniteConstraintPlan {
             child[variable] = 1UL << BitOperations.TrailingZeroCount(value: candidates);
 
             switch (Search(scratch: child, assignment: assignment, queue: queue, queued: queued,
-                changedVariable: variable, remainingWork: ref remainingWork)) {
+                changedVariable: variable, remainingWork: ref remainingWork, counting: counting, found: ref found)) {
                 case FiniteConstraintResult.Solved:
                     return FiniteConstraintResult.Solved;
                 case FiniteConstraintResult.WorkLimit:

@@ -31,6 +31,11 @@ internal static partial class SdfFieldFormulas {
     // kernels' ISA declarations.
     private static readonly Scalar SqrtHalf = Constant("SqrtHalf", "SDF_SQRT_HALF");
     private static readonly Scalar SmoothRadiusMin = Constant("SmoothRadiusMin", "SDF_SMOOTH_RADIUS_MIN");
+    private static readonly Scalar Pi = Constant("Pi", "SDF_PI");
+    // SdfProgramBuilder.FlareMinScale: the least scale a flare divides by.
+    private static readonly Scalar FlareMinScale = Constant("FlareMinScale", "SDF_FLARE_MIN_SCALE");
+    // log2(e), which turns a natural exponent into the base-two one both carriers raise.
+    private static readonly Scalar Log2E = Literal(1.4426950408889634);
 
     private static readonly SdfFormulaOperand<SdfVector3> Point = new("p", "p");
     private static readonly SdfFormulaOperand<SdfVector3> Data0Xyz = new("Vector(instruction)", "data0.xyz");
@@ -58,6 +63,12 @@ internal static partial class SdfFieldFormulas {
     private static readonly SdfFormulaOperand<SdfRotation> Data0Rotation = new("Rotation(instruction)", "data0");
     private static readonly SdfFormulaOperand<SdfIndex> ShapeLane = new("instruction.Shape", "SDF_INSTRUCTION_SHAPE(instructionHeader)");
     private static readonly SdfFormulaOperand<SdfIndex> BlendLane = new("instruction.Blend", "SDF_INSTRUCTION_BLEND(instructionHeader)");
+    // The two axes of the plane a RotatePlane's Shape lane names: u is Y in the YZ plane and X otherwise, v is Y in the XY
+    // plane and Z otherwise.
+    private static readonly SdfFormulaOperand<SdfIndex> PlaneU = new("PlaneU(instruction)", "sdfPlaneU(SDF_INSTRUCTION_SHAPE(instructionHeader))");
+    private static readonly SdfFormulaOperand<SdfIndex> PlaneV = new("PlaneV(instruction)", "sdfPlaneV(SDF_INSTRUCTION_SHAPE(instructionHeader))");
+    // A GaussianPush's displacement: Data0.w, Data1.w, and the float whose bits its Shape lane holds.
+    private static readonly SdfFormulaOperand<SdfVector3> GaussianPushVector = new("GaussianPush(instruction)", "float3(data0.w, data1.w, asfloat(SDF_INSTRUCTION_SHAPE(instructionHeader)))");
     // The lane a morph pop reads. The fixed-point reader walks static fields, where no dynamic slot is selected and
     // every lane reads zero, as the kernels' sdfFieldLane reads it there.
     private static readonly SdfFormulaOperand<SdfScalar> MorphLane = new("FixedQ4816.Zero", "sdfFieldLane(currentSlot, (uint)data0.x)");
@@ -108,6 +119,12 @@ internal static partial class SdfFieldFormulas {
     private static Vector3 Clamp(Vector3 value, Vector3 low, Vector3 high) => Vector3.Of(SdfFormulaOp.Clamp, value, low, high);
     private static Vector3 Multiply(Vector3 a, Vector3 b) => Vector3.Of(SdfFormulaOp.MultiplyComponents, a, b);
     private static Vector3 Divide(Vector3 a, Vector3 b) => Vector3.Of(SdfFormulaOp.DivideComponents, a, b);
+    private static Vector3 Divide(Vector3 value, Scalar divisor) => Vector3.Of(SdfFormulaOp.Divide, value, divisor);
+    private static Scalar Sin(Scalar angle) => Scalar.Of(SdfFormulaOp.Sin, angle);
+    private static Scalar Cos(Scalar angle) => Scalar.Of(SdfFormulaOp.Cos, angle);
+    private static Scalar Exp2(Scalar value) => Scalar.Of(SdfFormulaOp.Exp2, value);
+    private static Scalar Component(Vector3 value, SdfValue<SdfIndex> axis) => Scalar.Of(SdfFormulaOp.Component, value, axis);
+    private static Vector3 WithComponent(Vector3 value, SdfValue<SdfIndex> axis, Scalar component) => Vector3.Of(SdfFormulaOp.WithComponent, value, axis, component);
     private static Vector3 RotateInverse(Vector3 point, SdfValue<SdfRotation> rotation) => Vector3.Of(SdfFormulaOp.RotateInverse, point, rotation);
     private static Scalar Fbm3(Vector3 q, SdfValue<SdfIndex> seed, SdfValue<SdfIndex> octaves, Scalar gain, Scalar lacunarity) =>
         Scalar.Of(SdfFormulaOp.Fbm3, q, seed, octaves, gain, lacunarity);
@@ -557,6 +574,52 @@ internal static partial class SdfFieldFormulas {
         var side = f.Bind("side", Dot(p, normal) + f.Input("offset", Data0W));
         return p - Scale(normal, Min(side, Zero) * Two);
     });
+    // A twist or bend (SdfOp.RotatePlane): the plane (u, v) turned into the domain by the angle rate·(p_driver - offset),
+    // (u, v) to (c·u + s·v, c·v - s·u).
+    internal static readonly SdfFormula<SdfVector3> RotatePlanePoint = PointMap("sdfRotatePlanePoint", static (f, p) => {
+        var u = f.Input("u", PlaneU);
+        var v = f.Input("v", PlaneV);
+        var angle = f.Bind("angle", f.Input("rate", Data0X) * (Component(p, f.Input("driver", BlendLane)) - f.Input("offset", Data0Y)));
+        var c = f.Bind("c", Cos(angle));
+        var s = f.Bind("s", Sin(angle));
+        var pu = f.Bind("pu", Component(p, u));
+        var pv = f.Bind("pv", Component(p, v));
+        return WithComponent(WithComponent(p, u, (c * pu) + (s * pv)), v, (c * pv) - (s * pu));
+    });
+    // A flare (SdfOp.AxialProfile): the two coordinates across the axis divided by the profile's scale
+    // s = start + amount·t + bulge·sin(πt), floored at FlareMinScale, where t is the axial coordinate's place along the
+    // span down from its top, held to [0, 1]. The axial coordinate stands.
+    internal static readonly SdfFormula<SdfVector3> AxialProfilePoint = PointMap("sdfAxialProfilePoint", static (f, p) => {
+        var axis = f.Input("axis", ShapeLane);
+        var axial = f.Bind("axial", Component(p, axis));
+        var t = f.Bind("t", Clamp((f.Input("top", Data0Z) - axial) * f.Input("inverseSpan", Data0W), Zero, One));
+        var s = f.Bind("s", Max((f.Input("start", Data1Y) + (f.Input("amount", Data0X) * t)) + (f.Input("bulge", Data0Y) * Sin(Pi * t)), FlareMinScale));
+        return WithComponent(Divide(p, s), axis, axial);
+    });
+    // The factor a flare's shapes read their distances through: the builder's correction for the least scale its profile
+    // reaches.
+    internal static readonly SdfFormula<SdfScalar> AxialProfileDistance = Helper("sdfAxialProfileDistance", static f =>
+        f.Return(f.Input("distanceScale", DistanceScale) * f.Input("correction", Data1X)));
+    // A shear (SdfOp.Shear): the target coordinate moved by a cubic of the driver coordinate t,
+    // ((cubic·t + quadratic)·t + linear)·t.
+    internal static readonly SdfFormula<SdfVector3> ShearPoint = PointMap("sdfShearPoint", static (f, p) => {
+        var target = f.Input("target", ShapeLane);
+        var t = f.Bind("t", Component(p, f.Input("driver", BlendLane)));
+        var coefficients = f.Input("coefficients", Data0Xyz);
+        return WithComponent(p, target, Component(p, target) + (((((Z(coefficients) * t) + Y(coefficients)) * t) + X(coefficients)) * t));
+    });
+    // A domain warp (SdfOp.DomainWarp): the point moved by amplitude·(sin(f_x·y), sin(f_y·z), sin(f_z·x)), each axis
+    // driven by the next.
+    internal static readonly SdfFormula<SdfVector3> DomainWarpPoint = PointMap("sdfDomainWarpPoint", static (f, p) => {
+        var frequency = f.Input("frequency", Data0Xyz);
+        return p + Scale(Vec3(Sin(X(frequency) * Y(p)), Sin(Y(frequency) * Z(p)), Sin(Z(frequency) * X(p))), f.Input("amplitude", Data0W));
+    });
+    // A Gaussian push (SdfOp.GaussianPush): the point moved back by push·e^(-|(p - centre) / radii|²), the exponential
+    // raised as a power of two.
+    internal static readonly SdfFormula<SdfVector3> GaussianPushPoint = PointMap("sdfGaussianPushPoint", static (f, p) => {
+        var offset = f.Bind("offset", Divide(p - f.Input("centre", Data0Xyz), f.Input("radii", Data1Xyz)));
+        return p - Scale(f.Input("push", GaussianPushVector), Exp2(-(Dot(offset, offset) * Log2E)));
+    });
 
     internal static readonly SdfFormula<SdfScalar> OnionField = FieldEdit("sdfOnionField", static (f, distance) => Abs(distance) - f.Input("thickness", Data0X));
     internal static readonly SdfFormula<SdfScalar> DilateField = FieldEdit("sdfDilateField", static (f, distance) => distance - f.Input("amount", Data0X));
@@ -566,6 +629,13 @@ internal static partial class SdfFieldFormulas {
         var amplitude = f.Input("amplitude", Data0Y);
         var jitter = f.Input("jitter", Data0Z);
         return distance + (amplitude * (CellDistance(Scale(p, frequency), f.Input("seed", ShapeLane), f.Input("mode", BlendLane), jitter) - Half));
+    });
+    // A sine relief (SdfOp.Displace): amplitude·sin(f_x·x)·sin(f_y·y)·sin(f_z·z) added to the running distance, the same
+    // continuous field at every distance.
+    internal static readonly SdfFormula<SdfScalar> DisplaceField = FieldEdit("sdfDisplaceField", static (f, distance) => {
+        var p = f.Input("p", Point);
+        var frequency = f.Input("frequency", Data0Xyz);
+        return distance + (f.Input("amplitude", Data0W) * ((Sin(X(frequency) * X(p)) * Sin(Y(frequency) * Y(p))) * Sin(Z(frequency) * Z(p))));
     });
     // The fBm relief: the amplitude times the builder's baked 1/Σ gainᵏ times the octave sum, times its masks' weight.
     // A weight of exactly zero adds nothing and reads no noise; a weight of exactly one adds what an unmasked relief

@@ -8,15 +8,16 @@ case SDF_OP_SCALE:
 case SDF_OP_AXIAL_PROFILE:
 {
     float4 data1 = sdfFieldData(dataOffset, domainIndex, 1u);
-    uint axis = SDF_INSTRUCTION_SHAPE(domain);
-    if (axis >= 3u) { parent = sdfIsaErrorHit(); return; }
-    distanceScale *= sdfAxialProfile(localPosition, axis, data0, data1);
+    uint4 instructionHeader = domain;
+    if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { parent = sdfIsaErrorHit(); return; }
+    localPosition = sdfAxialProfilePoint(localPosition, SDF_INSTRUCTION_SHAPE(instructionHeader), data0.z, data0.w, data1.y, data0.x, data0.y);
+    distanceScale = sdfAxialProfileDistance(distanceScale, data1.x);
     break;
 }
 case SDF_OP_SHEAR:
 {
-    uint target = SDF_INSTRUCTION_SHAPE(domain), driver = SDF_INSTRUCTION_BLEND(domain);
-    if (target >= 3u || driver >= 3u) { parent = sdfIsaErrorHit(); return; }
-    sdfShear(localPosition, target, driver, data0.xyz);
+    uint4 instructionHeader = domain;
+    if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { parent = sdfIsaErrorHit(); return; }
+    localPosition = sdfShearPoint(localPosition, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader), data0.xyz);
     break;
 }

@@ -20,10 +20,12 @@ distance with its gradient, so the walk returns the value and its analytic
 gradient together. The same walk source serves both bake kernels. Each shared
 formula is generated a fourth time as an HLSL overload over duals
 (`SdfFormula.EmitAllDual`), so a shape's, blend's or point map's arm resolves to
-its dual by the types it is handed; the hand-written warps carry the Jacobian
-themselves; a hard minimum, a clamp or a select takes its active branch's
-derivative, so a crease reads one face's gradient where a stencil would blend
-both. An arm that keeps no derivatives (`SdfShaderAction.Dual`) marks the
+its dual by the types it is handed, the warps (twist, bend, flare, shear, domain
+warp, Gaussian push) and the sine relief included; the few hand-written arms
+that keep derivatives (a dynamic transform, a polar repeat, a log-sphere, a cell
+jitter) carry the Jacobian themselves; a hard minimum, a clamp or a select takes
+its active branch's derivative, so a crease reads one face's gradient where a
+stencil would blend both. An arm that keeps no derivatives (`SdfShaderAction.Dual`) marks the
 sample uncovered, and only that sample takes four tetrahedral taps around it
 (`SdfMeshBakeTaps`), through the same call site. The bake's start line names
 the program's ops that do so (`stencil-ops=[…]`). A primitive the formulas do
@@ -36,6 +38,22 @@ group's own axes.
 
 `SdfFieldDeviceLawTests.Gradients` holds the dual gradient to the stencil on
 both backends wherever no crease passes through the taps.
+
+## The CPU's gradients
+
+Every CPU answer of a bake gradient (`puck mesh audit --cpu`'s offline bake,
+the field levels, a skin's split and a bake capture's oracle) takes the same
+rule through `SdfMeshCpuField`: the fixed-point evaluator walks the field once
+in forward mode (`SdfFieldEvaluator.TryExactGradient`), over the same formulas
+lowered to `FixedGradient` carriers (`SdfFormula.EmitAllFixedDual`), and answers
+the field's own slope, unnormalized. Its error is the carrier's rounding through
+the chain, with no spacing in it. Only a sample whose walk meets an op or
+formula with no fixed-point dual takes four tetrahedral taps, at no less than
+`SdfMeshCpuField.ResolutionSpacing`, and every answer marks which it took. A
+four-tap gradient's direction is good to about
+`SdfMeshCpuField.GradientDirectionBound` (one 2⁻¹⁶ step across that spacing),
+more on a loose field. `puck mesh replay-bake` judges an exact CPU gradient
+against the device's within its tolerance and a tapped one within that bound.
 
 ## Failure modes
 

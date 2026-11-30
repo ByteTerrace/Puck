@@ -42,7 +42,7 @@ public sealed class BodyStampLookLawTests {
             ],
         });
     }
-    private static WorldSnapshot Snapshot(byte look, int revision, ulong tick) => new(
+    private static WorldSnapshot Snapshot(ushort look, int revision, ulong tick) => new(
         Entries: new EntitySnapshot[] {
             new(
                 Index: 0,

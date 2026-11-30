@@ -122,15 +122,28 @@ public static partial class RuleCompiler {
             relations[i] = new FiniteConstraintRelation(Left: relation.Left, Right: relation.Right, Allowed: masks);
         }
 
+        int count = -1, countExact = -1, countBudget = 0;
+        if (solve.Count is { } counting) {
+            if (counting.Budget is < 1 or > 200_000) {
+                throw Invalid(detail: "a solveFinite count needs its own budget of 1–200000");
+            }
+            countBudget = counting.Budget;
+            // Each answer counted costs at least one work unit, so the budget bounds the count.
+            count = ResolveSolverOutput(context, counting.Into, "solveFinite", "count", 0, countBudget, reads, writes, ruleName);
+            countExact = ResolveSolverOutput(context, counting.Exact, "solveFinite", "count exactness", 0, 1, reads, writes, ruleName);
+        }
+
         return new ArenaTransform.SolveFinite(Plan: new FiniteConstraintPlan(domains: domains, relations: relations),
             Inputs: inputs, Outputs: outputs, Slot: InternKey(context: context, name: StateRow.SlotKey.Value), Budget: solve.Budget,
-            Refusal: refusal);
+            Refusal: refusal, Count: count, CountBudget: countBudget, CountExact: countExact);
     }
 
     private static RuleWork FiniteSolveWork(RuleCompileContext context, ArenaTransform.SolveFinite solve) {
         // A work unit includes either one search-node copy/scan or one support-mask scan and its queue updates.
-        return RuleWork.Known(units: TransformWork.SolverOperations(operations: solve.Plan.FixedWork + ((long)solve.Budget * solve.Plan.WorkUnitCost))) +
-            SolverWrites(context: context, solve.Outputs, solve.Refusal) + (solve.Inputs.Count * TransformWork.Door);
+        var units = (long)(solve.Budget + solve.CountBudget) * solve.Plan.WorkUnitCost;
+        var fixedWork = (solve.Count >= 0 ? 2L : 1L) * solve.Plan.FixedWork;
+        return RuleWork.Known(units: TransformWork.SolverOperations(operations: fixedWork + units)) +
+            SolverWrites(context: context, solve.Outputs, solve.Refusal, solve.Count, solve.CountExact) + (solve.Inputs.Count * TransformWork.Door);
     }
     // The live writes of a solve's answer slots and of the optional slots it names beside them, each read back once; a
     // slot it does not name is -1 and costs nothing.

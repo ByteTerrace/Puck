@@ -311,7 +311,8 @@ struct SdfLightResponse {
     float linework;
 };
 
-// The lights a shading walk visits: an ascending list of indices into `sdfLights`, screens' and emitter faces' area
+// The lights a shading walk visits: a list of indices into `sdfLights` (ascending, except that a binned view's pool run is
+// ascending in three parts, sdf-views-lights.hlsli), screens' and emitter faces' area
 // lights among them (`SDF_LIGHT_FACE`), so one list culls every kind without a table-width mask. In a binned view
 // (`SDF_VIEWS_BINNED`) `offset..offset + count` addresses the view's light-index pool in `sdfShadeTiles`; in an unsplit
 // view or glass tile (`SDF_CLUSTER_LIGHTS_BUFFER`) it addresses the workgroup's compacted cluster list; and when `direct`

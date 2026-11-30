@@ -99,6 +99,7 @@ public static class WorldDocumentBasis {
     // index, then a grant row's composite identity (grantee, capability and subject together, the triple the grant
     // table itself keys a hold by). A composite key names its members joined by CompositeKeySeparator.
     private static readonly string[] RowKeyPrecedence = ["id", "name", "key", "index", "grantee+capability+subject"];
+    private static readonly string[] SelectorCaseKey = ["value"];
     private const char CompositeKeySeparator = '+';
 
     internal static Dictionary<JsonNode, int> IndexRows(IList<JsonNode?> list, string key, out string duplicate) {
@@ -400,7 +401,9 @@ public static class WorldDocumentBasis {
                     return false;
                 }
 
-                if (
+                if (key == "value") {
+                    if (!DocumentNumbers.TryInteger(node: keyValue, number: out _)) { return false; }
+                } else if (
                     !keyValue.TryGetValue<string>(value: out _) &&
                     !keyValue.TryGetValue<double>(value: out _)
                 ) {
@@ -770,11 +773,17 @@ public static class WorldDocumentBasis {
             return adopted;
         }
 
-        if (!TryFindRowKey(
+        // Only sibling contributions share a selector's register. An ordinary overlay can change that register,
+        // so it still supplies the whole mapping for the register it selects on.
+        var selectorCases = path.EndsWith(value: "].cases", comparisonType: StringComparison.Ordinal) &&
+            (path.StartsWith(value: "$.kits.assignment.select[name=", comparisonType: StringComparison.Ordinal) ||
+             path.StartsWith(value: "$.looks.assignment.select[name=", comparisonType: StringComparison.Ordinal));
+        if (!TryFindKey(
             ambiguity: out var ambiguity,
             basis: existing,
             key: out var key,
-            overlay: overlay
+            overlay: overlay,
+            candidates: (selectorCases ? SelectorCaseKey : RowKeyPrecedence)
         )) {
             if (ambiguity.Length > 0) {
                 throw new JsonException(message: $"{path} {ambiguity}");
@@ -816,17 +825,19 @@ public static class WorldDocumentBasis {
                 continue;
             }
 
-            ValidateSpaceCompositionIdentity(
-                basisRow: ((JsonObject)merged[index: existingIndex]!),
-                overlayRow: rowObject,
-                path: path
-            );
+            var heldRow = (JsonObject)merged[index: existingIndex]!;
+            ValidateSpaceCompositionIdentity(basisRow: heldRow, overlayRow: rowObject, path: path);
 
             if (JsonNode.DeepEquals(
-                node1: merged[index: existingIndex],
+                node1: heldRow,
                 node2: rowObject
             )) {
                 continue;
+            }
+
+            var rowPath = $"{path}[{key}={DescribeKey(value: rowKey)}]";
+            if (selectorCases && (heldRow["row"] is { } first) && (rowObject["row"] is { } second) && !JsonNode.DeepEquals(first, second)) {
+                throw new JsonException($"{rowPath}: '{OwnerOf(node: first, owners: owners)}' selects {DescribeKey(first)}, and '{overlayName}' selects {DescribeKey(second)}.");
             }
 
             // A row both imports author is an object with an identity: its members merge as any object's do, so
@@ -841,9 +852,9 @@ public static class WorldDocumentBasis {
                 overlay: rowObject,
                 overlayName: overlayName,
                 owners: owners,
-                path: $"{path}[{key}={DescribeKey(value: rowKey)}]",
+                path: rowPath,
                 restated: restatedRow,
-                target: ((JsonObject)merged[index: existingIndex]!)
+                target: heldRow
             );
         }
 
@@ -998,7 +1009,10 @@ public static class WorldDocumentBasis {
     /// <param name="key">The shared identity member, or empty.</param>
     /// <param name="ambiguity">The duplicate identity refusal, or empty when the lists simply have no shared key.</param>
     /// <returns>Whether both lists can be matched by one unique identity.</returns>
-    public static bool TryFindRowKey(IList<JsonNode?> basis, IList<JsonNode?> overlay, out string key, out string ambiguity) {
+    public static bool TryFindRowKey(IList<JsonNode?> basis, IList<JsonNode?> overlay, out string key, out string ambiguity) =>
+        TryFindKey(basis: basis, overlay: overlay, key: out key, ambiguity: out ambiguity, candidates: RowKeyPrecedence);
+
+    private static bool TryFindKey(IList<JsonNode?> basis, IList<JsonNode?> overlay, out string key, out string ambiguity, string[] candidates) {
         key = string.Empty;
         ambiguity = string.Empty;
 
@@ -1006,7 +1020,7 @@ public static class WorldDocumentBasis {
             return false;
         }
 
-        foreach (var candidate in RowKeyPrecedence) {
+        foreach (var candidate in candidates) {
             if (
                 !ListCarriesKey(
                 key: candidate,

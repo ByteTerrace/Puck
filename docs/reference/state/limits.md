@@ -28,8 +28,8 @@ A few rules apply to every limit on this page:
 > Work units are heuristic prices; admission converts them to time with each
 > device's measured calibration (`RuleCostCalibration`). The sheet a document is
 > held to under the tick's rule budget (`WorldRuleTimePricing`) is its
-> realistic tick: what recurs on every tick of play plus the dearest single
-> change. A tick in which many things change at once carries the firings past
+> realistic tick: what recurs on every tick of play plus the dearest answer one
+> line gives the changes one tick can bring. A tick in which many things change at once carries the firings past
 > the document's allowance to the ticks after it
 > ([spread](analysis.md#spread-a-tick-that-runs-over)), and the worst tick is
 > reported beside the price, never admitted. Search jobs are priced apart from the sheet,

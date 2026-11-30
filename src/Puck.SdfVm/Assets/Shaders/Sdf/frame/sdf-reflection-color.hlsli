@@ -39,16 +39,12 @@ float4 sdfReflectSplineWeights(float f) {
 
     return (float4((g * g * g), (((3.0 * f3) - (6.0 * f2)) + 4.0), ((((-3.0 * f3) + (3.0 * f2)) + (3.0 * f)) + 1.0), f3) / 6.0);
 }
-// One level's sample at `uv` over the history's extent `dims`: level zero is the history itself, filtered by the
-// sampler; a level above it is reconstructed by the cubic B-spline over its 4 by 4 texels about the position, each
-// clamped into the level's extent. A level's texel is a box mean of many history pixels, and a bilinear read of box means
-// shows their lattice wherever what they hold changes (a reflected window's edge as a grid of soft rectangles); the
-// spline's read is smooth across texels, so a rough surface's blur has no lattice whatever the level.
+// One level's sample at `uv` over the history's extent `dims`, a level from one: reconstructed by the cubic B-spline
+// over its 4 by 4 texels about the position, each clamped into the level's extent. A level's texel is a box mean of many
+// history pixels, and a bilinear read of box means shows their lattice wherever what they hold changes (a reflected
+// window's edge as a grid of soft rectangles); the spline's read is smooth across texels, so a rough surface's blur has
+// no lattice whatever the level.
 float4 sdfReflectColorLevel(SdfReflectDepthBases bases, float2 uv, uint2 dims, uint level) {
-    if (level == 0u) {
-        return sdfReflectionHistory.SampleLevel(samplers[SDF_FILTER_LINEAR], uv, 0.0);
-    }
-
     uint base = sdfReflectDepthBaseOf(bases, level);
     int2 last = (int2(sdfMeshPyramidExtent(dims, level)) - 1);
     float2 position = (((uv * float2(dims)) / float(1u << level)) - 0.5);
@@ -74,13 +70,18 @@ float4 sdfReflectColorLevel(SdfReflectDepthBases bases, float2 uv, uint2 dims, u
 }
 // The history colour about `uv` averaged over a footprint of `radius` history pixels: the levels whose texels span the
 // radius, blended between the two either side of it, so the read widens smoothly as the footprint grows and a footprint
-// under a pixel reads the history itself.
-float4 sdfReflectColorFootprint(float2 uv, uint2 dims, float radius) {
+// under a pixel reads the history itself, which the caller reads at `uv` as level zero (`history`, the hit's read of the
+// history pixels that show it, sdfReflectHistoryRead).
+float4 sdfReflectColorFootprint(float2 uv, uint2 dims, float radius, float4 history) {
     SdfReflectDepthBases bases = sdfReflectDepthBases(dims);
     float lod = clamp(log2(max(radius, 1.0)), 0.0, float(SDF_REFLECTION_COLOR_LEVELS));
     uint fine = min((uint)lod, (SDF_REFLECTION_COLOR_LEVELS - 1u));
     float blend = saturate(lod - float(fine));
-    float4 color = sdfReflectColorLevel(bases, uv, dims, fine);
+    float4 color = history;
+
+    if (fine > 0u) {
+        color = sdfReflectColorLevel(bases, uv, dims, fine);
+    }
 
     if (blend > 0.0) {
         color = lerp(color, sdfReflectColorLevel(bases, uv, dims, (fine + 1u)), blend);

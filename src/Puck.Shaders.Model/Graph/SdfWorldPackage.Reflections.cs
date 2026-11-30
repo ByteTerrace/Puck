@@ -48,6 +48,20 @@ public static partial class SdfWorldPackage {
     /// <summary>The words of one cell's reflection record. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_VIEWS_REFLECTION_WORDS</c>.</summary>
     public const uint ViewsReflectionWords = 4;
+    /// <summary>Gets the outcomes a traced mirror ray answers, one named detail row of the reflection pass's work counters
+    /// each, in row order: each ray counts as a texel and its pyramid reads as steps in the row of its outcome
+    /// (<c>sdfReflectAlong</c>), so the rows sum to the pass's rays and reads. <c>hit</c> read the surface it met from the
+    /// preceding frame's history; <c>history-rejected</c> met a surface the history showed hidden behind a nearer one
+    /// there; <c>hit-unread</c> met a surface it could not place in the history (no history yet, a cut, a face turned
+    /// from the ray, or a place outside the preceding view); <c>faded</c> read one but the screen's edge or a walk behind
+    /// an occluder left it no share; <c>behind-surface</c> met only what lies behind its own surface's plane;
+    /// <c>open-sky</c> passed in front of everything and answered the open sky; <c>march-missed</c> passed to its end
+    /// meeting nothing it could answer, or gave up behind an occluder; <c>march-exhausted</c> ran out of reads first; and
+    /// <c>unmarched</c> had no segment on the screen to march. <c>SdfIsaHlsl</c> generates each row's index as
+    /// <c>SDF_REFLECT_OUTCOME_&lt;LABEL&gt;</c>.</summary>
+    public static IReadOnlyList<string> ReflectionOutcomes { get; } = [
+        "hit", "history-rejected", "hit-unread", "faded", "behind-surface", "open-sky", "march-missed", "march-exhausted", "unmarched",
+    ];
     /// <summary>The levels of the reflection pyramid above the render extent, the coarsest a texel of 256 pixels a side.
     /// <c>SdfIsaHlsl</c> generates it as <c>SDF_REFLECTION_DEPTH_LEVELS</c>.</summary>
     public const uint ReflectionDepthLevels = 8;

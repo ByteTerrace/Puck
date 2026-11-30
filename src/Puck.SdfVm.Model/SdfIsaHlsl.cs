@@ -586,6 +586,12 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_HISTORY_WINDOW_WORDS", value: SdfWorldPackage.HistoryWindowWords);
         declarations.Count(name: "SDF_TEMPORAL_PERIOD", value: SdfWorldPackage.TemporalPeriod);
         declarations.Tuning(name: "SDF_HISTORY_WEIGHT_CAP", value: SdfWorldPackage.TemporalPeriod);
+        declarations.Section(title: "The reflection pass's ray outcomes (SdfWorldPackage.ReflectionOutcomes): the count, and each outcome's named detail row.");
+        declarations.Count(name: "SDF_REFLECT_OUTCOME_COUNT", value: SdfWorldPackage.ReflectionOutcomes.Count);
+
+        for (var outcome = 0; (outcome < SdfWorldPackage.ReflectionOutcomes.Count); outcome++) {
+            declarations.Count(name: $"SDF_REFLECT_OUTCOME_{SdfWorldPackage.ReflectionOutcomes[outcome].Replace(newChar: '_', oldChar: '-').ToUpperInvariant()}", value: outcome);
+        }
         declarations.Section(title: "The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile, the tile's edge in pixels and the words of the evaluation count past the field colours.");
         declarations.Count(name: "SDF_FIELD_ENTRY_ROWS", value: SdfWorldPackage.FieldEntryRows);
         declarations.Count(name: "SDF_FIELD_TILE_ENTRIES", value: SdfWorldPackage.FieldTileEntries);

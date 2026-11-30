@@ -477,18 +477,31 @@ line (the worst case, which only a boot does). A **realistic tick** is
 - **What recurs.** On every tick of play, whatever the players do, a line is
   judged in full when it is judged in place (a group's, a decision, an
   interaction, a sweep over a set no version names) or when its judgement reads
-  something that moves with time ($tick outside a deadline, a pose, a
-  pointer, a trait row). Its firings recur only when motion drives them: a Level
+  something that moves with time ($tick outside a deadline, a literal body's
+  pose, a pointer, a trait row). Its firings recur only when motion drives them: a Level
   gate nothing latches, or an Edge, over such a read
   (`RuleResponse.RecurringJudged` and `RecurringFired`). These are tallied
   through the exclusion tree, with the host's own passes.
 - **The dearest change.** Everything else answers a change: a line judged by
   change, a Level gate that holds without motion (it fires only while the change
   that opened it keeps its firings changing state), a latched line. The
-  realistic tick holds room for the costliest answer any one line gives one
-  change (`RuleTickPrice.DearestChange`, the line `world.budget.rules` names
-  beside it): a tick of play has changes in it, and the dearest single answer is
-  what every tick must be able to absorb without spreading.
+  realistic tick holds room for the costliest answer any one line gives the
+  changes one tick can bring (`RuleTickPrice.DearestChange`, the line
+  `world.budget.rules` names beside it). Changes land in independent places at
+  once, so a line answers one change in each
+  (`RuleWorkContributor.IndependentChanges`), never more than all its bindings
+  judged and fired:
+  - **The members of a row family it sweeps.** Twelve game stations can each
+    take a move on the same tick, up to the family's capacity.
+  - **The bodies that move.** A read of the swept body's own pose (its position,
+    the cell it stands on, whether it is upright) is versioned per body
+    (`RuleCompileContext.FactMovesPerBinding`). Only a body that moved is judged
+    again, so the line answers a change at each body that moves, up to the
+    population's `movingBodies` (every body when unauthored). A tick on which
+    more move spreads, as any other tick does.
+
+  A shared change (a field's centre, a rule's setting) opens every binding it
+  reaches and counts once.
 
 `world.budget.rules` prints, per device, the realistic tick, its two parts,
 the sheet's total of one change per line (`one-change-per-line=`) and the

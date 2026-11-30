@@ -64,7 +64,7 @@ public sealed class SweepWorld : IDisposable {
             return false;
         }
 
-        return TryConnect(budget: budget, error: out error, path: path, process: null, session: out session);
+        return TryConnect(budget: budget, booting: false, error: out error, path: path, process: null, session: out session);
     }
     /// <summary>Boots a World and attaches to it. A windowed World runs under the GPU lease its launch takes, which the
     /// returned World releases when it stops.</summary>
@@ -126,7 +126,7 @@ public sealed class SweepWorld : IDisposable {
             error = budget.Reason ?? $"World pid {process.ProcessId} never published its Operator attachment; inspect its stdout.log.";
             return false;
         }
-        return TryConnect(budget: budget, error: out error,
+        return TryConnect(budget: budget, booting: true, error: out error,
             path: line.Text[AttachmentLine.Length..].TrimEnd(']'), process: ownedProcess, session: out session);
     }
 
@@ -216,7 +216,13 @@ public sealed class SweepWorld : IDisposable {
         }
     }
 
-    private static bool TryConnect(string path, WorldProcess? process, SuiteBudget budget, out SweepWorld? session, out string error) {
+    // A World publishes its attachment as its host starts, before its window, device and first frame exist, and answers a
+    // line only once its loop drains the console. A World still booting is therefore given the longest call the
+    // attachment takes (the cold boot of a large world is far past ten seconds); one already running answers at once.
+    private const int BootingProbeSeconds = 120;
+    private const int RunningProbeSeconds = 10;
+
+    private static bool TryConnect(string path, bool booting, WorldProcess? process, SuiteBudget budget, out SweepWorld? session, out string error) {
         LocalControlClient client;
 
         session = null;
@@ -233,7 +239,7 @@ public sealed class SweepWorld : IDisposable {
 
         // A World that accepts the attachment and then stalls before answering is refused, never waited on.
         try {
-            probe = client.ExecuteAsync(cancellationToken: budget.Token, command: "world.wait ready 1", operation: "exec", timeoutMilliseconds: Milliseconds(budget: budget, seconds: 10)).GetAwaiter().GetResult();
+            probe = client.ExecuteAsync(cancellationToken: budget.Token, command: "world.wait ready 1", operation: "exec", timeoutMilliseconds: Milliseconds(budget: budget, seconds: (booting ? BootingProbeSeconds : RunningProbeSeconds))).GetAwaiter().GetResult();
         } catch (Exception exception) when (IsAttachmentFailure(exception: exception)) {
             client.Dispose();
             error = $"the World accepted the attachment {path} but did not answer its readiness probe: {exception.Message}";

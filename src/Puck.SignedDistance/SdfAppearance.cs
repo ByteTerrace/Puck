@@ -111,7 +111,11 @@ public sealed class SdfAppearance {
                 paramName: nameof(materials)
             );
         }
-        RequirePackedMaterials(materials: m_materials, paramName: nameof(materials));
+        // The packed tables are written straight into GPU words, so a caller assembling an appearance directly meets
+        // the same admission door SdfProgramBuilder.AddMaterial does.
+        for (var index = 0; (index < m_materials.Length); index++) {
+            m_materials[index].Require(paramName: $"{nameof(materials)}[{index}]");
+        }
 
         m_screenSurfacesByIndex = RequireScreenSurfaces(paramName: nameof(screenSurfaces));
         RequireEmitterFaces(paramName: nameof(emitterFaces));
@@ -224,65 +228,6 @@ public sealed class SdfAppearance {
             snapshot[index] = entry;
         }
         return snapshot;
-    }
-    // The packed tables are written straight into GPU words, so material values need the same finite/non-negative domain
-    // SdfProgramBuilder.AddMaterial enforces: a caller may assemble an appearance directly.
-    private static void RequirePackedMaterials(IReadOnlyList<SdfMaterial> materials, string paramName) {
-        for (var index = 0; (index < materials.Count); index++) {
-            var material = materials[index];
-            var bleed = (material.Bleed ?? Vector3.One);
-
-            if (
-                !VectorFunctions.IsFinite(vector: material.Albedo) ||
-                (material.Albedo.X < 0f) ||
-                (material.Albedo.Y < 0f) ||
-                (material.Albedo.Z < 0f) ||
-                !float.IsFinite(f: material.Emissive) ||
-                (material.Emissive < 0f) ||
-                !float.IsFinite(f: material.Specular) ||
-                (material.Specular < 0f) ||
-                !float.IsFinite(f: material.Roughness) ||
-                (material.Roughness < 0f) ||
-                (material.Roughness > 1f) ||
-                !float.IsFinite(f: material.Sheen) ||
-                (material.Sheen < 0f) ||
-                (material.Sheen > 1f) ||
-                !float.IsFinite(f: material.Metal) ||
-                (material.Metal < 0f) ||
-                (material.Metal > 1f) ||
-                !float.IsFinite(f: material.Coat) ||
-                (material.Coat < 0f) ||
-                (material.Coat > 1f) ||
-                !float.IsFinite(f: material.Wrap) ||
-                (material.Wrap < 0f) ||
-                (material.Wrap > 1f) ||
-                !float.IsFinite(f: material.Soften) ||
-                (material.Soften < 0f) ||
-                (material.Soften > 1f) ||
-                !VectorFunctions.IsFinite(vector: material.Fill) ||
-                (material.Fill.X < 0f) ||
-                (material.Fill.Y < 0f) ||
-                (material.Fill.Z < 0f) ||
-                !VectorFunctions.IsFinite(vector: bleed) ||
-                (bleed.X < 0f) || (bleed.Y < 0f) || (bleed.Z < 0f) ||
-                !float.IsFinite(f: material.Receive) || (material.Receive < 0f) ||
-                !SdfLanes.IsLane(lane: material.EmissiveLane) ||
-                !float.IsFinite(f: material.EmissiveAdaptation) || (material.EmissiveAdaptation < 0f) || (material.EmissiveAdaptation > 1f) ||
-                (material.Paints is { Count: > MaxPaintsPerMaterial }) ||
-                !material.IsGlassValid ||
-                !SdfMaterialLayers.IsValid(
-                inset: material.Inset,
-                weathering: material.Weathering,
-                paints: material.Paints,
-                flow: material.Flow
-            )
-            ) {
-                throw new ArgumentOutOfRangeException(
-                    message: $"Material {index} must carry finite, non-negative albedo, emissive, specular, fill, bleed and receive, with roughness/sheen/metal/coat/wrap/soften/emissive adaptation finite in [0, 1], an emissive lane absent or in [0, {(SdfLanes.Count - 1)}], a glass with a positive depth, an index of refraction in [{SdfGlass.MinIor}, {SdfGlass.MaxIor}] and a tint in [0, 1], a cel style within its ranges, and valid material layers; got {material}.",
-                    paramName: paramName
-                );
-            }
-        }
     }
     // Refuses a screen surface the shader cannot project onto, or two claiming one index, and returns the surfaces
     // ordered by index.

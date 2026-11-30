@@ -15,6 +15,15 @@ precise float sdfScaleDistance(float distanceScale, float factor) {
     return (distanceScale * factor);
 }
 
+precise float3 sdfRotatePlanePoint(float3 p, uint u, uint v, float rate, uint driver, float offset) {
+    precise float angle = (rate * (puckComponent(p, driver) - offset));
+    precise float c = cos(angle);
+    precise float s = sin(angle);
+    precise float pu = puckComponent(p, u);
+    precise float pv = puckComponent(p, v);
+    return puckWithComponent(puckWithComponent(p, u, ((c * pu) + (s * pv))), v, ((c * pv) - (s * pu)));
+}
+
 precise float3 sdfElongatePoint(float3 p, float3 extents) {
     return (p - clamp(p, (-extents), extents));
 }
@@ -35,6 +44,14 @@ precise float sdfDilateField(float distance, float amount) {
     return (distance - amount);
 }
 
+precise float sdfDisplaceField(float distance, float3 p, float3 frequency, float amplitude) {
+    return (distance + (amplitude * ((sin((frequency.x * p.x)) * sin((frequency.y * p.y))) * sin((frequency.z * p.z)))));
+}
+
+precise float3 sdfDomainWarpPoint(float3 p, float3 frequency, float amplitude) {
+    return (p + (float3(sin((frequency.x * p.y)), sin((frequency.y * p.z)), sin((frequency.z * p.x))) * amplitude));
+}
+
 precise float3 sdfSymmetryPlanePoint(float3 p, float3 normal, float offset) {
     precise float side = (dot(p, normal) + offset);
     return (p - (normal * (min(side, 0.0) * 2.0)));
@@ -44,6 +61,27 @@ precise float sdfReliefField(float distance, float3 p, float weight, float frequ
     if ((weight == 0.0)) { return distance; }
     precise float relief = ((amplitude * normalizer) * sdfFbm3((p * frequency), seed, octaves, gain, lacunarity));
     return (distance + (relief * weight));
+}
+
+precise float3 sdfAxialProfilePoint(float3 p, uint axis, float top, float inverseSpan, float start, float amount, float bulge) {
+    precise float axial = puckComponent(p, axis);
+    precise float t = clamp(((top - axial) * inverseSpan), 0.0, 1.0);
+    precise float s = max(((start + (amount * t)) + (bulge * sin((SDF_PI * t)))), SDF_FLARE_MIN_SCALE);
+    return puckWithComponent((p / s), axis, axial);
+}
+
+precise float sdfAxialProfileDistance(float distanceScale, float correction) {
+    return (distanceScale * correction);
+}
+
+precise float3 sdfShearPoint(float3 p, uint target, uint driver, float3 coefficients) {
+    precise float t = puckComponent(p, driver);
+    return puckWithComponent(p, target, (puckComponent(p, target) + (((((coefficients.z * t) + coefficients.y) * t) + coefficients.x) * t)));
+}
+
+precise float3 sdfGaussianPushPoint(float3 p, float3 centre, float3 radii, float3 push) {
+    precise float3 offset = ((p - centre) / radii);
+    return (p - (push * exp2((-(dot(offset, offset) * 1.4426950408889634)))));
 }
 
 precise float sdfCellDisplaceField(float distance, float3 p, float frequency, float amplitude, float jitter, uint seed, uint mode) {

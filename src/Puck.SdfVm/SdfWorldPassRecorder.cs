@@ -27,10 +27,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // a row for every bin a plan gives a width (SdfShadeDispatch.PlanBins); the probe lookup counts its rate tiles by
     // spacing (sdf-views-rate.hlsli) and then what its slots gave up (sdf-world-views-probes.comp.hlsl): in
     // `lights-rounded` the lights a slot's list had no room for, as steps, and in `groups-without-extras` the groups of
-    // cells the pool had no room for, as steps, with the extra gathers they asked for, as texels.
+    // cells the pool had no room for, as steps, with the extra gathers they asked for, as texels; the reflection pass
+    // counts each mirror ray, as a texel with its reads as steps, by what it answered (SdfWorldPackage.ReflectionOutcomes).
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_part switch {
         SdfWorldPackage.Parts.Views => m_view.Residency.SkyDetails.Labels,
         SdfWorldPackage.Parts.ViewsProbes => ProbeDetails,
+        SdfWorldPackage.Parts.ViewsReflections => SdfWorldPackage.ReflectionOutcomes,
         SdfWorldPackage.Parts.GlassProbes => GlassProbeDetails,
         SdfWorldPackage.Parts.ViewsFilter => FilterDetails,
         SdfWorldPackage.Parts.ViewsBins => BinDetails,
@@ -807,12 +809,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsFilter: {
-                    // The bins' counts start from zero before any group adds to them. The view's block is cleared, the
-                    // light pool past it never: its words are written before they are read. The residency counts one
-                    // viewport a view (SdfWorldResidency.CountsFor).
+                    // The bins' counts and the light pool's cursor, which groups add to, start from zero: the view's header is
+                    // cleared and nothing past it (SdfWorldPackage.ShadeTiles holds why every other word is written before
+                    // it is read). The residency counts one viewport a view (SdfWorldResidency.CountsFor).
                     var bins = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Buffer!;
                     var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsFilter);
-                    var cleared = Math.Min(val1: bins.SizeBytes, val2: (SdfWorldPackage.ShadeBinsViewWords(height: recording.Height, width: recording.Width) * sizeof(uint)));
+                    var cleared = Math.Min(val1: bins.SizeBytes, val2: (SdfWorldPackage.ShadeTileHeaderWords * (ulong)sizeof(uint)));
 
                     recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle,
                         sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,

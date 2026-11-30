@@ -105,7 +105,11 @@ public sealed partial class ShaderPipelineRenderNode {
                     throw new NotSupportedException(message: "PNG capture is unavailable.");
                 }
 
-                Console.Error.WriteLine(value: $"[capture] {m_name} -> {path}");
+                var stamp = m_capture.Serving?.MeasurementStamp;
+
+                Console.Error.WriteLine(value: ((stamp is { Length: > 0 })
+                    ? $"[capture] {m_name} ({stamp}) -> {path}"
+                    : $"[capture] {m_name} -> {path}"));
                 companion?.Invoke(path);
             })
         );

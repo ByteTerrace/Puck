@@ -93,7 +93,7 @@ template waterViews(views) {
             max: view.maximumDepth
             heightScale: view.heightScale
             material: view.material
-            medium { extinction: 0.35, radiance: [100, 900, 1200] }
+            medium {}
           }
         }
       }

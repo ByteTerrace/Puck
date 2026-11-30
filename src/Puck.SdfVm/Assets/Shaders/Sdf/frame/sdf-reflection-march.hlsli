@@ -1,20 +1,25 @@
 // The screen-space mirror ray every reflecting pass shares: the reflection pass's, from a views cell's representative
-// (passes/sdf-world-views-reflections.comp.hlsl), and the glass shading pass's, from a pane's nearest face
-// (passes/sdf-glass-stage.hlsli). A ray from a surface along its mirror direction is projected onto the screen, clipped to
+// (passes/sdf-world-views-reflections.comp.hlsl), and the glass reflections', from a pane's nearest face
+// (passes/sdf-glass-reflections.comp.hlsl). A ray from a surface along its mirror direction is projected onto the screen, clipped to
 // the screen and the near plane, and marched through the reflection pyramid (frame/sdf-reflection-depth.hlsli): its
 // inverse depth is linear along the projection, so a cell of any level the ray crosses in front of the nearest surface it
 // holds, or in front of the one plane its block lies on, is skipped whole and the march climbs a level, and a cell it
 // reaches is entered a level finer, down to the mesh target's own pixels, where the ray meets a pixel's surface only by
 // crossing its sample's tangent plane from the front inside the pixel, never a face turned from it (sdfReflectMarch). The
 // hit is that crossing (sdfReflectCrossing), below the pixel. What the ray reaches is read from the preceding frame's
-// history colour where the hit stood then (sdfPreviousPoint) and the history shows it (sdfReflectHistoryShows), read as one
-// filtered sample of the prefiltered level the specular lobe's footprint spans there (sdfReflectColorFootprint), so a rough
-// surface's blur is the same every frame and adds no noise for the resolve to reject in motion; with it, the air's
-// in-scatter the composite added to that pixel and the history does not hold. A ray that passes in front of everything it
-// crosses and ends over a pixel no mesh covers answers the open sky, as far as its end stands from the screen's edge. A
-// hit's share fades toward the screen's edge and over the pixels a ray walked behind an occluder before it, so where rays
-// stop answering the volume takes over smoothly rather than at a line. A hit is never faded by the reads it took: how many
-// a ray takes follows its alignment to the pyramid's blocks, so such a fade draws the blocks over the reflection.
+// history colour where the hit stood then, carried by the hit's own triangle (sdfPreviousPoint): the one read of the
+// reflected content's history, by the mirrored hit's own motion, and only from history pixels that show nothing nearer
+// than the hit there (sdfReflectHistoryRead), as one filtered sample of the prefiltered level the specular lobe's
+// footprint spans (sdfReflectColorFootprint), so a rough surface's blur is the same every frame and adds no noise for the
+// resolve to reject in motion; with it, the air's in-scatter the composite added to that pixel and the history does not
+// hold. A ray that passes in front of everything it crosses and ends over pixels no mesh covers answers the open sky, by
+// the uncovered share about its end and as far as that end stands from the screen's edge. Every share an answer carries
+// moves continuously with the ray: a hit's fades toward the screen's edge, over the history pixels about its previous
+// place that show an occluder, and, as the open sky's does, over the pixels a ray walked behind an occluder before it, so
+// neighbouring rays never switch whole between the screen and the volume, which the resolve would show as stair-steps
+// and dotted trails in motion. A hit is never faded by the reads it took: how many a ray takes follows its alignment to
+// the pyramid's blocks, so such a fade draws the blocks over the reflection. sdfReflectAlong names what each ray answered
+// (SDF_REFLECT_OUTCOME_*, the reflection pass's detail rows).
 // The includer binds the world interface's mesh target, visibility records, reflection pyramid, prefiltered colour,
 // history colour and history surface, and carries the frame's common values in its `passGroup`.
 #ifndef FRAME_SDF_REFLECTION_MARCH_HLSLI
@@ -54,22 +59,54 @@ float sdfReflectGlossy(float roughness) {
     return (1.0 - smoothstep(SdfReflectSharp, SdfReflectRough, roughness));
 }
 
-// Whether the preceding frame's history shows a hit's surface about a position in its pixels: any of the four history
-// pixels about it holds the hit's receiver at its previous distance (sdfHistoryReceiverMatches, the resolve's own test),
-// so a hit the preceding frame saw hidden behind another surface reads nothing, while one at a silhouette still reads.
-bool sdfReflectHistoryShows(float2 position, uint2 extent, uint identity, float previousT) {
-    int2 corner = (int2)floor(position - 0.5);
-    bool shows = false;
+// What the preceding frame's history shows of a hit about a position in its pixels, the hit at `previousT` from the
+// preceding camera: the bilinear weights of the four history pixels about the position whose receiver stands no nearer
+// than the hit (within SdfHistoryDepthTolerance of its distance) or that show no surface, and in `color` those pixels'
+// history colour under the same weights. A pixel whose receiver stands nearer showed an occluder the hit stood behind, so
+// its colour is not the hit's; one showing a farther surface lies across the hit's own silhouette, where the colour is
+// the edge the screen showed. The weight is the share of the history's read that shows the hit, which falls continuously
+// to nothing as the hit's place crosses behind an occluder's edge.
+float sdfReflectHistoryRead(float2 position, uint2 extent, float previousT, out float4 color) {
+    float2 at = (position - 0.5);
+    float2 corner = floor(at);
+    float2 f = (at - corner);
+    float visible = 0.0;
+
+    color = float4(0.0, 0.0, 0.0, 0.0);
 
     [unroll]
     for (uint tap = 0u; tap < 4u; tap++) {
-        uint2 texel = (uint2)clamp((corner + int2((int)(tap & 1u), (int)(tap >> 1u))), int2(0, 0), (int2(extent) - 1));
+        float2 offset = float2(float(tap & 1u), float(tap >> 1u));
+        uint2 texel = (uint2)clamp((corner + offset), float2(0.0, 0.0), (float2(extent) - 1.0));
         uint pixel = ((texel.y * extent.x) + texel.x);
+        float2 axes = lerp((1.0 - f), f, offset);
+        uint shown = SDF_CHECKED(historySurface, sdfHistoryWord(pixel, SdfHistoryIdentityWord, extent), SdfGlassSiteHistorySurface);
+        float shownT = sdfHistoryDistanceOf(SDF_CHECKED(historySurface, sdfHistoryWord(pixel, SdfHistoryReceiverWord, extent), SdfGlassSiteHistorySurface));
+        float weight = (((shown != 0u) && (shownT < (previousT * (1.0 - SdfHistoryDepthTolerance)))) ? 0.0 : (axes.x * axes.y));
 
-        shows = (shows || sdfHistoryReceiverMatches(identity, SDF_CHECKED(historySurface, sdfHistoryWord(pixel, SdfHistoryIdentityWord, extent), SdfGlassSiteHistorySurface), previousT,
-            sdfHistoryDistanceOf(SDF_CHECKED(historySurface, sdfHistoryWord(pixel, SdfHistoryReceiverWord, extent), SdfGlassSiteHistorySurface))));
+        visible += weight;
+        color += (weight * sdfReflectionHistory.Load(int3(int2(texel), 0)));
     }
-    return shows;
+    color = ((visible > 0.0) ? (color / visible) : float4(0.0, 0.0, 0.0, 0.0));
+    return visible;
+}
+// The open sky's share at a position on the render grid, whose pixel i's sample lies at i + 0.5: the bilinear weights
+// of the four render pixels about it that no mesh covers, so a ray's end crossing a silhouette moves its answer
+// continuously.
+float sdfReflectOpenAt(float2 position, float2 dims) {
+    float2 at = (position - 0.5);
+    float2 corner = floor(at);
+    float2 f = (at - corner);
+    float open = 0.0;
+
+    [unroll]
+    for (uint tap = 0u; tap < 4u; tap++) {
+        float2 offset = float2(float(tap & 1u), float(tap >> 1u));
+        float2 axes = lerp((1.0 - f), f, offset);
+
+        open += ((sdfReflectDepthPixel((uint2)clamp((corner + offset), float2(0.0, 0.0), (dims - 1.0))) <= 0.0) ? (axes.x * axes.y) : 0.0);
+    }
+    return open;
 }
 // The air's in-scatter the composite added to what the history shows of a hit and its colour does not hold
 // (sdf-transport.hlsli), in nits, premultiplied by the coverage the history shows there as its colour is: the transport
@@ -219,12 +256,16 @@ uint sdfReflectClimb(SdfReflectRefused refused, uint level, uint2 pixel) {
 }
 // Marches a ray's projected segment, from `start` along `delta` in render pixels, from where it leaves its own pixel,
 // for at most `budget` reads of the pyramid, and returns the share of the segment at which it meets a surface, or -1 for
-// none. `open` says whether the march passed in front of everything to the segment's end, and `walked` how many render
-// pixels it walked behind occluders just before the surface it met. A cell of a coarse level the ray stays in front of is
+// none. `open` says whether the march reached the segment's end, `exhausted` whether the budget ran out before it did
+// (neither, for a march that gave up behind an occluder), and `walked` the most render pixels it walked behind occluders
+// in one walk before the surface it met or the end it reached: the march gives up where one walk reaches
+// SdfReflectBehindPixels, so an answer faded by the longest walk reaches none exactly there, whatever walks came before.
+// A cell of a coarse level the ray stays in front of is
 // skipped whole; a render pixel's own surface is its sample's tangent plane (its visibility record's distance along the
 // pixel's ray and normal), which the ray meets where it crosses that plane from the front inside the pixel. A face turned
 // from the ray is never met: the ray passes in front of it, or behind it.
-float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 start, float2 delta, SdfReflectRay ray, uint budget, out bool open, out float walked) {
+float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 start, float2 delta, SdfReflectRay ray, uint budget,
+    out bool open, out bool exhausted, out float walked) {
     uint2 dims = passGroup.imageExtent;
     float2 grid = float2(worldViewDims(view));
     SdfReflectDepthBases bases = sdfReflectDepthBases(dims);
@@ -234,12 +275,15 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
     float span = max(abs(delta.x), abs(delta.y));
     float2 leaves = ((floor(start) + float2(toward) + nudge - start) * inverse);
     float share = max(min(leaves.x, leaves.y), 0.0);
-    // Where the ray last went behind an occluder, as a share; negative while it is in front.
+    // Where the ray last went behind an occluder, as a share; negative while it is in front. With it, the longest walk
+    // behind an occluder before the current one.
     float behindFrom = -1.0;
+    float walkedBefore = 0.0;
     uint level = 0u;
     SdfReflectRefused refused = { 0u, 0u, uint2(0u, 0u) };
 
     open = false;
+    exhausted = false;
     walked = 0.0;
 
     [loop]
@@ -314,19 +358,25 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
             float2 crossedAt;
             int entered = sdfReflectEnteredFace(rows, view, viewIndex, ray, surface, normal, crossedAt);
 
-            behindFrom = ((behindFrom < 0.0) ? share : behindFrom);
-            walked = ((share - behindFrom) * span);
+            if (behindFrom < 0.0) {
+                behindFrom = share;
+                walkedBefore = walked;
+            }
+
+            float walking = ((share - behindFrom) * span);
+
+            walked = max(walkedBefore, walking);
             if (entered > 0) {
                 // The hit is the crossing itself, which lies on the segment before the pixel the march read: met there,
-                // the ray walked behind nothing.
-                walked = 0.0;
+                // the ray walked behind nothing on this walk.
+                walked = walkedBefore;
                 return clamp((dot((crossedAt - start), delta) / max(dot(delta, delta), 1.0e-12)), 0.0, share);
             }
             if (((entered < 0) && (approach < 0.0) &&
                 (((1.0 / rayInverse) - surfaceDepth) <= (SdfReflectThickness + (SdfReflectThicknessShare * surfaceDepth))))) {
                 return share;
             }
-            if (walked >= SdfReflectBehindPixels) {
+            if (walking >= SdfReflectBehindPixels) {
                 return -1.0;
             }
             share = leave;
@@ -352,6 +402,7 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
         }
     }
     open = (share >= 1.0);
+    exhausted = !open;
     return -1.0;
 }
 
@@ -360,9 +411,10 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
 // starts `lift` metres off the surface, a pixel's footprint there, so the surface's own face never hides the ray.
 // `roughness` sizes the specular lobe's footprint on the history, `glossy` (sdfReflectGlossy) the screen's whole share,
 // and `farDistance` the farthest the ray reaches. The answer's colour is at the stored light scale (sdfStoredLightScale)
-// the history holds.
+// the history holds. `outcome` names what the ray answered, its detail row among the reflection pass's
+// (SDF_REFLECT_OUTCOME_*, SdfWorldPackage.ReflectionOutcomes).
 SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewIndex, float3 surface, float3 normal, float3 direction,
-    float lift, float roughness, float glossy, float farDistance) {
+    float lift, float roughness, float glossy, float farDistance, out uint outcome) {
     SdfReflectAnswer none = sdfReflectAnswer(float3(0.0, 0.0, 0.0), 0.0, 0.0);
     float2 dims = float2(passGroup.imageExtent);
     float3 origin = ((surface - rows[0].xyz) + (normal * lift));
@@ -374,6 +426,7 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     float2 start;
     float2 finish;
 
+    outcome = SDF_REFLECT_OUTCOME_UNMARCHED;
     if ((startDepth <= nearDepth) || (reach <= 0.0) ||
         !sdfProjectView(rows, origin, start) || !sdfProjectView(rows, (origin + (direction * reach)), finish)) {
         return none;
@@ -409,20 +462,25 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     }
 
     bool open;
+    bool exhausted;
     float walked;
-    float hitShare = sdfReflectMarch(rows, view, viewIndex, start, delta, ray, passGroup.reflectionSteps, open, walked);
+    float hitShare = sdfReflectMarch(rows, view, viewIndex, start, delta, ray, passGroup.reflectionSteps, open, exhausted, walked);
 
     if (hitShare < 0.0) {
-        // A ray that passed in front of everything it crossed and ended over open sky, away from the eye, sees the sky,
-        // as far as its end stands from the screen's edge: a ray the edge cut short leaves the screen toward what it does
-        // not show, so the volume answers it, and the share falls to that smoothly as a ray's end nears the edge.
+        // A ray that passed in front of everything it crossed and ended over open sky, away from the eye, sees the sky by
+        // the uncovered share about its end, as far as that end stands from the screen's edge (a ray the edge cut short
+        // leaves the screen toward what it does not show, so the volume answers it, and the share falls to that smoothly
+        // as a ray's end nears the edge) and less the farther it walked behind an occluder, which may be thicker than taken
+        // and hide the sky: the share is none where the march gives such a ray up, as a hit's is.
         float2 end = (start + delta);
         float2 endEdge = (min(end, (dims - end)) / (SdfReflectEdge * min(dims.x, dims.y)));
-        float sky = (glossy * smoothstep(0.0, 1.0, saturate(min(endEdge.x, endEdge.y))));
+        float sky = ((open && !towardEye)
+            ? ((glossy * smoothstep(0.0, 1.0, saturate(min(endEdge.x, endEdge.y)))) * (1.0 - smoothstep(0.0, SdfReflectBehindPixels, walked)))
+            : 0.0);
 
-        bool seesSky = (open && !towardEye && (sky > 0.0) && (sdfReflectDepthPixel((uint2)clamp(end, float2(0.0, 0.0), (dims - 1.0))) <= 0.0));
-
-        return sdfReflectAnswer(float3(0.0, 0.0, 0.0), 0.0, (seesSky ? saturate(sky) : 0.0));
+        sky = ((sky > 0.0) ? saturate(sky * sdfReflectOpenAt(end, dims)) : 0.0);
+        outcome = ((sky > 0.0) ? SDF_REFLECT_OUTCOME_OPEN_SKY : (exhausted ? SDF_REFLECT_OUTCOME_MARCH_EXHAUSTED : SDF_REFLECT_OUTCOME_MARCH_MISSED));
+        return sdfReflectAnswer(float3(0.0, 0.0, 0.0), 0.0, sky);
     }
 
     float2 at = (start + (delta * hitShare));
@@ -439,9 +497,11 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     // there is the march resolving, within an occluder's thickness, onto what the screen shows behind the surface itself,
     // never something the surface reflects.
     if (dot((hitPoint - surface), normal) <= 0.0) {
+        outcome = SDF_REFLECT_OUTCOME_BEHIND_SURFACE;
         return none;
     }
     // An open ray above was answered by the current frame. Only a surface hit needs the preceding camera's colour.
+    outcome = SDF_REFLECT_OUTCOME_HIT_UNREAD;
     if (passGroup.historyFrames == 0u || passGroup.previousView[0].w == 0.0 ||
         !sdfVisibilityHit(hitVisibility) || (dot(hitNormal, direction) > 0.0) ||
         !sdfPreviousPoint(hitRecord, hitVisibility, hitPoint, previousPoint) ||
@@ -455,8 +515,15 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     float3 previousRay = (previousPoint - passGroup.previousView[0].xyz);
     float previousT = length(previousRay);
 
-    if (any(uv < 0.0) || any(uv > 1.0) || any(historyDims == 0u) ||
-        !sdfReflectHistoryShows((uv * float2(historyDims)), historyDims, hitVisibility.identity, previousT)) {
+    if (any(uv < 0.0) || any(uv > 1.0) || any(historyDims == 0u)) {
+        return none;
+    }
+
+    float4 shown;
+    float visible = sdfReflectHistoryRead((uv * float2(historyDims)), historyDims, previousT, shown);
+
+    if (visible <= 0.0) {
+        outcome = SDF_REFLECT_OUTCOME_HISTORY_REJECTED;
         return none;
     }
 
@@ -468,7 +535,7 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     float travelled = length((hitPoint - rows[0].xyz) - origin);
     float pixelMetres = (((2.0 * passGroup.previousView[1].w) / float(historyDims.y)) * previousT);
     float radius = ((2.0 * alpha * travelled) / max(pixelMetres, 1.0e-6));
-    float4 sum = sdfReflectColorFootprint(uv, historyDims, radius);
+    float4 sum = sdfReflectColorFootprint(uv, historyDims, radius, shown);
 
     // The air between the preceding camera and the hit, which the composite added after the history was written.
     float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
@@ -484,12 +551,15 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     // After a cut the destination colour has only the sample phases its resolve has actually accumulated.
     // Give it those phases' share of the reflection, leaving the rest to the volume until a full period lands.
     float phases = saturate(float(passGroup.historyFrames) / float(SDF_TEMPORAL_PERIOD));
-    float confidence = (phases * glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - hidden));
+    // `visible` is the share of the history's read that shows the hit rather than an occluder it stood behind.
+    float confidence = (phases * glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - hidden) * visible);
     float coverage = saturate(sum.a);
 
     if (!all(isfinite(sum)) || (confidence <= 0.0)) {
+        outcome = SDF_REFLECT_OUTCOME_FADED;
         return none;
     }
+    outcome = SDF_REFLECT_OUTCOME_HIT;
     return sdfReflectAnswer((sum.rgb / max(sum.a, 1.0e-4)), (confidence * coverage), (confidence * (1.0 - coverage)));
 }
 

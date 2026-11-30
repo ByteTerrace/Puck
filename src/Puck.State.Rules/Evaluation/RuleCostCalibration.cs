@@ -90,8 +90,9 @@ public sealed record RuleCostCalibration(
     /// <summary>Returns a tick's price in time. Admission holds the realistic tick (<see cref="RuleTickPrice.Tick"/>):
     /// what recurs on every tick of play, every line's <see cref="RuleWorkContributor.RecurringCheckUnits"/> and
     /// <see cref="RuleWorkContributor.RecurringFiringUnits"/> tallied through the exclusion tree
-    /// (<see cref="RuleWorkBudget.Tally"/>), plus the host's own passes, plus the dearest answer any one line gives one
-    /// change. A tick whose changes cost more spreads its firings over the following ticks at run time
+    /// (<see cref="RuleWorkBudget.Tally"/>), plus the host's own passes, plus the dearest answer any one line gives the
+    /// changes one tick can bring: one change in each independent share of its sweep
+    /// (<see cref="RuleWorkContributor.IndependentChanges"/>), capped by every binding judged and fired. A tick whose changes cost more spreads its firings over the following ticks at run time
     /// (<see cref="RuleTickAllowance"/>). The sheet's own total, one change at every line at once, and the worst case,
     /// every binding of every line, are reported beside it.</summary>
     /// <param name="lines">The sheet's lines, priced in units.</param>
@@ -122,10 +123,20 @@ public sealed record RuleCostCalibration(
             recurring[index] = timed[index] with { CheckUnits = check, FiringUnits = firing, WorkUnits = (check + firing) };
             recurringChecks += check;
 
-            // A line's answer to one change: what it costs beyond what recurs. An unpriced share is the dearest of all.
+            // A line's answer to the changes one tick can bring: what one change costs beyond what recurs, once in each
+            // independent share of its sweep, and never more than every binding judged and fired. An unpriced share is
+            // the dearest of all.
             var change = (timed[index].WorkUnits.IsKnown && recurring[index].WorkUnits.IsKnown)
                 ? RuleWork.Known(units: Math.Max(val1: 0L, val2: (timed[index].WorkUnits.Units - recurring[index].WorkUnits.Units)))
                 : timed[index].WorkUnits;
+
+            if (change.IsKnown && (line.IndependentChanges > 1L)) {
+                var concurrent = Puck.Maths.BinaryIntegerFunctions.MultiplySaturating(left: change.Units, right: line.IndependentChanges);
+
+                change = RuleWork.Known(units: ((timed[index].WorstUnits.IsKnown && recurring[index].WorkUnits.IsKnown)
+                    ? Math.Min(val1: concurrent, val2: Math.Max(val1: change.Units, val2: (timed[index].WorstUnits.Units - recurring[index].WorkUnits.Units)))
+                    : concurrent));
+            }
 
             if (RuleWork.Compare(left: change, right: dearest) > 0) {
                 dearest = change;
@@ -161,7 +172,8 @@ public sealed record RuleCostCalibration(
 /// <paramref name="DearestChange"/>.</param>
 /// <param name="Recurring">What recurs on every tick of play whatever changes, with the host's own passes.</param>
 /// <param name="RecurringChecks">The judgements of <paramref name="Recurring"/> and the host's passes: the recurring work a firing allowance does not meter.</param>
-/// <param name="DearestChange">The most any one line's answer to one change costs.</param>
+/// <param name="DearestChange">The most any one line's answer to a tick's changes costs: one change in each
+/// independent share of its sweep.</param>
 /// <param name="DearestChangeLine">The line that answer is, or empty.</param>
 /// <param name="Changes">The sheet's total, one change at every line in one tick: reported, never admitted.</param>
 /// <param name="Worst">Every binding of every line judged and firing at once: reported, never admitted.</param>

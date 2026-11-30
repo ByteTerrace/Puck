@@ -449,14 +449,14 @@ public sealed class SdfMaterialLawTests {
         Assert.Equal(expected: SdfShapeType.ConvexPolygon, actual: polygon.Type);
         Assert.Equal(expected: SdfPrismProfile.PackConvexReference(count: 3, tableVector: 0), actual: BitConverter.SingleToUInt32Bits(value: polygon.Data0.X));
         Assert.Equal(expected: 6, actual: polygon.Table.Count);
-        // Bounds: the canonical box at the scale, a revolve's reach on every axis, a sweep's control points widened by
+        // Bounds: the canonical box at the scale, a revolve's local box (its radial offset and height), a sweep's control points widened by
         // its radius, and a plane unbounded.
         Assert.Equal(expected: (SdfSolidGeometry.GetLocalBounds(type: SdfSolidPrimitive.Torus).HalfExtents * new Vector3(x: 1f, y: 2f, z: 3f)), actual: torus.Bound.HalfExtents);
         // The prism's canonical extent is the unit box exactly: no profile builder widens past it.
         Assert.Equal(expected: new Vector3(value: 0.5f), actual: polygon.Bound.HalfExtents);
         var revolve = SdfPaintShape.Of(lift: SdfLift.Revolve, scale: new Vector3(x: 0.2f, y: 0.3f, z: 0.5f), type: SdfSolidPrimitive.Prism);
 
-        Assert.Equal(expected: new Vector3(value: SdfSolidGeometry.Reach(lift: SdfLift.Revolve, scale: new Vector3(x: 0.2f, y: 0.3f, z: 0.5f), type: SdfSolidPrimitive.Prism)), actual: revolve.Bound.HalfExtents);
+        Assert.Equal(expected: SdfSolidGeometry.LocalBox(lift: SdfLift.Revolve, scale: new Vector3(x: 0.2f, y: 0.3f, z: 0.5f), type: SdfSolidPrimitive.Prism).HalfExtents, actual: revolve.Bound.HalfExtents);
         var sweep = SdfPaintShape.Of(curve: new SdfSweepParameters(A: Vector3.Zero, B: new Vector3(x: 0.5f, y: 0.5f, z: 0f), Bulge: 0f, C: Vector3.UnitX, RadiusEnd: 0.25f, RadiusStart: 0.25f, StrandOffset: 0f, Strands: 1, Twist: 0f), scale: new Vector3(value: 2f), type: SdfSolidPrimitive.Sweep);
 
         Assert.Equal(expected: new Vector3(x: 1f, y: 0.5f, z: 0f), actual: sweep.Bound.Center);

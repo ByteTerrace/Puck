@@ -7,7 +7,8 @@ namespace Puck.SdfVm;
 /// <summary>
 /// The light-index pool of one view's shade bins (<see cref="SdfWorldPackage.WithBins"/>, counted by
 /// <see cref="ShaderPipelineCountBasis.ShadeLightPool"/>): the words the views filter pass gives each 8 by 8 tile's two
-/// depth-cluster light lists (<c>sdfViewsTileLights</c> in <c>passes/sdf-views-lights.hlsli</c>). The pass's cursor
+/// depth-cluster light lists (<c>sdfViewsTileLights</c> in <c>passes/sdf-views-lights.hlsli</c>), a light both lists keep
+/// stored once. The pass's cursor
 /// (<see cref="SdfWorldPackage.ShadeLightPoolCursorWord"/>) ends each frame at the words every tile asked for, the words it
 /// found no room for included, and the filter's recorder reads it back (<see cref="DemandReadback"/>). The capacity is
 /// fitted to twice that demand, in steps of <see cref="StepWordsPerTile"/> words a tile of the extent, between one step and

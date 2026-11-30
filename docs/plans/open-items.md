@@ -60,10 +60,9 @@ can act from this section and [Next](#next) alone.
 3. Run the [verification debts](#verification-debts) that run now, in one
    windowed pass of the labs and the gallery root, and send each failure to a
    lane.
-4. Start [Next](#next) from the top with the lane slots free: item 1
-   (measurement reliability: merge `wip/tidy-18` first) and item 2 (the
-   gallery benchmark routes) as the two Claude lanes, then items 3 to 7 as
-   slots free, the non-Claude slots alternating between Codex and Antigravity.
+4. Start [Next](#next) from the top as lane slots free. Use the
+   [gallery benchmark](benchmark.md#what-the-lead-runs) to judge changes in
+   motion.
    One leg of item 13 is the lead's own: the RADV spill question's
    cross-check on NVIDIA. Boot the Moth lab cold on Vulkan, hot-load the
    gradient kernel built at `-O3`, capture with
@@ -76,8 +75,8 @@ within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
 (engine flaws and performance, the avatar modules, the state solvers and the
 rules engine, client/server play, the hurdles a platform bring-up meets, clean
 small labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), which
-puts proof on the gallery root and the labs. Reliable measurement and booted
-gallery benchmark routes lead [Next](#next).
+puts proof on the gallery root and the labs. The
+[gallery benchmark](benchmark.md#what-the-lead-runs) supplies the routes.
 
 **Lanes.** AGENTS.md sets the limits (two Claude and two non-Claude lanes on
 the lead machine, the non-Claude lanes alternating between Codex and
@@ -293,9 +292,7 @@ serves instead. A deploy recovers from whatever its predecessor left
    readings are
    `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`,
    `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace,
-   over a benchmark route. `world.benchmark run debug` is held while the debug
-   world is not validated (AGENTS.md); the leg runs the gallery root's route
-   once [Next](#next) item 2 builds it.
+   over the [gallery benchmark route](benchmark.md#what-the-lead-runs).
 5. [Delivery](#delivery-launcher-and-ci) holds what to check on the deployed
    worker afterwards.
 
@@ -548,31 +545,61 @@ one says so:
 see ranks at the top and has a lane on its cause. Most of these are an
 instance of an item below, so each fix also closes that item:
 
+- **The railing pane's crease:** `puck mesh audit --cpu` on the gallery root's
+  `gallery-rail-53125-11` reports three folds and one flipped triangle at the
+  glass pane's crease (`worlds/standard/architecture.puck`, the balustrade's
+  pane), with no open edges. Fix it at its cause in the bake, owed a lane at
+  the next free slot.
 - **Findings the walk's lanes handed back, each owed a lane at the next free slot:**
-  - two admission doors check the same material, `SdfAppearance.cs` (about lines
-    250–282) and `SdfProgramBuilder.Instances.cs` (about 40–110): one door;
+  - the fixed-point twist (`SdfFieldFormulas.RotatePlanePoint`) now reduces its
+    angle twice, once for `Cos` and once for `Sin`, where `SinCos` did it once:
+    a vector-valued `SinCos` formula node lets every plain reader share one
+    reduction;
+  - the CPU dual answers `DualUncovered` for the primitives the GPU dual covers
+    by local taps (regular polygon, star, convex polygon, path, glyph, sampled
+    region, sweep search) or analytically (ellipse, cell noise), so CPU and GPU
+    gradients still differ near creases on those: give the fixed-point dual
+    the same local-tap rule, or exact duals;
+  - the gallery's portal and sky sessions to debug-world places (sun, city,
+    globe, night, the moon's sky) are still refused, now on
+    `seatModes[1].states[1].possess` holding text where the schema takes a
+    list. The structural defect is that nothing validates a destination a
+    gallery root reaches: `puck compile --validate` on a root should validate
+    every document its portals, screens and adjacencies resolve to, so drift in
+    `debug.puck` fails where the gallery is checked, not at runtime;
+  - a cold `gallery-quick` run reached only 217 iterations in its 600 s limit
+    and left every chapter unmeasured. The machine was busy, so it is no
+    verdict, but a fresh World that cannot finish a one-minute route in ten
+    minutes needs its boot and first bake read from a timestamped log;
+  - `puck format` is not idempotent: a second run on `worlds/debug/gallery/shell.puck`
+    after a merge rewrote one more line. A formatter must reach a fixed point in
+    one run;
   - `puck schema --bootstrap`'s in-tree build leaves `obj` assets that need
-    `dotnet restore --force` before an ordinary build;
-  - the stored D3D12 mesh audit of the shape station's plinth finds defects
-    higher on the plinth than its toe (`worlds/standard/architecture.puck`,
-    the plinth): read them with `puck mesh audit` and fix them at the cause;
+    `dotnet restore --force` before an ordinary build. Not reproduced: a run
+    wrote every restore asset under `obj/sb` and changed no file under a
+    project's own `obj`, and ordinary builds after it succeeded. If it
+    recurs, list the files under `src/*/obj` newer than the run and keep the
+    failing build's first error;
+  - the stored D3D12 mesh audit of the shape station's plinth
+    (`gallery-display`, `displayPlinth` in `worlds/standard/architecture.puck`)
+    finds defects higher on the plinth than its toe. The CPU twin
+    (`puck mesh audit --cpu --world worlds/debug/gallery-root.puck --prototype
+    gallery-display`) reads them on the console's lower and upper edges and
+    where its underside meets the ochre panels: 342 folds, 1329 flipped, 1537
+    slivers and 858 off-surface vertices at a 6.7 mm cell, all of the
+    crease and narrow-face kinds the item on the walkthrough tour's mesh audits
+    names (`SdfMeshPathBake.ProjectCrease`, `SdfMeshPathBake.cs:2937`). The cause is
+    the bake's, so it belongs to the bake lane that owns that item, to be
+    read against a stored device audit, since the CPU twin's crease normals are
+    not the device's at this cell;
   - a windowed Vulkan World did not quit within the stop's 30 s grace and was
-    killed, where Direct3D 12 Worlds quit cleanly;
-  - the body snapshot's and route's look index widened to two bytes; find any
-    test that pins those bytes and update it;
-  - `architecture.puck`'s comments still describe the retired creation frame
-    ("faces +Z" on the pier, window bay, stairs, banner), and
-    `gallery/shell.puck` and `gallery/layout.puck` fail `puck format --check`.
-- **The shade light pool's follow-ups** (the pool now fits to read-back
-  demand, `SdfShadeLightPool`). Three specified optimizations, for a cheap
-  lane:
-  - every lit tile stores the directional lights in both its near and its far
-    list; one run ordered near-only, shared, far-only would about halve the
-    pool's demand without changing the readers' header;
-  - `SdfWorldPickReadback` keeps its own per-slot ring, which belongs on
-    `RenderGraphSlotReadback` with a discard callback;
-  - the shade bins clear every tile's 68 share words each frame, and that
-    clear can go once every share word is proven written before it is read.
+    killed, where Direct3D 12 Worlds quit cleanly. Not located by reading: the
+    teardown (`WindowHostPresentation.cs`, the `RunTeardown` steps) waits on
+    `vkDeviceWaitIdle` (unbounded) four times and on `RetiredBuilds.Drain`
+    (`Puck.Hosting/RetiredBuilds.cs:55`), which waits out a pipeline creation
+    already inside the driver, and a cold Vulkan pipeline cache makes that
+    long; every fence wait on the path is bounded (`VulkanFenceWait`, 30 s).
+    Read the hung process's stacks before changing the teardown.
 - **Reflection streaks in motion** off the arcade cabinet's stripes onto the
   floor. They settle once the camera stops, and are gone with
   `world.reflections off`. This is item 22's stair-stepped reflection streaks,
@@ -593,45 +620,11 @@ instance of an item below, so each fix also closes that item:
 - **The architecture**: the climbing wall short of the ceiling, a strip left
   over from an earlier layout, lifts standing off their walls, railings that
   guard nothing, and the debug world's ship showing in the gallery. One
-  authoring pass over the whole shell takes these. Item 2's routes walk the
-  building it leaves.
+  authoring pass over the whole shell takes these. The
+  [gallery routes](benchmark.md#what-the-lead-runs) walk the building.
 
 **The foundation: measurement first, then what the measurements show.**
 
-1. [high] **Measurement reliability.** Every instrument gives a reading you can
-   trust, or says why it cannot
-   ([AGENTS.md](../../AGENTS.md#the-owners-velocity-rulings) holds the ruling).
-   `wip/tidy-18` holds a start, not merged: `host.frames` takes its service
-   overrun per iteration, so a reset clears it, and `IMeasurementState` and
-   `MeasurementState.Stamp` in `Puck.Abstractions.Counting` have no World
-   implementation, so the stamp prints `settled=unknown`. Merge that branch,
-   then:
-   - the World's one `settled` answer, which is
-     [verification](../../.claude/skills/verification/SKILL.md#readings-and-measurement)'s
-     definition computed by the World (its lighting term reads `settling=none`).
-     It stamps every timing, capture and benchmark reading `settled` or
-     `partial(<what is still moving>)`;
-   - `world.gpu-timing` labels which figure is per submission and which per
-     presented frame;
-   - per-residency change ledgers in place of the process-wide `world.cadence`
-     ledger, whose counts laws running beside each other move;
-   - frame-counted law rigs (`TemporalRig.StandConverged` is the model);
-   - a probe readout that picks the probe by its weight at a named receiver.
-2. [high] **The gallery benchmark routes.** A walkthrough is booted and
-   measured, never hand-driven or generated
-   ([AGENTS.md](../../AGENTS.md#the-owners-velocity-rulings) holds the
-   ruling). The gallery root
-   imports no route today. Build its routes on [the benchmark](benchmark.md)'s machinery
-   (`world.benchmark`, `puck benchmark --route`, the standard's `walker` seat
-   program, `worlds/debug/benchmark-route.puck` as the model):
-   - `gallery`, a few minutes: in through the entrance, each floor walked end
-     to end, up by lift or stairs, until every wing is covered (the lab wing,
-     the glass, the painting wing, the stations);
-   - `gallery-quick`, about a minute: short chapters, each spawned at a stress
-     area, since a chapter starts at a declared spawn and running faster than
-     real time is refused;
-   - the gallery root joins the standing `puck benchmark` set while it is the
-     main test.
 3. [high] **Station-arrival hitches** ([the CPU frame](#the-cpu-frame)): moving
    between stations drops many frames on the 4070 and the Steam Machine both.
    The causes are capture, prepare and pack spikes and collections. Take a
@@ -641,8 +634,8 @@ instance of an item below, so each fix also closes that item:
    [AGENTS.md](../../AGENTS.md#change-is-the-default)). A seat joined to an
    authority on another machine plays the gallery root as it plays locally,
    which also lets the Steam Deck be tested as a client. Its parts are the
-   packets below, each keeping its own next step, and the gallery routes of
-   item 2 are its first benchmark:
+   packets below, each keeping its own next step. The
+   [gallery routes](benchmark.md#what-the-lead-runs) are its first benchmark:
    - [Delivery](#delivery-launcher-and-ci): [the release](#the-release), then
      the consumer-class partner's hosted leg, the first reading of either bar
      against a hosted authority;
@@ -738,18 +731,14 @@ instance of an item below, so each fix also closes that item:
 15. [high] **The rules engine, rock solid and fast** (it runs in every world;
     [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the ruling). The
     consumer-class partner session has it, in this order:
-    - **The constraint solvers** and their labs (formation, loadout, seating,
-      board-games, board-games-stress): every answer checked against an
-      independent computation, cost per solve against the declared work price,
-      and the spread of an over-running tick. Then the
-      [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model).
-      The lab wing has no free bay for another door, so another lab needs a
+    - The lab wing has no free bay for another door, so another lab needs a
       second row or a wider wing.
     - **Admission and pricing:** an honest price, stable admission under load,
       and a `dotnet-trace` of the stress lab with what it shows fixed at the
       cause.
     - **The board kernels:** correctness at every size and edge and with
-      anchored boards, measured under the stress lab.
+      anchored boards, measured under the stress lab, with the board-games
+      labs' answers checked against an independent computation.
 16. [high] **The avatar modules, and the small labs cleaned**
     ([AGENTS.md](../../AGENTS.md#change-is-the-default) names both in the
     focus). The modular suit and body under `worlds/debug/avatars/moth/`
@@ -802,7 +791,9 @@ measured.**
 24. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view
     shimmers on an 8-frame cycle. The fix is the reconstruction's
     ([rendering P15](rendering.md#p15--temporal-reconstruction)): a jitter
-    period that follows the render scale and history clipped by variance.
+    period that follows the render scale. History is already clipped by
+    variance (`sdfResolveVarianceBox`), which a still pixel's complete window
+    never reads.
 25. [high] [Bake proportional to change](#bake-proportional-to-change): the
     bake samples a dense lattice in about twenty round trips a group. Its
     replacement is sampling in one round trip a stage from one root-search
@@ -2185,19 +2176,22 @@ Next: fill the engine gaps first
   Its rounded component shares an out-of-range sentinel with the stored
   coordinate. Carry the supported large offsets through the rounded pose,
   the key and the uploaded rows, with absence represented independently.
-- [high] `puck mesh audit --cpu` still differs from the device wherever a
-  lattice's gradient taps lie closer than the fixed-point evaluator resolves
-  (`SdfMeshCpuField.ResolutionSpacing`, 8 × 2⁻¹⁶ m). That is every group at a
-  tier finer than about 8 mm cells, which covers 178 of the Moth's 180 groups,
-  each printing a `cpu taps:` line. Over those 180 groups the CPU and Direct3D 12 audits still
-  disagree by 743 folds and 468 flipped triangles in sum. A judgement made with
-  `--cpu` on such a group is confirmed against a store audit. Closing the gap
-  needs a CPU answer of the field finer than 2⁻¹⁶ m. A narrower floor reads
-  the evaluator's rounding (4 steps disagreed more than 8); the flare's loose
-  bound, below, multiplies that rounding. `shape-groove-union` differs by its
-  field alone (its taps match the kernel's): 32 folds and 20 flipped on the
-  CPU against 47 and 14 on the device, so the two interpreters' groove-union
-  arithmetic is the next pair to compare.
+- [high] `puck mesh audit --cpu`'s gradients are the fixed-point walk's exact
+  ones (`SdfMeshCpuField`, `SdfFieldEvaluator.TryExactGradient`) wherever the
+  walk covers a sample, the Moth's flares, shears, twists and bends included,
+  where they were four taps no closer than `SdfMeshCpuField.ResolutionSpacing`
+  on 178 of its 180 groups. Unconfirmed until the CPU and Direct3D 12 audits
+  are compared again over those groups (they disagreed by 743 folds and 468
+  flipped triangles in sum while the CPU tapped), so until then a `--cpu`
+  judgement is confirmed against a store audit. A sample whose walk meets an
+  op without a fixed-point dual still takes taps and is counted on the
+  group's `cpu taps:` line: a fold that strides materials, a lane erosion, a
+  masked relief, a primitive whose reader is hand-written (the kernel takes
+  local taps of that primitive alone, the CPU taps the program), the ellipse,
+  the cell noise, a bulged or stranded sweep. `shape-groove-union` differs by
+  its field alone (its taps match the kernel's): 32 folds and 20 flipped on
+  the CPU against 47 and 14 on the device, so the two interpreters'
+  groove-union arithmetic is the next pair to compare.
 - [medium] `puck mesh audit` over a cold store audits only the groups stored
   at the tier it plans: over the whole debug world it read 238 of 6544
   groups and reported 6306 "with no stored mesh", although the residency
@@ -2717,10 +2711,8 @@ The volume's cost and convergence:
   frame thread's job recording compete with the simulation and the frame while
   it does: on a loaded machine the valley chapter with a cold window read
   simulate and produce medians a third or more higher with indirect light on
-  than off, and warm showed no difference. Next, held while the debug world is
-  not validated (AGENTS.md), then on the gallery root's route once
-  [Next](#next) item 2 builds it: in a quiet window,
-  run `puck benchmark --route debug --backend directx vulkan` on the build
+  than off, and warm showed no difference. Next, in a quiet window,
+  run `puck benchmark --route gallery --backend directx vulkan` on the build
   before the probe-jobs change and on the head, then the head again with
   `world.indirect off`, and read the simulate and produce medians per chapter
   beside the `[sdf.mesh-gi] done` seconds; if the cost holds, find where the
@@ -5290,8 +5282,7 @@ authority, which M1's verdict needs
 ([a hosted world on a client](#a-hosted-world-on-a-client) closes the
 federation defects below), and a four-seat route, which M2's needs
 ([a multi-seat client](#a-multi-seat-client)); then the owner's windowed watch
-of `puck benchmark --route debug --loops 2` on both backends (held while the
-debug world is not validated, then the gallery root's route), then the
+of `puck benchmark --route gallery-quick --loops 2` on both backends, then the
 remainders of stages 3 and 4 in [the build order](benchmark.md#the-build-order).
 
 The tour this replaces was, in the owner's words, "slow as shit and mostly
@@ -5305,9 +5296,8 @@ memo owns the design and the stages; this packet holds what a stage does not.
   rigid surface probes and full replica frame serialization
   (`WorldSessionSink.DeliverState`, `WorldDeliveryCursor.FrameMoved`); the
   replica wire still encodes the whole definition when an observable frame
-  changes. Profile the remaining spikes (held while the debug world is not
-  validated, then on a gallery route's chapter) with `puck benchmark --headless
-  --route debug --chapter "the lift"` and its `frameThread` report, and
+  changes. Profile the remaining spikes with `puck benchmark --headless
+  --route gallery` and read the lift rides in its `frameThread` report. Then
   isolate cold rigid contact work from the delivery hitches.
 - [low] A route chapter's control-line refusals are counted when the chapter
   ends (`WorldSeatDriver.Refused`), so a line still settling then is not
