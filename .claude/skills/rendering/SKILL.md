@@ -1781,7 +1781,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   restarts a disoccluded one, and while `passGroup.temporalMoved` is set
   restarts the window and history of a still pixel whose phase changed past
   `SdfResolvePhaseChange` (a shadow or a body the draws carried across it), so
-  a held-rate pose step costs two renders, not a period.
+  an occasional pose step costs two renders, not a period. Standing is for
+  stillness, not for the gaps between the steps of a motion: a moved change
+  that comes within `SdfTemporalHistory.RecurringFrames` of the last (after a
+  gap longer than one settle) makes the motion recurring, and the view renders
+  every frame until that many frames pass with no moved change
+  (`SdfTemporalHistory.Recurring`). A view that stood through each gap of a
+  held-rate body left the device idle most of the time; the driver lowered its
+  clock, and each step's renders then missed their refreshes.
 - **A named-camera layout slot reconstructs; a screen's camera does not.**
   `world.temporal` reaches every view `WorldFramePresenter.ViewQuality()`
   dresses: seat views, the operator pose and `views.layouts` slots that name a

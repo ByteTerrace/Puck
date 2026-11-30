@@ -75,6 +75,16 @@ public sealed class SdfTemporalHistory {
     /// resolved light. Every other change takes a <see cref="SdfWorldPackage.TemporalPeriod"/>, which replaces every
     /// phase of each still pixel's window.</summary>
     public const uint MovedRenders = 2;
+    /// <summary>The frames within which a second change that moved only draws the view shows makes the motion recurring,
+    /// and for which a temporally resolved view then renders every frame after the latest such change: about a second at
+    /// 60 Hz, longer than a body's held-rate step (<see cref="Recurring"/>). Standing is for stillness, not for the gaps
+    /// between the steps of a motion: a view that stood through each gap would leave the device idle most of the time,
+    /// its clock would fall, and each step's renders would then miss their refreshes.</summary>
+    public const long RecurringFrames = 60;
+    // The frame of the latest change that moved only draws the view shows, and the last frame a recurring motion keeps the
+    // view rendering through.
+    private long m_movedFrame = (long.MinValue / 2);
+    private long m_recurringUntil = long.MinValue;
     private SdfReprojectionView m_previousView;
     private bool m_hasPreviousView;
     // Whether the prepared render renders a held frame again with the temporal inputs of its latest completed render.
@@ -175,14 +185,33 @@ public sealed class SdfTemporalHistory {
     /// its window, so no pixel shows the draw where it stood.</summary>
     /// <param name="moved">Whether the change was of draws the view shows alone: the camera, the frame's values, the
     /// lighting and the grid all stood.</param>
-    public void Changed(bool moved = false) {
+    /// <param name="frame">The frame the change was found in, counted by the view's owner, which a moved change measures
+    /// how recently the last one came by (<see cref="RecurringFrames"/>).</param>
+    public void Changed(bool moved = false, long frame = 0L) {
         var owed = ((m_settled < m_settling) ? (m_settling - m_settled) : 0U);
         var needs = (moved ? MovedRenders : SdfWorldPackage.TemporalPeriod);
 
         m_settlingMoved = (moved && ((owed == 0U) || m_settlingMoved) && (owed <= needs));
         m_settling = Math.Max(val1: owed, val2: needs);
         m_settled = 0;
+        if (moved) {
+            var gap = (frame - m_movedFrame);
+
+            // Changes in the frames one settle spans are one motion's (a body's rows, then its transforms a frame later);
+            // one that came after a gap the view could have stood through, but within the window, is the motion recurring.
+            if ((gap > MovedRenders) && (gap <= RecurringFrames)) {
+                m_recurringUntil = (frame + RecurringFrames);
+            }
+            m_movedFrame = frame;
+        }
     }
+    /// <summary>Returns whether the draws the view shows move recurringly at a frame: a change that moved only them came
+    /// more than <see cref="MovedRenders"/> but at most <see cref="RecurringFrames"/> frames after the one before it, and
+    /// no more than <see cref="RecurringFrames"/> frames have passed since. A temporally resolved view renders every such
+    /// frame (<see cref="Stands"/>).</summary>
+    /// <param name="frame">The frame, counted as <see cref="Changed"/> counts it.</param>
+    /// <returns><see langword="true"/> while the motion recurs.</returns>
+    public bool Recurring(long frame) => (frame <= m_recurringUntil);
     /// <summary>Accounts for one rendered frame. A held frame rendered again under the motion view commits no
     /// temporal inputs (<see cref="Prepare"/>).</summary>
     public void Rendered() {
@@ -214,8 +243,10 @@ public sealed class SdfTemporalHistory {
     /// <param name="epoch">The epoch a render taken now would be prepared in.</param>
     /// <param name="previousPoses">The pose revision the residency's previous transform tables would hold for that
     /// render: its current tables' revision before the frame's upload.</param>
+    /// <param name="frame">The frame a render would be taken in, counted as <see cref="Changed"/> counts it: a temporally
+    /// resolved view whose draws move recurringly there (<see cref="Recurring"/>) does not stand.</param>
     /// <returns><see langword="true"/> when the latest render's temporal inputs are the ones a render now would use.</returns>
-    public bool Stands(SdfTemporalEpoch epoch, long previousPoses) {
+    public bool Stands(SdfTemporalEpoch epoch, long previousPoses, long frame) {
         if (!m_rendered) {
             return false;
         }
@@ -223,7 +254,7 @@ public sealed class SdfTemporalHistory {
         var continues = Continues(epoch: epoch, previousPoses: previousPoses);
 
         if (epoch.Temporal && Sampling(epoch: epoch)) {
-            return (continues && (Frames >= SdfWorldPackage.ConvergedRenders) && (m_settled >= m_settling));
+            return (continues && (Frames >= SdfWorldPackage.ConvergedRenders) && (m_settled >= m_settling) && !Recurring(frame: frame));
         }
         if (JitterAt(epoch: epoch, frames: (continues ? Frames : 0U)) != m_standing.Jitter) {
             return false;

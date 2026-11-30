@@ -37,7 +37,7 @@ public sealed partial class SdfWorldPasses {
             // only while they are the poses its latest render read, which a draw moving outside the view leaves so.
             if (!entry.Temporal.Stands(epoch: EpochOf(entry: entry, view: view, width: entry.Temporal.Epoch.Width,
                 height: entry.Temporal.Epoch.Height, debug: tables.PassValues.DebugMode, temporal: temporal,
-                unread: entry.UnreadFrames), previousPoses: PosesOf(entry: entry, tables: tables).Poses)) {
+                unread: entry.UnreadFrames), previousPoses: PosesOf(entry: entry, tables: tables).Poses, frame: m_frame)) {
                 entry.SampleRevision++;
                 SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Resampled);
             }
@@ -70,7 +70,7 @@ public sealed partial class SdfWorldPasses {
 
             entry.SurfaceSignature = signature;
             entry.SurfaceMotionless = motionless;
-            entry.Temporal.Changed(moved: moved);
+            entry.Temporal.Changed(moved: moved, frame: m_frame);
         }
     }
 

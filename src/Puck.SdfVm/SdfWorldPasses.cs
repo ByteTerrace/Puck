@@ -322,7 +322,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
                     view: view,
                     width: entry.Temporal.Epoch.Width
                 ),
-                previousPoses: PosesOf(entry: entry, tables: tables).Poses
+                previousPoses: PosesOf(entry: entry, tables: tables).Poses,
+                frame: m_frame
             )
         );
     }
