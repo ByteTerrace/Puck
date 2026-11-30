@@ -129,7 +129,7 @@ public static partial class RuleCompiler {
 
     private static RuleWork FiniteSolveWork(RuleCompileContext context, ArenaTransform.SolveFinite solve) {
         // A work unit includes either one search-node copy/scan or one support-mask scan and its queue updates.
-        return RuleWork.Known(units: solve.Plan.FixedWork + ((long)solve.Budget * solve.Plan.WorkUnitCost)) +
+        return RuleWork.Known(units: TransformWork.SolverOperations(operations: solve.Plan.FixedWork + ((long)solve.Budget * solve.Plan.WorkUnitCost))) +
             SolverWrites(context: context, solve.Outputs, solve.Refusal) + (solve.Inputs.Count * TransformWork.Door);
     }
     // The live writes of a solve's answer slots and of the optional slots it names beside them, each read back once; a
