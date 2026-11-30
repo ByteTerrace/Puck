@@ -238,7 +238,7 @@ standard's data (`worlds/standard/`), never into a world's own overlay for a sta
   needs a held-for-time pattern term and the matcher on the seat's own host
   (step H4b of [the hub plan](../../../docs/plans/hub-and-saves.md#11-menu-routing)).
   Whether a menu pauses the world is the world's pause policy
-  ([gap 10](../../../docs/plans/hub-and-saves.md#10-pause-is-a-world-policy);
+  (step H6, [gap 10](../../../docs/plans/hub-and-saves.md#10-pause-is-a-world-policy);
   [play decisions](../../../docs/decisions/play.md#the-game)).
 
 ## Devices and haptics
