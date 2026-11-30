@@ -1608,8 +1608,12 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   four halves and its sky filter (`sdfGlassSlotPixelWord`, the address every
   per-pixel storage of the pool shares; a new one joins by its count,
   `SdfWorldPackage.PerGlassSlot`, and that address). The raster claims a tile's
-  slot before it writes a sums word there (`sdfGlassClaimTile`, once a wave for
-  each tile its lanes share): it marks the tile, then walks at most 128 slots from
+  slot before it writes a sums word there (`sdfGlassClaimTile`, each lane for
+  itself; never pass a slot or any other value a lane writes by out of a branch
+  only some lanes took through a wave op such as `WaveReadLaneFirst`, since
+  neither DXIL nor SPIR-V promises the lanes reconverge before it reads, and a
+  waterfall that broadcast the claimed slot left the balustrade pane in the light
+  lab's mirror room speckled with dropped crossings): it marks the tile, then walks at most 128 slots from
   the one the tile's hash names and takes the first free one by a
   compare-exchange of its owner word, or the one it owns, so no lane waits and
   no slot is spent but by its tile; a tile the walk refuses takes

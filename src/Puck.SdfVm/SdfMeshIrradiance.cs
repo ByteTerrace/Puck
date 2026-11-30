@@ -338,6 +338,20 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Counts the wall time, in nanoseconds, from a worker's submission of each answered probe job to its
     /// answer, indexed as <see cref="GpuJobs"/>.</summary>
     public static readonly WorkKind[] GpuJobWaitNanoseconds = DeclareJobKinds(measure: "job-wait-nanoseconds", unit: "nanoseconds");
+    /// <summary>Counts the wall time, in nanoseconds, from a worker's submission of each answered probe job to the probe
+    /// service's take of it, which records and submits it to the queue: the round trip's wait for admission, indexed as
+    /// <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobTakeNanoseconds = DeclareJobKinds(measure: "job-take-nanoseconds", unit: "nanoseconds");
+    /// <summary>Counts the wall time, in nanoseconds, from the probe service's take of each answered probe job to its
+    /// answer, read back once its fence signaled: the round trip's flight, whose GPU time the kind's GPU counter holds,
+    /// indexed as <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobFlightNanoseconds = DeclareJobKinds(measure: "job-flight-nanoseconds", unit: "nanoseconds");
+    /// <summary>Counts the frames the presentation passed (<see cref="SdfGpuWork.FramesPassed"/>) between a worker's
+    /// submission of each answered probe job and its take, indexed as <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobTakeFrames = DeclareJobKinds(measure: "job-take-frames", unit: "frames");
+    /// <summary>Counts the frames the presentation passed between the take of each answered probe job and its answer,
+    /// indexed as <see cref="GpuJobs"/>.</summary>
+    public static readonly WorkKind[] GpuJobFlightFrames = DeclareJobKinds(measure: "job-flight-frames", unit: "frames");
     private static WorkKind[] DeclareJobKinds(string measure, string unit) =>
         [.. ((string[])["trace", "relight", "select", "camera-sample"]).Select(kind => Registry.Declare(name: $"sdf.mesh-gi.gpu-{measure}.{kind}", unit: unit, workClass: WorkClass.Pacing))];
     /// <summary>Measured GPU time spent selecting probes owing work.</summary>
@@ -523,15 +537,21 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // The bytes of the hit and light blocks the volume holds, kept as they are charged and returned (ProbeStorage).
     private long m_blockBytes;
 
-    // The worker's candidates and a batch's results, kept across batches: one worker runs at a time.
+    // The worker's candidates, kept across batches: one worker runs at a time.
     private readonly List<Candidate> m_candidates = [];
+    // The worker's batches whose relight is on the device and whose landing waits, oldest first (Batch, LandAhead), and the
+    // batches' storage not in use, kept across batches; the worker's alone. At most RelightsAhead batches wait, so with the
+    // one the worker builds, the probe service holds a batch's relight in each of its slots.
+    private const int RelightsAhead = (SdfGpuWork.SlotCount - 1);
+    private readonly Queue<BatchState> m_ahead = new();
+    private readonly Stack<BatchState> m_freeBatches = new();
+    private int m_batchesMade;
 
     private int m_selectionLighting;
     private int m_selectionSweep;
     private bool m_interleaving;
 
     private CameraSnapshot[] m_viewCameras = [];
-    private ProbeData[] m_results = [];
     private readonly List<float> m_ages = [];
     private readonly float[] m_listAgeMax = new float[SdfMeshIrradianceProbe.Levels];
     private readonly int[] m_listAgeCount = new int[SdfMeshIrradianceProbe.Levels];
@@ -2689,70 +2709,86 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 m_listRelightTicks = 0L;
             }
 
-            while (true) {
-                Lighting lighting;
-                int index;
-                int take;
-                bool trace;
+            var faulted = false;
+            bool leave;
 
-                lock (m_gate) {
-                    if (m_disposed || snapshot.Readers != m_readerCameras || !Stands(snapshot: in snapshot)) { break; }
-                    if (m_yield) {
-                        m_listed = false;
-                        NoteSeenRelights(cursor: 0, end: 0);
-                        return;
-                    }
-                    lighting = m_lighting!;
-
-                    // A part's whole probes of credit; a part probe waits for the next grant. An arriving volume spends no
-                    // credit: the per-frame counts bound what a settled volume's upkeep takes from frames, and an arrival's
-                    // work is metered by the GPU time the frame leaves idle instead (OwesFirstLightOf), as a drain's is by
-                    // its frame's wait.
-                    var traceCredits = (((m_budget.TracePerFrame > 0) && !m_arriving) ? ((long)m_traceCredits) : long.MaxValue);
-                    var relightCredits = (((m_budget.RelightPerFrame > 0) && !m_arriving) ? ((long)m_relightCredits) : long.MaxValue);
-                    var traces = ((m_listTraceCursor < m_listTraces) && (traceCredits > 0));
-                    var relights = ((m_listRelightCursor < candidates.Count) && (relightCredits > 0));
-
-                    if (!traces && !relights) {
-                        // Both parts are done, or what is left waits for the next grant, where the list resumes.
-                        if ((m_listTraceCursor >= m_listTraces) && (m_listRelightCursor >= candidates.Count)) { break; }
-                        return;
-                    }
-                    // A relight the share does not take yet waits behind the traces: one overdue or lighting-stale takes
-                    // half the worker's time while traces are owed, and any other follows them.
-                    trace = traces && (!relights || ((m_listRelightCursor >= m_listUrgent) ? true : (m_listTraceTicks <= m_listRelightTicks)));
-                    if (!trace && (m_listRelightCursor >= m_listUrgent) && (m_listTraceCursor < m_listTraces)) { return; }
-                    index = (trace ? m_listTraceCursor : m_listRelightCursor);
-
-                    var end = (trace ? m_listTraces : candidates.Count);
-                    var credits = (trace ? traceCredits : relightCredits);
-
-                    take = 0;
-                    var most = ((trace && !m_bakeSettled) ? BatchProbes : DrainBatchProbes);
-
-                    while (((index + take) < end) && (take < most) && (take < credits)) { take++; }
-                    if (!m_arriving && trace && (m_budget.TracePerFrame > 0)) {
-                        m_traceCredits -= take;
-                    } else if (!m_arriving && !trace && (m_budget.RelightPerFrame > 0)) {
-                        m_relightCredits -= take;
-                    }
-                }
-
-                var began = Stopwatch.GetTimestamp();
-
-                BeginUnit();
-                try { Batch(candidates: candidates, count: take, first: index, lighting: lighting, parallel: parallel, pass: -1, snapshot: in snapshot); } finally { EndUnit(); }
-                if (trace) {
-                    m_listTraceCursor += take;
-                    m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
-                } else {
-                    m_listRelightCursor += take;
-                    m_listRelightTicks += (Stopwatch.GetTimestamp() - began);
-                    Volatile.Write(location: ref m_seenRelightCursor, value: m_listRelightCursor);
-                }
+            // The list's relights go to the device several batches ahead of their landing (Batch), and every one waiting
+            // lands before the worker lists again or leaves (FinishAhead).
+            try { leave = WorkList(candidates: candidates, parallel: parallel, snapshot: in snapshot); } catch {
+                faulted = true;
+                throw;
+            } finally {
+                FinishAhead(faulted: faulted);
             }
+            if (leave) { return; }
             m_listed = false;
             NoteSeenRelights(cursor: 0, end: 0);
+        }
+    }
+    // Works through the worker's list a batch at a time while the frames' budget grants it (Work). Answers whether the
+    // worker leaves: it yields, or what is left waits for the next grant; false when the list is done or no longer stands,
+    // so the worker lists again.
+    private bool WorkList(List<Candidate> candidates, ParallelOptions parallel, in Snapshot snapshot) {
+        while (true) {
+            Lighting lighting;
+            int index;
+            int take;
+            bool trace;
+
+            LandForInstall();
+            lock (m_gate) {
+                if (m_disposed || snapshot.Readers != m_readerCameras || !Stands(snapshot: in snapshot)) { return false; }
+                if (m_yield) {
+                    m_listed = false;
+                    NoteSeenRelights(cursor: 0, end: 0);
+                    return true;
+                }
+                lighting = m_lighting!;
+
+                // A part's whole probes of credit; a part probe waits for the next grant. An arriving volume spends no
+                // credit: the per-frame counts bound what a settled volume's upkeep takes from frames, and an arrival's
+                // work is metered by the GPU time the frame leaves idle instead (OwesFirstLightOf), as a drain's is by
+                // its frame's wait.
+                var traceCredits = (((m_budget.TracePerFrame > 0) && !m_arriving) ? ((long)m_traceCredits) : long.MaxValue);
+                var relightCredits = (((m_budget.RelightPerFrame > 0) && !m_arriving) ? ((long)m_relightCredits) : long.MaxValue);
+                var traces = ((m_listTraceCursor < m_listTraces) && (traceCredits > 0));
+                var relights = ((m_listRelightCursor < candidates.Count) && (relightCredits > 0));
+
+                if (!traces && !relights) {
+                    // Both parts are done, or what is left waits for the next grant, where the list resumes.
+                    return !((m_listTraceCursor >= m_listTraces) && (m_listRelightCursor >= candidates.Count));
+                }
+                // A relight the share does not take yet waits behind the traces: one overdue or lighting-stale takes
+                // half the worker's time while traces are owed, and any other follows them.
+                trace = traces && (!relights || ((m_listRelightCursor >= m_listUrgent) ? true : (m_listTraceTicks <= m_listRelightTicks)));
+                if (!trace && (m_listRelightCursor >= m_listUrgent) && (m_listTraceCursor < m_listTraces)) { return true; }
+                index = (trace ? m_listTraceCursor : m_listRelightCursor);
+
+                var end = (trace ? m_listTraces : candidates.Count);
+                var credits = (trace ? traceCredits : relightCredits);
+
+                take = 0;
+                var most = ((trace && !m_bakeSettled) ? BatchProbes : DrainBatchProbes);
+
+                while (((index + take) < end) && (take < most) && (take < credits)) { take++; }
+                if (!m_arriving && trace && (m_budget.TracePerFrame > 0)) {
+                    m_traceCredits -= take;
+                } else if (!m_arriving && !trace && (m_budget.RelightPerFrame > 0)) {
+                    m_relightCredits -= take;
+                }
+            }
+
+            var began = Stopwatch.GetTimestamp();
+
+            // A relight batch publishes the relight cursor as it lands (EndBatch), so the views stay owed what has not.
+            Batch(ahead: !trace, candidates: candidates, count: take, first: index, lighting: lighting, parallel: parallel, pass: -1, seen: !trace, snapshot: in snapshot);
+            if (trace) {
+                m_listTraceCursor += take;
+                m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
+            } else {
+                m_listRelightCursor += take;
+                m_listRelightTicks += (Stopwatch.GetTimestamp() - began);
+            }
         }
     }
     // The span of the worker's list that holds the probes the views are owed after a lighting jump (Candidate.Seen, ordered
@@ -2797,13 +2833,23 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 m_sweepMoved = false;
                 (m_drainPass, m_drainDone, m_drainTotal) = (pass, 0, candidates.Count);
             }
-            for (var index = 0; (index < candidates.Count); index += DrainBatchProbes) {
-                lock (m_gate) {
-                    if (!DrainStands(snapshot: in snapshot)) { return; }
-                    m_drainDone = index;
+            // A pass's batches go to the device ahead of their landing (Batch), and every one lands before the pass ends.
+            var faulted = false;
+
+            try {
+                for (var index = 0; (index < candidates.Count); index += DrainBatchProbes) {
+                    LandForInstall();
+                    lock (m_gate) {
+                        if (!DrainStands(snapshot: in snapshot)) { return; }
+                        m_drainDone = index;
+                    }
+                    Batch(ahead: true, candidates: candidates, count: Math.Min(val1: DrainBatchProbes, val2: (candidates.Count - index)), first: index, lighting: snapshot.Lighting, parallel: parallel, pass: pass, snapshot: in snapshot);
                 }
-                BeginUnit();
-                try { Batch(candidates: candidates, count: Math.Min(val1: DrainBatchProbes, val2: (candidates.Count - index)), first: index, lighting: snapshot.Lighting, parallel: parallel, pass: pass, snapshot: in snapshot); } finally { EndUnit(); }
+            } catch {
+                faulted = true;
+                throw;
+            } finally {
+                FinishAhead(faulted: faulted);
             }
             // A probe with no front hit reads no neighbour. Its first pass already computed its final light.
             if (pass == 0) {
@@ -3015,70 +3061,160 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Traces and relights one batch of the listed probes on the pool, then lands it. The batch reads the cache as it stood
     // before the batch, so its probes' bounce does not depend on the order the pool runs them in. A pass of zero or more
-    // is a drain's: zero relights with no bounce. A batch landing after its geometry or windows moved is dropped.
-    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot) {
+    // is a drain's: zero relights with no bounce. A batch landing after its geometry or windows moved is dropped. The batch
+    // is a trace unit (BeginUnit) until it ends (EndBatch), so no scene is installed under a relight still queued.
+    // With `ahead`, a batch that traces nothing and relights on the device lands later (m_ahead, LandAhead): the worker lists
+    // and submits the next batches of the same listing while its relight is in flight, keeping up to RelightsAhead of them
+    // on the device, so a relight's round trip through the probe service overlaps the next batches' instead of pacing them.
+    // Invariant: a batch whose landing waits shares nothing it writes with the batches built while it waits. Its probes are
+    // its own cells of one listing, since its caller lands every waiting batch before it lists again (FinishAhead) and
+    // passes `ahead` only for the relights of one listing; it traces nothing, since a batch that traces lands every waiting
+    // batch first (BatchHeld), a trace moving the hit cache's owners; every array its relight reads until it lands is its
+    // own (BatchState); and on the device a later batch's relights run after its commit on the one queue
+    // (SdfMeshProbeGpuWork.Begin). This method is the one door: m_ahead is filled only here.
+    // With `seen`, the batch's end moves the relight cursor of the probes the views are owed (m_seenRelightCursor) past it.
+    private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
+        if (!ahead) { LandAhead(keep: 0); }
         // The words of blocks no reader can still reach go back to the pool before this batch rents its own.
         _ = m_blocks.Reclaim(release: static item => item.Reclaim());
-        var hold = m_blocks.Enter();
-        var blocks = new BatchBlocks();
 
+        var batch = (m_freeBatches.TryPop(out var free) ? free : new BatchState(index: m_batchesMade++));
+        var deferred = false;
+
+        (batch.Candidates, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Seen) = (candidates, first, count, pass, snapshot, seen);
+        BeginUnit();
+        batch.Hold = m_blocks.Enter();
         try {
-            BatchHeld(blocks: blocks, candidates: candidates, count: count, first: first, hold: hold, lighting: lighting, parallel: parallel, pass: pass, snapshot: in snapshot);
+            deferred = BatchHeld(ahead: (ahead && (GpuTrace is not null)), batch: batch, lighting: lighting, parallel: parallel);
         } finally {
-            hold.Dispose();
-            if ((blocks.Hits is not null) || (blocks.Lights is not null)) {
+            if (!deferred) { EndBatch(batch: batch); }
+        }
+        if (!deferred) { return; }
+        m_ahead.Enqueue(item: batch);
+        LandAhead(keep: RelightsAhead);
+    }
+    // Lands every batch that waits on the device while a scene waits for the worker's units to end (m_pendingInstall,
+    // EndUnit): the batches waiting hold their units until they land, so without this the scene would wait the whole
+    // listing out rather than installing between two batches, where the worker's next check finds its list no longer
+    // standing and lists again under the new geometry.
+    private void LandForInstall() {
+        if (m_ahead.Count == 0) { return; }
+
+        bool waits;
+
+        lock (m_gate) { waits = (m_pendingInstall is not null); }
+        if (waits) { LandAhead(keep: 0); }
+    }
+    // Lands the oldest batches whose relight is on the device until at most `keep` wait: each waits out its relight and
+    // lands as a batch that did not wait does. Every batch dequeued ends (EndBatch), whatever its landing throws.
+    private void LandAhead(int keep) {
+        while (m_ahead.Count > keep) {
+            var batch = m_ahead.Dequeue();
+
+            try { LandRelit(batch: batch); } finally { EndBatch(batch: batch); }
+        }
+    }
+    // Lands every batch still waiting as the worker leaves a listing, and gives back the GPU answers' arrays its batches'
+    // selections, traces and relights reused, so a volume whose lighting has settled holds none. When the worker leaves
+    // on a failure, or a landing here fails, each batch left waits out its relight and lands if it can, and the failure
+    // that is leaving stands.
+    private void FinishAhead(bool faulted) {
+        try {
+            if (!faulted) { LandAhead(keep: 0); }
+        } finally {
+            while (m_ahead.TryDequeue(out var batch)) {
+                try { LandRelit(batch: batch); } catch (Exception) { } finally { EndBatch(batch: batch); }
+            }
+            m_gpuAnswer?.Free();
+        }
+    }
+    // Ends a batch, landed or not: a relight it began and nobody waited out is waited out first, since its jobs read the
+    // batch's arrays; then its hold and its own references to the blocks it rented go, its unit ends and its storage goes
+    // back to the free batches.
+    private void EndBatch(BatchState batch) {
+        try {
+            if (batch.Call is { } call) {
+                batch.Call = null;
+                try { _ = batch.Service!.Answer(call: call); } catch (Exception) { }
+            }
+            batch.Hold.Dispose();
+            if ((batch.Hits is not null) || (batch.Lights is not null)) {
                 lock (m_gate) {
-                    blocks.Hits?.Release(epochs: m_blocks);
-                    blocks.Lights?.Release(epochs: m_blocks);
+                    batch.Hits?.Release(epochs: m_blocks);
+                    batch.Lights?.Release(epochs: m_blocks);
                 }
             }
+        } finally {
+            if (batch.Seen) { Volatile.Write(location: ref m_seenRelightCursor, value: (batch.First + batch.Count)); }
+            (batch.Hits, batch.Lights, batch.Service, batch.Candidates, batch.Snapshot) = (null, null, null, null, default);
+            m_freeBatches.Push(item: batch);
+            EndUnit();
         }
     }
-    // The blocks a batch rented, whose own references it releases once it has landed or been dropped.
-    private sealed class BatchBlocks {
+    // Lands a batch whose relight waited on the device: its answer, then its landing (LandBatch), or nothing where the
+    // relight did not commit.
+    private void LandRelit(BatchState batch) {
+        if (EndRelightGpu(batch: batch)) { LandBatch(batch: batch); } else { Array.Clear(array: batch.Results, index: 0, length: batch.Count); }
+    }
+    // One batch's storage, from its listing to its end (Batch, EndBatch): the batch, its reader hold and the blocks it
+    // rented, its results, and on the device the rows its relight reads and the call that answers it, which stay unchanged
+    // until the call is waited out. Kept across batches (m_freeBatches); `Index` names the answer rows it reads its relight
+    // into (SdfMeshProbeGpuWork.Answers.BatchRows).
+    private sealed class BatchState(int index) {
+        public readonly int Index = index;
+        public List<Candidate>? Candidates;
+        public int First;
+        public int Count;
+        public int Pass;
+        public bool Seen;
+        public Snapshot Snapshot;
+        public ReaderEpochs<Reclaimable>.Hold Hold;
         public ProbeBlock? Hits;
         public LightBlock? Lights;
+        public ProbeData[] Results = [];
+        public Vector4[] Origins = [];
+        public uint[] Input = [];
+        public long[] Rays = [];
+        public int[] Destinations = [];
+        public Vector4[]? LightingRows;
+        public SdfMeshProbeGpuWork? Service;
+        public SdfMeshProbeGpuWork.Call? Call;
     }
-    private void BatchHeld(BatchBlocks blocks, List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot, ReaderEpochs<Reclaimable>.Hold hold) {
-        var results = m_results;
+    // Answers whether the batch's relight waits on the device for its landing (`ahead` granted and the batch traces
+    // nothing); otherwise the batch has landed or been dropped.
+    private bool BatchHeld(BatchState batch, Lighting lighting, ParallelOptions parallel, bool ahead) {
+        var (candidates, first, count, pass) = (batch.Candidates!, batch.First, batch.Count, batch.Pass);
 
-        if (results.Length < count) {
-            results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)];
-            m_results = results;
-        }
-
-        if (GpuTrace is not null && pass <= 0) { SelectBatch(candidates, first, count, in snapshot, in hold); }
+        if (batch.Results.Length < count) { batch.Results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)]; }
+        if (GpuTrace is not null && pass <= 0) { SelectBatch(candidates, first, count, in batch.Snapshot, in batch.Hold); }
         var traces = false;
 
         for (var index = 0; (index < count); index++) { traces |= candidates[(first + index)].Trace; }
+        // A trace adopts and frees the hit cache's slots, which a waiting batch's relight names.
+        if (traces) { LandAhead(keep: 0); }
 
         // A whole batch's hit block even for a short batch. On the GPU the hit words only pass through the batch
         // (ReleaseHits), so the block borrows a buffer allocated for the batch alone and freed when it ends, as the GPU
-        // answers' array is returned (BatchEnded): a volume whose lighting has settled holds neither.
+        // answers' arrays are given back as the worker leaves its listing (FinishAhead): a volume whose lighting has settled
+        // holds neither.
         var blockProbes = Math.Max(val1: BatchProbes, val2: count);
         var borrowed = (traces && (GpuTrace is not null));
         var rentedHits = (borrowed ? ProbeBlock.HitBuffer(allocator: m_allocator, count: blockProbes) : null);
 
         try {
-            BatchTraced(blocks: blocks, candidates: candidates, count: count, first: first, lighting: lighting, parallel: parallel, pass: pass, snapshot: in snapshot, hold: hold,
-                results: results, traces: traces, blockProbes: blockProbes, rentedHits: rentedHits);
+            return BatchTraced(ahead: (ahead && !traces), batch: batch, blockProbes: blockProbes, lighting: lighting, parallel: parallel, rentedHits: rentedHits, traces: traces);
         } finally {
             if (rentedHits is not null) {
-                blocks.Hits?.ReleaseHits();
+                batch.Hits?.ReleaseHits();
                 rentedHits.Dispose();
             }
-            BatchEnded();
         }
     }
-    // Gives back the GPU answers' array the batch's selections, traces and relights reused.
-    private void BatchEnded() {
-        m_gpuAnswer?.Free();
-    }
-    private void BatchTraced(BatchBlocks blocks, List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot,
-        ReaderEpochs<Reclaimable>.Hold hold, ProbeData[] results, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits) {
+    private bool BatchTraced(BatchState batch, Lighting lighting, ParallelOptions parallel, bool traces, int blockProbes, OwnedBuffer<uint>? rentedHits, bool ahead) {
+        var (candidates, first, count, pass, snapshot, results, hold) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Results, batch.Hold);
         var borrowed = (rentedHits is not null);
-        var hits = blocks.Hits = (traces ? new ProbeBlock(allocator: m_allocator, count: blockProbes, hits: rentedHits) : null);
-        var lights = blocks.Lights = new LightBlock(allocator: m_allocator, count: count, inputs: lighting.Inputs, device: GpuTrace is not null);
+        var hits = batch.Hits = (traces ? new ProbeBlock(allocator: m_allocator, count: blockProbes, hits: rentedHits) : null);
+        var lights = batch.Lights = new LightBlock(allocator: m_allocator, count: count, inputs: lighting.Inputs, device: GpuTrace is not null);
 
         hits?.Charge(volume: this);
         lights.Charge(volume: this);
@@ -3102,13 +3238,29 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 results[index] = Process(candidate: candidate, changes: changes, feedback: feedback, geometry: geometry, hits: hits, index: index, layout: layout, lighting: lighting,
                     lights: lights, lows: lows, prepared: prepared?[index], scene: scene, sweep: sweep, hold: in hold);
             });
-            if (GpuTrace is not null) { committed = RelightGpu(candidates: candidates, count: count, feedback: feedback, first: first, lighting: lighting, lights: lights, probes: results, snapshot: in snapshot, hold: in hold); }
+            if (GpuTrace is not null) {
+                committed = BeginRelightGpu(batch: batch, feedback: feedback, lighting: lighting);
+                // A batch that waits traced nothing (BatchHeld), so no hit words pass through it to release.
+                if (committed && ahead) { return true; }
+                if (committed) { committed = EndRelightGpu(batch: batch); }
+            }
         } finally {
             if (traces && (GpuTrace is not null)) { FreeUnadoptedGpuHits(candidates: candidates, first: first, fresh: fresh.AsSpan(length: count, start: 0)); }
         }
 
         if (borrowed || (GpuTrace is not null)) { hits?.ReleaseHits(); }
-        if (!committed) { Array.Clear(array: results, index: 0, length: count); return; }
+        if (!committed) {
+            Array.Clear(array: results, index: 0, length: count);
+            return false;
+        }
+        LandBatch(batch: batch);
+        return false;
+    }
+    // Lands a batch's probes into the caches and the volume's keys, or drops them when the windows, layout or geometry it
+    // was listed under moved since.
+    private void LandBatch(BatchState batch) {
+        var (candidates, first, count, pass, results) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Results);
+        ref readonly var snapshot = ref batch.Snapshot;
 
         m_landed.Clear();
         lock (m_gate) {

@@ -39,11 +39,6 @@ public static partial class SdfWorldPackage {
     /// counts for each job of the shading pass's plan, a job of tiles past the listed count dispatching nothing, and the
     /// buffer's last record the glass probe lookup's, a group for each listed block (<see cref="GlassProbeArgumentsRecord"/>).</summary>
     public const string GlassArgumentsWritten = "sdfGlassArgumentsRW";
-    /// <summary>The glass reflections, in a fragment that reflects: records laid out as the views' reflection records
-    /// (<see cref="ViewsReflections"/>), at their cell, each what the screen-space mirror ray off its representative
-    /// pixel's nearest pane face answered, which the glass shading pass traces in its first dispatch
-    /// (<c>passes/sdf-glass-reflections.comp.hlsl</c>) and reads as views read theirs as it shades.</summary>
-    public const string GlassReflectionsWritten = "sdfGlassReflectionsRW";
     /// <summary>The pass-group value holding the glass shading plan's jobs: the tiles one job dispatches at most, and the
     /// jobs it records, which the glass tiles pass writes the arguments of and the shading pass dispatches.</summary>
     public const string GlassJobs = "glassJobs";
@@ -151,14 +146,6 @@ public static partial class SdfWorldPackage {
             Written(element: ShaderValueType.Uint, name: GlassArgumentsWritten),
             Written(element: ShaderValueType.Uint, name: GlassImageWritten),
             ShaderWorkCounters.BufferMember,
-            // The screen-space mirror ray a pane's nearest face traces (frame/sdf-reflection-march.hlsli) in a fragment
-            // that reflects; the tables' fillers in any other.
-            ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: MeshVisibility, type: ShaderValueType.Float4),
-            Read(element: ShaderValueType.Uint, name: ReflectionDepth),
-            Read(element: ShaderValueType.Uint, name: ReflectionColor),
-            ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: ReflectionHistory, type: ShaderValueType.Float4),
-            Read(element: ShaderValueType.Uint, name: HistorySurface),
-            Written(element: ShaderValueType.Uint, name: GlassReflectionsWritten),
             .. Tables,
         ];
     }
@@ -201,7 +188,6 @@ public static partial class SdfWorldPackage {
         }
 
         var lit = views.Outputs[0].Name;
-        var reflected = fragment.Passes.Any(predicate: static pass => (pass.Name == Parts.ViewsReflections));
         var temporal = fragment.Resources.Any(predicate: static resource => (resource.Name == Parts.Reactivity));
         var visibility = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Visibility));
         // The glass shades one view, so its storages follow the render grid's tiles once, whatever the viewports. The sums,
@@ -264,25 +250,14 @@ public static partial class SdfWorldPackage {
                 );
 
                 // The shading reads the lookup's resolved slots, writes the image and its sky filter and takes back empty
-                // tiles. In a fragment that reflects, a pane's nearest face traces the views' mirror ray, through the same
-                // pyramid, mesh target and prefiltered colour, read where the preceding history shows the hit.
-                ResourceReference[] reflects = (reflected
-                    ? [
-                        new ResourceReference(Name: Parts.MeshTarget),
-                        new ResourceReference(Name: Parts.ReflectionDepth),
-                        new ResourceReference(Name: Parts.ReflectionColor),
-                        new ResourceReference(Name: Parts.HistoryColor, PreviousFrame: true),
-                        new ResourceReference(Name: Parts.HistorySurface, PreviousFrame: true),
-                    ]
-                    : []);
-
+                // tiles.
                 passes.Add(item: shade with {
                     Dispatch = ShaderPipelineDispatch.Indirect(arguments: Parts.GlassArguments),
-                    InputAccesses = [.. shade.InputAccesses, RenderGraphPortAccess.ComputeRead, .. reflects.Select(selector: static _ => RenderGraphPortAccess.ComputeRead)],
-                    Inputs = [.. shade.Inputs, new ResourceReference(Name: Parts.GlassProbes), .. reflects],
+                    InputAccesses = [.. shade.InputAccesses, RenderGraphPortAccess.ComputeRead],
+                    Inputs = [.. shade.Inputs, new ResourceReference(Name: Parts.GlassProbes)],
                     Members = GlassMembers,
-                    OutputAccesses = [.. shade.OutputAccesses, RenderGraphPortAccess.ComputeWrite, .. (reflected ? [RenderGraphPortAccess.ComputeWrite] : Array.Empty<RenderGraphPortAccess>())],
-                    Outputs = [.. shade.Outputs, new ResourceReference(Name: Parts.GlassTilesShaded), .. (reflected ? [new ResourceReference(Name: Parts.GlassReflections)] : Array.Empty<ResourceReference>())],
+                    OutputAccesses = [.. shade.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
+                    Outputs = [.. shade.Outputs, new ResourceReference(Name: Parts.GlassTilesShaded)],
                 });
                 continue;
             }
@@ -352,10 +327,6 @@ public static partial class SdfWorldPackage {
                     StrideBytes: sizeof(uint)
                 ),
                 Buffer(count: argumentCount, name: Parts.GlassArguments, sizeBytes: null, strideBytes: sizeof(uint)),
-                // Laid out as the views' records, at their cell (ReflectionCellOf reads it back from the allocation).
-                .. (reflected
-                    ? [fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Reflections)) with { Name = Parts.GlassReflections }]
-                    : Array.Empty<ShaderPipelineResource>()),
                 .. (temporal
                     ? new[] {
                         new ShaderPipelineResource(
@@ -411,8 +382,5 @@ public static partial class SdfWorldPackage {
         public const string GlassReactivity = "glassReactivity";
         /// <summary>The glass lookup's history of gathers at the nearest interfaces, in the shared probe-history layout.</summary>
         public const string GlassProbeHistory = "glassProbeHistory";
-        /// <summary>The glass reflections the glass shading pass writes and reads in a fragment that reflects
-        /// (<see cref="SdfWorldPackage.GlassReflectionsWritten"/>).</summary>
-        public const string GlassReflections = "glassReflections";
     }
 }

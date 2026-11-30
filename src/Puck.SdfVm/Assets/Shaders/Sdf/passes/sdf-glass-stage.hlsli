@@ -47,14 +47,6 @@
 #include "../shade/sdf-transport.hlsli"
 #include "../frame/sdf-pixel.hlsli"
 #include "sdf-views-probes.hlsli"
-// The glass reflections (passes/sdf-glass-reflections.comp.hlsl) are laid out as the views' records, a cell a uint4.
-uint4 sdfGlassReflectionRecord(uint cell) {
-    uint word = (4u * cell);
-
-    return uint4(sdfGlassReflectionsRW[word], sdfGlassReflectionsRW[word + 1u], sdfGlassReflectionsRW[word + 2u], sdfGlassReflectionsRW[word + 3u]);
-}
-#define sdfReflectionRecordAt(cell) sdfGlassReflectionRecord(cell)
-#include "sdf-views-reflections.hlsli"
 
 // The pass's detail rows (SdfGlassRecorder.WorkDetails, in its order).
 static const uint SdfGlassTilesListedDetail = 0u;
@@ -123,17 +115,6 @@ float3 sdfGlassEnvironmentAt(SdfMeshProbes probes, float3 reflectDirection, floa
         return (unanswered.added + ((unanswered.sky > 0.0) ? (unanswered.sky * worldEnvironmentReflection(reflectDirection, roughness)) : float3(0.0, 0.0, 0.0)));
     }
     return sdfMeshReflectionSeen(probes, reflectDirection, worldEnvironmentReflection(reflectDirection, roughness));
-}
-// The environment the nearest pane face reflects along `reflectDirection`: the irradiance volume's reflection and the sky
-// (sdfGlassEnvironmentAt), under what the glass reflections' cells about the pixel answer, read and blended as views read
-// and blend theirs (sdfViewsScreenRead, sdfViewsScreenOver). `face` is the face's geometric normal at `surfacePoint`, `t`
-// its ray distance.
-float3 sdfGlassReflectedEnvironment(SdfPixel p, float3 surfacePoint, float3 face, float t, SdfMeshProbes probes, float3 reflectDirection, float roughness) {
-    float3 volume = sdfGlassEnvironmentAt(probes, reflectDirection, roughness);
-    SdfViewsScreenRead read = sdfViewsScreenRead(p, surfacePoint, face, t);
-    float3 sky = ((read.kept && (read.open > 0.0)) ? worldEnvironmentReflection(reflectDirection, roughness) : float3(0.0, 0.0, 0.0));
-
-    return sdfViewsScreenOver(read, volume, sky);
 }
 
 SdfShadeSurface sdfGlassMakeSurface(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes, uint4 occluders) {
@@ -574,7 +555,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, out uint fa
                 received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, nearProbes, waveMasks, shadeBinding, shadeStamp,
                     highlights, incoming, radiance, indirect, rim, attenuation, linework);
                 if (needsEnv) {
-                    environment = sdfGlassReflectedEnvironment(sdfPixelAt(view, pixel, 0u), surfacePoint, face, t, nearProbes, reflectDirection, roughness);
+                    environment = sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness);
                 }
 
                 hasNearLight = true;

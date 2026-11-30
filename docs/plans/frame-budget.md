@@ -571,8 +571,8 @@ pass's cost. Then the time:
    and the glass lookup's records and history are one pool with a slot for each
    tile the view's glass can cover (`ShaderPipelineCountBasis.GlassTiles`,
    `SdfGlassPool`), and the raster draws with no attachment.
-   - The raster claims a tile's slot as it first writes in the tile, once a wave
-     for each tile the wave's lanes share (`sdfGlassClaimTile` in
+   - The raster claims a tile's slot as it first writes in the tile, each lane
+     for itself, so no lane depends on another's broadcast (`sdfGlassClaimTile` in
      `frame/sdf-glass.hlsli`): a wait-free insertion into an open-addressed
      table, walking from the slot the tile's hash names and taking the first
      free one by a compare-exchange of its owner word, so every claimant of one
