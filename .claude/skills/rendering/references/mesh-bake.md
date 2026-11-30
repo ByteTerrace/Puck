@@ -492,9 +492,11 @@ laws exercise that boundary.
   order, then the stages by group priority. A pool per residency oversubscribes
   the processors several times over, and workers below normal
   priority lose them to the irradiance trace and the machines, more than doubling a
-  cold bake. The workers are threads of the pool's own at normal priority, below
-  the frame's and the ticks' fork workers (`JobPool.WorkerPriority`)
-  (`SdfMeshPathBake.StartWorkers`), blocking on an operating-system semaphore
+  cold bake. The workers are threads of the pool's own in
+  `HostThreadClass.Background`, level with the machines' cores
+  (`HostThreadClass.Machine`) and below the frame and the ticks' fork workers
+  (`JobPool.WorkerClass`) (`SdfMeshPathBake.StartWorkers`); on Linux they run
+  under `SCHED_BATCH` at nice 10 (`HostThreads`), blocking on an operating-system semaphore
   while idle: held as `Task.Run` items for a whole bake, they kept the process's
   other thread-pool work (timers, `Parallel.For`, the store's account) waiting
   5 to 17 seconds while the runtime injected threads. The done line's

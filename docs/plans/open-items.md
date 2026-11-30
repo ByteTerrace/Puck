@@ -3373,16 +3373,14 @@ filing the ACO defect upstream, with a capture as its repro.
     still owed: `gpu.capture` under `--capture-tool renderdoc` on Vulkan
     writes frames holding two queue submits and no dispatch, not the World's
     frame, so the capture path itself needs fixing first.
-- [high] **Thread priorities do nothing on Linux.** `ThreadPriority` is not
-  applied by .NET on Linux, so every Puck thread runs at nice 0: the frame
-  thread (the launcher's window host, `Highest` on Windows), the job pool's
-  workers (`JobPool.WorkerPriority`), the twelve mesh bake workers
-  (`SdfMeshPathBake.StartWorkers`) and the emulator cores' pools. While the
-  gallery root bakes on twelve cores, the frame thread misses about a third of
-  its frames at the primitives station, standing still. The Linux platform has
-  to carry each priority to the host (a per-thread nice or `SCHED_BATCH`/
-  `SCHED_IDLE` for background work), lowering background work rather than
-  raising the frame thread, which needs privileges.
+- [high] **A heavy rebake still costs the frame its bar.** While the gallery
+  root rebakes most of its groups (after a window resize), the GPU is busy
+  about 30 ms a frame and about two thirds of frames miss, though the bake
+  workers stand back on the CPU (`HostThreadClass.Background`). The bake's GPU
+  submissions take no share of the frame's GPU budget, and a .NET thread-pool
+  thread at the default class takes a whole core beside them. The bake's GPU
+  work needs a per-frame budget, and the work on the runtime's thread pool
+  needs a home in a classed pool.
 - [high] **The field pass's cost grows with the objects near its plane.**
   `world.slice.live camera mode both` in a settled gallery root loses the
   device on RADV: one field dispatch outlives the kernel's graphics-ring

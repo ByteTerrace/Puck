@@ -53,7 +53,7 @@ public sealed class WorldStepThread(WorldOutputHub? narration = null, WorldLinkB
     public static readonly WaitReason ExecuteWait = new(Subsystem: "authority", WaitsFor: "the step thread's tick");
 
     private readonly WorldLinkBoundary m_boundary = (boundary ?? new WorldLinkBoundary());
-    private readonly JobLane m_lane = new(name: "Puck world step");
+    private readonly JobLane m_lane = new(name: "Puck world step", threadClass: JobPool.WorkerClass);
     private readonly HostFrameWork m_work = new();
     // The wave's slices, in the order prepared; reused from wave to wave.
     private readonly List<Slot> m_slots = [];

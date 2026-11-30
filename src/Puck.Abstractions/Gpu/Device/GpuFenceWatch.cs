@@ -1,3 +1,4 @@
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
 
 namespace Puck.Abstractions.Gpu;
@@ -44,7 +45,7 @@ internal static class GpuFenceWatch {
 
             Pending.Enqueue(item: new Watch(fence: fence, signal: signal));
             if (Pending.Count > Idle) {
-                new Thread(start: Work) { IsBackground = true, Name = "Puck GPU fence watch" }.Start();
+                _ = HostThreads.Start(start: Work, name: "Puck GPU fence watch", threadClass: HostThreadClass.Normal);
             }
             Monitor.PulseAll(obj: Gate);
         }

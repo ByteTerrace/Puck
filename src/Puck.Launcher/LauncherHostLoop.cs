@@ -1,3 +1,4 @@
+using Puck.Abstractions.Jobs;
 using Puck.Hosting;
 
 namespace Puck.Launcher;
@@ -45,7 +46,7 @@ internal static class LauncherHostLoop {
     // (a device that never comes up, a render root that throws) faults its hosted service and stops the host with the
     // exception in hand, where an unhandled exception on a raw thread would end the process before anything reports.
     // The pump must return once its stopping token is cancelled: the host's StopAsync waits for this task.
-    public static Task RunPump(Action pump, string name, ThreadPriority priority = ThreadPriority.Normal) {
+    public static Task RunPump(Action pump, string name, HostThreadClass threadClass = HostThreadClass.Normal) {
         var completion = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
         _ = StartBackgroundThread(
@@ -58,20 +59,11 @@ internal static class LauncherHostLoop {
                 }
             },
             name: name,
-            priority: priority
+            threadClass: threadClass
         );
 
         return completion.Task;
     }
-    public static Thread StartBackgroundThread(Action action, string name, ThreadPriority priority = ThreadPriority.Normal) {
-        var thread = new Thread(start: () => action()) {
-            IsBackground = true,
-            Name = name,
-            Priority = priority,
-        };
-
-        thread.Start();
-
-        return thread;
-    }
+    public static Thread StartBackgroundThread(Action action, string name, HostThreadClass threadClass = HostThreadClass.Normal) =>
+        HostThreads.Start(start: () => action(), name: name, threadClass: threadClass);
 }

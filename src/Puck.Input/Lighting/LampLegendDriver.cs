@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Lighting;
 
 namespace Puck.Input.Lighting;
@@ -61,12 +62,7 @@ public sealed class LampLegendDriver : IDisposable {
 
         m_open = open;
         m_kind = kind;
-        m_thread = new Thread(start: Run) {
-            IsBackground = true,
-            Name = "puck.lamp-legend",
-            Priority = ThreadPriority.BelowNormal,
-        };
-        m_thread.Start();
+        m_thread = HostThreads.Start(start: Run, name: "puck.lamp-legend", threadClass: HostThreadClass.Background);
     }
 
     /// <summary>Gets the arrays the loop is driving.</summary>

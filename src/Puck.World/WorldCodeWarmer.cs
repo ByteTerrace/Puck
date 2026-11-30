@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Puck.Abstractions.Jobs;
 
 namespace Puck.World;
 
@@ -25,15 +26,7 @@ public static class WorldCodeWarmer {
         ArgumentNullException.ThrowIfNull(argument: entry);
         ArgumentNullException.ThrowIfNull(argument: error);
 
-        var thread = new Thread(start: () => Run(assemblies: () => PuckClosure(entry: entry), error: error)) {
-            IsBackground = true,
-            Name = "Puck.World Code Warmer",
-            Priority = ThreadPriority.Lowest,
-        };
-
-        thread.Start();
-
-        return thread;
+        return HostThreads.Start(start: () => Run(assemblies: () => PuckClosure(entry: entry), error: error), name: "Puck.World Code Warmer", threadClass: HostThreadClass.Idle);
     }
     /// <summary>Prepares the methods of the assemblies a source names (<see cref="Prepare"/>) and writes one line on
     /// <paramref name="error"/>: how many it prepared and how long that took, or why it stopped. A warmer that stops

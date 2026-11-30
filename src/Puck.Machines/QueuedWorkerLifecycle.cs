@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Machines;
 using Puck.Abstractions.Waiting;
 
@@ -306,11 +307,7 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
             m_acceptingWork = true;
         }
 
-        m_worker = new Thread(start: body) {
-            IsBackground = true,
-            Name = m_workerName,
-        };
-        m_worker.Start();
+        m_worker = HostThreads.Start(start: body, name: m_workerName, threadClass: HostThreadClass.Machine);
     }
     /// <summary>Closes the queue, appends an ordered stop marker so the worker drains every already-accepted item
     /// before acknowledging shutdown, and joins the thread. A no-op when no worker is running.</summary>

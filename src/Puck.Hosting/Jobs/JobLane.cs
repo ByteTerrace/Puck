@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
 
 namespace Puck.Hosting.Jobs;
@@ -45,7 +46,7 @@ public sealed class JobLane : IDisposable {
     // A monitor rather than a System.Threading.Lock, which has no Monitor.Wait.
     private readonly object m_gate = new();
     private readonly string m_name;
-    private readonly ThreadPriority m_priority;
+    private readonly HostThreadClass m_threadClass;
 
     private WaitConsumer? m_consumer;
     private ExecutionContext? m_context;
@@ -58,14 +59,15 @@ public sealed class JobLane : IDisposable {
     /// <summary>Initializes a new instance of the <see cref="JobLane"/> class. No thread starts until a unit is
     /// posted.</summary>
     /// <param name="name">The lane thread's diagnostic name.</param>
-    /// <param name="priority">The lane thread's priority: <see cref="JobPool.WorkerPriority"/> for a unit the frame
-    /// would otherwise run itself, so the frame's work offloaded keeps the frame's standing among the host's threads.</param>
+    /// <param name="threadClass">The lane thread's scheduling class: <see cref="JobPool.WorkerClass"/> for a unit the
+    /// frame or a tick would otherwise run itself, so the work offloaded keeps its standing among the host's
+    /// threads.</param>
     /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/> or empty.</exception>
-    public JobLane(string name, ThreadPriority priority = ThreadPriority.Normal) {
+    public JobLane(string name, HostThreadClass threadClass = HostThreadClass.Normal) {
         ArgumentException.ThrowIfNullOrEmpty(argument: name);
 
         m_name = name;
-        m_priority = priority;
+        m_threadClass = threadClass;
     }
 
     /// <summary>Gets whether the lane holds a unit its owner has not collected: posted, running, or finished and
@@ -115,12 +117,7 @@ public sealed class JobLane : IDisposable {
                 throw new InvalidOperationException(message: $"The lane '{m_name}' already holds a unit; collect it before posting the next.");
             }
             if (m_thread is null) {
-                m_thread = new Thread(start: Work) {
-                    IsBackground = true,
-                    Name = m_name,
-                    Priority = m_priority,
-                };
-                m_thread.Start();
+                m_thread = HostThreads.Start(start: Work, name: m_name, threadClass: m_threadClass);
             }
 
             // The first post waits for the lane's thread to publish its consumer role, once in the lane's life, so
