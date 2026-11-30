@@ -124,9 +124,9 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                     measured |= (timing.Samples > 0);
                     passes.Add(new JsonObject {
                         ["pass"] = timing.Pass,
-                        ["milliseconds"] = timing.Milliseconds,
-                        ["perFrameMs"] = timing.PerFrameMs,
-                        ["maxMilliseconds"] = timing.MaxMilliseconds,
+                        ["perSubmissionMs"] = timing.Milliseconds,
+                        ["perPresentedFrameMs"] = timing.PerFrameMs,
+                        ["maxSubmissionMs"] = timing.MaxMilliseconds,
                         ["maxFrame"] = timing.MaxFrame,
                         ["samples"] = timing.Samples,
                         ["lastSubmission"] = timing.LastSubmission,
@@ -307,7 +307,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var previousEnd = origin;
 
             foreach (var (name, start, end, sum) in spans) {
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{(start - origin),10:0.000} +{(end - start),8:0.000} ms passes={sum:0.000} gap={(start - previousEnd),8:0.000} {name}");
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{(start - origin),10:0.000} +{(end - start),8:0.000} ms (per-submission) passes={sum:0.000} ms gap={(start - previousEnd),8:0.000} ms {name}");
                 previousEnd = Math.Max(val1: previousEnd, val2: end);
             }
         }
@@ -355,7 +355,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                 if (timings.IsEmpty) { text.Append(value: $"\n{name}: awaiting completed timestamps"); }
                 foreach (var timing in timings) {
                     var state = timing.Stale ? "stale" : timing.Samples == 0 ? "unmeasured" : "present";
-                    text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: {timing.Milliseconds:0.000} ms perFrameMs={timing.PerFrameMs:0.000} samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state} maxMs={timing.MaxMilliseconds:0.000} maxFrame={timing.MaxFrame}");
+                    text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: per-submission={timing.Milliseconds:0.000} ms per-presented-frame={timing.PerFrameMs:0.000} ms samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state} max-submission={timing.MaxMilliseconds:0.000} ms maxFrame={timing.MaxFrame}");
                 }
             }
             DescribeFrames(runtime: runtime, text: text);
@@ -423,7 +423,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var timings = node.TimingsAt(frame: latest.Frame);
 
             for (var pass = 0; ((pass < passes.Length) && (pass < timings.Length)); pass++) {
-                if (passes[pass] >= 0.05) { text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {name}/{timings[pass].Pass}: {passes[pass]:0.000} ms (window mean {timings[pass].Milliseconds:0.000}, max {timings[pass].MaxMilliseconds:0.000} in frame {timings[pass].MaxFrame})"); }
+                if (passes[pass] >= 0.05) { text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {name}/{timings[pass].Pass}: {passes[pass]:0.000} ms (per-submission mean {timings[pass].Milliseconds:0.000} ms, per-presented-frame {timings[pass].PerFrameMs:0.000} ms, max-submission {timings[pass].MaxMilliseconds:0.000} ms in frame {timings[pass].MaxFrame})"); }
             }
         }
 
@@ -482,9 +482,9 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                 rows.Add(item: (runtime.Instances.Instances[index].Name, perFrameMs, passes, samples, node.TimingWindowFrames));
             }
             rows.Sort(comparison: static (a, b) => b.PerFrameMs.CompareTo(value: a.PerFrameMs));
-            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\ntotal: perFrameMs={total:0.000} nodes={rows.Count} idle={idle}");
+            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\ntotal: per-presented-frame={total:0.000} ms nodes={rows.Count} idle={idle}");
             foreach (var row in rows) {
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{row.Name}: perFrameMs={row.PerFrameMs:0.000} passes={row.Passes} rendered={row.Samples}/{row.Frames}");
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{row.Name}: per-presented-frame={row.PerFrameMs:0.000} ms passes={row.Passes} rendered={row.Samples}/{row.Frames}");
             }
         }
         return text.Append(value: ']').ToString();
