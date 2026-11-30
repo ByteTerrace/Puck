@@ -2167,19 +2167,22 @@ Next: fill the engine gaps first
   Its rounded component shares an out-of-range sentinel with the stored
   coordinate. Carry the supported large offsets through the rounded pose,
   the key and the uploaded rows, with absence represented independently.
-- [high] `puck mesh audit --cpu` still differs from the device wherever a
-  lattice's gradient taps lie closer than the fixed-point evaluator resolves
-  (`SdfMeshCpuField.ResolutionSpacing`, 8 × 2⁻¹⁶ m). That is every group at a
-  tier finer than about 8 mm cells, which covers 178 of the Moth's 180 groups,
-  each printing a `cpu taps:` line. Over those 180 groups the CPU and Direct3D 12 audits still
-  disagree by 743 folds and 468 flipped triangles in sum. A judgement made with
-  `--cpu` on such a group is confirmed against a store audit. Closing the gap
-  needs a CPU answer of the field finer than 2⁻¹⁶ m. A narrower floor reads
-  the evaluator's rounding (4 steps disagreed more than 8); the flare's loose
-  bound, below, multiplies that rounding. `shape-groove-union` differs by its
-  field alone (its taps match the kernel's): 32 folds and 20 flipped on the
-  CPU against 47 and 14 on the device, so the two interpreters' groove-union
-  arithmetic is the next pair to compare.
+- [high] `puck mesh audit --cpu`'s gradients are the fixed-point walk's exact
+  ones (`SdfMeshCpuField`, `SdfFieldEvaluator.TryExactGradient`) wherever the
+  walk covers a sample, the Moth's flares, shears, twists and bends included,
+  where they were four taps no closer than `SdfMeshCpuField.ResolutionSpacing`
+  on 178 of its 180 groups. Unconfirmed until the CPU and Direct3D 12 audits
+  are compared again over those groups (they disagreed by 743 folds and 468
+  flipped triangles in sum while the CPU tapped), so until then a `--cpu`
+  judgement is confirmed against a store audit. A sample whose walk meets an
+  op without a fixed-point dual still takes taps and is counted on the
+  group's `cpu taps:` line: a fold that strides materials, a lane erosion, a
+  masked relief, a primitive whose reader is hand-written (the kernel takes
+  local taps of that primitive alone, the CPU taps the program), the ellipse,
+  the cell noise, a bulged or stranded sweep. `shape-groove-union` differs by
+  its field alone (its taps match the kernel's): 32 folds and 20 flipped on
+  the CPU against 47 and 14 on the device, so the two interpreters'
+  groove-union arithmetic is the next pair to compare.
 - [medium] `puck mesh audit` over a cold store audits only the groups stored
   at the tier it plans: over the whole debug world it read 238 of 6544
   groups and reported 6306 "with no stored mesh", although the residency

@@ -15,6 +15,11 @@ void puckSetComponent(inout float3 v, uint i, float value) {
     else if (i == 1u) { v.y = value; }
     else { v.z = value; }
 }
+// The vector with the component at a runtime index replaced, by the same comparisons.
+float3 puckWithComponent(float3 v, uint i, float value) {
+    puckSetComponent(v, i, value);
+    return v;
+}
 float puckComponent(float4 v, uint i) {
     return ((i == 0u) ? v.x : ((i == 1u) ? v.y : ((i == 2u) ? v.z : v.w)));
 }

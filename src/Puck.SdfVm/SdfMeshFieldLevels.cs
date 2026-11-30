@@ -791,7 +791,7 @@ public sealed class SdfMeshFieldLevels {
         var values = new float[points.Length];
         var gradients = new Vector3[points.Length];
 
-        field.Gradients(gradients: gradients, points: points, spacing: MathF.Max(x: m_tolerance, y: (SdfMeshBakeTaps.SpacingShare * m_cell)), values: values, work: SdfMeshLevelWork.Oracle);
+        _ = field.Gradients(gradients: gradients, points: points, spacing: MathF.Max(x: m_tolerance, y: (SdfMeshBakeTaps.SpacingShare * m_cell)), values: values, work: SdfMeshLevelWork.Oracle);
 
         return (values, gradients);
     }

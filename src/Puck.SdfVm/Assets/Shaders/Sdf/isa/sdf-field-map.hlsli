@@ -97,21 +97,12 @@ case SDF_OP_TRANSFORM_DYNAMIC:
 case SDF_OP_ROTATE_PLANE:
 {
     SDF_VM_LOAD_DATA0;
-    uint u = (SDF_INSTRUCTION_SHAPE(instructionHeader) == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X;
-    uint v = (SDF_INSTRUCTION_SHAPE(instructionHeader) == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z;
-    uint driver = SDF_INSTRUCTION_BLEND(instructionHeader);
-    if (driver >= 3u) { return sdfIsaErrorHit(); }
-    float angle = data0.x * (puckComponent(localPosition, driver) - data0.y);
-    float c = cos(angle), sn = sin(angle);
-    float pu = puckComponent(localPosition, u), pv = puckComponent(localPosition, v);
+    if (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }
 #ifdef SDF_FIELD_DUAL
-    float3 turn = (puckComponent(localJacobian, driver) * data0.x);
-    float3 rowU = puckComponent(localJacobian, u), rowV = puckComponent(localJacobian, v);
-    puckSetComponent(localJacobian, u, ((c * rowU) + (sn * rowV)) + (turn * ((-sn * pu) + (c * pv))));
-    puckSetComponent(localJacobian, v, ((-sn * rowU) + (c * rowV)) - (turn * ((c * pu) + (sn * pv))));
+    { SdfDual3 sdfDualMapped = sdfRotatePlanePoint(sdfdMake(localPosition, localJacobian), sdfPlaneU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPlaneV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.x, SDF_INSTRUCTION_BLEND(instructionHeader), data0.y); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
+#else
+    localPosition = sdfRotatePlanePoint(localPosition, sdfPlaneU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPlaneV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.x, SDF_INSTRUCTION_BLEND(instructionHeader), data0.y);
 #endif
-    puckSetComponent(localPosition, u, c * pu + sn * pv);
-    puckSetComponent(localPosition, v, -sn * pu + c * pv);
     break;
 }
 case SDF_OP_ELONGATE:
@@ -424,15 +415,10 @@ case SDF_OP_REPEAT_POLAR:
 case SDF_OP_DISPLACE:
 {
     SDF_VM_LOAD_DATA0;
-    // Evaluate the same continuous field at every distance. Switching to f-|amplitude| outside
-    // a band introduces a jump that corrupts footprint hits and finite-difference curvature.
-    float3 df = (data0.xyz * localPosition);
-    result.distance += (data0.w * ((sin(df.x) * sin(df.y)) * sin(df.z)));
 #ifdef SDF_FIELD_DUAL
-    float3 dfSin = sin(df);
-    float3 dfCos = cos(df);
-    float3 displaceSlope = ((data0.w * data0.xyz) * float3((dfCos.x * dfSin.y) * dfSin.z, (dfSin.x * dfCos.y) * dfSin.z, (dfSin.x * dfSin.y) * dfCos.z));
-    result.gradient += mul(displaceSlope, localJacobian);
+    { SdfDual sdfDualEdited = sdfDisplaceField(sdfdMake(result.distance, result.gradient), sdfdMake(localPosition, localJacobian), data0.xyz, data0.w); result.distance = sdfDualEdited.v; result.gradient = sdfDualEdited.d; }
+#else
+    result.distance = sdfDisplaceField(result.distance, localPosition, data0.xyz, data0.w);
 #endif
     break;
 }
@@ -440,16 +426,10 @@ case SDF_OP_DOMAIN_WARP:
 {
     SDF_VM_LOAD_DATA0;
 #ifdef SDF_FIELD_DUAL
-    float3x3 warp = float3x3(
-        1.0, (data0.w * data0.x) * cos(data0.x * localPosition.y), 0.0,
-        0.0, 1.0, (data0.w * data0.y) * cos(data0.y * localPosition.z),
-        (data0.w * data0.z) * cos(data0.z * localPosition.x), 0.0, 1.0);
-    localJacobian = mul(warp, localJacobian);
+    { SdfDual3 sdfDualMapped = sdfDomainWarpPoint(sdfdMake(localPosition, localJacobian), data0.xyz, data0.w); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
+#else
+    localPosition = sdfDomainWarpPoint(localPosition, data0.xyz, data0.w);
 #endif
-    localPosition += (data0.w * float3(
-        sin(data0.x * localPosition.y),
-        sin(data0.y * localPosition.z),
-        sin(data0.z * localPosition.x)));
     break;
 }
 case SDF_OP_SYMMETRY_PLANE:
@@ -538,24 +518,24 @@ case SDF_OP_AXIAL_PROFILE:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-    uint axis = SDF_INSTRUCTION_SHAPE(instructionHeader);
-    if (axis >= 3u) { return sdfIsaErrorHit(); }
+    if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }
 #ifdef SDF_FIELD_DUAL
-    distanceScale *= sdfAxialProfile(localPosition, localJacobian, axis, data0, data1);
+    { SdfDual3 sdfDualMapped = sdfAxialProfilePoint(sdfdMake(localPosition, localJacobian), SDF_INSTRUCTION_SHAPE(instructionHeader), data0.z, data0.w, data1.y, data0.x, data0.y); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
+    distanceScale = sdfAxialProfileDistance(distanceScale, data1.x);
 #else
-    distanceScale *= sdfAxialProfile(localPosition, axis, data0, data1);
+    localPosition = sdfAxialProfilePoint(localPosition, SDF_INSTRUCTION_SHAPE(instructionHeader), data0.z, data0.w, data1.y, data0.x, data0.y);
+    distanceScale = sdfAxialProfileDistance(distanceScale, data1.x);
 #endif
     break;
 }
 case SDF_OP_SHEAR:
 {
     SDF_VM_LOAD_DATA0;
-    uint target = SDF_INSTRUCTION_SHAPE(instructionHeader), driver = SDF_INSTRUCTION_BLEND(instructionHeader);
-    if (target >= 3u || driver >= 3u) { return sdfIsaErrorHit(); }
+    if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { return sdfIsaErrorHit(); }
 #ifdef SDF_FIELD_DUAL
-    sdfShear(localPosition, localJacobian, target, driver, data0.xyz);
+    { SdfDual3 sdfDualMapped = sdfShearPoint(sdfdMake(localPosition, localJacobian), SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader), data0.xyz); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
 #else
-    sdfShear(localPosition, target, driver, data0.xyz);
+    localPosition = sdfShearPoint(localPosition, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader), data0.xyz);
 #endif
     break;
 }
@@ -563,14 +543,11 @@ case SDF_OP_GAUSSIAN_PUSH:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-    float3 gaussianPush = float3(data0.w, data1.w, asfloat(SDF_INSTRUCTION_SHAPE(instructionHeader)));
-    float3 gaussianOffset = ((localPosition - data0.xyz) / data1.xyz);
-    float gaussianWeight = exp(-dot(gaussianOffset, gaussianOffset));
 #ifdef SDF_FIELD_DUAL
-    float3 gaussianSlope = ((-2.0 * gaussianWeight) * (gaussianOffset / data1.xyz));
-    localJacobian = mul(SDF_DUAL_IDENTITY - sdfdOuter(gaussianPush, gaussianSlope), localJacobian);
+    { SdfDual3 sdfDualMapped = sdfGaussianPushPoint(sdfdMake(localPosition, localJacobian), data0.xyz, data1.xyz, float3(data0.w, data1.w, asfloat(SDF_INSTRUCTION_SHAPE(instructionHeader)))); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
+#else
+    localPosition = sdfGaussianPushPoint(localPosition, data0.xyz, data1.xyz, float3(data0.w, data1.w, asfloat(SDF_INSTRUCTION_SHAPE(instructionHeader))));
 #endif
-    localPosition -= (gaussianPush * gaussianWeight);
     break;
 }
 case SDF_OP_LANE_ERODE:

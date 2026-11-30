@@ -46,6 +46,13 @@ SdfDual sdfdY(SdfDual3 a) { return sdfdMake(a.v.y, a.d[1]); }
 SdfDual sdfdZ(SdfDual3 a) { return sdfdMake(a.v.z, a.d[2]); }
 SdfDual2 sdfdVec2(SdfDual x, SdfDual y) { return sdfdMake(float2(x.v, y.v), float2x3(x.d, y.d)); }
 SdfDual3 sdfdVec3(SdfDual x, SdfDual y, SdfDual z) { return sdfdMake(float3(x.v, y.v, z.v), float3x3(x.d, y.d, z.d)); }
+// A component at a runtime index and its row, and the vector with them replaced (Shared/component.hlsli's comparisons).
+SdfDual sdfdComponent(SdfDual3 a, uint i) { return sdfdMake(puckComponent(a.v, i), puckComponent(a.d, i)); }
+SdfDual3 sdfdWithComponent(SdfDual3 a, uint i, SdfDual x) {
+    puckSetComponent(a.v, i, x.v);
+    puckSetComponent(a.d, i, x.d);
+    return a;
+}
 
 // === Arithmetic ======================================================================================================
 // Each over two duals, a dual and a constant, and a constant and a dual.
@@ -76,6 +83,10 @@ SdfDual sdfdDivide(float a, SdfDual b) { return sdfdMake(a / b.v, b.d * (-a / (b
 SDF_DUAL_SCALE(SdfDual2, float2)
 SDF_DUAL_SCALE(SdfDual3, float3)
 #undef SDF_DUAL_SCALE
+// A vector divided by a scalar: each component's quotient rule, (a' - q·b') / b.
+SdfDual3 sdfdDivide(SdfDual3 a, SdfDual b) { float3 q = a.v / b.v; return sdfdMake(q, (a.d - sdfdOuter(q, b.d)) / b.v); }
+SdfDual3 sdfdDivide(SdfDual3 a, float b) { return sdfdMake(a.v / b, a.d / b); }
+SdfDual3 sdfdDivide(float3 a, SdfDual b) { float3 q = a / b.v; return sdfdMake(q, sdfdOuter(q, b.d) / -b.v); }
 // Component by component.
 SdfDual3 sdfdMultiplyComponents(SdfDual3 a, SdfDual3 b) { return sdfdMake(a.v * b.v, sdfdRows(a.d, b.v) + sdfdRows(b.d, a.v)); }
 SdfDual3 sdfdMultiplyComponents(SdfDual3 a, float3 b) { return sdfdMake(a.v * b, sdfdRows(a.d, b)); }
@@ -117,6 +128,11 @@ SdfDual3 sdfdClamp(SdfDual3 a, SdfDual3 low, SdfDual3 high) {
 // A float that overflowed to infinity or NaN takes the fallback.
 SdfDual sdfdFiniteOr(SdfDual a, SdfDual b) { return sdfdSelect((asuint(a.v) & 0x7F800000u) == 0x7F800000u, b, a); }
 SdfDual sdfdLerp(SdfDual a, SdfDual b, SdfDual t) { return sdfdAdd(a, sdfdMultiply(sdfdSubtract(b, a), t)); }
+// === Trigonometry and powers =========================================================================================
+SdfDual sdfdSin(SdfDual a) { return sdfdMake(sin(a.v), a.d * cos(a.v)); }
+SdfDual sdfdCos(SdfDual a) { return sdfdMake(cos(a.v), a.d * -sin(a.v)); }
+// 2^a, whose slope is 2^a·ln 2 (FixedGradients.Exp2).
+SdfDual sdfdExp2(SdfDual a) { float v = exp2(a.v); return sdfdMake(v, a.d * (v * 0.6931471805599453)); }
 SdfDual sdfdSmoothstep(float edge0, float edge1, SdfDual x) {
     float t = saturate((x.v - edge0) / (edge1 - edge0));
     float slope = ((t > 0.0) && (t < 1.0)) ? ((6.0 * t * (1.0 - t)) / (edge1 - edge0)) : 0.0;

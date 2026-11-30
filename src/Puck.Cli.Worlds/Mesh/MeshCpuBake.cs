@@ -7,26 +7,29 @@ using Puck.SignedDistance.Queries;
 
 namespace Puck.Cli.Mesh;
 
-/// <summary>How a CPU bake answered one group's gradient taps against where the bake kernel places them.</summary>
+/// <summary>How a CPU bake answered one group's gradient samples: by the exact walk, or by taps where the walk met what
+/// it has no dual of (<see cref="SdfMeshCpuField"/>).</summary>
 /// <param name="Samples">The gradient samples the group's lattices asked.</param>
-/// <param name="Widened">The samples answered at <see cref="SdfMeshCpuField.ResolutionSpacing"/> because their lattice's
-/// taps lie closer (<see cref="SdfMeshCpuField.TapSpacing"/>).</param>
-/// <param name="Narrowest">The narrowest tap spacing any of the group's lattices asked, in metres; infinity for none.</param>
-public readonly record struct MeshCpuTaps(long Samples, long Widened, float Narrowest) {
+/// <param name="Tapped">The samples whose gradient took the four taps.</param>
+/// <param name="Widened">The tapped samples answered at <see cref="SdfMeshCpuField.ResolutionSpacing"/> because their
+/// lattice's taps lie closer (<see cref="SdfMeshCpuField.TapSpacing"/>).</param>
+/// <param name="Narrowest">The narrowest tap spacing any lattice of the group's tapped samples asked, in metres; infinity
+/// for none.</param>
+public readonly record struct MeshCpuTaps(long Samples, long Tapped, long Widened, float Narrowest) {
     /// <summary>Gets the tally of no samples.</summary>
-    public static MeshCpuTaps None => new(Samples: 0L, Widened: 0L, Narrowest: float.PositiveInfinity);
+    public static MeshCpuTaps None => new(Samples: 0L, Tapped: 0L, Widened: 0L, Narrowest: float.PositiveInfinity);
 }
 
 /// <summary>
 /// Bakes a world's groups offline, with no device: the baked-mesh path's own bake (<see cref="SdfMeshPathBake"/>) takes
 /// its lattices as a World's background GPU work would, and each is answered on the CPU through the group's field
-/// (<see cref="SdfMeshAudit.Field"/>, read by <see cref="SdfFieldEvaluator"/>) as the bake kernel
-/// (<c>sdf-mesh-bake.comp.hlsl</c>) answers it on the GPU: a value, a material and a tetrahedral gradient
-/// (<see cref="SdfMeshBakeTaps"/>) a sample, its taps where the lattice places them (<see cref="SdfMeshBakeRequest.TapSpacing"/>).
-/// A group not selected is outside the bake's selection (<see cref="SdfMeshPathBake.Selection"/>) and bakes nothing, so a
-/// selected group sharing its geometry bakes it itself. The planning, refinement and contouring are the bake's own, so a
-/// mesh baked here differs from a World's only where the fixed-point evaluator's field differs from the kernel's and where
-/// a lattice's taps lie closer than the evaluator resolves (<see cref="SdfMeshCpuField.TapSpacing"/>), which
+/// (<see cref="SdfMeshAudit.Field"/>, read by <see cref="SdfFieldEvaluator"/>) as the bake kernels
+/// (<c>sdf-mesh-bake.comp.hlsl</c>, <c>sdf-mesh-bake-gradient.comp.hlsl</c>) answer it on the GPU: a value, a material and
+/// a gradient a sample, the gradient exact from one forward-mode walk wherever that walk covers the sample and from
+/// tetrahedral taps elsewhere (<see cref="SdfMeshCpuField"/>). A group not selected is outside the bake's selection
+/// (<see cref="SdfMeshPathBake.Selection"/>) and bakes nothing, so a selected group sharing its geometry bakes it itself.
+/// The planning, refinement and contouring are the bake's own, so a mesh baked here differs from a World's only where the
+/// fixed-point evaluator's field differs from the kernel's and where a sample took taps the kernel did not, which
 /// <see cref="MeshCpuTaps"/> counts.
 /// </summary>
 public static class MeshCpuBake {
@@ -143,18 +146,18 @@ public static class MeshCpuBake {
             }
             if (evaluations is not null) { evaluations[lattice.Selector] = (evaluations.GetValueOrDefault(key: lattice.Selector) + lattice.Taps); }
 
+            var tapped = SdfMeshCpuField.Answer(field: program, lattice: lattice, output: bytes, offset: start);
+
             if ((taps is not null) && lattice.Gradients) {
-                var spacing = SdfMeshCpuField.TapSpacing(requested: lattice.TapSpacing);
                 var tally = taps.GetValueOrDefault(key: lattice.Selector, defaultValue: MeshCpuTaps.None);
 
                 taps[lattice.Selector] = new MeshCpuTaps(
-                    Narrowest: MathF.Min(x: tally.Narrowest, y: lattice.TapSpacing),
+                    Narrowest: ((tapped > 0) ? MathF.Min(x: tally.Narrowest, y: lattice.TapSpacing) : tally.Narrowest),
                     Samples: (tally.Samples + lattice.Samples),
-                    Widened: (tally.Widened + ((spacing > lattice.TapSpacing) ? lattice.Samples : 0))
+                    Tapped: (tally.Tapped + tapped),
+                    Widened: (tally.Widened + ((SdfMeshCpuField.TapSpacing(requested: lattice.TapSpacing) > lattice.TapSpacing) ? tapped : 0))
                 );
             }
-
-            SdfMeshCpuField.Answer(field: program, lattice: lattice, output: bytes, offset: start);
         }
 
         return bytes;

@@ -16,7 +16,8 @@ public enum SdfMeshLevelWork {
 /// <summary>
 /// A group's field, answered offline for its field levels (<see cref="SdfMeshPathBake.ContourLevel"/>,
 /// <see cref="SdfMeshFieldLevels"/>) as the bake kernel answers a lattice: a value and material a point, or a value and a
-/// tetrahedral gradient (<see cref="SdfMeshBakeTaps"/>). An answer far outside every shape reads a large positive value.
+/// gradient, exact where the field's forward-mode walk covers the point and from tetrahedral taps
+/// (<see cref="SdfMeshBakeTaps"/>) elsewhere. An answer far outside every shape reads a large positive value.
 /// </summary>
 public interface ISdfMeshLevelField {
     /// <summary>Gets the factor a value is multiplied by to bound the distance to the field's surface from below: the
@@ -31,11 +32,12 @@ public interface ISdfMeshLevelField {
     void Values(ReadOnlySpan<Vector3> points, Span<float> values, Span<int> materials, SdfMeshLevelWork work);
     /// <summary>Answers the field's value and gradient at each point.</summary>
     /// <param name="points">The points, in the group's frame, in metres.</param>
-    /// <param name="spacing">The gradient taps' spacing from each point, in metres.</param>
+    /// <param name="spacing">The gradient taps' spacing from each point, in metres, where a point takes taps.</param>
     /// <param name="values">The values, one per point, in field units; negative inside.</param>
     /// <param name="gradients">The gradients, one per point, in field units per metre.</param>
     /// <param name="work">What the answers serve.</param>
-    void Gradients(ReadOnlySpan<Vector3> points, float spacing, Span<float> values, Span<Vector3> gradients, SdfMeshLevelWork work);
+    /// <returns>The points whose gradient took the taps rather than the exact walk.</returns>
+    int Gradients(ReadOnlySpan<Vector3> points, float spacing, Span<float> values, Span<Vector3> gradients, SdfMeshLevelWork work);
 }
 
 /// <summary>A level's lattice samples, kept so the next finer level skips the samples their values certify far from the
@@ -287,7 +289,7 @@ public sealed partial class SdfMeshPathBake {
         var gradients = new Vector3[points.Length];
         var flat = new float[(3 * points.Length)];
 
-        field.Gradients(gradients: gradients, points: points, spacing: spacing, values: values, work: SdfMeshLevelWork.Contour);
+        _ = field.Gradients(gradients: gradients, points: points, spacing: spacing, values: values, work: SdfMeshLevelWork.Contour);
         for (var index = 0; (index < points.Length); index++) {
             values[index] -= iso(arg: points[index]);
             flat[(3 * index)] = gradients[index].X;

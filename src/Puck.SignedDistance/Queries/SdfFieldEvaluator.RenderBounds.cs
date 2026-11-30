@@ -11,7 +11,8 @@ public sealed partial class SdfFieldEvaluator {
     // The raws a transcendental endpoint is widened by: the tables' half-ULP envelope plus the products about it.
     private static readonly FixedQ4816 RenderBoundSlack = FixedQ4816.FromRawBits(value: 8L);
 
-    // The render reading's point ops over a box (RenderWarpPoint's inclusion rules).
+    // The render reading's other point ops over a box, enclosing what each answers at every point of it: the shear's, the
+    // Gaussian push's and the domain warp's formulas, and the folds' RenderWarpPoint.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static IntervalVector3 RenderWarpBounds(in CompiledInstruction instruction, IntervalVector3 local, ref FixedInterval distanceScale) {
         switch (SdfFieldOps.RenderWarpBoundsOf(value: instruction.Op)) {
@@ -130,7 +131,7 @@ public sealed partial class SdfFieldEvaluator {
 
         return new IntervalVector3(X: folded, Y: folded, Z: folded);
     }
-    // The render reading's sine displacement over a box: a relief of at most its amplitude either way.
+    // The sine relief (SdfFieldFormulas.DisplaceField) over a box: a relief of at most its amplitude either way.
     private static FixedInterval RenderEditFieldBounds(in CompiledInstruction instruction, FixedInterval result) {
         var amplitude = (FixedInterval.Abs(value: instruction.Bounds0W).Upper + RenderBoundSlack);
 

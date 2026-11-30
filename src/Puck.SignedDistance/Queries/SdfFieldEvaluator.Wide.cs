@@ -186,8 +186,13 @@ public sealed partial class SdfFieldEvaluator {
                         distanceScale = ScaleDistance(distanceScale: distanceScale, instruction: in instruction);
                         break;
                     }
-                case SdfPointAction.Fold: {
+                case SdfPointAction.Map: {
                         local = MapPoint(instruction: in instruction, p: local);
+                        break;
+                    }
+                case SdfPointAction.MapScaled: {
+                        local = MapPoint(instruction: in instruction, p: local);
+                        distanceScale = MapDistance(distanceScale: distanceScale, instruction: in instruction);
                         break;
                     }
                 case SdfPointAction.EditField: {
@@ -394,6 +399,9 @@ public sealed partial class SdfFieldEvaluator {
     private static Wide3 Vector1(in WideOperands instruction) => new(X: instruction.Data1X, Y: instruction.Data1Y, Z: instruction.Data1Z);
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static WideRotation Rotation(in WideOperands instruction) => new(W: instruction.Data0W, X: instruction.Data0X, Y: instruction.Data0Y, Z: instruction.Data0Z);
+    private static uint PlaneU(in WideOperands instruction) => PlaneU(instruction: in instruction.Compiled);
+    private static uint PlaneV(in WideOperands instruction) => PlaneV(instruction: in instruction.Compiled);
+    private static Wide3 GaussianPush(in WideOperands instruction) => Uniform(value: GaussianPush(instruction: in instruction.Compiled));
 
     // === The wide carriers ==============================================================================================
 
@@ -451,12 +459,16 @@ public sealed partial class SdfFieldEvaluator {
         }
         // x to the y for x at or above zero: zero where x is zero, as the fixed-point power answers.
         public static Wide Pow(Wide x, Wide y) => new(lanes: System.Numerics.Vector.Exp((y.Lanes * System.Numerics.Vector.Log(x.Lanes))));
-        // The sine of each lane, a lane at a time: the hardware vector carries no sine.
-        public static Wide Sin(Wide angle) {
+        // The sine and cosine of each lane, a lane at a time: the hardware vector carries neither.
+        public static Wide Sin(Wide angle) => PerLane(function: Math.Sin, value: angle);
+        public static Wide Cos(Wide angle) => PerLane(function: Math.Cos, value: angle);
+        public static Wide Exp2(Wide value) => new(lanes: System.Numerics.Vector.Exp((value.Lanes * Math.Log(d: 2.0))));
+
+        private static Wide PerLane(Func<double, double> function, Wide value) {
             Span<double> lanes = stackalloc double[Vector<double>.Count];
 
             for (var lane = 0; (lane < lanes.Length); lane++) {
-                lanes[lane] = Math.Sin(a: angle.Lanes[lane]);
+                lanes[lane] = function(arg: value.Lanes[lane]);
             }
 
             return new(lanes: new Vector<double>(values: lanes));
@@ -506,10 +518,15 @@ public sealed partial class SdfFieldEvaluator {
 
         public Wide Length => Wide.Sqrt(value: Dot(left: this, right: this));
 
+        // A component by a header lane's axis, an axis past the last reading the last, as the kernels' puckComponent does.
+        public Wide this[int axis] => ((axis == 0) ? X : ((axis == 1) ? Y : Z));
+        public Wide3 With(int axis, Wide value) => new(X: ((axis == 0) ? value : X), Y: ((axis == 1) ? value : Y), Z: ((axis > 1) ? value : Z));
+
         public static Wide3 operator +(Wide3 left, Wide3 right) => new(X: (left.X + right.X), Y: (left.Y + right.Y), Z: (left.Z + right.Z));
         public static Wide3 operator -(Wide3 left, Wide3 right) => new(X: (left.X - right.X), Y: (left.Y - right.Y), Z: (left.Z - right.Z));
         public static Wide3 operator -(Wide3 value) => new(X: -value.X, Y: -value.Y, Z: -value.Z);
         public static Wide3 operator *(Wide3 vector, Wide scalar) => new(X: (vector.X * scalar), Y: (vector.Y * scalar), Z: (vector.Z * scalar));
+        public static Wide3 operator /(Wide3 vector, Wide scalar) => new(X: (vector.X / scalar), Y: (vector.Y / scalar), Z: (vector.Z / scalar));
         public static Wide3 Abs(Wide3 value) => new(X: Wide.Abs(value: value.X), Y: Wide.Abs(value: value.Y), Z: Wide.Abs(value: value.Z));
         public static Wide3 Round(Wide3 value) => new(X: Wide.Round(value: value.X), Y: Wide.Round(value: value.Y), Z: Wide.Round(value: value.Z));
         public static Wide3 Clamp(Wide3 value, Wide3 minimum, Wide3 maximum) => new(

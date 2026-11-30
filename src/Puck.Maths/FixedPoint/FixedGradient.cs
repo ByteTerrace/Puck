@@ -241,6 +241,51 @@ public static class FixedGradients {
     public static FixedGradient FiniteOr(FixedGradient a, FixedGradient b) => a;
     /// <summary>Interpolates, <c>a + (b − a)·t</c>.</summary><param name="a">The start.</param><param name="b">The end.</param><param name="t">The amount.</param><returns>The interpolant.</returns>
     public static FixedGradient Lerp(FixedGradient a, FixedGradient b, FixedGradient t) => Add(a: a, b: Multiply(a: Subtract(a: b, b: a), b: t));
+    /// <summary>Returns the sine, its value exactly <see cref="FixedQ4816.Sin"/>'s and its gradient the operand's times
+    /// the cosine.</summary><param name="a">The angle, in radians.</param><returns>The sine.</returns>
+    public static FixedGradient Sin(FixedGradient a) {
+        var (sin, cos) = FixedQ4816.SinCos(angle: a.Value);
+
+        return new(Value: sin, Gradient: Scaled(gradient: a.Gradient, factor: cos));
+    }
+    /// <summary>Returns the cosine, its value exactly <see cref="FixedQ4816.Cos"/>'s and its gradient the operand's times
+    /// the negated sine.</summary><param name="a">The angle, in radians.</param><returns>The cosine.</returns>
+    public static FixedGradient Cos(FixedGradient a) {
+        var (sin, cos) = FixedQ4816.SinCos(angle: a.Value);
+
+        return new(Value: cos, Gradient: Scaled(gradient: a.Gradient, factor: -sin));
+    }
+    /// <summary>Returns two to the power of the operand, its value exactly <see cref="FixedQ4816.Exp2"/>'s and its
+    /// gradient the operand's times that value times ln 2, the factor rounded once.</summary><param name="a">The
+    /// exponent.</param><returns>The power.</returns>
+    public static FixedGradient Exp2(FixedGradient a) {
+        var value = FixedQ4816.Exp2(value: a.Value);
+
+        return new(Value: value, Gradient: Scaled(gradient: a.Gradient, factor: (value * Ln2)));
+    }
+    /// <summary>Returns a component by its axis.</summary><param name="a">The vector.</param><param name="axis">The axis:
+    /// 0, 1 or 2.</param><returns>The component, with its gradient.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="axis"/> is not 0, 1 or 2.</exception>
+    public static FixedGradient Component(FixedGradient3 a, uint axis) => axis switch {
+        0U => a.X,
+        1U => a.Y,
+        2U => a.Z,
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(axis)),
+    };
+    /// <summary>Returns the vector with one component replaced.</summary><param name="a">The vector.</param><param
+    /// name="axis">The axis: 0, 1 or 2.</param><param name="value">The new component, with its gradient.</param><returns>The
+    /// vector.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="axis"/> is not 0, 1 or 2.</exception>
+    public static FixedGradient3 WithComponent(FixedGradient3 a, uint axis, FixedGradient value) => axis switch {
+        0U => (a with { X = value }),
+        1U => (a with { Y = value }),
+        2U => (a with { Z = value }),
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(axis)),
+    };
+
+    // round(ln 2 · 2¹⁶).
+    private static readonly FixedQ4816 Ln2 = FixedQ4816.FromRawBits(value: 45426L);
+
     /// <summary>Returns the smoothstep of an operand between constant edges.</summary><param name="edge0">The lower edge.</param><param name="edge1">The upper edge.</param><param name="x">The operand.</param><returns>The smoothstep.</returns>
     public static FixedGradient Smoothstep(FixedQ4816 edge0, FixedQ4816 edge1, FixedGradient x) {
         var t = FixedQ4816.Clamp(maximum: FixedQ4816.One, minimum: FixedQ4816.Zero, value: ((x.Value - edge0) / (edge1 - edge0)));

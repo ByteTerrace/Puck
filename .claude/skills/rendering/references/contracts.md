@@ -2021,10 +2021,18 @@ a blend's `Winner` says whose material stands and its `Operand` computes what
 a scope pop passes to both, and a relief row may carry one. The op's `Shader`,
 `RigidShader` and `PartShader` arms are then `SdfShaderAction.Map`, `Rigid` and
 `Part` over those formulas, which bind the walk's state to the name each
-kernel holds it under, and the evaluator's `MapPoint`, `EditField`,
-`BlendShape`, `CandidateWins` and `PopOperand` are generated. An op with no
-formula (a reset, a scope, a join, the two warps and the render-only ops) keeps
-a hand-written arm and a hand-written case in the evaluator's walk.
+kernel holds it under, and the evaluator's `MapPoint`, `MapDistance`,
+`EditField`, `BlendShape`, `CandidateWins` and `PopOperand` are generated. The
+warps are formulas like any point map (twist and bend, flare, shear, domain
+warp, Gaussian push), as is the sine relief: a point op's `SdfPointAction.Map`
+runs `MapPoint`, and `MapScaled` (the flare) runs `MapPoint` then
+`MapDistance`. A formula reads an axis a header lane names through
+`Component` and `WithComponent` (the kernels' `puckComponent` and
+`puckWithComponent`), and an arm that must refuse a malformed lane puts its
+guard ahead of the generated arm (`SdfShaderAction.After`). An op with no
+formula (a reset, a scope, a join, a dynamic transform, the folds that stride
+materials, the lane erosion) keeps a hand-written arm and a hand-written case
+in the evaluator's walk.
 
 Every formula lowers three ways: fixed-point C#, HLSL, and the wide C# a
 regional evaluator reads normals through (`SdfFieldEvaluator.TrySurfaceNormal`,
@@ -2037,9 +2045,12 @@ lowers every formula a fourth way, for two targets from one emitter
 (`SdfFormula.EmitAllDual`, `EmitAllFixedDual`): the bake's `SdfDual` overloads and
 the query evaluator's `FixedGradient` ones (Puck.Maths' `FixedGradients` names
 each function as `field/sdf-dual.hlsli` does), which
-`TryFieldGradient` walks once over the point's tape or the culled stream (`SdfFieldEvaluator.Gradient.cs`).
+`TryExactGradient` walks once over the point's tape or the culled stream (`SdfFieldEvaluator.Gradient.cs`):
+the field's own slope, unnormalized, which `TryFieldGradient` normalizes and every CPU bake answer
+(`SdfMeshCpuField`) takes as the gradient kernel takes its dual walk.
 A node with no fixed-point dual (a varying exponent, the ellipse's root, the cell noise)
-leaves its formula without one, and a tape that reaches it takes the six taps.
+leaves its formula without one, and a tape that reaches it takes the six taps (the
+CPU bake's four, which it marks).
 A new dual rule goes in both libraries ([the decision](../../../../docs/decisions/engine-design.md#a-field-formula-lowers-once-per-carrier)).
 The affine reader (`SdfFormula`'s affine lowering, the box walk's `SdfBoundsReading.Affine`) lowers each formula
 twice: over the instruction's raws, and over its lanes' enclosures (the `...Enclosed` dispatches, every lane a
@@ -2732,10 +2743,11 @@ counts in `sdf.transforms`, never in `records.posed`.
   after a `-nodeReuse:false` build (ISA packing, Lipschitz, bakes) and `tests/Puck.Shaders.Tests`.
   Anything that answers a bake lattice on the CPU (`MeshCpuBake`, the SdfVm laws' kernel stand-ins) places
   each sample with `SdfMeshBakeRequest.SampleAt`, as the kernel does: a slab keeps its final lattice's
-  origin and counts its planes from `Slab`, so a copied grid formula answers a slab at the wrong planes. Its
-  gradient taps lie `SdfMeshBakeRequest.TapSpacing` out, which the kernel reads from the lattice's record;
-  the fixed-point evaluator widens only what it cannot resolve (`SdfMeshCpuField.TapSpacing`), and
-  `mesh audit --cpu` counts those samples on a `cpu taps:` line. Cross-backend
+  origin and counts its planes from `SdfMeshBakeRequest.Slab`, so a copied grid formula answers a slab at the wrong
+  planes. A CPU gradient is the fixed-point walk's exact one (`SdfFieldEvaluator.TryExactGradient`) wherever that walk
+  covers the sample; only a sample whose walk meets an op without a dual takes taps, which lie
+  `SdfMeshBakeRequest.TapSpacing` out as the kernel's do, widened only where the evaluator cannot resolve them
+  (`SdfMeshCpuField.TapSpacing`), and `mesh audit --cpu` counts the tapped samples on a `cpu taps:` line. Cross-backend
   parity (`puck parity --world <file>`) needs a parity world with its
   `<stem>.contract.json` and `<stem>.sdf.json` beside it, and the only ones
   committed sit under `experimental/`, which is never run; until a live one

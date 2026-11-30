@@ -3,8 +3,10 @@ using Puck.Maths;
 
 namespace Puck.SignedDistance.Queries;
 
-// THE RENDER READING's ops (SdfFieldReading.Render): the warps, folds and reliefs mapCore draws that no contact field
-// reads, each in fixed point. KEEP IN SYNC with the matching SDF_OP_* case in field/sdf-map.hlsli, with
+// THE RENDER READING's ops (SdfFieldReading.Render) whose readers are hand-written: the folds that stride materials and
+// the lane erosion mapCore draws that no contact field reads, each in fixed point. The render warps and the sine relief
+// are shared formulas (SdfFieldFormulas), which the walk runs through the generated dispatches. KEEP IN SYNC with the
+// matching SDF_OP_* case in field/sdf-map.hlsli, with
 // sdfWallpaperFoldCell/sdfWallpaperCellKey (field/sdf-point.hlsli, whose float statement is SdfWallpaperFold.Fold) and
 // with sdfValueNoise3/sdfPcg3d (field/sdf-noise.hlsli, field/sdf-hash.hlsli). Each hashed decision is integer-only on
 // both sides, so a cell, a corner or a variant is chosen identically; the float arithmetic between them differs by the
@@ -23,32 +25,11 @@ public sealed partial class SdfFieldEvaluator {
     private const uint R3Alpha2 = 2882110345u;
     private const uint R3Alpha3 = 2360945575u;
 
-    // The render reading's point ops past AxialProfile and RotatePlane (WarpPoint): Shear, GaussianPush and DomainWarp
-    // move the point, RepeatPolar, WallpaperFold, LogSphere and CellJitter fold it. A fold with a material stride or
+    // The render reading's folds: RepeatPolar, WallpaperFold, LogSphere and CellJitter. A fold with a material stride or
     // variant count also writes the delta a later shape's material takes (mapCore's parityMaterialDelta).
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static FixedVector3 RenderWarpPoint(in CompiledInstruction instruction, FixedVector3 localPosition, ref FixedQ4816 distanceScale, ref int materialDelta) {
         switch (SdfFieldOps.RenderWarpOf(value: instruction.Op)) {
-            case SdfRenderWarpAction.Shear: {
-                    var target = (int)instruction.Shape;
-                    var t = localPosition[((int)instruction.Blend)];
-                    var offset = ((((instruction.Data0Z * t) + instruction.Data0Y) * t) + instruction.Data0X) * t;
-
-                    return localPosition.With(axis: target, value: (localPosition[target] + offset));
-                }
-            case SdfRenderWarpAction.GaussianPush: {
-                    var push = new FixedVector3(X: instruction.Data0W, Y: instruction.Data1W, Z: instruction.Aux);
-                    var offset = FixedVector3.Divide(left: (localPosition - Vector(instruction: instruction)), right: Vector1(instruction: instruction));
-
-                    return (localPosition - (push * Exp(value: -FixedVector3.Dot(left: offset, right: offset))));
-                }
-            case SdfRenderWarpAction.DomainWarp: {
-                    return (localPosition + (new FixedVector3(
-                        X: FixedQ4816.Sin(angle: (instruction.Data0X * localPosition.Y)),
-                        Y: FixedQ4816.Sin(angle: (instruction.Data0Y * localPosition.Z)),
-                        Z: FixedQ4816.Sin(angle: (instruction.Data0Z * localPosition.X))
-                    ) * instruction.Data0W));
-                }
             case SdfRenderWarpAction.RepeatPolar: {
                     return RepeatPolar(instruction: in instruction, localPosition: localPosition, materialDelta: ref materialDelta);
                 }
@@ -330,11 +311,6 @@ public sealed partial class SdfFieldEvaluator {
     // e^value through the base-two kernel: 2^(value·log2 e), zero far below and the carrier's ceiling far above.
     private static FixedQ4816 Exp(FixedQ4816 value) => FixedQ4816.Exp2(value: (value * Log2E));
 
-    // The render reading's field op past Onion, CellDisplace, Dilate and NoiseDisplace (EditField): Displace adds the
-    // separable sine relief at the folded point.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static FixedQ4816 RenderEditField(in CompiledInstruction instruction, FixedVector3 localPosition, FixedQ4816 resultDistance) =>
-        (resultDistance + (instruction.Data0W * ((FixedQ4816.Sin(angle: (instruction.Data0X * localPosition.X)) * FixedQ4816.Sin(angle: (instruction.Data0Y * localPosition.Y))) * FixedQ4816.Sin(angle: (instruction.Data0Z * localPosition.Z)))));
     // SDF_OP_LANE_ERODE under no dynamic slot: every lane reads zero. The erosion the next shape takes, in world units,
     // or null when the shape is skipped outright (t at or past one).
     private static FixedQ4816? LaneErodeAmount(in CompiledInstruction instruction, FixedVector3 localPosition) {

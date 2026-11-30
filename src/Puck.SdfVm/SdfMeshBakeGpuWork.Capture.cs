@@ -99,8 +99,10 @@ internal sealed partial class SdfMeshBakeGpuWork {
         try {
             var file = new SdfMeshBakeCapture();
             var oracle = new byte[samples.Length];
+            var taps = new byte[batch.Samples];
             var lattices = new byte[batch.Lattices.Length * 5 * sizeof(int)];
             var offset = 0;
+            var first = 0;
             var answered = 0;
 
             file.Set(name: SdfMeshBakeCapture.PassBlock, bytes: capture.Block);
@@ -120,11 +122,12 @@ internal sealed partial class SdfMeshBakeGpuWork {
                 // A group whose field the CPU evaluator cannot interpret (a glyph) is left unanswered.
                 if (lattice.WithGradient && (batch.Tickets[index] is SdfMeshBakeGroup group)) {
                     try {
-                        SdfMeshCpuField.Answer(field: SdfMeshAudit.Field(program: capture.Program, group: group), lattice: lattice, output: oracle, offset: offset);
+                        _ = SdfMeshCpuField.Answer(field: SdfMeshAudit.Field(program: capture.Program, group: group), lattice: lattice, output: oracle, offset: offset, tapped: taps.AsMemory(start: first, length: lattice.Samples));
                         answers = true;
                         answered++;
                     } catch (Exception exception) when ((exception is ArgumentException) || (exception is AggregateException { InnerException: ArgumentException })) {
                         oracle.AsSpan(start: offset, length: lattice.OutputBytes).Clear();
+                        taps.AsSpan(start: first, length: lattice.Samples).Clear();
                     }
                 }
 
@@ -136,6 +139,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
                 BinaryPrimitives.WriteInt32LittleEndian(destination: row[12..], value: (answers ? 1 : 0));
                 BinaryPrimitives.WriteInt32LittleEndian(destination: row[16..], value: lattice.Selector);
                 offset += lattice.OutputBytes;
+                first += lattice.Samples;
             }
             if (answered == 0) {
                 // Nothing to compare: the next batch with gradients is taken instead.
@@ -144,6 +148,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
                 return;
             }
             file.Set(name: SdfMeshBakeCapture.OracleSamples, bytes: oracle);
+            file.Set(name: SdfMeshBakeCapture.OracleTaps, bytes: taps);
             file.Set(name: SdfMeshBakeCapture.Lattices, bytes: lattices);
             if (m_captureArm?.UntilMiss == true) {
                 var comparison = SdfMeshBakeReplay.Compare(capture: file, samples: samples);
