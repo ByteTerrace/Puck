@@ -13,10 +13,9 @@ Procedures loaded by [orchestration](../SKILL.md) for branches, delegation and l
 - A delegated session has exactly one long-lived working branch, and every
   brief it receives lands there. A brief starts by merging the integration
   branch's current tip into it: merge, never rebase. A local lane never pushes.
-  A ready lane (it builds what it touched and has booted the debug world on
-  that merged head) joins the integration lane's next batch, and the lead
-  handles any push
-  ([land in batches](../SKILL.md#land-in-batches)).
+  A ready lane (on that merged head it builds what it touched and has run the
+  checks that read its tree) joins the next batch, and the lead handles any
+  push ([land in batches](../SKILL.md#land-in-batches)).
 - Create no per-review or per-batch remote branch, and no per-lane one except
   the backup of a finished lane branch that waits to merge (`lane/<id>`,
   [land in batches](../SKILL.md#land-in-batches)), deleted once it lands. A review pass runs
@@ -81,12 +80,13 @@ its brief asks for the findings in full as its final message, and the lead
 saves that message from the lane log when the process exits. Every other
 read-only lane (a `reviewer` in the lead's checkout, a Codex lane launched
 with write access, an Antigravity lane) gets a findings path in its brief,
-outside any worktree Claude may remove, and its hand-back repeats the findings
-in short. A writable `codex exec` lane's command hook sometimes refuses a
-write outside its worktree; one review wrote outside it and another could not.
-So its brief also names `<worktree>/.claude/scratch/<lane>-findings.md` as the
-fallback, in a worktree the lead creates; the lead checks both paths when the
-lane ends and copies the findings out before removing the worktree. A remote partner that pushes uses an
+in a place no harness removes on its own, and its hand-back repeats the
+findings in short. An Antigravity lane cannot read or write outside its
+workspace, so its path is in the worktree the lead created for it. A writable
+`codex exec` lane's command hook sometimes refuses a write outside its
+worktree, so its brief also names `<worktree>/.claude/scratch/<lane>-findings.md`
+as the fallback. The lead checks the named paths when the lane ends and copies
+the findings out before removing the worktree. A remote partner that pushes uses an
 explicit refspec (`git push origin HEAD:refs/heads/<branch>`).
 
 
