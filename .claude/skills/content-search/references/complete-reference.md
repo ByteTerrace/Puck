@@ -33,14 +33,9 @@ What stays outside it:
 dotnet <scratch-copy>/Puck.Cli.dll search <pattern> [path] [options]
 ```
 
-Run it from the repo root; every path below is repo-relative. `<scratch-copy>`
-is a copy of the checkout's own `src/Puck.Cli/bin/Release/net11.0/` build (see
-`SKILL.md`); a published copy or the global tool lags the head. If that build is
-absent, build and copy it as `SKILL.md` describes.
-
-Every argument after `search` is the invocation documented below. The rest of
-this file writes just `search <pattern>` for short. Prefer one search over
-per-file loops. Re-copy the build after tool changes.
+Run it from the repo root through the CLI copy `SKILL.md` describes; every path
+below is repo-relative. The rest of this file writes just `search <pattern>`
+for short. Prefer one search over per-file loops.
 
 ## Flags (as built)
 

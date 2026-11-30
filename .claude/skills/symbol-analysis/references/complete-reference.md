@@ -10,18 +10,9 @@ Read the relevant section when `SKILL.md` routes here.
 - [Recipes](#recipes)
 - [When neither verb fits](#when-neither-verb-fits)
 
-Two verbs of the consolidated `puck` developer CLI (`src/Puck.Cli`) are
-invoked from the repository root, through a copy of the checkout's own
-`src/Puck.Cli/bin/Release/net11.0/` build (see `SKILL.md`):
-
-```text
-dotnet <scratch-copy>/Puck.Cli.dll <verb>
-```
-
-If that build is absent, build and copy it as `SKILL.md` describes.
-
-Every command below writes just `puck <verb>` for short. Re-copy the build after
-tool changes. `puck <verb> -h` prints that verb's usage and exits 0; `puck` with no verb,
+Both verbs run from the repository root through the CLI copy `SKILL.md`
+describes; every command below writes just `puck <verb>` for short.
+`puck <verb> -h` prints that verb's usage and exits 0; `puck` with no verb,
 like an unknown verb or option, prints the parse error and
 `Run 'puck --help' for usage.` on stderr and exits 2.
 

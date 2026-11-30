@@ -56,15 +56,13 @@ techniques and the defects review found are what transfer. Each technique cites 
 - **A motion harness must advance the production inputs.** A zero changed-pose
   count is not evidence of static foliage until the state mirror has installed
   the document's initial cells and the creation pool's clock has advanced.
-  `WorldSceneEmitter.Tick` and `WorldCreationInstances.Tick` are separate doors;
-  advancing only the former left a placement census motionless. The corrected
-  production capture moves thousands of independent authored grass slots. Label
-  a placement-only census separately from the native World's body population.
-- **Measure where tiering matches the target.** The World process and
-  `puck bench kernels` and `puck bench world` run with the default dynamic PGO,
-  and the World test hosts turn tiering off. A win that rests on PGO (guarded
-  devirtualization, a stack-allocated enumerator) shows in the World and the
-  bench but not in a test host's timing.
+  `WorldSceneEmitter.Tick` and `WorldCreationInstances.Tick` are separate doors,
+  and advancing only the former leaves a placement census motionless. Label a
+  placement-only census separately from the native World's body population.
+- **Measure where tiering matches the target**
+  ([repository constraints](../SKILL.md#apply-repository-constraints)): a win
+  that rests on dynamic PGO shows in the World and the bench, not in a test
+  host's timing.
 
 ## A runtime move shifts the baseline
 
@@ -78,7 +76,7 @@ cited by section and pull request).
 | Puck reading | What moves it | Post section; pull request |
 |---|---|---|
 | Allocated bytes that include a delegate | Every CoreCLR delegate is 8 bytes smaller | Deabstraction; dotnet/runtime#99200 |
-| Allocated bytes of a span sort with a struct comparer | The comparer is not boxed, and `Compare` inlines. Since .NET 10 boxed a struct comparer on every span sort (per the post), the irradiance hierarchy's median split (`CentroidOrder`) boxed its comparer once per split node | Strings and Spans; dotnet/runtime#116109 |
+| Allocated bytes of a span sort with a struct comparer | The comparer is not boxed, and `Compare` inlines, so the irradiance hierarchy's median split (`CentroidOrder`) no longer boxes once per split node | Strings and Spans; dotnet/runtime#116109 |
 | A gen0 pause | Young collections skip old `ConditionalWeakTable` entries | Write Barriers and Garbage Collection; dotnet/runtime#78746 |
 | `puck bench startup` | ReadyToRun precompiles default comparer initialization, and the host builds its assembly list with less work | Startup and Deployment; dotnet/runtime#126204, #123568, #123919, #125251 |
 | Thread-pool threads while a child process runs | Redirected stdout and stderr are overlapped reads on Windows, so `ChildProcess`'s two pumps hold no thread | I/O; dotnet/runtime#125643 |
@@ -93,9 +91,14 @@ cited by section and pull request).
 
 ## Know what the change changed
 
+A speed change usually claims to change no output, and for that claim an
+equality check is the cheap tool (AGENTS.md rule 4). A difference is
+information, not a stop: decide whether the new output is better or equally
+correct, and say so.
+
 - **Simulation:** compare state hashes from both builds over the touched
   scenarios. Equal hashes mean the change moved no result; a deliberate
-  correction is re-recorded with its reason (rule 4); anything else is a bug.
+  correction is re-recorded with its reason; an unexplained difference is a bug.
 - **Derived bytes:** compare digests of bake stores, payloads and captures
   across the builds, as #70125 compared every serialized test output.
 - **No scenario reaches the path:** run old against new in a scratch harness
@@ -120,7 +123,7 @@ cited by section and pull request).
 | Format text only when it is emitted | #70178 | `GenlockPhaseAligner.LogPhase` checks `IsEnabled` first ([source](../../../../src/Puck.Launcher/GenlockPhaseAligner.cs)) |
 | Look up by span through an alternate lookup, and decode strictly | #70142 | `CellKeyTable.TryResolve` ([source](../../../../src/Puck.State/CellKey.cs)) |
 | Cache `SearchValues` statically; never rebuild one per call | #70224 | `IdentifierRules.ReservedCharacters` ([source](../../../../src/Puck.State/SafeName.cs)) |
-| A scan over a few fixed entries beats hashing; one over a list that grows with the world is the quadratic | #70209 | Bake demand and dressing share one copy-membership index, replacing the old per-group scan over all copies ([data and memory](data-and-memory.md#a-scan-per-item-is-a-quadratic)) |
+| A scan over a few fixed entries beats hashing; one over a list that grows with the world is the quadratic | #70209 | Bake demand and dressing share one copy-membership index rather than scanning all copies per group ([data and memory](data-and-memory.md#a-scan-per-item-is-a-quadratic)) |
 | Publish shared state as an immutable object in one reference write | #70176 | `CodeDerivedTable` swaps a whole generation: an old in-flight derivation publishes only into its detached weak table ([source](../../../../src/Puck.Abstractions/CodeDerivedTable.cs)) |
 | Scratch its owner keeps and reuses, over a shared pool | #70159 | `WorldBody.StepScratch` ([source](../../../../src/Puck.World.Server/WorldBody.SweepRefusal.cs)) |
 

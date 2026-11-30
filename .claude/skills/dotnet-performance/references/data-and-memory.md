@@ -41,15 +41,14 @@ A frame or tick that runs every 16.7 or 33 ms allocates no managed memory once
 warm. A collection suspends every managed thread for its pause, and the World's
 frame and tick share one thread today.
 
-- **In Puck.** Presentation garbage came from closures, rebuilt catalogs and
+- **In Puck.** Presentation garbage comes from closures, rebuilt catalogs and
   per-call arrays; server-tick garbage from labels formatted on every
-  disclosure check. `puck bench world` reads a tick's bytes, and a standing
-  World reads zero collections once they are gone.
-- **Shape of the fix.** Reuse scratch that the owner keeps
-  (`WorldBody.StepScratch`, [source](../../../../src/Puck.World.Server/WorldBody.SweepRefusal.cs)):
-  "a capture writes into the buffers the last one left"); key a cache by what
-  its derivation reads, not by an object a delivery replaces (a face catalog
-  keyed by definition was rederived every tick); build a default on first read
+  disclosure check. `puck bench world` reads a tick's bytes.
+- **Shape of the fix.** Reuse scratch that the owner keeps, so a capture writes
+  into the buffers the last one left
+  (`WorldBody.StepScratch`, [source](../../../../src/Puck.World.Server/WorldBody.SweepRefusal.cs));
+  key a cache by what its derivation reads, not by an object a delivery
+  replaces, or it is rederived every tick; build a default on first read
   rather than in an initializer the producer overwrites.
 - **Check:** zero `gen0` in `host.frames` across a standing and a walking read,
   and `puck bench world` at 0 B median. A hot allocation law uses
@@ -66,17 +65,17 @@ holds a young reference, then copies the survivors. Its pause grows with
 survivors and with old-to-young references, not with the garbage.
 
 - **In Puck.** A gen0 pause costs a large fraction of a frame, most of it
-  marking through cards and compacting promoted survivors. Server GC collected
-  rarely but paused longer, so it was not kept
+  marking through cards and compacting promoted survivors. Server GC collects
+  rarely but pauses longer, so the World stays on workstation GC
   ([simulation tick packet](../../../../docs/plans/open-items.md#engine-job-system)).
 - **Write fewer young references into old containers.** A long-lived
   dictionary, list or row table that takes a new object every tick marks a card
-  and promotes that object. The irradiance cache held a record class per probe
-  sweep in a `ConcurrentDictionary`, about 9 MB promoted on a walk into an
-  untraced area; it is now an open-addressed table with publication arenas of `ProbeData` values
-  ([`SdfMeshIrradiance.ProbeCache`](../../../../src/Puck.SdfVm/SdfMeshIrradiance.cs)).
-  `HostLog` kept a ring of strings, so every line promoted; it now copies lines
-  into one circular `char[]` ([`HostLog`](../../../../src/Puck.Hosting/HostLog.cs)).
+  and promotes that object. The irradiance cache keeps `ProbeData` values in an
+  open-addressed table with publication arenas rather than a record class per
+  probe sweep
+  ([`SdfMeshIrradiance.ProbeCache`](../../../../src/Puck.SdfVm/SdfMeshIrradiance.cs)),
+  and `HostLog` copies lines into one circular `char[]` rather than keeping a
+  ring of strings ([`HostLog`](../../../../src/Puck.Hosting/HostLog.cs)).
 - **A weak side table keyed by long-lived objects is not a per-frame GC cost
   on .NET 11.** `ConditionalWeakTable` is built on dependent handles, and
   before .NET 11 every young collection scanned every such handle, however old
@@ -90,20 +89,19 @@ survivors and with old-to-young references, not with the garbage.
   container. A gen0 pause compared across the SDK change includes this runtime
   gain, so read it apart from the workload's
   ([a runtime move](measured-changes.md#a-runtime-move-shifts-the-baseline)).
-- **A finalizable object survives its first collection.** The desktop capture
-  feed made a finalizable WinRT projection a frame; those were the
-  finalization-queue promotions in every gen0 until it read frames through the
-  raw ABI.
+- **A finalizable object survives its first collection.** A finalizable object
+  made per frame (a WinRT projection, for example) promotes through the
+  finalization queue in every gen0; the desktop capture feed reads frames
+  through the raw ABI for this reason.
 - **Arrays of 85,000 bytes or more go to the LOH**, which only a gen2 collects.
-  `WorldRenderEnvelope.TryFit` measured each responding placement a light
-  switch flips (eight a `lights.all`) by building a whole `SdfProgram` from
-  empty, churning tens of gigabytes of LOH arrays, until it measured by emission
-  into reused storage.
-- **Large scratch that comes and goes is native, never a rented array.** A
-  player's heap once held a large object heap ten times its live large objects:
-  a few long-lived arrays kept the regions open while rentals of differing
-  sizes left gaps between them, and no later rental fitted a gap. Compacting
-  treats that symptom. Scratch and tables of reference-free elements go in an
+  `WorldRenderEnvelope.TryFit` measures a placement by emission into reused
+  storage, not by building a whole `SdfProgram` from empty, which churns LOH
+  arrays for every placement a light switch flips.
+- **Large scratch that comes and goes is native, never a rented array.** A few
+  long-lived arrays keep large-object regions open while rentals of differing
+  sizes leave gaps between them that no later rental fits, so the heap grows
+  to many times its live large objects. Compacting treats that symptom.
+  Scratch and tables of reference-free elements go in an
   `OwnedBuffer<T>` (through a `RentedScope`'s `Buffer` and `RentList` for a
   build's workspace), which is always native, grows by reallocation and leaves
   nothing for the collector; the allocator reuses the freed space across sizes
@@ -145,15 +143,12 @@ collector knobs:
   (`0`).** On 64-bit .NET, heap regions are the default (4 MiB small-object
   regions and per-allocation large-object regions), so empty regions return to
   the OS or change generation role individually without waiting on the tail of a
-  monolithic segment. `Puck.World.csproj` previously set
-  `System.GC.ConserveMemory` to `5` when bake, contour, collapse and mesh-store
-  scratch lived on the LOH. Now that burst workspaces live in native
-  `MimallocAllocator` (`OwnedBuffer<T>`, `OwnedLongMap<T>`, `SdfMeshStorage`,
-  `SdfProgramStorage`), `ConserveMemory` (1–9) hurts the frame thread: it
-  shrinks ephemeral budgets and forces blocking compacting gen2 and LOH
-  collections (`gc=2/1/1`, 11–28 ms frame pauses) whenever fragmentation crosses
-  `(10 - ConserveMemory) * 10 %`. Explicit LOH compaction stays on demand
-  (`host.memory collect`).
+  monolithic segment. Burst workspaces live in native `MimallocAllocator`
+  (`OwnedBuffer<T>`, `OwnedLongMap<T>`, `SdfMeshStorage`, `SdfProgramStorage`),
+  so `ConserveMemory` (1–9) buys nothing and hurts the frame thread: it shrinks
+  ephemeral budgets and forces blocking compacting gen2 and LOH collections
+  whenever fragmentation crosses `(10 - ConserveMemory) * 10 %`. Explicit LOH
+  compaction stays on demand (`host.memory collect`).
 - **Runtime-sized gen0 budget (`DOTNET_GCgen0size` unset).** Workstation GC
   keeps the young generation within the CPU's cache hierarchy and adapts its
   budget to survival. Raising `DOTNET_GCgen0size` (which CoreCLR parses as

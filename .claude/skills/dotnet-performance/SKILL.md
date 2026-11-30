@@ -77,16 +77,11 @@ Code the post makes worth revisiting is filed in the
   compiler's state machines are what runs
   ([runtime async](references/runtime-aot-reflection-diagnostics.md#runtime-async-net-11-opt-in)).
 - **The World runs workstation GC with background collections, default 64-bit
-  regions, and `ConserveMemory` unset (`0`).** `src/Puck.World/Puck.World.csproj`
-  sets `ServerGarbageCollection=false` and `ConcurrentGarbageCollection=true`.
-  Server GC (and DATAS, which is server-GC-only) adds per-core collector threads
-  and longer stop-the-world pauses, and `System.GC.ConserveMemory` shrinks
-  ephemeral budgets and forces blocking full/LOH compactions now that burst
-  workspaces live in native `MimallocAllocator`; explicit LOH compaction stays on
-  demand (`host.memory collect`). Never tune `DOTNET_GCgen0size` (parsed as
-  hexadecimal bytes) to hide steady-frame allocations; decide any warmup or
-  cold-bake collector knob from a `gc-verbose` trace
-  ([collector settings](references/data-and-memory.md#collector-settings-in-the-world)).
+  regions, and `ConserveMemory` unset (`0`),** as `src/Puck.World/Puck.World.csproj`
+  sets them. Never tune `DOTNET_GCgen0size` to hide steady-frame allocations,
+  and decide any warmup or cold-bake collector knob from a `gc-verbose` trace;
+  [collector settings](references/data-and-memory.md#collector-settings-in-the-world)
+  holds the reasons and the trace recipe.
 - **Test hosts shape allocation evidence.** Test projects run blocking server GC
   (no background GC) so `GC.GetAllocatedBytesForCurrentThread` stays exact, and
   several suites set `System.Runtime.TieredCompilation` to `false` so allocation
@@ -198,11 +193,9 @@ outside this contract and takes the references as written.
   path; an inactive-tick test cannot see the allocation. A lambda in a rarely
   taken branch does the same: the compiler merges the branch's closure scope
   into the method's, so a recursive builder allocates a display class on every
-  node (`SdfMeshIrradianceScene.Hierarchy.BuildNode`'s median sort was the
-  case). Pass a struct comparer to the
-  generic span sort, or move the lambda into a method of its own. The struct
-  comparer is fully free only on .NET 11: earlier runtimes boxed it on every
-  sort call and compared through an interface
+  node. Pass a struct comparer to the generic span sort, or move the lambda
+  into a method of its own; on .NET 11 a struct comparer neither boxes nor
+  dispatches
   ([collections](references/collections-and-linq.md#net-11-a-span-sort-with-a-struct-comparer-neither-boxes-nor-dispatches)).
 - Background workers' garbage stops the frame thread: every young-generation
   collection suspends every managed thread. Read a worker's allocations with an
@@ -215,10 +208,9 @@ outside this contract and takes the references as written.
   before ranking it. Steady garbage in play comes from work done per item on a
   repeating path (a string spelled per input per poll, a list made per grid
   cell, lines formatted only to be dropped). A shared pool emptied whenever one
-  consumer finished (the bake trimmed the large array pool at every `Finish`,
-  which a world in play reaches at each program change in each residency)
-  allocates afresh what the next consumer rents; a pool the process account
-  charges is trimmed by the account under pressure, not by a consumer.
+  consumer finishes allocates afresh what the next consumer rents; a pool the
+  process account charges is trimmed by the account under pressure, not by a
+  consumer.
 - A benchmark's `frames.allocatedBytesPerIteration` counts every thread, and in
   a moving chapter the mesh bake's workers dominate it. The bake identity
   includes the kernels' bytecode, so Direct3D 12 and Vulkan keep separate mesh
@@ -329,7 +321,7 @@ calls in a fresh process can run several times slower than its steady state.
 
 | Skill | Route to it when |
 |---|---|
-| [`maths-usage`](../maths-usage/SKILL.md) | The code sits on a simulation value path. It owns the determinism contract this file defers to, the primitive that is correct, and which tier the change owes. |
+| [`maths-usage`](../maths-usage/SKILL.md) | The code sits on a simulation value path. It owns the determinism contract this file defers to, the primitive that is correct, and which law tier shows the change. |
 | [`maths-laws`](../maths-laws/SKILL.md) | The optimization changes a public `Puck.Maths` member, or moves a value the law suite pins. |
 | [`rendering`](../rendering/SKILL.md) | Shader, HLSL and GPU cost questions, which this skill's host-side C# guidance does not cover. |
 | [`gaming-bricks`](../gaming-bricks/SKILL.md) | The optimization changes emulator timing, snapshots, replay, allocation or Post-stage behavior. |

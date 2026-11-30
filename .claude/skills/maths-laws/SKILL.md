@@ -6,10 +6,10 @@ description: "Authors Puck.Maths.Tests laws: laws/*.json rows, LawRegistry bindi
 # Writing a Puck.Maths law that bites
 
 This skill owns authoring and validating `tests/Puck.Maths.Tests`. The suite's
-code and tests are authoritative; reconcile its README, XML documentation and
-this skill with them when they disagree. AGENTS.md lifts test requirements for
-the refactoring campaign and holds the owner's suspended suite target; the
-workflow below keeps any law a change does add structurally complete.
+code and tests are authoritative; when its README, XML documentation or this
+skill disagree with them, correct the prose. AGENTS.md lifts test requirements
+for the refactoring campaign, so no change owes a law; the workflow below keeps
+any law a change does add structurally complete.
 
 ## What a law is for
 
@@ -17,14 +17,10 @@ workflow below keeps any law a change does add structurally complete.
   fixed-point result, a refusal or overflow boundary, a determinism property.
   A new public member is classified by a law or a precise waiver when the
   change needs one. Nothing checks the whole public surface yet, so this is a
-  convention, never a landing check, while AGENTS.md lifts test requirements.
-- Author at the `Default` tier. A Deep row that only draws more random
-  operands from its Default sibling's domain adds no evidence and no line
-  coverage; write one only for a domain Default cannot reach (the exhaustive
-  edge cross product, a whole finite carrier, a longer ladder), and delete a
-  mirror you touch that does not.
-- Write no recorded artifact: the Maths coverage ratchet, its floor and every
-  recorded register stay deleted (AGENTS.md, no recorded ledgers).
+  convention, not a landing check.
+- Author at the `Default` tier. Write a Deep row only for a domain Default
+  cannot reach ([tier placement](references/complete-reference.md#2-tiers-and-budgets)).
+- Write no recorded artifact (AGENTS.md, no recorded ledgers).
   Declaration/binding completeness and member references are checked against
   current LawRegistry data.
 
@@ -38,10 +34,8 @@ workflow below keeps any law a change does add structurally complete.
    member to the structural completeness check and declares no leg. A declaration without a binding,
    or a binding without a declaration, fails
    `LawDeclarationTests.EveryDeclarationHasExactlyOneCase` by name.
-2. Choose the cheapest honest tier by measured cost, not by whether the word
-   "exhaustive" fits. `Exhaustive` holds full-carrier sweeps and expensive
-   finite checks, which take their own basis rather than a
-   `Domain` and never imply a full-carrier proof.
+2. Choose the cheapest honest tier by cost, not by whether the word
+   "exhaustive" fits.
 3. State the claim, subject, operand domain and evidence legs explicitly.
 4. Instantiate the existing `Laws.cs` combinators and shared domains instead of
    re-implementing their loops.
@@ -52,20 +46,15 @@ workflow below keeps any law a change does add structurally complete.
    in its declaration) or a precise waiver (`Coverage.WaiverDeclarations`).
    `LawCompletenessTests` validates those references and waiver reasons without a
    baseline; declaration/binding parity lives in `LawDeclarationTests`.
-7. **The mutation probe runs in your own worktree, never the shared tree.**
-   When it is in doubt whether a new law can fail, mutate the kernel by one
-   plausible line there and watch the law go red. Commit your work first,
-   restore the kernel from that commit afterwards, and never hand-revert files
-   in a shared tree. A lane makes the
-   filtered run only when its brief names it ([Run a tier](#run-a-tier)).
-   Alternatively run `puck laws prove <law> --fix <commit>` (`--file-list` for
-   an uncommitted fix), which works in its own clone. `puck laws prove` selects
-   a test class or method, and most laws are rows of the one `LawTests.Law`
-   theory, so prove such a row with an exact mutation, failing at the intended
-   assertion, and name the mutation in the commit.
+7. When it is in doubt whether a new law can fail, break the kernel by one
+   plausible line in your own worktree and watch the law go red
+   ([mutation proof](references/complete-reference.md#8-validating-that-a-new-law-actually-bites)).
+   `puck laws prove <law> --fix <commit>` (`--file-list` for an uncommitted
+   fix) does the same in its own clone, but it selects a test class or method;
+   most laws are rows of the one `LawTests.Law` theory, so prove such a row
+   with an exact mutation and name the mutation in the commit.
 
 Deleting a law removes its JSON row, binding and any oracle only it used.
-Every run uses the same deterministic operand window; no counter is persisted.
 
 ## Run a tier
 

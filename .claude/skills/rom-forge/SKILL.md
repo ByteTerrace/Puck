@@ -171,7 +171,7 @@ The Deck's original diagnostic programs use authored `.deck` selections, prepare
 `puck cartridges deck --output <dir>` exports them. `DerivedBytes` uses the shared
 `CodeClosure` walker (also used by the mesh bake and `CompiledWorldChunks`) and `ContentAddressedStore`: generator code and explicit inputs key
 each product, corrupt or absent objects derive again, and stderr counts hits, misses and
-derivation milliseconds. Never restore a committed image comparison.
+derivation milliseconds. No committed image is compared against.
 
 `BootRomBuilder.Build(ConsoleModel)` emits each revision's boot program. The
 handoff counter (`BootDivPrediction`'s tables) is the contract, pinned from
@@ -204,7 +204,7 @@ or verify mode compares with repository bytes.
   `Cartridge*Tests` run cartridges on both real emulators),
   `tests/Puck.GamingBricks.Transpiler.Tests` (the round trip) and
   `tests/Puck.HumbleGamingBrick.Forge.Tests` (boot ROM and bundle container).
-  No change owes them while the campaign lifts test requirements. Where one
+  No change owes them while AGENTS.md lifts test requirements. Where one
   shows an exact result running cannot, a lane whose brief names it builds the
   project (`dotnet build <project> -c Release -nodeReuse:false`) and runs the
   classes it reaches (`dotnet test <project> -c Release --no-build

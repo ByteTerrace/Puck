@@ -238,10 +238,6 @@ one lag constant in isolation.
   LY 1 our column x pops three master cycles after SameBoy's, which is why we
   paint the mid-mode-3 palette from x 155 where SameBoy paints from x 157 — its
   logged pixel cycle is up to half a dot early, absorbing one of the three.
-- A `--cosim` run under about 60 frames proves nothing about the ROM: the DMG
-  boot ROM's logo scroll occupies them, so every ROM produces the same stream and
-  the same record count. Give a CPU-stream comparison at least 120 frames, and
-  check the record count differs per ROM before believing a clean result.
 - `01-read_timing` diverges from SameBoy at frame 107 on a TIMA read (`pc=C2C3`,
   `hl=FF05`: SameBoy 0x01, ours 0x00, on the same master cycle and the same
   instruction) while both pass the ROM's own verdict. It survives disabling the
@@ -382,21 +378,11 @@ self-checking Post stage or golden replay is the judge of the hardware model.
   counters can reset at frame boundaries, so compare per-instruction deltas;
   Puck's exposed ARM PC is four bytes ahead because of pipeline
   representation; direct boot and BIOS boot have different initial state.
-- The SingleStepTests/sm83 corpus has documented conflicts for STOP (`10`) and
-  EI (`fb`). The corpus models STOP as a flat one-byte instruction, while the
-  core consumes the pad byte when no interrupt is pending and leaves it when
-  one is pending (`ExecuteStop` in `Sm83.Decode.cs`; the pending test is
-  `IE & IF`, independent of IME). The Tier-A `sm83-stop-pending-interrupt`
-  stage covers the pending edge the corpus cannot. The corpus also re-arms EI
-  when IME is already enabled, while the acceptance `ei_sequence` behavior
-  pins the core's no-op. Keep these as explicit oracle-conflict skips in the
-  `sst-sm83` stage, not silent exclusions.
+- The SingleStepTests/sm83 corpus's STOP (`10`) and EI (`fb`) conflicts, and
+  the GBA multiplayer SIOCNT ready-line gap, are stated once in the skill's
+  [contracts](../SKILL.md#contracts-that-bite).
 - BESS import/export is diagnostic cross-emulator evidence. Its
   self-consistency checks do not turn a foreign emulator into a gate.
-- The Multiplayer SIOCNT SD/SI ready lines, derived from cable-partner
-  presence, are unmodeled. Verify `AgbSerialController.PackSioControl` before
-  relying on this limitation; when implemented, add a stage over a committed
-  partner-polling micro-ROM and update this reference with it.
 
 Keep proprietary ROMs, retail BIOS images, and external corpora outside the repository.
 Bundled Puck firmware is derived from its maintained source into the derived
