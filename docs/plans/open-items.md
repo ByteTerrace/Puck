@@ -3792,6 +3792,13 @@ Owner: a specialist a step, the design reviewed · ordinary, and ahead of
 cross doors · Next: [the plan](portals-in-play.md#build-order)'s step 1, live
 door frames. Nothing of the plan is built.
 
+- [low] Draw the carried wonder key again: the owner removed it from the body
+  because it got in the way of shots, and wants it back later. It hung on a cord
+  at the chest, a little right of centre, lit (`rental-key-lit`) while switched
+  on and dull (`rental-key`) while off, as a body-attached placement per seat in
+  `galleryRentals` (`worlds/debug/gallery/rentals.puck`); git history holds the
+  rows. The pass itself still works.
+
 - [medium] Next architecture pass: route level 3's portals to the labs through
   their panels, give the labs their way back, restore the portal lab's library of
   labs, and bring back the endless fall and the linked portal pair

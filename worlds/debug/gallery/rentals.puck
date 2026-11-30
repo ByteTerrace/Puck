@@ -1140,26 +1140,7 @@ template galleryRentals(frame, home = "") {
         box: rentalKeyReach((rentalKeyX(k.place) - (rentalKeyPitch / 2)), (rentalKeyX(k.place) + (rentalKeyPitch / 2)))
       )
     }
-    // The key a seat's body holds hangs on a cord at its chest, a little right of centre, its face out: lit while it is
-    // switched on, dull while it is off.
-    for b in rentalBodies {
-      placement $"rental-key-carried-{b}" {
-        prototype: "rental-device-empty"
-        position [0, 0, 0]
-        attach {
-          bodyIndex: b
-          localOffset [0.16, 1.3, -0.42]
-          localYawDegrees: 180
-        }
-        respond [
-          {
-            when: state(state: rentalKeyShown, key: $"{b}", comparison: Equal, value: 1)
-            prototypeId: "rental-key-lit"
-          }
-          { when: state(state: rentalKeyShown, key: $"{b}", comparison: Equal, value: 2), prototypeId: "rental-key" }
-        ]
-      }
-    }
+    // A key a seat's body holds is not drawn on the body; it still passes while switched on.
     // The device a seat's body holds rides its left hip (a body faces -Z, so -X is its left), its face out, and while the
     // body plays it, its hands, its face toward the body. Each row shows the device while `rentalShown` names it there.
     for b in rentalBodies {
