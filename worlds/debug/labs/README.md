@@ -287,6 +287,10 @@ on its turntable, the blends and the cubic blends among them, and
 `gallery.go <exhibit>` stands a body before it. The `arrival` frame stands 8 m
 before the console, facing it.
 
+The lab opens on `motion-nod`. Watch the throat flex as the head nods. Once
+`world.residency` reports `all-landed`, `skinned-rows` should be positive and
+`world.counters sdf.mesh-skin` should report blended vertices.
+
 Places: `hero` and `gallery` at the console, and a spawn point per exhibit.
 
 ### Board games
