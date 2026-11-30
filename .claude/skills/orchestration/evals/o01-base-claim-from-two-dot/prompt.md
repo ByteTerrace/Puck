@@ -1,5 +1,5 @@
 ---
-description: "orchestration 'Write and track assignments': the lead verifies a base claim itself with `git merge-base --is-ancestor` and counts the commits behind; an empty two-dot range is not ancestry. lane-work 'Delegated work': a brief holds a finish line, a stopping condition and whether it grants the GPU."
+description: "orchestration 'Write and track assignments': the lead verifies a base claim itself with `git merge-base --is-ancestor` and counts the commits behind; an empty two-dot range is not ancestry. lane-work 'Delegated work': a brief holds a finish line, a stopping condition and a statement that the lane has no GPU grant."
 runs: 5
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]

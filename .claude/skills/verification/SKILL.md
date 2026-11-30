@@ -48,12 +48,22 @@ before the measured interval when comparing only the boot world's work. Use
 not totals that include neighboring worlds' earlier work.
 ## The landing bar
 
-A check a brief asks for beyond the build and the boot uses load-independent
-evidence and only the scenarios the change reaches:
+A check beyond the build uses load-independent evidence and only the scenarios
+the change reaches. `puck test` boots a World, so it is the lead's:
 `puck test <source> --filter '<test-name-or-glob>' --reproduce --jobs 1`.
 Repeat `--filter` for alternatives; generated world names and authored test
 names both match, and the verb reports the skipped count. The same selection
 governs `--record` and `--compare`. The lead runs full suites once per batch.
+While the debug world is not validated (AGENTS.md, "Puck's purpose"), every
+compile, boot, test, sweep and benchmark names a gallery root
+(`worlds/debug/gallery-root.puck` or a variant), a lab under
+`worlds/debug/labs/` or a test world based on them; a test world whose basis is
+`"debug"` is not run, and `puck benchmark`, which defaults to `worlds/debug`,
+always gets `--world` and a `--route` that world carries (a lab's, since the
+gallery root has none yet). `puck sweep` does not run: its only plan,
+`worlds/debug/sweep.json`, runs the debug world's tools and its
+`worlds/debug/*-tests.puck` scenarios whatever `--world` names, so no sweep
+exists for the gallery until a gallery plan does.
 
 An interrupted run with completed preparation under `--keep` leaves runnable
 generated documents. For a self-contained scenario prepared from the head being
@@ -137,8 +147,9 @@ runs them to prove its own change, and never re-runs a check for confidence.
    has its own budget at its own size: 16.7 ms (60 FPS) for the RTX 4070 at
    2560 by 1440 and the RTX 2060 at 1920 by 1080, and 22.2 ms (45 FPS) for the
    Steam Deck at its own panel in its native configuration. A frame-bar verdict
-   comes only from a real-time route played in motion, `puck benchmark --route
-   debug`, in the lead's quiet window once per batch, never from
+   comes only from a real-time route played in motion, `puck benchmark` with a
+   `--world` and `--route` (the debug route once the debug world is validated
+   again), in the lead's quiet window once per batch, never from
    `puck sweep --tour`, whose lockstep and held captures make
    [no frame-time reading](../../../docs/plans/benchmark.md#why-the-tour-is-slow-and-static);
    the sweep's `frames-standing` and `frames-walking` signals feed its
@@ -224,7 +235,7 @@ input home recorded, and home's replay diverges in `BodyActionState` and
 `BodyContinuation` on the seat that stayed. Home takes the traveller's writes
 through its adoption when it returns (`AdoptHomeProfiles`).
 The default bounds concurrent workers at two (one on fewer than four logical
-CPUs); a lane beside heavy work still passes `--jobs 1`.
+CPUs); a run beside heavy work passes `--jobs 1`.
 Workers share the per-user device caches. `puck test --cache-dir <scratch-root>`
 redirects only those worker caches (reuse that root across a lane's paired runs):
 the `puck test` process itself still persists compiles to the per-user
@@ -280,7 +291,7 @@ leave its closing brace unhit. Code that keeps its device work in a listed file
 reaches it from the CPU side through one expression (a conditional or `&&` over
 a helper there), not a guarded statement.
 
-GPU legs require the lead's grant.
+GPU legs are the lead's (AGENTS.md); a lane holds none.
 
 A GPU lease does not reserve CPU or memory. Parallel headless replay workers
 can starve startup and decoding while no other windowed World owns the GPU.
@@ -310,7 +321,7 @@ gates, and it is read on the benchmark route in the lead's quiet window.
 
 A change that is not about performance still owes a cost check when it puts
 work on a per-tick or per-frame path (delivery, disclosure, snapshot, rule
-evaluation, a recorder): the debug world's allocated bytes and the counts of
+evaluation, a recorder): the running world's allocated bytes and the counts of
 the work it adds per tick, from a headless boot. The lane names the path in
 its hand-back as a verification request and the lead reads them; the comparison with the previous tip
 is the batch's: its counter sweep reports every counter that moved more than
@@ -329,13 +340,12 @@ A change to how a place looks is verified against
 renders": no invalid pixels and backend agreement are necessary and never
 enough. Read the scene from the world before judging any pixel:
 
-1. `body.where` (position, facts) and the place guide (`worlds/debug/debug.md`
-   or `<place>.md`) for what stands there and its reference panels.
+1. `body.where` (position, facts) and the place guide (`worlds/debug/gallery.md`,
+   `worlds/debug/debug.md` or `<place>.md`) for what stands there and its reference panels.
 2. `world.view.pick <x> <y>` over every region of the frame (normalized
    coordinates): it names the placement, prototype and material under a pixel.
-   No region is named from its colour or shape. A lead read the debug world's
-   glacier lumps as clouds and its rim terrain as a stream until picks named
-   them.
+   No region is named from its colour or shape: glacier lumps have been read
+   as clouds until picks named them.
 3. The authored intent: the placement's `.puck` source and its comments, and
    the state that drives it (`world.state`, the day: `world.state day`).
 4. The view's treatment: `world.toon`, `world.exposure`, `world.lighting`.
@@ -348,14 +358,9 @@ review is for a milestone or a real doubt, when the lead or the brief calls for
 it ([who judges](../../../docs/game/art/README.md#the-visual-bar)), not a step
 every look change passes; then the judge is a reader that did not build the
 change (the `look-critic` agent or a fresh `reviewer`) given the captures, the
-picks and the reference, never the builder's own account. A creation gets at
-most two critic rounds per wave; a third failure changes the approach or goes
-to the owner. A defect whose cause is an engine limit is not sculpted around:
-the lane stops and names the gap, which goes to the front of its owning plan's
-order (AGENTS.md, "Puck's purpose"). Only such a creation, whose remaining
-failures rest on that named engine limit, may land while it still misses the
-bar, when it is a material improvement on what the tree holds, with its
-failures and the gaps behind them stated in the commit; the verdict stays a
+picks and the reference, never the builder's own account. The probe rule in
+AGENTS.md ("Puck's purpose") holds the round limit, the stop at an engine limit
+and when a creation that still misses the bar may land; such a verdict stays a
 fail. Any other look change that misses the bar (a global lighting retune, a
 palette pass) does not land on relative improvement alone.
 
@@ -368,9 +373,8 @@ the worktree root. Never run the globally installed `puck` on PATH: it is
 another build of another head. Refresh the copy after a change the CLI reaches
 and after every merge of the integration tip: a copy older than the merge
 rejects documents that use new schema members, and one that accepts them can
-still bake with old evaluator code: a Moth lane's previews showed a granular
-face and 270 open edges that the current head did not have, and three critic
-rounds judged them. A preview, audit or bake count in a hand-back names the
+still bake with old evaluator code, so a stale copy's previews show defects the
+head does not have. A preview, audit or bake count in a hand-back names the
 commit its CLI copy was built from.
 A generator verb (`schema`, `registry`, `vocabulary`, `locks`, `baselines`,
 `branding`) run without `--check` rewrites the files it owns; `--check` only
@@ -393,7 +397,8 @@ beside the CLI and rerun under normal file access before checking in output.
 
 ## Boot every World with `--devices none`
 
-A World you boot to verify a change passes `--devices none`: the stdin recipe,
+The lead boots the Worlds that verify a change (a lane boots none, AGENTS.md).
+A World an agent boots passes `--devices none`: the stdin recipe,
 a scratch `.puck` world, and a World you drive over MCP, which you start with
 the `puck` server's `puck_world_start` (`checkout`: the worktree's absolute
 path; it boots the build of your current sources, building it first when no run
@@ -409,8 +414,8 @@ Drive a verification World with scripted input only (`player.signal`, `body.*`,
 schedule rows); a stderr naming a `[gamepad]` or `[gameinput]` device means the
 flag was missed.
 
-`puck_world_start` builds into the [World build store](../../../docs/reference/cli.md#where-the-world-artifact-is-built),
-not the checkout's `bin`, but compiles incrementally through the checkout's `obj` directories.
+`puck_world_start` builds through the checkout's `bin` and `obj` directories and publishes into the
+[World build store](../../../docs/reference/cli.md#where-the-world-artifact-is-built) (`CliCheckoutBuildLock`).
 Do not overlap that start with another build of projects sharing its dependencies: the compiler can
 refuse a locked intermediate DLL (CS2012). Wait for `started` or `refused` before building again;
 once started, the World runs from the store and no longer locks the checkout.
@@ -513,13 +518,13 @@ reports as deferred is a protocol step the engine has not built.
 ## What uses the GPU
 
 A windowed World driven by a stdin script spells its backend `--backend directx` or `--backend vulkan` (`auto` picks), waits for bakes with `world.wait bakes <s>` where `<s>` is 1 to 600, and is stopped by its PID once its readings are in: a windowed World has been seen running long past `--exit-after-seconds`.
-Use the private CLI copy's `puck lease gpu --holder <lane> --wait 1200 -- <command...>` for a granted GPU leg, and `puck lease heavy --holder <lane> --wait 7200 -- <command...>` for a heavy suite: a deep queue can take more than an hour. Both accept `--kind Step` for bounded focused checks, changing the peak estimate (and so how many heavy holders fit beside yours). The heavy and GPU leases are shared: up to `CliLease.SharedSlots` holders run at once while admission covers each new one (below), so two warm windowed Worlds run side by side and a third waits its turn, and `--exclusive` waits for every other holder to finish and keeps the lease to itself, for a run that must not share the machine (a timing leg; the bench verbs request it themselves). `puck lease gpu --cold` says the command boots an empty mesh store, whose cold bake peaks far higher. Run the request in the background and keep working. Without `--wait` a held lease refuses at once, so a script that runs its next step regardless (a boot after a build) must check the lease's exit code, or it measures a stale binary. The verb owns acquisition, stale recovery and release, including failure and cancellation. A windowed World started with `puck_world_start` takes the same GPU lease itself (`holder`: your lane) and releases it when `puck_world_stop` ends the World or the World exits; `timeoutSeconds` bounds the whole admitted start, lease and admission waits included.
+Use the lead's CLI copy's `puck lease gpu --holder <leg> --wait 1200 -- <command...>` for one of the lead's GPU legs, and `puck lease heavy --holder <leg> --wait 7200 -- <command...>` for a heavy suite: a deep queue can take more than an hour. Both accept `--kind Step` for bounded focused checks, changing the peak estimate (and so how many heavy holders fit beside yours). The heavy and GPU leases are shared: up to `CliLease.SharedSlots` holders run at once while admission covers each new one (below), so two warm windowed Worlds run side by side and a third waits its turn, and `--exclusive` waits for every other holder to finish and keeps the lease to itself, for a run that must not share the machine (a timing leg; the bench verbs request it themselves). `puck lease gpu --cold` says the command boots an empty mesh store, whose cold bake peaks far higher. Run the request in the background and keep working. Without `--wait` a held lease refuses at once, so a script that runs its next step regardless (a boot after a build) must check the lease's exit code, or it measures a stale binary. The verb owns acquisition, stale recovery and release, including failure and cancellation. A windowed World started with `puck_world_start` takes the same GPU lease itself (`holder`: the leg's name) and releases it when `puck_world_stop` ends the World or the World exits; `timeoutSeconds` bounds the whole admitted start, lease and admission waits included.
 Heavy and GPU starts pass the same ticket-preserving admission (`LeasedAdmission`, enforced in `CliLease`): they park their ticket while waiting unreserved without a resource hold, then reserve on a fresh, nonwaiting reading under the guard. Lost headroom releases the guard and parks the same ticket again without serving its lane. `WorldLaunch` takes heavy work for live test workers and GPU work for device Worlds; `WorldWorkHold` shares an execution hold among live starts of the same resource, holder and lane. Only that reservation under the guard is a single reading: a start that joins live work's hold, or runs beneath an outer lease, or finds this process holding the lease for another lane waits for headroom and its turn like any other, until its own bound (`puck_world_start`'s `timeoutSeconds`), and is refused early only when it can never fit (`NeverFits`, named in the refusal); `puck_world_start` shows the wait as its pending stage (`waiting for memory headroom: commit headroom 16.0GB`). Admission needs free memory above the pressure threshold, commit headroom that covers the start's expected peak in private bytes and still holds the commit reserve (`HostLoadThresholds.CommitCovers`, `DefaultCommitReservePercent` of the commit limit: allocation fails at the limit with RAM still free), free physical memory that covers the start's expected private working set and still sits at the pressure floor (`HostLoadThresholds.PhysicalCovers`: no fixed free-RAM or commit floor gates a start, so a 1.5 GB headless World is admitted at 6 GB free beside a windowed World while a second windowed World is not; private bytes are commit and overstate residency, a driver's device-memory mirror included, and the whole working set overstates it too, since its clean mapped-file and image pages, the NVIDIA shader cache among them, are shared and reclaimed, so free memory is judged against the private working set, `Puck.Hosting.HostMemory.PrivateResidentBytes`), free disk over the pressure threshold, for a device step beside another working device holder the GPU's dedicated video memory under `HostLoadThresholds.DeviceFullPercent` in use (`HostGpuMeter`: an idle holder gives its place back, and a GPU the platform cannot measure reads as full), and, for a heavy start beside another process's running heavy hold, CPU under the capacity threshold (`puck host load` reads the same figures; a lone heavy start is never held back on CPU, which only slows it). The expected peak is by profile (`HostStartProfile`: the kind, and for a windowed World its backend, whether its mesh store is warm, and the world document it boots, `HostStartProfile.DocumentOfWorld`; `WorldLaunchRequest.PredictProfile` predicts the store warm only when the set its build's bake identity names holds an entry, and the World's own `[sdf.mesh-bake] start ... baking=N` report makes it cold, `StartProfiles`), so the cold bakes never set what a warm start must find free and a small world is never judged by the debug world; a document not yet measured here is judged by what any World of its kind, backend and store reached (`HostStartProfile.AnyDocument`). Before a profile is measured `HostLoadThresholds.DefaultPeakGb` gives it, in private bytes: cold windowed World 22 GB, windowed World 18 GB, headless World 6 GB, heavy suite 10 GB, `puck test` batch replica 9 GB, ordinary step 2 GB, each held to what the World's account lets it reach on the machine (its budget less its authoring margin, five eighths of installed memory), so a 16 GB machine expects a windowed World at 10 GB; the private working-set fallback is `ResidentFraction` of the kind's expected private-byte peak until its private working set is measured. An unmeasured start alone on the machine (no other Puck start, hold or reservation) is judged in commit by that private working set, the least it can need, so the machine measures it on its first boot; a windowed World with a cold store never is, and is judged by its cold figure) plus what the Worlds and heavy suites already running still have to grow to their own peaks, read from their live private bytes and private working sets (`HostStartTracker`), counted only until a World reports ready (`WorldReadiness`: a headless World's first console answer or attachment, a device World's `[engine: ready` or `[bakes: settled`), after which its usage alone counts. For every kind, growth reserves taper to zero over `HostStartTracker.Plateau` without a material allocation and return on renewed growth. A start that used under `HostStartTracker.BusyCpuSeconds` of CPU for a plateau is idle (a hung test run whose private bytes wobble past the material step never plateaus by memory alone): it reserves no growth at once and `StartIdleness` marks it machine-wide in the lease root, so one hung run never holds the queue behind it; `puck lease list` and `puck host load` name it (`idle since`), and admission never kills it, which its owner decides. The tracker keeps each profile's last ten observed processes (private-byte, private working-set and working-set peaks of plateaued or finished processes, `HostPeakWindow`; `puck host load` prints all three so a refusal can be read against them) and expects the high percentile of them (the fourth fifth: one outlier session stops counting once five observations exist and leaves the window after ten newer starts; three of ten at a new level are learned), in either direction, replacing the fallbacks; the windows persist per machine under the lease root's `HostStartTracker.ObservationDirectory`, one file per profile name (a change to its lines or names takes a new directory name and raises `CliLease.Protocol`), a file the exclusive guard merges with each process's own new observations, so the file decides and a long-lived process's memory never outvotes it. Live usage above the estimate is still counted, without clipping real peaks. A start whose least need on an idle machine exceeds the machine's commit limit (with the reserve) or installed memory (with the pressure floor) is refused by name at once (`HostLoadThresholds.NeverFits`), not waited on. Ordinary host samplers, including the benchmark recorder, feed this same tracker. A start admitted a moment ago whose process has not appeared holds its peak for 90 seconds in the memory of the process that admitted it. Across processes, each gpu and heavy hold records its profile (`--kind`, `--cold`) and whether its work opens a device beside its holder (`<slot>/hold`, `CliLease.AdmittedHolds`), written under the lease root's admission lock before the grant's reservation is judged: every other process's admission counts the holder's whole process tree toward that kind's expected peak from the grant on (or the growth of the tracked starts inside the tree, whichever is more, never both), tapering and going idle as a start does, and a device hold holds the GPU for others before its device process appears. A process's own holds and its ancestors' are left out, since its own reservations cover the first and its work spends the second. That is what lets heavy holders share the lease: two lanes granted one after the other never read the same headroom. Every World process the CLI starts goes through one launch, `WorldLaunch` (`puck test` for each worker process, so each replica of `--reproduce` and `--workers` is admitted on its own reading, and `canary`, `sweep`, `motion`, `counters`, `parity`, `qualify`, `docs citations`, `verbs`, `bench startup` and `puck_world_start`), which admits before taking the execution lease (nested under an outer holder when present); the in-process World boots of `bench` and `determinism` admit through `WorldAdmission.WaitInProcess`. A lane never adds a memory check or a GPU lease around them; a wait prints `gate: waiting for host capacity before <verb> ...` with a heartbeat, is bounded, and refuses the start when it does not return. A verb under an executing outer lease admits on its own reading and waits for it like any other start; its own child processes and its ancestors' holds do not count as other heavy work. A CPU-heavy test suite started by hand (`dotnet test`, a built test assembly) still needs `puck lease heavy`. A focused GPU law with a bounded small fixture and no World boot uses `puck lease gpu --kind Step` alone; the explicit kind selects its small peak while the default GPU lease still reserves a windowed World's peak. Do not reserve a heavy suite's peak for a small device check. Broader GPU suites that also do heavy CPU or memory work take both leases.
 Read a leased command's exit code and its first lines, never only a filtered tail: a lease refusal (a missing `--holder`, an old protocol) prints once at the top and runs nothing, and a build piped through a filter looked finished while it had been refused.
-Sequence a lane's windowed starts and manually started GPU laws. Do not queue a heavy/GPU test behind the lane's own pending windowed start: the test can reserve its heavy peak while waiting for the GPU, taking headroom the World needs. Finish the capture World before queuing the law, or finish the law before queuing the World.
+Sequence the lead's windowed starts and manually started GPU laws. Do not queue a heavy/GPU test behind your own pending windowed start: the test can reserve its heavy peak while waiting for the GPU, taking headroom the World needs. Finish the capture World before queuing the law, or finish the law before queuing the World.
 To hold one lease across several commands, run a script the lease starts, with Git Bash named by its full path
 as the PowerShell paragraph below says.
-Keep a granted batch within its brief's time box (at most 20 minutes for a GPU lease).
+Keep each of the lead's GPU legs within its time box (at most 20 minutes for a GPU lease).
 A verb that builds the World (`puck test`, `canary`, `sweep`, `parity`, `counters`, `docs citations`) and the MCP start wait for the `build` lease up to two hours (`CliLease.DefaultWait`) with the queue position on stderr, and the build then has its own thirty-minute limit, so a deep queue is not a reason to pass `--world-artifact` or to build privately; the flag is for booting a build made some other way.
 `gate` and `affected` hold the same heavy lease through each heavy suite and
 pass the same host admission after acquisition. `puck test` holds it too whenever it runs

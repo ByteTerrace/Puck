@@ -18,8 +18,8 @@ one:
   views and `WorldAuthorityCheckpointCodec`, all in `Puck.World.Server` and
   `Puck.World.Schema`.
 
-[State and rules](../../../docs/reference/state.md) is the human manual (twenty
-pages under `docs/reference/state/`, organised by task);
+[State and rules](../../../docs/reference/state.md) is the human manual (its
+pages under `docs/reference/state/` are organised by task);
 [the state decisions](../../../docs/decisions/state-and-language.md) hold the
 reasoning. This file names the one home of each capability and the contracts
 that bite. When it and the code disagree, the code wins and this file is
@@ -160,10 +160,9 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   link when walked as a tree. Reads come from `CompiledRuleLocal.Reads`, derived
   when the local is built; facts pass `RuleNeedsBuilder.TryEnter`; `RuleBounds.Of`
   keeps one memo per call. A new walk through a local's source does the same.
-- **Determinism.** Values are integers and Q48.16 (`maths-usage`); no wall
-  clock reaches a rule. A draw is a site with a persisted cursor, never an
-  ambient generator. A deliberate correction moves state hashes; re-record
-  what it invalidates (AGENTS.md rule 4).
+- **Determinism** (AGENTS.md rule 4). Values are integers and Q48.16
+  (`maths-usage`). A draw is a site with a persisted cursor, never an ambient
+  generator.
 - **One transform kernel per case.** A rule firing, a search judge, the
   console and a host command reach the same `ArenaTransforms.TryApply` inside
   the caller's scope. A second shuffle or deal written in a host is a
@@ -395,9 +394,13 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
 - What authors wrote keeps its meaning: `tests/Puck.State.Rebuild.Corpus`
   compiles, decompiles and recompiles every shipped `.puck` source.
 - A world's own verdicts: `puck test worlds/debug/<name>-tests.puck --jobs 1`,
-  with `--reproduce` for anything that reaches the hash. `rule-faults-tests`,
-  `unbiased-draws-tests`, `snapshot-partitions-tests` and the board-game
-  scenarios (`chess-tests`, `go-tests`, `reversi-tests`) exercise this area.
+  with `--reproduce` for anything that reaches the hash; it boots a World, so
+  the lead runs it from a lane's verification request. `rule-faults-tests`,
+  `unbiased-draws-tests`, `snapshot-partitions-tests` and `chess-tests`
+  exercise this area; the debug-based `go-tests` and `reversi-tests` are held
+  while the gallery ruling stands (AGENTS.md). The board games' lab
+  (`worlds/debug/labs/board-games.puck`) holds chess and the card games, not Go
+  or Reversi.
 - Live: `world.state`, `world.why` and the rule trace over stdin
   ([verify state changes](../../../docs/reference/state/testing.md) maps each
   change to its check; its canaries table names checks quarantined under

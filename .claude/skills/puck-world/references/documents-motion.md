@@ -306,7 +306,7 @@ spelling of a vertical channel, so even a kit with no vertical law of its
 own still authors one row of kind `None`. A kit's `Medium` hold row is admitted
 in a world with no medium lattice row (`state.world[].field.medium`) and is never
 taken there, so an avatar carries its swim into every world it is worn in
-(`worlds/debug/avatars/moth-swim.puck`). A `BodyMotionOp` reading a further facet owes
+(the standard's `swimHold` in `worlds/standard/kits.puck`). A `BodyMotionOp` reading a further facet owes
 `RequiredMotionTuningFacets` and `SuppliedMotionTuningFacets` an entry —
 never a hunt.
 

@@ -5,12 +5,6 @@ description: "Maps Puck.World: .puck worlds, rules, grants, console verbs, exten
 
 # Puck.World
 
-`CompiledWorldChunks.Code` roots every registered producer's contract methods and initialization in the shared
-`Puck.Assets.CodeClosure` walker. Its `EngineBuild` keys compiled worlds, including
-custom chunks, and filters hot-reload updates to the types the closure reads.
-Keep container/cache transport outside the producer closure; a whole assembly MVID
-is not a derivation key. The mesh bake and generated machine images share this walker.
-
 A map of the World: where each part lives, the contracts that bite, and how to
 run it. Each project's README is the developer reference; the files under
 `references/` hold each subsystem's contracts. When this file and the code
@@ -62,8 +56,13 @@ rules that ease her actions' hooks into poses, beside `suits.puck`, `body.puck`
 and `head.puck`, her creations. The player module owns the kits, the `suit`
 register's switch, the chase camera (rig `moth-camera`) and the play layout; an
 avatar or suit authors no world setting. A new rule or feature for
-the live world goes in `debug.puck` (or a scratch `.puck` world booted with
-`--world`). Every other world (the island
+the live world is authored in the debug world package, in the place that uses it,
+and proved in its lab (`worlds/debug/labs/`) or a gallery root. While the
+gallery ruling stands, no agent compiles, validates, boots, benchmarks or tests
+`worlds/debug/debug.puck` or a test world with `basis: "debug"` (AGENTS.md,
+"Puck's purpose"): proof runs on `worlds/debug/gallery-root.puck`, its variant
+roots (`gallery-shell.puck`, `gallery-half.puck`, `gallery-double.puck`), the
+labs and test worlds based on those. Every other world (the island
 `puck.world.json`, its districts, the games) and their canary, parity and
 verdict fixtures are quarantined under `experimental/`; do not boot, repair or
 retarget them, and read the references' mentions of them as prior art
@@ -179,16 +178,19 @@ query field (`IWorldStampSource.StaticField`). The renderer side is the
 rendering skill's form bands and motes.
 See [replay](references/replay.md#scoped-live-replays) for the control cells.
 
-A debug-based table fixture keeps `documentId: "debug"` when it expects the
-debug world's same-world portals to remain in its boot instance. Giving it a
-different identity can open another `debug` instance through a return portal;
-machine overrides in the fixture do not stop that other instance's machines.
+While the gallery ruling stands, a new test fixture is never based on the debug
+world: it takes the smallest basis its subject needs (the bare `stage`, a lab,
+or a gallery root when it needs the gallery). A fixture based on the debug world (held, not run) keeps
+`documentId: "debug"` when it expects the debug world's same-world portals to
+remain in its boot instance: another identity can open a second `debug` instance
+through a return portal, whose machines the fixture's overrides do not stop.
 
-A debug-based fixture none of whose claims reads a machine imports
-`stopped-machines` (`worlds/debug/stopped-machines.puck`): every device stays
+A fixture none of whose claims reads a machine imports
+`stopped-machines` (`worlds/debug/stopped-machines.puck`, which names the
+gallery's toybox and rental machines too): every device stays
 mounted and engageable but the host does not advance it, so the scenario does
 not pay for emulating cartridges it never reads. Emulation and continuation
-hashing are most of a debug scenario's tick cost. A fixture that reads some
+hashing are most of such a scenario's tick cost. A fixture that reads some
 machines stops the rest by name (`machine-debugger-tests.puck`), and a machine
 added to the debug world is added to that fragment. A machine that runs only
 while some state holds (a rented handheld) authors `runsWhen`, a state condition
@@ -331,8 +333,7 @@ Poll `puck_world_start_wait` with the admitted id. In `OperatorWorlds.StartAsync
 `timeoutSeconds` bounds the entire admitted start, including build and GPU-lease
 waits, not only boot. Queue limits do not extend that deadline. Select a deadline
 that covers cold compilation and contention; a short start can expire during a
-cold build under contention. This does not extend the lane's twenty-minute
-running-World batch. Each wait defaults to 20 seconds; `timeoutMs` allows up to 120000 in one
+cold build under contention. Each wait defaults to 20 seconds; `timeoutMs` allows up to 120000 in one
 call, so a cold build needs few polls. Never repeat the start while pending. A pending
 answer names its `stage` (`building` the World from the checkout's sources, `host-admission`
 then the admission's own `waiting for memory headroom: commit 82% of limit` (the commit-charge
@@ -364,15 +365,10 @@ Finish staging source files before the start. `WorldArtifactKey` reads Git
 status as well as file contents, so staging during the build-lease wait can
 invalidate the start even when no file bytes change.
 
-Codex discovers these tools through the session's tool inventory (search for
-`puck`); its repository MCP configuration uses the same launcher as Claude.
-A Codex lane launched with `--sandbox read-only` sees none of them; it needs the
-default profile or `workspace-write`
-([orchestration](../orchestration/SKILL.md#launch-capabilities)).
 Antigravity names the same server `puck_operator` (its workspace plugin `puck`
 registers the server `operator`), so its tools appear as `puck_operator/*`; it
 loads their schemas lazily, so its brief says to read each tool's schema first
-(orchestration, same section).
+([orchestration](../orchestration/SKILL.md#launch-capabilities)).
 Use the tools directly before writing a stdin process wrapper.
 The hook installs completed CLI builds through the launcher's signed local
 development channel under `.claude/mcp-install`. A persistent front follows
@@ -553,12 +549,10 @@ factories/registration. Capture and deterministic `replay.*` serve different
 outputs; scheduler consolidation does not remove capture. Headless Worlds do
 not compose these capture verbs. See [recording](../../../docs/reference/recording.md).
 
-**Determinism.** No wall clock, RNG or float in simulation state; fixed point
-from `Puck.Maths`. The simulation rate is a document field
-(`WorldDefinition.Simulation.RateHz`, dividing 50400 exactly, default 30). Every
+**Determinism** is AGENTS.md rule 4. Here the simulation rate is a document field
+(`WorldDefinition.Simulation.RateHz`, dividing 50400 exactly). Every
 entity advances on the server from a `PlayerIntent`; poses never come from
-outside. A deliberate correction to logic is expected to change replay hashes.
-Client code is presentation: floats are fine there and nothing feeds back.
+outside. Client code is presentation: floats are fine there and nothing feeds back.
 A `probes` row plays on the wall clock, so an `axis` binding (a probe channel
 into the input router) makes every test world that imports it refuse
 `puck test --reproduce`; the debug world's `beacon` probe (`probe-beacon.puck`)
@@ -708,7 +702,10 @@ code: `Puck.Commands/AuthoredCommand.cs`, `CommandRegistry.Authored.cs`,
 composition of existing verbs expresses. The debug world's `places.puck`
 (`debug.go <place>`) is the live example. Adding, renaming or changing the
 bindability or audience of a C# verb owes `puck verbs` (regenerates the
-catalog `puck compile --validate` checks authored commands against).
+catalog `puck compile --validate` checks authored commands against). The verb
+boots `worlds/debug` headless and windowed and takes no `--world`, so it cannot
+run while the gallery ruling stands; name the owed regeneration in the hand-back
+until the verb boots a gallery root.
 
 **Rule faults and firings belong to the `state` skill.** An `Outcome` carries a fault to the deciding
 place, an operand never evaluates an expression, a firing is one journal scope closed through
@@ -775,6 +772,13 @@ sdf.point` reads instructions a sample and `sdf.regions` the regions recorded
 **Mint generated names through `GeneratedName`** (`$` inside a document, `~` in
 a path), never by concatenation.
 
+**A compiled world's code identity is one closure walk.** `CompiledWorldChunks.Code`
+roots every registered producer's contract methods and initialization in the shared
+`Puck.Assets.CodeClosure` walker, whose `EngineBuild` keys compiled worlds (custom
+chunks included) and filters hot-reload updates to the types the closure reads. The
+mesh bake and generated machine images share the walker. Keep container and cache
+transport outside the producer closure; a whole assembly MVID is not a derivation key.
+
 **The screen binder's device work lives in `WorldScreenBinder.Device.*`**, the
 prefix `build/CoverageHardwareOnly.txt` lists: what needs a GPU device or its shared
 resources, the frame presenter, the render graph's running instances, or a
@@ -832,14 +836,14 @@ Use the unpaced recipe for individual ticks; its machine-queue backpressure stil
 Rendered phases are zero. Each slow iteration's line ends with `parts=(…)`, the produce and tick parts
 (`HostFrameWorkPart`) that took at least half a millisecond in it, so a boot's first frames name their work.
 
-**Test a feature in its lab.** Boot the lab that holds the feature (`worlds/debug/labs/<lab>.puck`, also reached through the gallery's lab wing; [the lab book](../../../worlds/debug/labs/README.md) says what each tests and how to boot it), not the whole debug world (AGENTS.md, the labs ruling). A lab bakes in minutes and settles. Judge a look only once the bake's `[sdf.mesh-bake] done` line has printed, `world.residency` reads `all-landed`, `world.shaders.tier` shows no program `compiling`, and the lighting counters hold steady across two reads. Mark any earlier capture partial. Boot `worlds/debug` for composition, seams and the benchmark route.
+**Test a feature in its lab.** Boot the lab that holds the feature (`worlds/debug/labs/<lab>.puck`, also reached through the gallery's lab wing; [the lab book](../../../worlds/debug/labs/README.md) says what each tests and how to boot it), not the whole debug world (AGENTS.md, the labs ruling). A lab bakes in minutes and settles. Judge a look only once the bake's `[sdf.mesh-bake] done` line has printed, `world.residency` reads `all-landed`, `world.shaders.tier` shows no program `compiling`, and the lighting counters hold steady across two reads. Mark any earlier capture partial. Composition and seams run on `worlds/debug/gallery-root.puck` while the gallery ruling stands; the whole debug world (`worlds/debug`) is booted for composition, seams and the benchmark route only once the owner lifts it.
 
 A World you drive call by call is a `puck_world_start` World
 ([above](#the-live-world-is-shared)). A whole script piped through stdin, with
 its streams captured, is this recipe:
 
 ```text
-dotnet run --project src/Puck.World -c Release -- --world worlds/debug --devices none --exit-after-seconds N --state-dir <tmp> < script.txt > out.log 2> err.log
+dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --devices none --exit-after-seconds N --state-dir <tmp> < script.txt > out.log 2> err.log
 ```
 
 Add `--headless` for a boot with no window and no GPU. A delegated lane boots
@@ -902,7 +906,7 @@ check the flag: the owner may be holding the pad.
   last edit and the same script, rerun through this recipe with its own
   `--state-dir`, shows the behavior. Report what ran (build, command, script,
   what it showed); the commit body carries it.
-- **Keep a windowed World's life short.** A windowed debug World holds
+- **Keep a windowed World's life short.** A windowed World of the debug set holds
   gigabytes of working set once booted, most of it the baked meshes' managed
   arrays and the irradiance scene's hierarchy; read it with `host.memory` (`host.memory collect` for the reachable
   managed part) beside `Get-Process`. Several GB of those private bytes are the
@@ -923,7 +927,7 @@ check the flag: the owner may be holding the pad.
 - **Presentation modes** (`host.presentation`): windowed, `offscreen` (GPU
   composition to images, what `puck parity` boots) and `none`
   (`WorldSimulation`, full authority, no GPU, so no capture). The stage
-  (`stage.puck`, the debug world's basis) authors `Windowed`, so the debug world boots windowed. `--headless`
+  (`stage.puck`, the basis of the debug world and the gallery roots) authors `Windowed`, so they boot windowed. `--headless`
   (or `--headless true`) forces `none` for one run and `--headless false`
   forces windowed; offscreen is a document's `host.presentation`. Check the
   effective mode, overrides included.
@@ -1000,8 +1004,8 @@ check the flag: the owner may be holding the pad.
   ([console](references/console.md#settled-stills-and-presented-bursts)).
 - **A look judgement states its conditions** (the owner's ruling, after a lead
   read sunset light as a defect, and after lanes judged a camera aimed into a
-  wall). The debug world's day runs, its bakes and lighting settle while it
-  runs, and its camera follows the body. So before comparing captures: pin the
+  wall). A debug-set world's day runs (the gallery roots import `day-alone`), its
+  bakes and lighting settle while it runs, and its camera follows the body. So before comparing captures: pin the
   time (debug.md's "Time of day" holds the console lines) and report it with
   every capture; wait until `world.residency` reads `all-landed` and the
   lighting counters hold steady across two reads, or mark the capture partial;
@@ -1020,7 +1024,9 @@ check the flag: the owner may be holding the pad.
   `world.at` line, not only the patrol's.
 - **Capture motion on exact ticks.** `puck motion` does it for the Moth in one
   command (scenario file `worlds/debug/motion.scenarios.json`, contact sheets,
-  `--reproduce`); the rest of this item is the procedure under it. Calls over MCP land wherever the World
+  `--reproduce`), but it boots the debug world (its `motion` layout is
+  `studio.puck`'s), so it waits while the gallery ruling stands; the rest of this
+  item is the procedure under it, which runs on any World. Calls over MCP land wherever the World
   has stepped to, so a script whose inputs and stills must land on exact ticks
   is armed in one line with `world.at` and waited for with `world.wait until
   <tick>`; `world.lockstep on` makes a windowed World's presentation repeat
@@ -1045,6 +1051,8 @@ check the flag: the owner may be holding the pad.
   `bodies.scale` names to its initial value), so a chapter that ended small does not start the next one small. A chapter fails, naming the kind,
   the tick and the place, on a stick held while the body goes nowhere or a step out of its path's places; `puck benchmark --headless --route
   debug --loops 2` is the headless proof ([the plan](../../../docs/plans/benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)).
+  The `debug` and `seams` routes are the debug world's, so they wait while the gallery ruling stands; a lab carries
+  its own routes (`labs/climbing.puck`'s `climb-wall` and `climb-net`, `labs/tree.puck`'s `tree-walk`).
 - **A device profile is data, selected by adapter.** A world's `render.devices` rows (the standard's, in
   `worlds/standard/quality.puck`) each name a device's quality tier, an optional `table` of its own in place of that
   tier's preset (`WorldDeviceProfile.TableIn`), and memory bars. A windowed or offscreen boot selects the row whose
@@ -1064,17 +1072,27 @@ check the flag: the owner may be holding the pad.
   crossing documents, or a rule edge case only a constructed position reaches.
   A feature or exhibit (a lift's schedule, a lever's values, a companion's
   flight, a tool's report) gets no scenario by default, and a brief asks for one
-  only by naming its invariant; a feature is shown by
-  running it, and the debug world's sweep is its signal
-  ([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)):
-  `puck sweep` reads the tools, reports, budgets and counters on a headless
+  only by naming its invariant (AGENTS.md lifts test requirements for the
+  refactoring campaign); a feature is shown by
+  running it, and the debug world's sweep is its signal once the gallery ruling
+  lifts ([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
+  `puck sweep` and `puck benchmark` boot `worlds/debug` unless `--world` names
+  another, and `--world` alone is not enough while the ruling stands. The
+  default plan, `worlds/debug/sweep.json`, runs every `worlds/debug/*-tests.puck`
+  (debug-based fixtures among them) and tours `debug.go` stops that only the
+  debug world defines, so a sweep of a gallery root or a lab also takes a
+  `--plan` written for that world, or `--no-scenarios` with only the tools and
+  stops it defines. `puck benchmark` without `--route` plays the standing set
+  (the debug route, the moon trip), and no gallery root carries a route, so it
+  takes `--world` with a lab and `--route` naming one of the lab's routes. `puck sweep` reads the tools, reports, budgets and counters on a headless
   World (booted with `--paused` before its first tick and held between calls,
   so its ticks repeat), `--tour` (or `--attach <world>`) the rendered signals
   and the capture tour (each still pinned to a named tick, lockstep on,
   framing and reseeding pinned beside the motion with `world.at`, and every
   eventual answer checked), and a new signal or tour stop is a row of
   `worlds/debug/sweep.json`. The walkthrough is route stops: a stop's `route`
-  plays a `test` block of `worlds/debug/walkthrough-tests.puck` (seat 1's
+  plays a `test` block of `worlds/debug/walkthrough-tests.puck` (based on the
+  debug world, so held with it; seat 1's
   controller program, in first person, from a spawn point to an arrival box)
   and its `captures` take a still at each exhibit beside its plaque and its
   prototype's mesh audit; `puck test --reproduce` plays the same block headless
@@ -1096,15 +1114,14 @@ normalizes identical orientations without blending them. Weighted endpoint sums
 can move equal floats as presentation alpha changes; local, neighbour and session
 body consumers share this guard so stopped attachments stay still.
 
-Verify game behavior by running the game (`AGENTS.md` rule 3). Write a test only
-where running cannot show the behavior. Standalone runners, record directories
-and `--validate-*` flags are banned.
+Verify game behavior by running the game (`AGENTS.md` rule 3); standalone
+runners, record directories and `--validate-*` flags are banned.
 
 Smoke session:
 
 ```text
 printf 'world.status\nbody.where 0\nworld.grants console\n' |
-  dotnet run --project src/Puck.World -c Release -- --world worlds/debug --devices none --exit-after-seconds 6 --state-dir "$TMP/puck-state"
+  dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --headless --devices none --exit-after-seconds 6 --state-dir "$TMP/puck-state"
 ```
 
 ## Subsystem index
@@ -1156,8 +1173,8 @@ printf 'world.status\nbody.where 0\nworld.grants console\n' |
   surface, as does a solid carrying twist or bend: one field collider per copy over the creation's own fixed-point
   program, the valley's walls included
   ([sdf-authoring](../sdf-authoring/references/shapes.md#contact-admission)).
-  The Moth's capsule has a 0.35 m radius and is 2.06 m tall;
-  sharp and rounded boxes use closest segment/box features. Lateral edge/rim
+  The Moth's capsule is set per form (`height` and `radius` of each `playerForm`
+  in `worlds/debug/avatars/moth/contract.puck`); sharp and rounded boxes use closest segment/box features. Lateral edge/rim
   approach requires enough step height to clear the local touched edge plus
   its fillet radius, never the distant apex of a tilted ramp; an edge witness
   at or below the pre-move foot remains walkable support;
@@ -1291,7 +1308,7 @@ printf 'world.status\nbody.where 0\nworld.grants console\n' |
 | `rendering` | The renderer and SDF VM the frame source feeds. |
 | `gaming-bricks`, `rom-forge` | Emulators behind engaged screens; cartridges. |
 | `maths-usage` | Fixed-point primitives on simulation value paths. |
-| `verification` | The landing bar, the private CLI copy, GPU grants and flake-versus-failure. |
+| `verification` | Builds, the private CLI copy, GPU grants and flake-versus-failure. |
 
 ## Screen admission refusals
 
