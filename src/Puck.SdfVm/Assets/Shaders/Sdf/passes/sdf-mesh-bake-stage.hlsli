@@ -37,7 +37,7 @@ void sdfBakeSample(uint sample, uint count) {
     [loop]
     while (lattice + 1u < high) {
         uint middle = (lattice + high) >> 1u;
-        if (asuint(passGroup.meshBakeLattices[middle * SDF_MESH_BAKE_LATTICE_ROWS].w) <= sample) {
+        if (passGroup.meshBakeLattices[middle * SDF_MESH_BAKE_LATTICE_ROWS].w <= sample) {
             lattice = middle;
         } else {
             high = middle;
@@ -45,9 +45,11 @@ void sdfBakeSample(uint sample, uint count) {
     }
 
     uint rowBase = lattice * SDF_MESH_BAKE_LATTICE_ROWS;
-    float4 origin = passGroup.meshBakeLattices[rowBase];
-    uint4 dims = asuint(passGroup.meshBakeLattices[rowBase + 2u]);
-    uint local = sample - asuint(origin.w);
+    uint4 originRow = passGroup.meshBakeLattices[rowBase];
+    float3 origin = asfloat(originRow.xyz);
+    uint first = originRow.w;
+    uint4 dims = passGroup.meshBakeLattices[rowBase + 2u];
+    uint local = sample - first;
     if (local >= dims.x * dims.y * dims.z) { return; }
 
     // Mode 3 is a points lattice that measures gradients: the gradient kernel's alone.
@@ -58,7 +60,8 @@ void sdfBakeSample(uint sample, uint count) {
     if (mode == 3u) { return; }
 #endif
 
-    float4 cell = passGroup.meshBakeLattices[rowBase + 1u];
+    uint4 cellRow = passGroup.meshBakeLattices[rowBase + 1u];
+    float3 cell = asfloat(cellRow.xyz);
     float3 position;
     if (mode >= 2u) {
         position = sdfMeshBakePoints[sample].xyz;
@@ -69,26 +72,26 @@ void sdfBakeSample(uint sample, uint count) {
         uint perBlock = dims.x * dims.y * depth;
         uint block = local / perBlock;
         uint within = local - block * perBlock;
-        float3 corner = sdfMeshBakePoints[asuint(origin.w) + block].xyz;
+        float3 corner = sdfMeshBakePoints[first + block].xyz;
         uint3 grid = uint3(within % dims.x, (within / dims.x) % dims.y, within / (dims.x * dims.y));
-        position = origin.xyz + (corner + float3(grid)) * cell.xyz;
+        position = origin + (corner + float3(grid)) * cell;
     } else {
         // A slab shares the final lattice's origin. Its packed first plane places it on that grid.
         uint plane = (dims.w & 0xFFFFu) >> 2u;
         uint3 grid = uint3(local % dims.x, (local / dims.x) % dims.y, local / (dims.x * dims.y) + plane);
-        position = origin.xyz + float3(grid) * cell.xyz;
+        position = origin + float3(grid) * cell;
     }
 
-    uint4 poses = asuint(passGroup.meshBakeLattices[rowBase + 3u]);
-    float4 glyphs = passGroup.meshBakeLattices[rowBase + 4u];
-    sdfGlyphCell = glyphs.x;
-    sdfGlyphStroke = glyphs.y;
+    uint4 poses = passGroup.meshBakeLattices[rowBase + 3u];
+    uint4 glyphs = passGroup.meshBakeLattices[rowBase + 4u];
+    sdfGlyphCell = asfloat(glyphs.x);
+    sdfGlyphStroke = asfloat(glyphs.y);
     sdfBakePoseBase = poses.x;
     sdfBakePoseFirst = poses.y;
     sdfBakePoseCount = poses.z;
-    sdfBakeLivePoses = (glyphs.z != 0.0);
+    sdfBakeLivePoses = ((glyphs.z & 0x7FFFFFFFu) != 0u);
     // Only the world selector samples segments outside every instance.
-    sdfMapOmitWorldSegments = (asuint(cell.w) != 0x80000000u);
+    sdfMapOmitWorldSegments = (cellRow.w != 0x80000000u);
 
     float4 orientation = float4(0.0, 0.0, 0.0, 1.0);
     int frame = asint(poses.w);
@@ -99,8 +102,8 @@ void sdfBakeSample(uint sample, uint count) {
     }
 
     uint maskBase = worldInstanceMaskBase(lattice);
-    uint outputMode = asuint(glyphs.w) & 3u;
-    uint outputBase = asuint(glyphs.w) >> 2u;
+    uint outputMode = glyphs.w & 3u;
+    uint outputBase = glyphs.w >> 2u;
     uint samples = dims.x * dims.y * dims.z;
     uint word = outputBase + local;
     sdfProgramLayout = sdfLoadProgramLayout();
