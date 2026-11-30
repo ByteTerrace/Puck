@@ -593,10 +593,11 @@ template galleryLifts(frame) {
   }
 
   placements {
-    // The lifts' shafts, each turned with its car so its front faces its landings (shell.puck's `gallery-lift-shaft`).
+    // The lifts' shafts, each its own creation turned with its car so its front faces its landings and its open side the
+    // hall (shell.puck's `gallery-lift-shaft-<id>`).
     for car in galleryLifts {
       placement $"gallery-lift-shaft-{car.id}" {
-        prototype: "gallery-lift-shaft"
+        prototype: $"gallery-lift-shaft-{car.id}"
         parent: "gallery"
         position [car.x, 0, car.z]
         yawDegrees: car.yaw
