@@ -24,8 +24,7 @@ A composition root picks one platform per seam with one
 ([neutral](../../../src/Puck.Platform/README.md),
 [Windows](../../../src/Puck.Platform.Windows/README.md),
 [Linux](../../../src/Puck.Platform.Linux/README.md)) are the developer
-reference. When this file and the code disagree, the code wins and this file is
-corrected in the same change.
+reference.
 
 ## Find the owner by what you need
 
@@ -76,9 +75,8 @@ corrected in the same change.
 
 ## Play nice with the host
 
-AGENTS.md's ruling applies here first: Puck uses the host's threads, waits,
-timers and virtual memory, and never spins in place of a wait or raises
-process-wide timer resolution. In this area that means:
+AGENTS.md's "Puck plays nice with its host" governs this area. In it that
+means:
 
 - Wait on `IPrecisionWaiter`. `Win32HighResolutionWaitableTimer` uses
   `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, which wakes within about half a
@@ -120,9 +118,9 @@ process-wide timer resolution. In this area that means:
 - **An agent's World opens no physical device.** `--devices none` drops every
   OS event before a seat; never inject real input to test
   ([puck-world](../puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).
-- **A device or OS protocol is independent work.** Consult several
-  independent sources (vendor documentation, kernel drivers, other open
-  implementations), cite each and note where they disagree (AGENTS.md).
+- **A device or OS protocol is independent work** (AGENTS.md, "Puck is
+  independent work"): cite the sources a backend rests on in its comment, as
+  the touch and pen backends do.
 
 ## Where each contract is enforced
 
@@ -148,13 +146,13 @@ process-wide timer resolution. In this area that means:
   or `src/Puck.Platform.Linux`; a Linux change also gets the WSL2 build the
   [Linux launcher README](../../../src/Puck.Launcher.Linux/README.md) gives,
   and says what it does not prove.
-- Laws: `tests/Puck.Platform.Windows.Tests` (camera enumeration and pixel
-  delivery skip on a machine with no colour camera), and the host-loop laws in
-  `tests/Puck.Launcher.Tests` (`OffscreenBoundaryLawTests` drives a manual
-  `IPrecisionWaiter`).
-- A window, a display, a camera or pointer lock is a windowed World, a GPU leg
-  (`verification`); hand it back as a verification request unless your brief
-  grants it.
+- Laws that already cover the area: `tests/Puck.Platform.Windows.Tests`
+  (camera enumeration and pixel delivery skip on a machine with no colour
+  camera), and the host-loop laws in `tests/Puck.Launcher.Tests`
+  (`OffscreenBoundaryLawTests` drives a manual `IPrecisionWaiter`).
+- A window, a display, a camera or pointer lock needs a windowed World, which
+  the lead runs: hand it back as a verification request (AGENTS.md, "Code
+  first, verification after").
 
 ## Look-alikes
 
