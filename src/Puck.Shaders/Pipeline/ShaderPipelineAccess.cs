@@ -224,10 +224,11 @@ public sealed record ShaderPipelineAccess(
 public enum ShaderPipelineClear : byte {
     /// <summary>None: the storage is not zero-initialized, or a pass writes every instance before anything reads it.</summary>
     None = 0,
-    /// <summary>The instance the first frame reads as the previous frame's, for history a pass rewrites every frame.</summary>
-    PreviousInstance = 1,
-    /// <summary>Every instance, for a zero-initialized storage no pass writes.</summary>
-    EveryInstance = 2,
+    /// <summary>Every instance, for a zero-initialized storage no pass writes, and for one a frame reads as the previous
+    /// frame's (history): its writer may rewrite only part of an instance (the glass probe lookup writes only the slots
+    /// of the tiles it listed), so every word a later frame reads as the previous one's is a pass's write or zero, never
+    /// an earlier allocation's leftovers.</summary>
+    EveryInstance = 1,
 }
 /// <summary>How a version's contents begin when its writer runs.</summary>
 [JsonConverter(typeof(StrictEnumConverter<ShaderPipelineContents>))]
