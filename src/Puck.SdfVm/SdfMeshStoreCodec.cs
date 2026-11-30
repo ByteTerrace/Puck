@@ -4,131 +4,42 @@ using System.IO.Hashing;
 using System.Numerics;
 using Puck.Abstractions;
 using Puck.Abstractions.Memory;
-using Puck.SignedDistance.Illumination;
 
 namespace Puck.SdfVm;
 
 // Mesh streams use independent attribute planes, delta predicted within each plane, then zlib.
 // The envelope checks compressed bytes before allocation; decoded counts are bounded by remaining bytes.
+// A published mesh's positions and normals are stored as the mesh region draws them: each position's codes on its
+// whole mesh's vertex grid and each normal's octahedral word (SdfMeshVertexGrid), so the entry, the published mesh
+// (SdfMesh.NativeCopy conforms to the same grid) and the region agree whichever of them a run met first.
 internal static class SdfMeshStoreCodec {
     // The envelope version, checked before decoding. The stage keys also include the reachable codec code.
-    internal const ulong Magic = 0x4148534D4B435550ul; // PUCKMSHA
+    internal const ulong Magic = 0x4248534D4B435550ul; // PUCKMSHB
     internal const int HeaderBytes = 28;
 
     internal const int ChecksumBytes = 16;
-    // The width of each coordinate of a stored octahedral normal (SdfOctahedral.PackSigned): the format's own, not the
-    // renderer's visibility record's, so a change to either leaves the other's bytes alone.
-    internal const int OctahedralBits = 16;
-
-    // The grid an entry stores a mesh's positions on: the box of every piece and the width the encoder's budget allows.
-    internal readonly record struct PositionGrid(Vector3 Low, Vector3 High, int Width);
+    // The position plane widths: a published entry's codes (three bytes hold a code), a checkpoint's exact float bits.
+    internal const int CodeWidth = 3;
+    internal const int ExactWidth = 4;
 
     private static IReadOnlyList<SdfMesh> PiecesOf(SdfMesh? mesh) => ((mesh is null) ? Array.Empty<SdfMesh>() : ((mesh.Chunks.Count == 0) ? new[] { mesh } : mesh.Chunks));
-    // The same words prove the error bound, feed the encoder and place the native copy on its storage grid.
-    // Each piece's plane is a rented array of at least its three words a vertex, which Dispose returns: the caller reads
-    // a plane only through its piece's vertex count.
-    internal sealed record Positions(PositionGrid Grid, uint[][] Planes) : IDisposable {
-        private int m_disposed;
 
-        public static Positions Prepare(IReadOnlyList<SdfMesh> pieces) {
-            var low = pieces.Count == 0 ? Vector3.Zero : pieces[0].PositionLow;
-            var high = pieces.Count == 0 ? Vector3.Zero : pieces[0].PositionHigh;
-            foreach (var piece in pieces) {
-                low = Vector3.Min(low, piece.PositionLow);
-                high = Vector3.Max(high, piece.PositionHigh);
-            }
-            if (pieces.Count != 0 && pieces.All(static piece => piece.BakeCell.Length() / 1024f is > 0f and < float.PositiveInfinity)) {
-                var planes = new uint[pieces.Count][];
-                for (var width = 2; width <= 3; width++) {
-                    var grid = new PositionGrid(low, high, width);
-                    var index = 0;
-                    for (; index < pieces.Count; index++) {
-                        var mesh = pieces[index];
-                        var words = planes[index] ??= RentedArrays.Rent<uint>(minimumLength: (3 * mesh.VertexCount));
-                        if (!Fits(mesh, grid, words)) { break; }
-                    }
-                    if (index == pieces.Count) { return new(grid, planes); }
-                }
-                foreach (var plane in planes) {
-                    if (plane is not null) { RentedArrays.Return(array: plane); }
-                }
-            }
-            return new(new PositionGrid(low, high, 4), []);
-        }
-
-        /// <summary>Returns the planes to the pool; the positions are read no more.</summary>
-        public void Dispose() {
-            if (Interlocked.Exchange(location1: ref m_disposed, value: 1) != 0) { return; }
-            foreach (var plane in Planes) { RentedArrays.Return(array: plane); }
-        }
-
-        private static bool Fits(SdfMesh mesh, PositionGrid grid, uint[] words) {
-            var budget = mesh.BakeCell.Length() / 1024f;
-            using var held = mesh.Hold();
-            var positions = held.Positions.Span;
-            var steps = Steps(grid.Width);
-            for (var vertex = 0; vertex < positions.Length; vertex++) {
-                var point = positions[vertex];
-                var expanded = Vector3.Zero;
-                for (var axis = 0; axis < 3; axis++) {
-                    var word = Quantize(point[axis], grid.Low[axis], grid.High[axis], grid.Width);
-                    words[axis * positions.Length + vertex] = word;
-                    expanded[axis] = Expand(word, grid.Low[axis], (double)grid.High[axis] - grid.Low[axis], steps);
-                }
-                if (Vector3.Distance(point, expanded) > budget) { return false; }
-            }
-            return true;
-        }
-    }
-    // Whether a piece's normals are stored as octahedral words: every one is a unit vector.
-    private static bool IsOctahedral(ReadOnlySpan<Vector3> normals) {
-        var oct = true;
-
-        foreach (var normal in normals) { oct &= (MathF.Abs(x: (normal.LengthSquared() - 1f)) <= 0.00001f); }
-
-        return oct;
-    }
-    internal static void Conform(Positions stored, int piece, Span<Vector3> positions, Span<Vector3> normals) {
-        var grid = stored.Grid;
-        if (grid.Width != 4) {
-            var words = stored.Planes[piece];
-            for (var axis = 0; axis < 3; axis++) {
-                var low = grid.Low[axis];
-                var extent = (double)grid.High[axis] - low;
-                var steps = Steps(grid.Width);
-                for (var index = 0; index < positions.Length; index++) {
-                    positions[index][axis] = Expand(words[axis * positions.Length + index], low, extent, steps);
-                }
-            }
-        }
-        if (IsOctahedral(normals: normals)) {
-            for (var index = 0; (index < normals.Length); index++) {
-                var normal = normals[index];
-                var unpacked = SdfOctahedral.UnpackSigned(bits: OctahedralBits, word: SdfOctahedral.PackSigned(bits: OctahedralBits, direction: new Double3(X: normal.X, Y: normal.Y, Z: normal.Z)));
-
-                normals[index] = new Vector3(x: ((float)unpacked.X), y: ((float)unpacked.Y), z: ((float)unpacked.Z));
-            }
-        }
-    }
-
-    // Streams a mesh's entry to the output and returns the position planes it stored, which the caller's native copy
-    // conforms to (Conform): the one place both are computed, so a published mesh holds exactly what its entry answers.
-    internal static Positions Encode(Stream output, UInt128 key, SdfMesh? mesh, int[] materials, IAllocator? allocator = null) {
+    // Streams a mesh's entry to the output: its positions coded on its vertex grid, its normals as octahedral words.
+    internal static void Encode(Stream output, UInt128 key, SdfMesh? mesh, int[] materials, IAllocator? allocator = null) {
         var pieces = PiecesOf(mesh: mesh);
         var canonical = SdfMeshMaterials.Canonical(materials: materials, pieces: pieces);
-        var stored = Positions.Prepare(pieces);
 
-        EncodePlanes(output, key, pieces, mesh is { Chunks.Count: > 0 }, stored, materials, canonical, exact: false, allocator);
-        return stored;
+        EncodePlanes(output, key, pieces, mesh, materials, canonical, exact: false, allocator);
     }
 
     // A checkpoint feeds later geometry operations. Quantizing it here would make a warm derivation differ from a cold one.
     internal static void EncodeExact(Stream output, UInt128 key, SdfMesh? mesh, IAllocator? allocator = null) => EncodePlanes(
-        output, key, PiecesOf(mesh), mesh is { Chunks.Count: > 0 }, new Positions(new PositionGrid(default, default, 4), []), [], [], exact: true, allocator);
+        output, key, PiecesOf(mesh), mesh, [], [], exact: true, allocator);
 
-    private static void EncodePlanes(Stream output, UInt128 key, IReadOnlyList<SdfMesh> pieces, bool chunked, Positions stored,
+    private static void EncodePlanes(Stream output, UInt128 key, IReadOnlyList<SdfMesh> pieces, SdfMesh? mesh,
         int[] materials, int[] canonical, bool exact, IAllocator? allocator) {
-        var (low, high, width) = stored.Grid;
+        // Every piece is coded on the whole mesh's grid, which its shape hands every piece (SdfMeshShape.Of).
+        var grid = (mesh?.VertexGrid ?? default);
         // The payload's length leads the envelope, so it is collected whole; its storage is the store's native allocator's
         // when it has one, so an encode on the store's writer never reaches the collector, and rented otherwise.
         using var payload = new RentedMemoryStream(allocator: allocator, capacity: PayloadEstimate(pieces: pieces));
@@ -136,11 +47,11 @@ internal static class SdfMeshStoreCodec {
         using (var writer = new BinaryWriter(payload, System.Text.Encoding.UTF8, leaveOpen: true)) {
             writer.Write(value: canonical.Length);
             foreach (var material in canonical) { writer.Write(value: material); }
-            writer.Write(value: chunked);
+            writer.Write(value: mesh is { Chunks.Count: > 0 });
             writer.Write(value: pieces.Count);
             var map = materials.Length == 0 ? null : new SdfMeshMaterials.Remap(materials, canonical);
             for (var piece = 0; piece < pieces.Count; piece++) {
-                WriteMesh(writer, pieces[piece], low, high, width, map, exact, width == 4 ? default : stored.Planes[piece]);
+                WriteMesh(writer, pieces[piece], grid, map, exact);
             }
         }
         EncodePayload(output, key, payload.Written);
@@ -190,33 +101,32 @@ internal static class SdfMeshStoreCodec {
 
         protected override void Append(ReadOnlySpan<byte> bytes) => m_hash.Append(source: bytes);
     }
-    private static void WriteMesh(BinaryWriter writer, SdfMesh mesh, Vector3 low, Vector3 high, int width, SdfMeshMaterials.Remap? map, bool exact, ReadOnlySpan<uint> quantized) {
+    private static void WriteMesh(BinaryWriter writer, SdfMesh mesh, SdfMeshVertexGrid grid, SdfMeshMaterials.Remap? map, bool exact) {
         WriteVector(writer, mesh.BakeCell);
         using var held = mesh.Hold();
 
         if (!held.Readable) { throw new InvalidOperationException(message: "A mesh whose store could not restore its planes cannot be encoded."); }
 
         var positions = held.Positions.Span;
+        var width = (exact ? ExactWidth : CodeWidth);
 
         writer.Write(value: ((byte)width));
-        WriteVector(value: low, writer: writer);
-        WriteVector(value: high, writer: writer);
-        for (var axis = 0; (axis < 3); axis++) {
-            if (width != 4) {
-                WritePlane(writer, quantized.Slice(axis * positions.Length, positions.Length), width);
-                continue;
-            }
+        WriteVector(value: grid.Center, writer: writer);
+        WriteVector(value: grid.Half, writer: writer);
+        {
             using var rented = OwnedBuffer<uint>.OfLength(allocator: null, clear: false, length: positions.Length);
             var words = rented.AsSpan(start: 0, length: positions.Length);
 
-            for (var index = 0; index < words.Length; index++) {
-                words[index] = BitConverter.SingleToUInt32Bits(positions[index][axis]);
+            for (var axis = 0; (axis < 3); axis++) {
+                for (var index = 0; index < words.Length; index++) {
+                    words[index] = (exact ? BitConverter.SingleToUInt32Bits(positions[index][axis]) : grid.Code(value: positions[index][axis], axis: axis));
+                }
+                WritePlane(width: width, words: words, writer: writer);
             }
-            WritePlane(width: width, words: words, writer: writer);
         }
 
         var normals = held.Normals.Span;
-        var oct = !exact && IsOctahedral(normals: normals);
+        var oct = !exact;
 
         writer.Write(value: oct);
         {
@@ -224,11 +134,7 @@ internal static class SdfMeshStoreCodec {
             var words = rented.AsSpan(start: 0, length: normals.Length);
 
             if (oct) {
-                for (var index = 0; (index < words.Length); index++) {
-                    var normal = normals[index];
-
-                    words[index] = SdfOctahedral.PackSigned(bits: OctahedralBits, direction: new Double3(X: normal.X, Y: normal.Y, Z: normal.Z));
-                }
+                for (var index = 0; (index < words.Length); index++) { words[index] = SdfMeshVertexGrid.NormalCode(normal: normals[index]); }
                 WritePlane(width: 4, words: words, writer: writer);
             } else {
                 for (var axis = 0; (axis < 3); axis++) {
@@ -281,12 +187,6 @@ internal static class SdfMeshStoreCodec {
             for (var cluster = 0; (cluster < clusters.Count); cluster++) { writer.Write(value: clusters.Triangles(cluster: cluster, level: level)); }
         }
     }
-    // The largest quantized value of a position width, which spans its axis's low to high.
-    internal static double Steps(int width) => ((1u << (width * 8)) - 1);
-    private static uint Quantize(float value, float low, float high, int width) => ((high == low) ? 0 : (uint)Math.Clamp(Math.Round(a: (((((double)value) - low) / (((double)high) - low)) * Steps(width: width))), 0, Steps(width: width)));
-    // The position a quantized value decodes to: the one expansion both the decode and the encoder's fit check run, so the
-    // encoder's budget holds for what the decode writes.
-    internal static float Expand(uint value, double low, double extent, double divisor) => ((float)(low + ((extent * value) / divisor)));
     private static void WriteMaterials(BinaryWriter writer, ReadOnlySpan<uint> materials, SdfMeshMaterials.Remap? map) {
         var width = 1;
 

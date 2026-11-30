@@ -52,9 +52,9 @@ public sealed class SdfMeshBakeClosure {
         // A world's far product is kept in the same store under the same identity, so its derivation is the bake's code.
         ("Puck.SdfVm", "Puck.SdfVm.SdfFarProduct", nameof(SdfFarProduct.Build)),
         .. SampleInputs,
-        // The encoder and its quantization determine the stored product.
+        // The encoder and the vertex grid it codes on determine the stored product and the published mesh's planes.
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshStoreCodec", nameof(SdfMeshStoreCodec.Encode)),
-        ("Puck.SdfVm", "Puck.SdfVm.SdfMeshStoreCodec", nameof(SdfMeshStoreCodec.Conform)),
+        ("Puck.SdfVm.Model", "Puck.SdfVm.SdfMeshVertexGrid", null),
     ];
     private static readonly HashSet<string> StopTypes = new(collection: [
         "Puck.Abstractions.CacheRetention",
@@ -147,9 +147,11 @@ public sealed class SdfMeshBakeClosure {
     /// <returns>The bake closure.</returns>
     public static SdfMeshBakeClosure Of(string directory) {
         var codec = typeof(SdfMeshStoreCodec).FullName!;
+        var grid = typeof(SdfMeshVertexGrid).FullName!;
         var simplification = typeof(SdfMeshPathBake.SimplificationStage).FullName!.Replace('+', '/');
         var contourStops = new HashSet<string>(StopTypes, StringComparer.Ordinal) { simplification };
-        var contourRoots = BakeRoots.Where(root => root.Type != codec).ToArray();
+        // A contour checkpoint is stored exact, off the vertex grid, so neither the encoder nor the grid keys it.
+        var contourRoots = BakeRoots.Where(root => (root.Type != codec) && (root.Type != grid)).ToArray();
         (string Assembly, string Type, string? Method)[] sampleRoots = [
             .. SampleInputs,
             ("Puck.SdfVm", typeof(SdfMeshPathBake).FullName!, "SampleInput"),

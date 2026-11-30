@@ -271,18 +271,33 @@ world-space cache a residency, which ends the grid's part.
 **Memory against the 8 GiB host bar.** A D3D12 device allocation is charged to
 the process's commit, so device bytes come off private bytes one for one
 (gallery: about 8.5 GiB private, of which about 5.6 GiB driver-mapped device
-memory and about 3.2 GiB host memory). The largest savings a code audit found,
-none landed: shadow glass-extinction sums at 64 bits a channel where 32 hold
-(about 450 MB); shadow anchors no view reads kept for 240 uploads
-(`SdfWorldShadows.AnchorKeptUploads`, 0.3 to 0.6 GB); glass sums sized for
-every tile where only glass tiles are written (about 250 MB); mesh vertices at
-24 bytes where the drawn mesh is already on a 16-bit grid with octahedral
-normals, 32-bit indices and a 32-bit material word a triangle (about 0.4 GB
-resident, half of every cold bake's bytes); the 8-phase history window at 100
-bytes a pixel; the array pool keeping arrays to 1 MiB on the large-object heap
-(`RentedArrays.MaxPooledBytes`); the native allocator collecting only its own
-thread (`MimallocAllocator`); and draw records held in several copies
-(`SdfMeshRows`, the irradiance snapshots, the dynamic transforms).
+memory and about 3.2 GiB host memory). Built from a code audit's list, each owing
+`host.memory families 0` and `world.residency` readings before and after: a
+cascade's glass extinction in one wrapping 32-bit word a channel
+(`sdfShadowOpticalAccumulate`; 16 bytes a texel with colour where it held 28); an
+anchor no view reads giving its layers back after `SdfWorldShadows.AnchorKeptUploads`
+(16 uploads) whatever room the pool shows; the mesh region's 12-byte vertex
+(`SdfMeshVertexGrid`, where it held 24); no pooled array on the large-object
+heap (`RentedArrays.MaxPooledBytes`, 64 KiB); and every idle job-pool worker
+returning its thread heap's free pages (`MemoryAccount.ReturnThreadMemory`).
+Still open:
+- Glass sums sized for every tile where only glass tiles are written (about
+  250 MB) and the 8-phase history window at 100 bytes a pixel, both the resolve
+  lane's storage.
+- A triangle's material word is 32 bits in the region at every level, where a
+  palette index fits 16 (8 for most meshes, as the store already keeps them): a
+  third or more of what the vertices still hold, read through `sdfMeshWord` at
+  `SDF_MESH_TRIANGLE_MATERIAL_WORD`.
+- Draw records held in several copies: each `SdfMeshRows` row keeps its base
+  and its staged draw (`Cell.Base`, `Cell.Draw`), the tables keep their staged
+  draws, and the irradiance volume its scene snapshot (`m_snapshotDraws`) and
+  the previous scene's draws (`m_diagnosticDraws`). Size it from a reading of
+  the draw counts before changing it.
+- The probe histories as one world-space cache a residency
+  ([the frame budget's options](frame-budget.md#options-weighed)): at the
+  current four-pixel cell an allocation is 17 words a cell, about 15 MB at 2560
+  by 1440, so a view's two lookups hold about 60 MB in their two allocations
+  each, and a nested view a share of that.
 
 ### The first lanes
 
@@ -2510,7 +2525,8 @@ check; this packet holds the defects beside it.
   words, appearance section and instructions, under claims (`SdfProgram.Storage.cs`,
   `SdfCompositionFrameSource.ProcessStorage`); and the probe cache's tables and entry arenas
   (`PublishArena` with an allocator, `ProbeData` naming its blocks by registry index).
-  `RentedArrays` keeps only the shared pool's buckets; its large pool is gone. What still
+  `RentedArrays` keeps only the shared pool's buckets, to `RentedArrays.MaxPooledBytes` (64 KiB,
+  below the large-object threshold), so no pooled array lives on the LOH. What still
   allocates large managed arrays:
   - The presentation field's evaluator (`SdfFieldEvaluator`, built per rebuild by
     `WorldQueryField.PartOf`) compiles its stream (`CompiledInstruction[]`, about 28 MB, which
@@ -2531,8 +2547,10 @@ check; this packet holds the defects beside it.
 - [medium] **Read the native allocator's slack on the RTX 2060's route.** The 2060 read 1.83 GB
   committed against 810 MB named, with 8.6 GB reserved, when freed ranges were decommitted only by
   a later free and every size class committed its whole page. `MimallocAllocator`'s owner thread
-  now decommits expired ranges every `MimallocAllocator.PurgePeriod`, and pages past a slice
-  commit as their blocks are used. Check: committed native memory tracks the named owners within
+  now decommits expired ranges every `MimallocAllocator.PurgePeriod`, pages past a slice
+  commit as their blocks are used, and every job-pool and bake worker going idle returns its own
+  heap's emptied pages to the arenas (`MemoryAccount.ReturnThreadMemory`), which no other thread's
+  collection reaches. Check: committed native memory tracks the named owners within
   a stated slack on the same route (`host.memory`'s native row and its residual). If the slack
   that remains is live blocks pinning mostly empty pages, give the large long-lived stores (mesh
   payloads, the irradiance volume) a heap of their own, apart from the bake's short-lived

@@ -568,7 +568,7 @@ public sealed class SdfMeshLibraryLawTests {
 
         for (var index = 0; (index < native.PieceCount); index++) {
             var piece = native.Piece(index: index);
-            var material = (words + (piece.Positions.Length * SdfMeshRecord.VertexWords));
+            var material = (words + SdfMeshRegion.VertexWordsOf(mesh: piece));
             var indices = (material + SdfMeshRegion.MaterialWordsOf(mesh: piece));
 
             meshes[piece] = new SdfMeshRegionMesh(VertexWord: words, MaterialWord: material, IndexWord: indices, IndexCount: piece.Indices.Length, SkinWord: (piece.VertexMembers.IsEmpty ? 0 : (indices + SdfMeshRegion.IndexWordsOf(mesh: piece))));

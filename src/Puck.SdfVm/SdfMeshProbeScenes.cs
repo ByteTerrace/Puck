@@ -405,7 +405,7 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                     ? Math.Min(val1: Math.Min(val1: count, val2: (next - word)), val2: Zeros.Length)
                     : Math.Min(val1: count, val2: ((covering.Word + covering.Count) - word)));
 
-                buffer.Write<uint>(data: ((covering is null) ? Zeros.AsSpan(start: 0, length: take) : covering.Words.AsSpan(start: (word - covering.Word), length: take)), destinationOffsetBytes: destinationOffsetBytes);
+                buffer.Write<uint>(data: ((covering is null) ? Zeros.AsSpan(start: 0, length: take) : covering.Words.Slice(start: (word - covering.Word), length: take)), destinationOffsetBytes: destinationOffsetBytes);
                 destinationOffsetBytes += (((ulong)take) * sizeof(uint));
                 word += take;
                 count -= take;
@@ -457,15 +457,15 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                 for (var offset = 0; offset < count;) {
                     m_cancel.Token.ThrowIfCancellationRequested();
                     var take = Math.Min(count - offset, SdfGpuWork.UploadChunkBytes / sizeof(uint));
-                    var chunk = new Chunk(upload: this, word: word + offset, words: RentedArrays.Rent<uint>(minimumLength: take), count: take, rented: true);
+                    var chunk = new Chunk(upload: this, word: word + offset, words: OwnedBuffer<uint>.OfLength(allocator: null, clear: false, length: take));
                     try {
-                        export.Read(word + offset, chunk.Words.AsSpan(0, take));
+                        export.Read(word + offset, chunk.Written);
                         await m_chunks.Writer.WriteAsync(chunk, m_cancel.Token).ConfigureAwait(false);
                     } catch { chunk.Dispose(); throw; }
                     offset += take;
                 }
             }
-            Volatile.Write(ref m_root, new Chunk(upload: this, word: export.Prefix, words: [export.Root, export.Instances], count: SdfMeshProbeTrace.RootWords, rented: false));
+            Volatile.Write(ref m_root, new Chunk(upload: this, word: export.Prefix, root: [export.Root, export.Instances]));
             m_chunks.Writer.Complete();
         }, m_cancel.Token);
 
@@ -494,15 +494,36 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
     }
 
     /// <summary>A run of an upload's words, read from its export on the upload's worker, or its root words.</summary>
-    internal sealed class Chunk(Upload upload, int word, uint[] words, int count, bool rented) : IDisposable {
+    // A run of the scene's words an upload copies: a part of the export, in native storage the chunk owns, or the root
+    // words, which hold no storage of their own.
+    internal sealed class Chunk : IDisposable {
+        private readonly OwnedBuffer<uint>? m_words;
+        private readonly uint[]? m_root;
         private int m_disposed;
-        internal Upload Upload { get; } = upload;
-        internal int Word { get; } = word;
-        internal uint[] Words { get; } = words;
-        internal int Count { get; } = count;
-        internal bool IsRoot => !rented;
+
+        internal Chunk(Upload upload, int word, OwnedBuffer<uint> words) {
+            Upload = upload;
+            Word = word;
+            m_words = words;
+            Count = words.Length;
+        }
+        internal Chunk(Upload upload, int word, uint[] root) {
+            Upload = upload;
+            Word = word;
+            m_root = root;
+            Count = root.Length;
+        }
+
+        internal Upload Upload { get; }
+        internal int Word { get; }
+        internal int Count { get; }
+        internal bool IsRoot => (m_root is not null);
+        internal ReadOnlySpan<uint> Words => ((m_root is not null) ? m_root : m_words!.GetSpan());
+        // The export's words land here once, on the upload's worker, before the chunk is handed over.
+        internal Span<uint> Written => m_words!.GetSpan();
+
         public void Dispose() {
-            if ((Interlocked.Exchange(ref m_disposed, 1) == 0) && rented) { RentedArrays.Return(array: Words); }
+            if (Interlocked.Exchange(ref m_disposed, 1) == 0) { m_words?.Dispose(); }
         }
     }
 }

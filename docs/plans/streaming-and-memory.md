@@ -598,9 +598,9 @@ held, promised and room.
 | The probe cache's blocks and the volume's slot words | Play | Native storage freed through the volume's reader epochs; the blocks a cached owner in bytes (`sdf.mesh-gi.probe-blocks`), trimmed first, read again on the frame thread (`MemoryAccount.ServiceSampledOwners`), the words an elastic owner (`sdf.mesh-gi.volume`) | 9 |
 | The composed-document store | Play | Released after boot where nothing reads it | 6 |
 | Speculative work: bakes, loads and decodes for a predicted demand | As the work it speculates | A share of the workspace class, cancelled when the demand leaves or pressure asks | 3, 10 |
-| Rented arrays the shared pool keeps | Play | `RentedArrays` keeps only the shared pool's buckets, limited by payload size to 1 MiB; a larger rental is a fresh array the collector reclaims, so large reference-free scratch is native (`OwnedBuffer<T>`) | 2, 11 |
+| Rented arrays the shared pool keeps | Play | `RentedArrays` keeps only the shared pool's buckets, limited by payload size to `RentedArrays.MaxPooledBytes` (64 KiB, below the large-object threshold, so no pooled array lives on the LOH); a larger rental is a fresh array the collector reclaims, so large reference-free scratch is native (`OwnedBuffer<T>`) | 2, 11 |
 | A world's far product (`far-product` while it is derived; a library mesh once kept) | Authoring for the derivation, play for the product | The derivation's tables are native under one workspace owner, and a refusal waits and asks again; the product is a mesh the library published from its store, whose planes are let go while nothing draws it | 6, 11 |
-| Native allocator slack | Beyond the owners | Named. The allocator's owner thread decommits freed ranges whose purge delay has passed every `MimallocAllocator.PurgePeriod`, and pages past a slice commit as their blocks are used; `host.memory collect` and a reclaim force the rest (`IAllocatorStatistics.Collect`) | 2 |
+| Native allocator slack | Beyond the owners | Named. The allocator's owner thread decommits freed ranges whose purge delay has passed every `MimallocAllocator.PurgePeriod`, pages past a slice commit as their blocks are used, and a job-pool or bake worker going idle returns its own heap's emptied pages (`MemoryAccount.ReturnThreadMemory`, `IAllocatorStatistics.ReturnThreadPages`); `host.memory collect` and a reclaim force the rest (`IAllocatorStatistics.Collect`) | 2 |
 | The managed heap's other tenants | Beyond the owners | Named by a heap walk; each one past a stated size becomes an owner with a capacity. No hard limit on the heap: it would turn pressure into an exception where everything else turns it into a coarser picture | 2, then per tenant |
 | Runtime code and loader heaps | Beyond the owners | Named; not controllable at run time | 2 |
 | Driver memory and swapchain images | Beyond the owners | Named, as the API's usage less the ledger | 1 |
@@ -3495,9 +3495,12 @@ where it used to count as filling the display. And a world's shadows give
 every layer back once no upload decides them and no pass binds them for
 `SdfWorldShadows.UnseenSeconds`, served from the residency's upkeep, so a
 world no view shows stops holding them; before, only an upload answered a
-trim, and an unseen world submits none. A trim also keeps an anchor a rated
-view read within the last few uploads, which it used to give back and take
-again a frame later, past the pool's limit.
+trim, and an unseen world submits none. An anchor no view has read for
+`SdfWorldShadows.AnchorKeptUploads` uploads gives its layers back, pressure or
+not: that period lies past the slowest rate a view renders at below the
+display, so an anchor a rated view reads every few uploads stays, and device
+room is no reason to keep more, since a device allocation is charged to the
+process's commit as host memory is.
 
 A world is resident once however many residencies draw it. Four mechanisms
 make it so, each closing a way the same mesh was held twice:
@@ -3525,6 +3528,21 @@ make it so, each closing a way the same mesh was held twice:
   it keeps alive, never what it knows: a take of a geometry its cache let go
   of finds the mesh a residency still holds (`SdfMeshLibrary.Revived`)
   instead of decoding the store's entry into a second one.
+
+What is placed once is placed small. A vertex in the region is three words
+(`SdfMeshVertexGrid`): each position a 21-bit code an axis of its whole mesh's
+box and its normal a 16:16 octahedral word, where it was six floats. The store
+keeps the same codes and the published mesh's own planes are conformed to them
+(`SdfMesh.NativeCopy`), so the region, the store and every host reader hold one
+form, and the probe trace's bottom levels read the codes' high halves in place
+(`R16G16B16A16_SNORM` through the section's header). For a closed mesh of `T`
+triangles (about `T/2` vertices) whose levels halve the triangles at each
+doubling of the error (about `2T` levelled triangles, an index word a corner
+and a material word each), the vertices take `1.5T` words of the `3T` they
+took, so the mesh's region words fall from about `11T` to `9.5T`, a seventh,
+and every landing's upload bytes with them. The indices and materials hold the
+rest; the reading belongs beside `world.residency`'s `region-named` before and
+after.
 
 Detail is also given back by time and by a backlog, where it used to wait for
 pressure and then for its last spare tier. A group keeps a tier finer than its
@@ -3758,9 +3776,9 @@ unchanged. What hunting the rest found, now in a lane (bake-garbage):
 - the store's encode builds each entry in a growing managed stream and copies
   it out (`SdfMeshStoreCodec.EncodePayload`), for every lattice's samples as
   well as every mesh;
-- a rental past 1 MiB is a fresh large-object array each time (`RentedArrays`),
-  which the contour's and crossing search's group-sized workspace meets on
-  every large group;
+- a rental past `RentedArrays.MaxPooledBytes` is a fresh array each time, a
+  large-object one past 85,000 bytes, which the contour's and crossing search's
+  group-sized workspace meets on every large group;
 - the refinement's per-cell masks are managed arrays cloned per split and then
   copied into owned storage (`SdfSampledLattice.Refine`), and with the rented
   workspace they lie outside the group's reserved peak, so the account cannot

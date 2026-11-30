@@ -9,8 +9,8 @@ public sealed class RentedArraysLawTests {
 
     [Fact]
     public void GrowthSkipsTheFirstBucketOverTheByteLimit() {
-        // Three-byte elements put the last eligible bucket at 768 KiB and the next at 1.5 MiB.
-        const int PooledLength = (1 << 18);
+        // Three-byte elements put the last eligible bucket at 48 KiB and the next at 96 KiB, past the 64 KiB the pool keeps.
+        const int PooledLength = (1 << 14);
         const int GrownLength = (PooledLength + 1);
         var small = RentedArrays.Rent<Pixel>(minimumLength: PooledLength);
         var pixel = new Pixel(1, 2, 3);
@@ -20,7 +20,7 @@ public sealed class RentedArraysLawTests {
 
         using var smallLease = RentedArrays.Rent<Pixel>(minimumLength: PooledLength, array: out var reused);
         Assert.Same(expected: small, actual: reused);
-        Assert.Equal(expected: 786_432, actual: reused.Length * Unsafe.SizeOf<Pixel>());
+        Assert.Equal(expected: 49_152, actual: reused.Length * Unsafe.SizeOf<Pixel>());
         Assert.True(condition: (grown.Length >= GrownLength));
         Assert.Equal(expected: pixel, actual: grown[0]);
         RentedArrays.Return(array: grown);

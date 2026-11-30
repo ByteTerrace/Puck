@@ -72,8 +72,14 @@ internal sealed class SdfWorldShadows : IDisposable {
     public const float PenumbraShare = 0.25f;
     // The most pairs of layers the spares hold and lend at once: the standing entries one world redraws together.
     private const int MaxSparePairs = 2;
-    // The uploads an anchor no view reads is kept for, so a view that leaves and comes back finds its layers.
-    private const ulong AnchorKeptUploads = 240;
+    // The uploads an anchor no view reads keeps its layers for: past the slowest rate a view renders at below the display
+    // (a view rated below it reads its anchor only on the uploads that render it, so an anchor unread by one upload is
+    // often read by the next), and no longer, whatever room the pool shows, since a device allocation is charged to the
+    // process's commit as host memory is.
+    private const ulong AnchorKeptUploads = 16;
+    // The uploads the spare pairs are kept for once no redraw has used one: a far or distant redraw borrows one every few
+    // seconds under a turning light, and giving them back sooner would allocate them again at once.
+    private const ulong SpareKeptUploads = 240;
     // The texels a moved box's footprint is widened by on each side: rasterization covers a pixel whose centre a triangle
     // holds, and the bake's coarser levels stand a little proud of the box.
     private const int RectanglePad = 2;
@@ -156,14 +162,11 @@ internal sealed class SdfWorldShadows : IDisposable {
     private SdfMeshShadowCascades[] m_viewReaders = [];
     private long m_contentRevision;
     private long m_bindingRevision;
-    // The upload a spare pair was last lent or given back in: spares no redraw has used for AnchorKeptUploads uploads are
+    // The upload a spare pair was last lent or given back in: spares no redraw has used for SpareKeptUploads uploads are
     // given back (Decide).
     private ulong m_sparesUsedAt;
     // The bytes every layer and extinction buffer holds, which the reservation holds.
     private long m_bytes;
-    // Set by the memory account's trim request, on any thread; the next decision gives back what no view reads.
-    private int m_trimRequested;
-    private long m_trims;
     // Where a caster last stood, by StampedIndexTable.IndexOfSigned of its key. Rigid rows share their slot's
     // nonnegative key; a standalone row takes its complement.
     private readonly StampedIndexTable<SdfMeshBox> m_judged = new();
@@ -203,7 +206,6 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_times[slot] = scope.Own(created: gpu.BufferFactory.CreateReadback(name: Name(part: "times", index: slot), sizeBytes: (2 * sizeof(ulong))));
         }
         scope.Complete();
-        MemoryAccount.Shared.TrimRequested += RequestTrim;
     }
 
     /// <summary>Gets the revision of what the layers hold: one more for every upload that draws a layer whole, completes a
@@ -387,7 +389,6 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_decidedFrame = frame;
         m_usedAt = m_tables.Grant.Selector.Time.GetTimestamp();
         m_unseen = false;
-        if (Interlocked.Exchange(location1: ref m_trimRequested, value: 0) != 0) { Trim(); }
 
         var views = frame.Views.Count;
         var casters = (byte)0;
@@ -540,7 +541,8 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_viewAnchors[view] = chosen;
             if (previous[view] != chosen) { m_bindingRevision++; }
         }
-        // An anchor no view has read for a while gives its layers back.
+        // An anchor no view has read for AnchorKeptUploads gives its layers back: the one place an unread anchor's memory
+        // is decided, pressure or not.
         foreach (var anchor in m_anchors) {
             if ((anchor.View < 0) && ((m_uploads - anchor.LastUpload) > AnchorKeptUploads)) {
                 anchor.Release();
@@ -565,18 +567,6 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_bytes += bytes;
         _ = m_reservation.TryReserve(floor: m_bytes, peak: m_bytes);
     }
-    // Gives back what no view reads: the layers of every anchor no view has read for TrimKeptUploads uploads. A view
-    // rated below the display reads its anchor only on the uploads that render it, so an anchor unread by one upload is
-    // often read by the next, and giving it back then would allocate its layers again a frame later, past the pool's
-    // limit, on every trim the pressure asks for.
-    // The spare pairs stay: a far or distant redraw borrows one every few seconds under a turning light, so giving them
-    // back to each trim would allocate them again at once; spares no redraw uses are given back in Decide.
-    private void Trim() {
-        m_trims++;
-        foreach (var anchor in m_anchors) {
-            if ((anchor.View < 0) && ((m_uploads - anchor.LastUpload) > TrimKeptUploads)) { anchor.Release(); }
-        }
-    }
     // Gives back the spare pairs no redraw holds.
     private void ReleaseSpares() {
         foreach (var spare in m_spares) { RetirePair(pair: spare); }
@@ -591,9 +581,6 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
         return lent;
     }
-    // The uploads an anchor no view reads keeps its layers through a trim: past the slowest rate a nested view renders at.
-    private const ulong TrimKeptUploads = 16;
-    private void RequestTrim() => Volatile.Write(location: ref m_trimRequested, value: 1);
     // Lends a spare pair of layers at an entry's texels for a redraw, making one where the spares hold none and the account
     // has room; a spare of another size gives way to it. Null where the spares are all lent.
     private Pair? Lend(int texels) {
@@ -629,10 +616,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_spares.Add(item: pair);
         m_sparesUsedAt = m_uploads;
     }
-    // Gives back every spare once no redraw has used one for AnchorKeptUploads uploads, and otherwise the spares past
+    // Gives back every spare once no redraw has used one for SpareKeptUploads uploads, and otherwise the spares past
     // MaxSparePairs with the pairs redraws hold.
     private void KeepSpares() {
-        if ((m_spares.Count > 0) && ((m_uploads - m_sparesUsedAt) > AnchorKeptUploads)) {
+        if ((m_spares.Count > 0) && ((m_uploads - m_sparesUsedAt) > SpareKeptUploads)) {
             ReleaseSpares();
             return;
         }
@@ -798,7 +785,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// each serves, and each entry's camera, texels, holds, redraw, owed rectangles and measured triangles.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"uploads={m_uploads} gpu={((m_gpuSamples > 0) ? (m_gpuSum / m_gpuSamples) : 0d):0.000}ms/{m_gpuSamples}timed/most{m_gpuMost:0.000}ms recent={RecentMean():0.000}ms/most{RecentMost():0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent trims={m_trims} unseen-releases={m_unseenReleases} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
+        handler: $"uploads={m_uploads} gpu={((m_gpuSamples > 0) ? (m_gpuSum / m_gpuSamples) : 0d):0.000}ms/{m_gpuSamples}timed/most{m_gpuMost:0.000}ms recent={RecentMean():0.000}ms/most{RecentMost():0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent unseen-releases={m_unseenReleases} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
 
     // The mean and the most of the recent measured uploads.
     private double RecentMean() {
@@ -820,7 +807,6 @@ internal sealed class SdfWorldShadows : IDisposable {
     public void Dispose() {
         if (m_disposed) { return; }
         m_disposed = true;
-        MemoryAccount.Shared.TrimRequested -= RequestTrim;
         foreach (var entry in Entries()) { entry.Dispose(); }
         foreach (var spare in m_spares) { RetirePair(pair: spare); }
         m_spares.Clear();

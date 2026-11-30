@@ -122,9 +122,7 @@ float3 sdfVisibilityUnpackNormal(uint packed) {
         return float3(0.0, 0.0, 0.0);
     }
 
-    int2 q = int2((((int)(packed << 16u)) >> 16), (((int)packed) >> 16));
-
-    return sdfOctDecode(float2(q) / SDF_VISIBILITY_NORMAL_SCALE);
+    return sdfOctUnpackSigned16(packed, SDF_VISIBILITY_NORMAL_SCALE);
 }
 SdfVisibility sdfLoadVisibility(uint record) {
     SdfVisibility visibility;

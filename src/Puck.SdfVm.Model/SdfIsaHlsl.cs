@@ -449,6 +449,10 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_AUDIENCE_SHIFT", value: SdfMeshRecord.AudienceShift);
         declarations.Count(name: "SDF_MESH_AUDIENCE_CONTROL_SHIFT", value: SdfMeshAudience.ControlShift);
         declarations.Count(name: "SDF_MESH_VERTEX_WORDS", value: SdfMeshRecord.VertexWords);
+        declarations.Count(name: "SDF_MESH_VERTEX_HEADER_WORDS", value: SdfMeshVertexGrid.HeaderWords);
+        declarations.Count(name: "SDF_MESH_VERTEX_FINE_BITS", value: SdfMeshVertexGrid.FineBits);
+        declarations.Real(name: "SDF_MESH_VERTEX_CODE_SCALE", value: SdfMeshVertexGrid.CodeScale);
+        declarations.Real(name: "SDF_MESH_VERTEX_NORMAL_SCALE", value: SdfOctahedral.SignedScale(bits: SdfMeshVertexGrid.NormalBits));
         declarations.Count(name: "SDF_MESH_MEMBER_WORDS", value: SdfMeshRecord.MemberWords);
         declarations.Bits(name: "SDF_MESH_NORMALS_FLAG", value: SdfMeshRecord.NormalsFlag);
         declarations.Bits(name: "SDF_MESH_MATERIALS_FLAG", value: SdfMeshRecord.MaterialsFlag);
@@ -509,6 +513,10 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SHADOW_OPTICAL_TILE_EDGE", value: SdfWorldPackage.ShadowOpticalTileEdge);
         declarations.Count(name: "SDF_SHADOW_OPTICAL_TEXEL_WORDS", value: SdfWorldPackage.ShadowOpticalTexelWords);
         declarations.Count(name: "SDF_SHADOW_OPTICAL_COLOR_WORDS", value: SdfWorldPackage.ShadowOpticalColorTexelWords);
+        // The cascade glass raster encodes the sums and the surface pass decodes them; the raster does not hot reload, so
+        // the scales stay in the interface stamp.
+        declarations.Real(name: "SDF_SHADOW_OPTICAL_DISTANCE_SCALE", value: SdfWorldPackage.ShadowOpticalDistanceScale);
+        declarations.Real(name: "SDF_SHADOW_OPTICAL_ABSORPTION_SCALE", value: SdfWorldPackage.ShadowOpticalAbsorptionScale);
         declarations.Count(name: "SDF_OCCLUSION_COUNT_STEP", value: SdfKernelInterfaces.MeshOcclusionCountStep);
         declarations.Count(name: "SDF_OCCLUSION_COMPACT_STEP", value: SdfKernelInterfaces.MeshOcclusionCompactStep);
         declarations.Count(name: "SDF_COMPACT_ROW", value: SdfKernelInterfaces.MeshCompactRow);

@@ -195,7 +195,7 @@ top of that crossed what the system gives the process.
 
 | Owner | Boot | Second loop | What it is |
 |---|---|---|---|
-| Mesh regions | 2,430 | 2,100 | The debug world's meshes, resident twice at about 1 GiB each |
+| Mesh regions | 2,430 | 2,100 | The debug world's meshes, then resident twice at about 1 GiB each; now one region a device, at 12 bytes a vertex |
 | The main view | 2,020 | 2,020 | The storage table above |
 | Irradiance volumes, traced scenes and programs | 620 | 1,370 | One set a residency |
 | Nested views | 0 | 1,050 | A window once walked up to kept a display's worth |
@@ -224,13 +224,15 @@ are evidence for.
    `region-budget`, with the bias at its ceiling), so the lever is one
    residency a world, not demand
    ([nested views](streaming-and-memory.md#nested-views-fitted-windows-authored-quality-and-standing-feeds)).
-3. **The debug world is resident twice.** A session whose stream is not what a
+3. **The debug world was resident twice.** A session whose stream is not what a
    whole reader is handed (`WorldSceneShare.SharesAuthority`) renders a scene of
    its own, and every such session of one world shares one
-   (`WorldSharedScene`). That scene is a residency with its own mesh region,
-   shadows and irradiance volume, though nearly all its meshes are the first
-   residency's: the library shares a mesh on the host (`SdfMeshLibrary`) and
-   each residency places its own copy on the device (`SdfMeshRegionArena`).
+   (`WorldSharedScene`). That scene is a residency with its own shadows and
+   irradiance volume, and it held its own mesh region. Every residency on a
+   device now names its meshes in the presentation's one region
+   (`SdfMeshRegionStore`, through `SdfResidencySelector.AttachStore`), so a mesh
+   the library shares on the host (`SdfMeshLibrary`) is placed once on the
+   device whichever residencies draw it.
 4. **Resizes and shadow layers churn the blocks.** A window's extent moves in
    sixteen steps an octave (`RenderGraphExtent.StepsPerOctave`), each a whole
    new graph beside the old one until it retires, and a pressure trim gives
@@ -281,7 +283,16 @@ disagree on needed.
   position. A hashed table a residency would serve every view and survive
   disocclusion, and removes a history a view. It does not shorten the pass: a
   cell still validates an entry and resolves a slot. It is the memory step for
-  nested views, after the coarser lookup.
+  nested views, after the coarser lookup, which is built: at the four-pixel cell
+  a history allocation is 17 words a cell, about 15 MB at 2560 by 1440, so a
+  view's opaque and glass lookups hold about 60 MB in their two allocations
+  each. Two constraints shape the table. A view rated below the display renders
+  some frames and not others, and today keeps its own entries across them; a
+  table swapped once a residency frame would lose them, so the table persists
+  and is updated in place. An entry is several words that one lane writes while
+  another may read it, in one dispatch or another view's, so a read must prove it
+  saw one whole entry (a version word written last and read on both sides of
+  the payload, on a coherent buffer), which needs a device leg to qualify.
 - **Indirect light at a coarser rate with interpolation.** A cell of four
   pixels a side, each pixel blending the four cells about it by the reuse
   test's weights, quarters the lookup and its storage, and replaces most extra

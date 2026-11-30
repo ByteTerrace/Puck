@@ -20,6 +20,7 @@ public sealed partial record SdfMesh {
         m_positions = source.m_positions;
         PositionLow = source.PositionLow;
         PositionHigh = source.PositionHigh;
+        m_vertexGrid = source.m_vertexGrid;
         m_normals = source.m_normals;
         m_indices = source.m_indices;
         m_triangleCount = source.m_triangleCount;
@@ -32,7 +33,7 @@ public sealed partial record SdfMesh {
     }
     // A published chunked mesh: the joined vertex and triangle attributes its chunks view, and no joined indices, which
     // nothing reads once the chunks are the drawn, traced and stored triangles.
-    private SdfMesh(SdfMesh[] chunks, ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<Vector3> normals, ReadOnlyMemory<uint> materials, bool encloses, Payload payload) {
+    private SdfMesh(SdfMesh[] chunks, ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<Vector3> normals, ReadOnlyMemory<uint> materials, bool encloses, SdfMeshVertexGrid grid, Payload payload) {
         var low = chunks[0].PositionLow;
         var high = chunks[0].PositionHigh;
         var triangles = 0L;
@@ -51,6 +52,7 @@ public sealed partial record SdfMesh {
         m_positions = positions;
         PositionLow = low;
         PositionHigh = high;
+        m_vertexGrid = grid;
         m_normals = normals;
         m_triangleMaterials = materials;
         m_triangleCount = ((int)triangles);
@@ -149,14 +151,15 @@ public sealed partial record SdfMesh {
     /// coarser levels' indices once no region needs them (<see cref="Need"/>), with the material ids, by place, its
     /// triangle materials carry, which a restore writes them in again; or <see langword="null"/> for a mesh that keeps
     /// them for its lifetime.</param>
-    /// <param name="stored">Whether the copy carries what a decode of the mesh's store entry answers
-    /// (<see cref="SdfMeshStoreCodec.Conform"/>) instead of the mesh's own positions and normals, which the entry stores
-    /// quantized: the form of a mesh published with <paramref name="restore"/>, whose restored normals must be the ones
-    /// its region first wrote.</param>
     /// <returns>The native mesh; without an allocator, an independent managed copy of a scoped mesh, or this mesh when
     /// its managed planes already outlive the caller.</returns>
     /// <exception cref="InvalidOperationException">The mesh is chunked, and its chunks are not views of its attributes.</exception>
-    internal SdfMesh NativeCopy(IAllocator? allocator, MemoryAccount account, (SdfMeshLibrary Library, UInt128 Identity, SdfMeshGeometry Geometry, int[] Materials)? restore = null, SdfMeshStoreCodec.Positions? stored = null) {
+    /// <remarks>The one door a mesh is published through: the copy's positions and normals are what its vertex grid
+    /// decodes (<see cref="SdfMeshVertexGrid.Conform(Vector3)"/>, the whole mesh's grid for every piece), which is what
+    /// its store entry holds and what the mesh region draws, so every host reader of a published mesh (the trace, picking,
+    /// the diagnostics) reads the surface the kernels draw, and a mesh restored from its entry is the mesh first
+    /// published.</remarks>
+    internal SdfMesh NativeCopy(IAllocator? allocator, MemoryAccount account, (SdfMeshLibrary Library, UInt128 Identity, SdfMeshGeometry Geometry, int[] Materials)? restore = null) {
         if (allocator is null) { return m_payload is null && OwnsNativeStorage ? ManagedCopy() : this; }
         if (m_payload is not null) { return Acquire(); }
         if ((Chunks.Count != 0) && !JoinsChunks()) { throw new InvalidOperationException(message: "A chunked mesh's chunks view its attributes."); }
@@ -172,9 +175,8 @@ public sealed partial record SdfMesh {
                 var source = Piece(index: piece);
 
                 // The source is a managed mesh (a published one is claimed again above), whose planes are its arrays.
-                if (storage.Positions(destination: out var positions, piece: piece) && (stored is null || stored.Grid.Width == 4)) { source.m_positions.Span.CopyTo(destination: positions); }
-                if (storage.Normals(destination: out var normals, piece: piece)) { source.m_normals.Span.CopyTo(destination: normals); }
-                if (stored is not null) { SdfMeshStoreCodec.Conform(stored, piece, positions, normals); }
+                if (storage.Positions(destination: out var positions, piece: piece)) { shape.Pieces[piece].Grid.Conform(source: source.m_positions.Span, destination: positions); }
+                if (storage.Normals(destination: out var normals, piece: piece)) { SdfMeshVertexGrid.ConformNormals(source: source.m_normals.Span, destination: normals); }
                 if (storage.Indices(destination: out var indices, piece: piece)) { source.JoinedIndices.Span.CopyTo(destination: indices); }
                 if (storage.Materials(destination: out var materials, piece: piece)) { source.m_triangleMaterials.Span.CopyTo(destination: materials); }
                 if (!shape.Chunked) {
@@ -194,15 +196,23 @@ public sealed partial record SdfMesh {
 
     // A library without a native allocator still publishes independently owned planes. A transient memory view must
     // never escape its group's scope merely because the offline library keeps managed meshes.
-    private SdfMesh ManagedCopy() {
+    // Its planes are conformed to the whole mesh's grid, as a native copy's are.
+    private SdfMesh ManagedCopy() => ManagedCopy(grid: VertexGrid);
+    private SdfMesh ManagedCopy(SdfMeshVertexGrid grid) {
         using var held = Hold();
-        return new SdfMesh(held.Positions.ToArray(), held.Indices.ToArray(), held.Normals.ToArray(), held.TriangleMaterials.ToArray(),
+        var positions = held.Positions.ToArray();
+        var normals = held.Normals.ToArray();
+
+        grid.Conform(source: positions, destination: positions);
+        SdfMeshVertexGrid.ConformNormals(source: normals, destination: normals);
+        return new SdfMesh(positions, held.Indices.ToArray(), normals, held.TriangleMaterials.ToArray(),
             Members.ToArray(), VertexMembers.ToArray(), Influences.ToArray()) {
             BakeCell = BakeCell,
             Encloses = Encloses,
             Clusters = Clusters,
-            Chunks = Chunks.Select(static chunk => chunk.ManagedCopy()).ToArray(),
+            Chunks = Chunks.Select(chunk => chunk.ManagedCopy(grid: grid)).ToArray(),
             Levels = Levels.Select(static level => new SdfMeshLevel(Error: level.Error, Indices: level.UnheldIndices.ToArray(), TriangleMaterials: level.UnheldMaterials.ToArray())).ToArray(),
+            VertexGrid = grid,
         };
     }
     /// <summary>Returns the storage a decode of a store entry, or a copy of a managed mesh, writes the mesh's planes into:
@@ -364,11 +374,12 @@ public sealed partial record SdfMesh {
                             BakeCell = shape.Pieces[index].BakeCell,
                             Clusters = shape.Pieces[index].Clusters,
                             Levels = LevelsOf(part: part, shape: shape.Pieces[index]),
+                            VertexGrid = shape.Pieces[index].Grid,
                             m_payload = part.Owner.Seal(),
                             m_restorable = m_restorable,
                         };
                     }
-                    mesh = new SdfMesh(chunks: chunks, positions: m_positions, normals: m_normals, materials: m_materials, encloses: shape.Encloses, payload: payload.Seal());
+                    mesh = new SdfMesh(chunks: chunks, positions: m_positions, normals: m_normals, materials: m_materials, encloses: shape.Encloses, grid: shape.Pieces[0].Grid, payload: payload.Seal());
                 } else {
                     var part = m_parts[0];
 
@@ -380,6 +391,7 @@ public sealed partial record SdfMesh {
                         Clusters = shape.Pieces[0].Clusters,
                         Encloses = shape.Encloses,
                         Levels = LevelsOf(part: part, shape: shape.Pieces[0]),
+                        VertexGrid = shape.Pieces[0].Grid,
                         m_payload = payload.Seal(),
                     };
                 }
@@ -430,6 +442,7 @@ public sealed partial record SdfMesh {
         m_positions = source.m_positions;
         PositionLow = source.PositionLow;
         PositionHigh = source.PositionHigh;
+        m_vertexGrid = source.m_vertexGrid;
         m_normals = source.m_normals;
         m_indices = source.m_indices;
         m_triangleCount = source.m_triangleCount;
