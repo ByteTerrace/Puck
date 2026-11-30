@@ -43,6 +43,32 @@ can act from this section and [Next](#next) alone.
 
 ### Start here
 
+**To continue where the last lead stopped**, in order:
+
+1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
+   checkout to `origin/lead/next` (the session-start provenance hook names a
+   mismatch), and work from a worktree on `lead/next`.
+2. Check in on the work in flight, which the last lead left running:
+   - **The RTX 2060 session** (`puck-mmo-rtx2060-remote`) is on [Next](#next)
+     item 14, the rules engine. After it come the 26 lighting laws (item 10).
+   - **The Steam Machine session** (`puck-mmo-steam-deck-remote`) is on item
+     12's RADV spill question, one step at a time with a report after each.
+   - **The Antigravity crease lane** (`agy/crease`, in the main checkout's
+     `.tmp/wt/agy-crease`; brief in that worktree's scratch folder): a union
+     crease contoured as one clean line instead of a row of teeth
+     ([bake detail](#bake-detail)). It may have stopped on its quota. If it
+     has committed, merge `agy/crease` after a build. If it stopped with work
+     uncommitted, relaunch it from its worktree.
+   - Ask each partner for its state with `SendMessage`, and merge what they
+     have pushed (`p2060/walls`, `steam/bringup`).
+3. Run the [verification debts](#verification-debts) that run now, in one
+   windowed pass of the labs and the gallery root, and send each failure to a
+   lane.
+4. Start [Next](#next) from the top with the lane slots free: item 1
+   (measurement reliability: merge `wip/tidy-18` first) and item 2 (the
+   gallery benchmark routes) as the two Claude lanes; items 4, 5 and 6 to
+   Codex and Antigravity in turn.
+
 **Focus.** The CPU, GPU and memory foundation, and within it engine flaws and
 performance with the avatar modules and the state solvers. Visual flaws are
 engine flaws, and the small labs are cleaned first. Proof runs on the gallery
@@ -81,9 +107,9 @@ RTX 2060, 1920×1080, developer build:
   overrunning their service deadline (29–36 ms fences).
 - **At the glass:** half rate, GPU-bound, 1.77M glass triangles all at
   collapse level 0.
-- **`views` grows over a D3D12 session:** about 2 ms at the settled spawn,
-  then 50–65 ms at the same spawn about 20 minutes later. Fresh Vulkan reads
-  6.8 ms. Not explained.
+- **`views` at night:** about 2 ms by day and about 12 ms at night at the
+  spawn. The day cycle lasts 24 minutes, so an apparent growth with uptime is
+  the night ([Next](#next) item 4 has the cause and the fix).
 - **Shading-program specializations recompile on every boot** on a warm
   store, 37–157 s each, and cel+ink compiles twice under two identities.
   Lit at 365 s on D3D12.
@@ -548,8 +574,20 @@ one says so:
    The causes are capture, prepare and pack spikes and collections. Take a
    .NET trace on the new route, and find the large-object allocations and the
    per-arrival rebuilds.
-4. [high] **`views` growing over a D3D12 session on the RTX 2060**, from about
-   2 ms to 50–65 ms at one spot (the RTX 2060 session has it).
+4. [high] **Face lights at night** ([lighting](#lighting-and-gi)): `views` rises
+   from about 2 ms by day to about 12 ms at night on the RTX 2060, and the
+   lights per lit cluster from 2 to 7.65. `sdfLightReachesBox`
+   (`frame/sdf-lights.hlsli`) holds a ranged light to a cutoff of the range
+   threshold over the exposure. At night's EV 2 against the day's 13 that
+   cutoff falls about 2,000 times, so every face light
+   (`SdfWorldTables.PackFaceLights`, one per resident screen slot, an opening's
+   range infinite) passes for most tiles, and the views kernel walks it for
+   each pixel. Pinning the exposure to the day's at night brings `views` back to
+   2.3 ms. The fix: far or dim faces fold into the irradiance volume, which
+   already traces them as static lights, and only near faces are walked for
+   each pixel. A face's per-pixel bound becomes its luminance against what the
+   tile already receives, not a cutoff the exposure drives toward zero. Read it
+   by views-filter's `cluster-lights` detail and `views`' `lights.faces`.
 5. [high] **Specialization and pipeline caching**
    ([edit to running](#edit-to-running-hot-reload-and-boot)):
    - Compiled program specializations rebuild on every boot of a warm store,
@@ -592,7 +630,18 @@ one says so:
     weight; then probe classification. Check at the corner and at a pillar
     silhouette, at both qualities.
 12. [high] **The Steam Machine** ([Linux bring-up](#linux-bring-up)), which
-    the Steam Machine session has: its device profile; thread classes
+    the Steam Machine session has. First, the RADV spill question: does the
+    surface-slope bake kernel's wrong output at SPIR-V `-O3` come from Mesa's
+    ACO compiler or from undefined behaviour in our shader? Settle it with a
+    one-kernel harness checked against the CPU oracle, and with `spirv-val`,
+    robust buffer access and the bounds checks. Then the same `-O3` SPIR-V on
+    RADV's LLVM backend, on lavapipe and on NVIDIA, and `ACO_DEBUG=validateir,validatera`.
+    Then `spirv-opt` pass bisection and `spirv-reduce` to a minimal file.
+    SPIR-V builds at `-O0` until it is settled. Then: the live field slice's
+    band budget calibrated from the pass's own timestamps, rather than a count
+    of evaluations, and its per-tile entry selection (about 0.7 ms a tile on
+    RADV); a per-frame budget for the bake's GPU work, since a rebake after a
+    window resize holds the GPU about 30 ms a frame; its device profile; thread classes
     (`HostThreadClass`) for the creators still at `Normal` (recording, audio,
     the camera and gamepad threads, the console writer); the instance-level
     field walk.
@@ -602,10 +651,22 @@ one says so:
     crowd costs. Success line: the frame thread under 3 ms in the gallery at
     2560 by 1440, and the city's headless authority at 30 Hz on the quiet
     RTX 2060.
-14. [high] **The state solvers' follow-ups:** the
-    [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model),
-    each with the check named there. The lab wing has no free bay for another
-    door, so another lab needs a second row or a wider wing.
+14. [high] **The rules engine, rock solid and fast** (the owner's ruling: the
+    rules engine runs in every world, so optimising it and making its features
+    solid benefits every world, even one that doesn't use a given feature). The
+    RTX 2060 session has it, in this order:
+    - **The constraint solvers** and their labs (formation, loadout, seating,
+      board-games, board-games-stress): every answer checked against an
+      independent computation, cost per solve against the declared work price,
+      and the spread of an over-running tick. Then the
+      [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model).
+      The lab wing has no free bay for another door, so another lab needs a
+      second row or a wider wing.
+    - **Admission and pricing:** an honest price, stable admission under load,
+      and a `dotnet-trace` of the stress lab with what it shows fixed at the
+      cause.
+    - **The board kernels:** correctness at every size and edge and with
+      anchored boards, measured under the stress lab.
 15. [medium] **Arithmetic in the right place:** affine bounds in `RuleBounds`
     where repeated reads of one value correlate, and units of measure on live
     state slots and rule parameters, erased before the tick loop.
