@@ -35,7 +35,7 @@ code disagree, the code wins and this file is corrected in the same change.
 | Preview, step, jump through snapshots, edit a running row, the console | the studio machine's `PREVIEW_*` events over the world engine (`Compile`, `Judge`, `WriteRow`, `Evaluate`) | [studio views](../../../src/Puck.Dashboard/README.md#studio-views) |
 | Topology views and cell geometry | the engine's `Cells` answer, drawn by `UniversalTopologyView` or `SpatialTopology3D` | [studio views](../../../src/Puck.Dashboard/README.md#studio-views) |
 | Local drafts | `src/Puck.Dashboard/src/portal/src/document/localDrafts.ts` | [the studio machine](../../../src/Puck.Dashboard/README.md#the-studio-machine) |
-| Types for a world document | `src/Puck.Dashboard/src/portal/src/document/worldDefinition.generated.ts`, written by `puck schema` | [run and check](../../../src/Puck.Dashboard/README.md#run-and-check) |
+| Types for a world document | `src/Puck.Dashboard/src/portal/src/document/worldDefinition.generated.ts`, written by `puck schema --bootstrap` | [run and check](../../../src/Puck.Dashboard/README.md#run-and-check) |
 | SQL over the user's storage | `src/Puck.Dashboard/src/portal/src/components/data/duckDb.ts`, per-account secrets in `storageSecrets.ts`, pinned extensions in `src/Puck.Dashboard/src/build/duckdbExtensions.ts` | [querying storage](../../../src/Puck.Dashboard/README.md#querying-storage-with-duckdb) |
 | Events over time (supersede, coalesce, poll) | an RxJS stream in a plain module with its sources passed in | [streams](../../../src/Puck.Dashboard/README.md#streams) |
 | What the host and portal share | `src/Puck.Dashboard/src/build/federationShare.ts`, the `PortalModule` contract in `src/Puck.Dashboard/src/shared/interfaces.tsx` | [federation](../../../src/Puck.Dashboard/README.md#federation) |
@@ -57,8 +57,9 @@ code disagree, the code wins and this file is corrected in the same change.
   The engine must report the manifest's world schema and generator commit
   before a source runs on it.
 - **The generated types are never hand-edited.** After changing the world
-  document model, run `puck schema`; `puck schema --check` fails when the file
-  drifts, with no Node.js step.
+  document model, run `puck schema --bootstrap`
+  ([puck-dsl](../puck-dsl/SKILL.md#the-verbs)); `puck schema --check` fails when
+  the file drifts, with no Node.js step.
 - **A machine decides what may happen next.** A component asks
   `snapshot.can(...)` or a tag, never names a state; an event the machine
   would not take is refused by a guard, never only by a disabled control.

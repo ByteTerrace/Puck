@@ -79,11 +79,12 @@ the presentation side.
   characters at exact audio-frame boundaries with no wall clock, frame delta
   or history, so two exports of the same text and voice are byte-identical.
 - **Capture is a product capability** (AGENTS.md, "Unreached is not
-  unwanted"). Keep the `capture.*` surface, `--recording`, the document
-  format, the Windows encoder ladder and loopback and microphone capture, and
-  the Linux factories, even with no current world caller
-  ([puck-world](../puck-world/SKILL.md#contracts-that-bite)). Headless Worlds
-  do not compose the capture verbs.
+  unwanted"). Keep the windowed `capture.start/status/stop` surface,
+  `--recording`, the recording document's loader and format, the Windows
+  encoder ladder and loopback and microphone capture, and the Linux factories
+  and their registration, even with no current world caller; consolidating
+  schedulers or replay does not remove them. Headless Worlds do not compose the
+  capture verbs.
 - **AV1 OBU framing has one home.** `Av1Obu.TryRead` (`Puck.Abstractions`)
   frames a header, extension and size and refuses a set forbidden bit;
   `Av1Bitstream` and `Av1TemporalDelimiterFilter` both walk through it.
