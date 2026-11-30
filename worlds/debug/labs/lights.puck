@@ -2,8 +2,7 @@
 // floor, grouped into 16-lamp colour bands (amber, warm gold, mint, ice blue) so each local pool shows only the lamps
 // whose reach meets its cluster.
 //
-// Boot it with `--world worlds/debug/labs/lights.puck`; the `arrival` frame behind the seat leads back to
-// the gallery (lab-kit.puck). `lights.look center|west|east|row` frames a band square on
+// Boot it with `--world worlds/debug/labs/lights.puck`. `lights.look center|west|east|row` frames a band square on
 // or sights down the whole 512-lamp avenue to separate near, middle and far depth clusters.
 
 schema: "puck.world.definition.v1"
@@ -124,7 +123,6 @@ commands: concat(
 )
 
 labFloor(halfX: 145, halfZ: 24, color: lightsFloorColor)
-labWayBack(at: [0, 0, 10], yaw: 0)
 
 prototypes {
   for b in range(0, length(lightsBands)) {

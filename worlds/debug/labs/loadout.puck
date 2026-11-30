@@ -1,7 +1,6 @@
 // The knapsack lab (README.md): `solveFinite`'s multiple-choice knapsack model, which picks exactly one item from each
 // group so the total weight stays within one shared capacity and the total value is the greatest possible. Ties go to the
 // lowest item numbers. It is booted alone on the stage so the solver and its console verbs iterate without the gallery.
-// The `arrival` frame 8 m behind where the seat boots leads back to the gallery (lab-kit.puck).
 //
 // The authored game here is a traveller's kit: four gear groups share one carrying capacity. Every group but the pack
 // may be left empty (item 0); the pack is required, so a capacity too small for the lightest pack has no legal choice.
@@ -23,8 +22,6 @@ metadata {
   title: "Knapsack lab"
   description: "One item per gear group under a shared weight capacity: live capacity changes, ties, a required group, refusals."
 }
-
-labWayBack(at: [0, 0, 8], yaw: 0)
 
 // Per group, the items by number. Weights and values are parallel lists; item 0 of a group other than the pack is going
 // without. Weapon: sword, bow, staff. Armour: leather, chain, plate. Pack: satchel, haversack, cart (item 0 is not

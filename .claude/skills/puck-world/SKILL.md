@@ -61,7 +61,7 @@ debug world itself whose references reach it, directly or through a document it
 reaches, naming the reference and the chain
 (`WorldSemanticValidator.ValidateReachedDocuments`). So the gallery roots and
 labs reference none of the debug world's showcase places (each one's way back
-is the debug world), and a lab's way back is `gallery-root.puck`. This file
+is the debug world), and a lab links to no world. This file
 calls the fixtures and tools that need the debug world "held"; they wait for
 the ruling to lift. A held fixture keeps
 `documentId: "debug"` when it expects the debug world's same-world portals to

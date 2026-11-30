@@ -3,8 +3,7 @@
 // debug world's day (day-alone.puck, the day with the clocks it reads). The painting wing's room (painting-room.puck)
 // stands its fins: the debug world's showcase paintings (paintings.puck) are not hung here, since each showcase world's
 // way back leads into the debug world, which no gallery root reaches (build/HeldWorlds.txt). Level 3's twelve portals
-// are mirrors (gallery/portals.puck), and each lab's way back leads out of the first of them
-// (labs/lab-kit.puck). gallery-shell.puck boots the
+// are mirrors (gallery/portals.puck). gallery-shell.puck boots the
 // shell and its theme alone, and gallery-half.puck and gallery-double.puck the whole building at half and twice its
 // size. Boot it with `--world worlds/debug/gallery-root.puck`.
 

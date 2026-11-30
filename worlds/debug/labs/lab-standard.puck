@@ -1,4 +1,4 @@
-// What every lab (README.md) carries beside lab-kit.puck's way back: the controller UI, noclip and a sky mode, under one
+// What every lab (README.md) carries beside lab-kit.puck's floor and command: the controller UI, noclip and a sky mode, under one
 // import, so a new lab gets all three by importing this and nothing else. A lab imports it where it would import
 // `../set-controls`.
 //

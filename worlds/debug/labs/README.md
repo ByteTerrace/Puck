@@ -9,29 +9,13 @@ the place to judge that feature instead (AGENTS.md, the labs ruling). The whole
 debug world is still booted for composition, seams and the benchmark route.
 
 Every lab is also meant to be a room players reach through a portal, so each
-proves the cross-world crossing it is reached by. The gallery hangs no door onto
-a lab at present: the gallery is an isolated world while it tests composition,
-and level 3's twelve portals are mirrors. A lab is booted alone, and the next
-architecture pass routes those portals to the labs through their panels.
-
-## The way back
-
-A lab's `arrival` frame ([lab-kit.puck](lab-kit.puck)'s `labWayBack`) is the
-counterpart of any door onto the lab: a body that walks into a door comes out of
-the frame walking out of its front, and one that walks back into the frame comes
-out of the gallery booted alone ([gallery-root.puck](../gallery-root.puck)),
-never the debug world, which no lab reaches while it is held
-([build/HeldWorlds.txt](../../../build/HeldWorlds.txt)). It comes out of
-`labReturnPortal`, the glass of the gallery's first level-3 portal, standing
-before it; a destination's way back is one face in one document until a traveller
-carries its origin ([the decision](../../../docs/decisions/play.md#portals-and-their-panels)),
-so every lab returns to the same portal. The frame is dark glass (a `none`
-source): a window back onto the gallery would start the whole gallery beside a
-lab booted alone, which is what a lab exists to avoid. The gallery starts only
-when a body crosses back.
-
-Adding a lab is a document here that expands `labWayBack` at its own `arrival`
-place.
+proves the cross-world crossing it is reached by. Nothing links to or from a lab
+at present: the gallery is an isolated world while it tests composition, its
+level 3's twelve portals are mirrors, and a lab has no way back to the gallery.
+A lab is booted alone and references no other world (the portal lab, below,
+is the one exception, since linking is its subject). The next architecture pass
+routes the gallery's portals to the labs through their panels and gives each lab
+its way back.
 
 ## Booting a lab
 
@@ -247,8 +231,7 @@ are her forms' own ([contract.puck](../avatars/moth/contract.puck), read by the 
 `moth.frame <station>` stands her at a station's spawn point and shows it from
 a fixed overview camera, the same every time; `debug.go` hands back the chase
 camera. The lab's air is clear (a fog density of 0.0002 a metre) so a mark reads
-at 40 m. The `arrival` frame stands outside the stage's doorway, and a sign by
-it says where each station lies. Settled when the bake is done; the look stage
+at 40 m. A sign outside the stage's doorway says where each station lies. Settled when the bake is done; the look stage
 is judged in stills, everything else in motion.
 
 ### Shapes
@@ -256,8 +239,7 @@ is judged in stills, everything else in motion.
 [shapes.puck](shapes.puck): one display station holding the whole catalog, as
 [shapes.md](../shapes.md) describes. `gallery.show <exhibit>` shows any exhibit
 on its turntable, the blends and the cubic blends among them, and
-`gallery.go <exhibit>` stands a body before it. The `arrival` frame stands 8 m
-before the console, facing it.
+`gallery.go <exhibit>` stands a body before it.
 
 The lab opens on `motion-nod`. Watch the throat flex as the head nods. Once
 `world.residency` reports `all-landed`, `skinned-rows` should be positive and
@@ -269,10 +251,9 @@ Places: `hero` and `gallery` at the console, and a spawn point per exhibit.
 
 [board-games.puck](board-games.puck): the physical chess table beside a game
 station playing chess, Klondike and FreeCell; its header says what it holds and
-why the Go and Reversi tables are not there yet. Its `arrival` frame stands
-behind the `board-games` spawn point, its front toward the station.
+why the Go and Reversi tables are not there yet.
 [board-games-stress.puck](board-games-stress.puck) is its stress root, not a
-lab with a way back.
+lab.
 
 ### Portals
 
@@ -291,10 +272,10 @@ same portal ([gallery.md](../gallery.md#the-portals)).
 Places: `hero` and `portal-panel` at the panel, `portal` 3.2 m before the
 portal's glass; `debug.go <place>` poses a body there. `world.portals` names the
 door's route (`route=<n>/6`; 6 is the mirror), and `world.state.cell.set
-panelChoice portal <n>` points it from the console as a tap does. The way back
-from a lab it leads to is that lab's own frame, which leads to the gallery's
-level-3 portal rather than back here, until the way home travels
-with the traveller ([the decision](../../../docs/decisions/play.md#portals-and-their-panels)).
+panelChoice portal <n>` points it from the console as a tap does. The labs it
+lists have no landing frame and no way back, so a crossing into one finds no
+face to land out of (the way home travels with the traveller,
+[the decision](../../../docs/decisions/play.md#portals-and-their-panels)).
 
 ### Tunnel
 

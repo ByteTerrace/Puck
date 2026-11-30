@@ -1,17 +1,9 @@
-// What every lab (README.md) shares: the way back to the gallery, the admission that lets a door onto the lab watch it
-// and a body walk in from it, and a plain studio floor. A module library: it hands its importers templates and emits no
-// document.
-//
-// A lab's `arrival` frame is the counterpart of a door onto the lab: a body that walks into the door comes out of the
-// frame walking out of its front, and one that walks back into the frame comes out of the gallery's level-3 portal
-// `labReturnPortal` and stands before it. The frame's glass is dark (a `none` source) rather than a window onto the
-// gallery, so a lab booted alone never starts the gallery beside it: the gallery starts only when a body crosses back.
+// What every lab (README.md) shares: its debug command, the colour of its portal frames and a plain studio floor. A
+// module library: it hands its importers lets, functions and templates and emits no document. A lab links to no other
+// world: it boots alone.
 
-import "../../standard/portal"
-import "../../standard/visitors"
-
-// The colour the labs' frames and the wing's doors wear: a dark teal, apart from the painting wing's gilt, black and
-// brass, with posts and lintel `labFramePost` thick.
+// The colour the labs' portal frames wear: a dark teal, apart from the painting wing's gilt, black and brass, with posts
+// and lintel `labFramePost` thick.
 let labFrameColor = "#245F5C"
 let labFramePost = 0.1
 
@@ -30,91 +22,6 @@ function goCommand(help, home = "hero") = {
     "view.override camera auto"
     "view.override layout play"
   ]
-}
-
-// The face a traveller comes back out of: the glass of the gallery's first level-3 portal (gallery/portals.puck, id
-// `portal-<side>-<bay>` from layout.puck's `galleryPortalBays`; the first one is south, bay 5). A destination's way back
-// is one face in one document until a traveller carries its origin (docs/decisions/play.md, "The way home travels
-// with the traveller"), so every lab returns to this portal whichever door a body entered by.
-let labReturnPortal = "portal-south-5/glass"
-
-// The way back: a reference to the gallery booted alone (../gallery-root.puck) as the destination `gallery`, and the
-// `arrival` frame at `at`, turned `yaw`, whose glass leads to `labReturnPortal`. No lab reaches the debug world
-// (build/HeldWorlds.txt). The window a door onto the lab shows observes the lab whole as a session, and a body that
-// walks in arrives as a visitor with the standard visitor row. The lab steps while its door is at least glimpsed or
-// someone stands in it.
-template labWayBack(at, yaw = 0) {
-  simulation {
-    rateHz: 30
-    stepsAt: Glimpsed
-  }
-
-  admission [
-    {
-      admits: Session
-      disclosure: Replica
-      domain: "*"
-      grants [
-        {
-          budget: 8
-          capability: Drive
-          exclusive: true
-        }
-        {
-          budget: 64
-          capability: Observe
-          subject: "all"
-        }
-      ]
-      mode: FederatedAuthority
-    }
-    visitorAdmissionRow(domain: "*")
-  ]
-
-  references [
-    {
-      document: "../gallery-root"
-      name: "gallery"
-    }
-  ]
-
-  destinations [
-    {
-      durability: persisted
-      name: "gallery"
-      reference: "gallery"
-      scope: global
-    }
-  ]
-
-  prototypes {
-    prototype "frame" {
-      document {
-        portalFrame(color: labFrameColor, roughness: 0.4, specular: 0.3, post: labFramePost)
-      }
-    }
-  }
-
-  placements {
-    placement "arrival" {
-      prototype: "frame"
-      position: at
-      yawDegrees: yaw
-      faceSources [
-        {
-          face: "glass"
-          filter: linear
-          portal {
-            arrival: "mapped"
-            counterpart: labReturnPortal
-            destination: "gallery"
-            travel: "body"
-          }
-          source { $type: "none" }
-        }
-      ]
-    }
-  }
 }
 
 // A studio floor: a slab `halfX` by `halfZ` metres either way with its top at y 0, a warm neutral grey that judges

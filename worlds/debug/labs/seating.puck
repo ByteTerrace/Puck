@@ -1,8 +1,7 @@
 // The compatibility lab (README.md): `solveFinite`'s general model, which gives every unknown one value from its own
 // domain so that every pairwise compatibility table holds. It narrows the domains by propagation, then searches in a fixed
 // order and returns the first assignment it finds (not the best one), within a counted work budget. It is booted alone on
-// the stage so the solver and its console verbs iterate without the gallery. The `arrival` frame 8 m behind where the seat
-// boots leads back to the gallery (lab-kit.puck).
+// the stage so the solver and its console verbs iterate without the gallery.
 //
 // The authored game here is a dinner's seating: six guests (the unknowns) each take one of three tables (the domain). Some
 // pairs must share a table, some must not. A pin restricts one guest to the tables a mask names, and a table mask closes
@@ -22,8 +21,6 @@ metadata {
   title: "Compatibility lab"
   description: "Six guests at up to three tables under pairwise rules: pins, closed tables, refusals by proof and by budget."
 }
-
-labWayBack(at: [0, 0, 8], yaw: 0)
 
 let guests = [
   { name: "Ada", initial: 65 }

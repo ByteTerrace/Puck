@@ -11,8 +11,7 @@ a penalty when the squad is too big for the position. The cost matrix is a
 `map` over two small tables in the document, so editing a squad or a position
 changes the whole matrix.
 
-The lab boots on the stage like the others. Its `arrival` frame behind the seat leads
-back to the gallery.
+The lab boots on the stage like the others.
 
 ## Reading it
 

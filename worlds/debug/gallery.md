@@ -15,8 +15,8 @@ size. No gallery root reaches the debug world's own document, which
 `puck compile --validate` refuses a root that reaches it and names the
 reference. So the gallery booted alone stands the painting wing's room
 ([painting-room.puck](painting-room.puck): its fins) without the debug world's
-showcase paintings, whose worlds lead back into the debug world, and a lab's way
-back leads into the gallery root. The gallery is an isolated world while it
+showcase paintings, whose worlds lead back into the debug world, and no lab leads
+back to the gallery. The gallery is an isolated world while it
 tests composition: it starts no other world, so `world.instance.status` lists
 only the boot instance ([what was taken out](#what-was-taken-out)).
 
@@ -170,17 +170,17 @@ commands and report layout.
 ## What was taken out
 
 The gallery is an isolated world while it tests composition alone, so three
-things that started or reached another world are out of the building, each to
-come back in a later architecture pass:
+things that started or reached another world are out of the building, and the
+labs' way back with them, each to come back in a later architecture pass:
 
 - **The lab doors.** Level 0's north aisle stood a freestanding portal for each
   lab under [labs/](labs/README.md). The aisle's north wall keeps a bench or
   planter in every bay again. The labs are to be reached through level 3's
   portals, each lab a library entry its panel lists ([the portals](#the-portals)).
-  A lab's `arrival` frame leads back out of the first level-3 portal
-  (`labReturnPortal` in [labs/lab-kit.puck](labs/lab-kit.puck)): the carried
-  origin record that would return a traveller to the portal they entered by is
-  designed and not built
+- **The labs' way back.** Each lab stood an `arrival` frame whose glass led
+  back out of the gallery root. A lab now boots alone and references no other
+  world. The carried origin record that would return a traveller to the portal
+  they entered by is designed and not built
   ([decision](../../docs/decisions/play.md#portals-and-their-panels)).
 - **The endless fall.** A painting in the wing's floor under its twin in the
   ceiling, so a body that stepped onto the floor glass dropped out of the

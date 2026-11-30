@@ -14,8 +14,7 @@
 // The routes `climb-wall` and `climb-net` play the two climbs as a player makes them, as the debug world's benchmark
 // plays the gallery's wall and net (benchmark-route.puck), and ../climbing-wall-tests.puck and ../net-tests.puck run
 // them here.
-// Boot it with `--world worlds/debug/labs/climbing.puck`; the `arrival` frame behind the seat leads back to
-// the gallery (lab-kit.puck).
+// Boot it with `--world worlds/debug/labs/climbing.puck`.
 
 schema: "puck.world.definition.v1"
 basis: "../stage"
@@ -63,7 +62,6 @@ commands [
 ]
 
 labFloor(halfX: 16, halfZ: 16)
-labWayBack(at: [0, 0, (climbFaceZ - 16)], yaw: 180)
 
 // A holdable face `height` tall standing in the plane z 0 of its placement, facing -Z, and the block behind it whose top
 // is floor at the face's top.

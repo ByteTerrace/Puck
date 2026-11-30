@@ -3786,13 +3786,16 @@ cross doors · Next: [the plan](portals-in-play.md#build-order)'s step 1, live
 door frames. Nothing of the plan is built.
 
 - [medium] Next architecture pass: route level 3's portals to the labs through
-  their panels, and bring back the endless fall and the linked portal pair
+  their panels, give the labs their way back, and bring back the endless fall
+  and the linked portal pair
   ([what was taken out](../../worlds/debug/gallery.md#what-was-taken-out)). The
-  gallery is an isolated world meanwhile, its twelve portals mirrors. Routing is
-  a library of the labs in `galleryPortalLibrary`
-  (`worlds/debug/portal-library.puck`), one `portalEntry` a lab, with each lab's
-  `labReturnPortal` returning to the first portal until the carried origin is
-  built (the next item). The fall and the pair were two paintings each in
+  gallery is an isolated world meanwhile, its twelve portals mirrors and its
+  labs standalone. Routing is a library of the labs in `galleryPortalLibrary`
+  (`worlds/debug/portal-library.puck`), one `portalEntry` a lab. The way back
+  was an `arrival` frame in each lab, a face whose counterpart named one gallery
+  portal (the first on level 3), until the carried origin is built (the next
+  item); the portal lab's library of labs lands out of those frames, so
+  `labs/portals.puck` crosses nowhere until they return. The fall and the pair were two paintings each in
   `worlds/debug/painting-room.puck`, led back into the gallery through a `self`
   reference, and held the row-clipping sweep stops (`portal-rows-*`) that
   `worlds/debug/portal-rows.puck` still stands a witness for.
@@ -3802,9 +3805,8 @@ door frames. Nothing of the plan is built.
 - [high] The way home travels with the traveller (the owner's rulings,
   [decision](../decisions/play.md#portals-and-their-panels), "Designed, not
   built"). Today a destination's `arrival` frame names one counterpart in one
-  document (a lab's leads to the first level-3 portal in `gallery-root`,
-  `labReturnPortal`), so a traveller who reached a lab through the portal lab
-  comes home to the gallery root, not to the portal lab. The same limit keeps the debug world's showcase paintings
+  document, so a traveller who reached a world through one door could only come
+  home out of that one face, whichever door they entered by. The same limit keeps the debug world's showcase paintings
   out of the gallery root: each showcase world's way back names `debug`, which
   no gallery root reaches while `build/HeldWorlds.txt` holds it. Build the
   carried origin record (a bounded stack on the

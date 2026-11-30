@@ -47,8 +47,6 @@ spawnPoints [
   { id: "board-games", position [-2, 0, -3], yawDegrees: 180 }
 ]
 
-labWayBack(at: [-3, 0, -7.5], yaw: 180)
-
 state {
   // The chess game's vocabularies (../game-stations.puck's header).
   enum PieceKind {

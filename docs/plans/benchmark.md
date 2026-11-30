@@ -577,8 +577,8 @@ authored `authorityNamespace`, `networkPlayers` and `Presentation`-tier
 `Visitor` admission (adding only the pair's `SignsDirectly` key row), waits for
 the seat's body and opening document delivery on the routed mirror, prepares
 navigation over the delivered projection, pauses the client's idle boot world,
-and arrives in all seven chapters (`the stage into the hall`, `the east wing and
-the looping pair`, `Wonderland's machines`, `the valley's seam`, `the garden
+and arrives in all seven chapters (`the stage into the hall`, `the nave and the
+painting wing`, `Wonderland's machines`, `the valley's seam`, `the garden
 painting`, `the city painting` and `the lift`) with `topology.kind` equal to
 `remote` and `bodyDelivered` true.
 
@@ -1121,8 +1121,8 @@ a reference only where it is itself correct.
 
 The debug world's routes are authored in `worlds/debug/benchmark-route.puck`
 and played by the standard's `walker` seat program. `debug` is the owner's walk
-from two walks of the world: the stage into the hall and its lobby, the east
-wing into the painting room, through the looping pair and back to the lobby,
+from two walks of the world: the stage into the hall and its lobby, the nave
+into the painting room and back to the lobby,
 into Wonderland through the big painting to the machines and out through the
 mouse hole, then one pass over each seam (the valley floor into the lobby and
 back at a run, the garden painting at a walk, the lift ridden by its buttons
