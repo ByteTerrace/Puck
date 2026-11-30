@@ -39,9 +39,6 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
     private const uint DynamicStateScissor = 1;
     private const uint DynamicStateViewport = 0;
     private const uint False = 0;
-    private const uint FormatR32G32B32A32Sfloat = 109;
-    private const uint FormatR32G32B32Sfloat = 106;
-    private const uint FormatR32G32Sfloat = 103;
     private const uint FrontFaceCounterClockwise = 0;
     private const uint PolygonModeFill = 0;
     private const uint PrimitiveTopologyTriangleList = 3;
@@ -364,9 +361,9 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
         );
     }
     private static uint ToVkVertexFormat(GpuVertexFormat format) => format switch {
-        GpuVertexFormat.R32G32Float => FormatR32G32Sfloat,
-        GpuVertexFormat.R32G32B32Float => FormatR32G32B32Sfloat,
-        GpuVertexFormat.R32G32B32A32Float => FormatR32G32B32A32Sfloat,
+        GpuVertexFormat.R32G32Float => VulkanFormat.R32G32Sfloat,
+        GpuVertexFormat.R32G32B32Float => VulkanFormat.R32G32B32Sfloat,
+        GpuVertexFormat.R32G32B32A32Float => VulkanFormat.R32G32B32A32Sfloat,
         _ => throw new ArgumentOutOfRangeException(
             actualValue: format,
             message: "The vertex attribute format is not defined.",

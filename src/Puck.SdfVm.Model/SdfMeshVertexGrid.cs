@@ -25,10 +25,23 @@ namespace Puck.SdfVm;
 /// <para>Every piece of one chunked mesh is coded on the whole mesh's box, so a vertex its pieces share codes and decodes
 /// alike in each and their seams stay closed. Decoding is presentation float, the same arithmetic on both sides up to the
 /// rounding of a fused multiply.</para>
+/// <para>Every grid is made through <see cref="Of"/> or <see cref="TryOf"/>, which hold each half extent at
+/// <see cref="MinHalf"/> or more, so the header's 3x3 part is invertible, as Vulkan requires of a geometry transform
+/// (<c>VkTransformMatrixKHR</c>), however flat the mesh.</para>
 /// </summary>
-/// <param name="Center">The box's centre.</param>
-/// <param name="Half">The box's half extent on each axis, zero on an axis the positions do not span.</param>
-public readonly record struct SdfMeshVertexGrid(Vector3 Center, Vector3 Half) {
+public readonly record struct SdfMeshVertexGrid {
+    private SdfMeshVertexGrid(Vector3 center, Vector3 half) {
+        Center = center;
+        Half = half;
+    }
+
+    /// <summary>Gets the box's centre.</summary>
+    public Vector3 Center { get; }
+    /// <summary>Gets the box's half extent on each axis, at least <see cref="MinHalf"/>.</summary>
+    public Vector3 Half { get; }
+    /// <summary>The least half extent a grid holds on an axis, for an axis its positions do not span: 2^-20 of a world
+    /// unit, so a flat mesh's transform stays invertible and every coordinate of it decodes to its centre.</summary>
+    public const float MinHalf = (1f / (1 << 20));
     /// <summary>The words of a vertex section's header: the box's 3x4 row-major transform.</summary>
     public const int HeaderWords = 12;
     /// <summary>The words a vertex section's first word is aligned to, so its header, the ray hardware's geometry
@@ -48,7 +61,18 @@ public readonly record struct SdfMeshVertexGrid(Vector3 Center, Vector3 Half) {
     /// <param name="low">The box's least corner.</param>
     /// <param name="high">The box's greatest corner, at least <paramref name="low"/> on every axis.</param>
     /// <returns>The grid.</returns>
-    public static SdfMeshVertexGrid Of(Vector3 low, Vector3 high) => new(Center: ((low + high) * 0.5f), Half: Vector3.Max(value1: Vector3.Zero, value2: ((high - low) * 0.5f)));
+    public static SdfMeshVertexGrid Of(Vector3 low, Vector3 high) => new(center: ((low + high) * 0.5f), half: Vector3.Max(value1: new Vector3(value: MinHalf), value2: ((high - low) * 0.5f)));
+    /// <summary>Returns the grid a store entry names by its centre and half extent, refusing one no grid could be.</summary>
+    /// <param name="center">The centre.</param>
+    /// <param name="half">The half extent on each axis.</param>
+    /// <param name="grid">The grid, or the default where refused.</param>
+    /// <returns><see langword="false"/> where a value is not finite or a half extent is below <see cref="MinHalf"/>.</returns>
+    public static bool TryOf(Vector3 center, Vector3 half, out SdfMeshVertexGrid grid) {
+        var sound = (float.IsFinite(f: (center.LengthSquared() + half.LengthSquared())) && (Vector3.Min(value1: half, value2: new Vector3(value: MinHalf)) == new Vector3(value: MinHalf)));
+
+        grid = (sound ? new SdfMeshVertexGrid(center: center, half: half) : default);
+        return sound;
+    }
 
     /// <summary>Returns a coordinate's code on one axis, clamped to the box.</summary>
     /// <param name="value">The coordinate.</param>
