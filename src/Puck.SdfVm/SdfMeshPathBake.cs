@@ -3371,7 +3371,7 @@ public sealed partial class SdfMeshPathBake {
             }
             for (var vertex = 0; (vertex < contour.VertexCount); vertex++) { m_starts[(vertex + 1)] += m_starts[vertex]; }
             m_incident.Resize(m_starts[contour.VertexCount], clear: false, preserve: false);
-            using var filled = OwnedBuffer<int>.OfLength(allocator: null, clear: false, length: contour.VertexCount, observer: observer);
+            using var filled = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: contour.VertexCount, observer: observer);
 
             filled.AsSpan(start: 0, length: contour.VertexCount).Clear();
             for (var index = 0; (index < m_triangleCount); index++) {

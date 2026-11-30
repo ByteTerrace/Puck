@@ -265,6 +265,23 @@ public readonly record struct BindableScalar {
             }
         }
     }
+    /// <summary>Returns whether any authored literal of this scalar, directly or across its keys, is greater than zero.</summary>
+    /// <returns><see langword="true"/> when at least one authored literal exceeds zero.</returns>
+    public bool AnyAuthoredPositive() {
+        if (Literal is { } literal && (literal > 0f)) {
+            return true;
+        }
+        if (Keys is not { } keys) {
+            return false;
+        }
+        var entries = keys.Keys;
+        for (var index = 0; (index < entries.Length); index++) {
+            if (entries[index].Value.AnyAuthoredPositive()) {
+                return true;
+            }
+        }
+        return false;
+    }
     /// <summary>Gets whether this scalar's keys hold keys of their own, so it follows more than one clock.</summary>
     public bool IsNested => ((Keys is { } keys) && keys.Keys.Any(predicate: static key => (key.Value.Keys is not null)));
 

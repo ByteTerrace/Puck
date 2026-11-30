@@ -777,19 +777,38 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             // Only what every body touches: a solid placement no pass opens (WorldSolid.Passes), since one field serves
             // every seat and a camera must not stop in front of a body that crossed. A presentation-only placement (the
             // wallpaper-folded ground texture) has no fixed-point query twin and would refuse the whole field.
-            var solid = definition.Placements.Where(predicate: static placement => (placement.Solid is { Gated: false })).ToArray();
+            var allPlacements = definition.Placements;
+            var solid = new List<WorldPlacement>(capacity: allPlacements.Count);
+
+            for (var index = 0; (index < allPlacements.Count); index++) {
+                var placement = allPlacements[index];
+
+                if (placement.Solid is { Gated: false }) { solid.Add(item: placement); }
+            }
             var queryable = WorldPlacementStamper.Queryable(
                 definition: definition,
                 placements: solid,
                 excluded: (placement, reason) => excluded.Add(item: (placement, reason))
             );
+            var fixedPlacements = ((fixedPart is null) ? new List<WorldPlacement>(capacity: queryable.Count) : ((List<WorldPlacement>?)null));
+            List<WorldPlacement>? responding = null;
+
+            for (var index = 0; (index < queryable.Count); index++) {
+                var placement = queryable[index];
+
+                if (Responds(placement: placement)) {
+                    (responding ??= []).Add(item: placement);
+                } else {
+                    fixedPlacements?.Add(item: placement);
+                }
+            }
 
             if (fixedPart is null) {
                 WorldPlacementStamper.EmitStatic(
                     builder: builder!,
                     definition: definition,
                     creations: definition.Creations,
-                    placements: [.. queryable.Where(predicate: static placement => !Responds(placement: placement))],
+                    placements: fixedPlacements!,
                     palettes: palettes
                 );
                 // The faces the binder and the emitter reconciled this delivery against (ReconcileDelivery runs before
@@ -803,10 +822,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 fixedPart = WorldQueryField.PartOf(builder: builder!);
             }
 
-            var responding = queryable.Where(predicate: static placement => Responds(placement: placement)).ToArray();
             SdfFieldEvaluator? respondingPart = null;
 
-            if (responding.Length > 0) {
+            if (responding is { Count: > 0 }) {
                 respondingBuilder.Clear();
                 WorldPlacementStamper.EmitStatic(builder: respondingBuilder, definition: definition, creations: definition.Creations, placements: responding, palettes: palettes);
                 respondingPart = WorldQueryField.PartOf(builder: respondingBuilder);

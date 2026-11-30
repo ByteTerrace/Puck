@@ -60,7 +60,7 @@ public static class WorldLightingText {
     // Whether a gain can be positive: a literal or any key above zero, or a binding, whose value the echo cannot know.
     private static bool MayBePositive(BindableScalar? value) => (
         (value?.Binding is not null) ||
-        (value?.AuthoredValues().Any(predicate: static number => (number > 0f)) ?? false)
+        (value?.AnyAuthoredPositive() ?? false)
     );
     private static string DescribeKeys(string? clock, int count) => ((clock is not null)
         ? string.Create(
