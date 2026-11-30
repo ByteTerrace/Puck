@@ -410,11 +410,14 @@ commands [
   (`world.debug-view`, `world.slice`) is fine in a line: a headless boot
   admits it and refuses only that line when it runs ("not available in this
   host"). Regenerate the catalog with `puck verbs` after adding or changing a
-  verb.
+  verb (it boots the debug world, so while the gallery ruling stands the
+  regeneration is owed in the hand-back, as
+  [puck-world](../puck-world/SKILL.md#contracts-that-bite) says).
 - `commands` is keyed by `name`, so each imported document authors its own
   rows. Bind one like any verb (`command: "debug.go", text: "chess"`), or run
-  `run <name> [args]`. Verify by booting the world: `help --names <prefix>`
-  lists it, and the command answers its lines' output.
+  `run <name> [args]`. In a running World (the lead's, from a verification
+  request) `help --names <prefix>` lists it, and the command answers its lines'
+  output.
 
 ## The verbs
 
@@ -439,7 +442,7 @@ puck eval <file> "<expression>"       # a compile-time value in the file's scope
   Decompile once to import one hand-written JSON document, then edit the
   `.puck`. A row a `ground`, `test`, `border`, `door` or aliased `use`
   generated is refused by name: those are written in source, never printed
-  from a document (decision P1).
+  from a document ([decision P1](../../../docs/decisions/state-and-language.md#the-language)).
 - `puck format` prints `.puck` through `PuckPrinter` (two-space indent, lines
   broken past 120 columns, no options). A list of numbers written one to a line
   prints on one line when it fits and in filled rows otherwise; strings and
@@ -479,8 +482,10 @@ source that authors it, an import's row in the import and a value read from a
 `let` in that `let`, keeping everything else as written; generated rows refuse
 by name, and simulation `state` stays as authored.
 
-After editing a world, run it (`dotnet run --project src/Puck.World -c Release
--- --world worlds/debug --devices none --exit-after-seconds 2`); verify a cartridge in a world (`rom-forge`).
+After editing a world, `puck compile <file> --validate` is the check that reads the
+tree; running it is the lead's ([puck-world](../puck-world/SKILL.md#running-it):
+a lane boots no World, and proof runs on a gallery root or a lab, never
+`worlds/debug/debug.puck`). Verify a cartridge in a world through `rom-forge`.
 
 ## Route adjacent work
 
