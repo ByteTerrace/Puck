@@ -154,6 +154,10 @@ internal sealed class SdfWorldShadows : IDisposable {
     // Assign's scratch: each view's anchor before the upload's assignment.
     private int[] m_previousAnchors = [];
     private SdfMeshShadowCascades[] m_viewReaders = [];
+    // Each view's read key as of the latest decision (ReadKeyOf) and the revision that moves when it changes
+    // (ContentRevisionOf).
+    private ulong[] m_viewReads = [];
+    private long[] m_viewRevisions = [];
     private long m_contentRevision;
     private long m_bindingRevision;
     // The upload a spare pair was last lent or given back in: spares no redraw has used for SpareKeptUploads uploads are
@@ -206,6 +210,12 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// redraw or redraws a rectangle, so a pass that samples them folds it into its signature and renders again exactly when
     /// what it would read changes.</summary>
     public long ContentRevision => m_contentRevision;
+    /// <summary>Returns the revision of what one view's pass reads of the layers: one more for every decision after which
+    /// the view reads another anchor or entry, or an entry it reads changed (as <see cref="ContentRevision"/> counts
+    /// changes), and for every release of the layers. A layer only other views read leaves it standing.</summary>
+    /// <param name="view">The view's index in <see cref="SdfFrame.Views"/>.</param>
+    /// <returns>The revision, or <see cref="ContentRevision"/> for a view no decision has seen.</returns>
+    public long ContentRevisionOf(int view) => (((view >= 0) && (view < m_viewRevisions.Length)) ? m_viewRevisions[view] : m_contentRevision);
     /// <summary>Gets the device bytes every layer and glass extinction buffer of the world's shadows holds.</summary>
     public long Bytes => m_bytes;
     /// <summary>Gets whether every entry views read stands: each has drawn its layers and owes no redraw, share, rectangle
@@ -273,6 +283,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         ReleaseSpares();
         Array.Fill(array: m_viewAnchors, value: -1);
         Array.Clear(array: m_viewReaders);
+        for (var view = 0; (view < m_viewRevisions.Length); view++) {
+            m_viewReads[view] = ReadKeyOf(view: view);
+            m_viewRevisions[view]++;
+        }
         m_decided = false;
         m_bindingRevision++;
         m_contentRevision++;
@@ -398,6 +412,8 @@ internal sealed class SdfWorldShadows : IDisposable {
         if (m_viewAnchors.Length != views) {
             Array.Resize(array: ref m_viewAnchors, newSize: views);
             Array.Resize(array: ref m_viewReaders, newSize: views);
+            Array.Resize(array: ref m_viewReads, newSize: views);
+            Array.Resize(array: ref m_viewRevisions, newSize: views);
         }
         Assign(frame: frame);
         KeepSpares();
@@ -446,7 +462,30 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             m_viewReaders[view] = readers;
         }
+        for (var view = 0; (view < views); view++) {
+            var read = ReadKeyOf(view: view);
+
+            if (read != m_viewReads[view]) {
+                m_viewReads[view] = read;
+                m_viewRevisions[view]++;
+            }
+        }
         if (changes) { m_contentRevision++; }
+    }
+    // What a view's pass reads of the layers, as of the latest decision: its anchor, and each entry it holds with that
+    // entry's revision, the distant map's among them.
+    private ulong ReadKeyOf(int view) {
+        var at = m_viewAnchors[view];
+        var key = Puck.Maths.Fnv1aHash.Create();
+
+        key.Add(value: (long)at);
+        if (at >= 0) {
+            var readers = m_viewReaders[view];
+
+            foreach (var entry in m_anchors[at].Entries) { key.Add(value: (readers.Holds(index: entry.Index) ? entry.Revision : -1L)); }
+            key.Add(value: (readers.Holds(index: SdfMeshShadowCascades.DistantEntry) ? m_distant.Revision : -1L));
+        }
+        return key.Value;
     }
     // Admits this upload's shares of the redraws the entries want: the redraws already under way, then the entries no
     // reader has seen drawn, then by anchor and entry, each share costing its entry's measured vertices over its shares
@@ -1391,8 +1430,13 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             Bind();
 
-            return (completes || (m_work.Rectangles > 0) || m_work.Optical || reallocated);
+            var changes = (completes || (m_work.Rectangles > 0) || m_work.Optical || reallocated);
+
+            if (changes) { Revision++; }
+            return changes;
         }
+        // The uploads whose work changed what the entry's receivers read (Finish), counted over its life.
+        public long Revision { get; private set; }
         // Moves the views' binding revision when the pair readers bind is replaced.
         private void Bind() {
             var read = (m_holds ? ReadPair : m_front);

@@ -192,11 +192,10 @@ public sealed class SdfTemporalHistory {
     }
     /// <summary>Records that the view's rendered inputs changed this frame (a moved pose, camera or frame value): a
     /// temporally resolved view renders one more period of samples before it stands again, or, when only draws its view
-    /// shows moved or the world's shadow layers changed, <see cref="MovedRenders"/>. The resolve keeps the rest honest per pixel: a moved pixel carries its
+    /// shows moved or the shadow layers it reads changed, <see cref="MovedRenders"/>. The resolve keeps the rest honest per pixel: a moved pixel carries its
     /// reprojected history, a disoccluded one restarts from its samples, and a still pixel whose phase changed restarts
     /// its window, so no pixel shows the draw where it stood.</summary>
-    /// <param name="moved">Whether the change was of draws the view shows, or of what the world's shadow layers hold,
-    /// alone: the camera, the frame's values, the lighting and the grid all stood.</param>
+    /// <param name="moved">Whether the change was of draws the view shows, or of the shadow layers it reads, alone: the camera, the frame's values, the lighting and the grid all stood.</param>
     /// <param name="frame">The frame the change was found in, counted by the view's owner, which a moved change measures
     /// how recently the last one came by (<see cref="RecurringSeconds"/>).</param>
     /// <param name="displayHertz">The presented frames a second the host paces the display at, or zero when it is unknown

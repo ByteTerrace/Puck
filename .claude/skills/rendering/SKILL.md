@@ -1777,9 +1777,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   change it settles again over a period (`SdfTemporalHistory.Changed`), or over
   `SdfTemporalHistory.MovedRenders` when only draws it shows moved (the views
   signature without its motion scope's revision stood, `PassSignature`'s
-  `motionless`) or only what the world's shadow layers hold changed
-  (`SdfWorldTables.ShadowContentRevision`, a caster moving in view or out of
-  it): the resolve carries each moved pixel's reprojected history,
+  `motionless`) or only the shadow layers it reads changed
+  (`SdfWorldShadows.ContentRevisionOf`, a caster moving in view or out of
+  it; a layer only other views read leaves it standing): the resolve carries each moved pixel's reprojected history,
   restarts a disoccluded one, and while `passGroup.temporalMoved` is set
   restarts the window and history of a still pixel whose phase changed past
   `SdfResolvePhaseChange` (a shadow or a body the draws carried across it), so
@@ -2597,7 +2597,10 @@ counts in `sdf.transforms`, never in `records.posed`.
   the ready buffer while readers retain the old one through the epochs. Until then the installed volume draws.
   `ForgetPublication` replaces the hit allocation state as a whole, with no owner sort or per-owner free.
   Runtime irradiance is device-owned: there is no CPU feedback mirror or full-volume upload. `RecordCommit`
-  publishes both records and previous-light history after every job of the batch completed. CPU queries read
+  publishes both records and previous-light history after every job of the batch completed, and a trace places
+  its hits in the hit cache, each as one scatter of the shared region-copy kernel
+  (`GpuBufferStridedCopy.RecordScatter`), so a job records a fixed count of commands however many probes it holds.
+  The service's overrun report names the probe job's kind (`ISdfGpuWorkClient.KindOf`). CPU queries read
   bounded cages through `SdfMeshProbeGpuWork.ReadRecords`; [mesh GI](references/mesh-gi.md) owns their pending state.
   A frame whose bake's demand measure still runs dresses what the groups hold instead of joining it
   (`SdfMeshPathBake.StandsWhileMeasuring`), and the demand points hold that frame's observation until the measure is

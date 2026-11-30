@@ -1,3 +1,5 @@
+using Puck.Abstractions.Memory;
+
 namespace Puck.Abstractions.Gpu;
 
 /// <summary>The actual rows and words a strided copy requests, including coarsened run gaps, and its host request bytes.</summary>
@@ -14,6 +16,8 @@ public sealed class GpuBufferStridedCopy : IDisposable {
     private const int RequestWords = (GpuRegion.CopyHeaderWords + (2 * GpuRegion.MaxCopyRuns));
     private readonly GpuCopyRequests m_requests;
     private readonly uint[] m_words = new uint[RequestWords];
+    // A scatter's request (RecordScatter), grown to the most rows one has copied.
+    private uint[] m_scatter = [];
     private bool m_disposed;
 
     /// <summary>Creates request buffers and reserves sets for every frame slot and independent recording.</summary>
@@ -116,6 +120,82 @@ public sealed class GpuBufferStridedCopy : IDisposable {
         var requestWords = (GpuRegion.CopyHeaderWords + (2 * runCount));
         m_requests.Record(commandBuffer: commandBuffer, destination: destination, recording: recording, request: m_words.AsSpan(0, requestWords), slot: slot, source: source);
         return new GpuBufferCopyWork(Rows: copiedRows, Words: copiedWords, RequestBytes: checked((((uint)requestWords) * sizeof(uint))));
+    }
+
+    /// <summary>Records a bit-exact scatter of rows in one dispatch: the source's row <c>i</c> to the destination's row
+    /// <c>destinationRows[i]</c>, <paramref name="rowWords"/> words each, skipping a row whose destination is negative.
+    /// Rows go to their destinations in any order; two rows that name one destination row leave either's words there.
+    /// The request holds three words a copied row, in a request buffer the slot's recording grows to fit.</summary>
+    /// <param name="commandBuffer">The recording command buffer.</param>
+    /// <param name="slot">A frame slot whose previous users have retired.</param>
+    /// <param name="recording">An independent recording within the slot, used at most once per submission.</param>
+    /// <param name="source">The source storage buffer.</param>
+    /// <param name="destination">The destination storage buffer; distinct from <paramref name="source"/>.</param>
+    /// <param name="destinationRows">The destination row of each source row, in source row order; negative for none.</param>
+    /// <param name="rowWords">The uint words copied from each row; positive.</param>
+    /// <param name="sourceStrideWords">The source row stride in uint words; at least <paramref name="rowWords"/>.</param>
+    /// <param name="destinationStrideWords">The destination row stride in uint words; at least <paramref name="rowWords"/>.</param>
+    /// <param name="sourceBaseWord">The source's first row word.</param>
+    /// <param name="destinationBaseWord">The destination's first row word.</param>
+    /// <returns>The copied rows and words and the host request bytes, zero for no work.</returns>
+    /// <exception cref="ObjectDisposedException">The copy was disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="destination"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="rowWords"/> is zero, a stride is less than it, a row
+    /// lies past its buffer or the copy kernel's word range, or <paramref name="slot"/> or <paramref name="recording"/> is
+    /// out of range.</exception>
+    /// <exception cref="ArgumentException"><paramref name="source"/> and <paramref name="destination"/> are one buffer.</exception>
+    public GpuBufferCopyWork RecordScatter(nint commandBuffer, int slot, int recording, IGpuBuffer source, IGpuBuffer destination,
+        ReadOnlySpan<int> destinationRows, uint rowWords, uint sourceStrideWords, uint destinationStrideWords,
+        uint sourceBaseWord = 0, uint destinationBaseWord = 0) {
+        ObjectDisposedException.ThrowIf(m_disposed, this);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentOutOfRangeException.ThrowIfZero(rowWords);
+        ArgumentOutOfRangeException.ThrowIfLessThan(sourceStrideWords, rowWords);
+        ArgumentOutOfRangeException.ThrowIfLessThan(destinationStrideWords, rowWords);
+        _ = m_requests.RequestOf(slot: slot, recording: recording);
+        if (ReferenceEquals(objA: source, objB: destination)) { throw new ArgumentException(message: "A scatter requires distinct source and destination storage.", paramName: nameof(destination)); }
+
+        var runs = 0;
+
+        foreach (var row in destinationRows) { runs += ((row >= 0) ? 1 : 0); }
+        if (runs == 0) { return default; }
+
+        var words = checked(GpuRegion.CopyHeaderWords + (3 * runs));
+
+        ArrayCapacity.EnsureLength(ref m_scatter, words);
+
+        var sources = (GpuRegion.CopyHeaderWords + (2 * runs));
+        var run = 0;
+        var copied = 0U;
+        var lastRow = 0;
+
+        // Gather mode with each row a run: its destination word and first thread, then its source word.
+        for (var row = 0; (row < destinationRows.Length); row++) {
+            var to = destinationRows[row];
+
+            if (to < 0) { continue; }
+            lastRow = Math.Max(val1: lastRow, val2: to);
+            m_scatter[(GpuRegion.CopyHeaderWords + (2 * run))] = checked(((uint)to) * destinationStrideWords);
+            m_scatter[(GpuRegion.CopyHeaderWords + (2 * run) + 1)] = copied;
+            m_scatter[(sources + run)] = checked(((uint)row) * sourceStrideWords);
+            copied = checked(copied + rowWords);
+            run++;
+        }
+        if (copied > (GpuRegion.MaxByteCount / sizeof(uint))) {
+            throw new ArgumentOutOfRangeException(paramName: nameof(destinationRows), message: "The scatter exceeds the shared copy kernel's word domain.");
+        }
+        RequireExtent(source, sourceBaseWord, sourceStrideWords, rowWords, ((uint)destinationRows.Length));
+        RequireExtent(destination, destinationBaseWord, destinationStrideWords, rowWords, (((uint)lastRow) + 1U));
+        m_scatter[0] = copied;
+        m_scatter[1] = ((uint)runs);
+        m_scatter[2] = sourceBaseWord;
+        m_scatter[3] = destinationBaseWord;
+        m_scatter[4] = 0U;
+        m_scatter[5] = GpuRegion.CopyGatherMode;
+        m_scatter[6] = 0U;
+        m_requests.Record(commandBuffer: commandBuffer, destination: destination, recording: recording, request: m_scatter.AsSpan(0, words), slot: slot, source: source);
+        return new GpuBufferCopyWork(Rows: ((uint)runs), Words: copied, RequestBytes: checked(((uint)words) * sizeof(uint)));
     }
 
     private static void RequireExtent(IGpuBuffer buffer, uint baseWord, uint stride, uint width, uint rowEnd) {

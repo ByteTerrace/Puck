@@ -46,7 +46,8 @@ public sealed partial class SdfWorldTables {
     /// selects: the shared frame tables and the shadow handoff controls, then the pools of the presentation's mesh region
     /// (<see cref="SdfMeshRegionStore.DescriptorPools"/>), which the first tables attached to it create. Construction
     /// creates these, the strided history-copy pool and the pools of the shadow entries the world cannot shadow without,
-    /// and the residency the mesh bake's and the probe trace's background work pools, so no later frame, the first to draw
+    /// and the residency the mesh bake's and the probe trace's background work pools (its scatters' copy pool among them),
+    /// so no later frame, the first to draw
     /// a mesh or a shadow or a growing program included, takes a descriptor range; a later shadow anchor is made only
     /// where the heaps admit it then.</summary>
     public static GpuDescriptorPoolSizes[] DescriptorPools => [
@@ -57,6 +58,7 @@ public sealed partial class SdfWorldTables {
         .. ShadowPoolSizes,
         SdfMeshBakeGpuWork.PoolSizes,
         SdfMeshProbeGpuWork.PoolSizes,
+        GpuBufferStridedCopy.PoolSizes(frameSlotCount: SdfGpuWork.SlotCount, recordingCount: SdfMeshProbeGpuWork.ScatterRecordings),
     ];
     /// <summary>Returns every descriptor pool the tables create on a device: <see cref="DescriptorPools"/>, then the probe
     /// trace's ray-query pool on a device that runs the probe kernels' ray-query variants
