@@ -7,9 +7,11 @@
 // A record's words are read through sdfMeshRecordWord (sdf-mesh-records.hlsli) and a mesh's own words through
 // sdfMeshWord (sdf-mesh-words.hlsli). A draw's placement passes through sdfMeshPoseOf, which poses a draw riding its frame
 // slot from the slot's row and any other from the matrix its record holds. Every read of a vertex's position or normal
-// passes through sdfMeshWorldPosition, sdfMeshWorldNormal or, for the previous frame, sdfMeshPreviousPosition, which
-// displace a displaced draw (sdfMeshDisplaced: a height field's heights, a sheet's node offsets), so every pass sees one
-// surface.
+// passes through sdfMeshWorldPosition, sdfMeshWorldNormal or, for the previous frame, sdfMeshPreviousPosition, so every
+// pass sees one surface: a skinned or displaced draw's current vertices (sdfMeshDisplaced: a height field's heights, a
+// sheet's node offsets) are posed once an upload into the posed vertices (sdfMeshDeformedVertexOf, which the pose
+// kernel runs), and every reader fetches them there. The includer's interface declares the pose table and the posed
+// vertices, sdfMeshPoseTable and sdfMeshPosed, beside the tables above.
 #ifndef SDF_MESH_HLSLI
 #define SDF_MESH_HLSLI
 #include "../field/sdf-quaternion.hlsli"
@@ -113,10 +115,14 @@ int sdfMeshRasterMaterial(uint draw, uint triangleIndex) {
 // for this view alone; every other slot, and every slot of a view with no overlay (a zero count), reads its own row. A
 // negative slot (SDF_TRANSFORM_SLOT_NONE) wraps far past any range and reads as itself. Every reader of a mesh vertex's
 // slots (sdfMeshSkinSlotsOf, sdfMeshPoseOf, sdfMeshPreviousPoseOf) and of a hit's shading frame (sdfMeshHitFrameSlot,
-// sdfMeshSurfaceNormal) goes through it.
+// sdfMeshSurfaceNormal) goes through it. The overlay is SDF_POSE_OVERLAY: the pass block's, or the pose set's in the pose
+// kernel (sdf-mesh-pose.comp.hlsl), whose fourth word is the first vertex of the set posed through it.
+#ifndef SDF_POSE_OVERLAY
+#define SDF_POSE_OVERLAY passGroup.poseOverlay
+#endif
 uint sdfViewPoseSlot(uint slot) {
-    uint offset = (slot - passGroup.poseOverlay.x);
-    return ((offset < passGroup.poseOverlay.y) ? (passGroup.poseOverlay.z + offset) : slot);
+    uint offset = (slot - SDF_POSE_OVERLAY.x);
+    return ((offset < SDF_POSE_OVERLAY.y) ? (SDF_POSE_OVERLAY.z + offset) : slot);
 }
 // A draw's placement before its carry: the rows an object-space point goes through (x * basis + origin, the row-vector
 // convention), and the rows an object-space normal goes through (the inverse transpose of the basis, up to a positive
@@ -393,18 +399,47 @@ float3 sdfMeshDisplaced(uint record, float3 p, bool previous, inout float3 norma
     return sdfMeshHeightDisplaced(entry, p, previous, normal);
 }
 #include "sdf-mesh-skin.hlsli"
-// The world position and normal of a draw's vertex `vertex` (sdfMeshWorldVertex takes an index `k` and reads the vertex
-// it names): displaced by a height field's heights (sdfMeshDisplaced), skinned under its members' slots in this frame
-// (sdfMeshSkinCurrent), then under the draw's pose in this view (sdfMeshPoseOf: its basis and origin, the normal through
-// its normal rows), and its portal carry. The normal is meaningful only for a mesh that carries normals.
-void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out float3 normal) {
+// A draw's object-space point and normal under its pose in this view (sdfMeshPoseOf: its basis and origin, the normal
+// through its normal rows), then its portal carry.
+void sdfMeshPlaced(uint record, SdfMeshPose pose, float3 object, float3 objectNormal, out float3 position, out float3 normal) {
+    position = sdfMeshCarryPoint(record, mul(object, pose.basis) + pose.origin);
+    normal = sdfMeshCarryDirection(record, mul(objectNormal, pose.normals));
+}
+// The world position and normal of a draw's vertex `vertex` as the pose kernel poses it (sdf-mesh-pose.comp.hlsl):
+// displaced by a height field's heights (sdfMeshDisplaced), skinned under its members' slots in this frame
+// (sdfMeshSkinCurrent), then placed (sdfMeshPlaced). The normal is meaningful only for a mesh that carries normals.
+void sdfMeshDeformedVertexOf(uint record, uint vertex, out float3 position, out float3 normal) {
     SdfMeshPose pose = sdfMeshPoseOf(record);
     uint section = sdfMeshVertexSection(record);
     normal = sdfMeshVertexNormal(section, vertex);
     float3 object = sdfMeshDisplaced(record, sdfMeshVertexPosition(section, vertex), false, normal);
     object = sdfMeshSkinCurrent(record, vertex, object, normal, sdfMeshPoseScale(pose));
-    position = sdfMeshCarryPoint(record, mul(object, pose.basis) + pose.origin);
-    normal = sdfMeshCarryDirection(record, mul(normal, pose.normals));
+    sdfMeshPlaced(record, pose, object, normal, position, normal);
+}
+// The first of a draw's vertices in a pose set of the posed vertices, or SDF_MESH_UNPOSED for a rigid draw
+// (SdfMeshPosed's pose table, one word a staged draw).
+uint sdfMeshPosedFirst(uint record) {
+    return sdfMeshPoseTable[record / SDF_MESH_DRAW_WORDS];
+}
+// The world position and normal of a draw's vertex `vertex` (sdfMeshWorldVertex takes an index `k` and reads the vertex
+// it names), as sdfMeshDeformedVertexOf answers: a posed draw's (a skin or a displacement) is fetched from the posed
+// vertices this view's pose set holds (SDF_POSE_OVERLAY.w), which the frame's upload posed through this view's overlay;
+// a rigid draw's is placed here.
+void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out float3 normal) {
+    uint first = sdfMeshPosedFirst(record);
+
+    if (first != SDF_MESH_UNPOSED) {
+        uint element = (2u * ((SDF_POSE_OVERLAY.w + first) + vertex));
+        uint2 low = sdfMeshPosed[element];
+        uint2 high = sdfMeshPosed[element + 1u];
+
+        position = asfloat(uint3(low, high.x));
+        normal = sdfOctUnpackSigned16(high.y, SDF_MESH_VERTEX_NORMAL_SCALE);
+        return;
+    }
+
+    uint section = sdfMeshVertexSection(record);
+    sdfMeshPlaced(record, sdfMeshPoseOf(record), sdfMeshVertexPosition(section, vertex), sdfMeshVertexNormal(section, vertex), position, normal);
 }
 void sdfMeshWorldVertex(uint record, uint k, out float3 position, out float3 normal) {
     sdfMeshWorldVertexOf(record, sdfMeshIndexAt(record, k), position, normal);

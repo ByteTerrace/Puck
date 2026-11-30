@@ -89,12 +89,6 @@ internal sealed class SdfWorldShadows : IDisposable {
     private const int OpticalKind = 1;
     private const int FirstRectangleKind = 2;
     private const int Kinds = (FirstRectangleKind + MaxRectangles);
-    // The buffers a mesh set binds and those the selection kernel's sets add (SdfWorldPassRecorder lays them alike).
-    private const int MeshSetBuffers = 8;
-    private const int MeshSetCounters = 2;
-    private const int MeshSetVisibility = 3;
-    private const int MeshSetGlassSums = 4;
-    private const int MeshSetOcclusionBuffers = 6;
     private const int OcclusionSets = 2;
     // The phase the selection emits glass extinction draws into (SdfKernelInterfaces.MeshShadowPhases).
     private const int GlassPhase = 4;
@@ -1187,20 +1181,20 @@ internal sealed class SdfWorldShadows : IDisposable {
                     m_blocks[kind][slot] = block;
                     m_meshSets[kind][slot] = gpu.Bindings.AllocateSet(descriptorSetLayoutHandle: meshLayout, name: owner.Name(part: Part, detail: $"mesh group {kind}", index: slot), poolHandle: m_pool);
                     gpu.Bindings.WriteConstantBuffer(arrayElement: 0, binding: 0, bufferHandle: block.BufferHandle, bufferSize: block.SizeBytes, descriptorSetHandle: m_meshSets[kind][slot]);
-                    m_meshSetBuffers[kind][slot] = new IGpuBuffer?[MeshSetBuffers];
-                    m_meshSetOcclusion[kind][slot] = new IGpuBuffer?[MeshSetOcclusionBuffers];
+                    m_meshSetBuffers[kind][slot] = new IGpuBuffer?[SdfWorldTables.MeshSetBuffers];
+                    m_meshSetOcclusion[kind][slot] = new IGpuBuffer?[SdfWorldTables.MeshSetOcclusionBuffers];
                     for (var phase = 0; (phase < OcclusionSets); phase++) {
                         var at = OcclusionSetOf(kind: kind, slot: slot, phase: phase);
 
                         m_occlusionSets[at] = [gpu.Bindings.AllocateSet(descriptorSetLayoutHandle: occlusionLayout, name: owner.Name(part: Part, detail: $"occlusion group {kind}.{phase}", index: slot), poolHandle: m_pool)];
                         gpu.Bindings.WriteConstantBuffer(arrayElement: 0, binding: 0, bufferHandle: block.BufferHandle, bufferSize: block.SizeBytes, descriptorSetHandle: m_occlusionSets[at][0]);
-                        m_occlusionSetBuffers[at] = new IGpuBuffer?[MeshSetBuffers + MeshSetOcclusionBuffers];
+                        m_occlusionSetBuffers[at] = new IGpuBuffer?[SdfWorldTables.MeshSetBuffers + SdfWorldTables.MeshSetOcclusionBuffers];
                     }
                     if (kind == OpticalKind) {
                         m_glassSets[slot] = gpu.Bindings.AllocateSet(descriptorSetLayoutHandle: meshLayout, name: owner.Name(part: Part, detail: "glass group", index: slot), poolHandle: m_pool);
                         gpu.Bindings.WriteConstantBuffer(arrayElement: 0, binding: 0, bufferHandle: block.BufferHandle, bufferSize: block.SizeBytes, descriptorSetHandle: m_glassSets[slot]);
-                        m_glassSetBuffers[slot] = new IGpuBuffer?[MeshSetBuffers];
-                        m_glassSetOcclusion[slot] = new IGpuBuffer?[MeshSetOcclusionBuffers];
+                        m_glassSetBuffers[slot] = new IGpuBuffer?[SdfWorldTables.MeshSetBuffers];
+                        m_glassSetOcclusion[slot] = new IGpuBuffer?[SdfWorldTables.MeshSetOcclusionBuffers];
                     }
                 }
             }
@@ -1797,9 +1791,9 @@ internal sealed class SdfWorldShadows : IDisposable {
             var bound = m_meshSetBuffers[kind][slot];
 
             tables.WriteMeshTables(bound: bound, set: set, slot: tables.CurrentSlot);
-            tables.WriteMeshWorkCounters(bound: ref bound[MeshSetCounters], counters: m_owner.m_counters, set: set);
-            tables.WriteMeshBuffer(bound: ref bound[MeshSetVisibility], buffer: tables.DummyBuffer, member: SdfWorldPackage.VisibilityRecords, set: set);
-            tables.WriteMeshAccumulation(bound: ref bound[MeshSetGlassSums], buffer: tables.DummyBuffer, set: set);
+            tables.WriteMeshWorkCounters(bound: ref bound[SdfWorldTables.MeshSetCounters], counters: m_owner.m_counters, set: set);
+            tables.WriteMeshBuffer(bound: ref bound[SdfWorldTables.MeshSetVisibility], buffer: tables.DummyBuffer, member: SdfWorldPackage.VisibilityRecords, set: set);
+            tables.WriteMeshAccumulation(bound: ref bound[SdfWorldTables.MeshSetGlassSums], buffer: tables.DummyBuffer, set: set);
             SdfMeshOcclusion.Unbind(bound: m_meshSetOcclusion[kind][slot], boundTarget: ref m_meshSetTargets[kind][slot], first: 0, set: set, tables: tables);
             selection.Stage(tables: tables, count: count, width: (uint)m_texels, height: (uint)m_texels, slot: slot, cull: in cull, detail: in detail, held: tables.HoldsFrame,
                 glass: false, occlude: false, audience: m_owner.m_casterAudience, splitExit: true, motion: motion, slice: share, slices: slices, tag: tag);
@@ -1810,10 +1804,10 @@ internal sealed class SdfWorldShadows : IDisposable {
                 var occlusionBound = m_occlusionSetBuffers[at];
 
                 tables.WriteMeshTables(bound: occlusionBound, set: occlusionSet, slot: tables.CurrentSlot);
-                tables.WriteMeshWorkCounters(bound: ref occlusionBound[MeshSetCounters], counters: m_owner.m_counters, set: occlusionSet);
-                tables.WriteMeshBuffer(bound: ref occlusionBound[MeshSetVisibility], buffer: tables.DummyBuffer, member: SdfWorldPackage.VisibilityRecords, set: occlusionSet);
-                tables.WriteMeshAccumulation(bound: ref occlusionBound[MeshSetGlassSums], buffer: (((phase == 0) ? optical : null) ?? tables.DummyBuffer), set: occlusionSet);
-                selection.Bind(bound: occlusionBound, boundTarget: ref m_occlusionSetTargets[at], first: MeshSetBuffers, set: occlusionSet, tables: tables, target: tables.SampledFiller.ImageViewHandle);
+                tables.WriteMeshWorkCounters(bound: ref occlusionBound[SdfWorldTables.MeshSetCounters], counters: m_owner.m_counters, set: occlusionSet);
+                tables.WriteMeshBuffer(bound: ref occlusionBound[SdfWorldTables.MeshSetVisibility], buffer: tables.DummyBuffer, member: SdfWorldPackage.VisibilityRecords, set: occlusionSet);
+                tables.WriteMeshAccumulation(bound: ref occlusionBound[SdfWorldTables.MeshSetGlassSums], buffer: (((phase == 0) ? optical : null) ?? tables.DummyBuffer), set: occlusionSet);
+                selection.Bind(bound: occlusionBound, boundTarget: ref m_occlusionSetTargets[at], first: SdfWorldTables.MeshSetBuffers, set: occlusionSet, tables: tables, target: tables.SampledFiller.ImageViewHandle);
             }
         }
         // Clears an entry's glass extinction and draws every glass draw's into it against a pair's final depth, which the
@@ -1846,9 +1840,9 @@ internal sealed class SdfWorldShadows : IDisposable {
                 destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: (GpuStage.FragmentShader | GpuStage.ComputeShader));
 
             tables.WriteMeshTables(bound: bound, set: glassSet, slot: tables.CurrentSlot);
-            tables.WriteMeshWorkCounters(bound: ref bound[MeshSetCounters], counters: m_owner.m_counters, set: glassSet);
-            tables.WriteMeshBuffer(bound: ref bound[MeshSetVisibility], buffer: tables.DummyBuffer, member: SdfWorldPackage.VisibilityRecords, set: glassSet);
-            tables.WriteMeshAccumulation(bound: ref bound[MeshSetGlassSums], buffer: optical, set: glassSet);
+            tables.WriteMeshWorkCounters(bound: ref bound[SdfWorldTables.MeshSetCounters], counters: m_owner.m_counters, set: glassSet);
+            tables.WriteMeshBuffer(bound: ref bound[SdfWorldTables.MeshSetVisibility], buffer: tables.DummyBuffer, member: SdfWorldPackage.VisibilityRecords, set: glassSet);
+            tables.WriteMeshAccumulation(bound: ref bound[SdfWorldTables.MeshSetGlassSums], buffer: optical, set: glassSet);
             SdfMeshOcclusion.Unbind(bound: m_glassSetOcclusion[slot], boundTarget: ref m_glassSetTargets[slot], first: 0, set: glassSet, tables: tables);
             tables.WriteMeshTarget(bound: ref m_glassSetTargets[slot], set: glassSet, view: pair.Depth.Image.ImageViewHandle);
             selection.BindDraws(tables: tables, set: glassSet, bound: m_glassSetOcclusion[slot]);

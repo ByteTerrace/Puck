@@ -75,8 +75,6 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     return list;
 }
 #else
-// The scans run in the tile's group memory past the cluster lists (sdf-views-tile.hlsli).
-PUCK_DEFINE_GROUP_SCAN(sdfViewsGroupScan, sdfViewsTile, SDF_VIEWS_LIGHT_SCAN_BASE, SDF_VIEWS_TILE_LANES)
 
 // The tile's nearest and farthest hit distance, each the bits of a non-negative float.
 groupshared uint sdfViewsLightDepths[2];
@@ -141,8 +139,15 @@ bool sdfViewsTileOccludesTraced(uint lightIndex) {
     return false;
 }
 
+// The near list's and the far list's counts, which every light the tile keeps adds to (sdfViewsListAppend): each wave
+// appends its kept lights of a chunk with one atomic and no barrier, in no fixed order, and the lists are sorted once
+// built (sdfClusterLightsSort), so a list that holds every light it keeps is the same whatever order its lights came in.
+// A list keeps at most SDF_MAX_CLUSTER_LIGHTS, and past that, which ones it keeps follows the waves' order.
+groupshared uint sdfViewsListCounts[2];
+PUCK_DEFINE_GROUP_APPEND(sdfViewsListAppend, sdfViewsListCounts)
+
 void sdfViewsAppendClusterCells(uint lane, SdfLightGridInfo grid, uint lightLimit, float3 boxLow, float3 boxHigh,
-    float floorNits, uint clusterBase, inout uint clusterCount) {
+    float floorNits, uint list) {
     uint3 queryLow = sdfLightGridCellOf(grid, boxLow);
     uint3 queryHigh = sdfLightGridCellOf(grid, boxHigh);
 
@@ -177,13 +182,11 @@ void sdfViewsAppendClusterCells(uint lane, SdfLightGridInfo grid, uint lightLimi
                     }
                 }
 
-                uint chunkCount;
-                uint rank = sdfViewsGroupScan(lane, (keep ? 1u : 0u), chunkCount);
+                uint slot = sdfViewsListAppend(list, keep);
 
-                if (keep && ((clusterCount + rank) < SDF_MAX_CLUSTER_LIGHTS)) {
-                    SDF_CLUSTER_LIGHTS_BUFFER[clusterBase + (clusterCount + rank)] = encoded;
+                if (keep && (slot < SDF_MAX_CLUSTER_LIGHTS)) {
+                    SDF_CLUSTER_LIGHTS_BUFFER[(list * SDF_MAX_CLUSTER_LIGHTS) + slot] = encoded;
                 }
-                clusterCount += chunkCount;
             }
         }
     }
@@ -292,6 +295,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     }
     if (lane < 2u) {
         sdfViewsLightDepths[lane] = ((lane == 0u) ? 0xFFFFFFFFu : 0u);
+        sdfViewsListCounts[lane] = 0u;
     }
     if (lane == 0u) {
         sdfViewsLightReceived = asuint(3.0e38);
@@ -444,27 +448,26 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
                 }
             }
 
-            uint packedTotal;
-            uint packedRank = sdfViewsGroupScan(lane, puckPackScanPair((keepNear ? 1u : 0u), (keepFar ? 1u : 0u)), packedTotal);
-            uint nearRank = puckUnpackScanLow(packedRank);
-            uint farRank = puckUnpackScanHigh(packedRank);
+            uint nearSlot = sdfViewsListAppend(0u, keepNear);
+            uint farSlot = sdfViewsListAppend(1u, keepFar);
 
-            if (keepNear && ((nearCount + nearRank) < SDF_MAX_CLUSTER_LIGHTS)) {
-                SDF_CLUSTER_LIGHTS_BUFFER[nearCount + nearRank] = encoded;
+            if (keepNear && (nearSlot < SDF_MAX_CLUSTER_LIGHTS)) {
+                SDF_CLUSTER_LIGHTS_BUFFER[nearSlot] = encoded;
             }
-            if (keepFar && ((farCount + farRank) < SDF_MAX_CLUSTER_LIGHTS)) {
-                SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + (farCount + farRank)] = encoded;
+            if (keepFar && (farSlot < SDF_MAX_CLUSTER_LIGHTS)) {
+                SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farSlot] = encoded;
             }
-            nearCount += puckUnpackScanLow(packedTotal);
-            farCount += puckUnpackScanHigh(packedTotal);
         }
 
         if (nearHeld) {
-            sdfViewsAppendClusterCells(lane, grid, lightLimit, nearLow, nearHigh, floorNits, 0u, nearCount);
+            sdfViewsAppendClusterCells(lane, grid, lightLimit, nearLow, nearHigh, floorNits, 0u);
         }
         if (farHeld) {
-            sdfViewsAppendClusterCells(lane, grid, lightLimit, farLow, farHigh, floorNits, SDF_MAX_CLUSTER_LIGHTS, farCount);
+            sdfViewsAppendClusterCells(lane, grid, lightLimit, farLow, farHigh, floorNits, 1u);
         }
+        GroupMemoryBarrierWithGroupSync();
+        nearCount = sdfViewsListCounts[0];
+        farCount = sdfViewsListCounts[1];
     }
 
     uint nearBuffered = min(nearCount, SDF_MAX_CLUSTER_LIGHTS);

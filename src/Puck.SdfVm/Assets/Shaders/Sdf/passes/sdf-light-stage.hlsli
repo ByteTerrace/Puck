@@ -118,7 +118,6 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
         // coverage, which the light walk answers through (sdfShadowRoleAnswer); with shadows off every light takes the
         // probes' answer. A screen on standby can read the primary shadow role.
         float4 shadowVisibility = float4(1.0, 1.0, 1.0, 1.0);
-        float3 keyDirection = worldKeyDirection();
         bool cascaded = ((passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled());
 
         if (cascaded) {
@@ -129,7 +128,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // The sentinel never indexes the material table. A missing picture contributes zero light, and the
             // authored standby finish supplies the display-referred face.
             float4 standby = passGroup.screenStandby;
-            float keyDiffuse = (max(dot(normal, keyDirection), 0.0) * lerp(1.0, shadowVisibility.x, shadowVisibility.z));
+            float keyDiffuse = (max(dot(normal, worldKeyDirection()), 0.0) * lerp(1.0, shadowVisibility.x, shadowVisibility.z));
             color = (standby.rgb * lerp(1.0, keyDiffuse, standby.a) / max(passGroup.exposure, 1.0e-12));
         } else {
             float3 layerPoint;
@@ -281,7 +280,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // Authored fill is the indirect-off look: a share of the key light's luminance on a white surface, where no
             // indirect light is applied. It never adds a second approximation to the volume's light.
             if (passGroup.indirectApply.w <= 0.0) {
-                float fill = 1.0 - max(dot(normal, keyDirection), 0.0);
+                // Read here, after the light walk, rather than held across it: the walk is where this stage's live
+                // state peaks.
+                float fill = 1.0 - max(dot(normal, worldKeyDirection()), 0.0);
                 color += shadeMaterial.albedo * shadeMaterial.fill * worldKeyRadiance() * fill * ambientLight * diffuseShare;
             }
 

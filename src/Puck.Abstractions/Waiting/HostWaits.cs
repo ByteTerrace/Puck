@@ -314,6 +314,9 @@ public static class HostWaits {
     /// counted since the thread first served: a host that reads it each iteration splits its pacer's wait into the
     /// services' work and the sleep. Zero for a thread that serves nothing.</summary>
     public static long ServicedTicks => (CurrentSlot?.Served?.ServicedTicks ?? 0L);
+    /// <summary>Gets how many services are registered on the calling thread (<see cref="Serve"/>): each one keeps what its
+    /// owner captured alive until it is disposed, since the thread's registry lives as long as the process.</summary>
+    public static int RegisteredServices => (CurrentSlot?.Served?.Count ?? 0);
     /// <summary>Gets the most any registered service has finished past the deadline its run was handed, over every
     /// serving thread: a service must decline or split its work to fit the time it is handed (<see cref="Serve"/>), so a
     /// value above zero names a defect, and the reason says whose.</summary>

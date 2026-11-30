@@ -279,19 +279,12 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
             if (planReady) {
                 float3 rigidBasePosition = worldPosition;
                 int rigidSlot = SDF_TRANSFORM_SLOT_NONE;
-#ifdef SDF_FIELD_DUAL
-                // A rigid chain's Jacobian is a rotation: the slot's, then each leaf's own.
-                float3x3 rigidBaseJacobian = SDF_DUAL_IDENTITY;
-#endif
 
 #ifdef SDF_DYNAMIC_TRANSFORMS
                 if (plan.z != SDF_TRANSFORM_SLOT_STATIC_WORD) {
                     uint dynamicSlot = (uint)SDF_TRANSFORM_SLOT_UNPACK(plan.z);
                     rigidSlot = (int)dynamicSlot;
                     rigidBasePosition = sdfWorldPointInSlot(worldPosition, dynamicSlot, dynamicRoot);
-#ifdef SDF_FIELD_DUAL
-                    rigidBaseJacobian = sdfdRotateJacobian(SDF_DUAL_IDENTITY, sdfDynamicTransformRow(3u * dynamicSlot + 1u));
-#endif
                 }
 #endif
 
@@ -326,7 +319,9 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 
 
 #ifdef SDF_FIELD_DUAL
-                    SdfDual3 rigidPoint = sdfdMake(rigidBasePosition, rigidBaseJacobian);
+                    // The leaf's chain runs from its base point as its own variable; the slot's rotation, the base
+                    // point's Jacobian over the world point, applies once to the shape's gradient (the chain rule).
+                    SdfDual3 rigidPoint = sdfdSeed(rigidBasePosition);
 
                     if (folded) {
                         rigidPoint = sdfRigidFoldPoint(rigidPoint, (leafOffset + 3u), dataOffset);
@@ -341,6 +336,11 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     float4 shapeData0 = sdfFieldData(dataOffset, shapeIndex, 0u);
                     float4 shapeData1 = sdfFieldData(dataOffset, shapeIndex, 1u);
                     SdfDual candidate = evaluateShape(SDF_INSTRUCTION_SHAPE(shapeHeader), rigidPoint, shapeData0, shapeData1);
+#ifdef SDF_DYNAMIC_TRANSFORMS
+                    if (rigidSlot != SDF_TRANSFORM_SLOT_NONE) {
+                        candidate.d = sdfdRotateGradient(candidate.d, sdfDynamicTransformRow(3u * (uint)rigidSlot + 1u));
+                    }
+#endif
 #else
                     float3 leafBasePosition = rigidBasePosition;
 

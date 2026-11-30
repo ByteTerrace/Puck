@@ -4,7 +4,7 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// The work the cadence does to decide whether a pass stands, process-wide: the pass signatures read
-/// (<see cref="SdfWorldTables.PassSignature"/>, <see cref="SdfWorldTables.ViewSignature"/>), the pass blocks written
+/// (<see cref="SdfWorldTables.PassSignature(SdfFrame, int, string, long, long)"/>, <see cref="SdfWorldTables.ViewSignature"/>), the pass blocks written
 /// (<see cref="SdfFrameBlock.Write"/>) and the shadow cascade sets fitted (<see cref="SdfMeshShadowCascades.Fit"/>). Over
 /// the same frames, <c>blocks</c> and <c>fits</c> against <c>signatures</c> is how much of each signature's input was
 /// built again rather than read. Counts of work, never compared with a wall clock.
@@ -60,6 +60,11 @@ public static class SdfCadenceWork {
     /// <summary>The resident screen slots that took no face light because the lights table was full, summed over every
     /// pack: each shows its picture but lights nothing.</summary>
     public static readonly WorkKind FaceLightsDropped = new(name: "sdf.screens.face-lights-dropped", unit: "lights", workClass: WorkClass.Pacing);
-    /// <summary>Gets the process's cadence and screen-slot counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.cadence", kinds: [Signatures, Forced, Resampled, Blocks, Fits, LightSelections, Scopes, ScopesMet, ScopesLit, ScopeUnbounded, ScopeCulls, ScopeChanges, ScopeTests, ScreenSlotClaims, ScreenSlotReleases, ScreensResident, ScreensDegraded, FaceLights, FaceLightsDropped]);
+    /// <summary>Counts the pose kernel's dispatches an upload recorded, one for each pose set.</summary>
+    public static readonly WorkKind PoseDispatches = new(name: "sdf.pose.dispatches", unit: "dispatches", workClass: WorkClass.Pacing);
+    /// <summary>Counts the pose dispatches an upload skipped because everything the kernel reads stood as the ring slot's
+    /// posed vertices were last posed from it (<see cref="SdfPoseStanding"/>).</summary>
+    public static readonly WorkKind PoseStood = new(name: "sdf.pose.stood", unit: "dispatches", workClass: WorkClass.Pacing);
+    /// <summary>Gets the process's cadence, screen-slot and pose-dispatch counts.</summary>
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.cadence", kinds: [Signatures, Forced, Resampled, Blocks, Fits, LightSelections, Scopes, ScopesMet, ScopesLit, ScopeUnbounded, ScopeCulls, ScopeChanges, ScopeTests, ScreenSlotClaims, ScreenSlotReleases, ScreensResident, ScreensDegraded, FaceLights, FaceLightsDropped, PoseDispatches, PoseStood]);
 }

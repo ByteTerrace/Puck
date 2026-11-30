@@ -154,15 +154,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // raster part).
     private readonly IGpuBuffer?[][] m_meshSetBuffers = [];
 
-    private const int MeshSetBuffers = 9;
-    private const int MeshSetCounters = 2;
-    private const int MeshSetGlassSums = 4;
-    private const int MeshSetGlassTiles = 8;
     // The glass raster pass's outputs by position (SdfWorldPackage.WithGlass): the glass sums, then the glass tiles.
     private const int GlassSumsOutput = 0;
     private const int GlassTilesOutput = 1;
-    private const int MeshSetOcclusionBuffers = 6;
-    private const int MeshSetVisibility = 3;
     private const int OcclusionSetsPerMesh = 2;
 
     private readonly IReadOnlyList<IGpuImage> m_meshTargets = [];
@@ -300,12 +294,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             for (var set = 0; (set < sets); set++) {
                 var slot = (set / SdfWorldTables.FrameRingSize);
 
-                m_meshSetBuffers[set] = new IGpuBuffer?[MeshSetBuffers];
-                m_meshSetOcclusion[set] = new IGpuBuffer?[MeshSetOcclusionBuffers];
+                m_meshSetBuffers[set] = new IGpuBuffer?[SdfWorldTables.MeshSetBuffers];
+                m_meshSetOcclusion[set] = new IGpuBuffer?[SdfWorldTables.MeshSetOcclusionBuffers];
                 for (var phase = 0; (phase < OcclusionSetsPerMesh); phase++) {
                     var occlusionSet = ((set * OcclusionSetsPerMesh) + phase);
 
-                    m_occlusionSetBuffers[occlusionSet] = new IGpuBuffer?[(MeshSetBuffers + MeshSetOcclusionBuffers)];
+                    m_occlusionSetBuffers[occlusionSet] = new IGpuBuffer?[(SdfWorldTables.MeshSetBuffers + SdfWorldTables.MeshSetOcclusionBuffers)];
                     m_occlusionSets[occlusionSet] = bindings.AllocateSet(
                         descriptorSetLayoutHandle: tables.OcclusionPipeline.GroupLayoutHandles[((int)ShaderInterfaceGroup.Pass)],
                         name: new GpuObjectName(
@@ -564,7 +558,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
         m_owner.ScreenWindowsOf(residency: residency, tables: tables, view: view, windows: windows);
         SdfFrameBlock.WriteScreenWindows(block: recording.PassBlock, windows: windows);
-        SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal);
+        SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, moved: temporal.Moving);
         SdfFrameBlock.WritePreviousView(block: recording.PassBlock, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         SdfFrameBlock.WriteScreenReflections(block: recording.PassBlock, cell: m_reflectionCell, steps: (uint)(frame.Settings.Reflections?.Steps ?? 0));
 
@@ -974,27 +968,27 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             slot: tables.CurrentSlot
         );
         tables.WriteMeshWorkCounters(
-            bound: ref m_meshSetBuffers[meshSet][MeshSetCounters],
+            bound: ref m_meshSetBuffers[meshSet][SdfWorldTables.MeshSetCounters],
             counters: WorkCountersOf(recording: in recording).Buffer,
             set: set
         );
         // The glass pass reads each pixel's opaque hit, its one input, and accumulates into the glass sums, its first
         // output, through the raster accumulation binding; the mesh pass binds the dummy at both.
         tables.WriteMeshBuffer(
-            bound: ref m_meshSetBuffers[meshSet][MeshSetVisibility],
+            bound: ref m_meshSetBuffers[meshSet][SdfWorldTables.MeshSetVisibility],
             buffer: (IsGlass ? recording.Inputs[0].Buffer! : tables.DummyBuffer),
             member: SdfWorldPackage.VisibilityRecords,
             set: set
         );
         tables.WriteMeshAccumulation(
-            bound: ref m_meshSetBuffers[meshSet][MeshSetGlassSums],
+            bound: ref m_meshSetBuffers[meshSet][SdfWorldTables.MeshSetGlassSums],
             buffer: (IsGlass ? recording.Outputs[GlassSumsOutput].Buffer! : tables.DummyBuffer),
             set: set
         );
         // The glass pass marks every tile it accumulates into in the glass tiles, its second output, and writes the slot
         // it claims for the tile there.
         tables.WriteMeshBuffer(
-            bound: ref m_meshSetBuffers[meshSet][MeshSetGlassTiles],
+            bound: ref m_meshSetBuffers[meshSet][SdfWorldTables.MeshSetGlassTiles],
             buffer: (IsGlass ? recording.Outputs[GlassTilesOutput].Buffer! : tables.DummyBuffer),
             member: SdfWorldPackage.GlassTilesWritten,
             set: set
@@ -1020,11 +1014,11 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             var bound = m_occlusionSetBuffers[index];
 
             tables.WriteMeshTables(bound: bound, set: occlusionSet, slot: tables.CurrentSlot);
-            tables.WriteMeshWorkCounters(bound: ref bound[MeshSetCounters], counters: WorkCountersOf(recording: in recording).Buffer, set: occlusionSet);
-            tables.WriteMeshBuffer(bound: ref bound[MeshSetVisibility], buffer: tables.DummyBuffer, member: SdfWorldPackage.VisibilityRecords, set: occlusionSet);
-            tables.WriteMeshAccumulation(bound: ref bound[MeshSetGlassSums], buffer: tables.DummyBuffer, set: occlusionSet);
-            tables.WriteMeshBuffer(bound: ref bound[MeshSetGlassTiles], buffer: tables.DummyBuffer, member: SdfWorldPackage.GlassTilesWritten, set: occlusionSet);
-            occlusion.Bind(bound: bound, boundTarget: ref m_occlusionSetTargets[index], first: MeshSetBuffers, set: occlusionSet, tables: tables,
+            tables.WriteMeshWorkCounters(bound: ref bound[SdfWorldTables.MeshSetCounters], counters: WorkCountersOf(recording: in recording).Buffer, set: occlusionSet);
+            tables.WriteMeshBuffer(bound: ref bound[SdfWorldTables.MeshSetVisibility], buffer: tables.DummyBuffer, member: SdfWorldPackage.VisibilityRecords, set: occlusionSet);
+            tables.WriteMeshAccumulation(bound: ref bound[SdfWorldTables.MeshSetGlassSums], buffer: tables.DummyBuffer, set: occlusionSet);
+            tables.WriteMeshBuffer(bound: ref bound[SdfWorldTables.MeshSetGlassTiles], buffer: tables.DummyBuffer, member: SdfWorldPackage.GlassTilesWritten, set: occlusionSet);
+            occlusion.Bind(bound: bound, boundTarget: ref m_occlusionSetTargets[index], first: SdfWorldTables.MeshSetBuffers, set: occlusionSet, tables: tables,
                 target: ((twoPhase && (phase != 0) && (target is not null)) ? target.ImageViewHandle : tables.SampledFiller.ImageViewHandle));
         }
         occlusion.RecordEarly(commandBuffer: recording.CommandBuffer, pipeline: tables.OcclusionPipeline, recorder: recording.Recorder, set: m_occlusionSets[(meshSet * OcclusionSetsPerMesh)]);

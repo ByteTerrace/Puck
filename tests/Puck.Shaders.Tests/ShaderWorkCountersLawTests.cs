@@ -48,7 +48,7 @@ public sealed class ShaderWorkCountersLawTests {
         Assert.Contains(actualString: generated, expectedSubstring: $"uint {ShaderWorkCounters.Row};");
         Assert.Equal(
             actual: GpuWork.KernelKinds.ToArray(),
-            expected: [GpuWork.MarchSteps, GpuWork.TexelsWritten, GpuWork.SkyEvaluations, GpuWork.SkyHashes, GpuWork.SkyTextureLoads, GpuWork.ShapesEvaluated, GpuWork.ShapeGradients, GpuWork.MeshHitsRejected, GpuWork.LightsVisited, GpuWork.FaceLightsVisited, GpuWork.ShadeOperations, GpuWork.EnvironmentLookups]
+            expected: [GpuWork.MarchSteps, GpuWork.TexelsWritten, GpuWork.SkyEvaluations, GpuWork.SkyHashes, GpuWork.SkyTextureLoads, GpuWork.ShapesEvaluated, GpuWork.ShapeGradients, GpuWork.MeshHitsRejected, GpuWork.LightsVisited, GpuWork.FaceLightsVisited, GpuWork.ShadeOperations, GpuWork.EnvironmentLookups, GpuWork.LightsWithoutResponse]
         );
     }
     [Fact]
@@ -81,7 +81,7 @@ public sealed class ShaderWorkCountersLawTests {
     public void NamedRowsUseEveryKernelColumnAndTheSameAtomicCarryAsPlainRows() {
         var generated = ShaderInterfaceHlsl.Generate(shaderInterface: Interface(members: [.. ShaderWorkCounters.Members]));
 
-        Assert.Contains(actualString: generated, expectedSubstring: "static const uint PuckWorkRowWords = 24u;");
+        Assert.Contains(actualString: generated, expectedSubstring: $"static const uint PuckWorkRowWords = {GpuKernelCounters.RowWords}u;");
         Assert.Contains(actualString: generated, expectedSubstring: "static const uint PuckWorkLightsWord = 16u;");
         Assert.Contains(actualString: generated, expectedSubstring: "static const uint PuckWorkSkyHashesWord = 6u;");
         Assert.Contains(actualString: generated, expectedSubstring: "static const uint PuckWorkSkyTextureLoadsWord = 8u;");

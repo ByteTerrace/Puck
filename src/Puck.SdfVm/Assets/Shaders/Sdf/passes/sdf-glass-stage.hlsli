@@ -769,7 +769,10 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     sdfWorkTexels = 1u;
 }
 
-PUCK_DECLARE_GROUP_SCAN(sdfGlassGroupScan, sdfGlassScanScratch, 64u)
+// The tile's light list's count, which every light it keeps adds to in no fixed order (sdfGlassListAppend); the list is
+// sorted once built (sdfClusterLightsSort), as the views' tile lists are (sdfViewsListCounts).
+groupshared uint sdfGlassListCount[1];
+PUCK_DEFINE_GROUP_APPEND(sdfGlassListAppend, sdfGlassListCount)
 groupshared uint sdfGlassTileNeeded;
 groupshared uint sdfGlassLightBox[6];
 
@@ -839,6 +842,9 @@ SdfLightList sdfGlassTileLights(uint2 pixel, uint slot, uint2 extent, uint lane,
     if (lane < 6u) {
         sdfGlassLightBox[lane] = ((lane < 3u) ? PuckOrderedHighest : PuckOrderedLowest);
     }
+    if (lane == 0u) {
+        sdfGlassListCount[0] = 0u;
+    }
     GroupMemoryBarrierWithGroupSync();
 
     float3 rayLow;
@@ -877,13 +883,11 @@ SdfLightList sdfGlassTileLights(uint2 pixel, uint slot, uint2 extent, uint lane,
                 }
             }
 
-            uint chunkCount;
-            uint rank = sdfGlassGroupScan(lane, (keep ? 1u : 0u), chunkCount);
+            uint slot = sdfGlassListAppend(0u, keep);
 
-            if (keep && ((clusterCount + rank) < SDF_MAX_CLUSTER_LIGHTS)) {
-                sdfGlassClusterLights[clusterCount + rank] = lightIndex;
+            if (keep && (slot < SDF_MAX_CLUSTER_LIGHTS)) {
+                sdfGlassClusterLights[slot] = lightIndex;
             }
-            clusterCount += chunkCount;
         }
 
         uint3 queryLow = sdfLightGridCellOf(grid, low);
@@ -912,16 +916,16 @@ SdfLightList sdfGlassTileLights(uint2 pixel, uint slot, uint2 extent, uint lane,
                         keep = sdfLightReachesBox(light, sdfLightPlace(light), low, high, 0.0);
                     }
 
-                    uint chunkCount;
-                    uint rank = sdfGlassGroupScan(lane, (keep ? 1u : 0u), chunkCount);
+                    uint slot = sdfGlassListAppend(0u, keep);
 
-                    if (keep && ((clusterCount + rank) < SDF_MAX_CLUSTER_LIGHTS)) {
-                        sdfGlassClusterLights[clusterCount + rank] = lightIndex;
+                    if (keep && (slot < SDF_MAX_CLUSTER_LIGHTS)) {
+                        sdfGlassClusterLights[slot] = lightIndex;
                     }
-                    clusterCount += chunkCount;
                 }
             }
         }
+        GroupMemoryBarrierWithGroupSync();
+        clusterCount = sdfGlassListCount[0];
     }
 
     uint buffered = min(clusterCount, SDF_MAX_CLUSTER_LIGHTS);

@@ -12,7 +12,8 @@ let swallowChestnut = 2
 let swallowCharcoal = 3
 let swallowEye = 4
 
-// Every shape bakes in one pooled group so its blends hold once the rig makes the creation animated.
+// Every shape bakes in one pooled group so its blends hold once the rig makes the creation animated. As authored the
+// swallow has no rig, so it bakes static and is not a skinned draw: it does not exercise the pose kernel.
 let swallowGroup = 1
 
 // The body's pitch, nose up, shared by the parts laid along it.

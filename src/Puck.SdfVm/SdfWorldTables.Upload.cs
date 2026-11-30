@@ -6,7 +6,8 @@ namespace Puck.SdfVm;
 // view's submission. It takes the next ring slot, waits the previous upload's fence, which signals once that upload and
 // every submission queued before it have finished, the views that read this slot two uploads earlier among them, but not
 // the views deferred after it (its fence answers from a signal of its own), flushes the slot's share of every
-// region, and records the fillers' first transitions, the regions' copies and the world's shadow layers (SdfWorldShadows),
+// region, and records the fillers' first transitions, the regions' copies, the posed vertices and the world's shadow
+// layers (SdfWorldShadows),
 // each handing what it wrote to every shader stage that reads it in a later submission. The graph's
 // environment producer runs afterward, once its panorama images have been acquired.
 public sealed partial class SdfWorldTables {
@@ -138,7 +139,9 @@ public sealed partial class SdfWorldTables {
         }
         m_work.LeavePass();
         RecordSkyEnvironmentDecision();
-        // After the region copies, which hand the mesh region and transforms to the vertex stage the shadows draw with.
+        // After the region copies, which hand the pose table, the mesh region and the transforms to the pose kernel and the
+        // vertex stage the shadows draw with; the shadows read what the kernel posed.
+        RecordPosing(commandBuffer: commandBuffer, slot: slot);
         RecordShadows(commandBuffer: commandBuffer, slot: slot);
         recorder.EndDebugGroup(commandBufferHandle: commandBuffer);
         recorder.EndCommandBuffer(commandBufferHandle: commandBuffer);
@@ -182,6 +185,8 @@ public sealed partial class SdfWorldTables {
             throw new InvalidOperationException(message: "An upload is published only once it has reached the queue; hand it off first.");
         }
         m_shadows?.Submitted(slot: slot);
+        // The slot's posed vertices now stand for what this upload's posing read (a skipped posing read what they held).
+        m_poseStood[slot] = m_poseRecorded[slot];
         m_uploads = checked((m_uploads + 1UL));
         if (m_meshStoreCopies) { m_meshStoreCopies = false; m_meshStore.SubmittedOwed(); }
         if (m_probeSceneCopies) { m_probeSceneCopies = false; m_meshStore.ProbeScenesIfCreated?.SubmittedOwed(); }

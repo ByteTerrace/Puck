@@ -245,6 +245,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             $"shadows {(m_tables?.DescribeShadows() is { Length: > 0 } shadows ? shadows : "none")}",
             ((m_tables is { } tables) ? $"{tables.Grant.Selector.Describe()}{tables.Grant.Selector.Work.Describe()}" : "selector=none"),
             (m_tables?.DescribeFixedCost() ?? "fixed-cost=none"),
+            (m_tables?.DescribePosedVertices() ?? "posed=none"),
             (m_tables?.Lighting.Describe() ?? "lighting=none"),
             DescribeParking(),
             DescribeCaptures(),
@@ -476,6 +477,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_disposed = true;
         // The bake's groups end from here as the release lets them go, which is no bake finishing.
         MeshPathBake.EndReports();
+        // The tables wait in the retirement from here, and their background work's service leaves the host's waits now
+        // rather than keeping them reachable until it drains.
+        m_tables?.GpuWork.Unregister();
         if (m_deviceContext is { } device) {
             device.Services.Retirement.Retire(item: new Puck.Abstractions.DisposeOnce(action: () => ReleaseDeviceObjects(deviceLost: false)));
         } else {

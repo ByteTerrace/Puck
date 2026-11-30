@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/dd9644b7854a50cba29ff6c2923801cce72a5b26fed45f566ca2c8c823e076b5). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/d4319d123295809925d8cfbee537935fe73790d3ec0ef3dfa440bd2159a03cf5). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -143,6 +143,8 @@ struct SdfResolveFrame {
 [[vk::binding(25, 1)]] StructuredBuffer<SdfOccluder> sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb : register(t25, space1);
 #define sdfOccluders sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb
 [[vk::binding(26, 1)]] StructuredBuffer<uint> sdfLightGrid : register(t26, space1);
+[[vk::binding(27, 1)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t27, space1);
+[[vk::binding(28, 1)]] StructuredBuffer<uint2> sdfMeshPosed : register(t28, space1);
 
 // The Pass group: descriptor set 3, register space 3.
 struct SdfResolvePass {
@@ -229,8 +231,7 @@ struct SdfResolvePass {
     [[vk::offset(968)]] uint occluderCount;
     [[vk::offset(972)]] uint _pad972;
     [[vk::offset(976)]] uint4 occluderMask;
-    [[vk::offset(992)]] uint3 poseOverlay;
-    [[vk::offset(1004)]] uint _pad1004;
+    [[vk::offset(992)]] uint4 poseOverlay;
     [[vk::offset(1008)]] float4 previousView[6];
     [[vk::offset(1104)]] uint reflectionSteps;
     [[vk::offset(1108)]] uint screenCount;
@@ -261,10 +262,10 @@ struct SdfResolvePass {
     [[vk::offset(3360)]] uint4 surfaceQuality;
     [[vk::offset(3376)]] float tanHalfFieldOfView;
     [[vk::offset(3380)]] uint temporal;
-    [[vk::offset(3384)]] float toonMode;
-    [[vk::offset(3388)]] float upscaleSharpness;
-    [[vk::offset(3392)]] uint viewBase;
-    [[vk::offset(3396)]] uint _pad3396;
+    [[vk::offset(3384)]] uint temporalMoved;
+    [[vk::offset(3388)]] float toonMode;
+    [[vk::offset(3392)]] float upscaleSharpness;
+    [[vk::offset(3396)]] uint viewBase;
     [[vk::offset(3400)]] uint _pad3400;
     [[vk::offset(3404)]] uint _pad3404;
     [[vk::offset(3408)]] float3 viewForward;
@@ -282,8 +283,8 @@ struct SdfResolvePass {
     [[vk::offset(3500)]] uint _pad3500;
     [[vk::offset(3504)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa6FCB402E : register(b0, space3);
-#define passGroup passGroupIsa6FCB402E
+[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsaCCE1534A : register(b0, space3);
+#define passGroup passGroupIsaCCE1534A
 [[vk::binding(1, 3)]] Texture2D<float4> currentColor : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t3, space3);

@@ -37,7 +37,7 @@ public sealed partial class SdfWorldPasses {
             // only while they are the poses its latest render read, which a draw moving outside the view leaves so.
             if (!entry.Temporal.Stands(epoch: EpochOf(entry: entry, view: view, width: entry.Temporal.Epoch.Width,
                 height: entry.Temporal.Epoch.Height, debug: tables.PassValues.DebugMode, temporal: temporal,
-                unread: entry.UnreadFrames), previousPoses: PosesOf(entry: entry, tables: tables).Poses)) {
+                unread: entry.UnreadFrames), previousPoses: PosesOf(entry: entry, tables: tables).Poses, frame: m_frame)) {
                 entry.SampleRevision++;
                 SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Resampled);
             }
@@ -58,12 +58,19 @@ public sealed partial class SdfWorldPasses {
             motion: MotionOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables, view: view),
             scopeLighting: LightingOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables),
             part: SdfWorldPackage.Parts.Views,
-            view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1))
+            view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)),
+            motionless: out var motionless
         );
+        var rescaled = (entry.RenderedScale != entry.CurrentScale);
 
-        if ((entry.SurfaceSignature != signature) || (entry.RenderedScale != entry.CurrentScale)) {
+        if ((entry.SurfaceSignature != signature) || rescaled) {
+            // A change the motion scope's revision alone carries moved draws the view shows and nothing else, which the
+            // history reprojects pixel by pixel.
+            var moved = (!rescaled && (entry.SurfaceSignature is not null) && (entry.SurfaceMotionless == motionless));
+
             entry.SurfaceSignature = signature;
-            entry.Temporal.Changed();
+            entry.SurfaceMotionless = motionless;
+            entry.Temporal.Changed(moved: moved, frame: m_frame);
         }
     }
 
@@ -72,6 +79,8 @@ public sealed partial class SdfWorldPasses {
 
     private sealed partial class Entry {
         public ulong? SurfaceSignature { get; set; }
+        // The views pass's signature without its motion scope's revision, as of SurfaceSignature.
+        public ulong SurfaceMotionless { get; set; }
         public long CadenceFrame { get; set; } = -1;
         public long SampleRevision { get; set; }
         // The plan a binned view's passes share (ShadePlanOf).

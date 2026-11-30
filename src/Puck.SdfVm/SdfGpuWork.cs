@@ -825,6 +825,11 @@ public sealed class SdfGpuWork : IDisposable {
     public void StopClients() {
         foreach (var client in m_clients) { client.Stop(); }
     }
+    /// <summary>Ends the service's registration on the host's waits, for work whose tables were parked or released and
+    /// wait in the device's retirement: it neither wakes the thread nor keeps the work reachable through the thread's
+    /// registry until they are disposed. A pump afterward does not register it again. Callable on any thread, and again
+    /// after <see cref="Dispose"/>, which ends it too.</summary>
+    public void Unregister() => Volatile.Read(location: ref m_service)?.Dispose();
     /// <inheritdoc/>
     /// <remarks>Waits every job in flight, a host wait on its fence, then hands it back to its client unanswered; waits,
     /// on the host's monitor, for every client still reading a readback to release it; and disposes the clients, the
@@ -991,6 +996,7 @@ public sealed class SdfGpuWork : IDisposable {
             var begun = ((start * timestamps.NanosecondsPerTick) * 1e-9);
 
             m_budget.Ran(endSeconds: (begun + seconds), startSeconds: begun);
+            if (slot.Client is { } client) { SdfGpuJobLog.Record(kind: client.Category, startMilliseconds: (begun * 1000.0), endMilliseconds: ((begun + measured) * 1000.0)); }
         }
         m_gpuSeconds += seconds;
         return seconds;

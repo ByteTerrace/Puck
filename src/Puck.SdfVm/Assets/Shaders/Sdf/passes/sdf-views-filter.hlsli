@@ -134,12 +134,38 @@ static const float SdfViewsEdgeCreaseCosine = 0.866;
 static const float SdfViewsShadowNormalLow = 0.5;
 static const float SdfViewsShadowNormalHigh = 0.9;
 
+// A tile entry as a pair reads it: its ray distance (SdfViewsEdgeMiss for none), its keys (sdfViewsEdgeKeys), and for a hit
+// its unit normal and positive mean curvature (sdfViewsEdgeFace) and its pixel's camera ray, zeros for a miss, which no
+// pair reads. The seeding reads a lane's own entry once for both pairs it seeds and each neighbour once.
+struct SdfViewsEdgeEntry {
+    float t;
+    uint2 keys;
+    float4 face;
+    float3 ray;
+};
+SdfViewsEdgeEntry sdfViewsEdgeEntryAt(ViewportData view, int2 origin, float2 invDims, uint entry) {
+    SdfViewsEdgeEntry read;
+
+    read.t = sdfViewsEdgeDepth(entry);
+    read.keys = sdfViewsEdgeKeys(entry);
+    read.face = float4(0.0, 0.0, 0.0, 0.0);
+    read.ray = float3(0.0, 0.0, 0.0);
+    if (read.t >= 0.0) {
+        uint2 at = uint2((entry % SDF_VIEWS_EDGE_TILE_EDGE), (entry / SDF_VIEWS_EDGE_TILE_EDGE));
+
+        read.face = sdfViewsEdgeFace(entry);
+        read.ray = cameraRayDirection(view, ((float2(origin + int2(at)) + 0.5) * invDims));
+    }
+
+    return read;
+}
+
 // The overhang clearance between two neighbouring tile entries, in render-pixel footprints at the nearer hit: SdfViewsEdgeGapMax
 // against the sky, zero across any flat plane, smooth surface or fold whose tangent planes cross within the pixel step,
 // and the perpendicular clearance where both rays keep the farther tangent plane behind the nearer surface.
-float sdfViewsEdgeClearance(ViewportData view, float pixelFootprint, int2 origin, float2 invDims, uint first, uint second) {
-    float tA = sdfViewsEdgeDepth(first);
-    float tB = sdfViewsEdgeDepth(second);
+float sdfViewsEdgeClearance(float pixelFootprint, SdfViewsEdgeEntry first, SdfViewsEdgeEntry second) {
+    float tA = first.t;
+    float tB = second.t;
     bool hitA = (tA >= 0.0);
     bool hitB = (tB >= 0.0);
 
@@ -151,14 +177,10 @@ float sdfViewsEdgeClearance(ViewportData view, float pixelFootprint, int2 origin
     }
 
     bool firstNearer = (tA <= tB);
-    uint2 atA = uint2((first % SDF_VIEWS_EDGE_TILE_EDGE), (first / SDF_VIEWS_EDGE_TILE_EDGE));
-    uint2 atB = uint2((second % SDF_VIEWS_EDGE_TILE_EDGE), (second / SDF_VIEWS_EDGE_TILE_EDGE));
-    float3 rayA = cameraRayDirection(view, ((float2(origin + int2(atA)) + 0.5) * invDims));
-    float3 rayB = cameraRayDirection(view, ((float2(origin + int2(atB)) + 0.5) * invDims));
-    float3 nearRay = (firstNearer ? rayA : rayB);
-    float3 farRay = (firstNearer ? rayB : rayA);
-    float4 nearFace = sdfViewsEdgeFace(firstNearer ? first : second);
-    float4 farFace = sdfViewsEdgeFace(firstNearer ? second : first);
+    float3 nearRay = (firstNearer ? first.ray : second.ray);
+    float3 farRay = (firstNearer ? second.ray : first.ray);
+    float4 nearFace = (firstNearer ? first.face : second.face);
+    float4 farFace = (firstNearer ? second.face : first.face);
     float nearT = (firstNearer ? tA : tB);
     float farT = (firstNearer ? tB : tA);
     float nearCosine = abs(dot(nearFace.xyz, nearRay));
@@ -186,11 +208,11 @@ float sdfViewsEdgeClearance(ViewportData view, float pixelFootprint, int2 origin
 // whose tangent planes stay separated across the pixel step, seed an occlusion owned by the nearer surface; shallow
 // steps below SdfViewsEdgeDepthFull also retain crease, object and material boundaries so a tapering step hands off
 // without a width discontinuity.
-uint sdfViewsEdgePair(ViewportData view, float pixelFootprint, int2 origin, float2 invDims, uint first, uint second) {
-    float tA = sdfViewsEdgeDepth(first);
-    float tB = sdfViewsEdgeDepth(second);
-    uint2 keyA = sdfViewsEdgeKeys(first);
-    uint2 keyB = sdfViewsEdgeKeys(second);
+uint sdfViewsEdgePair(float pixelFootprint, SdfViewsEdgeEntry first, SdfViewsEdgeEntry second) {
+    float tA = first.t;
+    float tB = second.t;
+    uint2 keyA = first.keys;
+    uint2 keyB = second.keys;
     bool hitA = (tA >= 0.0);
     bool hitB = (tB >= 0.0);
 
@@ -201,11 +223,11 @@ uint sdfViewsEdgePair(ViewportData view, float pixelFootprint, int2 origin, floa
         return (1u << (hitA ? SdfEdgeDepthFirst : SdfEdgeDepthSecond));
     }
 
-    float gap = sdfViewsEdgeClearance(view, pixelFootprint, origin, invDims, first, second);
+    float gap = sdfViewsEdgeClearance(pixelFootprint, first, second);
     uint classes = ((gap > SdfViewsEdgeDepth) ? (1u << ((tA <= tB) ? SdfEdgeDepthFirst : SdfEdgeDepthSecond)) : 0u);
 
     if (gap < SdfViewsEdgeDepthFull) {
-        classes |= (((dot(sdfViewsEdgeFace(first).xyz, sdfViewsEdgeFace(second).xyz) < SdfViewsEdgeCreaseCosine) ? (1u << SdfEdgeCrease) : 0u)
+        classes |= (((dot(first.face.xyz, second.face.xyz) < SdfViewsEdgeCreaseCosine) ? (1u << SdfEdgeCrease) : 0u)
             | ((keyA.y != keyB.y) ? (1u << SdfEdgeObject) : 0u)
             | ((keyA.x != keyB.x) ? (1u << SdfEdgeMaterial) : 0u));
     }
@@ -228,7 +250,6 @@ void sdfViewsEdgeMark(uint strip, uint pair, uint classes) {
         }
     }
     InterlockedOr(sdfViewsTile[base + SdfEdgeAny], bit);
-    InterlockedOr(sdfViewsTile[SDF_VIEWS_EDGE_SEEDED_WORD], 1u);
 }
 
 // One line of the tile from position `at`, ahead or behind: for each class (occlusion, crease, object, material) the
@@ -335,7 +356,8 @@ uint sdfViewsEdgesWord(SdfPixel p) {
 
     return sdfViewsEdgesPack(sqrt(nearest),
         ((nearest.y <= reach) ? dot(sdfViewsEdgeFace(creased.x).xyz, sdfViewsEdgeFace(creased.y).xyz) : 1.0),
-        ((nearest.x <= reach) ? sdfViewsEdgeClearance(p.view, p.pixelFootprint, origin, invDims, occluded.x, occluded.y) : 0.0));
+        ((nearest.x <= reach) ? sdfViewsEdgeClearance(p.pixelFootprint, sdfViewsEdgeEntryAt(p.view, origin, invDims, occluded.x),
+            sdfViewsEdgeEntryAt(p.view, origin, invDims, occluded.y)) : 0.0));
 }
 
 // The edge search: loads the group's tile from the visibility records, seeds it (every pair of neighbouring entries,
@@ -388,16 +410,35 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
     GroupMemoryBarrierWithGroupSync();
 
     float2 invDims = (1.0 / float2(dims));
+    uint column = (first % SDF_VIEWS_EDGE_TILE_EDGE);
+    uint top = ((first / SDF_VIEWS_EDGE_TILE_EDGE) * SDF_VIEWS_EDGE_SEED_ROWS);
+    SdfViewsEdgeEntry entry = sdfViewsEdgeEntryAt(p.view, origin, invDims, ((top * SDF_VIEWS_EDGE_TILE_EDGE) + column));
+    bool marked = false;
 
-    for (index = first; (index < SDF_VIEWS_EDGE_TILE_ENTRIES); index += SDF_VIEWS_TILE_LANES) {
-        uint2 at = uint2((index % SDF_VIEWS_EDGE_TILE_EDGE), (index / SDF_VIEWS_EDGE_TILE_EDGE));
+    // A lane seeds a run of one column's entries, each with the entry across and the entry below it, so the entry below
+    // is the next one's and every entry it holds is read once. Both pairs' classes are decided before either marks.
+    for (uint run = 0u; (run < SDF_VIEWS_EDGE_SEED_ROWS); run++) {
+        uint row = (top + run);
+        uint at = ((row * SDF_VIEWS_EDGE_TILE_EDGE) + column);
+        SdfViewsEdgeEntry below = entry;
+        uint across = 0u;
+        uint down = 0u;
 
-        if (at.x < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
-            sdfViewsEdgeMark(at.y, at.x, sdfViewsEdgePair(p.view, p.pixelFootprint, origin, invDims, index, (index + 1u)));
+        if (column < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
+            across = sdfViewsEdgePair(p.pixelFootprint, entry, sdfViewsEdgeEntryAt(p.view, origin, invDims, (at + 1u)));
         }
-        if (at.y < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
-            sdfViewsEdgeMark((SDF_VIEWS_EDGE_TILE_EDGE + at.x), at.y, sdfViewsEdgePair(p.view, p.pixelFootprint, origin, invDims, index, (index + SDF_VIEWS_EDGE_TILE_EDGE)));
+        if (row < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
+            below = sdfViewsEdgeEntryAt(p.view, origin, invDims, (at + SDF_VIEWS_EDGE_TILE_EDGE));
+            down = sdfViewsEdgePair(p.pixelFootprint, entry, below);
         }
+        sdfViewsEdgeMark(row, column, across);
+        sdfViewsEdgeMark((SDF_VIEWS_EDGE_TILE_EDGE + column), row, down);
+        marked = (marked || ((across | down) != 0u));
+        entry = below;
+    }
+    // A lane that marked any pair says so once.
+    if (marked) {
+        InterlockedOr(sdfViewsTile[SDF_VIEWS_EDGE_SEEDED_WORD], 1u);
     }
 
     GroupMemoryBarrierWithGroupSync();

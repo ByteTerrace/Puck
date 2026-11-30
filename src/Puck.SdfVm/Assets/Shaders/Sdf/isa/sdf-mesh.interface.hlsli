@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/8490d0bc6d5075222dcf708d5e5a5f9b12ed1524c256766484d59270d4027499). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/855322ef592595814a606e67d28dfd19d42b16b87168b5416ab94392e1729780). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -87,8 +87,7 @@ struct SdfMeshPass {
     [[vk::offset(968)]] uint occluderCount;
     [[vk::offset(972)]] uint _pad972;
     [[vk::offset(976)]] uint4 occluderMask;
-    [[vk::offset(992)]] uint3 poseOverlay;
-    [[vk::offset(1004)]] uint _pad1004;
+    [[vk::offset(992)]] uint4 poseOverlay;
     [[vk::offset(1008)]] float4 previousView[6];
     [[vk::offset(1104)]] uint reflectionSteps;
     [[vk::offset(1108)]] uint screenCount;
@@ -119,22 +118,26 @@ struct SdfMeshPass {
     [[vk::offset(3360)]] uint4 surfaceQuality;
     [[vk::offset(3376)]] float tanHalfFieldOfView;
     [[vk::offset(3380)]] uint temporal;
-    [[vk::offset(3384)]] float toonMode;
-    [[vk::offset(3388)]] uint viewBase;
-    [[vk::offset(3392)]] float3 viewForward;
+    [[vk::offset(3384)]] uint temporalMoved;
+    [[vk::offset(3388)]] float toonMode;
+    [[vk::offset(3392)]] uint viewBase;
+    [[vk::offset(3396)]] uint _pad3396;
+    [[vk::offset(3400)]] uint _pad3400;
     [[vk::offset(3404)]] uint _pad3404;
-    [[vk::offset(3408)]] float3 viewPosition;
+    [[vk::offset(3408)]] float3 viewForward;
     [[vk::offset(3420)]] uint _pad3420;
-    [[vk::offset(3424)]] float3 viewRight;
+    [[vk::offset(3424)]] float3 viewPosition;
     [[vk::offset(3436)]] uint _pad3436;
-    [[vk::offset(3440)]] float3 viewUp;
-    [[vk::offset(3452)]] uint viewportCount;
-    [[vk::offset(3456)]] uint4 viewsRate;
-    [[vk::offset(3472)]] uint workCounterRow;
-    [[vk::offset(3476)]] uint workCounterRowDetail;
-    [[vk::offset(3480)]] uint _pad3480;
-    [[vk::offset(3484)]] uint _pad3484;
-    [[vk::offset(3488)]] float4 worldLanes;
+    [[vk::offset(3440)]] float3 viewRight;
+    [[vk::offset(3452)]] uint _pad3452;
+    [[vk::offset(3456)]] float3 viewUp;
+    [[vk::offset(3468)]] uint viewportCount;
+    [[vk::offset(3472)]] uint4 viewsRate;
+    [[vk::offset(3488)]] uint workCounterRow;
+    [[vk::offset(3492)]] uint workCounterRowDetail;
+    [[vk::offset(3496)]] uint _pad3496;
+    [[vk::offset(3500)]] uint _pad3500;
+    [[vk::offset(3504)]] float4 worldLanes;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<SdfMeshPass> passGroup : register(b0, space3);
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfMeshRegion : register(t1, space3);
@@ -154,6 +157,9 @@ struct SdfMeshPass {
 [[vk::binding(15, 3)]] StructuredBuffer<uint> sdfMeshIndirectCommands : register(t15, space3);
 [[vk::binding(16, 3)]] StructuredBuffer<uint4> sdfWords : register(t16, space3);
 [[vk::binding(17, 3)]] StructuredBuffer<uint> sdfMeshDraws : register(t17, space3);
+[[vk::binding(18, 3)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t18, space3);
+[[vk::binding(19, 3)]] StructuredBuffer<uint2> sdfMeshPosed : register(t19, space3);
+[[vk::binding(20, 3)]] RWStructuredBuffer<uint2> sdfMeshPosedRW : register(u20, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfMeshPushedIndex {

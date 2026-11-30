@@ -445,9 +445,12 @@ subsets, planar compaction, codec and uploads. Planar merge compares full tuples
 blend-zone vertex. Motion reseats must consider either used member.
 
 `frame/sdf-mesh-skin.hlsli` owns group-relative dual-quaternion blending, the first-owner hemisphere
-rule and the Jacobian normal correction. Current, previous and shadow positions share it.
-`sdfMeshWorldVertex` returns position and corrected normal together; `sdfMeshSurfaceNormal` resolves
-each triangle's vertices once. The CPU audit reuses Maths' `FixedRigidTransform` carrier; posed GPU
+rule and the Jacobian normal correction. The current pose runs once an upload, in the pose kernel
+(`sdf-mesh-pose.comp`, `SdfWorldTables.PosedVertices.cs`), which writes every skinned or displaced
+draw's world vertices into the posed vertices, one set a distinct pose overlay; previous positions
+(reprojection) still pose inline. `sdfMeshWorldVertex` returns position and corrected normal together,
+fetched from the view's pose set for a posed draw and placed inline for a rigid one, so a new reader of
+a vertex goes through it and never skins; `sdfMeshSurfaceNormal` resolves each triangle's vertices once. The CPU audit reuses Maths' `FixedRigidTransform` carrier; posed GPU
 arithmetic remains presentation float and cross-backend bit identity is not claimed.
 
 `puck mesh audit --cpu --world <source> --prototype <id>` prints blend-zone vertices, split-tuple
@@ -1130,7 +1133,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   to every skin member read (`sdfMeshSkinSlotsOf`), to the frame slot a draw rides
   (`sdfMeshPoseOf`, `sdfMeshPreviousPoseOf`, so the view poses the draw from the
   overlay row), and to a hit's shading frame
-  (`sdfMeshHitFrameSlot`, `sdfMeshSurfaceNormal`). Only a seat's own view carries
+  (`sdfMeshHitFrameSlot`, `sdfMeshSurfaceNormal`). The residency's upload poses a
+  posed draw's vertices once a distinct overlay (`SdfPoseOverlay.SetOf`), and the
+  pass block's `poseOverlay.w` names the set the view reads. Only a seat's own view carries
   one, for its guess layer (`WorldCreationInstances.GuessOverlay`); a new reader of
   a mesh vertex's or a hit's slot goes through `sdfViewPoseSlot`, or that view draws
   the shared pose there. A light anchored to a slot, a mirror's or portal's own
@@ -1303,7 +1308,13 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   jump (occlusion by signed tangent-plane crossing clearance
   `sdfViewsEdgeClearance` with convex silhouette cap `cosine / curvature`,
   crease, edge key, material) and live as bit masks a tile row and column in
-  group memory. The search, the filter's window and the light lists take the
+  group memory. Each lane seeds a run of one column (`SDF_VIEWS_EDGE_SEED_ROWS`),
+  reading every entry it holds once (`sdfViewsEdgeEntryAt`: its normal decoded
+  and its ray built once), so a pair's clearance and crease test reuse them.
+  No tile-wide bound skips the clearance exactly: it is at most
+  `(Δt + t_far·|Δray|) / (footprint·t_near)`, whose second term is about one
+  footprint, so the bound proves no occlusion only on surfaces nearly facing
+  the camera. The search, the filter's window and the light lists take the
   tile's one group memory in turn (`passes/sdf-views-tile.hlsli`), each phase
   ending at a barrier after its last read, so a group holds the largest
   phase's words. Group memory bounds how many filter groups an SM keeps
@@ -1762,7 +1773,22 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   restarted the epoch is one unjittered sample, aliased and with no screen-space
   reflection. `ConvergedRenders` is a period and one more because the epoch's
   first render reads no preceding frame, so it reflects nothing on screen; a
-  temporal view stands only after that many renders too.
+  temporal view stands only after that many renders too. After its inputs
+  change it settles again over a period (`SdfTemporalHistory.Changed`), or over
+  `SdfTemporalHistory.MovedRenders` when only draws it shows moved (the views
+  signature without its motion scope's revision stood, `PassSignature`'s
+  `motionless`): the resolve carries each moved pixel's reprojected history,
+  restarts a disoccluded one, and while `passGroup.temporalMoved` is set
+  restarts the window and history of a still pixel whose phase changed past
+  `SdfResolvePhaseChange` (a shadow or a body the draws carried across it), so
+  an occasional pose step costs two renders, not a period. Standing is for
+  stillness, not for the gaps between the steps of a motion: a moved change
+  that comes within `SdfTemporalHistory.RecurringFrames` of the last (after a
+  gap longer than one settle) makes the motion recurring, and the view renders
+  every frame until that many frames pass with no moved change
+  (`SdfTemporalHistory.Recurring`). A view that stood through each gap of a
+  held-rate body left the device idle most of the time; the driver lowered its
+  clock, and each step's renders then missed their refreshes.
 - **A named-camera layout slot reconstructs; a screen's camera does not.**
   `world.temporal` reaches every view `WorldFramePresenter.ViewQuality()`
   dresses: seat views, the operator pose and `views.layouts` slots that name a

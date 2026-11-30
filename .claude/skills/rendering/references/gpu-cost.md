@@ -353,6 +353,19 @@ growth without a GPU, in seconds, and is the instrument for this rule.
   gathers it executed, a quarter of foliage pixels with each warp holding one
   paying a whole gather, were the cost. Read size to find the copies; judge the
   change by the work that runs.
+- **Fewer copies can cost more registers.** Folding `mapCore`'s rigid-plan leaf
+  loop into the instruction loop, so one `evaluateShape` served both, cut the
+  gradient bake kernel's SPIR-V by a quarter and raised RADV's `Pre-Sched VGPRs`
+  from 500 to 638: two loops run one after the other keep their live sets apart,
+  and a branch inside one loop does not. Read the register line before landing
+  a merge.
+- **Read register demand from DXC's SPIR-V level too.** The build compiles
+  SPIR-V at `-O0` (`ShaderCompiler.StepsOf`): at `-O3` DXC's SPIR-V optimizer
+  doubled the module and RADV's mapCore kernels needed up to twice the register
+  file (gradient bake kernel 500 pre-sched VGPRs and 2,128 spilled, against 242
+  and none). On RADV, `Pre-Sched VGPRs` above 256 is the demand ACO must spill;
+  a reading of the code by ablation (stubbing a path, reloading, reading the
+  line) finds where it comes from.
 
 ## Keep a wave on one path
 
@@ -650,6 +663,31 @@ Vulkan fence or timeline signal rides its `vkQueueSubmit`, so Vulkan's
 - **The views and glass kernels spill on Vulkan.** Their shared memory past the
   declared ([local memory](#local-memory-index-arrays-by-constants)) is register
   spill, so their live state, not their arrays, is what to cut.
+- **The views filter's light lists set its registers, its edge search its
+  group memory.** In the DXIL estimate the light-list phase holds the kernel's
+  live peak and the edge search's tile is the largest phase of the shared tile
+  memory (`passes/sdf-views-tile.hlsli`), so moving the lists into a pass of
+  their own would lower the registers while the group memory keeps the same
+  groups resident, and would add a dispatch that reads the visibility records
+  again. Read the driver's register and shared memory counts before splitting
+  them. A tile's lists (views' and glass's) append each chunk's kept lights with
+  one atomic a wave (`PUCK_DEFINE_GROUP_APPEND`, `prefix-sum.hlsli`) and sort
+  once built, where a group scan held eight barriers a chunk; past
+  `SDF_MAX_CLUSTER_LIGHTS` in one box, which lights a list keeps follows the
+  waves' order.
+- **No pixel poses a vertex.** A skinned or displaced draw's vertices are posed
+  once an upload (`sdf-mesh-pose.comp`), and every vertex stage and per-pixel
+  reader fetches the posed corners (`sdfMeshWorldVertexOf`); a rigid draw's
+  corners cost a pose and a carry inline. Skinning three corners was the
+  surface pass's live-state peak and most of the glass kernels' code, so a new
+  per-pixel reader of a mesh vertex goes through that door rather than
+  posing. Read its gain where posed draws exist (`world.residency`'s
+  `posed draws=`): the Moth lab has none, since the Moth's parts are rigid
+  dynamic draws (`skinned-rows=0`). The climbing lab's rope net panel
+  (`worlds/debug/labs/climbing.puck`, the net a displaced sheet) and the
+  gallery's net panels hold displaced draws; the skinned creation the moving
+  blends plan proves on is the swallow (`worlds/debug/birds.puck`, a head
+  blended into its body), which no lab or gallery root imports.
 - **Probe arrays leave registers.** The gather's arrays (`SdfMeshProbes`'
   sixteen weights, a stage's eight in `SdfMeshProbeCage`) live in memory rather
   than registers: shared memory on NVIDIA's Vulkan driver (`Shared Memory Size`
