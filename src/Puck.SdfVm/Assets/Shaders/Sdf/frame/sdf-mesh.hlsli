@@ -500,8 +500,11 @@ float sdfMeshMeanCurvature(float3 a, float3 b, float3 c, float3 na, float3 nb, f
 // `frameSlot` is the dynamic-transform slot whose frame the point's material layers shade in (an inset, weathering, a
 // paint riding the winning frame) and whose lanes they read: the slot of the shape that won there, as the field's
 // winning frame is. A vertex riding a member rides its own shape's slot (SdfMesh.Members), so the point takes the slot
-// of the triangle's nearest vertex; any other point takes the draw's frame slot, or -1.
-float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot) {
+// of the triangle's nearest vertex; any other point takes the draw's frame slot, or -1. `barycentric` holds the point's
+// weights of the triangle's corners in xyz (sdfMeshBarycentric), with w one, or w zero for a triangle with no area: the
+// weights a skin's layer frame interpolates its corners' frames by (sdfLayerFrame).
+float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot,
+    out float4 barycentric) {
     uint record = hit.record;
     uint first = (3u * hit.triangleIndex);
     float3 a, b, c, na, nb, nc;
@@ -511,6 +514,9 @@ float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirec
     float3 face = cross((b - a), (c - a));
     float3 normal = face;
     float3 weights;
+    bool weighted = sdfMeshBarycentric(a, b, c, surfacePoint, weights);
+
+    barycentric = float4(weights, (weighted ? 1.0 : 0.0));
     curvature = 0.0;
     frameSlot = asint(sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD));
 
@@ -535,7 +541,7 @@ float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirec
     faceNormal = (face * rsqrt(max(dot(face, face), 1.0e-30)));
     faceNormal = ((dot(faceNormal, rayDirection) > 0.0) ? -faceNormal : faceNormal);
 
-    if (((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_NORMALS_FLAG) != 0u) && sdfMeshBarycentric(a, b, c, surfacePoint, weights)) {
+    if (((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_NORMALS_FLAG) != 0u) && weighted) {
         float3 interpolated = weights.x * na + weights.y * nb + weights.z * nc;
 
         if (dot(interpolated, interpolated) > 1.0e-20) {
@@ -545,6 +551,11 @@ float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirec
     }
 
     return sdfMeshFaceCamera(normal, face, rayDirection);
+}
+float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot) {
+    float4 barycentric;
+
+    return sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, faceNormal, curvature, frameSlot, barycentric);
 }
 
 #endif
