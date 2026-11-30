@@ -31,9 +31,17 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
 
     private GpuMemoryReading m_reading = GpuMemoryReading.Absent;
     // The reservation last passed to the adapter, after clamping, and whether the adapter took it; null before the first.
+    // The granular figure it was passed for, which a floor moving within one granule below it leaves standing.
     private ulong? m_reserved;
+    private ulong m_reservedFor;
     private bool m_reservationRefused;
     private bool m_stale;
+
+    /// <summary>The bytes a reservation moves by (<see cref="Reserve"/>): every figure is passed rounded up to a whole
+    /// number of them, and one that falls by less than one stands. <c>SetVideoMemoryReservation</c> is the video memory
+    /// manager's own call, which weighs the process's residency against every other process's, so a floor that moves with
+    /// each growth of a small table (a residency's draw records) passes nothing until it crosses a granule.</summary>
+    public const ulong ReservationGranuleBytes = (64UL << 20);
 
     /// <summary>Initializes a new instance of the <see cref="DirectXVideoMemory"/> class, taking ownership of an
     /// adapter reference, and registers its budget-change event. A registration the adapter refuses leaves the reading
@@ -131,8 +139,9 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
         return true;
     }
     /// <summary>Passes the bytes the process cannot run without to the adapter's local segment group
-    /// (<c>IDXGIAdapter3::SetVideoMemoryReservation</c>), clamped to what the last reading says may be reserved there,
-    /// when the clamped figure differs from the one last passed; the next refresh then reads the reservation again.
+    /// (<c>IDXGIAdapter3::SetVideoMemoryReservation</c>), rounded up to <see cref="ReservationGranuleBytes"/> and clamped
+    /// to what the last reading says may be reserved there, when the clamped figure differs from the one last passed; a
+    /// figure that falls by less than a granule keeps the one passed. The next refresh then reads the reservation again.
     /// Before the first reading nothing is passed, since nothing says what may be reserved.</summary>
     /// <param name="bytes">The bytes the process cannot run without.</param>
     /// <returns>The bytes the adapter last took, or <see langword="null"/> before the first reading, after disposal or
@@ -148,13 +157,18 @@ public sealed unsafe class DirectXVideoMemory : IDisposable {
             if (segment.Segment.Index == GpuMemorySegments.DirectXLocal) { available = (segment.AvailableForReservation ?? 0UL); }
         }
 
-        var clamped = Math.Min(val1: bytes, val2: available);
+        var wanted = ((bytes == 0UL) ? 0UL : (bytes > (ulong.MaxValue - ReservationGranuleBytes)) ? bytes : ((((bytes - 1UL) / ReservationGranuleBytes) + 1UL) * ReservationGranuleBytes));
+
+        if ((wanted <= m_reservedFor) && ((wanted + ReservationGranuleBytes) > m_reservedFor)) { wanted = m_reservedFor; }
+
+        var clamped = Math.Min(val1: wanted, val2: available);
 
         if (m_reserved == clamped) {
             return (m_reservationRefused ? null : clamped);
         }
 
         m_reserved = clamped;
+        m_reservedFor = wanted;
         m_stale = true;
         try {
             ((IDXGIAdapter3*)m_adapter)->SetVideoMemoryReservation(MemorySegmentGroup: DXGI_MEMORY_SEGMENT_GROUP.DXGI_MEMORY_SEGMENT_GROUP_LOCAL, NodeIndex: 0U, Reservation: clamped);
