@@ -68,8 +68,14 @@ can act from this section and [Next](#next) alone.
    lane.
 4. Start [Next](#next) from the top with the lane slots free: item 1
    (measurement reliability: merge `wip/tidy-18` first) and item 2 (the
-   gallery benchmark routes) as the two Claude lanes; items 5, 6 and 7 to
-   Codex and Antigravity in turn.
+   gallery benchmark routes) as the two Claude lanes, then items 3 to 7 as
+   slots free, the non-Claude slots alternating between Codex and Antigravity.
+   One leg of item 13 is the lead's own: the RADV spill question's
+   cross-check on NVIDIA. Boot the Moth lab cold on Vulkan, hot-load the
+   gradient kernel built at `-O3`, capture with
+   `world.shaders.bake-capture <path> lattice -211`, and replay with
+   `puck mesh replay-bake <path> --kernel <the -O3 .spv> --repeat 3`. The
+   Linux bring-up partner's report has the exact DXC options.
 
 **Focus.** The CPU, GPU and memory foundation and what the owner has placed
 within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
