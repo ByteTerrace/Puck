@@ -196,6 +196,8 @@ structural answers. The Moth's eyes are the white intersected with an eye
 opening on its own slot, which makes every eye a moving-cutter group; a cut
 that moves often belongs at render time, not in a re-meshed bake.
 
+**The Moth's suits are being rebuilt as a module system** (the owner's ruling): a suit is composed from components (chassis, head, chest, legs, jetpack, each its own file under `worlds/debug/avatars/moth/suits/`), and it replaces the prototype suits in `suits.puck` entirely; the old mech and scout carry no weight. The bell suit (Suit B) and the head's eye fix (the eye white and its opening no longer move, so blinks and swaps start no operand bakes) were built in the prototype and are ported into the module system, not dropped, when the module branch merges.
+
 **Engine flaws seen this round, all open:** a lighting rebuild is shown while
 in progress (the whole ground brightens and turns bluer for two frames on a
 suit swap with the sky unchanged; the live-scale floor shift and the camera-cut
@@ -205,6 +207,8 @@ reflection inside its doorway and a floating black blob seen through it; a
 shimmer around both glass lifts seen from the tree; live scale still drops a
 frame of 70 to 100 ms on each change because indirect light and shadow
 cascades are world-space.
+
+**Continuity across a program restart (open, unmerged work on `codex/restart-continuity`).** A suit swap or a reload is a program change, and the frames after it can draw less than the frame before: on main the Moth lab's look-stage walls vanish for a frame or two about 1.2 s after a swap, when the leaving form retires and the program recomposes. Static groups are keyed by `-(first instance + 1)`, so a change in the worn creation's instance count shifts every later selector, and the restart paired old and new groups by selector. The branch pairs by geometry and holds a stand-in until a tier at least as fine lands. Its first form kept the walls but drew stand-ins through the new group's material table (walls orange, floor teal, skin purple for 3-10 ticks); requiring equal materials and the same surface then left groups with no stand-in at all (bell to mech blanked the walls and the body for 2 frames) while one mis-coloured case remained. Neither form is mergeable. The design the review pointed to: a stand-in keeps drawing the old group's mesh through the old group's own material table until the new group's product lands, so continuity never depends on the new group's table. The review evidence is in the branch's and the partner's reports; a coarse box on the first bake after a reload did not reproduce there.
 
 **Memory against the 8 GiB host bar.** A D3D12 device allocation is charged to
 the process's commit, so device bytes come off private bytes one for one
