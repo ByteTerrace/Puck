@@ -2309,17 +2309,24 @@ Attribute shading cost by toggling the live levers (`world.shadows`, `world.ao`,
 `world.debug-view depth`. Compare the whole frame, not one pass. `puck counters`
 boots a workload offscreen on both backends and `puck counters compare <before>
 <after>` holds two reports to each other; a deterministic count must agree on
-both backends. Its default workloads (`tests/Puck.Counters/debug.puck`,
-`avatar.puck`) are based on the debug world, which no agent runs while the
-gallery is the focus (AGENTS.md), so pass `--world` and `--script` for a
-gallery-based workload. `world.debug-view` lists the diagnostic images.
+both backends. Its default workload is `tests/Puck.Counters/debug.puck`, and
+`--world` and `--script` select another, such as the seated-avatar
+`avatar.puck`. Both are based on the debug world, which no agent runs while the
+gallery is the focus (AGENTS.md), and no gallery-based counters workload exists
+yet, so a counters reading waits for one. `world.debug-view` lists the
+diagnostic images.
 
 The frame bar, its devices, sizes and topologies are AGENTS.md's ("The bars").
-`puck benchmark` and `bench frames` open the device profile's bar size by
-default (`--width` and `--height`); a reading at a smaller window says where
-time goes and is not a bar reading, and it can hide a defect that shows only at
-the bar's size. Both default to the debug world and its routes, so a reading
-while the gallery is the focus names a gallery world with `--world`. The
+`puck benchmark` takes its world with `--world` (default `worlds/debug`) and a
+`--route` that world authors (a `routes` row, or a `.puck` source whose test
+blocks are the chapters); omitted, `--route` runs the standing set, whose legs
+play the debug world's `debug` route. It opens the device profile's bar size
+unless `--width` and `--height` name one. `bench frames` takes its world as a
+positional argument (default `worlds/debug`) and opens 2560 by 1440 unless
+given `--width` and `--height`. A reading at a smaller window says where time
+goes and is not a bar reading, and it can hide a defect that shows only at the
+bar's size. No gallery root authors a benchmark route yet: a gallery reading needs
+one written first, as a `.puck` route source passed with `--route`. The
 benchmark plays the authority in process unless `--remote` names one, and a
 verdict names the device, size, backend and topology it read. The route runs in
 the lead's quiet window: a lane that claims frame time names the passes,
@@ -2639,10 +2646,12 @@ counts in `sdf.transforms`, never in `records.posed`.
   `<stem>.contract.json` and `<stem>.sdf.json` beside it, and the only ones
   committed sit under `experimental/`, which is never run; until a live one
   exists, compare the two backends' captures and counts.
-- Capture fixtures in a sandbox without a desktop monitor must replace both
-  the desktop graph (`worlds/debug/desktop.puck`) and its screen producer with
-  `source.color`, and remove that screen's `padPointer`. Offscreen hosting
-  alone still tries to open the authored capture source. Use a private copy of
+- A capture fixture in a sandbox without a desktop monitor replaces every
+  authored desktop capture source (a desktop graph and the screen it produces
+  for) with `source.color`, and removes that screen's `padPointer`. Offscreen
+  hosting alone still tries to open the authored capture source. Today only the
+  debug world authors one (`worlds/debug/desktop.puck`), and it waits until the
+  owner restores debug-world validation. Use a private copy of
   the whole package with the same entry filenames: a renamed wrapper changes
   document identity, so a back-reference into the package can instantiate a
   second copy of the world. Keep device-machine screens intact and disclose the

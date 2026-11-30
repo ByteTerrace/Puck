@@ -966,8 +966,13 @@ roof admitted through the rays that graze past the roof's edge, which depth visi
 
 ## Lighting-switch convergence checks
 
+These poses stand in the debug world's caldera and auction, which no agent
+boots while the gallery is the focus (AGENTS.md); they wait until the owner
+restores debug-world validation, and a lane asks for them only as a
+verification request.
+
 How fast the main volume catches up with a lighting change is read from probe
-ages, not from stills. Boot `worlds/debug` windowed, and once
+ages, not from stills. In the debug world, windowed, once
 `world.wait bakes` settles hold the day at noon
 (`world.row.set state day advance {"perSecondNumerator":0,"perSecondDenominator":1}`,
 `world.state.cell.set day $value 0.5`) and pose body 0 at `0 0.02 -10`. Wait
@@ -990,7 +995,11 @@ builds in back-to-back runs with the same script.
 
 ## Gallery isolation checks
 
-Turn `gallery.lights.all on` and leave the blinds down. Additional fixed
+These run on `worlds/debug/gallery-root.puck`, which stands the gallery at the
+same `galleryFrame` as the debug world, so the poses below hold there; a lane
+asks for them as a verification request. Light every level
+(`gallery.lights <level> on` for levels 0 to 3; `gallery.lights.all` is a
+debug-world control) and leave the blinds down. Additional fixed
 `view.override camera look` poses are:
 
 | Exhibit | Body pose | Camera look |
