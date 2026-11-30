@@ -11,15 +11,16 @@ a penalty when the squad is too big for the position. The cost matrix is a
 `map` over two small tables in the document, so editing a squad or a position
 changes the whole matrix.
 
-The lab boots on the stage like the others. It will be reached from the
-gallery's lab wing; no door stands for it yet.
+The lab boots on the stage like the others. The gallery's lab wing reaches it
+through its door `lab-formation`, and the `arrival` frame behind the seat leads
+back there.
 
 ## Reading it
 
 `world.state formationReport` prints one line:
 
 ```text
-SOLVED P0 A5 S6 G7 M1 H2 w188 c000 o11111111 s11111111
+SOLVED P0 A5 S6 G7 M1 H2 w188 c000 k000 o11111111 s11111111
 ```
 
 - The status word, then each squad's initial and its position: Pikes, Archers,
@@ -29,6 +30,10 @@ SOLVED P0 A5 S6 G7 M1 H2 w188 c000 o11111111 s11111111
   last cold comparison. Work is a count of edges, queue removals and label
   updates, not time. A solve that finds its saved certificate still current does
   nothing and reads `w000`.
+- `k` is the least total cost of the standing answer, which the solve's `optimum`
+  slot records (`world.state formationCost`; the cold comparison's is
+  `formationColdCost`). The repaired and the cold answer always agree on it,
+  whichever equally good positions they pick.
 - `o` is the open positions (digit 0 is the ford), `s` the positions the standing
   answer was solved for. They differ while a request is refused.
 
@@ -63,10 +68,12 @@ solve. The report rebuilds a tick after each.
 
 - One cost matrix and one eligibility mask per squad drive three uses of the
   same model: optimize, repair and check.
-- A refused firing rewinds whole, so the answer rows keep their previous values.
-  The lab pairs each solve rule with a second rule behind the same gate that runs
-  only after a refusal and records it (the status and the masks), because a
-  refused rule's own writes never land.
+- A refused firing rewinds whole, so a solve that names a `refusal` slot records
+  its verdict there instead (`formationVerdict`: 0 answered, 1 no legal
+  assignment, 2 work budget exhausted, and for a manual check 0 legal or 1
+  illegal) and the firing carries on: one rule branches on the verdict to set the
+  status and the masks, with no second rule behind the same gate. The answer rows
+  keep their previous values unless the solve answered.
 - The saved matching and its labels live in a `ruleOwned` text row. The solver
   checks it against the declared model before reuse, so a console edit cannot
   forge it.

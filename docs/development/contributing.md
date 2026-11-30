@@ -87,6 +87,14 @@ into the repository.
   hooks under `.claude/hooks/` through `pwsh`, so a machine without it reports
   a hook error on every shell command and every edit. Windows PowerShell is
   not `pwsh`; on Linux, install PowerShell from Microsoft's package feed.
+- **`libmsquic` on Linux.** World networking runs only over QUIC with TLS 1.3
+  (`WorldPeerNetwork` has no TCP fallback), and .NET's `System.Net.Quic` loads
+  `libmsquic.so.2` from the loader path at run time; Windows ships it with the
+  OS. Without it `QuicListener.IsSupported` is false and every networked host
+  refuses with `ListenEndpointUnavailableException`. Install `libmsquic` from
+  Microsoft's package feed. On a read-only root such as SteamOS, extract the
+  feed's `.deb` into a home directory and put its library directory on
+  `LD_LIBRARY_PATH`; it needs only `libcrypto.so.3` and `libnuma.so.1` from the host.
 - **The global `puck` tool, installed from the checkout**, as
   [Installing the checkout's CLI on PATH](../reference/cli.md#installing-the-checkouts-cli-on-path)
   describes, for running verbs by hand. An installed tool keeps its commit while
@@ -1064,7 +1072,9 @@ unverified when no device run exists.
   frames ran at 60 FPS, so they are no test of it.
 - Under a Remote Desktop session an NVIDIA GPU can hold its idle clocks (P8 or P5,
   a few hundred MHz) through a whole windowed run, so `host.frames` and
-  `world.gpu-timing` read there are no frame-time verdict. Check the clocks with
+  `world.gpu-timing` read there are no frame-time verdict. `world.gpu-timing` states the
+  graphics clock over its own window (a `gpu-clock:` line, with its share of the adapter's
+  maximum), so a held clock shows in the readout itself; check the clocks with
   `nvidia-smi --query-gpu=pstate,clocks.gr --format=csv -l 5` beside the run
   (`puck benchmark` records them itself and marks a run whose clock was held
   down DISTURBED, [the conditions](../plans/benchmark.md#comparing-runs)), and

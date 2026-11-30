@@ -1,0 +1,267 @@
+// Suit B Jetpack component (suit-b.png): one central bell. A lavender egg slung from a charcoal yoke over the shoulder blades,
+// an ivory collar bulging round its foot, a recessed steel bell nozzle in its base with a cyan glow, and a stack of three steel
+// fins in a cyan-lit vent low on each side. Every shape rides the shell's one slot, so the pack comes off and goes back on as
+// one rigid piece, and every cut is in the pack's group, on that slot. The shell's seams and the collar's are paint. The pack
+// sits behind the stride: its collar's front stands about 4 cm clear of the trailing thigh plate at its furthest swing, and
+// clear of the hands at the arms' furthest swing. ID range: 1900..1999. Pure library.
+import "../../../../standard/mirror"
+import "../../../../standard/rig"
+import "chassis"
+
+let bellAt = [0, 1.14, 0.44]
+let bellPivot = [0, 1.5, 0.19]
+let bellNozzleAt = [0, 0.835, 0.46]
+
+// Paints contributed by Jetpack B: the shell's seams, on its slot, and the collar's plate seams on its back half and a dark
+// rivet in each outer plate, in the collar's frame, on the ivory.
+function jetpackBPaints(colors) = suitNoPaints with {
+  podLeft [
+    { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: colors.lavenderSeam }
+    { parent: "bellShell", type: "Box", position [0, 0.14, 0], scale [0.6, 0.0035, 0.6], color: colors.lavenderSeam }
+  ]
+  plainIvory: concat(
+    map(
+      [-0.2, -0.1, 0, 0.1, 0.2],
+      x => {
+        parent: "bellCollar"
+        type: "Box"
+        position [x, 0, 0.2]
+        scale [0.0035, 0.2, 0.2]
+        color: colors.lavenderSeam
+      }
+    ),
+    map(
+      [-0.15, 0.15],
+      x => {
+        parent: "bellCollar"
+        type: "Cylinder"
+        position [x, 0, 0.2]
+        rotation [suitDiagonal, 0, 0, suitDiagonal]
+        scale [0.013, 0.2, 0.013]
+        color: colors.lavenderSeam
+      }
+    )
+  )
+  lights: true
+}
+
+// The bell's exhaust leaves its nozzle as wide as the bore, under the jets' lane, leaning 20 degrees back from straight down so
+// a straight-legged hover keeps it behind the greaves. It is posed in the shell's frame.
+let jetpackBExhaust = [
+  {
+    kind: "flow"
+    parent: "bellShell"
+    position [0, -0.617, 0.103]
+    rotation [-0.1736482, 0, 0, 0.9848078]
+    halfExtent [0.26, 0.3, 0.26]
+    axis: 0.5
+    width: 0.12
+    spread: 2
+    fade: 1.5
+    noiseScale: 0.08
+    noiseDepth: 0.4
+    speed: 1.5
+    seed: 37
+    steps: 40
+    intensity: 150000
+    extinction: 1.2
+    pulseAmplitude: 0.04
+    pulseFrequency: 14
+    intensityLane: 1
+    ramp: suitExhaustRamp
+  }
+]
+
+template jetpackBShapes() {
+  // The shell: the egg itself, a piece that comes off whole. It sways back a little as flight mode deploys the pack and rolls
+  // with a banking turn, about the yoke.
+  shape Superellipsoid "bellShell" {
+    id: 1900
+    position: bellAt
+    scale [0.25, 0.31, 0.21]
+    material: matPodLeft
+    group: grpBell
+    parent: "torso"
+    exponent: 2.3
+    piece {
+      layer: 0
+      lane: suitDamageLane
+      at: 4
+    }
+    swings [
+      swing("wings", [-1, 0, 0], 0.08, bellPivot) with { wave: "linear", phase: 0 }
+      swing("bank", [0, 0, -1], 0.04, bellPivot) with { wave: "linear", phase: 0 }
+    ]
+  }
+
+  // The narrower dome above, smoothly joined, so the shell reads as an egg wider at its foot.
+  shape Superellipsoid "bellDome" {
+    id: 1901
+    position [0, 1.31, 0.43]
+    scale [0.2, 0.27, 0.19]
+    material: matPodLeft
+    blend: "SmoothUnion"
+    smooth: 0.12
+    group: grpBell
+    parent: "bellShell"
+    exponent: 2.1
+  }
+
+  // The collar bulges round the foot, the widest part of the pack.
+  shape Superellipsoid "bellCollar" {
+    id: 1902
+    position [0, 0.95, 0.46]
+    scale [0.26, 0.15, 0.2]
+    material: matPlainIvory
+    group: grpBell
+    parent: "bellShell"
+    exponent: 2.3
+  }
+
+  // The flat foot under the collar.
+  shape Box "bellFoot" {
+    id: 1903
+    position [0, 0.68, 0.45]
+    scale [0.4, 0.15, 0.37]
+    material: matCharcoal
+    blend: "Subtraction"
+    group: grpBell
+    parent: "bellShell"
+  }
+
+  shape Cylinder "bellNozzle" {
+    id: 1904
+    position: bellNozzleAt
+    scale [0.2, 0.03, 0.2]
+    material: matSteel
+    group: grpBell
+    parent: "bellShell"
+    rounding: 0.012
+  }
+
+  shape Cylinder "bellBore" {
+    id: 1905
+    position [0, 0.88, 0.46]
+    scale [0.17, 0.14, 0.17]
+    material: matPupil
+    blend: "Subtraction"
+    group: grpBell
+    parent: "bellShell"
+  }
+
+  shape Cylinder "bellGlow" {
+    id: 1906
+    position [0, 1.014, 0.46]
+    scale [0.16, 0.006, 0.16]
+    material: matThrusterCyan
+    group: grpBell
+    parent: "bellShell"
+  }
+
+  shape Cylinder "bellCore" {
+    id: 1907
+    position [0, 1.008, 0.46]
+    scale [0.07, 0.006, 0.07]
+    material: matThrusterGlow
+    group: grpBell
+    parent: "bellShell"
+  }
+
+  for (vent, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
+    shape Box $"bellVent-{vent.side}" {
+      id: 1910 + k * 10
+      position [vent.x * 0.245, 1.09, 0.46]
+      scale [0.075, 0.1, 0.135]
+      material: matCharcoal
+      blend: "Subtraction"
+      group: grpBell
+      parent: "bellShell"
+    }
+
+    shape Box $"bellVentGlow-{vent.side}" {
+      id: 1911 + k * 10
+      position [vent.x * 0.17, 1.09, 0.46]
+      scale [0.006, 0.098, 0.13]
+      material: matAccent
+      group: grpBell
+      parent: "bellShell"
+    }
+
+    for (fin, f) in [1.025, 1.09, 1.155] {
+      shape Box $"bellFin-{vent.side}-{f}" {
+        id: 1912 + f + k * 10
+        position [vent.x * 0.21, fin, 0.46]
+        scale [0.05, 0.019, 0.13]
+        material: matSteel
+        group: grpBell
+        parent: "bellShell"
+        rounding: 0.018
+      }
+    }
+  }
+
+  // The yoke: a strap from each shoulder blade's round steel fitting up to the hub between them, which carries the cyan light
+  // and a strut back to the dome.
+  for (strap, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
+    shape Sweep $"bellYoke-{strap.side}" {
+      id: 1930 + k * 5
+      position [strap.x * 0.2, 1.5, 0.185]
+      material: matCharcoal
+      group: grpBell
+      parent: "bellShell"
+      curve {
+        a [0, 0, 0]
+        b [strap.x * -0.1, 0.01, 0.045]
+        c [strap.x * -0.2, 0.02, 0.085]
+        radiusStart: 0.03
+        radiusEnd: 0.024
+      }
+    }
+
+    shape Cylinder $"bellFitting-{strap.side}" {
+      id: 1931 + k * 5
+      position [strap.x * 0.2, 1.5, 0.185]
+      rotation [suitDiagonal, 0, 0, suitDiagonal]
+      scale [0.042, 0.02, 0.042]
+      material: matGunmetal
+      group: grpBell
+      parent: "bellShell"
+      rounding: 0.006
+    }
+  }
+
+  shape Superellipsoid "bellHub" {
+    id: 1940
+    position [0, 1.52, 0.27]
+    scale [0.05, 0.045, 0.035]
+    material: matCharcoal
+    group: grpBell
+    parent: "bellShell"
+    exponent: 3
+  }
+
+  shape Sweep "bellStrut" {
+    id: 1941
+    position [0, 1.52, 0.26]
+    material: matCharcoal
+    group: grpBell
+    parent: "bellShell"
+    curve {
+      a [0, 0, 0]
+      b [0, 0.005, 0.04]
+      c [0, 0, 0.1]
+      radiusStart: 0.024
+      radiusEnd: 0.024
+    }
+  }
+
+  shape Box "bellHubLight" {
+    id: 1942
+    position [0, 1.525, 0.303]
+    scale [0.009, 0.025, 0.006]
+    material: matAccent
+    group: grpBell
+    parent: "bellShell"
+    rounding: 0.005
+  }
+}

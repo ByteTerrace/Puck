@@ -1,27 +1,6 @@
 namespace Puck.State.Rules;
 
 public static partial class ArenaTransforms {
-    // The surrounding journal scope owns rollback. Check the stored value
-    // even after a successful write: a slot policy may clamp the operand.
-    private static bool TryPublishSolverCell(in ArenaTransformContext context, int row, CellKey key, long wanted,
-        out bool changed, out string reason) {
-        changed = false;
-        var arena = context.Arena;
-        var time = context.Time;
-        if (arena.TryReadLiveNumber(rowOrdinal: row, key: key, time: time, value: out var before) && before == wanted) {
-            reason = "";
-            return true;
-        }
-        if (!arena.TryWriteLive(rowOrdinal: row, key: key, operand: wanted, write: StateWriteKind.Set, time: time, reason: out reason)) {
-            return false;
-        }
-        if (!arena.TryReadLiveNumber(rowOrdinal: row, key: key, time: time, value: out var after) || after != wanted) {
-            reason = "solver destination did not retain the verified value";
-            return false;
-        }
-        changed = true;
-        return true;
-    }
     private static bool TrySolveFinite(in ArenaTransformContext context, ArenaTransform.SolveFinite solve, out bool moved,
         out EffectRefusal refusal) {
         moved = false;
@@ -42,11 +21,11 @@ public static partial class ArenaTransforms {
 
         switch (solve.Plan.Solve(restrictions: restrictions, assignment: assignment, workLimit: solve.Budget, workUsed: out _)) {
             case FiniteConstraintResult.Unsatisfiable:
-                return Refuse(code: TransformRefusal.FiniteConstraintsInfeasible, reason: "solveFinite found no satisfying assignment",
-                    refusal: out refusal);
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                    reason: "solveFinite found no satisfying assignment", moved: out moved, refusal: out refusal);
             case FiniteConstraintResult.WorkLimit:
-                return Refuse(code: TransformRefusal.FiniteConstraintsUnknown, reason: "solveFinite exhausted its budget without a verdict",
-                    refusal: out refusal);
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+                    reason: "solveFinite exhausted its budget without a verdict", moved: out moved, refusal: out refusal);
             case FiniteConstraintResult.Solved:
                 break;
         }
@@ -55,26 +34,11 @@ public static partial class ArenaTransforms {
             return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "solveFinite assignment failed verification", refusal: out refusal);
         }
 
-        var mark = arena.BeginScope();
-        var commit = false;
-        try {
-            var changed = false;
-            for (var i = 0; i < assignment.Length; i++) {
-                if (!TryPublishSolverCell(in context, solve.Outputs[i], solve.Slot, assignment[i], out var written, out var reason)) {
-                    return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
-                }
-                changed |= written;
-            }
-
-            commit = true;
-            moved = changed;
-            return Applied(refusal: out refusal);
-        } finally {
-            if (commit) {
-                arena.Commit(mark: mark);
-            } else {
-                arena.Rewind(mark: mark);
-            }
+        using var publish = new SolverPublication(in context, solve.Slot);
+        for (var i = 0; i < assignment.Length; i++) {
+            if (!publish.TryCell(row: solve.Outputs[i], wanted: assignment[i], refusal: out refusal)) { return false; }
         }
+        return publish.TryOptionalCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal) &&
+            publish.Commit(moved: out moved, refusal: out refusal);
     }
 }

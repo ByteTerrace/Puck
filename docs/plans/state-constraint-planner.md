@@ -123,6 +123,80 @@ positions as current.
 This lab does not settle general constraint syntax, other specialized
 models, async solving, or distributed scheduling.
 
+## Counting and optimising over the same model
+
+An author asks three things of one problem: is there a legal answer, which is
+the best, and is there another that is equally good. Each is the same sum over
+legal answers read in a different algebra. Legal is the Boolean one (some
+answer exists). Best is min-plus or max-plus (the least or greatest total).
+"Best, and how many reach it" is the pair of a value and a count: adding two
+alternatives keeps the better value and adds the counts when the values tie,
+and combining two independent parts adds their values and multiplies their
+counts. Another equally good answer is the *k*-th of those, found by walking
+the counts, which gives a deterministic choice for any index an author feeds
+in, a seeded draw included. The question is whether each existing kernel can be
+read in these algebras without becoming a second solver.
+
+**Invariant.** A solve that reports a count or an index reads the same table
+that produces its answer, and the answer it publishes is still checked by the
+independent verifier (`ChoiceKnapsack.Satisfies`, `WeightedAssignment.Verify`)
+before it reaches the arena. A count never gates an answer: the index selects
+among answers the verifier then certifies.
+
+**Knapsack: fits, built.** `ChoiceKnapsack.Solve` already fills a table of the
+best value from each group on and each remaining capacity, a max-plus
+dynamic programme. Carrying a second table of "how many choices reach this
+value" through the same loop is the paired-value reading: the candidate visits
+and the work units are unchanged, and each cell costs one extra saturating add
+(`BinaryIntegerFunctions.AddSaturating`). Reading the answer back by counts
+instead of taking the first match gives the *k*-th optimal choice in item order,
+and index 0 is the lexicographically smallest, which is what the solver already
+returned. The model exposes the count (`ties`) and the index (`variant`); the
+table is shared rather than a second kernel. `ConstraintLabTests`
+compares every capacity from 0 to 40, and every index and its wrap, against
+complete enumeration. `Puck.Maths`' `Oracle` semiring materials
+(`IExactSemiringMaterial`) were considered and left: they serve presented
+algebras through virtual operations, and a two-array table is the form a hot
+loop wants.
+
+**Assignment: counting does not fit; the alternative half does, later.**
+`WeightedAssignment` is a primal-dual matching that never enumerates: its answer
+is a matching and a set of labels, not a table over which a sum could carry a
+count. The optimal assignments are exactly the matchings that use only tight
+edges (reduced cost zero) of the certificate. Counting them is counting perfect
+matchings of that subgraph, the permanent of a 0/1 matrix (Valiant, 1979), so
+no lowering of the kernel gives it. Within the lab's limit of 16 sources it can
+be done by a dynamic programme over subsets of sources, `2^16` states per target,
+which is a different kernel with its own price, not a reading of this one. Another
+equally good assignment is cheaper: it exists exactly when the tight subgraph has
+an alternating cycle, or an alternating path from a placed source to a free
+target whose label is zero, and rotating the matching along it is the same
+shortest-alternating-path step that repair already runs after closing a target.
+What blocks building it is the index: first-found rotations form a deterministic
+sequence, not a ranking, so "the *k*-th equally good assignment" has no meaning
+without the subset count. A rotation count (apply `variant` rotations, then stop)
+would be honest about that, and it is open work, queued in the open items.
+
+**Compatibility: counting fits as exhaustion, best has no model.**
+`FiniteConstraintPlan.Solve` propagates and searches for the first solution.
+Propagation preserves the solution set, so letting the search continue past a
+leaf and add one counts them exactly, in the same work units, with the budget
+returning "at least n" instead of a count when it runs out. That changes the
+search's leaf action, not its structure, and it can cost exponentially more than
+the first-answer solve, so it belongs behind its own budget. "Best" needs an
+objective, and this model has none: it takes no cost per value. Adding unary
+costs per unknown value turns the search into branch and bound over the same
+propagation, which is a model addition to decide with an author who has the
+problem, not a lowering of the present one. Neither is built here because no
+lab or world needs a count of seatings yet.
+
+**Mechanical checks.** Knapsack: the `ConstraintLabTests` loadout law (ties and
+every index against enumeration) and `FiniteConstraintLawTests`. Assignment and
+compatibility: none yet, since nothing is built; the first step of each is named
+above with the check that would show it worked (a count against the subset
+programme for the assignment, a count against exhaustive enumeration for the
+compatibility plan, as `FiniteConstraintLawTests` already does for solvability).
+
 **Evidence.** The headless `WorldServer` probe drives the authored rule
 through `Advance`. It encodes and decodes a real authority checkpoint,
 replays the edit on a fresh server, and checks the resulting authority

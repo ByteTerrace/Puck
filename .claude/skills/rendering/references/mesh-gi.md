@@ -110,10 +110,13 @@ scrubbed, a lamp switched, a light or a material edited) is a jump
 so that groups landing with new materials move nothing) starts a new lighting
 epoch (`Lighting.Epoch`). Every probe relit under an earlier epoch is due
 (`ChangeOf`), and its key word's low bits (`SdfMeshIrradianceProbe.EpochMask`)
-say so: the relight's bounce and the camera sample read only probes of the
-current epoch (`sdfMeshIrradianceHolds` under `SDF_MESH_IRRADIANCE_EPOCH`, the
-CPU's `Current`), so light from before a jump never reaches a probe relit after
-it, while the views read every written probe. A probe relit at night that read
+say so: the relight's bounce, and the bounce a camera sample's own trace
+reflects, read only probes of the current epoch (`sdfMeshIrradianceHolds` under
+`SDF_MESH_IRRADIANCE_EPOCH`, the CPU's `Current`), so light from before a jump
+never reaches a probe relit after it, while the views and the camera sample's
+corners read every written probe (`sdfMeshIrradianceWritten`): a reader keeps
+what a probe last measured until its relight lands, and the camera sample is
+never written into the volume. A probe relit at night that read
 the probes about its hits as they stood would carry the day's bounce indoors
 for as long as the age budget takes to reach them, minutes on an overloaded
 volume (`[sdf.mesh-gi] behind`). A probe whose support, grown by its level's
@@ -717,9 +720,12 @@ read again is refilled and republished whole.
   At a camera cut the sample reads `fresh`: a sample is reused only from the very
   position, so the sample after a teleport depends on where the camera stands,
   not where it stood. `SdfViewExposures` keeps a cut owed until a sample
-  arrives; meanwhile the last sample's light holds (as the exposure holds its EV)
-  and the view's `airLight` is zero, since no sky is known open about the new
-  shot (`SdfViewExposures.SampleCamera`). The runtime samples on the GPU
+  arrives; meanwhile the last sample's light and `airLight` hold, as the exposure
+  holds its EV, and the arrival eases from them at the exposure's rate
+  (`SdfViewExposures.SampleCamera`). On a device a view that holds a sample is
+  answered only by the device (`TrySampleCamera`'s `holding`): the frame
+  thread's trace reads none of the device's bounce, so a cut never shows it
+  in place of the light the device then gives. The runtime samples on the GPU
   asynchronously (`ScheduleGpuCameraSamples`, at most every `LightingInterval`, at once
   after a cut): each view reads its own latest row wherever its camera now
   stands, so a moving camera stays `probes` or `camera-trace`, never `held`; a
@@ -727,10 +733,11 @@ read again is refilled and republished whole.
   The device meters only once it holds the volume's scene, which uploads after the
   scene is built and shares the background upload budget with the mesh region's
   landing (the debug world's scene is hundreds of megabytes), so it answers seconds
-  into a boot. Until the device first answers, `TrySampleCamera` takes the CPU trace
-  above on the built scene (`TryTraceCamera`), so a view's open sky is known from the
-  build on. A view's air never assumes the open sky: while no sample of its current
-  shot is known, `airLight` is zero and the fog and haze in-scatter no sky. In a
+  into a boot. Until the device first answers, and for a view with no sample of its
+  own, `TrySampleCamera` takes the CPU trace above on the built scene
+  (`TryTraceCamera`), so a view's open sky is known from the build on. A view's air
+  never assumes the open sky: before its first sample, `airLight` is zero and the
+  fog and haze in-scatter no sky. In a
   closed hall the noon sky's in-scatter over a few tens of metres of thin haze
   outweighs every surface the hall lights, so an assumed open sky would wash the
   whole view out. Surfaces no probe
@@ -767,7 +774,7 @@ read again is refilled and republished whole.
   `behind` and prints `[sdf.mesh-gi] behind` (at most every ten seconds) with
   that level, its bound and the relit and needed rates. A re-traced probe keeps drawing its previous
   measurement until its trace lands. Clear the CPU cache and staging volume
-  only when the layout changes. On a window move, publish its new coordinates and copy each completed slot. A wrong cell contributes no weight. The gather tries coarser measured corners for the missing share. On a cut, `TrySampleCamera` seeds the destination's open sky and light from its own trace while the GPU sample is in flight. `SdfViewExposures` eases from that reading to the destination probes. The volume
+  only when the layout changes. On a window move, publish its new coordinates and copy each completed slot. A wrong cell contributes no weight. The gather tries coarser measured corners for the missing share, so the views read a moved window before the worker relights its entering cells ([illumination](../../../../docs/plans/illumination.md#after-the-gpu-trace) owes the published table that ends it). On a cut, a view holds its last camera sample until the GPU sample of the cut lands, and `SdfViewExposures` eases from it to the destination. The volume
   measures at every tier: Off measures the Medium layout and applies none of its
   light (`SdfFrameBlock`'s `indirectApply` intensity zero, which also brings in
   the authored fill), while its probes keep occluding the traced lights, the
