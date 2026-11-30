@@ -628,10 +628,23 @@ request). Each one carries forward the work the debug world started, so that
 work continues without the quarantined debug world. Each is a focused lab in
 `worlds/debug/labs/` that imports the standard and only what its subject needs,
 and is reached through a portal in the gallery's lab wing:
-- **Water lab:** the debug world's water work (`worlds/debug/water*.puck`, the
-  standard's `water.puck`, and the [water](#water) packet's engine gaps 5, 6
-  and 9), ported in as one water feature: a body of water with flow, a fall
-  and a shore that meet the visual bar in motion, by day and by night.
+- **The water feature** stresses world interactions through one cycle:
+  glacial melt, a waterfall, evaporation, then rain or snow. It stands outside
+  the gallery so visitors see its high peak and waterfall: from the climbing
+  wall's end, and from the lifts as they ride. The work comes in two stages:
+  1. **Visuals first, for each element in turn:** snow, rain, water and ice. Each
+     meets the visual bar in motion, by day and by night. Their style is the
+     artist's: an agent artist imagines the scene within the general toon
+     aesthetic and writes a concept pack (`docs/game/art/`, Codex as primary
+     artist), and every look value is authored in the standard package, never
+     baked into the engine. It fills the [water](#water) packet's engine gaps
+     5, 6 and 9 where the scene needs them.
+  2. **Then the loop**, which the debug world started (`worlds/debug/water*.puck`,
+     the source to port from): melt feeds the fall, the fall feeds evaporation,
+     evaporation feeds the weather.
+- **The lifts become viewing lifts:** integrated into the east wall, so riders
+  see out to the peak and the waterfall as well as into the hall. Today they
+  stand against solid wall cores, and that view needs glass on both sides.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its
