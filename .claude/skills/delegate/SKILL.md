@@ -35,7 +35,8 @@ a defect at its named cause (rule 7 and "the proper fix").
   A lane boots no World, headless or windowed: it writes the code and hands off, and the lead builds,
   runs and judges it in real time. Beyond the build, run only the checks that read your tree
   (`puck compile --validate`, schema and shader checks) and a focused law you wrote, once, to see it
-  pass. No `puck test` (it boots a World), `Puck.slnx` build, suite, sweep, bake, benchmark or GPU
+  pass. `puck mesh preview` (a one-creation CPU preview, no World) is allowed. No `puck test` (it
+  boots a World), `Puck.slnx` build, suite, sweep, world bake or fill, benchmark or GPU
   leg: those are the lead's (AGENTS.md, "Structural change is the aim"). While the debug world is not
   validated, a `compile --validate` names a gallery root, a lab or a world based on them, never
   `worlds/debug/debug.puck` (AGENTS.md, "Puck's purpose").
