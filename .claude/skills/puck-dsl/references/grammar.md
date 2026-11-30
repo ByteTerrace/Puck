@@ -378,14 +378,11 @@ One compilation admits at most 4,000,000 source characters, 1,000,000
 elements per collection, 64 levels of source nesting or active evaluation, and
 4,000,000 work units across evaluation, expansion, and output copies (checked
 before bulk allocation; exceeding one is **PUCK047**). The nesting limit counts
-evaluation, not text: a top-level `let` evaluates where it is used, at that use's
-depth, so a long chain of lets that read each other (a list filtered by a
-predicate that reads another list, and so on) used inside lambdas or template
-arguments can exceed 64 though no source line nests deeply, and a document that
-imports it one level deeper fails where its own lab passed. Another top-level
-`let` that wraps the chain in more lambdas makes it worse. Force the value once in
-a `for` head and use the bound name inside: `for kept in [derivedList] { … kept
-… }` evaluates it at the head's depth. Both vocabulary
+evaluation within one binding (`DocumentEvaluationBudget.Detach`): a `let` or
+template argument counts its own nesting from zero wherever it is first read, so
+a chain of lets that read each other never adds to its reader's depth, and a
+document compiles the same however deeply another imports it. The thread's stack
+is guarded apart from the count, also as PUCK047. Both vocabulary
 emitters accept a cancellation token. Objects compare independently of
 property order; integer comparison, sorting, group keys, and integer functions
 preserve values above 2^53.

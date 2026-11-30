@@ -322,11 +322,11 @@ template treeBoughInto(label, into, radius) {
 function treeRingBough(ring, m) = ((ring.every > 0) and ((m % maximum(ring.every, 1)) == 0))
 // Where the boughs end, inside the clumps they reach (treeBoughCurve's last point): every clump without a bough of its
 // own hangs on a twig from the nearest of them, so no clump stands in the air.
-function treeSprigsOf(kept) = flatMap(
+let treeSprigs = flatMap(
   range(0, length(treeRings)),
   r => map(
-    filter(range(0, length(kept[r])), m => treeRingBough(treeRings[r], m)),
-    m => (treeRingAt(treeRings[r], kept[r][m]) - [0, 0.1, 0])
+    filter(range(0, length(treeRingsKept[r])), m => treeRingBough(treeRings[r], m)),
+    m => (treeRingAt(treeRings[r], treeRingsKept[r][m]) - [0, 0.1, 0])
   )
 )
 function treeNearest(points, p) = (let d = map(points, q => vectorLength((q - p))) in points[indexOf(d, minimum(d))])
@@ -736,19 +736,13 @@ template galleryTree(frame) {
         // Boughs from the trunk into every `every`-th clump that stands of each ring: a few boughs a ring, as a tree
         // carries, with the clumps between them massed on them, each crossing the walkway between two of its turns
         // (treeBoughInto).
-        // Every other clump hangs on a twig from the nearest bough's end. The kept clumps and the boughs' ends are
-        // bound by the loops' heads, which evaluate them once and shallow: computed inside the twigs' arguments, their
-        // chain (treeClumpClear down to the treads) passes the document evaluation's nesting limit.
-        for kept in [treeRingsKept] {
-          for sprigs in [treeSprigsOf(kept)] {
-            for (ring, r) in treeRings {
-              for (k, m) in kept[r] {
-                if treeRingBough(ring, m) {
-                  treeBoughInto(label: $"{ring.name}-limb-{k}", into: treeRingAt(ring, k), radius: ring.limb)
-                } else {
-                  treeTwigInto(label: $"{ring.name}-twig-{k}", from: treeNearest(sprigs, treeRingAt(ring, k)), into: treeRingAt(ring, k), size: ring.size)
-                }
-              }
+        // Every other clump hangs on a twig from the nearest bough's end.
+        for (ring, r) in treeRings {
+          for (k, m) in treeRingsKept[r] {
+            if treeRingBough(ring, m) {
+              treeBoughInto(label: $"{ring.name}-limb-{k}", into: treeRingAt(ring, k), radius: ring.limb)
+            } else {
+              treeTwigInto(label: $"{ring.name}-twig-{k}", from: treeNearest(treeSprigs, treeRingAt(ring, k)), into: treeRingAt(ring, k), size: ring.size)
             }
           }
         }

@@ -442,6 +442,7 @@ public sealed partial class DocumentScope {
             };
         }
         using var sourceScope = Diagnostics.PushSource(sourcePath: bindingSourcePath);
+        using var detached = Budget.Detach();
         try {
             return evaluate(arg: bindingSourcePath);
         } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
