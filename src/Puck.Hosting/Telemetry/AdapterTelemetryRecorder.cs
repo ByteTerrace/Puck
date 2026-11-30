@@ -136,20 +136,27 @@ public sealed record AdapterTelemetrySummary(
 /// and disposes it.
 /// </summary>
 public sealed class AdapterTelemetryRecorder : IDisposable {
-    /// <summary>The most readings kept; a measurement that outlasts them keeps its first.</summary>
+    /// <summary>The most readings kept by default; a measurement that outlasts them keeps its first.</summary>
     public const int MaxSamples = 32768;
 
     private readonly IAdapterTelemetry m_telemetry;
     private readonly List<(long Timestamp, AdapterTelemetryReading Reading)> m_samples = [];
     private readonly Timer m_timer;
     private readonly Lock m_gate = new();
+    private readonly int m_capacity;
+    private readonly bool m_keepLatest;
 
     /// <summary>Initializes a new instance of the <see cref="AdapterTelemetryRecorder"/> class, takes a first reading and
     /// starts the timer.</summary>
     /// <param name="telemetry">The telemetry to read; the recorder takes ownership.</param>
     /// <param name="interval">The time between readings.</param>
-    public AdapterTelemetryRecorder(IAdapterTelemetry telemetry, TimeSpan interval) {
+    /// <param name="capacity">The most readings kept.</param>
+    /// <param name="keepLatest">Whether a full recorder drops its oldest readings (a live readout of the recent past)
+    /// instead of its newest (a measurement's whole span from its start).</param>
+    public AdapterTelemetryRecorder(IAdapterTelemetry telemetry, TimeSpan interval, int capacity = MaxSamples, bool keepLatest = false) {
         m_telemetry = telemetry;
+        m_capacity = Math.Max(val1: capacity, val2: 4);
+        m_keepLatest = keepLatest;
         Take();
         m_timer = new Timer(callback: _ => Take(), dueTime: interval, period: interval, state: null);
     }
@@ -161,7 +168,11 @@ public sealed class AdapterTelemetryRecorder : IDisposable {
         var reading = m_telemetry.Read();
 
         lock (m_gate) {
-            if (m_samples.Count < MaxSamples) { m_samples.Add(item: (Stopwatch.GetTimestamp(), reading)); }
+            if (m_samples.Count >= m_capacity) {
+                if (!m_keepLatest) { return; }
+                m_samples.RemoveRange(index: 0, count: (m_capacity / 4));
+            }
+            m_samples.Add(item: (Stopwatch.GetTimestamp(), reading));
         }
     }
 

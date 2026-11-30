@@ -182,7 +182,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         var ceiling = settings.Ceiling(view: view);
         var enabled = settings.Enabled(view: view);
         var mode = (!enabled ? "off" : ((state.Pin > 0f) ? $"pin {RenderScaleName(scale: state.Pin)}" : "auto"));
-        var grid = ((enabled && (controller.Grid > 0d)) ? controller.Grid : WorldDynamicResolution.GridOf(ceiling: ceiling, scale: ceiling));
+        var grid = settings.Grid(view: view);
         var signal = (enabled ? controller.Signal : WorldDynamicResolutionSignal.Off);
 
         return string.Create(CultureInfo.InvariantCulture,
