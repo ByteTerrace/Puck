@@ -737,6 +737,9 @@ public sealed partial class SdfWorldPassesLawTests {
             m_environment?.Dispose();
             Selected?.Dispose();
             Second?.Dispose();
+            // A released residency's tables wait in the device's retirement, and their background service stays registered on
+            // the thread, which pins them, until the host's teardown drains it, as the windowed host's does.
+            m_gpu?.Services.Retirement.Drain();
         }
 
         // The composite's latest block. Its temporal values match the world passes, but its sky interface has different
