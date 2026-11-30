@@ -1419,10 +1419,15 @@ public sealed partial class SdfMeshPathBake {
     private readonly List<Group> m_offeredWanting = [];
     private readonly PriorityQueue<Group, (int Class, float Priority, int Index)> m_takeHeap = new(comparer: new TakeOrder());
 
-    // Puts the groups a take may take a lattice of into the heap by their classes and ranks.
-    private static void Rank(List<Group> groups, PriorityQueue<Group, (int Class, float Priority, int Index)> heap, bool owedOnly) {
+    // Puts the groups a take may take a lattice of into the heap by their classes and ranks. A group of a dormant form
+    // (Dormant: a form its owner keeps resident ahead of a switch, which no row draws) owes the frame nothing it shows, so
+    // it ranks with the groups the frame does not owe and an owed take passes it over: a body's resident forms bake in the
+    // background share behind everything the views draw.
+    private void Rank(List<Group> groups, PriorityQueue<Group, (int Class, float Priority, int Index)> heap, bool owedOnly) {
         foreach (var group in groups) {
-            if (Offers(group: group, owedOnly: owedOnly)) { heap.Enqueue(element: group, priority: (TakeOrder.ClassOf(group: group), RankOf(group: group), group.Index)); }
+            var owed = (OwesFrame(group: group) && !Dormant(group: group));
+
+            if (Offers(group: group, owedOnly: owedOnly) && (!owedOnly || owed)) { heap.Enqueue(element: group, priority: (TakeOrder.ClassOf(group: group, owed: owed), RankOf(group: group), group.Index)); }
         }
     }
     // A take's order: by class, then by rank (ByRank). A class puts every group in view ahead of every group out of it, as
@@ -1434,7 +1439,7 @@ public sealed partial class SdfMeshPathBake {
         private const int NotOwed = 2;
         private const int NotAdmitted = 1;
 
-        public static int ClassOf(Group group) => ((group.InView ? 0 : OutOfView) + (OwesFrame(group: group) ? 0 : NotOwed) + (group.Admitted ? 0 : NotAdmitted));
+        public static int ClassOf(Group group, bool owed) => ((group.InView ? 0 : OutOfView) + (owed ? 0 : NotOwed) + (group.Admitted ? 0 : NotAdmitted));
         // Whether a group of the class is in view or owed to the frame.
         public static bool Urgent((int Class, float Priority, int Index) rank) => ((rank.Class & (OutOfView | NotOwed)) != (OutOfView | NotOwed));
         public int Compare((int Class, float Priority, int Index) x, (int Class, float Priority, int Index) y) =>
@@ -2111,25 +2116,18 @@ public sealed partial class SdfMeshPathBake {
     // mesh carries each member through its own slot: with a mesh drawing, or, where `unfinished` admits one, still baking.
     private static bool SameForm(Group group, Group old, bool unfinished) =>
         (old.Dynamic && group.Dynamic && (old.Form == group.Form) && ((old.Mesh is not null) || (unfinished && !old.Done)));
-    // Whether a new program's group is its finished predecessor, bound where it is, under the current identity, with the
-    // same geometry or form: Group.TryShift then keeps it where its material ids all moved alike.
+    // Whether a new program's group is its finished predecessor bound where it is, baked under the current identity and
+    // replacing nothing, with only its material ids perhaps moved: the ground both Shifts and Renumbers stand on.
+    private static bool FinishedAtBinding(Group group, Group old, UInt128 identity) =>
+        ((old.Identity == identity) && !old.Failed && old.Done && (old.Mesh is not { Lost: true }) && (old.Replaces is null) && old.SameBinding(other: group));
+    // Whether such a predecessor has the same geometry or form: Group.TryShift then keeps it where its material ids all
+    // moved alike.
     private static bool Shifts(Group group, Group old, UInt128 identity) =>
-        ((old.Identity == identity) && !old.Failed && old.Done && (old.Mesh is not { Lost: true }) && (old.Replaces is null) && old.SameBinding(other: group) &&
-            ((old.Sealed == group.Sealed) || SameForm(group: group, old: old, unfinished: false)));
-    // Whether a new program's group is the finished dynamic group the previous program planned at its binding with only
-    // its material ids moved: the same form, as many materials, and a mesh drawing, baked under the current identity.
-    private static bool Renumbers(Group group, Group old, UInt128 identity) => (
-        (old.Identity == identity) &&
-        !old.Failed &&
-        old.Dynamic &&
-        group.Dynamic &&
-        old.SameBinding(other: group) &&
-        old.Done &&
-        (old.Mesh is not null) &&
-        (old.Replaces is null) &&
-        (old.Form == group.Form) &&
-        (old.MaterialOrder.Length == group.MaterialOrder.Length)
-    );
+        (FinishedAtBinding(group: group, old: old, identity: identity) && ((old.Sealed == group.Sealed) || SameForm(group: group, old: old, unfinished: false)));
+    // Whether such a predecessor is a dynamic group of the same form with a mesh drawing and as many materials, which the
+    // library renumbers by place where its ids moved apart.
+    private static bool Renumbers(Group group, Group old, UInt128 identity) =>
+        (FinishedAtBinding(group: group, old: old, identity: identity) && SameForm(group: group, old: old, unfinished: false) && (old.MaterialOrder.Length == group.MaterialOrder.Length));
     // Starts a group the library holds no mesh of at the coarse lattice over its box, under the bake's identity. A group
     // whose box is fitted to its surface (SdfMeshBakeGroup.Fitted) starts at its final lattice instead: the box is
     // widened by one cell of the lattice a search would end on, as a searched box is, so the surface lies off the final
