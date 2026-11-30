@@ -107,6 +107,16 @@ public sealed class SdfMovedTransforms : IWorkCounterSource {
         Begin(everything: false, tableRows: tableRows);
         m_repacking = true;
     }
+    /// <summary>Lengthens the current frame's table after its owners packed, for rows the host appends past them (the root
+    /// row of a rigid copy an emitter's pack added): the frame then owes every slot, as one begun with
+    /// <c>everything</c> does.</summary>
+    /// <param name="tableRows">The table's new length in slots, no fewer than it began with.</param>
+    public void Grow(int tableRows) {
+        var rows = m_changes.RowCount;
+
+        m_changes.Grow(rows: tableRows);
+        if (tableRows > rows) { m_owedRows.Add(amount: tableRows); }
+    }
     /// <summary>Completes a repack (<see cref="BeginRepack"/>): owes, and reseats, each run of rows whose bytes differ
     /// from the table before the repack, and every row past the previous table's end, so a consumer stages the rows the
     /// rebuild moved and seeds their previous poses, as it does for a new owner, rather than every row.</summary>

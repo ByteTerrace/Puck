@@ -77,8 +77,9 @@ function terminalFamily(suspendedBy = [], channels = ["cancel"]) = {
 }
 
 // A desk view's camera, as a `cameras` row a terminal names by `camera`. It looks at `centre`, a point in the axes of
-// `anchor` (a camera subject: a placement, a world point), from far enough that a height of twice `halfHeight` there
-// takes `fill` of the view's height: 1 fills the view with the screen, a half leaves as much room round it as the
+// `anchor` (a camera subject: a placement, a world point), in the anchor's own units: a placement's composed scale
+// scales `centre` and `halfHeight` with it, so neither is multiplied by that scale again. It frames from far enough
+// that a height of twice `halfHeight` there takes `fill` of the view's height: 1 fills the view with the screen, a half leaves as much room round it as the
 // screen takes, and a small fraction shows the terminal as one thing in its room. The eye stands along `out` (the
 // unit direction the screen faces, in the same axes), raised `tilt` degrees about the centre toward +Y, so a tilt
 // looks down at the screen. `fieldOfView` is in degrees.

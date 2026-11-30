@@ -54,7 +54,8 @@ public interface ISdfSceneEmitter {
     /// An owner with one form is not listed. The default, an empty list, is correct for an emitter whose geometry has no
     /// alternatives.</summary>
     IReadOnlyList<SdfMeshFormRange> MeshForms => [];
-    /// <summary>Gets the rigid copies posed by the latest pack.</summary>
+    /// <summary>Gets the rigid copies posed by the latest pack, which may add or remove copies: the host reads the roster
+    /// after every emitter has packed.</summary>
     IReadOnlyList<SdfMeshInstance> MeshInstances => [];
     /// <summary>Gets the indices into <see cref="MeshInstances"/> of the copies whose row the latest
     /// <see cref="PackDynamicTransforms"/> rewrote, each at most once, so the composition reads those copies alone while

@@ -31,8 +31,9 @@ import "shapes"
 // The station view every display shares (`gallery.station`), a terminal's desk view (the standard's `terminalCamera`): it
 // aims at a point in the plinth placement's own axes (+Y up, -Z toward a viewer before the console) and frames the height
 // about it, the exhibit and the console's base with a little room, to the view's full height, from an eye raised 13.8
-// degrees over the aim. The aim and the half height are in the plinth's own units, so the view scales with layout.puck's
-// displayScale and the whole display stays framed when the displays are resized.
+// degrees over the aim. The aim and the half height are in the plinth's own units: a camera anchored on a placement
+// places its offsets at that placement's composed scale, so the view scales with layout.puck's displayScale and the
+// gallery's own scale, and the whole display stays framed when either changes.
 let lookStation = { aim [0, 1.25, -1.2857], halfHeight: 0.8653, fill: 1, tilt: 13.797, fov: 55 }
 
 let galleryConsoleActions = { show: 1, turn: 2, pace: 3 }
@@ -96,8 +97,8 @@ template shapeStation(displays = galleryDisplays, terminals = []) {
   cameras: map(displays, display => terminalCamera(
     name: $"gallery-station-{display.id}",
     anchor: { $type: "placement", placementId: $"display-{display.id}-plinth" },
-    centre: (lookStation.aim * displayScale),
-    halfHeight: (lookStation.halfHeight * displayScale),
+    centre: lookStation.aim,
+    halfHeight: lookStation.halfHeight,
     fill: lookStation.fill,
     tilt: lookStation.tilt,
     fieldOfView: lookStation.fov
