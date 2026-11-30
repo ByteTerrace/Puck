@@ -415,11 +415,14 @@ public sealed partial class WorldRigidAssets {
     }
     // The static copies whose root moves (MovesRoot), by their index in m_staticCopies, as the latest placement found them.
     private readonly List<int> m_ridingCopies = [];
+    // The riding copies' reads of the state their shifts bind; every pack reads every riding copy, so nothing watches it.
+    private readonly WorldStateLease m_ridingReads = new();
 
     // Roots every riding copy on its body's presented pose (WorldAttachedPose) and turns every turning one
     // (WorldTurnedPose), naming each copy whose row moved. Such a copy is dynamic: its pose reaches its draws through its
     // root row, as a body copy's does.
     private void PackRiding(IWorldStampSource source) {
+        if (m_ridingCopies.Count > 0) { m_ridingReads.Bind(bodyIndex: -1, mirror: source.StateMirror); } else if (m_ridingReads.Count > 0) { m_ridingReads.Release(); }
         foreach (var index in m_ridingCopies) {
             var occurrence = m_staticCopies[index];
             var copyIndex = (m_bodies.Count + index);
@@ -429,7 +432,7 @@ public sealed partial class WorldRigidAssets {
                 : (occurrence.Position, occurrence.Orientation));
 
             orientation = WorldTurnedPose.Turned(mirror: source.StateMirror, orientation: orientation, turn: occurrence.Placement.Turn);
-            position = WorldTurnedPose.Shifted(mirror: source.StateMirror, position: position, shift: occurrence.Placement.Shift);
+            position = WorldTurnedPose.Shifted(reads: m_ridingReads, position: position, shift: occurrence.Placement.Shift);
 
             if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, new DynamicTransform(Position: position, Orientation: orientation), previous.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: occurrence.Asset.Range)) {
                 m_changedCopies.Add(item: copyIndex);

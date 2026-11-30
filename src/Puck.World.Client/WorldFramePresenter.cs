@@ -1258,7 +1258,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             target: ref target
         );
 
-        view.NoteFieldOfView(radians: fieldOfView);
+        view.NotePresented(eye: eye, fieldOfView: fieldOfView, target: target);
 
         // Whether the eye and target are still the ones the clearance placed: nothing after it (a door, a screen, a
         // tabletop, a framing row) has moved them. Only then does the clearance's cutaway hold, and only then is a

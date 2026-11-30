@@ -90,6 +90,22 @@ public sealed class GpuChangedRows {
         (m_frames[m_slot] ??= new GpuUploadRuns(capacity: m_capacity)).Add(length: count, start: start);
         if (reseat) { (m_reseats![m_slot] ??= new GpuUploadRuns(capacity: m_capacity)).Add(length: count, start: start); }
     }
+    /// <summary>Lengthens the current frame's table, for a producer whose table grew after the frame began: the frame then
+    /// owes every row, since no consumer holds a row past the extent it last read.</summary>
+    /// <param name="rows">The table's new row count, no fewer than <see cref="RowCount"/>; the same count changes nothing.</param>
+    /// <exception cref="InvalidOperationException">No frame began.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="rows"/> is fewer than <see cref="RowCount"/>.</exception>
+    public void Grow(int rows) {
+        if (Serial == 0) { throw new InvalidOperationException(message: "Begin a frame before growing its table."); }
+        ArgumentOutOfRangeException.ThrowIfLessThan(value: rows, other: RowCount);
+        if (rows == RowCount) { return; }
+
+        m_rows[m_slot] = rows;
+        RowCount = rows;
+        m_everything[m_slot] = true;
+        m_frames[m_slot]?.Clear();
+        m_reseats?[m_slot]?.Clear();
+    }
 
     /// <summary>Collects the conservative union of rows changed in <c>(since, through]</c>. Clears the supplied changed output,
     /// appends reseats without clearing them, and changes neither consumer cursor. On failure the supplied changed output is

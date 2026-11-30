@@ -142,15 +142,31 @@ public sealed class WorldSeatViewState {
     public float Yaw { get { lock (m_gate) { return m_yaw; } } }
 
     private float m_fieldOfView;
+    private Vector3 m_presentedEye;
+    private Vector3 m_presentedTarget;
 
     /// <summary>Gets the vertical field of view, in radians, of the seat camera the presenter last framed, or zero
     /// before any frame (a headless World frames none).</summary>
     public float FieldOfView { get { lock (m_gate) { return m_fieldOfView; } } }
+    /// <summary>Gets the eye, in world metres, of the seat camera the presenter last framed: after every framing that
+    /// follows the chase eye's clearance (a door, a screen, a tabletop, a framing row), so the camera the seat's view
+    /// renders; zero before any frame.</summary>
+    public Vector3 PresentedEye { get { lock (m_gate) { return m_presentedEye; } } }
+    /// <summary>Gets the point, in world metres, the seat camera the presenter last framed looks at; zero before any
+    /// frame.</summary>
+    public Vector3 PresentedTarget { get { lock (m_gate) { return m_presentedTarget; } } }
 
-    /// <summary>Records the vertical field of view, in radians, the presenter framed this seat with, for the camera
-    /// read-back.</summary>
-    /// <param name="radians">The field of view of the camera just built.</param>
-    public void NoteFieldOfView(float radians) { lock (m_gate) { m_fieldOfView = radians; } }
+    /// <summary>Records the seat camera the presenter framed this seat with, for the camera read-back.</summary>
+    /// <param name="eye">The camera's eye, in world metres.</param>
+    /// <param name="target">The point the camera looks at, in world metres.</param>
+    /// <param name="fieldOfView">The camera's vertical field of view, in radians.</param>
+    public void NotePresented(Vector3 eye, Vector3 target, float fieldOfView) {
+        lock (m_gate) {
+            m_presentedEye = eye;
+            m_presentedTarget = target;
+            m_fieldOfView = fieldOfView;
+        }
+    }
 
     /// <summary>Whether look rotates at the first-person eye and steers the upright body.</summary>
     public bool FirstPersonLook { get { lock (m_gate) { return m_viewTransition.LookFirstPerson; } } }

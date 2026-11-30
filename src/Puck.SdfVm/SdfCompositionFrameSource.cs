@@ -686,6 +686,15 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             }
         }
         if (slots < m_meshAssetSlots.Count) { m_meshAssetSlots.RemoveRange(index: slots, count: (m_meshAssetSlots.Count - slots)); slotsMoved = true; }
+        // The copies are the ones the packs posed (ISdfSceneEmitter.MeshInstances), and a pack may lengthen a roster
+        // PrepareCapture counted before it ran (a copy left behind by a leaving body): the root rows grow to the roster
+        // the packs left, and the frame owes the whole table. This is the one place copies are read into the table.
+        var grown = ((m_programSlots + copyCount) > m_transforms.Length);
+
+        if (grown) {
+            Array.Resize(array: ref m_transforms, newSize: (m_programSlots + copyCount));
+            m_moved.Grow(tableRows: m_transforms.Length);
+        }
         var resized = (copyCount != m_meshInstances.Count);
 
         if (copyCount < m_meshInstances.Count) {
@@ -697,7 +706,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         // The copies stand where the last pack left them unless the table was parked, the roots moved, or an emitter's
         // roster changed or names no changed copies; then only the copies each emitter's pack rewrote are read.
-        var standing = (!everything && !repack && !slotsMoved && !resized && (m_copyRoot == m_programSlots));
+        var standing = (!everything && !repack && !slotsMoved && !resized && !grown && (m_copyRoot == m_programSlots));
 
         if (m_copyRevisions.Length != m_emitters.Count) {
             m_copyRevisions = new long[m_emitters.Count];

@@ -614,8 +614,9 @@ public sealed class WorldCameraClearance {
         );
     }
 
-    /// <summary>Returns the read-back of the latest frame: <c>eye=(x,y,z) target=(x,y,z) boom=l/a rise=d near=n
-    /// fade=f clearance=m</c>, the boom in world units placed of authored, the rise in degrees, the near plane in
+    /// <summary>Returns the read-back of the latest frame: <c>boomEye=(x,y,z) boomTarget=(x,y,z) boom=l/a rise=d near=n
+    /// fade=f clearance=m</c>, the eye and target as the arm placed them (before any framing that follows it moves the
+    /// seat's camera), the boom in world units placed of authored, the rise in degrees, the near plane in
     /// world units, and fade from zero (solid) to one (hidden); then, when the program authors a clearance, its
     /// parameters as the frame resolved them, full-size: <c>cutaway= eyeRadius= surfaceSkin= maxRise= minimumBoom=
     /// fadeStart= fadeEnd= closeTarget=(x,y,z) closeTargetStart= closeTargetFull= nearMargin= retractionSkin=
@@ -624,7 +625,7 @@ public sealed class WorldCameraClearance {
     public string Describe() {
         var placed = string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"eye=({Eye.X:0.###},{Eye.Y:0.###},{Eye.Z:0.###}) target=({Target.X:0.###},{Target.Y:0.###},{Target.Z:0.###}) boom={Length:0.###}/{AuthoredLength:0.###} rise={float.RadiansToDegrees(radians: Rise):0.#} near={Near:0.###} fade={(1f - BodyOpacity):0.###} clearance={Mode.ToString().ToLowerInvariant()}"
+            handler: $"boomEye=({Eye.X:0.###},{Eye.Y:0.###},{Eye.Z:0.###}) boomTarget=({Target.X:0.###},{Target.Y:0.###},{Target.Z:0.###}) boom={Length:0.###}/{AuthoredLength:0.###} rise={float.RadiansToDegrees(radians: Rise):0.#} near={Near:0.###} fade={(1f - BodyOpacity):0.###} clearance={Mode.ToString().ToLowerInvariant()}"
         );
 
         if (Parameters is not { } p) {

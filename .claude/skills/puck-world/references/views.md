@@ -384,7 +384,7 @@ the authored boom where that shell reaches past it. Every distance and the
 ceiling are the op's; the scan's step and refinement counts and the 1.5 rad
 elevation limit are the engine's; the body volume is the kit's authored collider
 and the creation's own shapes; the ease is the rig's authored dynamics. `world.view.camera <player> full` echoes the arm's latest
-frame (`eye=`, `target=`, `boom=<placed>/<authored>`, `rise=` in degrees,
+frame (`boomEye=`, `boomTarget=`, `boom=<placed>/<authored>`, `rise=` in degrees,
 `near=` in metres, `clearance=open|shortened|risen|crowded`). `WorldCameraClearanceLawTests` holds
 the keep-out and the ease back out on the CPU.
    A frame between two ticks presents the last tick's look step at the
@@ -632,7 +632,11 @@ Free Cam do not alter the logical movement basis.
 ## Verbs
 
 - `world.view.camera [player] [full|<key>,<key>...]` — by default reads tick,
-  view, eye, target, yaw, pitch, fov, fade, clearance and cutaway; `full` also
+  view, eye, target, yaw, pitch, fov, framing (while a `views.framings` row
+  holds), fade, clearance and cutaway; `eye`, `target` and `fov` are the camera
+  the seat's view renders, after any door, screen, tabletop or framing row moved
+  it (`WorldSeatViewState.NotePresented`), and the arm's own placement reads as
+  `boomEye`/`boomTarget`; `full` also
   reads the routed structure, portable preference, held free-look state,
   motion-control gate/sample, the exact live yaw/pitch state used by
   movement/rendering, and where the chase eye's arm last placed the eye (see
@@ -849,7 +853,7 @@ world.view.panes 8.5 40.5
 ```
 
 The default `world.view.camera` is compact (tick, view, eye, target, yaw, pitch,
-fov, fade, clearance, cutaway). Pitch limits (`minPitch`/`maxPitch`), the held-input
+fov, framing, fade, clearance, cutaway). Pitch limits (`minPitch`/`maxPitch`), the held-input
 state (`freeLook`, `orbit`, `steer`) and `cameraApplication` come from `full` or
 explicit keys (`world.view.camera 1 minPitch,maxPitch,orbit,steer`); a key the
 seat does not report is refused by name (`cameraApplication` appears only while

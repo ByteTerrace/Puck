@@ -30,17 +30,18 @@ public static class WorldTurnedPose {
     }
 
     /// <summary>Returns a row's position moved by its shift facet (<see cref="WorldPlacement.Shift"/>), each member's
-    /// presented value read from the state mirror; the authoritative answer is <see cref="WorldPlacementShift.OffsetAt"/>,
-    /// which a solid row's colliders take.</summary>
+    /// presented value read through its holder's lease, so a holder that sleeps until a cell its lease holds moves (the
+    /// stamp pool's registrations) wakes when the shift does; the authoritative answer is
+    /// <see cref="WorldPlacementShift.OffsetAt"/>, which a solid row's colliders take.</summary>
     /// <param name="shift">The row's shift facet, or <see langword="null"/> for a row that does not shift.</param>
     /// <param name="position">The row's position before the shift.</param>
-    /// <param name="mirror">The state mirror whose presented values the shift's bindings read.</param>
+    /// <param name="reads">The holder's lease, bound to the state mirror the shift's bindings read.</param>
     /// <returns>The shifted position; <paramref name="position"/> itself for a row that does not shift.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="mirror"/> is <see langword="null"/>.</exception>
-    public static Vector3 Shifted(WorldPlacementShift? shift, Vector3 position, WorldStateMirror mirror) {
-        ArgumentNullException.ThrowIfNull(argument: mirror);
+    /// <exception cref="ArgumentNullException"><paramref name="reads"/> is <see langword="null"/>.</exception>
+    public static Vector3 Shifted(WorldPlacementShift? shift, Vector3 position, WorldStateLease reads) {
+        ArgumentNullException.ThrowIfNull(argument: reads);
 
-        return ((shift is null) ? position : (position + shift.PresentedOffset(read: scalar => mirror.Scalar(fallback: 0f, scalar: in scalar))));
+        return ((shift is null) ? position : (position + shift.PresentedOffset(read: scalar => reads.Scalar(fallback: 0f, scalar: in scalar))));
     }
 
     // A member's presented value at full precision: a binding's presented number, which a long-running clock needs in
