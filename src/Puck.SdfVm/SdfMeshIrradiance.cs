@@ -805,6 +805,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // views' signature alone (m_publishStands). Under the gate.
     private bool m_landedMoved;
     private bool m_publishStands;
+    // Whether the latest publication was held back, so a view still shows the light before it.
+    private bool m_publishHeld;
     private int m_sweepsSince;
     private bool m_yield;
     private bool m_unconvergedReported;
@@ -1526,9 +1528,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             level.Published = window;
             m_wrote = true;
         }
-        if (copied) {
-            m_tracedLanded = false;
-            m_publishStands = !m_landedMoved;
+        // A publication held back (m_publishStands) leaves the corrected light it carried unshown by a view that stands; the
+        // first publication after the worker has gone idle carries the final one, which moves the revision once.
+        var flush = (m_publishHeld && (m_worker is null or { IsCompleted: true }));
+
+        if (copied || flush) {
+            if (copied) { m_tracedLanded = false; }
+            m_publishStands = (copied && !m_landedMoved && !flush);
+            m_publishHeld = m_publishStands;
             m_landedMoved = false;
             write(obj: GpuTrace is null ? m_volume.Memory[..(layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)] : ReadOnlyMemory<uint>.Empty);
         }
