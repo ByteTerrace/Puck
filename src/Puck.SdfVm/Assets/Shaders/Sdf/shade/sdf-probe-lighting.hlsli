@@ -1,16 +1,7 @@
 #ifndef SDF_PROBE_LIGHTING_HLSLI
 #define SDF_PROBE_LIGHTING_HLSLI
 #include "sdf-probe-trace.hlsli"
-#include "Shared/low-discrepancy.hlsli"
-// A texel's radiance ray for a relight's draw: the octahedral point the draw's R2 point places inside the texel's cell, so
-// consecutive draws cover the cell evenly and the fixed ray's depth texel still holds it. KEEP IN SYNC with
-// SdfMeshProbeDepth.RadianceDirection.
-float3 sdfProbeRadianceDirection(uint texel, uint draw) {
-    float2 jitter = float2(float(draw * PuckR2AlphaX), float(draw * PuckR2AlphaY)) * (1.0 / 4294967296.0);
-    float2 cell = float2(float(texel % SDF_MESH_IRRADIANCE_DEPTH_SIZE), float(texel / SDF_MESH_IRRADIANCE_DEPTH_SIZE));
-
-    return sdfOctDecode((((cell + jitter) * 2.0) / float(SDF_MESH_IRRADIANCE_DEPTH_SIZE)) - 1.0);
-}
+#include "sdf-probe-radiance-rays.hlsli"
 struct ProbePass {
     float4 meshIrradianceLevels[3];
     float4 meshIrradianceSpacings[3];

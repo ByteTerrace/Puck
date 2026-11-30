@@ -83,16 +83,32 @@ public static class SdfMeshProbeDepth {
         hits[((2 * texel) + 1)] = PackNormal(normal: normal) | ((uint)(((material >= 0) && (material < UnknownMaterial)) ? material : UnknownMaterial));
         return back;
     }
-    /// <summary>Returns a texel's radiance ray for a relight's draw: the octahedral point the draw's R2 point
-    /// (<see cref="LowDiscrepancy.R2AlphaXQ32"/>, <see cref="LowDiscrepancy.R2AlphaYQ32"/>, wrapping at 32 bits) places
-    /// inside the texel's cell, so consecutive draws cover the cell evenly and the depth texel the fixed ray measured
-    /// still holds it. KEEP IN SYNC with sdfProbeRadianceDirection.</summary>
+    /// <summary>The texels a relight samples its radiance correction from: one quarter
+    /// (<see cref="SdfMeshProbeRelight.RadianceQuarters"/>).</summary>
+    public const int QuarterCount = (HitCount / SdfMeshProbeRelight.RadianceQuarters);
+    /// <summary>Returns the <paramref name="index"/>-th texel a relight's draw samples: the parity class of the octahedral
+    /// grid the draw's low bits name. KEEP IN SYNC with sdfProbeQuarterTexel.</summary>
+    /// <param name="index">The sample, below <see cref="QuarterCount"/>.</param>
+    /// <param name="draw">The relight's draw.</param>
+    /// <returns>The texel.</returns>
+    public static int QuarterTexel(int index, uint draw) {
+        const int Cells = (Size / 2);
+        var quarter = ((int)(draw % SdfMeshProbeRelight.RadianceQuarters));
+
+        return (((2 * (index % Cells)) + (quarter & 1)) + (Size * ((2 * (index / Cells)) + (quarter >> 1))));
+    }
+    /// <summary>Returns a texel's radiance ray for a relight's draw: the octahedral point that the R2 point
+    /// (<see cref="LowDiscrepancy.R2AlphaXQ32"/>, <see cref="LowDiscrepancy.R2AlphaYQ32"/>, wrapping at 32 bits) of the
+    /// texel's own draw count, the draw over <see cref="SdfMeshProbeRelight.RadianceQuarters"/>, places inside the
+    /// texel's cell, so the texel's successive rays cover its cell evenly and the depth texel the fixed ray measured still
+    /// holds them. KEEP IN SYNC with sdfProbeRadianceDirection.</summary>
     /// <param name="texel">The texel.</param>
-    /// <param name="draw">The draw, the R2 index.</param>
+    /// <param name="draw">The relight's draw.</param>
     /// <returns>The unit ray direction.</returns>
     public static Vector3 RadianceDirection(int texel, uint draw) {
-        var u = (unchecked(draw * LowDiscrepancy.R2AlphaXQ32) * (1.0 / 4294967296.0));
-        var v = (unchecked(draw * LowDiscrepancy.R2AlphaYQ32) * (1.0 / 4294967296.0));
+        var index = (draw / SdfMeshProbeRelight.RadianceQuarters);
+        var u = (unchecked(index * LowDiscrepancy.R2AlphaXQ32) * (1.0 / 4294967296.0));
+        var v = (unchecked(index * LowDiscrepancy.R2AlphaYQ32) * (1.0 / 4294967296.0));
         var x = (texel % Size);
         var y = (texel / Size);
         var direction = SdfOctahedral.Decode(x: ((((x + u) * 2.0) / Size) - 1.0), y: ((((y + v) * 2.0) / Size) - 1.0));

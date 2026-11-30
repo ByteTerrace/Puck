@@ -3407,12 +3407,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // The radiance history starts afresh on a trace, on a probe never relit, and past a lighting jump (a directional
         // turned or changed in power past DirectionalsJump's bounds, or the local version moved): a sun the clock turns
         // smoothly keeps it, so the history converges while the light moves.
+        // A reset counts the correction it starts from (none after a trace, the one held after a jump) as one sample.
         var reset = (candidate.Trace || (previous.Lighting == 0) || (previous.Lighting < lighting.Jump));
-        var history = (reset ? 1 : Math.Min(val1: (previous.History + 1), val2: SdfMeshProbeRelight.HistoryLimit));
+        var history = (reset ? 2 : Math.Min(val1: (previous.History + 1), val2: SdfMeshProbeRelight.HistoryLimit));
+        var draws = unchecked(previous.Draws + 1u);
 
         // A listed probe either traced against this geometry or holds hits no change since its own geometry reaches.
         probe = (probe with { Geometry = geometry, LightIndex = index, Moved = false, Sweep = sweep, Lighting = lighting.Version, LocalVersion = lighting.LocalVersion, LitAt = lighting.CapturedAt, Passes = passes, ShadingBlock = lights.Index,
-            Epoch = lighting.Epoch, JumpRelights = jumpRelights, History = history, Draws = unchecked(previous.Draws + 1u) });
+            Epoch = lighting.Epoch, JumpRelights = jumpRelights, History = history, Draws = draws });
         if (!probe.Invalid && (GpuTrace is null)) {
             var origin = ((new Vector3(x: (candidate.Cell.X + 0.5f), y: (candidate.Cell.Y + 0.5f), z: (candidate.Cell.Z + 0.5f)) * layout.SpacingOf(level: candidate.Level)) + probe.Offset);
 
@@ -3427,41 +3429,32 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var spacing = layout.SpacingOf(level: candidate.Level);
             Relight(feedback: feedback, hits: probe.HitWords, layout: layout, lighting: lighting, lights: lights.Lights(index: index), local: lights.Local(index: index),
                 lows: lows, origin: origin, radiance: lights.Radiance(index: index), reuseLocal: reuseLocal, scene: scene, sky: lights.SkyLight(index: index), hold: in hold,
-                receiverReach: SurfaceReachOf(spacing: spacing), draw: probe.Draws);
-            if ((probe.History > 1) && (previous.Shading is not null)) {
-                BlendHistory(history: probe.History, local: lights.Local(index: index), previous: in previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index));
-            }
-            probe = (probe with { Moved = Moves(trace: candidate.Trace, previous: previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index)) });
+                receiverReach: SurfaceReachOf(spacing: spacing), draw: probe.Draws, history: probe.History,
+                correction: lights.Correction(index: index), skyCorrection: lights.SkyCorrection(index: index),
+                previous: (candidate.Trace || (previous.Shading is null)) ? null : previous);
+            probe = (probe with { Moved = Moves(trace: candidate.Trace, history: probe.History, previous: previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index),
+                correction: lights.Correction(index: index), skyCorrection: lights.SkyCorrection(index: index)) });
         }
         return probe;
-    }
-    // Blends a relight's cubes into the probe's history at one over the relights it holds (SdfMeshProbeRelight.HistoryLimit):
-    // the radiance's directional part and the sky light. The local part is the relight's own, which a relight that reuses
-    // it carries unchanged and one that does not shaded afresh. KEEP IN SYNC with sdf-probe-combine.
-    private static void BlendHistory(int history, in ProbeData previous, Span<Vector3> radiance, ReadOnlySpan<Vector3> local, Span<Vector3> sky) {
-        var share = (1f / history);
-        var before = previous.Radiance;
-        var beforeLocal = previous.Local;
-        var beforeSky = previous.SkyLight;
-
-        for (var axis = 0; (axis < 6); axis++) {
-            radiance[axis] = (Vector3.Lerp(value1: (before[axis] - beforeLocal[axis]), value2: (radiance[axis] - local[axis]), amount: share) + local[axis]);
-            sky[axis] = Vector3.Lerp(value1: beforeSky[axis], value2: sky[axis], amount: share);
-        }
     }
     // Whether a relight keeps the bounce iteration going (Work, Drain): a fresh trace, a probe with no earlier relight, or
     // a change past the convergence bound in either cube a later relight reads about its hits (Incoming: the radiance and
     // the sky light). Convergence is a fixed point of everything a relight reads, so a sweep that changes a sky-light
     // cube alone (an open probe under a new sky, whose radiance has no hit to move) still owes the sweep in which the
-    // probes that gather it relight. The one rule for the CPU and the GPU relight.
-    private static bool Moves(bool trace, ProbeData? previous, ReadOnlySpan<Vector3> radiance, ReadOnlySpan<Vector3> sky) =>
-        (trace || (previous is not { Shading: not null } before) || !Settled(after: radiance, before: before.Radiance) || !Settled(after: sky, before: before.SkyLight));
-    // Whether a relight left a cube within ConvergedShare of the one before it in every colour channel of every axis, or
-    // within ConvergedFloor nits where a channel is dark: a change of colour at one luminance still moves it.
-    private static bool Settled(ReadOnlySpan<Vector3> after, ReadOnlySpan<Vector3> before) {
+    // probes that gather it relight. It reads the cubes without their corrections (SdfMeshProbeRelight.HistoryLimit), and
+    // a correction history short of its limit keeps the probe relighting. The one rule for the CPU and the GPU relight.
+    private static bool Moves(bool trace, int history, ProbeData? previous, ReadOnlySpan<Vector3> radiance, ReadOnlySpan<Vector3> sky, ReadOnlySpan<Vector3> correction,
+        ReadOnlySpan<Vector3> skyCorrection) =>
+        (trace || (history < SdfMeshProbeRelight.HistoryLimit) || (previous is not { Shading: not null } before) ||
+            !Settled(after: radiance, afterCorrection: correction, before: before.Radiance, beforeCorrection: before.Correction) ||
+            !Settled(after: sky, afterCorrection: skyCorrection, before: before.SkyLight, beforeCorrection: before.SkyCorrection));
+    // Whether a relight left a cube, less its correction, within ConvergedShare of the one before it in every colour
+    // channel of every axis, or within ConvergedFloor nits where a channel is dark: a change of colour at one luminance
+    // still moves it.
+    private static bool Settled(ReadOnlySpan<Vector3> after, ReadOnlySpan<Vector3> afterCorrection, ReadOnlySpan<Vector3> before, ReadOnlySpan<Vector3> beforeCorrection) {
         for (var axis = 0; (axis < 6); axis++) {
-            var now = after[axis];
-            var then = before[axis];
+            var now = (after[axis] - afterCorrection[axis]);
+            var then = (before[axis] - beforeCorrection[axis]);
             var bound = ((ConvergedShare * Vector3.Max(value1: Vector3.Abs(value: now), value2: Vector3.Abs(value: then))) + new Vector3(value: ConvergedFloor));
             var change = Vector3.Abs(value: (now - then));
 
@@ -3517,39 +3510,36 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // radiance about it into `sky`. The same quadrature weighs the cubes as weighed its sky shares. When `open` is not
     // empty it receives each texel's reflectance its bounce leaves open (Shade's Open, zero for a miss or a back face).
     private void Relight(Vector3 origin, ReadOnlySpan<uint> hits, Layout layout, Lighting lighting, (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene,
-        bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default, float receiverReach = 0f, bool countOverflow = true, uint? draw = null) {
+        bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default, float receiverReach = 0f, bool countOverflow = true,
+        uint? draw = null, int history = 2, Span<Vector3> correction = default, Span<Vector3> skyCorrection = default, ProbeData? previous = null) {
         var directions = SdfMeshProbeDepth.RayDirections;
         var weights = SdfMeshProbeDepth.RayWeights;
-        Span<uint> drawn = stackalloc uint[2];
+        // Each texel's fixed light, its varying light for a hit and its sky for a miss, which a draw's quarter subtracts.
+        Span<Vector3> fixedLights = stackalloc Vector3[SdfMeshProbeDepth.HitCount];
+        Span<bool> fixedHits = stackalloc bool[SdfMeshProbeDepth.HitCount];
 
         radiance.Clear();
         sky.Clear();
         open.Clear();
+        fixedLights.Clear();
+        fixedHits.Clear();
         if (!reuseLocal) { local.Clear(); }
         for (var texel = 0; (texel < SdfMeshProbeDepth.HitCount); texel++) {
-            // A draw shades a ray of its own inside the texel's cell (SdfMeshProbeRelight.HistoryLimit); the depth texel
-            // keeps the fixed hit.
-            var direction = directions[texel];
-            scoped ReadOnlySpan<uint> shaded = hits;
-            var at = texel;
-
-            if (draw is { } index) {
-                direction = SdfMeshProbeDepth.RadianceDirection(draw: index, texel: texel);
-                _ = SdfMeshProbeDepth.TraceHit(direction: direction, hits: drawn, maximum: layout.Reach, origin: origin, scene: scene, texel: 0);
-                shaded = drawn;
-                at = 0;
-            }
-            if (!SdfMeshProbeDepth.TryHit(backFace: out var back, distance: out var distance, hits: shaded, material: out var material, normal: out var normal, texel: at)) {
+            if (!SdfMeshProbeDepth.TryHit(backFace: out var back, distance: out var distance, hits: hits, material: out var material, normal: out var normal, texel: texel)) {
+                fixedLights[texel] = lighting.SkyTexels[texel];
                 for (var axis = 0; (axis < 6); axis++) {
-                    sky[axis] += (lighting.SkyTexels[texel] * (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: direction, vector2: Axes[axis]))));
+                    sky[axis] += (lighting.SkyTexels[texel] * (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: directions[texel], vector2: Axes[axis]))));
                 }
                 continue;
             }
             if (back) { continue; }
 
+            var direction = directions[texel];
+
             var (varying, fixedLight, texelOpen) = Shade(feedback: feedback, layout: layout, lighting: lighting, local: !reuseLocal, lows: lows, material: material, normal: normal,
                 point: (origin + (direction * distance)), scene: scene, hold: in hold, readback: readback.IsEmpty ? null : readback[texel]);
 
+            (fixedLights[texel], fixedHits[texel]) = (varying, true);
             if (!open.IsEmpty) { open[texel] = texelOpen; }
             if ((varying == Vector3.Zero) && (fixedLight == Vector3.Zero)) { continue; }
             for (var axis = 0; (axis < 6); axis++) {
@@ -3567,6 +3557,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         for (var axis = 0; (axis < 6); axis++) {
             radiance[axis] = ((radiance[axis] / AxisTotals[axis]) + local[axis]);
             sky[axis] /= AxisTotals[axis];
+        }
+        if ((draw is { } index) && !correction.IsEmpty) {
+            Correct(correction: correction, draw: index, feedback: feedback, fixedHits: fixedHits, fixedLights: fixedLights, history: history, hold: in hold, layout: layout,
+                lighting: lighting, lows: lows, origin: origin, previous: previous, radiance: radiance, scene: scene, sky: sky, skyCorrection: skyCorrection);
+        } else {
+            correction.Clear();
+            skyCorrection.Clear();
         }
         if (lights.IsEmpty) { return; }
 
@@ -3594,6 +3591,52 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
                 lights[slot] = SdfMeshIrradianceProbe.PackLight(lightIndex: point.Index, visible: visible);
             }
+        }
+    }
+    // Estimates a probe's radiance correction from its draw's quarter (SdfMeshProbeRelight.HistoryLimit): each sampled
+    // texel's light along a ray jittered inside its cell less its fixed light, over the quarter's share of the quadrature,
+    // blended into the correction history at one over the samples it holds (from none without `previous`), then adds the
+    // corrections to the radiance and sky-light cubes. KEEP IN SYNC with sdf-probe-relight-stage and sdf-probe-combine.
+    private void Correct(uint draw, int history, ReadOnlySpan<Vector3> fixedLights, ReadOnlySpan<bool> fixedHits, Vector3 origin, Layout layout, Lighting lighting,
+        (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene, bool feedback, in ReaderEpochs<Reclaimable>.Hold hold, ProbeData? previous, Span<Vector3> radiance,
+        Span<Vector3> sky, Span<Vector3> correction, Span<Vector3> skyCorrection) {
+        var directions = SdfMeshProbeDepth.RayDirections;
+        var weights = SdfMeshProbeDepth.RayWeights;
+        Span<uint> drawn = stackalloc uint[2];
+
+        correction.Clear();
+        skyCorrection.Clear();
+        for (var sample = 0; (sample < SdfMeshProbeDepth.QuarterCount); sample++) {
+            var texel = SdfMeshProbeDepth.QuarterTexel(draw: draw, index: sample);
+            var direction = SdfMeshProbeDepth.RadianceDirection(draw: draw, texel: texel);
+            var jittered = Vector3.Zero;
+            var hit = false;
+
+            _ = SdfMeshProbeDepth.TraceHit(direction: direction, hits: drawn, maximum: layout.Reach, origin: origin, scene: scene, texel: 0);
+            if (!SdfMeshProbeDepth.TryHit(backFace: out var back, distance: out var distance, hits: drawn, material: out var material, normal: out var normal, texel: 0)) {
+                jittered = lighting.SkyTexels[texel];
+            } else if (!back) {
+                (jittered, _, _) = Shade(feedback: feedback, layout: layout, lighting: lighting, local: false, lows: lows, material: material, normal: normal,
+                    point: (origin + (direction * distance)), scene: scene, hold: in hold, readback: null);
+                hit = true;
+            }
+            for (var axis = 0; (axis < 6); axis++) {
+                var weight = (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: direction, vector2: Axes[axis])));
+                var fixedWeight = (weights[texel] * MathF.Max(x: 0f, y: Vector3.Dot(vector1: directions[texel], vector2: Axes[axis])));
+
+                if (hit) { correction[axis] += (jittered * weight); } else { skyCorrection[axis] += (jittered * weight); }
+                if (fixedHits[texel]) { correction[axis] -= (fixedLights[texel] * fixedWeight); } else { skyCorrection[axis] -= (fixedLights[texel] * fixedWeight); }
+            }
+        }
+        var share = (1f / Math.Max(val1: history, val2: 1));
+
+        for (var axis = 0; (axis < 6); axis++) {
+            var scale = (SdfMeshProbeRelight.RadianceQuarters / AxisTotals[axis]);
+
+            correction[axis] = Vector3.Lerp(value1: (previous is { } before) ? before.Correction[axis] : Vector3.Zero, value2: (correction[axis] * scale), amount: share);
+            skyCorrection[axis] = Vector3.Lerp(value1: (previous is { } kept) ? kept.SkyCorrection[axis] : Vector3.Zero, value2: (skyCorrection[axis] * scale), amount: share);
+            radiance[axis] = Vector3.Max(value1: (radiance[axis] + correction[axis]), value2: Vector3.Zero);
+            sky[axis] = Vector3.Max(value1: (sky[axis] + skyCorrection[axis]), value2: Vector3.Zero);
         }
     }
     // Selects up to SdfMeshIrradianceProbe.LightWords light rows for a probe at `origin`: directionals first in table
@@ -4223,8 +4266,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // LightBlock, the lighting version and capture time it was relit under, and the relights it holds under that
     // version, the sweep it was last relit in and whether that relight moved it past the convergence bound, and the
     // lighting epoch it was relit under and how many relights it holds since the latest jump, at most JumpRelights, and its
-    // radiance history: the relights its cubes average, at most SdfMeshProbeRelight.HistoryLimit, and the draws it has
-    // taken, the R2 index its next relight jitters its radiance rays by). A batch
+    // radiance history: the quarters of fresh rays its cubes weigh, at most SdfMeshProbeRelight.HistoryLimit, and its
+    // latest draw, which names the quarter a relight draws and the R2 index it jitters their rays by). A batch
     // allocates one block of each rather than arrays a probe; a landed block is never written again, so
     // readers outside the gate read it whole. The blocks are named by their registry indices (ProbeStorage.Index), so a
     // probe holds no reference and the probe cache keeps its entries natively.
@@ -4240,6 +4283,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public ReadOnlySpan<Vector3> Local => Shading!.Local(index: LightIndex);
         public ReadOnlySpan<uint> Lights => Shading!.Lights(index: LightIndex);
         public ReadOnlySpan<Vector3> SkyLight => Shading!.SkyLight(index: LightIndex);
+        public ReadOnlySpan<Vector3> Correction => Shading!.Correction(index: LightIndex);
+        public ReadOnlySpan<Vector3> SkyCorrection => Shading!.SkyCorrection(index: LightIndex);
     }
 
     // A batch's block storage: words rented from RentedArrays, zeroed, which a batch writes once and the probe cache's
@@ -4428,7 +4473,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private sealed class LightBlock(int count, LightInputs inputs, IAllocator? allocator, bool device = false) : ProbeStorage(length: (count * (device ? SdfMeshIrradianceProbe.LightWords : FloatsPerProbe)), allocator: allocator) {
         public LightInputs Inputs { get; } = inputs;
         public bool Device { get; } = device;
-        public const int FloatsPerProbe = (54 + SdfMeshIrradianceProbe.LightWords);
+        public const int FloatsPerProbe = (90 + SdfMeshIrradianceProbe.LightWords);
 
         public override long Bytes => FloatBytes;
 
@@ -4437,6 +4482,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public Span<uint> Lights(int index) => Words(length: SdfMeshIrradianceProbe.LightWords,
             start: Device ? index * SdfMeshIrradianceProbe.LightWords : ((index * FloatsPerProbe) + 36));
         public Span<Vector3> SkyLight(int index) => Cube(index, 36 + SdfMeshIrradianceProbe.LightWords);
+        public Span<Vector3> Correction(int index) => Cube(index, 54 + SdfMeshIrradianceProbe.LightWords);
+        public Span<Vector3> SkyCorrection(int index) => Cube(index, 72 + SdfMeshIrradianceProbe.LightWords);
         private Span<Vector3> Cube(int index, int offset) {
             if (Device) { throw new InvalidOperationException("Device lighting requires an explicit readback."); }
             return MemoryMarshal.Cast<float, Vector3>(Floats(index * FloatsPerProbe + offset, 18));

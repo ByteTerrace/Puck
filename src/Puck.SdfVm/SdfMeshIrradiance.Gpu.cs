@@ -438,15 +438,16 @@ public sealed partial class SdfMeshIrradiance {
         }
         return true;
     }
-    // The rays a relight traces from one valid probe: one closest hit a texel along its drawn radiance ray, then
-    // sdfProbeShade's for each hit at most: one toward each shadowing directional light from each hit, and unless the
-    // probe reuses its local cube, one toward each point light whose range reaches the probe's origin from each hit (a
-    // hit's own distance is not known before the trace answers); then `centreRays` toward the probe's selected traced
-    // lights, and one toward each emitting patch in range of its centre (sdfProbeEmitters).
+    // The rays a relight traces from one valid probe: sdfProbeShade's for each cached hit at most, one toward each
+    // shadowing directional light, and unless the probe reuses its local cube, one toward each point light whose range
+    // reaches the probe's origin (a hit's own distance is not known before the trace answers); for each jittered ray of
+    // its correction's quarter (SdfMeshProbeDepth.QuarterCount), its closest hit and one toward each shadowing
+    // directional light from it; then `centreRays` toward the probe's selected traced lights, and one toward each
+    // emitting patch in range of its centre (sdfProbeEmitters).
     private static long RelightRays(Lighting lighting, Vector3 origin, bool reuses, int centreRays) {
         var lights = 0L;
         foreach (var light in lighting.Lights) { if (light.CastsShadow) { lights++; } }
-        var rays = ((SdfMeshProbeDepth.HitCount + (lights * SdfMeshProbeDepth.HitCount)) + centreRays);
+        var rays = (((lights * SdfMeshProbeDepth.HitCount) + ((1L + lights) * SdfMeshProbeDepth.QuarterCount)) + centreRays);
         if (!reuses) {
             foreach (var point in lighting.Points) {
                 if (Vector3.DistanceSquared(point.Position, origin) < (point.Range * point.Range)) {
