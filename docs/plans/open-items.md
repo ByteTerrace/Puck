@@ -623,6 +623,27 @@ instance of an item below, so each fix also closes that item:
   authoring pass over the whole shell takes these. The
   [gallery routes](benchmark.md#what-the-lead-runs) walk the building.
 
+**Next after the owner's pair session: the side-on lab and the mouse hole** (the
+owner's request; the lead owns it). A side-scroller of a shipped stylised game's
+quality, built from Puck's own art with the Moth, as a lab in
+`worlds/debug/labs/`. It stresses cross-world rate differences (a world ticking
+faster than its host), 2D expression, cameras and contact. It builds the
+engine's missing pieces generically, with every concrete choice authored in
+the standard package:
+- an authored orthographic or fixed long-lens camera projection (today only
+  shadows project orthographically);
+- motion constrained to a plane, as a generic physics and motion constraint;
+- precise platform contact: exact ledges and walls, one-way platforms, cling
+  and wall-jump surfaces, coyote time and jump buffering as authored motion;
+- a world that ticks faster than 30 Hz where its feel needs it.
+
+Then the gallery exhibit: a flat-looking mouse hole in a wall whose surface
+shows the side-on world playing. Entering it flattens the Moth (a form and look
+switched by register, as the suit and noclip are), crossing a portal into the
+lab, and leaving restores her. Done when a player plays the lab at its own rate
+inside the gallery's frame bar, the crossing reads with no explanation, and
+each engine piece is proven in the lab before the exhibit uses it.
+
 **The foundation: measurement first, then what the measurements show.**
 
 3. [high] **Station-arrival hitches** ([the CPU frame](#the-cpu-frame)): moving
