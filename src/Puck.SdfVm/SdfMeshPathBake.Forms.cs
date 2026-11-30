@@ -93,9 +93,9 @@ public sealed partial class SdfMeshPathBake {
 
             if (m_formDrawn.TryGetValue(key: range.Form.Owner, value: out var drawn) && (drawn == index)) { continue; }
             range.Form.Drawn = false;
-            // A form the producer keeps while it plays its transition out draws beside the drawn form: not dormant, not
-            // held. Its groups already stood when it last held the draws.
-            if (range.Lingers && !range.Named) { continue; }
+            // A form the producer keeps while it plays its transition out still shows beside the drawn form: not dormant,
+            // not held. Its groups already stood when it last held the draws.
+            if (range.Shows) { continue; }
             for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) { _ = m_placedDormant.Add(item: slot); }
             if (!range.Named) { continue; }
             m_formsHeld++;
