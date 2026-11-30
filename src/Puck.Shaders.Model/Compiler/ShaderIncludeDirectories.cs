@@ -19,10 +19,12 @@ public static class ShaderIncludeDirectories {
     public const string CheckoutDirectory = "src/Puck.Shaders/Assets/Shaders";
 
     /// <summary>Returns the include directories a runtime reader of a kernel tree resolves its sources through: the
-    /// deployment the tree lies in. Walking up from the source's directory, the first directory <c>D</c> whose
-    /// <c>D/Assets/Shaders</c> holds <see cref="SharedDirectoryName"/> names it; a tree in no deployment, such as a source
-    /// checkout's or a copy in a scratch directory, resolves through the running application's own,
-    /// <c>Assets/Shaders</c> beside <see cref="AppContext.BaseDirectory"/>.</summary>
+    /// layout the tree lies in. Walking up from the source's directory, the first directory <c>D</c> that either holds a
+    /// deployment (<c>D/Assets/Shaders</c> holds <see cref="SharedDirectoryName"/>) or has the shape of a checkout's root
+    /// (<c>D/</c><see cref="CheckoutDirectory"/> holds it) names its headers, so a source checkout's tree, and a copy of a
+    /// commit's <c>src</c> tree in a scratch directory, compile against the headers beside them. A tree in neither layout
+    /// resolves through the running application's own, <c>Assets/Shaders</c> beside
+    /// <see cref="AppContext.BaseDirectory"/>.</summary>
     /// <param name="sourcePath">The source's path.</param>
     /// <returns>The include directories, as full paths, in search order.</returns>
     /// <exception cref="ArgumentException"><paramref name="sourcePath"/> is empty.</exception>
@@ -34,6 +36,12 @@ public static class ShaderIncludeDirectories {
 
             if (Directory.Exists(path: Path.Combine(path1: root, path2: SharedDirectoryName))) {
                 return [root];
+            }
+
+            var checkout = Path.GetFullPath(path: Path.Combine(path1: directory.FullName, path2: CheckoutDirectory));
+
+            if (Directory.Exists(path: Path.Combine(path1: checkout, path2: SharedDirectoryName))) {
+                return [checkout];
             }
         }
 

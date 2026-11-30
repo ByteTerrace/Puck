@@ -122,6 +122,57 @@ public sealed class ShaderCompilerSnapshotLawTests {
         Assert.Equal(expected: ShaderClosureRefusedException.IncludeMissing, actual: refused.Code);
     }
 
+    // A kernel tree copied deep into a scratch directory resolves its shared headers through an include directory in another
+    // tree (the running application's, as a reader of a tree in no deployment does), and a header beside the kernel by a
+    // relative include. Mirroring both trees below their common directory would put the kernel past the Windows limit under
+    // the build's directory, so the snapshot gives each include directory a short root of its own and the kernel tree
+    // another, and the compile finds every include and reports an error at the header's own path.
+    [InlineData(false)]
+    [InlineData(true)]
+    [Theory]
+    public void ATreeDeepInAScratchDirectoryCompilesAgainstAnIncludeDirectoryElsewhere(bool broken) {
+        Assert.SkipWhen(
+            condition: (new ShaderToolchain().Locate(name: ShaderCompiler.DxcTool) is null),
+            reason: "DXC is required to compile the snapshot."
+        );
+        using var scratch = new TemporaryDirectory(prefix: "puck-far-");
+        var root = scratch.RootPath;
+        var shaders = Path.Combine(paths: [root, "app", "Assets", "Shaders"]);
+        var header = Path.Combine(path1: shaders, path2: ShaderIncludeDirectories.SharedDirectoryName, path3: "scale.hlsli");
+        var directory = Path.Combine(paths: [root, "tree", .. Segments(prefix: "t", length: 200)]);
+        var local = Path.Combine(path1: directory, path2: "local.hlsli");
+        var source = Path.Combine(path1: directory, path2: "s.comp.hlsl");
+        var shared = (broken ? "static const uint Scale = undefinedName;\n" : "static const uint Scale = 2u;\n");
+
+        Assert.True(condition: ((Path.GetRelativePath(path: source, relativeTo: root).Length + "src/".Length) > ShaderCompiler.SnapshotLayoutBudget));
+        Directory.CreateDirectory(path: Path.GetDirectoryName(path: header)!);
+        Directory.CreateDirectory(path: directory);
+        File.WriteAllText(contents: shared, path: header);
+        File.WriteAllText(contents: "static const uint Offset = 1u;\n", path: local);
+
+        var text = "#include \"Shared/scale.hlsli\"\n#include \"local.hlsli\"\nRWStructuredBuffer<uint> output : register(u0);\n[numthreads(1, 1, 1)]\nvoid CSMain() { output[0] = Scale + Offset; }\n";
+
+        File.WriteAllText(contents: text, path: source);
+
+        var compiled = new ShaderCompiler(cacheDirectory: Path.Combine(path1: root, path2: "cache")).Compile(descriptor: new ShaderCompilationRequest(
+            name: "far",
+            stages: [new ShaderStageSource(
+                EntryPoint: "CSMain",
+                IncludeDirectories: [shaders],
+                Path: source,
+                Source: text,
+                Stage: ShaderStage.Compute
+            )]
+        ));
+
+        if (broken) {
+            Assert.False(condition: compiled.IsSuccess);
+            Assert.Contains(collection: compiled.Diagnostics, filter: diagnostic => (diagnostic.IsError && (diagnostic.Line == 1) && string.Equals(a: diagnostic.Path, b: header, comparisonType: StringComparison.OrdinalIgnoreCase)));
+        } else {
+            Assert.True(condition: compiled.IsSuccess, userMessage: string.Join(separator: "; ", values: compiled.Diagnostics.Select(selector: static diagnostic => diagnostic.Message)));
+        }
+    }
+
     // Directory names of SegmentLength characters, as many as fit in length.
     private static string[] Segments(string prefix, int length) =>
         [.. Enumerable.Range(count: (length / (SegmentLength + 1)), start: 0).Select(selector: index => $"{prefix}{index:D9}")];

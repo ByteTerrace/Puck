@@ -5430,11 +5430,6 @@ that stops compiling.
   plain arrays (`tests/Shared/UploadModelGpu.cs`); a residency, volume, bake
   or static cache is likely keeping them past `TemporalRig.Dispose`. Next: a
   memory profile of one rig across two tests.
-- [low] Red on the integration tip, cause not yet read:
-  `OwedFrameTeardownLawTests.TheWindowedHostSettlesOwedFramesBeforeItDisposesTheRenderRoot`
-  ("renderer must be initialized", from `DrainRetirement`) and
-  `HostLogLawTests.TeedLinesAreHeldWithTheirTagTickAndStreamAndTheVerbSelectsThem`
-  (log lines now carry a `+0.602s`-style timestamp the expectation lacks).
 
 - [medium] The Windows CI test shards fail across more than one shard, which
   may hide real regressions among stale tests

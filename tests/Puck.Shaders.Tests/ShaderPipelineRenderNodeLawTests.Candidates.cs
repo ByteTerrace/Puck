@@ -346,17 +346,17 @@ public sealed partial class ShaderPipelineRenderNodeLawTests {
             expected: (submissions + 1),
             actual: gpu.Submissions
         );
-        // No history survives the changed extent. The new ring holds the instance a frame reads and the one it writes;
-        // the first read binds the one cleared instance, independently of the submission phase, and the other is written
-        // before it is read.
+        // No history survives the changed extent. The new ring holds the instance a frame reads and the one it writes, and
+        // every instance starts zero, so a frame reads as the previous frame's only what a pass wrote or zeros.
         Assert.Equal(
             expected: 2,
             actual: newHistory.Length
         );
-        var cleared = Assert.Single(collection: gpu.ClearedImages);
-
-        Assert.Contains(collection: newHistory, filter: image => (image.Handle == cleared));
-        Assert.Contains(collection: gpu.DescriptorWrites, filter: write => (write.Handle == (cleared + 1)));
+        Assert.Equal(
+            expected: newHistory.Select(selector: static image => image.Handle).Order(),
+            actual: gpu.ClearedImages.Order()
+        );
+        Assert.Contains(collection: gpu.DescriptorWrites, filter: write => gpu.ClearedImages.Contains(item: (write.Handle - 1)));
         Produce(
             frames: 2,
             node: node
