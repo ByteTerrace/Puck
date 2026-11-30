@@ -549,20 +549,32 @@ see ranks at the top and has a lane on its cause. Most of these are an
 instance of an item below, so each fix also closes that item:
 
 - **Findings the walk's lanes handed back, each owed a lane at the next free slot:**
-  - two admission doors check the same material, `SdfAppearance.cs` (about lines
-    250–282) and `SdfProgramBuilder.Instances.cs` (about 40–110): one door;
   - `puck schema --bootstrap`'s in-tree build leaves `obj` assets that need
-    `dotnet restore --force` before an ordinary build;
-  - the stored D3D12 mesh audit of the shape station's plinth finds defects
-    higher on the plinth than its toe (`worlds/standard/architecture.puck`,
-    the plinth): read them with `puck mesh audit` and fix them at the cause;
+    `dotnet restore --force` before an ordinary build. Not reproduced: a run
+    wrote every restore asset under `obj/sb` and changed no file under a
+    project's own `obj`, and ordinary builds after it succeeded. If it
+    recurs, list the files under `src/*/obj` newer than the run and keep the
+    failing build's first error;
+  - the stored D3D12 mesh audit of the shape station's plinth
+    (`gallery-display`, `displayPlinth` in `worlds/standard/architecture.puck`)
+    finds defects higher on the plinth than its toe. The CPU twin
+    (`puck mesh audit --cpu --world worlds/debug/gallery-root.puck --prototype
+    gallery-display`) reads them on the console's lower and upper edges and
+    where its underside meets the ochre panels: 342 folds, 1329 flipped, 1537
+    slivers and 858 off-surface vertices at a 6.7 mm cell, all of the
+    crease and narrow-face kinds the item on the walkthrough tour's mesh audits
+    names (`SdfMeshPathBake.ProjectCrease`, `SdfMeshPathBake.cs:2937`). The cause is
+    the bake's, so it belongs to the bake lane that owns that item, to be
+    read against a stored device audit, since the CPU twin's crease normals are
+    not the device's at this cell;
   - a windowed Vulkan World did not quit within the stop's 30 s grace and was
-    killed, where Direct3D 12 Worlds quit cleanly;
-  - the body snapshot's and route's look index widened to two bytes; find any
-    test that pins those bytes and update it;
-  - `architecture.puck`'s comments still describe the retired creation frame
-    ("faces +Z" on the pier, window bay, stairs, banner), and
-    `gallery/shell.puck` and `gallery/layout.puck` fail `puck format --check`.
+    killed, where Direct3D 12 Worlds quit cleanly. Not located by reading: the
+    teardown (`WindowHostPresentation.cs`, the `RunTeardown` steps) waits on
+    `vkDeviceWaitIdle` (unbounded) four times and on `RetiredBuilds.Drain`
+    (`Puck.Hosting/RetiredBuilds.cs:55`), which waits out a pipeline creation
+    already inside the driver, and a cold Vulkan pipeline cache makes that
+    long; every fence wait on the path is bounded (`VulkanFenceWait`, 30 s).
+    Read the hung process's stacks before changing the teardown.
 - **Reflection streaks in motion** off the arcade cabinet's stripes onto the
   floor. They settle once the camera stops, and are gone with
   `world.reflections off`. This is item 22's stair-stepped reflection streaks,
