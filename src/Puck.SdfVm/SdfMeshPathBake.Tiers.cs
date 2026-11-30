@@ -413,8 +413,10 @@ public sealed partial class SdfMeshPathBake {
             }
 
             // A lattice past the floor steps over a part thinner than its cells, and one that meshed nothing covers
-            // nothing: the group owes the rung below it, down to its floor, whatever its demand asks.
-            if (MeshedNothingPastFloor(group: group)) { demanded = Math.Min(val1: demanded, val2: (resident - 1)); }
+            // nothing: a group a view reads owes the rung below it, down to its floor, whatever its demand asks. One no
+            // view reads owes nothing, since an unread rung the library lacks never starts (StartReplacement); a reader
+            // that comes back asks the rung then.
+            if (!float.IsPositiveInfinity(pixel) && MeshedNothingPastFloor(group: group)) { demanded = Math.Min(val1: demanded, val2: (resident - 1)); }
 
             Decide(group: group, index: index, pixel: pixel, demanded: demanded, resident: resident, led: led);
             if ((demanded == resident) && !group.FirstDetailOwed && (group.Replaces is null)) {
