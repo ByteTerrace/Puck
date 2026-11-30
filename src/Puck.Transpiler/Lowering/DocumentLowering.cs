@@ -813,14 +813,28 @@ public static partial class DocumentLowering {
     );
 
     // The vocabulary classifies a member after parsing. Convert its syntax structurally, preserving explicit
-    // grouping and atom identity. An array lowers element by element at the same position.
+    // grouping and atom identity. An array lowers element by element at the same position. A name or a key the
+    // compile-time grammar computes (`possess: map(range(0, seats), slot => $"seat-{slot}")`) is that value, never
+    // operand text: only a value expression reads state.
     private static ExpressionNode Operand(ExpressionNode value, DocumentValueForm form) => (value switch {
         _ when (form is not (DocumentValueForm.Name or DocumentValueForm.Key or DocumentValueForm.Expression)) => value,
         OperandExpressionNode operand => (operand with { Form = form }),
         ArrayExpressionNode array => OperandElements(array: array, form: form),
         LiteralExpressionNode { Value: string } or InterpolatedStringNode or ObjectExpressionNode or IdentifierExpressionNode { Name: "null" } => value,
+        CallExpressionNode call when ((form != DocumentValueForm.Expression) && ComputesAtCompileTime(call: call)) => value,
         _ => Parsing.PuckParser.CreateOperand(expression: value, form: form),
     });
+    // Whether a call is a collection builtin the document evaluates. A builtin that shares its name with a rule's own
+    // call (a fold, `reduce`'s channel) is the builtin only when it carries a lambda, which no rule call takes in a
+    // name or key.
+    private static bool ComputesAtCompileTime(CallExpressionNode call) {
+        var name = DocumentBuiltins.Canonical(name: call.Name);
+
+        return (
+            DocumentBuiltins.Collections.ContainsKey(key: name) &&
+            (!Puck.State.ExpressionSpelling.IsReservedName(name: name) || call.Arguments.Any(predicate: static argument => (argument.Value is LambdaExpressionNode)))
+        );
+    }
     // Its own method so the closure is built only for an array, never for every member value on the way past.
     private static ArrayExpressionNode OperandElements(ArrayExpressionNode array, DocumentValueForm form) =>
         (array with { Elements = [.. array.Elements.Select(selector: element => Operand(form: form, value: element))] });

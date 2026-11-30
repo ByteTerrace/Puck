@@ -111,6 +111,8 @@ public sealed partial class WorldInstanceHost {
     // Opens a host step: banks the master delta into every steppable row and lists the rows in name order.
     private void BeginInstanceWaves(ulong masterDeltaTicks) {
         m_waveRowCount = 0;
+        // A saved fix to a document whose admission refused is read again at this host step's boundaries.
+        m_admissions.Poll(now: System.Diagnostics.Stopwatch.GetTimestamp());
         ReadAttention();
         foreach (var name in Names) {
             if (

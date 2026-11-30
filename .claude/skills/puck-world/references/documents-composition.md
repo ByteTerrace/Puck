@@ -365,7 +365,7 @@ kit, motion programs, camera, seat camera feel) as their basis and import
 `worlds/standard/standard.puck` (the authored inputs, quality presets, skin,
 cursor, key hints, icons, binding bar, play wheel, camera feel and editor) as a
 document, as the Moth imports the standard's `inputs.puck` and `quality.puck`;
-the debug world's `controls.puck` refines the standard with Go/Tour and Places.
+the debug world's `controls.puck` refines the standard with its console commands.
 A world that imports no theme draws the engine's neutral theme. The standard's
 `skies.puck` and `camera.puck`, `worlds/games/chess.puck`, and the debug world's
 `shapes.puck` and `studio.puck` are module libraries whose templates the

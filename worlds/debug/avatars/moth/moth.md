@@ -75,8 +75,7 @@ from [`controls.puck`](../../controls.puck): the standard controller bar along t
 bottom edge (the d-pad diamond with LB and the left stick's press, the face
 diamond with RB and the right stick's press, each plate showing its action) and
 the play wheel. The bar's View and Debug pages (held on the left and right
-triggers) and the debug world's Go and Tour pages (both triggers, in either
-order) are defined and empty.
+triggers) and the bard's instrument page (both triggers) are defined and empty.
 
 The play wheel is one ring: Console, Build, Stop (`body.stop`) and Respawn (back
 to the stage). Hold LB and aim the right stick, then release over a sector. Up or

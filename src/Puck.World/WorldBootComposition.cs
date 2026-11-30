@@ -980,6 +980,9 @@ public static class WorldBootComposition {
                 presents: (sp.GetService<WorldHostSettings>() is not { Headless: true }),
                 jobs: sp.GetRequiredService<Puck.Hosting.Jobs.JobPool>(),
                 scenario: scenario,
+                // A live World's pump produces frames, so a destination its screens, sky layers, adjacencies and followed
+                // rows start is admitted off it; a scenario, which must reproduce, waits for each admission.
+                waitsForAdmissions: scenario,
                 linkBoundary: sp.GetRequiredService<WorldLinkBoundary>(),
                 // Bound to stderr from construction: AdmitBoot below settles the boot row's screen sessions, which start
                 // the worlds its paintings and screens show, and a refused start narrates its reason there.

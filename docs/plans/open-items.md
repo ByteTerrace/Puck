@@ -623,6 +623,58 @@ instance of an item below, so each fix also closes that item:
   authoring pass over the whole shell takes these. The
   [gallery routes](benchmark.md#what-the-lead-runs) walk the building.
 
+**The owner's two new labs: a water feature and a dense forest** (the owner's
+request). Each one carries forward the work the debug world started, so that
+work continues without the quarantined debug world. Each is a focused lab in
+`worlds/debug/labs/` that imports the standard and only what its subject needs,
+and is reached through a portal in the gallery's lab wing:
+- **The water feature** stresses world interactions through one cycle:
+  glacial melt, a waterfall, evaporation, then rain or snow. It stands outside
+  the gallery so visitors see its high peak and waterfall: from the climbing
+  wall's end, and from the lifts as they ride. The work comes in two stages:
+  1. **Visuals first, for each element in turn:** snow, rain, water and ice. Each
+     meets the visual bar in motion, by day and by night. Their style is the
+     artist's: an agent artist imagines the scene within the general toon
+     aesthetic and writes a concept pack (`docs/game/art/`, Codex as primary
+     artist), and every look value is authored in the standard package, never
+     baked into the engine. It fills the [water](#water) packet's engine gaps
+     5, 6 and 9 where the scene needs them.
+  2. **Then the loop**, which the debug world started (`worlds/debug/water*.puck`,
+     the source to port from): melt feeds the fall, the fall feeds evaporation,
+     evaporation feeds the weather.
+- **The lifts become viewing lifts:** integrated into the east wall, so riders
+  see out to the peak and the waterfall as well as into the hall. Today they
+  stand against solid wall cores, and that view needs glass on both sides.
+- **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
+  and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
+  dense enough to stress instancing, streaming, shadows, foliage and its
+  memory bar. It gets its own benchmark route, built on the gallery routes'
+  model.
+
+The debug world's documents are the source to port from and are never booted
+(AGENTS.md); what the labs need moves into the standard package or the lab.
+
+**Next after the owner's pair session: the side-on lab and the mouse hole** (the
+owner's request; the lead owns it). A side-scroller of a shipped stylised game's
+quality, built from Puck's own art with the Moth, as a lab in
+`worlds/debug/labs/`. It stresses cross-world rate differences (a world ticking
+faster than its host), 2D expression, cameras and contact. It builds the
+engine's missing pieces generically, with every concrete choice authored in
+the standard package:
+- an authored orthographic or fixed long-lens camera projection (today only
+  shadows project orthographically);
+- motion constrained to a plane, as a generic physics and motion constraint;
+- precise platform contact: exact ledges and walls, one-way platforms, cling
+  and wall-jump surfaces, coyote time and jump buffering as authored motion;
+- a world that ticks faster than 30 Hz where its feel needs it.
+
+Then the gallery exhibit: a flat-looking mouse hole in a wall whose surface
+shows the side-on world playing. Entering it flattens the Moth (a form and look
+switched by register, as the suit and noclip are), crossing a portal into the
+lab, and leaving restores her. Done when a player plays the lab at its own rate
+inside the gallery's frame bar, the crossing reads with no explanation, and
+each engine piece is proven in the lab before the exhibit uses it.
+
 **The foundation: measurement first, then what the measurements show.**
 
 3. [high] **Station-arrival hitches** ([the CPU frame](#the-cpu-frame)): moving
@@ -5491,6 +5543,11 @@ their lane order; this packet keeps the single duplicates and leads.
   signature and resolved again at replay. The walks before a boot's definition line reach `Puck.World.Schema`,
   `Puck.World.Transpiler` and the libraries below them, so an edit higher in the graph (`Puck.SdfVm`, `Puck.World`)
   walks none of them; the bake's closures walk on an edit to `Puck.SdfVm`.
+- Two observation doors resolve a destination the same way: `WorldInstanceHost.TryResolveObservedDestination` and
+  `TryResolveObservedProjection` (`src/Puck.World.Server/WorldInstanceHost.TransferResolution.cs`) each find the
+  destination row and its reference, adopt a running authority by origin, resolve the session, ask
+  `WorldDocumentAdmissions` and start the instance; the projection form adds the remote authority. One resolution
+  answering both (a local instance or a projection contract) removes the second copy of the adopt and start steps.
 - Two rule vocabularies spell an engine enum the same way: `WorldKinematicsVocabulary` and `WorldNetVocabulary`
   (`Puck.World.Schema`) each keep a name array in enum order with `All`, `TryResolve` by `Array.IndexOf` and `KindOf`. One
   generic name table over the enum (names, resolve, kind) serves both and the next reading a rule takes.
@@ -6071,10 +6128,11 @@ and calibration, delivered cues, haptics) and the standard package's judge.
   budgets its terms, effectors and transform slots. Admitting a visiting
   look's rig waits on that budget, which the plan that admits visiting looks
   owns.
-- Decided (the lead's call): the bard takes the standard's squeeze of both
-  triggers in the debug world, and the debug tooling's Go and Tour pages
-  (`worlds/debug/controls.puck`) move off it, since the bard is the feature
-  and the pages are tooling. A small authored-controls lane.
+- The debug tooling has no Go and Tour pages: the bard holds the squeeze of
+  both triggers (the lead's call), and the standard's pad declares no other
+  modifier, so `worlds/debug/controls.puck` authors no trigger page. Bringing
+  them back needs a chord of their own: another modifier, or a context that
+  holds them. A small authored-controls lane.
 - [medium] The art pack's chase view shows the torso and the left upper arm
   hiding the instrument's vent lights at four metres. The stage that builds
   the instrument places or lights the deck so a chase camera reads it, checked

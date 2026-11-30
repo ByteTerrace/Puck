@@ -300,12 +300,14 @@ the [commands reference](../../docs/reference/commands.md#document-authored-comm
 
 ## Controls on screen
 
-The controller bar along the bottom edge has five pages of twelve plates,
+The controller bar along the bottom edge has three pages of twelve plates,
 reached by holding the triggers (or Z and X on the keyboard); the page's name
-sits under the bar and the row above it lights what is held. The Go and Tour
-pages hold this world's places and gallery, so a pad reaches them without the
-console ([`controls.puck`](controls.puck); the bar, the other three pages and the play
-wheel are the standard's [`controls.puck`](../standard/controls.puck), and the key layout is
+sits under the bar and the row above it lights what is held. The squeeze of
+both triggers is the bard's instrument page ([`bard.puck`](bard.puck)), so this
+world adds no trigger page of its own; its places are reached through the
+`debug.go` console command ([`controls.puck`](controls.puck) holds the world's
+commands; the bar, its pages and the play wheel are the standard's
+[`controls.puck`](../standard/controls.puck), and the key layout is
 [`pad-kit.puck`](pad-kit.puck)):
 
 | Hold | Page | What the twelve plates do |
@@ -313,16 +315,14 @@ wheel are the standard's [`controls.puck`](../standard/controls.puck), and the k
 | nothing | Move | The Moth's own controls ([moth.md](avatars/moth/moth.md#controls)): run, flight, jump, descend, fly, the context button (RB); LB opens the play wheel (`WH`) |
 | LT or Z | View | Camera layouts (chase, three-quarter, front, rear, wide, face), autorun (L3), autofly (R3), recenter, free look, the frame toggle, the jetpack alone |
 | RT or X | Debug | Where, history on, console, capture (`world.screenshot` to the state root's `screenshots/`), the inspector, the debug view, frame hold and compare, stop, and the suit toggle; the pad's View button switches `world.rates` ([`range.md`](range.md)) |
-| LT then RT | Go | `debug.go` to the stage, gallery, portals, Wonderland, hero studio, devices, chess, computer and the four gallery levels |
-| RT then LT | Tour | The gallery tour (next, previous, flag, slice), `world.quality next`, `world.rates toggle`, its lights and motion, and the garden and night paintings |
+| LT and RT together | Instrument | The bard's instrument page, blank: the breath and the vents are pressed through the console (`body.press breath`) |
 
-The press order picks the page, so the two double squeezes are two pages. Keys
-under a held Z or X are the arrow keys for the d-pad, I, J, K, L for North,
-West, South and East, U and O for LB and RB, and N and M for the stick presses.
-The play wheel (hold Tab or LB) has three rings, Act, View and Places; Up and
-Down on the arrow keys or the d-pad, or the mouse wheel, step the ring.
-`gallery.lights.all On|Off` and `gallery.motion 1|0` are the two console
-commands the Tour page adds.
+Keys under a held Z or X are the arrow keys for the d-pad, I, J, K, L for
+North, West, South and East, U and O for LB and RB, and N and M for the stick
+presses. The play wheel (hold Tab or LB) has three rings, Act, View and Places;
+Up and Down on the arrow keys or the d-pad, or the mouse wheel, step the ring.
+`gallery.lights.all On|Off` and `gallery.motion 1|0` are console commands this
+world adds.
 
 ## The layout
 

@@ -89,6 +89,8 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     // The host-selected machine metadata used by every live instance load, neighbour composition, and reload.
     private readonly string m_catalogFingerprint;
     private readonly IMachineValidationCatalog? m_machineCatalog;
+    // The one door an observation or an adjacency reaches a document it starts through: read off the pump, refusals held.
+    private readonly WorldDocumentAdmissions m_admissions;
     private readonly Puck.Hosting.Jobs.JobPool? m_jobs;
     // Every instance shares the host's own persisted id — it identifies the MACHINE/PROCESS, not a world, so minting
     // a fresh one per instance would both misreport the host and put a Guid.NewGuid() on an admission path.
@@ -266,7 +268,9 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         var key = (source.SourcePath, source.Server.Configuration.DocumentId, neighbourKey);
 
         if (!m_referencePaths.TryGetValue(key: key, value: out var path)) {
-            path = ReferenceDocumentPath(neighbourKey: neighbourKey, source: source);
+            // A reference naming the source's own document id is the source itself, as presentation decides a
+            // same-world door (WorldPortalStraddle).
+            path = WorldReference.DocumentPath(neighbourKey: neighbourKey, sourceDocumentId: key.DocumentId, sourcePath: key.SourcePath);
             m_referencePaths.Add(key: key, value: path);
         }
 
@@ -276,46 +280,6 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     // The document path each reference names before the file system is asked, by its source's path and document id
     // and the reference's key.
     private readonly Dictionary<(string? SourcePath, string? DocumentId, string NeighbourKey), string> m_referencePaths = [];
-
-    private static string ReferenceDocumentPath(WorldInstance source, string neighbourKey) {
-        // A reference naming the source's own document id is the source itself, wherever its file lies: a world
-        // composed into a generated file (a `puck test` scenario) still names itself by its id, as presentation
-        // decides a same-world door (WorldPortalStraddle).
-        if (
-            (source.SourcePath is { Length: > 0 } ownPath) &&
-            (source.Server.Configuration.DocumentId is { Length: > 0 } ownId) &&
-            string.Equals(
-            a: neighbourKey,
-            b: ownId,
-            comparisonType: StringComparison.Ordinal
-        )
-        ) {
-            return ownPath;
-        }
-
-        var documentPath = (neighbourKey.StartsWith(
-            comparisonType: StringComparison.Ordinal,
-            value: WorldReference.OwnerKeyPrefix
-        )
-            ? neighbourKey
-            : WorldDocumentName.DocumentFile(name: neighbourKey)
-        );
-
-        if (
-            !Path.IsPathRooted(path: documentPath) &&
-            (source.SourcePath is { Length: > 0 } sourcePath) &&
-            WorldDocumentPaths.TryResolve(
-            documentDirectory: WorldDocumentPaths.DirectoryOf(documentPath: sourcePath),
-            path: documentPath,
-            reason: out _,
-            resolved: out var besideSource
-        )
-        ) {
-            documentPath = besideSource;
-        }
-
-        return documentPath;
-    }
 
     // The source's active local seats (0..LocalSeatCount-1), in slot order — a non-resolver `party` transfer's
     // member set, read live (a resolver-driven transfer's own member set is its FROZEN cohort instead — see
@@ -474,6 +438,10 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     /// field, an owned-world catalog) to narrate through, rather than each carrying its own.</summary>
     internal WorldOutputHub Narration => m_narration;
 
+    /// <summary>Blocks until every document an observation or an adjacency is having admitted off the pump has been
+    /// read, so the next resolution takes its answer (<see cref="WorldDocumentAdmissions.WaitForReads"/>).</summary>
+    public void WaitForDocumentAdmissions() => m_admissions.WaitForReads();
+
     /// <summary>Disposes every instance this host owns. The boot instance's own graph belongs to the container and
     /// is untouched.</summary>
     public void Dispose() {
@@ -489,6 +457,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             }
         }
         foreach (var owner in m_screenSessions.Keys.ToList()) { CloseScreenSessions(owner: owner); }
+        m_admissions.Dispose();
         foreach (var forwarded in m_forwardedBodies.Clear()) { (forwarded.Authority as IDisposable)?.Dispose(); }
         foreach (var endpoint in m_authorityEndpoints.Values) {
             endpoint.Dispose();
@@ -1506,13 +1475,17 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     /// <param name="jobs">The engine's job pool every spawned row's server forks its partitioned tick phases onto, or
     /// <see langword="null"/> for serial servers.</param>
     /// <param name="scenario">Whether neighbour starts run in a deterministic scenario with no live entropy.</param>
+    /// <param name="waitsForAdmissions">Whether the pump waits for a document an observation or an adjacency starts to
+    /// be admitted, so it resolves at the boundary that first asks: a host whose stepping must reproduce waits; a live
+    /// World's, whose pump also produces frames, passes <see langword="false"/> and resolves at a later boundary
+    /// (<see cref="WorldDocumentAdmissions"/>).</param>
     /// <param name="linkBoundary">The local pump window shared by links to the worlds it steps.</param>
     /// <param name="narrationSink">The sink the host's own narration reaches from construction on, or
     /// <see langword="null"/> for one attached later through <see cref="AttachNarrationSink"/>. A composition that
     /// admits its boot row as it builds the host passes it here: admitting that row settles its screen sessions, which
     /// start the worlds its paintings and screens show, and a refused start narrates its reason then, before any later
     /// attachment could hear it.</param>
-    public WorldInstanceHost(IWorldEmbodiedSeats seats, WorldSessionResolver resolver, Guid machineId, WorldStateRoot stateRoot, CancellationToken applicationStopping, Func<IReadOnlyList<WorldScreen>, IEnumerable<IMachineEngine>, WorldOutputHub?, IWorldMachineHost> machineHostFactory, bool admitsSpawn = true, string catalogFingerprint = "", IMachineValidationCatalog? machineCatalog = null, Action<WorldRemoteAuthority>? travelerRouteStarted = null, HostPacing? pacing = null, Func<WorldDefinition, WorldServer, IWorldAddonHost>? addonHostFactory = null, bool presents = true, Puck.Hosting.Jobs.JobPool? jobs = null, bool scenario = false, WorldLinkBoundary? linkBoundary = null, IWorldNarrationSink? narrationSink = null) {
+    public WorldInstanceHost(IWorldEmbodiedSeats seats, WorldSessionResolver resolver, Guid machineId, WorldStateRoot stateRoot, CancellationToken applicationStopping, Func<IReadOnlyList<WorldScreen>, IEnumerable<IMachineEngine>, WorldOutputHub?, IWorldMachineHost> machineHostFactory, bool admitsSpawn = true, string catalogFingerprint = "", IMachineValidationCatalog? machineCatalog = null, Action<WorldRemoteAuthority>? travelerRouteStarted = null, HostPacing? pacing = null, Func<WorldDefinition, WorldServer, IWorldAddonHost>? addonHostFactory = null, bool presents = true, Puck.Hosting.Jobs.JobPool? jobs = null, bool scenario = false, WorldLinkBoundary? linkBoundary = null, IWorldNarrationSink? narrationSink = null, bool waitsForAdmissions = true) {
         if (narrationSink is not null) {
             _ = m_narration.AttachNarrationSink(sink: narrationSink);
         }
@@ -1535,6 +1508,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         m_applicationStopping = applicationStopping;
         m_catalogFingerprint = catalogFingerprint;
         m_machineCatalog = machineCatalog;
+        m_admissions = new WorldDocumentAdmissions(catalog: machineCatalog, catalogFingerprint: catalogFingerprint, waits: waitsForAdmissions);
         m_machineHostFactory = machineHostFactory;
         m_addonHostFactory = addonHostFactory;
         m_admitsSpawn = admitsSpawn;

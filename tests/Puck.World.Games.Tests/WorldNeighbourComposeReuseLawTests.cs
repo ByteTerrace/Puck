@@ -30,7 +30,8 @@ public sealed class WorldNeighbourComposeReuseLawTests {
             machineId: Guid.NewGuid(),
             resolver: new WorldSessionResolver(),
             seats: WorldEmbodiedSeats.None,
-            stateRoot: new WorldStateRoot(path: files.RootPath)
+            stateRoot: new WorldStateRoot(path: files.RootPath),
+            waitsForAdmissions: false
         );
 
         host.AdmitBoot(row: boot.Instance);
@@ -39,8 +40,13 @@ public sealed class WorldNeighbourComposeReuseLawTests {
         var work = new WorldBootWork();
         using var attribution = WorldBootWork.Attribute(work: work);
 
+        // The first ask starts the neighbour's admission off the pump and answers pending; the ask after its read
+        // finishes takes the admission and starts the instance from it.
+        Assert.False(condition: host.TryResolveObservedProjection(boot.Instance, "neighbour", out _, out _, out _, out _, out var pending, out var reason));
+        Assert.True(condition: pending, userMessage: reason);
+        host.WaitForDocumentAdmissions();
         Assert.True(condition: host.TryResolveObservedProjection(boot.Instance, "neighbour", out var name,
-            out var generation, out var definition, out var attach, out var reason), userMessage: reason);
+            out var generation, out var definition, out var attach, out _, out reason), userMessage: reason);
         Assert.NotNull(@object: definition);
         Assert.NotNull(@object: attach);
         Assert.True(condition: host.TryDescribeDocumentSharing(name: name, shared: out var shared));
@@ -50,14 +56,26 @@ public sealed class WorldNeighbourComposeReuseLawTests {
 
         File.WriteAllText(contents: "not a document", path: target);
         Assert.True(condition: host.TryResolveObservedProjection(boot.Instance, "neighbour", out var sameName,
-            out var sameGeneration, out var sameDefinition, out _, out reason), userMessage: reason);
+            out var sameGeneration, out var sameDefinition, out _, out _, out reason), userMessage: reason);
         Assert.Equal(actual: sameName, expected: name);
         Assert.Equal(actual: sameGeneration, expected: generation);
         Assert.Same(actual: sameDefinition, expected: definition);
 
+        // A refusal is held: asked again while nothing it read has moved, the document is not read again.
         Assert.True(condition: host.TryRetire(name: name, reason: out reason), userMessage: reason);
-        Assert.False(condition: host.TryResolveObservedProjection(boot.Instance, "neighbour", out _, out _, out _, out _, out reason));
+        Assert.False(condition: host.TryResolveObservedProjection(boot.Instance, "neighbour", out _, out _, out _, out _, out pending, out reason));
+        Assert.True(condition: pending, userMessage: reason);
+        host.WaitForDocumentAdmissions();
+        Assert.False(condition: host.TryResolveObservedProjection(boot.Instance, "neighbour", out _, out _, out _, out _, out pending, out reason));
+        Assert.False(condition: pending);
         Assert.Contains(actualString: reason, expectedSubstring: "not a valid");
+
+        var loads = work.Read(kind: WorldBootWork.Loads);
+
+        Assert.False(condition: host.TryResolveObservedProjection(boot.Instance, "neighbour", out _, out _, out _, out _, out pending, out reason));
+        Assert.False(condition: pending);
+        Assert.Contains(actualString: reason, expectedSubstring: "not a valid");
+        Assert.Equal(actual: work.Read(kind: WorldBootWork.Loads), expected: loads);
     }
     [Fact]
     public void AnEditedBasis_IsNeverServedFromAHeldImage() {

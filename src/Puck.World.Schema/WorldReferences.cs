@@ -41,4 +41,34 @@ public sealed record WorldReference(
     [DocumentText("a neighbour document key")]
     [JsonIgnore]
     public string NeighbourKey => (Document ?? $"{OwnerKeyPrefix}{Owner:D}/{World}");
+
+    /// <summary>Returns the document file a neighbour key names for the document that authors the reference: the
+    /// referring document's own path when the key names its own document id (a world composed into a generated file
+    /// still names itself by its id), an owner-named key unchanged, and otherwise the key's document file
+    /// (<see cref="WorldDocumentName.DocumentFile"/>) resolved beside the referring document. The path is a function
+    /// of the three strings alone; nothing asks the file system whether it exists.</summary>
+    /// <param name="neighbourKey">The reference's <see cref="NeighbourKey"/>.</param>
+    /// <param name="sourcePath">The referring document's path, or <see langword="null"/> when it has none, which leaves
+    /// a relative document file relative.</param>
+    /// <param name="sourceDocumentId">The referring document's <see cref="WorldDefinition.DocumentId"/>, or
+    /// <see langword="null"/>.</param>
+    /// <returns>The document path the reference names.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="neighbourKey"/> is <see langword="null"/>.</exception>
+    public static string DocumentPath(string neighbourKey, string? sourcePath, string? sourceDocumentId) {
+        ArgumentNullException.ThrowIfNull(argument: neighbourKey);
+
+        if ((sourcePath is { Length: > 0 } ownPath) && (sourceDocumentId is { Length: > 0 } ownId) && string.Equals(a: neighbourKey, b: ownId, comparisonType: StringComparison.Ordinal)) {
+            return ownPath;
+        }
+        if (neighbourKey.StartsWith(comparisonType: StringComparison.Ordinal, value: OwnerKeyPrefix)) {
+            return neighbourKey;
+        }
+
+        var documentPath = WorldDocumentName.DocumentFile(name: neighbourKey);
+
+        return ((!Path.IsPathRooted(path: documentPath) && (sourcePath is { Length: > 0 } beside) &&
+            WorldDocumentPaths.TryResolve(documentDirectory: WorldDocumentPaths.DirectoryOf(documentPath: beside), path: documentPath, reason: out _, resolved: out var resolved))
+            ? resolved
+            : documentPath);
+    }
 }

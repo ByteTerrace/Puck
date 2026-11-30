@@ -27,10 +27,17 @@ public static class WorldFederationWork {
     public static WorkKind FollowDelayOverflows { get; } = new(name: "world.federation.follow-delay-overflows", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting refused observation requests, including initial admission and re-admission.</summary>
     public static WorkKind SessionRefusals { get; } = new(name: "world.federation.session-refusals", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the documents a host admitted off its pump for an observation or an adjacency to
+    /// start (<see cref="WorldDocumentAdmissions"/>): one read, composition, parse and validation each.</summary>
+    public static WorkKind DocumentAdmissions { get; } = new(name: "world.federation.document-admissions", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the asks a held refusal answered without reading its document again.</summary>
+    public static WorkKind DocumentRefusalsHeld { get; } = new(name: "world.federation.document-refusals-held", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the asks answered while their document's admission was still running.</summary>
+    public static WorkKind DocumentAdmissionsPending { get; } = new(name: "world.federation.document-admissions-pending", unit: "count", workClass: WorkClass.Pacing);
 
     /// <summary>Gets the ledger a host's authorities count into.</summary>
     public static WorkCounterSet Process { get; } = new(
-        kinds: [FollowReads, FollowAdoptions, FollowDelayed, FollowDelayOverflows, SessionRefusals],
+        kinds: [FollowReads, FollowAdoptions, FollowDelayed, FollowDelayOverflows, SessionRefusals, DocumentAdmissions, DocumentRefusalsHeld, DocumentAdmissionsPending],
         name: SourceName
     );
 }

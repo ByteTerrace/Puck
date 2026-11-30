@@ -920,13 +920,17 @@ public sealed partial class WorldInstanceHost {
     /// <summary>Resolves a shared presentation consumer from one running source instance through the same scoped
     /// session identity portal entry uses. Presentation currently has no viewer identity, so only global
     /// destinations are admissible. Persisted destinations adopt an unambiguous running instance with the same
-    /// document origin before minting, preserving the "return means home" rule for a view as well as a traveler.</summary>
-    public bool TryResolveObservedDestination(WorldInstance source, string destinationName, out WorldInstance? target, out WorldSessionResolver.Resolved resolved, out string reason) {
+    /// document origin before minting, preserving the "return means home" rule for a view as well as a traveler. A
+    /// destination that is not running is admitted off the pump (<see cref="WorldDocumentAdmissions"/>): until its
+    /// admission answers, this answers <see langword="false"/> with <paramref name="pending"/> set, keeping the
+    /// generation it resolved for the next ask, and one it starts answers as a new generation.</summary>
+    public bool TryResolveObservedDestination(WorldInstance source, string destinationName, out WorldInstance? target, out WorldSessionResolver.Resolved resolved, out bool pending, out string reason) {
         ArgumentNullException.ThrowIfNull(argument: source);
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: destinationName);
 
         target = null;
         resolved = default;
+        pending = false;
 
         if (WorldDefinitionRows.FindDestination(
             destinations: source.Server.Definition.Destinations,
@@ -1013,15 +1017,38 @@ public sealed partial class WorldInstanceHost {
             return true;
         }
 
+        if (!TryResolveDocument(
+            path: referencedDocument,
+            resolved: out var resolvedPath
+        )) {
+            reason = $"no referenced world document at '{referencedDocument}'";
+            m_resolver.AbortGeneration(instanceName: resolved.InstanceName);
+            return false;
+        }
+
+        // A pending or refused admission keeps the generation, so the next ask names the same instance and finds the same
+        // read or the same held refusal.
+        switch (m_admissions.Ask(admission: out var admission, instanceIdentity: resolved.InstanceName, path: resolvedPath, reason: out reason, shared: out var documentShared)) {
+            case WorldDocumentAdmissionState.Pending:
+                pending = true;
+                return false;
+            case WorldDocumentAdmissionState.Refused:
+                return false;
+        }
+
         if (ResolveByStableName(
             name: resolved.InstanceName,
             documentPath: referencedDocument,
             retain: (destination.Durability == WorldDestinationDurability.Persisted),
             resolved: out target,
             resolvedName: out _,
-            spawned: out _,
-            reason: out reason
+            spawned: out var spawned,
+            reason: out reason,
+            prepared: new PreparedInstanceDocument(Admission: admission!, Name: resolved.InstanceName, Path: resolvedPath, Shared: documentShared)
         )) {
+            // The asks that waited on its admission saw the generation as an existing one; the instance this one started
+            // is still the generation's first.
+            resolved = (resolved with { IsNewGeneration = (resolved.IsNewGeneration || spawned) });
             return true;
         }
 
@@ -1030,12 +1057,16 @@ public sealed partial class WorldInstanceHost {
         return false;
     }
     /// <summary>Remote-capable form of <see cref="TryResolveObservedDestination"/>. It resolves the same global
-    /// session but returns its projection contract instead of requiring a local <see cref="WorldInstance"/>.</summary>
-    public bool TryResolveObservedProjection(WorldInstance source, string destinationName, out string instanceName, out ulong generationId, out WorldDefinition? definition, out Func<IClientSink, IDisposable>? attach, out string reason) {
+    /// session but returns its projection contract instead of requiring a local <see cref="WorldInstance"/>. A
+    /// destination that is not running is admitted off the pump (<see cref="WorldDocumentAdmissions"/>): until its
+    /// admission answers, this answers <see langword="false"/> with <paramref name="pending"/> set, and the caller asks
+    /// again at a later boundary.</summary>
+    public bool TryResolveObservedProjection(WorldInstance source, string destinationName, out string instanceName, out ulong generationId, out WorldDefinition? definition, out Func<IClientSink, IDisposable>? attach, out bool pending, out string reason) {
         instanceName = string.Empty;
         generationId = 0;
         definition = null;
         attach = null;
+        pending = false;
 
         if (
             (WorldDefinitionRows.FindDestination(
@@ -1133,35 +1164,15 @@ public sealed partial class WorldInstanceHost {
             return false;
         }
 
-        var neighbours = new WorldFileNeighbourResolver(
-            baseDirectory: () => WorldDocumentPaths.DirectoryOf(documentPath: resolvedPath),
-            catalogFingerprint: m_catalogFingerprint,
-            catalog: m_machineCatalog
-        );
-
-        var documentShared = WorldDefinitionFileSource.HoldsComposedDocument(
-            catalogFingerprint: m_catalogFingerprint,
-            resolvedPath: resolvedPath
-        );
-
-        if (
-            !WorldDefinitionLoader.TryLoadFileForAdmission(
-                keys: WorldPrivateDrawKeys.Preview,
-            catalog: m_machineCatalog,
-            catalogFingerprint: m_catalogFingerprint,
-            admission: out var admission,
-            contentHash: out _,
-            instanceIdentity: instanceName,
-            neighbours: neighbours,
-            path: resolvedPath,
-            reason: out reason
-        ) ||
-            (admission is null)
-        ) {
-            return false;
+        switch (m_admissions.Ask(admission: out var admission, instanceIdentity: instanceName, path: resolvedPath, reason: out reason, shared: out var documentShared)) {
+            case WorldDocumentAdmissionState.Pending:
+                pending = true;
+                return false;
+            case WorldDocumentAdmissionState.Refused:
+                return false;
         }
 
-        var loaded = admission.Definition;
+        var loaded = admission!.Definition;
 
         if (loaded.Host.Authority is { Length: > 0 } endpoint) {
             try {

@@ -87,6 +87,10 @@ public static partial class CompileCommand {
                     // that install would.
                     if (validate && (validated is not null) && !diagnostics.HasErrors) {
                         WorldSemanticValidator.ValidateTestRules(composedRoot: validated, diagnostics: diagnostics, loweredRoot: output.Json, tests: output.TestWorlds);
+                        // What the root's portals, screens, sky layers, adjacencies and followed rows start, it admits
+                        // at run time; a destination that would refuse is refused here instead.
+                        WorldSemanticValidator.ValidateReachedDocuments(catalogFingerprint: fingerprint, composedRoot: validated, diagnostics: diagnostics, known: outputs.Select(selector: static named => named.Name),
+                            machines: machines, sourceMap: output.SourceMap, sourcePath: sourcePath);
                     }
 
                     // A world refused for its work alone is the one whose sheet matters most, so a composed world is priced
