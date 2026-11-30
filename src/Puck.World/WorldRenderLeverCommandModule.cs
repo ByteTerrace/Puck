@@ -587,7 +587,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.cadence",
             forms: WorldCadenceForms,
-            description: $"Toggles the unchanged-frame cadence gate live (no rebuild): {WorldCadenceForms.Spelling}. On, a frame whose render inputs match the previous one re-composites the retained image (pixel-identical); off renders every frame, so world.counters gpu measures a still scene. Ships ON.",
+            description: $"Toggles the unchanged-frame cadence gate live (no rebuild): {WorldCadenceForms.Spelling}. On, a frame whose render inputs match the previous one re-composites the retained image (pixel-identical); off renders every frame, so world.counters gpu measures a still scene. Ships ON. Status also names what moved the frames' render inputs: a count for each input of the tables (the irradiance publication, the lights, the sky, the transforms) or of a view's pass block (its exposure, the metered light, the camera) that differed from the frame before, and the inputs of each of the latest frames, so a still scene that renders names what keeps it rendering.",
             handler: (context, args) => {
                 if (
                     (args.Count == 0) ||
@@ -596,7 +596,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     value: "status"
                 )
                 ) {
-                    return new CommandResult(Output: CadenceEcho(settings: settings));
+                    return new CommandResult(Output: $"{CadenceEcho(settings: settings)}\n{SdfCadenceMoves.Describe()}");
                 }
 
                 if (ParseOnOff(token: args[0]) is not { } state) {
