@@ -72,6 +72,13 @@ public sealed partial class SdfWorldTables {
     /// <see langword="null"/> while it may not bind the World set (<see cref="BindsBackgroundWork"/>).</summary>
     internal SdfProgram? BackgroundProgram => (BindsBackgroundWork ? m_backgroundProgram : null);
 
+    // The program's words and the dynamic transforms the background World set binds (BackgroundWorldSet), which a bake
+    // capture copies back (SdfMeshBakeGpuWork.RecordCapture).
+    internal (IGpuBuffer Program, IGpuBuffer DynamicTransforms) BackgroundReadBuffers =>
+        (m_programRegion.Buffer(slot: m_currentSlot), m_dynamicTransformRegion.Buffer(slot: m_currentSlot));
+    // Whether the World set binds a glyph atlas rather than the sampled filler.
+    internal bool GlyphAtlasBound => (m_glyphAtlasView != 0);
+
     // The binding revision and the program the latest submitted upload sent.
     private long m_uploadedBindingRevision = -1;
     private SdfProgram? m_backgroundProgram;

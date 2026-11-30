@@ -4,15 +4,26 @@ using System.Numerics;
 namespace Puck.State.Rules;
 
 /// <summary>Exact multiple-choice knapsack with fixed eligibility and a bounded shared capacity.</summary>
-internal sealed class ChoiceKnapsack(int[][] weights, int[][] values, ulong[] domains) {
-    internal const int MaxCapacity = 1024;
+/// <param name="weights">Each group's item weights, indexed by item.</param>
+/// <param name="values">Each group's item values, indexed by item.</param>
+/// <param name="domains">Each group's permitted items, one bit per item.</param>
+public sealed class ChoiceKnapsack(int[][] weights, int[][] values, ulong[] domains) {
+    /// <summary>The largest shared capacity a solve takes.</summary>
+    public const int MaxCapacity = 1024;
     private const long Impossible = long.MinValue;
     private readonly int m_candidates = domains.Sum(static domain => BitOperations.PopCount(domain));
 
-    internal int FillWork(int capacity) => (capacity + 1) * m_candidates;
+    /// <summary>The counted operations a solve at <paramref name="capacity"/> performs at most: one visit of every
+    /// permitted item at every remaining capacity to fill the table, then at most one more of each to read the choice
+    /// back. A budget below it is refused before any work, so a solve never fills a table it cannot read.</summary>
+    /// <param name="capacity">The shared capacity.</param>
+    /// <returns>The counted operations.</returns>
+    public int SolveWork(int capacity) => (capacity + 2) * m_candidates;
     /// <summary>The scratch length <see cref="Solve"/> needs: a table of best values, then a table of how many choices
     /// reach each, both indexed by group and remaining capacity.</summary>
-    internal int TableLength(int capacity) => 2 * (domains.Length + 1) * (capacity + 1);
+    /// <param name="capacity">The shared capacity.</param>
+    /// <returns>The length, in longs.</returns>
+    public int TableLength(int capacity) => 2 * (domains.Length + 1) * (capacity + 1);
 
     /// <summary>Fills the table of best values and of how many choices reach each (the best value is the max-plus
     /// semiring, the count its tie-count pairing), then reads one optimal choice back.</summary>
@@ -23,13 +34,17 @@ internal sealed class ChoiceKnapsack(int[][] weights, int[][] values, ulong[] do
     /// modulo <paramref name="ties"/>.</param>
     /// <param name="table">At least <see cref="TableLength"/> longs of scratch.</param>
     /// <param name="ties">How many choices reach the optimum, clamped at <see cref="long.MaxValue"/>; 0 when none fits.</param>
-    internal FiniteConstraintResult Solve(int capacity, Span<int> items, int budget, long variant, Span<long> table, out long ties) {
+    /// <returns><see cref="FiniteConstraintResult.WorkLimit"/> before any work when <see cref="SolveWork"/> exceeds
+    /// <paramref name="budget"/>, <see cref="FiniteConstraintResult.Unsatisfiable"/> when no choice fits, otherwise
+    /// <see cref="FiniteConstraintResult.Solved"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="capacity"/> is outside 0 through
+    /// <see cref="MaxCapacity"/>, or <paramref name="items"/> does not hold one entry per group.</exception>
+    public FiniteConstraintResult Solve(int capacity, Span<int> items, int budget, long variant, Span<long> table, out long ties) {
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)capacity, (uint)MaxCapacity);
         ArgumentOutOfRangeException.ThrowIfNotEqual(items.Length, domains.Length);
         ties = 0;
         var stride = capacity + 1;
-        var work = FillWork(capacity);
-        if (work > budget) { return FiniteConstraintResult.WorkLimit; }
+        if (SolveWork(capacity) > budget) { return FiniteConstraintResult.WorkLimit; }
 
         // Scratch may contain an earlier solve. The terminal row is the only
         // row we read before overwriting it in this invocation.
@@ -72,8 +87,6 @@ internal sealed class ChoiceKnapsack(int[][] weights, int[][] values, ulong[] do
         for (var group = 0; group < domains.Length; group++) {
             var row = group * stride;
             for (var candidates = domains[group]; candidates != 0; candidates &= candidates - 1) {
-                if (work >= budget) { return FiniteConstraintResult.WorkLimit; }
-                work++;
                 var item = BitOperations.TrailingZeroCount(candidates);
                 var spare = capacity - weights[group][item];
                 var suffix = spare >= 0 ? dp[row + stride + spare] : Impossible;
@@ -92,13 +105,19 @@ internal sealed class ChoiceKnapsack(int[][] weights, int[][] values, ulong[] do
 
     /// <summary>The total value of one choice per group: the optimum when <paramref name="items"/> came from
     /// <see cref="Solve"/>.</summary>
-    internal long ValueOf(ReadOnlySpan<int> items) {
+    /// <param name="items">The chosen item of each group.</param>
+    /// <returns>The sum of the chosen items' values.</returns>
+    public long ValueOf(ReadOnlySpan<int> items) {
         var total = 0L;
         for (var group = 0; group < items.Length; group++) { total += values[group][items[group]]; }
         return total;
     }
 
-    internal bool Satisfies(ReadOnlySpan<int> items, int capacity) {
+    /// <summary>Returns whether a choice takes one permitted item per group within the capacity.</summary>
+    /// <param name="items">The chosen item of each group.</param>
+    /// <param name="capacity">The shared capacity.</param>
+    /// <returns><see langword="true"/> when the choice is legal.</returns>
+    public bool Satisfies(ReadOnlySpan<int> items, int capacity) {
         if (items.Length != domains.Length || (uint)capacity > MaxCapacity) { return false; }
         for (var group = 0; group < domains.Length; group++) {
             var item = items[group];

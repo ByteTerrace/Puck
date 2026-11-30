@@ -29,9 +29,9 @@ public static partial class ArenaTransforms {
                 check.Commit(moved: out moved, refusal: out refusal);
         }
         var limit = (int)capacity;
-        if (solve.Model.FillWork(limit) > solve.Budget) {
+        if (solve.Model.SolveWork(limit) > solve.Budget) {
             return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
-                reason: "knapsack budget exhausted before filling the table", moved: out moved, refusal: out refusal);
+                reason: "knapsack budget exhausted", moved: out moved, refusal: out refusal);
         }
         var variant = 0L;
         if (solve.Variant >= 0 && !arena.TryReadLiveNumber(rowOrdinal: solve.Variant, key: solve.Slot, time: context.Time, value: out variant)) {

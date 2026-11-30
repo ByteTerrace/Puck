@@ -99,7 +99,10 @@ public sealed class FiniteConstraintPlan {
             maxDegree = Math.Max(maxDegree, m_dependents[i].Length);
         }
 
-        WorkUnitCost = (4 * maxDegree) + Math.Max((3 * m_domains.Length) + m_arcs.Length, 64 * 4) + 16;
+        // A revision tests one support mask per value of its widest domain.
+        var widest = 0;
+        foreach (var domain in m_domains) { widest = Math.Max(widest, BitOperations.PopCount(value: domain)); }
+        WorkUnitCost = (4 * maxDegree) + Math.Max((3 * m_domains.Length) + m_arcs.Length, 4 * widest) + 16;
     }
 
     /// <summary>Finds one complete assignment without modifying the result span unless it solves.</summary>

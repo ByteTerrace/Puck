@@ -25,7 +25,7 @@ namespace Puck.SdfVm;
 /// (<see cref="SdfMeshBakeBatch.WriteSampledDirectory"/>), which the bake takes from its groups' sealed snapshots
 /// (<see cref="SdfMeshBakeGroup.SampledSnapshots"/>), one snapshot a handle; the tables bind a filler there.</para>
 /// </summary>
-internal sealed class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
+internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     // The words the work counters' one row and its details take at most.
     private const int CounterBytes = 256;
     private const int PointRowBytes = 16;
@@ -37,6 +37,7 @@ internal sealed class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
     private readonly SdfWorldTables m_tables;
     private readonly SdfMeshPathBake m_bake;
+    private readonly SdfMeshBakeCaptureArm? m_captureArm;
     private readonly GpuDeviceServices m_gpu;
     private readonly nint m_pool;
     private readonly nint m_frameSet;
@@ -74,9 +75,11 @@ internal sealed class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// <param name="tables">The tables whose World set and bake pipelines the jobs use, and whose device creates the
     /// client's objects.</param>
     /// <param name="bake">The bake whose batches the jobs dispatch.</param>
-    internal SdfMeshBakeGpuWork(SdfWorldTables tables, SdfMeshPathBake bake) {
+    /// <param name="capture">The capture a console may arm of the next batch with gradients, or <see langword="null"/>.</param>
+    internal SdfMeshBakeGpuWork(SdfWorldTables tables, SdfMeshPathBake bake, SdfMeshBakeCaptureArm? capture = null) {
         m_tables = tables;
         m_bake = bake;
+        m_captureArm = capture;
         m_gpu = tables.Gpu;
 
         using var scope = new GpuCreationScope();
@@ -235,6 +238,7 @@ internal sealed class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         if (gradients) {
             Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: gradientSampler, recorder: recorder, world: world);
             recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: ((uint)samples.CeilingDivide(divisor: 64)), groupCountY: 1, groupCountZ: 1);
+            RecordCapture(batch: batch, groups: ((uint)samples.CeilingDivide(divisor: 64)), masks: masks, program: program, recording: in recording);
         }
         recording.CopyToReadback(bytes: sampleBytes, source: samplesBuffer);
     }
@@ -255,8 +259,16 @@ internal sealed class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
     private void Read(SdfMeshBakeBatch batch, SdfGpuWorkReadback readback) {
         SdfMeshPathBake.AnsweredSamples? samples = null;
+        var capture = TakeCapture(batch: batch);
 
         try {
+            if (capture is not null) {
+                var device = new byte[readback.Length];
+
+                readback.Read(destination: device);
+                FinishCapture(batch: batch, capture: capture, samples: device);
+                capture = null;
+            }
             // The copy is native storage from the bake's allocator inside the readback reservation the batch's take
             // granted it (SdfMeshPathBake.ReadbackBytes), so it never waits for room; its answers read it in place.
             try {
@@ -270,12 +282,16 @@ internal sealed class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             m_bake.Abandon(batch: batch, sampled: true);
             SdfMeshBakeReport.WorkFailed(exception: exception);
         } finally {
+            capture?.Dispose();
             samples?.Release();
             SdfMeshPathBake.Progressed();
         }
     }
     /// <inheritdoc/>
-    public void Abandon(object job) => m_bake.Abandon(batch: ((SdfMeshBakeBatch)job));
+    public void Abandon(object job) {
+        AbandonCapture(batch: ((SdfMeshBakeBatch)job));
+        m_bake.Abandon(batch: ((SdfMeshBakeBatch)job));
+    }
     /// <inheritdoc/>
     public GpuQueueCategory Category => GpuQueueCategory.Bake;
 
