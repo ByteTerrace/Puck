@@ -548,6 +548,21 @@ one says so:
 see ranks at the top and has a lane on its cause. Most of these are an
 instance of an item below, so each fix also closes that item:
 
+- **Findings the walk's lanes handed back, each owed a lane at the next free slot:**
+  - two admission doors check the same material, `SdfAppearance.cs` (about lines
+    250–282) and `SdfProgramBuilder.Instances.cs` (about 40–110): one door;
+  - `puck schema --bootstrap`'s in-tree build leaves `obj` assets that need
+    `dotnet restore --force` before an ordinary build;
+  - the stored D3D12 mesh audit of the shape station's plinth finds defects
+    higher on the plinth than its toe (`worlds/standard/architecture.puck`,
+    the plinth): read them with `puck mesh audit` and fix them at the cause;
+  - a windowed Vulkan World did not quit within the stop's 30 s grace and was
+    killed, where Direct3D 12 Worlds quit cleanly;
+  - the body snapshot's and route's look index widened to two bytes; find any
+    test that pins those bytes and update it;
+  - `architecture.puck`'s comments still describe the retired creation frame
+    ("faces +Z" on the pier, window bay, stairs, banner), and
+    `gallery/shell.puck` and `gallery/layout.puck` fail `puck format --check`.
 - **The shade light pool's follow-ups** (the pool now fits to read-back
   demand, `SdfShadeLightPool`). Three specified optimizations, for a cheap
   lane:
