@@ -21,6 +21,9 @@ import "../shapes"
 import "../../standard/frame"
 import "../shape-station"
 import "lab-kit"
+// The swallow on its post, 3 m to the console's side and 4 m before it: the one creation whose head is blended into its
+// body as a skin, so the pose kernel's posed vertices (SdfMeshPosed) have a skinned draw to pose, measure and read here.
+import "../birds"
 
 metadata {
   title: "Shape lab"

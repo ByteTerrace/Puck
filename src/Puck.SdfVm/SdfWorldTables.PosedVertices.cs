@@ -16,7 +16,8 @@ namespace Puck.SdfVm;
 // by one pack, which the upload's copies carry before the kernel runs); and a view's pass block names the set posed
 // through its own overlay (SdfPoseOverlay.SetOf over the packed frame's views, which the pose table's set rows and the
 // frame block's poseOverlay.w both answer from). A rigid draw's pose table word is SDF_MESH_UNPOSED and its readers place
-// its vertices themselves, so the upload poses only what deforms.
+// its vertices themselves, so the upload poses only what deforms. An upload poses a ring slot only when what the kernel
+// reads moved since the slot's vertices were last posed (SdfPoseStanding); otherwise they already hold the result.
 public sealed partial class SdfWorldTables {
     private const int PoseTableRegionIndex = 15;
 
@@ -36,7 +37,11 @@ public sealed partial class SdfWorldTables {
     private readonly GpuRegion m_poseTableRegion;
     private readonly GpuFittedBuffer[] m_posed = new GpuFittedBuffer[FrameRingSize];
     private readonly nint[] m_poseKernelSets = new nint[FrameRingSize];
-    private readonly IGpuBuffer?[][] m_poseKernelBound = [.. Enumerable.Range(start: 0, count: FrameRingSize).Select(selector: static _ => new IGpuBuffer?[MeshSetBuffers])];
+    // What each ring slot's posed vertices were last posed from, as a published upload left it (m_poseStood), and what the
+    // open upload's posing read (m_poseRecorded), which PublishUpload keeps once the upload has reached the queue.
+    private readonly SdfPoseStanding[] m_poseStood = new SdfPoseStanding[FrameRingSize];
+    private readonly SdfPoseStanding[] m_poseRecorded = new SdfPoseStanding[FrameRingSize];
+    private readonly IGpuBuffer?[][] m_poseKernelBound =[.. Enumerable.Range(start: 0, count: FrameRingSize).Select(selector: static _ => new IGpuBuffer?[MeshSetBuffers])];
 
     /// <summary>Gets the most pose sets a frame's views may read: the shared rows' and one a distinct pose overlay, each
     /// named by the bits of the pose kernel's pushed index above the draws (<see cref="SdfKernelInterfaces.MeshLevelShift"/>).</summary>
@@ -170,15 +175,39 @@ public sealed partial class SdfWorldTables {
     // stages read the result. Every earlier reader of the slot's buffer finished before the upload opened (OpenUpload
     // waited its fence), so the first barrier orders nothing but the kernel's writes after them.
     private void RecordPosing(nint commandBuffer, int slot) {
+        m_poseRecorded[slot] = default;
         if ((m_posedVertices == 0u) || !m_pipelines.IsBuilt(kernel: SdfKernel.MeshPose)) {
             m_work.SkipPass(pass: PosePass);
             return;
         }
-        m_work.EnterPass(pass: PosePass);
 
-        var recorder = m_gpu.Recorder;
         var pipeline = Pipeline(kernel: SdfKernel.MeshPose);
         var posed = m_posed[slot].Buffer!;
+        var reads = new SdfPoseStanding(
+            Draws: ((uint)m_posedDraws),
+            Placement: m_meshStore.Version,
+            Pipeline: pipeline.Handle,
+            Posed: posed,
+            Program: m_programRevision,
+            Records: m_meshRegion.ContentRevision,
+            Sampled: m_frameSampledRevision,
+            Sets: m_poseSets,
+            Store: m_meshStore.Buffer,
+            Table: m_poseTableRegion.ContentRevision,
+            Transforms: m_dynamicTransformRevision
+        );
+
+        // A landing in flight writes mesh words no record names yet, so nothing stands until the store is quiet.
+        m_poseRecorded[slot] = ((m_meshStore.LandingCount == 0) ? reads : default);
+        if (reads.Stands(posed: m_poseStood[slot]) && (m_meshStore.LandingCount == 0)) {
+            m_work.SkipPass(pass: PosePass);
+            SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseStood, amount: m_poseSets);
+            return;
+        }
+        m_work.EnterPass(pass: PosePass);
+        SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseDispatches, amount: m_poseSets);
+
+        var recorder = m_gpu.Recorder;
         var set = PoseKernelSet(pipeline: pipeline, slot: slot);
         var rows = (uint)m_poseJobs.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupsPerRow);
 
