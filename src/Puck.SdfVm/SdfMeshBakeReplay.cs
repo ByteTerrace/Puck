@@ -19,18 +19,22 @@ public static class SdfMeshBakeReplay {
     // The bytes of each buffer a member the kernel does not read binds, and of the work counters, which the captured
     // pass block disables.
     private const ulong FillerBytes = 1UL << 16;
+    // The poisoned tail after each buffer's bound range.
+    private const ulong PoisonBytes = 1UL << 20;
 
     /// <summary>Dispatches the gradient kernel once over the captured batch and reads back the samples it wrote.</summary>
     /// <param name="services">The device's services.</param>
     /// <param name="capture">The captured batch.</param>
     /// <param name="bytecode">The gradient kernel's bytecode for the device's backend, compiled against this build's
     /// bake interface.</param>
+    /// <param name="poison">The word every buffer the kernel reads is followed by, past the range bound to it, so a read
+    /// past a binding's end reads it; <see langword="null"/> allocates each buffer at its bound size alone.</param>
     /// <returns>The samples, in the capture's <see cref="SdfMeshBakeCapture.DeviceSamples"/> layout; a lattice the kernel
     /// does not write (one without gradients) reads zero.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services"/>, <paramref name="capture"/> or
     /// <paramref name="bytecode"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidDataException">The capture lacks a section the dispatch reads.</exception>
-    public static byte[] Run(GpuDeviceServices services, SdfMeshBakeCapture capture, byte[] bytecode) {
+    public static byte[] Run(GpuDeviceServices services, SdfMeshBakeCapture capture, byte[] bytecode, uint? poison = null) {
         ArgumentNullException.ThrowIfNull(argument: services);
         ArgumentNullException.ThrowIfNull(argument: capture);
         ArgumentNullException.ThrowIfNull(argument: bytecode);
@@ -44,11 +48,22 @@ public static class SdfMeshBakeReplay {
         var sampler = (nint)0;
         var pool = (nint)0;
 
+        // The bytes each buffer binds, which a poisoned buffer's allocation runs past.
+        var bound = new Dictionary<IGpuBuffer, ulong>(comparer: ReferenceEqualityComparer.Instance);
+
         IGpuStorageBuffer Upload(byte[] bytes, string part) {
-            var buffer = services.BufferFactory.CreateHostVisible(name: Name(part: part), sizeBytes: Math.Max(val1: (ulong)bytes.LongLength, val2: 16UL), usage: GpuBufferUsage.Storage);
+            var size = Math.Max(val1: (ulong)bytes.LongLength, val2: 16UL);
+            var buffer = services.BufferFactory.CreateHostVisible(name: Name(part: part), sizeBytes: (size + ((poison is null) ? 0UL : PoisonBytes)), usage: GpuBufferUsage.Storage);
 
             owned.Add(item: buffer);
+            bound[buffer] = size;
             buffer.Write<byte>(data: bytes);
+            if (poison is { } word) {
+                var tail = new uint[((buffer.SizeBytes - (ulong)bytes.LongLength) / sizeof(uint))];
+
+                Array.Fill(array: tail, value: word);
+                buffer.Write<uint>(data: tail, destinationOffsetBytes: (ulong)bytes.LongLength);
+            }
             return buffer;
         }
 
@@ -104,7 +119,7 @@ public static class SdfMeshBakeReplay {
                             case GpuBindingKind.ReadOnlyBuffer or GpuBindingKind.ReadWriteBuffer:
                                 var buffer = buffers.GetValueOrDefault(key: resource.Member.Name, defaultValue: filler);
 
-                                bindings.WriteBuffer(arrayElement: element, binding: resource.Binding, bufferHandle: buffer.BufferHandle, bufferSize: buffer.SizeBytes, descriptorSetHandle: set,
+                                bindings.WriteBuffer(arrayElement: element, binding: resource.Binding, bufferHandle: buffer.BufferHandle, bufferSize: bound.GetValueOrDefault(key: buffer, defaultValue: buffer.SizeBytes), descriptorSetHandle: set,
                                     elementStride: (resource.Member.Structure?.SizeBytes ?? resource.Member.Type!.Value.SizeBytes()), kind: resource.Kind);
                                 break;
                             case GpuBindingKind.ConstantBuffer:

@@ -504,7 +504,7 @@ precise float evaluateShape(uint shapeType, float3 p, float4 data0, float4 data1
 
     switch (shapeType) {
 #include "../isa/sdf-field-shapes.hlsli"
-        default: return asfloat(0x7fc00000u);
+        default: result = asfloat(0x7fc00000u); break;
     }
 
     return result;
@@ -527,7 +527,7 @@ SdfDual evaluateShape(uint shapeType, SdfDual3 p, float4 data0, float4 data1) {
 
     switch (shapeType) {
 #include "../isa/sdf-field-shapes.hlsli"
-        default: return sdfdLift(asfloat(0x7fc00000u));
+        default: result = sdfdLift(asfloat(0x7fc00000u)); break;
     }
 
     return result;
