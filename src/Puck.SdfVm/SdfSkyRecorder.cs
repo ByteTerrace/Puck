@@ -299,8 +299,9 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         }
         return light;
     }
-    // The image view this recording reads through a sampled member: the lit image (the one views wrote, or the resolve's in
-    // a resolved composite), or the glass image beside it; zero for a member no port of the pass reads.
+    // The image view this recording reads through a sampled member: the lit image (the one views wrote, the resolve's in
+    // a reduced composite, or the history color it wrote in a temporal one), or the glass image beside it; zero for a
+    // member no port of the pass reads.
     private nint ImageOf(in RenderGraphPackageRecording recording, string member) {
         for (var port = 0; (port < m_fragmentPass.Inputs.Count); port++) {
             var name = m_fragmentPass.Inputs[port].Name;
@@ -443,9 +444,10 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     }
     // Whether a fragment version is one of the glass's, which a pass binds only in a frame whose glass passes ran.
     private static bool IsGlassRead(string name) => ((name == SdfWorldPackage.Parts.GlassLit) || SdfGlassTilesRecorder.IsTilesVersion(name: name));
-    // The member a pass reads a fragment version through.
+    // The member a pass reads a fragment version through. A temporal composite reads the history color the resolve wrote
+    // this frame as its lit image (SdfWorldPackage.TemporalFragment).
     private static string ReadMemberOf(string version) => version switch {
-        SdfWorldPackage.Parts.Lit or SdfWorldPackage.CurrentColor => SdfWorldPackage.LitImage,
+        SdfWorldPackage.Parts.Lit or SdfWorldPackage.CurrentColor or SdfWorldPackage.Parts.HistoryColor => SdfWorldPackage.LitImage,
         SdfWorldPackage.Parts.GlassLit => SdfWorldPackage.GlassLitImage,
         _ when SdfGlassTilesRecorder.IsTilesVersion(name: version) => SdfWorldPackage.GlassTiles,
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecords,

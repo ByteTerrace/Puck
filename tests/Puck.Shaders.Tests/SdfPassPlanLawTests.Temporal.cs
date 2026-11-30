@@ -12,9 +12,10 @@ public sealed partial class SdfPassPlanLawTests {
         Packages: [new RenderGraphPackagePass(Name: Sdf, Package: RenderGraphPackageCatalog.SdfWorld, Outputs: [SdfWorldPackage.Color])]));
 
     // The temporal resolve reads the history the previous frame wrote and writes this frame's, both at the output extent
-    // and one storage a frame slot, beside the lit image and the surface transport; the reactivity views writes is one
-    // retained render-extent buffer the resolve consumes within the frame. The sky never enters the history: the sky
-    // and composite passes follow the resolve.
+    // and one storage a frame slot, beside the surface transport; the history color it writes is the picture the
+    // composite reads, so the graph holds no lit image of the output extent. The reactivity views writes is one retained
+    // render-extent buffer the resolve consumes within the frame. The sky never enters the history: the sky and composite
+    // passes follow the resolve.
     [Fact]
     public void TheTemporalResolveReadsLastFramesHistoryAndWritesThisFrames() {
         var plan = TemporalPlan.Pipeline;
@@ -23,9 +24,12 @@ public sealed partial class SdfPassPlanLawTests {
         var color = Storage(plan: plan, version: SdfWorldPackage.Parts.HistoryColor);
         var surface = Storage(plan: plan, version: SdfWorldPackage.Parts.HistorySurface);
         var reactivity = Storage(plan: plan, version: SdfWorldPackage.Parts.Reactivity);
-        var lit = Storage(plan: plan, version: SdfWorldPackage.Parts.Lit);
         var transport = Storage(plan: plan, version: SdfWorldPackage.Parts.Transport);
         var window = Storage(plan: plan, version: SdfWorldPackage.Parts.HistoryWindow);
+
+        Assert.DoesNotContain(collection: plan.Storages, filter: static storage => storage.Versions.Contains(value: $"{Sdf}${SdfWorldPackage.Parts.Lit}"));
+        Assert.Contains(collection: plan.Passes.Single(predicate: static pass => (pass.Package!.Part == SdfWorldPackage.Parts.Composite)).Accesses,
+            filter: access => ((access.Storage == color.Index) && !access.PreviousFrame && !access.Use.Writes));
 
         Assert.All(collection: [color, surface], action: static storage => {
             Assert.True(condition: storage.Declaration.History);
@@ -52,7 +56,7 @@ public sealed partial class SdfPassPlanLawTests {
             actual: resolve.Accesses.Where(predicate: static access => access.PreviousFrame).Select(selector: static access => access.Storage).Order()
         );
         Assert.Equal(
-            expected: new[] { lit.Index, transport.Index, color.Index, surface.Index, window.Index }.Order(),
+            expected: new[] { transport.Index, color.Index, surface.Index, window.Index }.Order(),
             actual: resolve.Accesses.Where(predicate: static access => (!access.PreviousFrame && access.Use.Access.HasFlag(flag: GpuAccess.ShaderWrite))).Select(selector: static access => access.Storage).Order()
         );
         Assert.Equal(
@@ -72,16 +76,18 @@ public sealed partial class SdfPassPlanLawTests {
         Assert.Contains(collection: resolve.Parameters.Interface.Members, filter: static member => (member.Group == ShaderInterfaceGroup.World));
     }
     // Each frame slot holds output-sized color and surface history. Reactivity and the stationary window are retained:
-    // four bytes a render pixel and the window's words an output pixel, each held once.
+    // four bytes a render pixel and the window's words an output pixel, each held once. The history color stands in for
+    // the spatial graph's retained lit image of the output extent.
     [Fact]
     public void ATemporalViewAddsOnlyItsHistoryAndReactivityOverTheSpatialGraph() {
         var counts = new ShaderPipelineStorageCounts(Height: 1080, Width: 1920) { InstanceMaskWords = 1, Instances = 5, RenderHeight = 540, RenderWidth = 960, Viewports = 1 };
         const ulong History = ((1920UL * 1080) * (8 + (4 * SdfWorldPackage.HistorySurfaceWords)));
         const ulong Window = ((1920UL * 1080) * (4 * SdfWorldPackage.HistoryWindowWords));
         const ulong Reactivity = ((960UL * 540) * 4);
+        const ulong Lit = ((1920UL * 1080) * 8);
 
         Assert.Equal(
-            expected: (((InFlight * History) + Window) + Reactivity),
+            expected: ((((InFlight * History) + Window) + Reactivity) - Lit),
             actual: (PlannedBytes(plan: TemporalPlan, counts: counts) - PlannedBytes(plan: ResolvedPlan, counts: counts))
         );
     }

@@ -60,15 +60,24 @@ Per-pixel storage of the main view at 2560 by 1440 (`host.memory families 0`):
 
 | Storage | Now, MiB | Budget, MiB | How |
 |---|---|---|---|
-| Stationary window (`historyWindow`) | 369 | 250 | Three words a phase as built (`sdfPackWindowSample`); two needs the transport kept once a pixel, below |
-| Probe records (`viewsProbes`) | 68 | 80 | A cell of four pixels a side with interpolation, as built |
-| Probe histories (`viewsProbeHistory`, `glassProbeHistory`) | 118 each | 60 | One world-space cache a residency in place of a history a view |
-| Glass sums, target, depth and lit image | 340 | 40 | Allocated for the tiles glass covers |
-| History surface and colour | 227 | 120 | Motion and identity in the sample record |
-| Visibility records, mesh target and depth | 186 | 150 | A draw and triangle in one word of the target |
-| Lit images, sky runs, transport, reactivity, filter | 330, and by arithmetic 28 for the samples' air (two words a render pixel, unread) | 200 | Sky runs at half size; transport from the sample record |
+| Stationary window (`historyWindow`) | 127 by arithmetic | 250 | A colour word a phase and an air word (`SdfWorldPackage.HistoryWindowWords`), [below](#reconstruction) |
+| Probe records (`viewsProbes`) | 64 by arithmetic | 80 | A cell of four pixels a side with interpolation, as built |
+| Probe histories (`viewsProbeHistory`, `glassProbeHistory`) | 30 each, two copies, by arithmetic | 60 | One world-space cache a residency in place of a history a view |
+| Glass sums, target, depth and lit image | 352 by arithmetic, and 64 for the glass lookup's records | 40 | Allocated for the tiles glass covers ([step 8](#the-steps)) |
+| History surface and colour | 141 by arithmetic | 120 | Three words a pixel (`SdfWorldPackage.HistorySurfaceWords`) in two copies; the transport is no longer accumulated |
+| Visibility records, mesh target and depth | 197 by arithmetic | 150 | The target's draw and triangle as two integer words and its distance from the depth ([step 8](#the-steps)) |
+| Lit images, sky runs, transport, reactivity, filter | 267 by arithmetic, the samples' air included | 200 | Sky runs at half size; a temporal view keeps no lit image of the output extent, since the composite reads the history colour |
 | The root's frame (`main`) | 230 | 60 | The stages are gone with the one placement pass; what is left is one published image a frame in flight |
-| **Total** | **about 2,200** | **under 1,000** | |
+| **Total** | **about 1,480 for the main view by arithmetic** | **under 1,000** | |
+
+The arithmetic is each storage's declared bytes a pixel at 2,560 by 1,440
+(3,686,400 pixels, 57,600 tiles of 8 by 8) times its instances: one for a
+retained storage, two for history, three for the view's published `color`. The
+view's own storages sum to about 421 bytes a pixel, 1,480 MiB; the window, the
+history surface and the lit image of the output extent held 96 more, 337 MiB,
+before [the reconstruction below](#reconstruction). Reaching 1,000 MiB, about 291
+bytes a pixel, takes every remaining row's step: glass by coverage (about 98
+bytes), the target as integer words (8) and the sky runs at half size (24).
 
 ## Where the time goes
 
@@ -151,8 +160,15 @@ against the same frame:
   remains is ferns between 5 and 40 m, whose finer levels stay dense where their
   fronds crowd at the base (69,000 triangles at 6.5 mm), leaf litter at its 12 and
   24 mm levels, and the trees' clustered levels.
-- **`resolve`**: standing, every pixel sums its window; `world.temporal off`
-  removes the pass and a third of the probe lookup with it.
+- **`resolve`**: about 3 ms in every gallery shot and 2.66 ms in the near-empty
+  Moth lab at 2,560 by 1,421 with the clock at 2.8 GHz, so its cost was fixed
+  per-pixel structure, not content: a 13 by 13 tile of nine words a sample with
+  a feature test a sample, and a window of 25 words a pixel. The pass as rebuilt
+  ([reconstruction](#reconstruction)) loads a 12 by 12 tile of each sample's
+  colour, record and reactivity, with no air and no feature test, and a
+  complete pixel reads one window word, its history
+  colour and its history surface's three words; it has not been read since.
+  `world.temporal off` removes the pass and a third of the probe lookup with it.
 - **`main`**: the root places every view and pane in one pass
   (`RenderGraphPackageCatalog.PlaceViews`, `WorldRootGraph`), which writes each
   output pixel once and draws nothing while one view stands for the world, so
@@ -259,7 +275,7 @@ only some pixels need lies in a pool, not in every pixel's record.
 | Shadow visibility | `surface`, after a classification by each layer's block bounds, which the shadow upload reduces (`sdfMeshShadowClass`) | The record's shadow word |
 | The reflected scene on screen | `views-reflections`, in a reflecting temporal view | Four words a cell of one ray: the colour its mirror ray reached in the preceding frame's history colour with the air the composite added there, the shares the screen and the open sky answer, and the representative's tangent plane, by which views blends the cells about a pixel (`passes/sdf-views-reflections.hlsli`) |
 | The reflected environment | The environment node | A prefiltered map, one lookup a roughness |
-| Reconstruction's sample (motion, identity, air) | The views pass's epilogue | One record a render pixel; the air is built (`SdfWorldPackage.SampleAir`), motion and identity are step 6 |
+| Reconstruction's sample (motion, air) | The views pass's epilogue for the air, the surface pass for motion | One record a render pixel; the air is built (`SdfWorldPackage.SampleAir`), motion is step 6 |
 
 Indirect light is the first input built this way. Before it, 1.6 ms of the
 views pass at the stage was the code that read a gather's sixteen corners,
@@ -316,6 +332,53 @@ disagree on needed.
   it rests above the period as readily as below. Ruled out as a pacing guard:
   the frame bar is met by the architecture, never by lowering quality, so no
   table of a bar device turns it on.
+
+### Reconstruction
+
+A still view must stay as sharp and clean as a supersampled image of its eight
+jitter phases: edges, plaque text and fine patterns. Three shapes were weighed.
+
+- **The window slimmed to two words a phase.** Exact, but 17 words a pixel, 239
+  MiB, and every complete pixel still reads and writes words it does not need.
+- **A single history clipped by variance, with a period that follows the render
+  scale.** Four words a pixel, but an exponential mean over a periodic jitter
+  favours its newest phases, so a still edge pulses on the period, and a clip
+  box drawn from one phase's neighbourhood throws away the share of a sub-pixel
+  detail the other phases saw. It softens and shimmers exactly the stills the
+  window exists for.
+- **The window keeping only what varies by phase.** Built. For a stationary
+  receiver (validated identity and depth, an unchanged camera) a phase's weight
+  is geometric and its coverage and air follow the geometry; only its colour
+  follows the light. So a phase is one shared-exponent word of its colour over
+  its coverage, its coverage a nibble of the history surface's phases word
+  (`frame/sdf-history-surface.hlsli`), and every phase weighs an eighth. The
+  mean's coverage is the codes summed, exact, so a covered pixel stays exactly
+  covered, and its colour is the phases' coverage times colour, so the two
+  agree. A complete window still replaces one phase's term a frame and sums in
+  full once a period on its 8 by 8 group's turn, so a still pixel under steady
+  light shows the same bits every frame and a light change slides in over a
+  period, as before.
+
+What the third gives up, and the reason each is taken: the transport is no
+longer accumulated. A pixel's transport is its shown coverage times the air of
+the nearest surface its footprint sees, so at a fogged depth edge the near
+surface's air covers the whole pixel, stable under the jitter where a gathered
+air followed it; a footprint that sees no surface this phase uses the window's
+held air word. Weighing phases equally replaces a weight a phase that was the
+footprint's Gaussian sum, which differs between phases by up to a fifth. The
+feature memory is gone: a complete window holds a sub-pixel detail at its
+supersampled share, and during a window's eight-frame fill such a detail pulses
+as the clipped resolve shows it. The history colour is now what each pixel
+shows, so the composite reads it as the lit image and a temporal view holds no
+image of the output extent beside it.
+
+The invariant the stationary path rests on: a pixel reads and writes only its
+own window words (`sdfHistoryWindowWord` takes the invocation's id), and keeps
+its window only while its history comes from its own pixel; a complete stored
+phases word means the frame before showed the window's mean there. The graph's
+in-place rule (`ShaderPipelineCompiler.UpdatesInPlace`) refuses a second reader
+of the window. Nothing yet enforces the second half beyond the resolve being the
+history colour's only writer.
 
 ### Lights at a city's scale
 
@@ -475,15 +538,15 @@ pass's cost. Then the time:
    bounded thickness, would skip more. Check, in the quiet window:
    `views-reflections` under 0.5 ms in the hall, and its `texels.written` and
    `march.steps` counts.
-6. **A sample record for the resolve.** The air is built: views stores each
-   render sample's air (`SdfWorldPackage.SampleAir`, two words) from the
-   atmosphere it evaluates once a pixel for the transmittance, and the resolve
-   scales it by the sample's coverage, where it evaluated the atmosphere again
-   for each of the 169 samples a group of 64 pixels gathers. What is left:
-   views writes each render pixel's motion and identity beside it, so the
-   resolve reprojects through no mesh table (`sdfPreviousPoint`) and the
-   history surface drops to four words. Check: `resolve` under 1.2 ms moving,
-   and the history surface holds four words.
+6. **Motion in the sample record.** The history surface holds three words and
+   the window nine ([reconstruction](#reconstruction)); the resolve reads one
+   sample's air a pixel and no air in its tile. What is left: each render
+   pixel's motion is written where the hit is resolved (the surface pass reads
+   the triangle's vertices for its normal), so the resolve reprojects through no
+   mesh table: today every output pixel runs `sdfPreviousPoint` and
+   `sdfMeshDrawUnmoved` for its nearest-depth tap, about thirty scattered words
+   of draw records and poses. Check: `resolve` under 0.7 ms standing and moving
+   in the gallery's shots.
 6. **One probe cache a residency.** The hashed table above. Check: no view
    holds a probe history; a nested view rated to five frames a second gathers
    only what entered it.
@@ -494,19 +557,39 @@ pass's cost. Then the time:
    route shows each seat's view in its rect with `main$place$1` at one
    dispatch, on both backends.
 8. **Glass storage by coverage**, and one published image a frame in flight.
-    Check: the fixed class at the stage.
-9. **The stationary window in two words a phase.** A phase's transport takes
-   a word of its own because it differs by phase only where the footprint
-   holds surfaces at two depths. Kept once a pixel as the transport per unit
-   coverage, with a phase holding its coverage and weight beside its colour,
-   it is exact everywhere else; at a depth edge a running mean would follow
-   the jitter, which is the shimmer the window exists to remove, so such a
-   pixel needs either the per-phase word or no window. Decide by a presented
-   burst of a fogged silhouette. The standing resolve no longer sums every
-   phase every frame: it
-   [replaces one term](frame-production.md#3-the-main-view-costs-a-pixel-what-changed-in-it)
-   of a mean it keeps.
-10. **Read what the slots give up.** A slot lists at most eight lights its
+   The glass sums (`SdfWorldPackage.GlassSumWords` words a pixel, laid out tile
+   by tile) are written only in the tiles the raster marks, but sized for every
+   tile. The design, in the order that keeps each part runnable:
+   1. A pool of tile slots. The raster's first lane of a tile in a wave claims
+      its slot as it marks the tile: a plain read of the tile's slot word, and
+      where it is empty an atomic add on the pool's count and a
+      compare-exchange of the slot word from zero, which a racing claimant loses
+      to and reads the winner's slot, so no lane waits on another. The tiles
+      pass lists marked tiles as it does; the clear zeroes the listed slots and
+      their slot words; the shading pass and every reader of the sums (and of
+      `glassLit`, pooled the same way) address a pixel through its tile's slot.
+      A tile past the pool's capacity draws no glass and is counted.
+   2. The pool's capacity is a count basis the host resolves for the view
+      (`ShaderPipelineCountBasis`, beside `Instances`), an upper bound of the
+      tiles the frame's glass draws can cover: each kept glass draw's box
+      projected to the view, its rectangle's tiles summed and capped at the
+      view's tiles, held at twice the bound and grown before the bound reaches
+      half of it, so the asynchronous rebuild a count change takes lands before
+      a frame can overflow, and shrunk only after it has stood below a quarter
+      for a while.
+   3. The glass target and depth (twenty bytes a pixel) go: the layer list's
+      first entry already names the nearest front face's draw and triangle, and
+      the shading pass takes its distance from the triangle's plane along the
+      pixel's ray, so the raster needs no colour target or depth test. That needs
+      a raster pass with no attachment on both backends.
+   The mesh target holds the draw and the triangle as floats beside the
+   distance and the forward depth, and the two cannot share one word: each runs
+   to 2^24 (`SdfMeshRegion.MaxDraws`, `SdfMesh.MaxTriangles`). As two integer words
+   with the distance and forward depth taken from the depth attachment, it holds
+   half the bytes; the pyramid, the occlusion kernel, the probe lookup and the
+   reflection pyramid read the depth there. Check: the fixed class at the
+   stage, and the bay's glass unchanged in a presented burst turning toward it.
+9. **Read what the slots give up.** A slot lists at most eight lights its
     corners disagree on, and the pool holds one extra slot a cell. The lookup
     counts the lights rounded and the groups that kept no extra
     (`lights-rounded` and `groups-without-extras` on

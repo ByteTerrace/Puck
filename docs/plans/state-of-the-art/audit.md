@@ -134,7 +134,7 @@ visibility, sky occlusion and local-light shadows. A quick check first: does the
 - History is rectified with a min/max box; variance clipping on luma (Salvi 2016) is the better test.
 - Per-tile shading rate is state of the art and, in Puck, uniquely gated; it is authored `viewsRate` and enabled only
   in the RTX 2060's row (`worlds/standard/quality.puck`), so it needs a measurement on the 4070.
-- An ink bit from the views pass would let the resolve treat ink as remembered features, as FSR 2's lock does.
+- An ink bit from the views pass would let the resolve's clip keep an ink line's colour in motion, as FSR 2's lock does.
 
 *Filed:* [the temporal reconstruction package](../rendering.md#p15--temporal-reconstruction).
 

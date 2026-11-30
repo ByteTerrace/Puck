@@ -7,11 +7,11 @@ namespace Puck.SdfVm;
 
 // Reconstruction uses the residency's optional reloadable pipeline: native views allocate none of its GPU resources.
 // The pass binds the residency's World set, whose tables sdfReprojection reads, and its pass group: the render-grid
-// color, the visibility records it reads the grid through, the lit image and the surface transport it
-// writes, and, in the temporal fragment, the reactivity, the history of the preceding frame and of this one, and the
-// stationary window it updates in place. A spatial
-// resolve binds the tables' fillers at the temporal members. The sky and the composite follow it, so it leaves the render
-// to the composite to complete.
+// color, the visibility records and the samples' air it reads the grid through, and the surface transport it writes;
+// a spatial resolve also the lit image it writes, and a temporal one the reactivity, the history of the preceding frame
+// and of this one, whose color is the picture it writes in the lit image's place, and the stationary window it updates in
+// place. A spatial resolve binds the tables' fillers at the temporal members and a temporal one a filler at the lit image.
+// The sky and the composite follow it, so it leaves the render to the composite to complete.
 internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageRecorder {
     // Resolve-only values may shift common members. Compile the name-based copies once; native pass blocks retain
     // their established layout, and the one frame writer remains authoritative for common values.
@@ -29,8 +29,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         SdfWorldPackage.HistorySurface,
         SdfWorldPackage.HistoryWindowWritten,
     ];
-    // The temporal fragment's resolve outputs after the lit image and the surface transport, by the member each binds at,
-    // in port order.
+    // The temporal fragment's resolve outputs after the surface transport, by the member each binds at, in port order.
     private static readonly string[] TemporalOutputs = [
         SdfWorldPackage.HistoryColorWritten,
         SdfWorldPackage.HistorySurfaceWritten,
@@ -106,9 +105,12 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     private void BindPorts(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
         var slot = recording.Slot;
         var lit = recording.Inputs[0].ReadImage(latch: recording.Latch).ImageViewHandle;
+        // The temporal fragment's outputs open with the transport (SdfWorldPackage.TemporalFragment), the spatial one's
+        // with the lit image it writes.
+        var transportOutput = (m_temporal ? 0 : 1);
         var history = (m_temporal
             ? (lit, recording.Inputs[(Inputs.Length + 2)].ReadImage(latch: recording.Latch).ImageViewHandle, recording.Inputs[(Inputs.Length + 3)].Buffer!.BufferHandle,
-                recording.Outputs[2].ReadImage(latch: recording.Latch).ImageViewHandle, recording.Outputs[3].Buffer!.BufferHandle, recording.Inputs[(Inputs.Length + 4)].Buffer!.BufferHandle)
+                recording.Outputs[1].ReadImage(latch: recording.Latch).ImageViewHandle, recording.Outputs[2].Buffer!.BufferHandle, recording.Inputs[(Inputs.Length + 4)].Buffer!.BufferHandle)
             : (lit, (nint)0, (nint)0, (nint)0, (nint)0, (nint)0));
 
         var seen = ((m_glassLitInput >= 0) && (m_glassTilesInput >= 0) && m_owner.GlassSeen(instance: m_context.Instance, view: m_view, context: recording.Context));
@@ -128,8 +130,9 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         m_portGlass[slot] = glass;
 
         bindings.WriteSampledImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.CurrentColor), descriptorSetHandle: set, imageViewHandle: lit);
-        bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.Output), descriptorSetHandle: set, imageViewHandle: recording.Outputs[0].ReadImage(latch: recording.Latch).ImageViewHandle);
-        tables.WriteInterfaceBuffer(buffer: recording.Outputs[1].Buffer!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.TransportWritten, set: set);
+        bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.Output), descriptorSetHandle: set,
+            imageViewHandle: (m_temporal ? tables.StorageFiller.ImageViewHandle : recording.Outputs[0].ReadImage(latch: recording.Latch).ImageViewHandle));
+        tables.WriteInterfaceBuffer(buffer: recording.Outputs[transportOutput].Buffer!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.TransportWritten, set: set);
         for (var port = 0; (port < Inputs.Length); port++) {
             tables.WriteInterfaceBuffer(buffer: recording.Inputs[(port + 1)].Buffer!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: Inputs[port], set: set);
         }
@@ -146,7 +149,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         }
         for (var port = 0; (port < TemporalOutputs.Length); port++) {
             var member = TemporalOutputs[port];
-            var bound = (m_temporal ? recording.Outputs[(port + 2)] : default);
+            var bound = (m_temporal ? recording.Outputs[(port + 1)] : default);
 
             if (member == SdfWorldPackage.HistoryColorWritten) {
                 bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: member), descriptorSetHandle: set,

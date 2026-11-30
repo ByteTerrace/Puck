@@ -23,34 +23,37 @@ public static partial class SdfWorldPackage {
     /// <summary>The render samples' air as the views pass writes it, from the atmosphere it evaluates once a pixel for
     /// the pixel's transmittance, in a view whose fragment resolves.</summary>
     public const string SampleAirWritten = "sampleAirRW";
-    /// <summary>The preceding frame's history color the temporal resolve reprojects: its RGB the resolved lit color, its
-    /// alpha the resolved coverage, both premultiplied as the lit image is.</summary>
+    /// <summary>The preceding frame's history color the temporal resolve reprojects: its RGB the color the pixel showed,
+    /// its alpha its coverage, both premultiplied as the lit image is.</summary>
     public const string HistoryColor = "historyColor";
-    /// <summary>The history color the resolve writes for the next frame.</summary>
+    /// <summary>The history color the resolve writes: what each output pixel shows, which the composite reads as the
+    /// view's lit image this frame and the next frame's resolve reprojects.</summary>
     public const string HistoryColorWritten = "historyColorRW";
     /// <summary>The preceding frame's history surface: the part of each output pixel's history that follows its motion,
     /// read at the position the pixel's motion reaches. <see cref="HistorySurfaceWords"/> words an output pixel, stored as
-    /// that many planes of one word a pixel (<c>sdfHistoryWord</c> in <c>frame/sdf-history-surface.hlsli</c>): the
-    /// receiver's visibility identity, then its tangent-plane distance along the output ray and the gathered weight
-    /// as two half floats, the distance low, then the accumulated surface transport's two
-    /// words as <see cref="Parts.Transport"/> packs them, then the sub-pixel feature the pixel's footprint last showed:
-    /// its YCoCg as three half floats, Y and Co in one word and Cg low in the next, with the frames the memory has left
-    /// above it, zero for none, and two high bits marking axes along which a low-contrast footprint can share shading. It is history, so it keeps two allocations: the one this frame reads and the one it
-    /// writes.</summary>
+    /// that many planes of one word a pixel, laid out by <c>frame/sdf-history-surface.hlsli</c> and read and written only
+    /// through it: the receiver's visibility identity; its tangent-plane distance along the output ray with the gathered
+    /// weight, the generation of its draw and two bits marking axes along which a low-contrast footprint can share
+    /// shading; and the stationary window's phases, a nibble a jitter phase naming whether the window holds it and its
+    /// coverage in <see cref="HistoryCoverageSteps"/> steps. It is history, so it keeps two allocations: the one this
+    /// frame reads and the one it writes.</summary>
     public const string HistorySurface = "historySurface";
     /// <summary>The history surface the resolve writes for the next frame.</summary>
     public const string HistorySurfaceWritten = "historySurfaceRW";
-    /// <summary>The words one output pixel holds in the history surface: its identity, its ray distance with its gathered
-    /// weight, its transport's two words and its remembered feature's two. SdfIsaHlsl generates it into the kernels as
-    /// <c>SDF_HISTORY_SURFACE_WORDS</c>, read by <c>passes/sdf-resolve.comp.hlsl</c>.</summary>
-    public const uint HistorySurfaceWords = 6;
+    /// <summary>The words one output pixel holds in the history surface: its identity, its receiver word and its phases
+    /// word. SdfIsaHlsl generates it into the kernels as <c>SDF_HISTORY_SURFACE_WORDS</c>.</summary>
+    public const uint HistorySurfaceWords = 3;
+    /// <summary>The steps a stationary phase's coverage is held at in its nibble of the history surface's phases word,
+    /// so no coverage and full coverage are exact. SdfIsaHlsl generates it as <c>SDF_HISTORY_COVERAGE_STEPS</c>.</summary>
+    public const uint HistoryCoverageSteps = 14;
     /// <summary>The stationary sample window the resolve updates in place: one allocation, never two, that only the
     /// invocation of its own output pixel reads or writes (<c>sdfHistoryWindowWord</c> in
     /// <c>passes/sdf-resolve.comp.hlsl</c>). <see cref="HistoryWindowWords"/> words an output pixel, in planes as the
-    /// history surface's are: the phase mask, then one weighted color/coverage and transport sample per jitter phase. A
-    /// pixel reads its window only while its history comes from its own position, so no invocation reads a word another
-    /// invocation of the same dispatch writes; a pixel whose history comes from anywhere else restarts its window at this
-    /// frame's phase. Zero until the resolve first updates it: a zero mask holds no phase.</summary>
+    /// history surface's are: one jitter phase's color over its coverage, a shared-exponent word, per phase, then the air of
+    /// the nearest surface the pixel's footprint last saw. Which phases the window holds, and their coverage, ride the
+    /// history surface's phases word, so a zeroed surface holds an empty window. A pixel reads its window only while its
+    /// history comes from its own position, so no invocation reads a word another invocation of the same dispatch writes;
+    /// a pixel whose history comes from anywhere else restarts its window at this frame's phase.</summary>
     public const string HistoryWindowWritten = "historyWindowRW";
     /// <summary>The number of jitter phases in a complete temporal sample window.</summary>
     public const uint TemporalPeriod = 8;
@@ -59,24 +62,16 @@ public static partial class SdfWorldPackage {
     /// nothing on screen (the reflection pass reads the preceding frame's history colour); the render a period later
     /// takes its phase. A view stands, and a capture that restarts a history converges, only after this many.</summary>
     public const uint ConvergedRenders = (TemporalPeriod + 1);
-    /// <summary>The first word of a pixel's stationary samples in the window, following its first word: the phase mask
-    /// in the low <see cref="TemporalPeriod"/> bits and, above it, the sum of the present phases' packed weights, which a
-    /// complete window's mean is divided by when one phase's term is replaced.</summary>
-    public const uint HistoryWindowOffset = 1;
-    /// <summary>The words per stationary phase (<c>sdfPackWindowSample</c> in <c>passes/sdf-resolve.comp.hlsl</c>): its
-    /// color as one shared-exponent word; its coverage and its Gaussian weight, each ten bits, under the high bits of
-    /// its transport's scaled inverse distance; then the transport's three in-scatter weights, ten bits each, under the
-    /// inverse distance's low bits.</summary>
-    public const uint HistorySampleWords = 3;
-    /// <summary>The words one output pixel holds in the stationary window: its phase mask and a sample per jitter phase.
+    /// <summary>The words one output pixel holds in the stationary window: a word a jitter phase and the air word.
     /// SdfIsaHlsl generates it into the kernels as <c>SDF_HISTORY_WINDOW_WORDS</c>.</summary>
-    public const uint HistoryWindowWords = (HistoryWindowOffset + (TemporalPeriod * HistorySampleWords));
+    public const uint HistoryWindowWords = (TemporalPeriod + 1);
 
     /// <summary>The resolve interface: the common frame values, the render-grid color, the resolved lit image and surface
     /// transport it writes, the visibility records it reads the render grid through, and what the
     /// temporal mode reads and writes beside them: the reactivity, the history color and surface of the preceding frame
     /// and of this one, and the World group's tables <c>sdfReprojection</c> reads poses from. A spatial resolve binds a
-    /// filler at each temporal member. It adds no bindings to native passes.</summary>
+    /// filler at each temporal member, and a temporal one a filler at the lit image, since its history color is the
+    /// picture. It adds no bindings to native passes.</summary>
     public static IReadOnlyList<ShaderInterfaceMember> ResolveMembers => ResolveDeclaration.Members;
 
     private static class ResolveDeclaration {
@@ -117,10 +112,11 @@ public static partial class SdfWorldPackage {
     /// (<see cref="ResourceReference.PreviousFrame"/>) and the one it writes, zero until the resolve first writes it,
     /// and the stationary window (<see cref="HistoryWindowWritten"/>), one retained allocation the resolve updates in
     /// place (<see cref="RenderGraphPortAccess.ComputeReadWrite"/>), zeroed once. The resolve reads the
-    /// visibility records to reproject each pixel through <c>sdfReprojection</c>, and writes the lit
-    /// image, the surface transport, the history color and the history surface. The sky never enters the history: it is
-    /// evaluated and composited after the resolve. The preceding frame's history color is also what a reflecting view's
-    /// reflection pass reads its mirror rays' hits from (<see cref="WithReflections"/>).</summary>
+    /// visibility records to reproject each pixel through <c>sdfReprojection</c>, and writes the surface transport, the
+    /// history color and the history surface. The history color it writes is what each pixel shows, so the composite
+    /// reads it as the lit image and the fragment holds no lit image of the output extent beside it. The sky never enters
+    /// the history: it is evaluated and composited after the resolve. The preceding frame's history color is also what a
+    /// reflecting view's reflection pass reads its mirror rays' hits from (<see cref="WithReflections"/>).</summary>
     public static RenderGraphPackageFragment TemporalFragment => TemporalDeclaration.Value;
     /// <summary>Returns whether a fragment reconstructs over time: it is <see cref="TemporalFragment"/> or one derived
     /// from it (<see cref="RateFragment"/>, or either with glass, bins or a display stage added), the fragments that
@@ -150,8 +146,11 @@ public static partial class SdfWorldPackage {
     // The resolve's inputs in either mode, in port order: the render-grid color, then the visibility records the samples
     // are read through and the samples' air.
     private static string[] ResolveInputs => [CurrentColor, Parts.Visibility, Parts.SampleAir];
-    // The resolve's outputs in either mode, in port order: the lit image and the surface transport.
+    // The spatial resolve's outputs, in port order: the lit image and the surface transport.
     private static string[] ResolveOutputs => [Parts.Lit, Parts.Transport];
+    // The temporal resolve's outputs, in port order: the surface transport, then the history color it shows and the
+    // history surface, the history this frame writes.
+    private static string[] TemporalResolveOutputs => [Parts.Transport, Parts.HistoryColor, Parts.HistorySurface];
     // The sky's inputs in either mode: the render-grid color views writes, whose coverage says where the sky is seen. The
     // sky evaluates its field runs on the render grid, and the composite reads them at the output extent.
     private static string[] SkyInputs => [CurrentColor];
@@ -212,7 +211,7 @@ public static partial class SdfWorldPackage {
             InputVersions: [],
             OutputVersions: [Color],
             Resources: [
-                .. ResolveFragment.Value.Resources,
+                .. ResolveFragment.Value.Resources.Where(predicate: static resource => (resource.Name != Parts.Lit)),
                 Buffer(count: ReactivityCount, name: Parts.Reactivity, sizeBytes: null, strideBytes: sizeof(float)),
                 new ShaderPipelineResource(
                     Dimensions: ShaderPipelineDimensions.Relative(),
@@ -248,12 +247,12 @@ public static partial class SdfWorldPackage {
                             new ResourceReference(Name: Parts.HistorySurface, PreviousFrame: true),
                             new ResourceReference(Name: Parts.HistoryWindow),
                         ],
-                        OutputAccesses = [.. Enumerable.Repeat(count: 4, element: RenderGraphPortAccess.ComputeWrite)],
-                        Outputs = [
-                            .. ResolveOutputs.Select(selector: static output => new ResourceReference(Name: output)),
-                            new ResourceReference(Name: Parts.HistoryColor),
-                            new ResourceReference(Name: Parts.HistorySurface),
-                        ],
+                        OutputAccesses = [.. Enumerable.Repeat(count: TemporalResolveOutputs.Length, element: RenderGraphPortAccess.ComputeWrite)],
+                        Outputs = [.. TemporalResolveOutputs.Select(selector: static output => new ResourceReference(Name: output))],
+                    },
+                    // The history color the resolve writes is the picture, read in the lit image's place.
+                    Parts.Composite => pass with {
+                        Inputs = [.. pass.Inputs.Select(selector: static input => ((input.Name == Parts.Lit) ? new ResourceReference(Name: Parts.HistoryColor) : input))],
                     },
                     _ => pass,
                 }),

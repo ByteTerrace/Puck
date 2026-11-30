@@ -54,10 +54,11 @@ uint sdfRateCell(ViewportData view, uint viewIndex, uint2 origin, uint2 tile, ui
             float2 outputPixel = previous * (float2(extent) / passGroup.previousView[4].xy);
             if (any(outputPixel < 0.0) || any(outputPixel >= float2(extent))) return 0u;
             uint at = uint(outputPixel.y) * extent.x + uint(outputPixel.x);
-            rate &= historySurface[sdfHistoryWord(at, 5u, extent)] >> SdfHistoryRateShift;
+            uint receiver = historySurface[sdfHistoryWord(at, SdfHistoryReceiverWord, extent)];
+            rate &= sdfHistoryRateOf(receiver);
             if (rate == 0u ||
-                !sdfHistoryReceiverMatches(vis.identity, historySurface[sdfHistoryWord(at, 0u, extent)], length(relative),
-                    f16tof32(historySurface[sdfHistoryWord(at, 1u, extent)] & 0xffffu))) return 0u;
+                !sdfHistoryReceiverMatches(vis.identity, historySurface[sdfHistoryWord(at, SdfHistoryIdentityWord, extent)], length(relative),
+                    sdfHistoryDistanceOf(receiver))) return 0u;
         }
     }
     return rate;
