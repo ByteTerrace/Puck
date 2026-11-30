@@ -876,7 +876,7 @@ so shading can apply the medium between the near plane and the first visible
 surface even when the exit is hidden. A single homogeneous starting medium
 adds scattered light sampled halfway along that segment. Overlapping starting
 media contribute absorption. The starting segment composes in front of the
-surface layers and marks its pixels reactive.
+surface layers.
 
 With several interfaces the
 distance splits at the nearest back face: the near interface's share runs from
@@ -967,14 +967,12 @@ light walk and its program's phases, so a pixel costs about one glass interface
 a layer it actually shows; a pane alone costs what it did. The list adds
 `GlassLayers × 8` bytes a render pixel to the sums.
 
-In a temporal view the glass pass raises a pixel's reactivity to one where its
-refracted read comes from a pixel away or more
-([temporal reconstruction](#temporal-reconstruction)): the resolve's history
-follows the opaque hit the visibility record names, not what the glass shows
-there, so such a pixel resolves its own sample as a reactive screen does. A
-flat pane that bends nothing keeps its history and its edges resolve like any
-other, and a frosted pane's taps turn by a pattern fixed per pixel, so its blur
-converges over the history rather than flickering. Captures, the capture gate
+The [temporal resolve](#temporal-reconstruction) keeps opaque colour and its
+receiver together in history. Screen-space reflections read that same opaque
+history. Where the current output footprint includes glass, the resolve takes
+the glass image at the current jittered sample positions and filters the
+footprint for the composite. Each footprint can contain transmission,
+reflection and several interfaces with different motion. Captures, the capture gate
 and its taint rules see glass as any surface: the glass passes read nothing
 external. A debug view's image passes through the glass pass unshaded, and the
 pick reads the visibility record, the opaque hit behind the glass.

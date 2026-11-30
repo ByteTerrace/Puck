@@ -7,6 +7,8 @@ public static partial class SdfWorldPackage {
     public const string CurrentColor = "currentColor";
     /// <summary>The spatial reconstruction sharpness in the resolve-only pass block.</summary>
     public const string UpscaleSharpness = "upscaleSharpness";
+    /// <summary>Whether a temporal resolve has a separate lit output for current-frame glass (<c>uint</c>).</summary>
+    public const string ResolveGlassOutput = "resolveGlassOutput";
     /// <summary>The final spatial or temporal reconstruction part.</summary>
     public const string Resolve = "resolve";
     /// <summary>The render-extent reactivity the resolve reads: one float a pixel, from zero, where history follows the
@@ -23,11 +25,11 @@ public static partial class SdfWorldPackage {
     /// <summary>The render samples' air as the views pass writes it, from the atmosphere it evaluates once a pixel for
     /// the pixel's transmittance, in a view whose fragment resolves.</summary>
     public const string SampleAirWritten = "sampleAirRW";
-    /// <summary>The preceding frame's history color the temporal resolve reprojects: its RGB the color the pixel showed,
-    /// its alpha its coverage, both premultiplied as the lit image is.</summary>
+    /// <summary>The preceding frame's opaque color the temporal resolve reprojects, premultiplied by coverage, with
+    /// coverage in alpha.</summary>
     public const string HistoryColor = "historyColor";
-    /// <summary>The history color the resolve writes: what each output pixel shows, which the composite reads as the
-    /// view's lit image this frame and the next frame's resolve reprojects.</summary>
+    /// <summary>The opaque history color the resolve writes, which the next frame's resolve reprojects. A view without
+    /// glass reads it directly as its lit image.</summary>
     public const string HistoryColorWritten = "historyColorRW";
     /// <summary>The preceding frame's history surface: the part of each output pixel's history that follows its motion,
     /// read at the position the pixel's motion reaches. <see cref="HistorySurfaceWords"/> words an output pixel, stored as
@@ -78,6 +80,7 @@ public static partial class SdfWorldPackage {
         internal static readonly IReadOnlyList<ShaderInterfaceMember> Members = [
             .. Values,
             Value(name: UpscaleSharpness, type: ShaderValueType.Float),
+            Value(name: ResolveGlassOutput, type: ShaderValueType.Uint),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: CurrentColor, type: ShaderValueType.Float4),
             ShaderInterfaceMember.StorageImage(format: RenderGraphPackageCatalog.WorkingFormat, group: ShaderInterfaceGroup.Pass, name: Output, type: ShaderValueType.Float4),
             Read(element: ShaderValueType.Uint, name: VisibilityRecords),
@@ -113,8 +116,8 @@ public static partial class SdfWorldPackage {
     /// and the stationary window (<see cref="HistoryWindowWritten"/>), one retained allocation the resolve updates in
     /// place (<see cref="RenderGraphPortAccess.ComputeReadWrite"/>), zeroed once. The resolve reads the
     /// visibility records to reproject each pixel through <c>sdfReprojection</c>, and writes the surface transport, the
-    /// history color and the history surface. The history color it writes is what each pixel shows, so the composite
-    /// reads it as the lit image and the fragment holds no lit image of the output extent beside it. The sky never enters
+    /// history color and the history surface. The composite reads the history color directly unless the fragment has
+    /// glass, which resolves into a separate lit image (<see cref="WithGlass"/>). The sky never enters
     /// the history: it is evaluated and composited after the resolve. The preceding frame's history color is also what a
     /// reflecting view's reflection pass reads its mirror rays' hits from (<see cref="WithReflections"/>).</summary>
     public static RenderGraphPackageFragment TemporalFragment => TemporalDeclaration.Value;

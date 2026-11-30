@@ -38,7 +38,6 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
     // The members only the glass shading pass reads or writes, which this pass binds fillers at.
     private static readonly string[] ShadingBuffers = [
         SdfWorldPackage.VisibilityRecords,
-        SdfWorldPackage.ReactivityWritten,
         SdfWorldPackage.ViewsProbeRecords,
         SdfWorldPackage.GlassImageWritten,
     ];

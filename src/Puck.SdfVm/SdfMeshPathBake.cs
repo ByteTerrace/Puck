@@ -2944,7 +2944,8 @@ public sealed partial class SdfMeshPathBake {
         if (!(MathF.Abs(x: distance) > tolerance)) { return false; }
         gradient /= length;
         if (!(Vector3.Dot(vector1: gradient, vector2: projection.Outward(vertex: vertex)) > 0f)) { return false; }
-        var cut = ((vertex < contour.Beside.Length) && contour.Beside.Span[vertex] && (distance < 0f));
+        var beside = ((vertex < contour.Beside.Length) ? contour.Beside.Span[vertex] : ((sbyte)0));
+        var cut = (((beside < 0) && (distance < 0f)) || ((beside > 0) && (distance > 0f)));
         var point = projection.Move(amount: out var amount, contour: contour, displacement: (-distance * gradient), vertex: vertex);
 
         if (!(amount > 0f)) { return false; }

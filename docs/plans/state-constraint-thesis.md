@@ -64,8 +64,10 @@ insufficient table-fill budget before borrowing scratch. At the 16-group,
 1024-capacity shape limit the logical table is 17,425 `long` entries; the
 arena retains the reusable backing buffer. The knapsack kernel explicitly
 initializes its terminal row, so earlier workspace contents cannot change
-the answer. The matching kernel reuses one priority queue during each cold
-solve rather than allocating one per augmentation. The fixed-size
+the answer. The matching kernel settles vertices by a dense scan over at most 128
+distances held on the stack, so an augmentation allocates nothing, and it
+keeps the last checkpoint it decoded so a firing that reads back its own
+certificate does not parse it again. The fixed-size
 certificate rejects out-of-range labels before arithmetic and fits the
 1024-character text slot: at most 888 base64 characters for a 16-by-64 plan.
 

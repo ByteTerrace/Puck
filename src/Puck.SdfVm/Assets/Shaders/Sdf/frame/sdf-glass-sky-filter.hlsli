@@ -16,7 +16,7 @@ uint sdfGlassSkyFilterPack(float3 filter) {
     float most = max(max(filter.r, filter.g), filter.b);
 
     if (!(most > 1.0e-6)) {
-        return 0u;
+        return SdfGlassSkyFilterWritten;
     }
 
     uint3 steps = (uint3)round(saturate(filter / most) * 1023.0);

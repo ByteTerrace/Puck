@@ -157,7 +157,9 @@ public sealed class SdfReprojectionDeviceLawTests {
                     new GpuGroupBinding(binding: 5, kind: GpuBindingKind.StorageImage),
                     new GpuGroupBinding(binding: 6, kind: GpuBindingKind.ReadOnlyBuffer),
                     new GpuGroupBinding(binding: 7, kind: GpuBindingKind.ReadOnlyBuffer),
-                    new GpuGroupBinding(binding: 8, kind: GpuBindingKind.ReadOnlyBuffer)])], pushesIndex: false, stages: GpuShaderStage.Compute));
+                    new GpuGroupBinding(binding: 8, kind: GpuBindingKind.ReadOnlyBuffer),
+                    new GpuGroupBinding(binding: 9, kind: GpuBindingKind.ReadOnlyBuffer),
+                    new GpuGroupBinding(binding: 10, kind: GpuBindingKind.ReadOnlyBuffer)])], pushesIndex: false, stages: GpuShaderStage.Compute));
         using var module = services.ShaderModuleFactory.Create(stage: GpuShaderStage.Compute,
             bytecode: File.ReadAllBytes(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "Assets", path3: "Shaders", path4: (Kernel + extension))));
         using var pipeline = services.PipelineFactory.Create(computeShaderModule: module, description: description, name: default);
@@ -199,6 +201,8 @@ public sealed class SdfReprojectionDeviceLawTests {
             frameSampled.Write<uint>(data: [SdfFrameSampled.None]);
             services.Bindings.WriteBuffer(binding: 7, bufferHandle: frameSampled.BufferHandle, bufferSize: frameSampled.SizeBytes,
                 descriptorSetHandle: set, elementStride: 4u, kind: GpuBindingKind.ReadOnlyBuffer);
+            buffers.AddRange(collection: MeshPoseStandIns.Bind(posedBinding: 10, poseTableBinding: 9, regionWords: meshWords.Length,
+                services: services, set: set));
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
 

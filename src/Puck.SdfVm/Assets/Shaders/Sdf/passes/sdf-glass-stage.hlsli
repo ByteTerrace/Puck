@@ -19,7 +19,7 @@
 //   reuse the nearest interface's diffuse radiance, indirect irradiance, highlights, rim, attenuation and environment
 //   reflection directly, and opaque paint/lead-came pixels (`revealed >= 0.999` or `passedSoFar < 1e-4`) skip unused
 //   environment reflections, hidden inner layers and background frost taps;
-// - frost blur taps scale adaptively from the hardware bilinear read below one pixel up to the authored `glassFrostTaps`
+// - frost blur taps scale adaptively from one depth-tested bilinear read below one pixel up to the authored `glassFrostTaps`
 //   budget across wider blur circles.
 #define SDF_DYNAMIC_TRANSFORMS
 #define SDF_GLASS_SPATIAL_PROBES
@@ -108,18 +108,32 @@ float2 sdfGlassProject(ViewportData view, float3 at, uint2 extent, out float for
     return (float2(((ndc.x * 0.5) + 0.5), (0.5 - (ndc.y * 0.5))) * float2(extent));
 }
 
-bool sdfGlassReadsBehind(float2 at, uint2 extent, float nearT) {
-    uint2 atPixel = (uint2)clamp(at, float2(0.0, 0.0), (float2(extent) - 1.0));
-    SdfVisibility atVisibility = sdfLoadVisibility(sdfVisibilityRecord(atPixel, 0u, extent));
+// Test the glass plane on each bilinear tap's own ray. Testing only the nearest texel lets the filter pull a foreground
+// silhouette through the pane. Comparing radial distances on different rays also rejects valid taps at oblique angles.
+bool sdfGlassLitAt(float2 at, ViewportData view, uint2 extent, float4 plane, out float4 stored) {
+    float2 position = clamp(at - 0.5, 0.0, (float2(extent) - 1.0));
+    uint2 first = uint2(position);
+    float2 fraction = (position - float2(first));
+    float total = 0.0;
+    stored = 0.0;
 
-    return !(sdfVisibilityHit(atVisibility) && (atVisibility.t < nearT));
-}
+    [unroll] for (uint tap = 0u; tap < 4u; tap++) {
+        uint2 corner = uint2(tap & 1u, tap >> 1u);
+        float2 axis = lerp(1.0 - fraction, fraction, float2(corner));
+        float weight = (axis.x * axis.y);
+        if (weight <= 0.0) continue;
 
-float4 sdfGlassLitAt(float2 at, uint2 extent) {
-    float2 clamped = clamp(at, float2(0.5, 0.5), (float2(extent) - 0.5));
-    float4 stored = lit.SampleLevel(samplers[SDF_FILTER_LINEAR], (clamped / float2(extent)), 0);
-
-    return float4((stored.rgb / sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale)), stored.a);
+        uint2 pixel = min(first + corner, extent - 1u);
+        SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
+        if (sdfVisibilityHit(visibility)) {
+            float3 ray = cameraRayDirection(view, (float2(pixel) + 0.5) / float2(extent));
+            if ((visibility.t * dot(plane.xyz, ray)) > plane.w) continue;
+        }
+        stored += weight * lit.Load(int3(pixel, 0));
+        total += weight;
+    }
+    stored /= max(total, 1.0e-8);
+    return (total > 0.0);
 }
 
 float sdfGlassContact(SdfMaterialData material, float behind) {
@@ -316,7 +330,7 @@ bool sdfGlassNextLayer(uint word, inout uint cursor, float3 origin, float3 rayDi
             break;
         }
         if (sdfMeshResolveHit(entryDraw, entryTriangle, next)) {
-            t = clamp(sdfGlassInterfaceAt(next, origin, rayDirection, opaque), previousT, opaque);
+            t = clamp(sdfGlassInterfaceAt(next, origin, rayDirection, sdfGlassLayerDistanceAt(word, cursor)), previousT, opaque);
             cursor++;
             return true;
         }
@@ -416,7 +430,6 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
 
     float4 color = lit.Load(int3(pixel, 0));
     color.rgb /= storedScale;
-    float reactive = 0.0;
     float skyBehind = (1.0 - color.a);
     float3 skyFilter = float3(1.0, 1.0, 1.0);
     float3 origin = view.position.xyz;
@@ -486,7 +499,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
         float3 shownSoFar = float3(0.0, 0.0, 0.0);
         float3 passedSoFar = float3(1.0, 1.0, 1.0);
         float3 offset = float3(0.0, 0.0, 0.0);
-        float spread = 0.0;
+        float spreadSquared = 0.0;
+        float4 transmissionPlane = 0.0;
         uint shaded = 0u;
 
         [loop]
@@ -500,6 +514,9 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             int frameSlot;
             float4 barycentric;
             float3 normal = sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, face, curvature, frameSlot, barycentric);
+            if (isNear) {
+                transmissionPlane = float4(face, (t * dot(face, rayDirection)));
+            }
             int materialId = sdfMeshMaterial(hit);
             SdfMaterialData material = sdfMaterialLoad(materialId);
             SdfShadeBinding shadeBinding = sdfShadeBinding(materialId);
@@ -561,7 +578,10 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             depthLeft = max((depthLeft - absorbed), 0.0);
             remaining = max((remaining - share), 0.0);
             offset += ((refract(rayDirection, normal, (1.0 / ior)) - rayDirection) * share);
-            spread += (roughness * max(((opaque - t) - share), 0.0));
+            // Perceptual roughness maps to the microfacet slope as roughness squared. Independent layer blur widths
+            // combine in quadrature, so adding clear interfaces cannot turn them into a wide frost kernel.
+            float spread = ((roughness * roughness) * max(((opaque - t) - share), 0.0));
+            spreadSquared += (spread * spread);
 
             float cosine = saturate(dot(normal, -rayDirection));
             float fresnel = (f0 + ((1.0 - f0) * pow((1.0 - cosine), 5.0)));
@@ -694,13 +714,13 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             float forward;
 
             at = sdfGlassProject(view, samplePoint, extent, forward);
-            if ((forward <= 0.0) || !sdfGlassReadsBehind(at, extent, nearT)) {
+            if (forward <= 0.0) {
                 at = own;
             }
 
-            // Frost blur: below one pixel of spread, hardware bilinear sampling on `lit` already spans the sub-pixel footprint;
+            // Frost blur: below one pixel of spread, bilinear sampling on `lit` spans the sub-pixel footprint;
             // wider blur circles scale tap count with radius up to the authored `glassFrostTaps` cap.
-            float radius = min(((GlassFrostSpread * spread) / max((footprint * opaque), 1.0e-4)), GlassFrostMaxPixels);
+            float radius = min(((GlassFrostSpread * sqrt(spreadSquared)) / max((footprint * opaque), 1.0e-4)), GlassFrostMaxPixels);
             uint maxFrostTaps = clamp(((passGroup.surfaceQuality.z >> 8u) & 0xFFu), 1u, 16u);
             uint taken = 0u;
 
@@ -715,19 +735,24 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                     float angle = ((float(tap) * PuckGoldenAngle) + rotation);
                     float2 tapAt = (at + (float2(cos(angle), sin(angle)) * reach));
 
-                    if (sdfGlassReadsBehind(tapAt, extent, nearT)) {
-                        through += sdfGlassLitAt(tapAt, extent);
+                    float4 sampleColor;
+                    if (sdfGlassLitAt(tapAt, view, extent, transmissionPlane, sampleColor)) {
+                        through += sampleColor;
                         taken++;
                     }
                 }
             }
-            through = ((taken > 0u) ? (through / float(taken)) : sdfGlassLitAt(at, extent));
+            if (taken > 0u) {
+                through /= float(taken);
+            } else if (!sdfGlassLitAt(at, view, extent, transmissionPlane, through)) {
+                through = lit.Load(int3(pixel, 0));
+            }
+            through.rgb /= storedScale;
         }
 
         skyBehind = (1.0 - through.a);
         skyFilter = passedSoFar;
         color = float4((shownSoFar + (passedSoFar * through.rgb)), (1.0 - (skyBehind * dot(skyFilter, PuckRec709Luminance))));
-        reactive = saturate(length(at - own));
     }
 
     if (insideDistance > 0.0) {
@@ -758,17 +783,11 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
         color.rgb = (added + (insideTransmitted * color.rgb));
         skyFilter *= insideTransmitted;
         color.a = (1.0 - (skyBehind * dot(skyFilter, PuckRec709Luminance)));
-        reactive = 1.0;
         sdfWorkSteps++;
     }
 
     sdfGlassStore(slot, place, float4(min((color.rgb * storedScale), SDF_LUMINANCE_CEILING), color.a),
         ((glass || (insideDistance > 0.0)) ? sdfGlassSkyFilterPack(skyFilter) : 0u));
-    if ((passGroup.temporal != 0u) && (glass || insideDistance > 0.0)) {
-        uint index = sdfReactivityIndex(pixel, 0u, extent);
-
-        SDF_CHECKED(reactivityRW, index, SdfGlassSiteReactivity) = max(SDF_CHECKED(reactivityRW, index, SdfGlassSiteReactivity), reactive);
-    }
     sdfWorkTexels = 1u;
 }
 

@@ -22,13 +22,17 @@ uint2 sdfGlassProduct(uint left, uint right) {
     return uint2((low & 0xFFFFu) | (middle << 16u), (left >> 16u) * (right >> 16u) + (lowHigh >> 16u) + (highLow >> 16u) + (middle >> 16u));
 }
 
-// One face's quantized coefficient and its quantized span to the receiver, at the given scales: each endpoint rounded on
-// its own, so the faces of one glass cancel their spans exactly, and none past the receiver.
-uint2 sdfOpticalDepthTerm(float t, float receiver, float density, float distanceScale, float absorptionScale) {
+// Round endpoints separately so a closed segment cancels its common receiver exactly.
+uint sdfOpticalDepthSpan(float t, float receiver, float distanceScale) {
     uint end = (uint)round(clamp(receiver, 0.0, SdfGlassDepthDistanceLimit) * distanceScale);
     uint start = (uint)round(clamp(t, 0.0, SdfGlassDepthDistanceLimit) * distanceScale);
+
+    return (end > start ? end - start : 0u);
+}
+
+uint2 sdfOpticalDepthTerm(float t, float receiver, float density, float distanceScale, float absorptionScale) {
     uint coefficient = (uint)round(clamp(density, 0.0, SdfGlassAbsorptionLimit) * absorptionScale);
-    return uint2(coefficient, end > start ? end - start : 0u);
+    return uint2(coefficient, sdfOpticalDepthSpan(t, receiver, distanceScale));
 }
 
 void sdfOpticalDepthAccumulate(RWStructuredBuffer<uint> sums, uint word, float t, float receiver, bool front, float density) {
