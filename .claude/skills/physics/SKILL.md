@@ -281,6 +281,22 @@ witness after `kinematics:`. `worlds/debug/tree-walk-tests.puck` plays the
   rigid body meets every gated row, a route plans as if it stands, and the
   presentation field leaves it out so a camera never stops in front of a body
   that crossed.
+- **A field collider pays a field solve only where a carve can reach.** A
+  creation whose contact shapes blend other than by hard union, or carry relief,
+  twist or bend, collides as its composed field (`WorldColliderSet.CollidesAsField`).
+  An unrelieved one whose shapes join only by hard union or hard subtraction
+  carries a `FixedFieldPartition`: its union pieces with their exact analytic
+  colliders, and each operand's reach (its `SdfSolidGeometry.LocalBox`, the one
+  rule for a shape's extent, grown by its margin times
+  `SdfSolidGeometry.DilationGain`). A query whose region meets no carve and one
+  exact piece reads that piece's collider (`FixedStaticCollider.Narrow`, behind
+  `TryGetPush`, the support descent and rigid contact collection, whose witnesses
+  name the piece; counted as `field-narrowed` in `physics.contact`). A smooth or
+  other blend, relief, or a region meeting a piece whose collider only bounds it
+  (an ellipsoid stone) keeps every query on the field. A projection from a point
+  (`FixedSurfaceQuery`'s nearest point for a hold or an anchor) has no bounded
+  region to narrow and reads the field; the world-wide field provider
+  (`FixedFieldContactSolver`) carries no partition.
 - **A moving solid is one root.** A solid placement attached to a body, or
   sized by state, is a root of the moving set (`WorldColliderSet.Build`'s
   `movingOnly` rows) under either provider; the field provider's static
@@ -348,8 +364,9 @@ A field row’s `simulationOnly` flag keeps the height scale in `FieldLattice.St
   designs the one layer that carries every ray through, composed where the
   opening and seam layers are.
 - **Approximations the reference names.** Rounded or chamfered circular rims
-  use a contained cylinder core with a reported inward bound (the fix is an
-  exact rim contact); a superellipsoid above exponent two and the carved
+  use a contained cylinder core with a reported inward bound (diagnostics name
+  an error within it a known approximation and one beyond it red, and never
+  apply the bound to outward error; the fix is an exact rim contact); a superellipsoid above exponent two and the carved
   primitives stay bounded approximations in the analytic provider (an
   exponent-2 collider measures its exact distance through
   `FixedEllipsoidProjection`, and a spheroid is the field's own surface); a

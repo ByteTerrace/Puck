@@ -30,7 +30,7 @@ authoring model for auto-actions: auto-X toggles channel X without inventing a
 bespoke command or simulation state. A page entry takes `mode: Toggle` the same way, and the
 standard authors one so: the on-foot page (`contexts/on-foot.puck`) toggles `run` on the left stick's press beside the
 held `run` on Left Shift. The standard's trigger pages are empty (the owner's ruling, [a minimal base](../../../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)),
-so autorun and autofly (`forward` and `rise` toggled on a trigger page) are no longer authored. A page entry's toggle replaces the resting page's at
+so the standard authors no autorun or autofly (`forward` or `rise` toggled on a trigger page). A page entry's toggle replaces the resting page's at
 that source, and the latch outlives the page, so the trigger lets go and she keeps going. Toggle contributions are owned by the compiled command destination,
 not by the button that flipped them; synthesized chord edges carry that stable
 logical source through press, reassertion, and release. Parallel auto-actions

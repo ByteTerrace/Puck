@@ -346,9 +346,9 @@ meaning as the XML doc comment.
 ## The creation frame migration
 
 A creation is authored in the engine's frame, `puck.creation.v2`
-([sdf-authoring](../sdf-authoring/SKILL.md#the-creation-frame)). A branch that
-predates the change may hold `puck.creation.v1` creations, written in the
-retired author frame; validation refuses them by name. After merging, run
+([sdf-authoring](../sdf-authoring/SKILL.md#the-creation-frame)). Validation
+refuses a `puck.creation.v1` creation, written in the retired author frame, by
+name. A branch that still holds one runs, after merging the integration tip,
 `puck migrate frame worlds` (the whole tree, so it sees every template a
 creation reads): it converts every `v1` creation and leaves `v2` ones alone, and
 proves each document draws as before. The rule it applies, by hand when it
@@ -372,13 +372,14 @@ refuses a construct:
 - Fold origins, insets, curve points, scalars and a shape-ridden run or volume
   stay as they are, and `schema` becomes `"puck.creation.v2"`.
 
-Remove the verb with the `v1` refusal once no branch holds a `v1` creation.
+The verb and the `v1` refusal retire once no branch holds a `v1` creation
+([open items](../../../docs/plans/open-items.md#beside-the-queue)).
 
 ## Authoring a console command
 
-The owner's ruling: a console command composed from existing verbs is authored
-in a world document, never as C# work. A `commands` row lowers through the
-generic value path (no sugar); its full contract is
+A console command composed from existing verbs is a `commands` row, never C#
+work ([the ruling](../puck-world/SKILL.md#contracts-that-bite)). The row lowers
+through the generic value path (no sugar); its full contract is
 [document-authored commands](../../../docs/reference/commands.md#document-authored-commands):
 
 ```text
@@ -409,10 +410,8 @@ commands [
   validates the document (boot, `world.reload`). A rendered-only verb
   (`world.debug-view`, `world.slice`) is fine in a line: a headless boot
   admits it and refuses only that line when it runs ("not available in this
-  host"). Regenerate the catalog with `puck verbs` after adding or changing a
-  verb (it boots the gallery root headless and windowed, a GPU leg, so a lane
-  owes the regeneration in its hand-back and the lead runs it, as
-  [puck-world](../puck-world/SKILL.md#contracts-that-bite) says).
+  host"). The catalog is regenerated with `puck verbs` after a verb changes,
+  which the lead runs ([puck-world](../puck-world/SKILL.md#contracts-that-bite)).
 - `commands` is keyed by `name`, so each imported document authors its own
   rows. Bind one like any verb (`command: "debug.go", text: "chess"`), or run
   `run <name> [args]`. In a running World (the lead's, from a verification
@@ -472,20 +471,22 @@ puck eval <file> "<expression>"       # a compile-time value in the file's scope
   `Puck.World.Schema` fails with `PUCKSCHEMA001`, which names this command. `puck schema --check` and
   `puck registry --check` verify the tree; stage the regenerated files, since a check holds them to the index.
 
-**Source and generated documents.** The owner's ruling treats cartridge JSON
-twins as derived caches, never committed or byte-compared against a saved copy.
-Compile the authored sources when needed; semantic round trips compare fresh
-compilations. Imported modules contribute templates, not standalone documents.
+**Source and generated documents.** Cartridge JSON twins and compiled world
+documents are derived caches (AGENTS.md, "Shipped derived products"), never
+committed or byte-compared against a saved copy. Compile the authored sources
+when needed; semantic round trips compare fresh compilations. Imported modules contribute templates, not standalone documents.
 A world source also has no committed document: the build compiles it. `--world foo.puck` boots straight from source,
 `world.reload` recompiles it, and `world.save` writes each live edit into the
 source that authors it, an import's row in the import and a value read from a
 `let` in that `let`, keeping everything else as written; generated rows refuse
 by name, and simulation `state` stays as authored.
 
-After editing a world, `puck compile <file> --validate` is the check that reads the
-tree; running it is the lead's ([puck-world](../puck-world/SKILL.md#running-it):
-a lane boots no World, and proof runs on a gallery root or a lab, never
-`worlds/debug/debug.puck`). Verify a cartridge in a world through `rom-forge`.
+After editing a world, `puck compile <file> --validate` checks it without
+booting. Any agent runs it on a gallery root, a lab or a world based on them,
+never on `worlds/debug/debug.puck` or a world with `basis: "debug"`. A run that
+boots the World is the lead's
+([puck-world](../puck-world/SKILL.md#the-live-world-and-where-proof-runs)).
+Verify a cartridge in a world through `rom-forge`.
 
 ## Route adjacent work
 
