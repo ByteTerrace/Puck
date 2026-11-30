@@ -11,6 +11,7 @@ namespace Puck.Shaders.Generator;
 /// Options: <c>--project &lt;directory&gt;</c>, <c>--request &lt;file&gt;</c> (one <see cref="ShaderBuildOutput"/> a
 /// line), <c>--lock &lt;file&gt;</c> (the publication lock), <c>--cache &lt;directory&gt;</c> (default
 /// <see cref="ShaderCompiler.DefaultCacheDirectory"/>), <c>--dxc &lt;command&gt;</c> (default <c>dxc</c>),
+/// <c>--spirv-optimization &lt;0-3&gt;</c> (default <see cref="ShaderCompiler.ConfiguredSpirvOptimization"/>),
 /// <c>--include &lt;directory&gt;</c> (the include directory every stage source resolves through,
 /// <see cref="ShaderIncludeDirectories.CheckoutDirectory"/>) and
 /// <c>--jobs &lt;n&gt;</c>; a compile also takes <c>--inputs &lt;file&gt;</c>, which it writes after success with every file
@@ -27,7 +28,7 @@ internal static class ShaderBuildCommand {
         for (var index = 1; (index < arguments.Length); index += 2) {
             if (
                 ((index + 1) >= arguments.Length) ||
-                (arguments[index] is not ("--project" or "--request" or "--lock" or "--cache" or "--dxc" or "--jobs" or "--inputs" or "--include")) ||
+                (arguments[index] is not ("--project" or "--request" or "--lock" or "--cache" or "--dxc" or "--jobs" or "--inputs" or "--include" or "--spirv-optimization")) ||
                 !options.TryAdd(key: arguments[index], value: arguments[(index + 1)])
             ) {
                 return Refuse(reason: $"'{arguments[index]}' is not a shader build option, or it repeats or has no value.");
@@ -43,12 +44,23 @@ internal static class ShaderBuildCommand {
             return Refuse(reason: $"--jobs '{jobsText}' is not a positive number.");
         }
 
+        int? spirvOptimization = null;
+
+        if (options.TryGetValue(key: "--spirv-optimization", value: out var levelText) && !string.IsNullOrEmpty(value: levelText)) {
+            if (!int.TryParse(provider: CultureInfo.InvariantCulture, result: out var level, s: levelText, style: NumberStyles.None) || (level > 3)) {
+                return Refuse(reason: $"--spirv-optimization '{levelText}' is not an optimization level from 0 to 3.");
+            }
+
+            spirvOptimization = level;
+        }
+
         try {
             var outputs = File.ReadAllLines(path: request).Where(predicate: static line => (line.Length != 0)).Select(selector: ShaderBuildOutput.Parse).ToArray();
             var compiler = new ShaderCompiler(
                 cacheDirectory: ((options.TryGetValue(key: "--cache", value: out var cache) && !string.IsNullOrWhiteSpace(value: cache))
                     ? cache
                     : ShaderCompiler.DefaultCacheDirectory),
+                spirvOptimization: spirvOptimization,
                 toolchain: ShaderToolchain.OfCommand(command: options.GetValueOrDefault(key: "--dxc"))
             );
             var build = new ShaderBuild(

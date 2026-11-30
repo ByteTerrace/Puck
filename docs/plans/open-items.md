@@ -764,10 +764,11 @@ each engine piece is proven in the lab before the exhibit uses it.
     It is settled: Mesa's ACO scheduler miscompiles the module once it spills (`ACO_DEBUG=nosched`
     makes it correct), and DXC's `-O3` drives the gradient kernel to about 500 registers before
     scheduling, where RADV's own optimizer fits the unoptimised module in 198 and NVIDIA's in 168.
-    The fix is the kernel's shape: its walk state (the parent-hit stack, the two inlined shape
-    evaluations, every frame Jacobian carried at once) shrinks until it fits at `-O3` on every
-    backend, and SPIR-V returns to `-O3`, checked correct on RADV. SPIR-V builds at `-O0` only
-    until that lands. Then: the live field slice's
+    The kernel's reshape has landed: at `-O3` the gradient kernel allocates 256 VGPRs on RADV
+    without spilling, and its replay is correct and bit-identical to `-O0` under either scheduler
+    ([the upstream page](../upstream/mesa-aco-gradient-spill.md)). The level is the build's
+    `PuckSpirvOptimization` property, at `-O0` on measurement: `-O3` costs the two bake kernels
+    two of six waves on RADV and gains nothing on NVIDIA. Then: the live field slice's
     band budget calibrated from the pass's own timestamps, rather than a count
     of evaluations, and its per-tile entry selection (about 0.7 ms a tile on
     RADV); its device profile; thread classes
@@ -962,12 +963,9 @@ engineering call is the lead's and sits in its packet as a "Decide" line.
 
 **To decide now**, each small and each blocking or wasting something:
 
-- **The Mesa ACO spill bug**, held until [Next](#next) item 13 settles
-  whether the cause is Mesa's compiler or our shader. RADV's compiler
-  appeared to spill the surface-slope bake kernel into wrong samples, and
-  SPIR-V now compiles at `-O0`, which avoids it at no cost on NVIDIA. If the
-  cause is Mesa's, the call is to file it upstream with the reproduction or
-  leave it.
+- **The Mesa ACO spill bug**: the cause is Mesa's scheduler, and the report
+  is drafted ([the upstream page](../upstream/mesa-aco-gradient-spill.md)).
+  The call is to file it upstream with the reproduction or leave it.
 
 Owner-only actions beyond pushing `main` (AGENTS.md holds that rule and its
 standing exception; the [security review](#security-review)'s remainder blocks
@@ -3177,16 +3175,17 @@ frame and the pixel-pass gap at locked clocks.
 Owner: rendering (on a RADV machine) · medium · Next: the field pass's walk
 and the bake's per-frame GPU budget, below. Two Linux foundations are built:
 every Puck thread starts in one scheduling class that both OSes honour
-(`HostThreadClass`, `HostThreads`), and SPIR-V compiles at `-O0`
-(`ShaderCompiler.StepsOf`), so the gradient bake kernel no longer spills on
-RADV. Whether every other `mapCore` kernel stays under the register file at
-`-O0` is unverified until its ACO output is checked.
+(`HostThreadClass`, `HostThreads`), and the bake kernels fit RADV's register
+file without spilling at either SPIR-V level (`PuckSpirvOptimization`).
+`puck kernel-statistics` shows which kernels still spill on RADV: `sdf-world-views`,
+`sdf-world-views-shade` and `sdf-glass`.
 
 - [medium] **RADV's ACO miscompiles a kernel that spills.** At `-O3` the
   `sdf-mesh-bake-gradient` kernel spilled past the 256-VGPR ceiling, and a
   share of every cold Moth lab's points lattices read back all zero
-  (`sdfIsaErrorHit` at `mapCore`'s ascending-segment check); `-O0` avoids it,
-  but the defect stays in ACO for any kernel that spills. The kernel itself
+  (`sdfIsaErrorHit` at `mapCore`'s ascending-segment check); the reshaped
+  kernel no longer spills at either level, but the defect stays in ACO for any
+  kernel that spills ([the upstream page](../upstream/mesa-aco-gradient-spill.md)). The kernel itself
   was shown sound (readback of its instance masks, SPIR-V validation, every
   output assigned), and only ACO's pre-RA scheduler is implicated: the hits
   survive `novn`, `nosched-ilp` and `nosched-vopd` and vanish under `nosched`

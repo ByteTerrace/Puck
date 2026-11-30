@@ -45,15 +45,20 @@ from a newer tree may need another group if the lab's Moth changes.
 
 ## What Puck does about it
 
-- The shader build compiles SPIR-V at `-O0` (`ShaderCompiler.StepsOf`). On RADV that keeps the bake kernels at
-  168 VGPRs and 6 waves per SIMD, where `-O3` allocates 256 and spills.
-- Kernels are shaped to fit the register file without spilling: the field walk evaluates its shapes at one site,
-  and the generated component writes and relief helpers avoid the live ranges that pushed the gradient kernel
-  past the limit (`puck kernel-statistics` reads each kernel's registers and spills).
+Puck keeps its kernels from spilling on RADV, which keeps them off the defective path. The field walk evaluates
+its shapes at one site, and the generated component writes and relief helpers avoid the live ranges that pushed
+the gradient kernel past the register file. With that reshape the gradient kernel at `-O3` allocates 256 VGPRs
+without spilling, and a replay of group -211 gives bit-identical samples at `-O0` and `-O3`, with and without the
+scheduler, with no misses against the CPU field (`puck kernel-statistics`, `puck mesh replay-bake`).
 
-Dropping the workaround needs a Mesa release with the scheduler fixed, confirmed by replaying the reduced module
-under both scheduler settings. Even then, `-O0` against `-O3` stays a measured choice per backend: `-O3` costs
-RADV occupancy on these kernels whether or not it spills correctly.
+The SPIR-V optimization level is the build's `PuckSpirvOptimization` property, chosen on measurement rather than
+as a workaround: it defaults to `-O0` because `-O3` costs the two bake kernels two of their six waves per SIMD on
+RADV and gains nothing elsewhere.
+
+A kernel that spills on RADV meets the defect again, so `puck kernel-statistics` reports spills for every kernel,
+and the render kernels that still spill (`sdf-world-views`, `sdf-world-views-shade`, `sdf-glass`) are being
+reshaped the same way. The page goes when Mesa ships a fixed scheduler, confirmed by replaying the reduced module
+under both settings.
 
 ## Report
 

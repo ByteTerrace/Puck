@@ -11,6 +11,43 @@ public sealed partial class ShaderCompiler {
     public const string VulkanVersion = "1.3";
     /// <summary>The DirectX Shader Compiler, which produces SPIR-V and DXIL for every stage.</summary>
     public const string DxcTool = "dxc";
+    /// <summary>The runtime configuration option (<c>runtimeconfig.json</c>'s <c>configProperties</c>, set by the
+    /// build's <c>PuckSpirvOptimization</c> property) that names the DXC optimization level SPIR-V compiles at.</summary>
+    public const string SpirvOptimizationOption = "Puck.Shaders.SpirvOptimization";
+    /// <summary>The DXC optimization level SPIR-V compiles at when nothing configures one, chosen by measurement
+    /// (puck kernel-statistics): on RADV, -O3 allocates the two mesh bake kernels 256 VGPRs against 168, four waves per
+    /// SIMD instead of six, and leaves every other kernel's registers and spills within a few percent; on NVIDIA the two
+    /// levels are even, and -O0 spills less local memory in the same two bake kernels. Both levels compile correct
+    /// kernels. Build-time level selection is <c>PuckSpirvOptimization</c> (build/Shaders.targets).</summary>
+    public const int DefaultSpirvOptimization = 0;
+
+    /// <summary>Gets the DXC optimization level, 0 to 3, SPIR-V compiles at in this process: the
+    /// <see cref="SpirvOptimizationOption"/> runtime option the build wrote, else
+    /// <see cref="DefaultSpirvOptimization"/>.</summary>
+    /// <exception cref="InvalidOperationException">The runtime option holds something other than a level from 0 to 3.</exception>
+    public static int ConfiguredSpirvOptimization {
+        get {
+            var configured = AppContext.GetData(name: SpirvOptimizationOption);
+
+            if (configured is null) { return DefaultSpirvOptimization; }
+            if (configured is int number) { return CheckedSpirvOptimization(level: number); }
+            if (int.TryParse(provider: CultureInfo.InvariantCulture, result: out var parsed, s: configured.ToString(), style: NumberStyles.None)) {
+                return CheckedSpirvOptimization(level: parsed);
+            }
+
+            throw new InvalidOperationException(message: $"Runtime option {SpirvOptimizationOption} is '{configured}', not an optimization level from 0 to 3.");
+        }
+    }
+    /// <summary>Returns a SPIR-V optimization level once it is known to be one DXC accepts.</summary>
+    /// <param name="level">The level.</param>
+    /// <returns><paramref name="level"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is not from 0 to 3.</exception>
+    public static int CheckedSpirvOptimization(int level) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: level);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(value: level, other: 3);
+
+        return level;
+    }
 
     /// <summary>Returns the DXC target profile a stage compiles under, such as <c>cs_6_6</c>.</summary>
     /// <param name="stage">The stage.</param>
@@ -35,9 +72,13 @@ public sealed partial class ShaderCompiler {
     /// <param name="tier">The quality tier the stage compiles for, which both steps define as
     /// <see cref="QualityTiers.Define"/>, or <see langword="null"/> for the variant no tier names, which defines
     /// nothing.</param>
+    /// <param name="spirvOptimization">The DXC optimization level, 0 to 3, the SPIR-V step compiles at: a compiler's
+    /// <see cref="SpirvOptimization"/>.</param>
     /// <returns>The SPIR-V step, then the DXIL step.</returns>
-    public static IReadOnlyList<ShaderCompileStep> StepsOf(ShaderStage stage, string entryPoint, QualityTier? tier = null) {
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spirvOptimization"/> is not from 0 to 3.</exception>
+    public static IReadOnlyList<ShaderCompileStep> StepsOf(ShaderStage stage, string entryPoint, int spirvOptimization, QualityTier? tier = null) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: entryPoint);
+        _ = CheckedSpirvOptimization(level: spirvOptimization);
 
         var profile = ProfileOf(stage: stage);
         string[] defines = ((tier is { } named)
@@ -46,13 +87,10 @@ public sealed partial class ShaderCompiler {
 
         // Both targets pin the capability floor, an explicit optimization level and 16-bit types. SPIR-V renames the entry
         // point to main; the vk:: attributes are SPIR-V's alone, so DXIL suppresses the warning that it ignores them.
-        // SPIR-V compiles at -O0, which still legalizes: every SDF kernel fits the same register file at -O3, but RADV
-        // allocates the mesh bake's kernels 256 VGPRs from the optimized module against 168 from this one, four waves per
-        // SIMD instead of six (puck kernel-statistics). A kernel that spills on RADV meets an ACO scheduler defect that
-        // miscompiles spilling code (wrong samples; ACO_DEBUG=nosched makes it right): docs/upstream/mesa-aco-gradient-spill.md.
+        // SPIR-V's level is the build's (DefaultSpirvOptimization says why it defaults to -O0); -O0 still legalizes.
         return [
             new ShaderCompileStep(
-                Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", "-O0", "-T", profile, "-E", entryPoint, .. defines],
+                Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", $"-O{spirvOptimization.ToString(provider: CultureInfo.InvariantCulture)}", "-T", profile, "-E", entryPoint, .. defines],
                 Tool: DxcTool
             ),
             new ShaderCompileStep(
@@ -74,7 +112,7 @@ public sealed partial class ShaderCompiler {
     /// <param name="request">The request.</param>
     /// <param name="closure">The closure of the request's stage sources.</param>
     /// <returns>The identity.</returns>
-    public static ShaderCompileIdentity Identify(ShaderCompilationRequest request, ShaderSourceClosure closure) {
+    public ShaderCompileIdentity Identify(ShaderCompilationRequest request, ShaderSourceClosure closure) {
         ArgumentNullException.ThrowIfNull(argument: request);
         ArgumentNullException.ThrowIfNull(argument: closure);
 
@@ -88,6 +126,7 @@ public sealed partial class ShaderCompiler {
                 Stage: stage.Stage,
                 Steps: StepsOf(
                     entryPoint: stage.EntryPoint,
+                    spirvOptimization: SpirvOptimization,
                     stage: stage.Stage,
                     tier: request.Tier
                 )
