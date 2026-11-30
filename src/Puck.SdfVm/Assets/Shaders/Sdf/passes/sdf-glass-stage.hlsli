@@ -498,7 +498,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             float3 face;
             float curvature;
             int frameSlot;
-            float3 normal = sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, face, curvature, frameSlot);
+            float4 barycentric;
+            float3 normal = sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, face, curvature, frameSlot, barycentric);
             int materialId = sdfMeshMaterial(hit);
             SdfMaterialData material = sdfMaterialLoad(materialId);
             SdfShadeBinding shadeBinding = sdfShadeBinding(materialId);
@@ -517,7 +518,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             float4 lanes;
             float revealed;
 
-            sdfLayerFrame(hit, frameSlot, surfacePoint, normal, rayDirection, layerPoint, layerNormal, layerRay, layerRotation, lanes);
+            sdfLayerFrame(hit, frameSlot, surfacePoint, normal, rayDirection, barycentric, layerPoint, layerNormal, layerRay, layerRotation, lanes);
             sdfApplyEmissiveLane(lanes, material);
             uint paintFirst;
             uint paintCount;

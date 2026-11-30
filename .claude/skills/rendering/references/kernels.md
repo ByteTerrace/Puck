@@ -239,8 +239,10 @@ existing tracker without recording their planned accesses.
 The visibility record is 32 bytes per pixel of the view's render ceiling
 (`SdfWorldPackage.VisibilityRecordByteLength`), the fragment's counted
 `visibility` buffer, allocated as the render extent times one viewport at
-`VisibilityPixelByteLength` a pixel: the record, and the pixel's word of the tint
-plane that follows every record (the key light's transmitted colour);
+`VisibilityPixelByteLength` a pixel: the record, the pixel's word of the tint
+plane that follows every record (the key light's transmitted colour), and its
+word of the barycentric plane after that (a hit's weights of its posed triangle,
+which a skin's layer frame interpolates by, so views never poses the triangle);
 `world.budget` prints the allocated bytes. `frame/sdf-visibility.hlsli` owns its
 eight words: the ray parameter, the identity and the material, exact; the
 triangle; the draw's frame slot (`SDF_TRANSFORM_SLOT_NONE` for a static draw);

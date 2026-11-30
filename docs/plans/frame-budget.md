@@ -65,7 +65,7 @@ Per-pixel storage of the main view at 2560 by 1440 (`host.memory families 0`):
 | Probe history (`viewsProbeHistory`) | 30, two copies, by arithmetic | 60 | One world-space cache a residency in place of a history a view; the glass lookup's history is the glass pool's |
 | Glass pool (sums, image, the glass lookup's records and history), tiles and arguments | 8 at the pool's floor, 81 with glass over a tenth of the tiles and 392 over every tile, by arithmetic | 40 | A slot for each tile the view's glass can cover ([step 8](#the-steps)), shrunk once the glass leaves |
 | History surface and colour | 141 by arithmetic | 120 | Three words a pixel (`SdfWorldPackage.HistorySurfaceWords`) in two copies; the transport is no longer accumulated |
-| Visibility records, mesh target and depth | 197 by arithmetic | 150 | The target's draw and triangle as two integer words and its distance from the depth ([step 8](#the-steps)) |
+| Visibility records, mesh target and depth | 211 by arithmetic, the barycentric plane's 14 included | 150 | The target's draw and triangle as two integer words and its distance from the depth ([step 8](#the-steps)) |
 | Lit images, sky runs, transport, reactivity, filter | 267 by arithmetic, the samples' air included | 200 | Sky runs at half size; a temporal view keeps no lit image of the output extent, since the composite reads the history colour |
 | The root's frame (`main`) | 230 | 60 | The stages are gone with the one placement pass; what is left is one published image a frame in flight |
 | **Total** | **about 1,025 for the main view by arithmetic, the glass pool at its floor** | **under 1,000** | |

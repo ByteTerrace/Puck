@@ -36,7 +36,7 @@ public sealed partial class SdfWorldPassesLawTests {
 
         Assert.Equal(expected: (Extent, Extent), actual: node.Extent);
         Assert.True(condition: Reconstructs(plan: node.Plan!));
-        // A pixel holds its record and a word of the tint plane past every record (VisibilityPixelByteLength).
+        // A pixel holds its record and a word of each plane past every record (VisibilityPixelByteLength).
         var storage = gpu.DeviceLocal(part: "sdf.world$visibility", sizeBytes: ((24UL * 24) * SdfWorldPackage.VisibilityPixelByteLength));
 
         Assert.Equal(expected: ((24 * 24) * SdfWorldPackage.VisibilityPixelByteLength), actual: storage.Length);

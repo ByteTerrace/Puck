@@ -323,9 +323,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The bytes of one visibility record: the eight words <c>sdf-visibility.hlsli</c> lays out
     /// (<c>SdfVisibilityWords</c>), which the records hold pixel after pixel.</summary>
     public const int VisibilityRecordByteLength = (8 * sizeof(uint));
-    /// <summary>The bytes the visibility storage holds for each pixel: its record, and its word of the tint plane that
-    /// follows every record (the key light's transmitted colour, <c>sdfVisibilityTintWord</c>).</summary>
-    public const int VisibilityPixelByteLength = (VisibilityRecordByteLength + sizeof(uint));
+    /// <summary>The bytes the visibility storage holds for each pixel: its record, its word of the tint plane that follows
+    /// every record (the key light's transmitted colour, <c>sdfVisibilityTintWord</c>), and its word of the barycentric
+    /// plane after that (a hit's weights of its posed triangle, <c>sdfVisibilityBarycentricWord</c>).</summary>
+    public const int VisibilityPixelByteLength = (VisibilityRecordByteLength + (2 * sizeof(uint)));
     /// <summary>The format of the mesh visibility target: per pixel the ray parameter, the draw index plus one and the
     /// triangle, each a whole number a float holds exactly.</summary>
     public const GpuPixelFormat MeshTargetFormat = GpuPixelFormat.R32G32B32A32Float;
