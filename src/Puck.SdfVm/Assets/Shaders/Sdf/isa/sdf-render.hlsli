@@ -225,7 +225,7 @@
 #define SDF_MESH_EDGE_KEY_WORD          58u
 
 // The posed vertices and their pose table (SdfMeshPosed).
-#define SDF_MESH_POSED_VERTEX_WORDS 6u
+#define SDF_MESH_POSED_VERTEX_WORDS 4u
 #define SDF_MESH_UNPOSED            0xFFFFFFFFu
 #define SDF_MESH_POSE_JOB_WORDS     4u
 #define SDF_MESH_POSE_GROUP_SIZE    64u

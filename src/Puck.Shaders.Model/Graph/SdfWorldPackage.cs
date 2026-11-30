@@ -303,7 +303,7 @@ public static partial class SdfWorldPackage {
     /// <summary>A residency's pose table as a stream of words (<c>SdfMeshPosed</c>): each draw's first vertex in a pose set
     /// of the posed vertices, or none for a rigid draw, then the pose kernel's jobs.</summary>
     public const string MeshPoseTable = "sdfMeshPoseTable";
-    /// <summary>A residency's posed vertices, two words an element and three elements a vertex (<c>SdfMeshPosed</c>):
+    /// <summary>A residency's posed vertices, two words an element and two elements a vertex (<c>SdfMeshPosed</c>):
     /// every skinned or displaced draw's vertices under the frame's transforms, a set of them for each pose overlay the
     /// frame's views read, which every reader of such a draw's vertex fetches in place of posing it.</summary>
     public const string MeshPosed = "sdfMeshPosed";

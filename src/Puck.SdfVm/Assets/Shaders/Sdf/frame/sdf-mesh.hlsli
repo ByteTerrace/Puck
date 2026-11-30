@@ -429,13 +429,12 @@ void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out flo
     uint first = sdfMeshPosedFirst(record);
 
     if (first != SDF_MESH_UNPOSED) {
-        uint element = (3u * ((SDF_POSE_OVERLAY.w + first) + vertex));
+        uint element = (2u * ((SDF_POSE_OVERLAY.w + first) + vertex));
         uint2 low = sdfMeshPosed[element];
-        uint2 middle = sdfMeshPosed[element + 1u];
-        uint2 high = sdfMeshPosed[element + 2u];
+        uint2 high = sdfMeshPosed[element + 1u];
 
-        position = asfloat(uint3(low, middle.x));
-        normal = asfloat(uint3(middle.y, high));
+        position = asfloat(uint3(low, high.x));
+        normal = sdfOctUnpackSigned16(high.y, SDF_MESH_VERTEX_NORMAL_SCALE);
         return;
     }
 

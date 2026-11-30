@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/28c57f8e4b13c837c469bf2458dbed4d087d987208adb26469894a3f78fdf2dd). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/281b19929278ff234d9f5066686e27a7107e9cd1a40fb89969af7b76770566b7). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -283,8 +283,8 @@ struct SdfSkyPass {
     [[vk::offset(4140)]] uint _pad4140;
     [[vk::offset(4144)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsaE2938C48 : register(b0, space3);
-#define passGroup passGroupIsaE2938C48
+[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa41E190F1 : register(b0, space3);
+#define passGroup passGroupIsa41E190F1
 [[vk::binding(1, 3)]] Texture2D<float4> skyViewImages[8] : register(t1, space3);
 [[vk::binding(9, 3)]] Texture2D<float4> lit : register(t9, space3);
 [[vk::binding(10, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t10, space3);

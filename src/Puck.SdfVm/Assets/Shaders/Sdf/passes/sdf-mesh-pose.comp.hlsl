@@ -31,9 +31,8 @@ void CSMain(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
     float3 position, normal;
     sdfMeshDeformedVertexOf(sdfMeshRecord(sdfMeshPoseTable[job]), (sdfMeshPoseTable[job + 1u] + lane), position, normal);
 
-    uint element = (3u * ((sdfPoseSet.w + sdfMeshPoseTable[job + 3u]) + lane));
+    uint element = (2u * ((sdfPoseSet.w + sdfMeshPoseTable[job + 3u]) + lane));
 
     sdfMeshPosedRW[element] = asuint(position.xy);
-    sdfMeshPosedRW[element + 1u] = uint2(asuint(position.z), asuint(normal.x));
-    sdfMeshPosedRW[element + 2u] = asuint(normal.yz);
+    sdfMeshPosedRW[element + 1u] = uint2(asuint(position.z), sdfOctPackSigned16(normal, SDF_MESH_VERTEX_NORMAL_SCALE));
 }

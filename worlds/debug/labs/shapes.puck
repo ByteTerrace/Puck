@@ -21,8 +21,8 @@ import "../shapes"
 import "../../standard/frame"
 import "../shape-station"
 import "lab-kit"
-// The swallow on its post, 3 m to the console's side and 4 m before it: the one creation whose head is blended into its
-// body as a skin, so the pose kernel's posed vertices (SdfMeshPosed) have a skinned draw to pose, measure and read here.
+// The swallow on its post, 3 m to the console's side and 4 m before it: a creature of blended shapes for the blend
+// exhibits to be read beside. Its blend is baked static, so it is not a skinned draw and no proof of the pose kernel.
 import "../birds"
 
 metadata {
