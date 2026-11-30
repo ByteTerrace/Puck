@@ -99,11 +99,11 @@ public sealed class SdfGlassSumsDeviceLawTests {
 
             for (var order = 0; (order < Orders); order++) {
                 var held = words[order];
-                // Each entry is its key inverted: the triangle in the low 24 bits, the draw in the 18 above.
+                // Each entry is its key inverted: the triangle in the low 24 bits, the draw in the 24 above.
                 var entries = Enumerable.Range(start: 0, count: Layers)
                     .Select(selector: entry => ~(((ulong)held[(LayerWord + (2 * entry) + 1)] << 32) | held[(LayerWord + (2 * entry))]))
                     .Where(predicate: static key => (key != ulong.MaxValue))
-                    .Select(selector: static key => ((uint)((key >> 24) & 0x3FFFFUL), (uint)(key & 0xFFFFFFUL))).ToArray();
+                    .Select(selector: static key => ((uint)((key >> 24) & 0xFFFFFFUL), (uint)(key & 0xFFFFFFUL))).ToArray();
 
                 Assert.True(condition: words[0].AsSpan().SequenceEqual(other: held),
                     userMessage: $"{glassCase.Name}: order {order} left [{string.Join(separator: ' ', values: held)}], order 0 [{string.Join(separator: ' ', values: words[0])}].");
@@ -168,7 +168,8 @@ public sealed class SdfGlassSumsDeviceLawTests {
         var tileCount = new ShaderPipelineStorageCounts(Orders, 1).UnitsOf(ShaderPipelineCountBasis.ExtentTiles);
         using var tiles = services.BufferFactory.CreateDeviceLocal(name: default,
             sizeBytes: (SdfWorldPackage.GlassTileHeaderWords + tileCount * SdfWorldPackage.GlassTileWords) * sizeof(uint), usage: GpuBufferUsage.Storage);
-        using var sums = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: (tileCount * SdfWorldPackage.GlassTilePixels * Words * sizeof(uint)), usage: GpuBufferUsage.Storage);
+        // A slot of the pool for each tile, so every tile's claim finds one.
+        using var sums = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: (tileCount * SdfWorldPackage.GlassSlotWords * sizeof(uint)), usage: GpuBufferUsage.Storage);
         using var output = services.ImageFactory.Create(format: GpuPixelFormat.R32G32B32A32Float, height: Rows, name: default,
             usage: GpuImageUsage.Storage, width: Orders);
         using var readback = services.SurfaceTransferFactory.CreateReadback();

@@ -34,20 +34,18 @@ public unsafe sealed class VulkanNativeFramebufferSetApi : IVulkanFramebufferSet
             paramName: nameof(request)
         );
 
-        var views = request.ImageViewHandles;
+        var views = (request.ImageViewHandles ?? []);
 
-        if (
-            (views is null) ||
-            (views.Count == 0)
-        ) {
+        // A framebuffer of a render pass with no attachment binds no view; its extent is all it states.
+        if ((views.Count == 0) && ((request.Width == 0) || (request.Height == 0))) {
             throw new ArgumentException(
-                message: "A framebuffer binds at least one image view.",
+                message: "A framebuffer binds at least one image view, or states a nonzero extent for a render pass with no attachment.",
                 paramName: nameof(request)
             );
         }
 
         var createFramebuffer = request.Device.CreateFramebuffer;
-        var attachmentsPointer = m_allocator.Alloc(size: (IntPtr.Size * views.Count));
+        var attachmentsPointer = ((views.Count == 0) ? 0 : m_allocator.Alloc(size: (IntPtr.Size * views.Count)));
 
         try {
             for (var index = 0; (index < views.Count); index++) {
@@ -76,7 +74,7 @@ public unsafe sealed class VulkanNativeFramebufferSetApi : IVulkanFramebufferSet
                 out framebufferHandle
             );
         } finally {
-            m_allocator.Free(ptr: attachmentsPointer);
+            if (attachmentsPointer != 0) { m_allocator.Free(ptr: attachmentsPointer); }
         }
     }
     /// <inheritdoc/>

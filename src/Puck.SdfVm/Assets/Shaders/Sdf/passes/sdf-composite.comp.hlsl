@@ -67,10 +67,10 @@ bool sdfRenderWordIndex(uint2 pixel, uint count, out uint index) {
     return (count >= (grid.x * grid.y));
 }
 // The tint the glass a pixel shows passes the sky behind it with (frame/sdf-glass-sky-filter.hlsli), from the glass sky
-// filter's word at the render pixel under the output pixel: one where the glass tiles do not mark its tile, which is
+// filter's word at the render pixel under the output pixel: one where the glass tiles do not show its tile, which is
 // every pixel of a view whose glass passes did not run this frame (sdfGlassTileFilter).
 float3 sdfCompositeGlassTint(uint2 pixel) {
-    return sdfGlassSkyTint(sdfGlassTileFilter(sdfGlassTiles, sdfRenderPixelOf(pixel), passGroup.imageExtent));
+    return sdfGlassSkyTint(sdfGlassTileFilter(sdfGlassTiles, sdfGlassImage, sdfRenderPixelOf(pixel), passGroup.imageExtent));
 }
 // The field views over a composited, display-referred pixel: the proximity view dims the scene, then the field pass's
 // word at the render pixel under the output pixel covers it by its share. A view whose graph has not yet taken the field

@@ -78,6 +78,20 @@ internal static partial class Subjects {
                     }
                 }
             }
+            for (var start = 0; (start <= (length * 64)); start += 3) {
+                for (var count = 0; ((start + count) <= (length * 64)); count += 5) {
+                    var words = (ulong[])source.Clone();
+
+                    BitWords.AddRun(count: count, start: start, words: words);
+                    for (var bit = 0; (bit < (length * 64)); bit++) {
+                        var expected = (((bit >= start) && (bit < (start + count))) || Raw(words: source, index: bit));
+
+                        if (Raw(words: words, index: bit) != expected) {
+                            return $"set run {start}+{count} of {length} words: bit {bit} reads {!expected}";
+                        }
+                    }
+                }
+            }
         }
         for (var members = 0; (members <= 200); members++) {
             var words = new ulong[(BitWords.WordsFor(members: members) + 1)];
@@ -103,6 +117,8 @@ internal static partial class Subjects {
             () => BitWords.Complement(members: -1, words: new ulong[1]),
             () => BitWords.Extract(count: 1, destination: new ulong[1], start: -1, words: new ulong[1]),
             () => BitWords.Extract(count: -1, destination: new ulong[1], start: 0, words: new ulong[1]),
+            () => BitWords.AddRun(count: 1, start: -1, words: new ulong[1]),
+            () => BitWords.AddRun(count: -1, start: 0, words: new ulong[1]),
         ]) {
             try {
                 refused();
@@ -119,6 +135,11 @@ internal static partial class Subjects {
             BitWords.Complement(members: 65, words: new ulong[1]);
 
             return "a complement over more positions than its words was accepted";
+        } catch (ArgumentException) { }
+        try {
+            BitWords.AddRun(count: 2, start: 63, words: new ulong[1]);
+
+            return "a run reaching past the span was accepted";
         } catch (ArgumentException) { }
 
         return null;

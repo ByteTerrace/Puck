@@ -480,6 +480,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 plan: pipeline.Plan
             ),
             CountRevision: (CounterOf(plan: pipeline.Plan)?.Revision ?? 0L),
+            PreferredRevision: (CounterOf(plan: pipeline.Plan)?.PreferredRevision ?? 0L),
             RenderRevision: (RenderExtentOf(plan: pipeline.Plan)?.Revision ?? 0L),
             Export: m_export,
             Rows: m_rows,
@@ -489,8 +490,8 @@ public sealed partial class ShaderPipelineRenderNode {
     // What one build makes: the pipeline, the extent it is planned at, whether it is a candidate (a queued pipeline, a
     // resize or a rebinding) rather than the installed pipeline rebuilt after a device loss, the preview it needs,
     // the rows its arrays read, which BindRows replaces whole whenever they change, and the counts its counted buffers
-    // are allocated by, with the counter revision they were resolved at.
-    private readonly record struct BuildKey(CompiledShaderPipeline? Pipeline, uint Width, uint Height, bool Candidate, bool GivesWay, (uint Width, uint Height)? Preview, RowBindings Rows, ShaderPipelineStorageCounts Counts, long CountRevision, long RenderRevision, IShaderPipelineOutputExport? Export) {
+    // are allocated by, with the counter revisions they were resolved at.
+    private readonly record struct BuildKey(CompiledShaderPipeline? Pipeline, uint Width, uint Height, bool Candidate, bool GivesWay, (uint Width, uint Height)? Preview, RowBindings Rows, ShaderPipelineStorageCounts Counts, long CountRevision, long PreferredRevision, long RenderRevision, IShaderPipelineOutputExport? Export) {
         public bool Matches(BuildKey other) =>
             (
                 ReferenceEquals(
@@ -508,6 +509,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 ) &&
                 (Counts == other.Counts) &&
                 (CountRevision == other.CountRevision) &&
+                (PreferredRevision == other.PreferredRevision) &&
                 (RenderRevision == other.RenderRevision) &&
                 ReferenceEquals(
                     objA: Export,

@@ -444,8 +444,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // bounds probes per round trip, not GPU time per frame: a batch smaller than the frame's credit leaves the GPU idle
     // between round trips and the authored relightPerFrame unspent. Larger bounded batches amortize completion/pump
     // latency without submitting the entire High window as one long-running dispatch. CPU reference uses the same
-    // boundaries.
-    private const int DrainBatchProbes = 2048;
+    // boundaries. An arrival's fill is round-trip bound, its GPU work a small part of each trip, so a batch holds a
+    // sizeable share of a lab's window: the probe service still cuts it into jobs within the live allowance.
+    private const int DrainBatchProbes = 8192;
 
     // The trace's workers: a lighting-converged frame waits for its window traced to the end, so it traces on all but two of the
     // machine's processors; a trace behind rendered frames takes a quarter of them, so the frame thread keeps a core of
@@ -1348,7 +1349,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     // Whether the worker may do any work this frame: an unbounded part of the budget, or a whole probe's credit left in
     // either part.
-    private bool Granted => ((m_budget.RelightPerFrame <= 0) || (m_budget.TracePerFrame <= 0) || (m_relightCredits >= 1.0) || (m_traceCredits >= 1.0));
+    private bool Granted => (m_arriving || (m_budget.RelightPerFrame <= 0) || (m_budget.TracePerFrame <= 0) || (m_relightCredits >= 1.0) || (m_traceCredits >= 1.0));
 
     /// <summary>The frames of a part's grant the worker may hold unspent: a quarter second at 60 Hz, so a worker that
     /// falls behind banks no burst past it.</summary>
@@ -2703,9 +2704,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     }
                     lighting = m_lighting!;
 
-                    // A part's whole probes of credit; a part probe waits for the next grant.
-                    var traceCredits = ((m_budget.TracePerFrame > 0) ? ((long)m_traceCredits) : long.MaxValue);
-                    var relightCredits = ((m_budget.RelightPerFrame > 0) ? ((long)m_relightCredits) : long.MaxValue);
+                    // A part's whole probes of credit; a part probe waits for the next grant. An arriving volume spends no
+                    // credit: the per-frame counts bound what a settled volume's upkeep takes from frames, and an arrival's
+                    // work is metered by the GPU time the frame leaves idle instead (OwesFirstLightOf), as a drain's is by
+                    // its frame's wait.
+                    var traceCredits = (((m_budget.TracePerFrame > 0) && !m_arriving) ? ((long)m_traceCredits) : long.MaxValue);
+                    var relightCredits = (((m_budget.RelightPerFrame > 0) && !m_arriving) ? ((long)m_relightCredits) : long.MaxValue);
                     var traces = ((m_listTraceCursor < m_listTraces) && (traceCredits > 0));
                     var relights = ((m_listRelightCursor < candidates.Count) && (relightCredits > 0));
 
@@ -2727,9 +2731,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     var most = ((trace && !m_bakeSettled) ? BatchProbes : DrainBatchProbes);
 
                     while (((index + take) < end) && (take < most) && (take < credits)) { take++; }
-                    if (trace) {
-                        if (m_budget.TracePerFrame > 0) { m_traceCredits -= take; }
-                    } else if (m_budget.RelightPerFrame > 0) {
+                    if (!m_arriving && trace && (m_budget.TracePerFrame > 0)) {
+                        m_traceCredits -= take;
+                    } else if (!m_arriving && !trace && (m_budget.RelightPerFrame > 0)) {
                         m_relightCredits -= take;
                     }
                 }

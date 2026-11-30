@@ -77,6 +77,10 @@ public sealed class CodeIdentity {
 
     private CodeClosure Walk() => CodeClosure.Of(directory: m_directory, roots: m_roots, stopTypes: m_stopTypes);
 
+    // The module version of the assembly that walks and records closures (CodeClosure, and this type), which every record
+    // is a product of.
+    private static readonly Guid WalkerVersion = typeof(CodeClosure).Assembly.ManifestModule.ModuleVersionId;
+
     // The records an entry keeps, newest first: enough for the builds one machine runs side by side (a checkout's bin, a
     // World artifact per source state, a worktree's), so none walks again because another took the entry's place.
     private const int KeptRecords = 8;
@@ -98,6 +102,9 @@ public sealed class CodeIdentity {
             }
         } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
             store = null;
+        } catch (BadImageFormatException) {
+            // An assembly the record names is not a readable image (half written by a build): the record cannot stand, and
+            // the walk below reads the build as it is.
         }
 
         var closure = Closure;
@@ -118,10 +125,13 @@ public sealed class CodeIdentity {
     // What the walk is asked: the roots and the stop types, in order, each delimited by its length. The build directory
     // is not asked: a closure's hash is a function of the code it reads, which its record pins by module version, so
     // every build on the machine (a checkout's bin, each World artifact, a worktree's) that carries the same assemblies
-    // reads the one walk's record, and a build that differs keeps its own record beside the others (KeptRecords).
+    // reads the one walk's record, and a build that differs keeps its own record beside the others (KeptRecords). The
+    // walker's own module version is asked too: a record says what an earlier walker reached, and a walker that reaches
+    // differently (a new kind of edge followed, a member hashed otherwise) must never serve it.
     private ContentPin InputPin() {
         var text = new StringBuilder();
 
+        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"w{WalkerVersion:N}");
         foreach (var (assembly, type, method) in m_roots) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"r{assembly.Length}:{assembly}{type.Length}:{type}{(method?.Length ?? -1)}:{method}");
         }
@@ -162,22 +172,16 @@ public sealed class CodeIdentity {
         return true;
     }
 
-    // The module versions this process has read, by file: every identity of a build asks about many of the same
-    // assemblies. A file rewritten since (its length or write time moved) is read again.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, DateTime Written, Guid Version)> Versions = new(comparer: StringComparer.OrdinalIgnoreCase);
-
     // An assembly's module version identity in the build, or the empty identity when the build holds no such assembly.
+    // Read from the image each time: it is a header read, and no file fact (a length, a write time) stands in for it.
     private Guid VersionOf(string assembly) {
-        var file = new FileInfo(fileName: Path.Combine(path1: m_directory, path2: (assembly + ".dll")));
+        var path = Path.Combine(path1: m_directory, path2: (assembly + ".dll"));
 
-        if (!file.Exists) { return Guid.Empty; }
-        if (Versions.TryGetValue(key: file.FullName, value: out var read) && (read.Length == file.Length) && (read.Written == file.LastWriteTimeUtc)) { return read.Version; }
-        using var stream = file.OpenRead();
+        if (!File.Exists(path: path)) { return Guid.Empty; }
+        using var stream = File.OpenRead(path: path);
         using var pe = new PEReader(peStream: stream);
         var metadata = pe.GetMetadataReader();
-        var version = metadata.GetGuid(handle: metadata.GetModuleDefinition().Mvid);
 
-        Versions[file.FullName] = (file.Length, file.LastWriteTimeUtc, version);
-        return version;
+        return metadata.GetGuid(handle: metadata.GetModuleDefinition().Mvid);
     }
 }

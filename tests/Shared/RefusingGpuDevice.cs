@@ -61,7 +61,7 @@ internal sealed class RefusingGpuDevice :
     public void WaitIdle() { }
 
     IGpuRenderPass IGpuRenderPassFactory.Create(GpuRenderPassDescription description, in GpuObjectName name) => throw Reach(member: "IGpuRenderPassFactory.Create");
-    IGpuFramebuffer IGpuRenderPassFactory.CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) => throw Reach(member: "IGpuRenderPassFactory.CreateFramebuffer");
+    IGpuFramebuffer IGpuRenderPassFactory.CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent) => throw Reach(member: "IGpuRenderPassFactory.CreateFramebuffer");
     IGpuCommandPool IGpuCommandPoolFactory.Create(in GpuObjectName name) => throw Reach(member: "IGpuCommandPoolFactory.Create");
     IGpuComputePipeline IGpuPipelineFactory.Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) => throw Reach(member: "IGpuPipelineFactory.Create(compute)");
     IGpuPipeline IGpuPipelineFactory.Create(IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description, in GpuObjectName name) => throw Reach(member: "IGpuPipelineFactory.Create(graphics)");

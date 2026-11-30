@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/4b7d1bfbe1bd567138bef4f1e5696c1c780e2905f31cdecdccfbf653f3364c20). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/f77e461c73bd9dac7b46640e7be7861c9a1dcaa6327f40356a67b3aa326fa02b). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -282,8 +282,8 @@ struct SdfWorldPass {
     [[vk::offset(3516)]] uint _pad3516;
     [[vk::offset(3520)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa566EADA4 : register(b0, space3);
-#define passGroup passGroupIsa566EADA4
+[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsaF36B13EA : register(b0, space3);
+#define passGroup passGroupIsaF36B13EA
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfVisibilityRecordsRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<float> reactivityRW : register(u3, space3);
@@ -326,6 +326,8 @@ struct SdfWorldPass {
 [[vk::binding(167, 3)]] RWStructuredBuffer<uint> sdfReflectionDepthRW : register(u167, space3);
 [[vk::binding(168, 3)]] RWStructuredBuffer<uint> sdfReflectionColorRW : register(u168, space3);
 [[vk::binding(169, 3)]] RWStructuredBuffer<uint> sdfFieldColorsRW : register(u169, space3);
+[[vk::binding(170, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t170, space3);
+[[vk::binding(171, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t171, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfWorldPushedIndex {

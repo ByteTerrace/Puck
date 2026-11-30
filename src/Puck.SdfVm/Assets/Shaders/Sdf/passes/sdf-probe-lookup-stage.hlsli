@@ -18,6 +18,22 @@
 #include "sdf-views-probes.hlsli"
 #include "sdf-probe-history.hlsli"
 #include "sdf-views-rate.hlsli"
+#if defined(SDF_GLASS_PROBES_PASS)
+#include "../frame/sdf-glass-front.hlsli"
+
+// The glass lookup's receiver at a pixel: its nearest visible glass front face (frame/sdf-glass-front.hlsli) and that
+// face's ray distance; false for a pixel of a tile the pool holds no slot for, or one with no glass face before its
+// opaque hit.
+bool sdfGlassProbeFront(SdfPixel p, uint2 pixel, uint viewIndex, out SdfMeshHit hit, out float t) {
+    SdfVisibility visibility = sdfLoadVisibility(worldVisibilityRecord(pixel, viewIndex));
+    float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(p.view));
+    uint word;
+
+    hit = (SdfMeshHit)0;
+    t = opaque;
+    return (sdfGlassPixelWord(pixel, passGroup.imageExtent, word) && sdfGlassFrontAt(word, p.rayOrigin, p.rayDirection, opaque, hit, t));
+}
+#endif
 
 #if SDF_VIEWS_PROBE_RATE != 4
 #error The centre-outward order of a cell's pixels (sdfProbeOrder) and a job's place are a four-pixel cell's.
@@ -97,20 +113,17 @@ bool sdfProbeWantedReceiver(ViewportData view, uint2 pixel, uint viewIndex, int 
     packedNormal = 0u;
     tolerance = 0.0;
     if (!sdfDebugComposesFinal(passGroup.debugMode)) { return false; }
-    float4 front = meshVisibility.Load(int3(pixel, 0));
-    if (front.y < 1.0) { return false; }
-    SdfVisibility visibility = sdfLoadVisibility(worldVisibilityRecord(pixel, viewIndex));
-    if (sdfVisibilityHit(visibility) && (front.x >= visibility.t)) { return false; }
-    SdfMeshHit hit = (SdfMeshHit)0;
-    if (!sdfMeshResolveHit((uint)front.y - 1u, (uint)front.z, hit)) { return false; }
     SdfPixel p = sdfPixelAt(view, pixel, viewIndex);
-    surfacePoint = sdfPixelSurfacePoint(p, front.x);
+    SdfMeshHit hit;
+    float t;
+    if (!sdfGlassProbeFront(p, pixel, viewIndex, hit, t)) { return false; }
+    surfacePoint = sdfPixelSurfacePoint(p, t);
     float3 face;
     float curvature;
     int frameSlot;
     normal = sdfMeshSurfaceNormal(hit, surfacePoint, p.rayDirection, face, curvature, frameSlot);
     packedNormal = sdfVisibilityPackNormal(normal);
-    tolerance = sdfViewsProbeTolerance(p.pixelFootprint * front.x, abs(dot(p.rayDirection, normal)));
+    tolerance = sdfViewsProbeTolerance(p.pixelFootprint * t, abs(dot(p.rayDirection, normal)));
     return true;
 #else
     uint record = worldVisibilityRecord(pixel, viewIndex);
@@ -251,7 +264,11 @@ void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, 
     uint first = ((base == SdfProbeNoExtras) ? 0u : (base + sdfProbeCellExtras[job.cellLane]));
     SdfPixel p = sdfPixelAt(view, job.pixel, viewIndex);
 #if defined(SDF_GLASS_PROBES_PASS)
-    float t = meshVisibility.Load(int3(job.pixel, 0)).x;
+    SdfMeshHit front;
+    float t;
+
+    // A job's pixel is a receiver, which holds a front face (sdfProbeWantedReceiver).
+    sdfGlassProbeFront(p, job.pixel, viewIndex, front, t);
 #else
     float t = asfloat(sdfVisibilityRecordBuffer[worldVisibilityRecord(job.pixel, viewIndex) + SdfVisibilityTWord]);
 #endif

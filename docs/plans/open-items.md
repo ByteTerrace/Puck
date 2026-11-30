@@ -3881,12 +3881,6 @@ P1 last. The plan owns the feature end to end; these are the defects it does not
   window; if the 2060 misses its bar there, give the device quality table a
   glass-layers lever the shading loop stops at, with the storage left at the
   list's length.
-- [low] The glass target and its depth duplicate the layer list's nearest face
-  (the target's reversed-Z test keeps the same face the list's first entry
-  holds, `sdf-mesh-glass.frag.hlsl`). The shading pass could take its near face
-  from the list and the raster drop both attachments, a render-sized float4 image
-  and a depth the size of the view, once the list's draw and triangle fields
-  are wide enough for every draw (a face past them takes no entry today).
 - [low] Edge shimmer: `sdfGlassLitAt` takes one bilinear refracted sample and
   marks refraction displacement as reactive in a stationary scene, so the
   resolve suppresses history at the silhouette. Give refraction motion,
@@ -5734,6 +5728,15 @@ proves itself with `puck compile` lowering to the same document.
 [Code size](code-size.md) holds the measured map, the generator families and
 their lane order; this packet keeps the single duplicates and leads.
 
+- A code identity walks its whole closure again after an edit to any assembly it reads (`CodeClosure.Walk`,
+  `src/Puck.Assets/CodeClosure.cs`). Remembering each method's hash and the members it reaches by its assembly's module
+  version and token would re-read only the edited assembly, but a method's hashed text and its callees also read names
+  resolved through the assemblies it references (`Walk.Token`, `Walk.Resolve`, `Module.FullName`), so such a record is
+  exact only beside each referenced assembly's reference surface: a hash of the public and protected type, member and
+  signature names other assemblies can reach (`InternalsVisibleTo` is forbidden), with callees recorded by name and
+  signature and resolved again at replay. The walks before a boot's definition line reach `Puck.World.Schema`,
+  `Puck.World.Transpiler` and the libraries below them, so an edit higher in the graph (`Puck.SdfVm`, `Puck.World`)
+  walks none of them; the bake's closures walk on an edit to `Puck.SdfVm`.
 - Two rule vocabularies spell an engine enum the same way: `WorldKinematicsVocabulary` and `WorldNetVocabulary`
   (`Puck.World.Schema`) each keep a name array in enum order with `All`, `TryResolve` by `Array.IndexOf` and `KindOf`. One
   generic name table over the enum (names, resolve, kind) serves both and the next reading a rule takes.

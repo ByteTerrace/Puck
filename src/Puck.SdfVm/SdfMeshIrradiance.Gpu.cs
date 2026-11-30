@@ -327,10 +327,12 @@ public sealed partial class SdfMeshIrradiance {
     // magnitude for one probe count. A batch with many shadowing lights per probe must be split before dispatch to
     // stay inside the device timeout.
     internal const long RelightRaysPerJob = 1L << 17;
-    // The predicted rays one relight job carries at most once the rate is measured, a quarter of that dispatch: the
-    // measured rate cuts a job to the live frame allowance below it, and it bounds a job whose rays cost far
-    // more than the rate's recent jobs.
-    internal const long RelightRaysCeiling = 1L << 20;
+    // The predicted rays one relight job carries at most once the rate is measured: the measured rate cuts a job to the
+    // live frame allowance below it, so this bounds only a job whose rays cost far more than the rate's recent jobs,
+    // well inside the device's timeout. It sits above what one arrival batch (DrainBatchProbes) predicts for a lab, so
+    // a batch is one job and one round trip through the probe service rather than one a million rays; a ceiling at a
+    // million rays cut every such batch into several and paced the arrival's relight by those round trips.
+    internal const long RelightRaysCeiling = 1L << 23;
     private long[] m_gpuRelightRays = [];
 
     // Relights a batch's probes on the GPU and commits each probe's published record into the feedback volume: the rows

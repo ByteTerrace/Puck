@@ -9,6 +9,7 @@
 // find nothing the screen shows, so it costs nothing and the volume answers it.
 #define SDF_DYNAMIC_TRANSFORMS
 #define SDF_GLASS_REFLECTIONS_PASS
+#define SDF_GLASS_TILES_WRITTEN
 #include "../isa/sdf-glass.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-visibility.hlsli"
@@ -17,7 +18,7 @@
 #include "../field/sdf-program.hlsli"
 #include "../shade/sdf-material.hlsli"
 #include "../frame/sdf-mesh.hlsli"
-#include "../frame/sdf-glass-tiles.hlsli"
+#include "../frame/sdf-glass-front.hlsli"
 #include "../frame/sdf-pixel.hlsli"
 #include "../frame/sdf-reflection-march.hlsli"
 #include "sdf-views-reflections.hlsli"
@@ -30,7 +31,8 @@ static const uint SdfGlassReflectionLanes = 16u;
 // The record of the cell whose representative is `pixel`: what the screen answers of the mirror ray off its nearest pane
 // face, at the stored light scale, with the face's normal and tangent plane; empty, which no pixel reads, where the pixel
 // shows no pane before its opaque hit, the face returns too little to show or its ray runs toward the eye.
-uint4 sdfGlassReflectionTrace(uint2 pixel, uint2 extent, inout uint rays) {
+// `slot` is the pool slot of the pixel's tile.
+uint4 sdfGlassReflectionTrace(uint2 pixel, uint slot, uint2 extent, inout uint rays) {
     uint4 none = uint4(0u, 0u, SDF_VISIBILITY_ZERO_NORMAL, 0u);
 
     if (!sdfDebugComposesFinal(passGroup.debugMode)) {
@@ -38,17 +40,16 @@ uint4 sdfGlassReflectionTrace(uint2 pixel, uint2 extent, inout uint rays) {
     }
 
     ViewportData view = worldView();
-    float4 front = glassVisibility.Load(int3(pixel, 0));
     SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
     float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
-    SdfMeshHit hit = (SdfMeshHit)0;
+    float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
+    SdfMeshHit hit;
+    float t;
 
-    if ((front.y < 1.0) || (front.x >= opaque) || !sdfMeshResolveHit(((uint)front.y - 1u), (uint)front.z, hit)) {
+    if (!sdfGlassFrontAt(sdfGlassSumWord(slot, sdfGlassTilePlace(pixel)), view.position.xyz, rayDirection, opaque, hit, t) || (t >= opaque)) {
         return none;
     }
 
-    float t = front.x;
-    float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
     float3 surfacePoint = (view.position.xyz + (rayDirection * t));
     float3 face;
     float curvature;
@@ -88,7 +89,12 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint capacity = sdfGlassTileCapacity(words);
     uint tile = sdfGlassTilesRW[sdfGlassTileListWord(capacity, (pushedIndex.index + group.x))];
 
-    if (tile >= capacity) {
+    uint slot;
+
+    // A tile the pool held no slot for has no sums, so no front face, and the shading shades none of its pixels. Its cells
+    // keep an earlier frame's records, as an unlisted tile's do; a neighbour's pixel weighs one only where it lies on that
+    // pixel's own face (sdfViewsScreenRead).
+    if ((tile >= capacity) || !sdfGlassSlotOf(sdfGlassTilesRW[sdfGlassTileSlotWord(capacity, tile)], slot)) {
         return;
     }
 
@@ -107,7 +113,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
 
         // The cell's representative this frame, or its last pixel along an axis the extent cuts short.
         uint2 pixel = min(((cell * cellEdge) + phase), (extent - 1u));
-        uint4 record = sdfGlassReflectionTrace(pixel, extent, rays);
+        uint4 record = sdfGlassReflectionTrace(pixel, slot, extent, rays);
         uint word = (4u * sdfViewsReflectionCell(cell, 0u, cellEdge));
 
         sdfGlassReflectionsRW[word] = record.x;

@@ -220,20 +220,23 @@ public sealed class VulkanGpuFramebuffer : IGpuFramebuffer {
     /// <inheritdoc/>
     public uint Width { get; }
 
-    /// <summary>Creates a framebuffer over images that match the render pass (<see cref="GpuFramebuffers.Validate"/>).</summary>
+    /// <summary>Creates a framebuffer over images that match the render pass (<see cref="GpuFramebuffers.Validate"/>),
+    /// or one of a pass with no attachment at its stated extent, which binds no view.</summary>
     /// <param name="framebufferSetApi">The API that creates and destroys the framebuffer.</param>
     /// <param name="renderPass">The render pass.</param>
     /// <param name="colors">One image per color attachment, in order.</param>
     /// <param name="depth">The depth image, or <see langword="null"/>.</param>
+    /// <param name="extent">The extent of a pass with no attachment, or <see langword="null"/> for any other.</param>
     /// <returns>The framebuffer, owned by the caller.</returns>
-    public static VulkanGpuFramebuffer Create(IVulkanFramebufferSetApi framebufferSetApi, VulkanGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) {
+    public static VulkanGpuFramebuffer Create(IVulkanFramebufferSetApi framebufferSetApi, VulkanGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent = null) {
         ArgumentNullException.ThrowIfNull(framebufferSetApi);
         ArgumentNullException.ThrowIfNull(renderPass);
 
         var (width, height) = GpuFramebuffers.Validate(
             colors: colors,
             depth: depth,
-            description: renderPass.Description
+            description: renderPass.Description,
+            stated: extent
         );
         var views = colors.Select(selector: static image => image.ImageViewHandle).ToList();
 
@@ -295,10 +298,11 @@ public sealed class VulkanGpuRenderPassFactory(IVulkanDeviceContext deviceContex
         return renderPass;
     }
     /// <inheritdoc/>
-    public IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) =>
+    public IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent = null) =>
         VulkanGpuFramebuffer.Create(
             colors: colors,
             depth: depth,
+            extent: extent,
             framebufferSetApi: framebufferSetApi,
             renderPass: ((VulkanGpuRenderPass)renderPass)
         );

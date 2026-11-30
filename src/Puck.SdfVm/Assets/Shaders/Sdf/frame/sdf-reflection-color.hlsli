@@ -9,6 +9,7 @@
 #ifndef FRAME_SDF_REFLECTION_COLOR_HLSLI
 #define FRAME_SDF_REFLECTION_COLOR_HLSLI
 #include "sdf-reflection-depth.hlsli"
+#include "Shared/half-code.hlsli"
 
 #if SDF_REFLECTION_COLOR_LEVELS > 5
 #error One group of the prefilter, 8x8 invocations of level two, reduces a 32 by 32 block to every level.
@@ -21,12 +22,6 @@
 #define sdfReflectionColorBuffer sdfReflectionColor
 #endif
 
-uint2 sdfReflectColorPack(float4 color) {
-    return uint2((f32tof16(color.r) | (f32tof16(color.g) << 16u)), (f32tof16(color.b) | (f32tof16(color.a) << 16u)));
-}
-float4 sdfReflectColorUnpack(uint2 words) {
-    return float4(f16tof32(words.x), f16tof32(words.x >> 16u), f16tof32(words.y), f16tof32(words.y >> 16u));
-}
 // The first word of a level's texel, from the level's base texel (sdfReflectDepthBaseOf over the history's extent).
 uint sdfReflectColorWord(uint base, uint2 dims, uint level, uint2 texel) {
     return (2u * sdfReflectDepthWord(base, dims, level, texel));
@@ -34,7 +29,7 @@ uint sdfReflectColorWord(uint base, uint2 dims, uint level, uint2 texel) {
 float4 sdfReflectColorTexel(uint base, uint2 dims, uint level, uint2 texel) {
     uint word = sdfReflectColorWord(base, dims, level, texel);
 
-    return sdfReflectColorUnpack(uint2(sdfReflectionColorBuffer[word], sdfReflectionColorBuffer[word + 1u]));
+    return puckUnpackHalf4(uint2(sdfReflectionColorBuffer[word], sdfReflectionColorBuffer[word + 1u]));
 }
 // The uniform cubic B-spline's four weights at a fraction `f` past the second of four texels, which sum to one.
 float4 sdfReflectSplineWeights(float f) {

@@ -583,8 +583,8 @@ read them as unknown.
 
 ### Option 3 as built
 
-**What landed.** A pixel shades several glass interfaces: the glass target's
-nearest front face and the faces after it in the glass sums' layer list, the
+**What landed.** A pixel shades several glass interfaces: the faces in the
+glass sums' layer list, the first of them the nearest front face, the
 nearest `SdfWorldPackage.GlassLayers` front faces in distance order, which the
 raster keeps by 64-bit atomic maximum whatever its order
 ([the handbook's layer list](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)).
@@ -617,7 +617,8 @@ and a seed), motion as generic authored primitives (a flow vector or the W2
 field row, gravity, drag, a collision response against a sampled brick, age,
 size and colour over age), and a draw of instanced quads through the mesh
 vertex stage's counted indirect draw and a fragment of its own, split by the
-glass target's front-face depth. The brick is derived from the bake's lattices
+nearest glass front face's distance (`sdfGlassFrontDistance`, the layer list's
+first entry). The brick is derived from the bake's lattices
 for the region's static draws, never a second bake; the step's length is
 bounded by the brick's cell. The standard authors `impactSplash`;
 `impactSpray` stays the cloud volume.
@@ -629,7 +630,7 @@ with the seed hashed per particle (`sdfPcg3d`) and no wall clock; the pool
 lives in `Puck.SdfVm` with no path into the state mirror, as the volumes do.
 
 **Reuse, no second mechanism.** The mesh vertex stage and counted indirect
-draw; the glass target for the split; `SdfPaintShape` and `evaluateShape`;
+draw; the glass front face's distance for the split; `SdfPaintShape` and `evaluateShape`;
 the volumes' per-frame table packing (`PackVolumes`); `sdfSampledRegion` for
 the brick's read; `GpuRegion` for the pool's buffers; the residency's byte
 budget for capacity.

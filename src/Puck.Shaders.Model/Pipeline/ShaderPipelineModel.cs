@@ -300,6 +300,8 @@ public readonly record struct ShaderPipelineStorageCounts(uint Width, uint Heigh
     public ulong DynamicTransforms { get; init; }
     /// <summary>Gets the words of one instance mask, which the host derives from its instances.</summary>
     public ulong InstanceMaskWords { get; init; }
+    /// <summary>Gets the slots of the glass pool: the render grid's tiles the view's glass can cover, with headroom.</summary>
+    public ulong GlassTiles { get; init; }
 
     /// <summary>Returns the units a basis counts.</summary>
     /// <param name="basis">The basis.</param>
@@ -315,6 +317,7 @@ public readonly record struct ShaderPipelineStorageCounts(uint Width, uint Heigh
         ShaderPipelineCountBasis.Viewports => Viewports,
         ShaderPipelineCountBasis.DynamicTransforms => DynamicTransforms,
         ShaderPipelineCountBasis.InstanceMaskWords => InstanceMaskWords,
+        ShaderPipelineCountBasis.GlassTiles => GlassTiles,
         _ => throw new ArgumentOutOfRangeException(
             actualValue: basis,
             message: "Unknown count basis.",
@@ -322,7 +325,11 @@ public readonly record struct ShaderPipelineStorageCounts(uint Width, uint Heigh
         ),
     };
 
-    private static ulong Tiles(uint width, uint height) =>
+    /// <summary>Returns the tiles of an extent: <see cref="TileEdge"/> pixels a side, each axis rounded up.</summary>
+    /// <param name="width">The pixels across the extent.</param>
+    /// <param name="height">The pixels down the extent.</param>
+    /// <returns>The tiles, zero for an empty extent.</returns>
+    public static ulong Tiles(uint width, uint height) =>
         (((ulong)width).CeilingDivide(divisor: TileEdge) * ((ulong)height).CeilingDivide(divisor: TileEdge));
 }
 /// <summary>How a compute or package pass chooses its workgroup counts.</summary>

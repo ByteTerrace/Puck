@@ -52,7 +52,7 @@ public static class WorldHostCommand {
         try {
             Console.WriteLine(value: $"{Verb}: publishing the CLI self-contained for {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}.");
             _ = CliProcess.RunCheckedAsync(
-                arguments: ["publish", CliOptions.NoNodeReuse, "-m:2", "--disable-build-servers", Path.Combine(path1: repository, path2: "src/Puck.Cli/Puck.Cli.csproj"), "-c", "Release", "--nologo",
+                arguments: [.. CliProjectBuild.Arguments(project: Path.Combine(path1: repository, path2: "src/Puck.Cli/Puck.Cli.csproj"), publish: true),
                     "-p:PuckSelfContained=true", "-p:DebugType=none", "-p:PublishDocumentationFile=false", "-p:PublishReferencesDocumentationFiles=false", "-o", output],
                 fileName: "dotnet",
                 timeout: WorldPlayerCommand.BuildTimeout,

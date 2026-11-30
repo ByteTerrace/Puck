@@ -492,7 +492,7 @@ public static partial class SdfWorldPackage {
     /// frame.</summary>
     public static IReadOnlyList<ShaderInterfaceMember> BakeValues { get; } = [
         Value(name: InstanceMaskWordCount, type: ShaderValueType.Uint),
-        ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (MeshBakeBatch * MeshBakeLatticeRows), name: MeshBakeLattices, type: ShaderValueType.Float4),
+        ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (MeshBakeBatch * MeshBakeLatticeRows), name: MeshBakeLattices, type: ShaderValueType.Uint4),
         Value(name: MeshBakeCount, type: ShaderValueType.Uint),
         ShaderWorkCounters.RowMember,
         ShaderWorkCounters.DetailRowMember,
@@ -573,6 +573,9 @@ public static partial class SdfWorldPackage {
         Written(element: ShaderValueType.Uint, name: ReflectionDepthWritten),
         Written(element: ShaderValueType.Uint, name: ReflectionColorWritten),
         Written(element: ShaderValueType.Uint, name: FieldColorsWritten),
+        // The glass probe lookup's nearest glass faces: the sums' layer lists, through the tiles' slot words.
+        Read(element: ShaderValueType.Uint, name: GlassSums),
+        Read(element: ShaderValueType.Uint, name: GlassTiles),
         .. Tables,
     ];
     /// <summary>Gets the fragment a native view runs as: one view's dispatch set, its scratch retained and counted, its

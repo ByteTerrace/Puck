@@ -368,6 +368,11 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     var runsAsPlayer = Puck.Launcher.Release.PlayerBuildLayout.ProcessRunsAsPlayer();
 
     Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
+    // The code identities the world's load asks for first, the compiler's and the compiled world's, are worked out beside
+    // each other and beside the extensions' composition: after an edit to code they read, each walks its closure, and
+    // the walks share their images and names (CodeClosure.ModuleSet.Acquire) rather than running one after the other.
+    _ = Task.Run(action: Puck.World.Transpiler.WorldCompileSession.PrepareIdentity);
+    _ = Task.Run(function: static () => CompiledWorldChunks.Standard.EngineBuild);
     var caches = new WorldCacheRoots(
         compilations: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compilations") : Path.Join(path1: cacheRoot, path2: "compilations")),
         compiledWorlds: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compiled-worlds") : Path.Join(path1: cacheRoot, path2: "compiled-worlds")),
@@ -885,14 +890,17 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     ProcessClock.Mark(name: "services");
     // The Direct3D 12 device's bring-up (the driver's own, seconds on some adapters) needs no window, so it runs beside
     // the wiring and the render root's build rather than inside the presenter's activation, which waits for it if it is
-    // still under way. A failure here is the first use's to report: that use tries the bring-up again.
+    // still under way. The host's disposal waits for a bring-up under way (DirectXDeviceContext.Dispose takes its gate). A
+    // failure here is named at once, and the presenter's activation tries the bring-up again and fails the boot if it
+    // also fails.
     if (!hostSettings.Headless && hostSettings.HostsOnDirectX && (host.Services.GetService<IGpuDeviceContext>() is { } bootDevice)) {
         _ = Task.Run(action: () => {
             try {
-                bootDevice.Open();
-                ProcessClock.Mark(name: "device");
-            } catch (Exception) {
-                // The presenter's activation brings the device up again and reports why it cannot.
+                if (bootDevice.Open()) { ProcessClock.Mark(name: "device"); }
+            } catch (ObjectDisposedException) {
+                // The host ended before the bring-up began.
+            } catch (Exception exception) {
+                Console.Error.WriteLine(value: $"[world.host] the device's early bring-up failed, and the presenter tries again: {exception.GetType().Name}: {exception.Message}");
             }
         });
     }

@@ -393,12 +393,12 @@ neither on its route.
    in the recorder's `Record`, which reads frame state only the recording has
    (the overlay's composition of its HUD, the place pass's placements); the
    prediction holds in the steady state and a flip costs the consumers one frame.
-2. **Glass's forwarding needs no cross-node decision.** The glass shading pass
-   stands its lit image for the opaque one inside its own view's graph
-   (`SdfGlassRecorder.Record`); the view publishes `color`, which the display
-   pass writes every frame. The forwarding never reaches another node's binding,
-   so the reservation does not see it. A selection of `glassLit` as a view's
-   output is the one way it would, and the prediction covers it.
+2. **Glass needs no cross-node decision.** On a frame with no glass in view the
+   glass shading pass skips with the other glass passes (`SdfGlassRecorder.Skips`),
+   its outputs buffers that no reader binds on such a frame, inside its own view's
+   graph; the view publishes `color`, which the display pass writes every frame.
+   Nothing of the glass reaches another node's binding, so the reservation does
+   not see it.
 3. **A lighting source's classification is recorded as it records.** The sky
    environment and the screen emission record what their submission will carry
    (`SdfWorldTables.RecordSkyEnvironment`, `RecordScreenEmission`) and a view

@@ -91,7 +91,7 @@ void sdfReflectPrefilter(uint2 group, uint2 lane) {
         }
         if (fineCount > 0.0) {
             uint word = sdfReflectColorWord(sdfReflectDepthBaseOf(bases, 1u), dims, 1u, fine);
-            uint2 packed = sdfReflectColorPack(fineSum / fineCount);
+            uint2 packed = puckPackHalf4(fineSum / fineCount);
 
             sdfReflectionColorRW[word] = packed.x;
             sdfReflectionColorRW[word + 1u] = packed.y;
@@ -101,7 +101,7 @@ void sdfReflectPrefilter(uint2 group, uint2 lane) {
     }
     if (count > 0.0) {
         uint word = sdfReflectColorWord(sdfReflectDepthBaseOf(bases, 2u), dims, 2u, texel);
-        uint2 packed = sdfReflectColorPack(sum / count);
+        uint2 packed = puckPackHalf4(sum / count);
 
         sdfReflectionColorRW[word] = packed.x;
         sdfReflectionColorRW[word + 1u] = packed.y;
@@ -128,7 +128,7 @@ void sdfReflectPrefilter(uint2 group, uint2 lane) {
             sdfReflectColorCounts[at] = count;
             if (count > 0.0) {
                 uint word = sdfReflectColorWord(sdfReflectDepthBaseOf(bases, level), dims, level, (texel >> (level - 2u)));
-                uint2 packed = sdfReflectColorPack(sum / count);
+                uint2 packed = puckPackHalf4(sum / count);
 
                 sdfReflectionColorRW[word] = packed.x;
                 sdfReflectionColorRW[word + 1u] = packed.y;

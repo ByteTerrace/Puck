@@ -1,6 +1,8 @@
-// All glass crossings integrate optical depth up to the opaque hit. Front crossings visible to the camera
-// also write the interface target through a reversed-Z depth test. Use the triangle's authored outward winding
-// for entry and exit, since rasterizer facing follows backend viewport conventions.
+// All glass crossings integrate optical depth up to the opaque hit, and front crossings visible to the camera enter the
+// pixel's layer list, whose first entry is the nearest front face the later glass passes shade (frame/sdf-glass-front.hlsli).
+// The pass draws with no attachment: its one product is the glass sums and the tiles it claims slots for, so the stage
+// writes no target and no depth. Use the triangle's authored outward winding for entry and exit, since rasterizer facing
+// follows backend viewport conventions.
 #include "../isa/sdf-mesh.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-mesh.hlsli"
@@ -38,12 +40,7 @@ bool sdfGlassBeyondNear(uint record, ViewportData view) {
     return (nearest > ((nearPlane * 1.01) + 1.0e-3));
 }
 
-struct GlassFragment {
-    float4 target : SV_Target0;
-    float depth : SV_Depth;
-};
-
-GlassFragment PSMain(MeshRasterVertex input, uint primitive : SV_PrimitiveID) {
+void PSMain(MeshRasterVertex input, uint primitive : SV_PrimitiveID) {
     sdfStampFade(input.draw, uint2(input.position.xy));
     sdfMeshFormBandClip(input.draw, input.world);
     ViewportData view = worldView();
@@ -54,16 +51,12 @@ GlassFragment PSMain(MeshRasterVertex input, uint primitive : SV_PrimitiveID) {
     uint first = (3u * triangleIndex);
     float3 a = sdfMeshWorldPosition(record, first);
     bool front = (dot(cross((sdfMeshWorldPosition(record, (first + 1u)) - a), (sdfMeshWorldPosition(record, (first + 2u)) - a)), (input.world - view.position.xyz)) < 0.0);
-    bool counts = false;
 
     // Only a covered pixel addresses the per-pixel records and sums: a helper lane of a quad that straddles the grid's
-    // last row or column lies outside the grid, where its record is past the end of the buffers. A helper's outputs
-    // are discarded, so it needs neither.
+    // last row or column lies outside the grid, where its record is past the end of the buffers.
     if (!IsHelperLane()) {
         SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, passGroup.imageExtent));
         float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
-
-        counts = (t < opaque);
         float3 ray = cameraRayDirection(view, (float2(pixel) + 0.5) / float2(passGroup.imageExtent));
         float start = worldSurfaceNearDistance(view) / dot(ray, view.forward.xyz);
         int materialId = sdfMeshRasterMaterial(input.draw, triangleIndex);
@@ -76,11 +69,4 @@ GlassFragment PSMain(MeshRasterVertex input, uint primitive : SV_PrimitiveID) {
             materialId, input.draw, triangleIndex, relative);
     }
     puckCountFragmentWork(0u, 1u);
-
-    GlassFragment fragment;
-
-    fragment.target = float4(t, float(input.draw + 1u), float(triangleIndex), 0.0);
-    fragment.depth = ((front && counts) ? input.position.z : 0.0);
-
-    return fragment;
 }
