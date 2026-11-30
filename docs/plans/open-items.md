@@ -45,6 +45,174 @@ lanes, [the release](#the-release), the
 [tooling caveats](#tooling-caveats) and the
 [open owner calls](#owner-decisions).
 
+### Start here: the latest hand-off
+
+This subsection is the newest state. Where it and the older text below
+disagree, this one holds.
+
+**Focus** (the owner's rulings, AGENTS.md):
+- The CPU, GPU and memory foundation: engine flaws and performance, together
+  with the avatar modules and the state solvers.
+- Visual flaws are engine flaws. The small labs are cleaned first.
+- Proof runs on the gallery root and the labs, never on the debug world.
+
+Two rulings from the last session lead the queue below:
+
+- **Reliable measurement.** The owner: "ensure that our measurements aren't
+  noisy or corrupted by mistakes in our design/programming… Measurement
+  should be as reliable and predictable as possible."
+- **The gallery benchmark routes.** The owner: "you shouldn't have to
+  generate anything for these walkthroughs… boot a world and have your
+  benchmark walkthrough measure things properly."
+
+**Lanes on the lead machine** (AGENTS.md):
+- At most two Claude lanes and two non-Claude lanes at a time.
+- The non-Claude lanes go to Codex (Sol; never Astra) and Antigravity in turn.
+  Launch them with `.claude/scratch/codex-lane.sh` and `agy-lane.sh`
+  (`<lane> <worktree> <model> <effort>`), from a worktree the lead creates
+  under `.tmp/wt/`, with the brief at `<worktree>/.claude/scratch/brief.md`.
+- An Antigravity lane that has written no code after about 15 minutes is
+  stopped (the owner's direction: they can loop and burn tokens).
+- Fast-forward the main checkout to `lead/next` before launching any lane:
+  the session-start provenance hook names a mismatch, and lanes load the main
+  checkout's skills.
+
+**Where things stand.** The integration head is `lead/next`, pushed, with every
+lane's finished work merged. The gallery root, `worlds/debug/gallery-root.puck`,
+was read on each machine as follows.
+
+RTX 4070, 2560×1440, D3D12, warm:
+- **Settled:** about 11 ms of GPU work a frame at 85 % clock, 0 missed
+  refreshes in 600 frames. Per pass: views-filter 2.3, views 2.2,
+  surface 1.8, resolve 1.4, views-probes 1.1 ms.
+- **Moving between stations** (five `gallery.next` jumps with walking):
+  189 missed refreshes in 750 frames, worst frame 331 ms, 11 garbage
+  collections pausing 167 ms, produce max 158 ms.
+- **Boot:** first frame 12–19 s; lit 73–94 s, almost all of it waiting on
+  the probe worker.
+- **Device memory:** 2.7 GB held, 3.6 GB peak. Shadow layers about 370 MB
+  (three of 101 MB plus a 67 MB spare). Screen-size targets about 650 MB.
+  Probe hit cache 143 MB, program 138 MB, mesh region 216 MB.
+
+RTX 2060, 1920×1080, developer build:
+- **Settled:** 95 missed refreshes in 600 frames, from probe and bake jobs
+  overrunning their service deadline (29–36 ms fences).
+- **At the glass:** half rate, GPU-bound, 1.77M glass triangles all at
+  collapse level 0.
+- **`views` grows over a D3D12 session:** about 2 ms at the settled spawn,
+  then 50–65 ms at the same spawn about 20 minutes later. Fresh Vulkan reads
+  6.8 ms. Not explained.
+- **Shading-program specializations recompile on every boot** on a warm
+  store, 37–157 s each, and cel+ink compiles twice under two identities.
+  Lit at 365 s on D3D12.
+- **Vulkan's first frame waits 172 s** for the glass, sky-environment,
+  bloom and display pipelines.
+
+Steam Machine, RADV, 2560×1440:
+- **Settled:** 15.1 ms busy against the 22.2 ms (45 FPS) bar. views,
+  views-filter and views-probes are 9.2 ms of it.
+- **The primitives station collapses** (frames to 1.3 s) while its bake runs.
+  Thread priorities do nothing on Linux, so twelve bake threads starve the
+  frame thread.
+- **No device profile exists for that adapter**, so there is no memory bar
+  to read against.
+
+**The queue**, ranked:
+
+1. **Measurement reliability.** Every instrument gives a reading you can
+   trust, or says why it can't:
+   - Every figure in a windowed report belongs to its window. `host.frames`
+     prints a since-boot "service ran past its deadline" maximum right after
+     a reset.
+   - One shared `settled` answer stamps each timing, capture and benchmark
+     reading `settled` or `partial(<what is still moving>)`. That answer
+     covers bakes done, all landed, lighting settled, programs specialized
+     and the GPU clock.
+   - Per-residency ledgers: the `world.cadence` ledger is process-wide, so
+     laws move each other's counts.
+   - Frame-counted, not host-timed, law rigs.
+   - A probe readout picks the probe by its weight at the named receiver.
+   - `gpu-timing` says which figure is per submission and which per frame.
+   - The rule goes into the verification skill: a reading names its window
+     and settled state.
+2. **The gallery benchmark routes**, on the existing route machinery
+   (`world.benchmark`, `puck benchmark --route`, the standard's `walker`
+   seat program, `worlds/debug/benchmark-route.puck` as the model). The
+   gallery root imports no route today, so every walkthrough is driven by hand.
+   - `gallery`, a few minutes: in through the entrance, each floor walked end
+     to end, up by lift or stairs, until every wing is covered (the lab wing,
+     the glass, the painting wing, the stations).
+   - `gallery-quick`, about a minute: short chapters, each spawned at a
+     stress area, since a chapter starts at a declared spawn and faster than
+     real time is refused.
+   - The gallery root joins the standing `puck benchmark` set while it is the
+     main test.
+3. **Station-arrival hitches:** capture, prepare and pack spikes and
+   collections on arrival, on the 4070 and the Steam Machine both. Take a
+   .NET trace on the new route. Look for large-object allocations and
+   per-arrival rebuilds.
+4. **`views` growing over a session on the 2060** (above): read it every few
+   minutes on a fresh D3D12 boot, then take a PIX capture.
+5. **Specialization and pipeline caching:**
+   - Key compiled specializations by program identity so a warm store reuses
+     them, and find why cel+ink has two identities.
+   - Build the Vulkan frame-critical pipelines first, so the first frame
+     doesn't wait on glass and bloom.
+6. **The views chain**, the largest GPU cost on every machine. Look for the
+   structural answer: views-probes at a lower rate or resolution, reused
+   while its inputs stand; shading only the tiles moved draws cover on a
+   moved-only frame.
+7. **Memory:**
+   - One resident bake per look shared across bodies: eight bodies each hold
+     the four Moth looks, `forms-dormant-bytes` 145 MB. Key the bake by
+     content, and land dormant looks from the store.
+   - Then the shadow layers and the screen-size targets on the 4070 (above).
+8. **Glass draws at collapse level 0 only** (1.77M triangles): give glass the
+   opaque draws' level selection.
+9. **Background GPU-work overruns:** probe and bake jobs past their service
+   deadline. The probe commit and trace now record a fixed number of
+   dispatches. If the overrun label then names `structure-bottoms`, bound
+   bottoms per job by host cost (`SdfMeshProbeGpuWork.Rays.cs`).
+10. **Idle media:** a lane gain of 0 scales emission and extinction both, so
+    an idle jetpack plume is absent and its words stand.
+11. **Lighting laws:** 26 `SdfMeshIrradianceLawTests` failures. The RTX 2060
+    session was partway through splitting them:
+    - Reflection breaks: `WindowLow`'s arity, `Layout.Of`, `RefreshLighting`.
+    - A stale budget law: the 8192 arrival batch against 1–500.
+    - Its own relight changes: the `Trace` helper waits on `!Settling`,
+      which no longer waits on the history fill.
+12. **The light lab's corner leak at medium:** first, a probe strictly behind
+    the receiver's offset tangent plane weighs zero when any probe in front
+    carries weight; then probe classification. Check at the corner pin and
+    at a pillar silhouette, at both qualities.
+13. **On the Steam Machine**, in order:
+    - Linux thread priorities through one priority enum in the platform
+      layer (lower background work; raise nothing past what needs no
+      privilege).
+    - A bounded `world.slice.live` field dispatch.
+    - Its device profile.
+    - The instance-level field walk.
+
+**Verification debts** (merged but not run in a World):
+- **Probe jobs, Shapes lab, D3D12 and Vulkan with debug layers:** the
+  overrun label names its job kind, and the commit and hit-cache copies are
+  now compute writes with compute barriers.
+- **Views with different shadow layers:** a caster moving in one view's near
+  layer leaves another view standing.
+- **Climbing lab, settled:** `pose.displacements` near zero and the posed
+  line reaching `buffers=1`. The net mirror now holds an endpoint when both
+  ticks agree.
+- **Moth lab:** one `tables.meshIrradiance` move when the history fill ends.
+- **An off-view caster's shadow sweeping the floor** leaves no ghost.
+
+**Open owner calls:**
+- Whether to restart the paused Antigravity crease lane (its work is in
+  `.tmp/wt/agy-crease`).
+- Whether to file the Mesa ACO spill bug upstream. SPIR-V now compiles at
+  `-O0`, which avoids it.
+- Whether a skinned creature should exercise the skinning path, which nothing
+  at runtime uses.
+
 - **The aim is structural change** (the owner's ruling, AGENTS.md "Change is
   the default"). A system whose shape is the limit is replaced, not tuned.
 - **The order** (the owner's rule): first the bounds that keep the
