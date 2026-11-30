@@ -101,7 +101,8 @@ public sealed partial class WorldTick {
 
 
 
-    /// <summary>Describes every placement row as one reader's disclosure deals it: its prototype, resolved transform,
+    /// <summary>Describes every placement row as one reader's disclosure deals it: its prototype, resolved position and yaw,
+    /// authored scale or scale binding,
     /// parent, facets, and — for a dealt template — the row it deals from with the children present against the row's
     /// capacity, or — for a dealt child — the template that dealt it.</summary>
     /// <param name="view">The reader's view of this server's state; a dealt child read from a cell it withholds is
@@ -123,7 +124,7 @@ public sealed partial class WorldTick {
             );
             var line = string.Create(
                 provider: CultureInfo.InvariantCulture,
-                handler: $"'{placement.Id}' prototype={placement.ShownPrototypeId} at ({frame.Position.X:0.##}, {frame.Position.Y:0.##}, {frame.Position.Z:0.##}) yaw {frame.YawDegrees:0.#} scale {placement.Scale:0.##}"
+                handler: $"'{placement.Id}' prototype={placement.ShownPrototypeId} at ({frame.Position.X:0.##}, {frame.Position.Y:0.##}, {frame.Position.Z:0.##}) yaw {frame.YawDegrees:0.#} scale {placement.Scale.Reference ?? placement.Scale.Value.ToString("G", CultureInfo.InvariantCulture)}"
             );
 
             if (placement.Parent is { } parent) {

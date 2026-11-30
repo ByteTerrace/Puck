@@ -642,9 +642,6 @@ and is reached through a portal on level 3 of the gallery:
   2. **Then the loop**, which the debug world started (`worlds/debug/water*.puck`,
      the source to port from): melt feeds the fall, the fall feeds evaporation,
      evaporation feeds the weather.
-- **The lifts become viewing lifts:** integrated into the east wall, so riders
-  see out to the peak and the waterfall as well as into the hall. Today they
-  stand against solid wall cores, and that view needs glass on both sides.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its

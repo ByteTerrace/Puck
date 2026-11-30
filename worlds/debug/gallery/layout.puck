@@ -262,8 +262,7 @@ let archXs = map(range(0, 7), i => (15 + ((2 * archSpan) * i)))
 // balcony on every level, from the hall's floor to level 3. The shaft fills the bay between its two piers' feet
 // (`liftShaftHalf` either side of the bay's centre) and reaches `liftShaftBack` behind the car's centre; the car's
 // centre stands `liftCarFromEdge` in from the edge, so its platform's front lies a few centimetres short of the landing's
-// sill. The east wall steps forward to meet each shaft's side as a core `liftShaftDeep` deep (`liftCoreBox`), so a shaft
-// stands flush against the building on two sides: the balcony edge its doors open onto and the core beside it.
+// sill. The shaft runs east to the facade through a matching opening, with glazing on that face and toward the nave.
 // Each row is a car: `key` its cells' key in the lift's rows (gallery.puck), `edge` and `out` the balcony edge it
 // opens onto and the way out across it (+1 north, -1 south), and `yaw` the car's turn, which faces its door out.
 // Riding to level 1 shrinks a rider and riding away grows it back: each shaft is a stretch of level 1's size field
@@ -279,15 +278,15 @@ let galleryLifts = [
   { id: "south", key: 1, x: bayX(liftBay), z: (naveSouth + liftCarFromEdge), edge: naveSouth, out: -1, yaw: 0 }
 ]
 function liftPoint(car, p) = [(car.x - (car.out * p[0])), p[1], (car.z - (car.out * p[2]))]
-// A shaft's plan rectangle, the size field's zone over it.
+// The facade in the car's frame. The north and south landings face opposite ways.
+function liftFacadeX(car) = ((0 - car.out) * (galleryWidth - car.x))
+// The shaft's footprint defines the east wall opening and the size field above it.
 function liftShaftBox(car) = {
   x0: (car.x - liftShaftHalf)
-  x1: (car.x + liftShaftHalf)
-  z0: minimum(liftPoint(car, [0, 0, (0 - liftCarFromEdge)])[2], liftPoint(car, [0, 0, liftShaftBack])[2])
-  z1: maximum(liftPoint(car, [0, 0, (0 - liftCarFromEdge)])[2], liftPoint(car, [0, 0, liftShaftBack])[2])
+  x1: galleryWidth
+  z0: minimum(car.edge, (car.edge - (car.out * liftShaftDeep)))
+  z1: maximum(car.edge, (car.edge - (car.out * liftShaftDeep)))
 }
-// A shaft's core: the plan rectangle between its side and the east wall, as deep as the shaft.
-function liftCoreBox(car) = (liftShaftBox(car) with { x0: (car.x + liftShaftHalf), x1: galleryEast })
 // The controls' hooks: one control point a car and landing, where a lift's panel stands and a press calls the car
 // there. Each is in the car's own frame beside its landing door, on the shaft's front facing the landing, at
 // `liftPanelHeight` over the floor: `at` its plan point, `yaw` the way it faces, and `reach` the box before it a body

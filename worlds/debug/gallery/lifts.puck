@@ -1,5 +1,5 @@
-// The gallery's two glass lifts (gallery.md, "The lifts"): a glass shaft in the nave's last arcade bay against each
-// balcony edge, a car in it that rides between the four levels, the landings' CALL plates, doors and displays, and the
+// The gallery's two viewing lifts (gallery.md, "The lifts"): a glass shaft in the east facade at each balcony edge,
+// a car in it that rides between the four levels, the landings' CALL plates, doors and displays, and the
 // rules that run both cars. A module library: `galleryLifts(frame)` stands them in the frame the building stands in, and
 // building.puck expands it on a floor that enables `lifts`.
 //
@@ -66,8 +66,8 @@ template liftButtonFace() {
 // `lift-ride-<id>` poses it at cell `liftAt` of its shaft's box topology (`liftShaft-<id>`), a column of 1/16 m layers
 // read in the building's frame, so the car climbs exactly 1/16 m a tick (1.875 m/s at 30 Hz) and stops exactly at each
 // floor (level k is cell 72k). The car's body root rides 2.25 m over its floor, clear of the platform and ceiling it
-// carries, so its own collider never meets its own platform. Each car stands turned so the cab's own front, its door,
-// faces its balcony and its glazed back looks across the nave.
+// carries, so its own collider never meets its own platform. The cab's door faces its balcony. The two side panes
+// frame the east view and the length of the nave.
 //
 // The input panel works as a real lift does, all of it state and rules. A call at a landing (its CALL button) lights in
 // `liftHallOf<car>[level]`, a floor button in the car in `liftCarCallOf<car>[level]`, and a button's placement shows its
@@ -342,9 +342,7 @@ template galleryLifts(frame) {
       }
     }
 
-    // The cab, an attached solid placement in the same foot frame as its platform: glass on its back and sides between
-    // four teal posts, so a ride looks out through the tower, under a teal ceiling whose whole underside is the car's
-    // lamp; a brass handrail down each side and the teal rail across the back that carries the six buttons.
+    // The glazed cab rides in the platform's foot frame. Brass handrails join the corner posts below the side views.
     prototype "lift-car" {
       document {
         name: "lift-car"
@@ -364,7 +362,7 @@ template galleryLifts(frame) {
           shape Box $"rail-{side}" {
             material: shellBrass
             position [(side * -1.24), 1, 0]
-            scale [0.03, 0.03, 1.3]
+            scale [0.03, 0.03, 1.49]
           }
           for end in [-1, 1] {
             shape Box $"post-{side}-{end}" {
@@ -593,8 +591,7 @@ template galleryLifts(frame) {
   }
 
   placements {
-    // The lifts' shafts, each its own creation turned with its car so its front faces its landings and its open side the
-    // hall (shell.puck's `gallery-lift-shaft-<id>`).
+    // Each shaft turns with its car so its front meets the landings and its facade glazing meets the east wall.
     for car in galleryLifts {
       placement $"gallery-lift-shaft-{car.id}" {
         prototype: $"gallery-lift-shaft-{car.id}"

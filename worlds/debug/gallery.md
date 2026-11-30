@@ -103,12 +103,12 @@ at `gallerySite`.
   z 36.85 +-------------------------------------------------------------------+
           | (@) |  north aisle (level 0) and north gallery (1 to 3)     | Z  |
           | NW  |  displays                                             | NE |
-  z 29    |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]#o-|
+  z 29    |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]Go-|
           |  bridge |                                                     W |
   ======> |  on     |   NAVE: a void from level 0's floor to the skylights,  C |
  entrance |  1 to 3 |   the tree at its centre, the climbing wall (C) on     C |
   ======> |         |   the east wall between its tall bays (W)              W |
-  z  7.8  |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]#o-|
+  z  7.8  |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]Go-|
           | Z  |  west hall          |  painting wing (level 0)        | (@) |
           | SW |                     |  board game room (2)            | SE  |
   z  0    +----+---------------------+---------------------------------+-----+
@@ -116,9 +116,9 @@ at `gallerySite`.
 ```
 
 `Z` is a switchback stair and `(@)` a spiral stair, one in each corner of the
-aisles; `L` a lift's glass shaft in the last arcade bay, its door onto the
-balcony edge, and `#` the core the east wall steps forward as beside it; `C` the
-climbing wall and `W` a tall window bay either side of it.
+aisles. `L` marks a lift and `G` its glazing in the east facade. Its doors open
+onto the balcony edge. `C` marks the climbing wall and `W` the tall windows on
+either side.
 
 | What | Where | Size |
 |---|---|---|
@@ -128,7 +128,7 @@ climbing wall and `W` a tall window bay either side of it.
 | Arcades | piers every 5 m, 0.4 m behind each balcony edge | a branched pier on every level, 4.2 m tall, one wide bay between each pair |
 | Balcony edges | round the nave's void on levels 1 to 3 | level 1: a toy lattice from floor to fascia ([the lattice](#the-lattice)); levels 2 and 3: glass balustrade, brass rail 1.1 m up, one run a bay from pier foot to pier foot and one across the bridge ([the balustrades](#the-balustrades)). A doorway opens each bay where [the central tree](#the-central-tree)'s branches land on levels 2 and 3; the lifts' shafts close the last bay of each edge |
 | Stairs | one in each corner of the aisles, in the end bays (0 and 12), every one serving every storey: switchbacks south-west and north-east, spirals south-east and north-west, so the plan reads the same turned half round | eighteen 0.25 m risers a storey, but for the two storeys either side of level 1, whose risers grow finer toward it (see "The size of level 1"). Both forms fill 4 by 4 tiles (5 by 5 m) and arrive on the aisle's tile row in front of the arcade, clear of its end pier. A switchback has two 2.4 m flights of eight 0.47 m treads either side of a spine and a 1.25 m half landing against the long wall. A spiral climbs one turn a storey round a 0.5 m newel, its treads 0.52 m deep 1.5 m out; each floor rails its well but where the stair arrives |
-| Lifts | two glass shafts in the nave's last arcade bay (`galleryLifts`), one against each balcony edge, filling the bay between its piers' feet, each flush against the core the east wall steps forward as beside it (`liftCoreBox`) | shaft 3.75 by 3.75 m, car 2.8 by 3.1 m, landing door 1.8 m wide in the shaft's front on every level; core 1.25 m thick, as deep as the shaft |
+| Lifts | two glazed shafts (`galleryLifts`), one at each balcony edge where the last arcade bay meets the east facade | the shaft fills the east wall opening and the car boards through a landing door at every level |
 | Entrance | x -3.75 in the west wall, across the nave's middle five tiles | 6.25 m wide, 3.4 m high under the bridge, a teal portal and a lettered canopy on two columns over the west forecourt |
 | Projecting wing | x 12.8 to 63.1, levels 2 and 3, 4 m south of the wall | on seven arches 7.5 m apart over the south forecourt |
 | Terrace | x -3.75 to 12.8, z 0 to 7.5, off level 3 | the roof of the west wing's south aisle; the south-west stair arrives on it inside a guarded well. Its north wall stands on the south arcade's line, a doorway to the bridge in the middle of each of the arcade's first two bays, and its east wall holds one to the south gallery |
@@ -265,21 +265,17 @@ from just inside it.
 
 ## The lifts
 
-Two glass lifts stand at the nave's east end either side of the climbing wall,
-each in a glass shaft in the last arcade bay against a balcony edge
-(layout.puck's `galleryLifts`), its car's door and its landings' doors facing
-the balcony, so every level's landing opens onto that edge's balcony: on level
-0 into the aisle before the north-east (or south-east) stair, on level 1 through
-the toybox's lattice line, on levels 2 and 3 through the balustrade's line. The
-shaft is teal posts, ring beams at each floor and glass from the floor to the
-ceiling on its back and on the side toward the hall, so a rider sees the whole
-hall and an observer sees the car and the rider in it. Its other side stands
-flush against a core: the east wall steps forward beside each shaft, from the
-shaft's side to the wall and as deep as the shaft, in each storey's own wall
-finish (layout.puck's `liftCoreBox`, shell.puck's `shellWalls`), so no slot
-lies between a shaft and the building. Each car is the hall's lift mechanism,
-one set of rules over both cars ([shapes.md](shapes.md) gives the panel and the
-queue).
+The viewing lifts flank the climbing wall in the east facade. A rider can
+look west down the nave or east toward the planned peak and waterfall, with
+the brass handrails below the side windows. Teal posts and floor beams frame
+each shaft's glass. The cream facade bands stop at the shaft posts.
+[Water feature views](../../docs/game/art/water-feature-pack/README.md#views-from-the-gallery)
+
+The cars board from the same balcony edge at every level. At ground level
+that edge is the aisle before the corner stairs. Above it, the shaft's glazed
+front and its wing continue the balcony guard to the adjacent pier. The
+landing door opens through that guard when the car is there. Both cars use
+the same set of lift rules. [Controls and queue](shapes.md)
 
 Riding to level 1 shrinks a rider and riding away grows it back: each shaft is a
 stretch of level 1's size field ("The size of level 1", below), so the car's
@@ -730,10 +726,9 @@ sage pad at its foot. It answers the tree pack's
 [climbing pier](../../docs/game/art/gallery-tree-pack/07-climbing-pier.png),
 grown from a bouldering face into a climb of the whole hall.
 
-The end wall is five parts across the nave that never overlap: a glass lift in
-each corner against its core, the wall in the middle, and between each lift and
-the wall one tall bay, clear glass on levels 0 and 1 and stained glass on
-levels 2 and 3.
+The end wall holds the climb in the middle and a glazed lift shaft in each
+corner. One tall window bay stands between the climb and each lift, with clear
+glass on levels 0 and 1 and stained glass on levels 2 and 3.
 
 | Part | What it is | Size |
 |---|---|---|
@@ -1019,9 +1014,9 @@ game stations, since the debug world stands its own station) and
 into one flag a module, and brings with a module what it rests on: the toybox's
 decks with the rentals or the time puzzles, the size field with the little house,
 and the rentals and the nets with the time puzzles. The shell itself follows the
-flags where a module changes it: a level-1 edge with no nets is railed, a bay no
-lift shaft closes is railed, the east wall steps forward as a core beside each
-lift's shaft, and a branch landing with no tree is netted or railed.
+flags where a module changes it. A level-1 edge with no nets is railed, a lift
+shaft fills its opening in the east wall and guards its landing, and a branch
+landing with no tree is netted or railed.
 
 [`gallery/gallery.puck`](gallery/gallery.puck) is the debug world's composition:
 the building at `galleryFrame` with `galleryFloorsDebug`, imported by
