@@ -113,7 +113,7 @@ How a climb runs, tick by tick:
 
 The authored ability, `climbAction` in `worlds/standard/player/actions.puck`: the `climb` row (walls from 60 to 120
 degrees), the `stamina` register, the `winded` lock an emptied wheel sets until it has refilled, the leap on the jump
-channel, letting go on the run channel with the `climbRest` timer, the mantle and the corner. `staminaRestore()` is
+channel, letting go on the context button with the `climbRest` timer, the mantle and the corner. `staminaRestore()` is
 the restore an avatar's ground and fall rows author, and `staminaGauge()` the wheel on screen. Every number is a
 template parameter; the Moth's import (`worlds/debug/avatars/moth/contract.puck`) takes the defaults. Her rig raises her
 arms to the wall and plants palms and toes in turn on the `climb` driver's cycle: a hand and the opposite foot hold
@@ -123,7 +123,11 @@ effectors in `worlds/debug/avatars/moth/suits.puck`).
 The controls follow from the mechanisms, with no rule of their own. The row faces her into the wall and owns her
 heading there, and the chase camera's `faceFrame: Body` reads her stick in her own frame while she holds a face, so
 W or the stick pushed forward climbs, back descends and sideways traverses, wherever the camera has been turned.
-Space leaps the way she is moving. Left Shift lets go.
+Space leaps the way she is moving: a short lunge along the face that costs stamina and ends back on the hold. The
+context button, the one that engages and leaves a terminal, disengages the face. Run is the kit's held pace
+(`speed.held`), which scales her walk, her flight and her climb alike, and it neither blocks a take nor releases a hold.
+The pad has no key for the context button on foot, so a keyboard player has no let-go key yet; she can pull the stick
+away to descend, or drop at the bottom.
 
 The camera is the standard chase camera's wall framing (`chaseCamera(wall: wallFraming())` in
 `worlds/standard/camera.puck`): each clearance case blends its ground framing with a framing that stands further back

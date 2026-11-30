@@ -13,7 +13,7 @@
 //   deep      no step ended a contact solve still pushing as deep as the walker's contact skin
 //
 // and the least stamina it had, which a climb of the wall's height should leave well above empty. A second test
-// climbs part way by the keys, lets go with the run key, and lands on the pad. The gallery's own wall is played by the
+// climbs part way by the keys, lets go with the context button, and lands on the pad. The gallery's own wall is played by the
 // debug world's benchmark route (`world.benchmark run climbing-wall`).
 
 schema: "puck.world.definition.v1"
@@ -135,7 +135,7 @@ test "the climbing wall, pad to the landing" {
 }
 
 // She walks from the place before the pad onto it and up the face for a few seconds, lets go of the stick, then lets go
-// of the face with the run key, and falls back onto the pad.
+// of the face with the context button, and falls back onto the pad.
 test "a climber who lets go lands on the pad" {
   when {
     ticks 15
@@ -144,9 +144,9 @@ test "a climber who lets go lands on the pad" {
     seat1: player.signal keyboard.w press
     ticks 150
     seat1: player.signal keyboard.w release
-    seat1: player.signal keyboard.shiftLeft press
+    seat1: player.signal gamepad.rightShoulder press
     ticks 6
-    seat1: player.signal keyboard.shiftLeft release
+    seat1: player.signal gamepad.rightShoulder release
     ticks 120
   }
   expect {

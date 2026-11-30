@@ -283,7 +283,7 @@ placements {
 // The two climbs as a player makes them, through seat 1's own controls (standard/benchmark.puck's `walker`): the wall
 // from the floor onto the pad, up the face with the stick held forward, over the ledge by the climb's mantle and onto
 // the landing; the net from 1.5 m before it, taking it by walking into it, climbing a metre and more, hanging a moment,
-// then running back, which lets go. `net-slip` walks a body straight at the net's side half and on 3 m: one at Alice's
+// then pressing the context button, which lets go, and running back. `net-slip` walks a body straight at the net's side half and on 3 m: one at Alice's
 // size slips through the mesh, and a full-size one is held (and takes the climb). The climb is a crossing whose arrival is a place, since a body on a face gains no
 // ground toward any point.
 routes [
@@ -335,6 +335,7 @@ routes [
           { $type: "rest", seconds: 1 }
           { $type: "cross", headingDegrees: 180, until: "place-climb-net-high", pace: "walk", metres: 3 }
           { $type: "rest", seconds: 1.5 }
+          { $type: "press", action: "interact", seconds: 0.3 }
           { $type: "go", point: climbLabNetBefore, pace: "run", direct: true, within: 0.4 }
           { $type: "rest", seconds: 2 }
         ]

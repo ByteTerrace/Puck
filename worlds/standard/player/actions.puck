@@ -17,7 +17,7 @@
 //
 // A suit or an avatar's own body lists the actions it grants with their tuning (player.puck's suit contract), so a
 // body's kit is the list read through `playerKit`. The channels the actions key their programs by are the standard's
-// (../inputs.puck): `jump`, `run`, `dash`, `flight`, `climb` and `mantle`; the lock-on context declares `lock`.
+// (../inputs.puck): `jump`, `run`, `dash`, `flight`, `climb`, `mantle` and `interact`; the lock-on context declares `lock`.
 
 import "../kits"
 
@@ -171,12 +171,14 @@ function staminaRestore(rate = 3) = {
 }
 
 // Climb: the body takes a holdable wall by walking or falling into it, climbs it the way the stick points, hangs for
-// free, leaps on it for a chunk of stamina, lets go on the run channel, and pulls itself up over the top. `cone` is
-// the faces that are walls (degrees from gravity-up); `speed` the pace on the face. On the ground it takes a wall only
-// after pushing into it for `driveSeconds`, so brushing one is not a grab; in the air it takes it at once, but not
-// within `airGrabSeconds` of leaving the ground. Stamina is the `stamina` counter, `staminaMax` full: `moveSpend` a
-// second drains while it moves on the face and `restSpend` while it hangs, and a jump on the face costs `jumpCost` and
-// carries it `jumpSpeed` metres a second for `jumpSeconds`. Emptied, the body is `winded`: it lets go, and cannot
+// free, leaps on it for a chunk of stamina, lets go on a press of the context button (`interact`, which engages and
+// leaves a terminal), and pulls itself up over the top. The kit's held pace (sprint's `run` channel) scales the climb
+// as it scales a walk, and never takes or releases a face. `cone` is the faces that are walls (degrees from
+// gravity-up); `speed` the pace on the face. On the ground it takes a wall only after pushing into it for
+// `driveSeconds`, so brushing one is not a grab; in the air it takes it at once, but not within `airGrabSeconds` of
+// leaving the ground. Stamina is the `stamina` counter, `staminaMax` full: `moveSpend` a second drains while it moves
+// on the face and `restSpend` while it hangs, and a jump on the face is a leap along it that costs `jumpCost` and
+// carries it `jumpSpeed` metres a second for `jumpSeconds`, ending back on the hold. Emptied, the body is `winded`: it lets go, and cannot
 // climb until the wheel has refilled. Letting go starts `climbRest`, `regrabSeconds` long. At the top, where the face
 // ends within `mantleHeight` of its feet, it is carried `mantleDepth` in over the edge in `mantleSeconds` (the climb's
 // own mantle, which `mantling` times as the mantle action's does); where a face ends with nowhere to stand it hangs at
@@ -270,14 +272,6 @@ function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, drive
             ]
           }
           {
-            fact: "HoldingUnwalkable"
-            mode: "Edge"
-            gate: held(channel: "run")
-            effects [
-              startTimer(state: climbRest, seconds: regrabSeconds)
-            ]
-          }
-          {
             fact: "Grounded"
             mode: "Level"
             gate: all(predicates: [
@@ -301,6 +295,17 @@ function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, drive
           ]
         })
       )
+    }
+    // The context button disengages a face as it leaves a terminal, and the regrab timer holds the face off for a moment
+    // after.
+    interact {
+      onPress {
+        gate: now(fact: HoldingUnwalkable)
+        latchSeconds: 0
+        effects [
+          startTimer(state: climbRest, seconds: regrabSeconds)
+        ]
+      }
     }
   }
   hook: "stamina"

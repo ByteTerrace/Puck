@@ -185,13 +185,14 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 `hook`, the register an avatar's rig animates it by), so a form's action list is all `playerKit` reads:
 `sprintAction`, `jumpAction` (air jumps on one shared `jumps` counter), `dashAction`, `mantleAction`, `climbAction`,
 `jetpackAction`, `swimAction`, `lockAction` and `strafeAction`. Each action keys its programs by its own channel
-(`jump`, `run`, `dash`, `flight`, `climb`, `mantle`), so no two replace each other.
+(`jump`, `run`, `dash`, `flight`, `climb`, `mantle`, `interact`), so no two replace each other.
 
 - `mantleAction` pulls a body up over any ledge it is driven into, holdable or not, through the engine's `mantle`
   effect: in the air the moment it meets the face, on the ground while `run` is held. It is forgiving in reach and
   height, keeps the speed the body was commanding so it runs on over the edge, and times its pull on `mantling`.
 - `climbAction` takes a holdable wall by walking or falling into it, spends `stamina` while moving on the face, leaps
-  on the jump channel, lets go on the run channel, swings round outside corners and mantles over the top; it restores
+  on the jump channel, lets go on the context button (`interact`, which also leaves a terminal), climbs faster while
+  `run` is held, as it walks and flies faster, swings round outside corners and mantles over the top; it restores
   stamina on the ground and fall rows through `restore`. [The climbing plan](../../docs/plans/climbing.md) holds the
   design and the open work.
 - `jetpackAction` is flight mode on the `flight` press: thrust, hover and boost, spending `flightFuel`.

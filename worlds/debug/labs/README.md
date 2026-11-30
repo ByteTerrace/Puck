@@ -102,7 +102,9 @@ Places: `hero` (12 m before the faces), `climb-practice`, `climb-net`,
 `climb-wall` (3 m before each); `debug.go <place>` poses a body there, facing the
 face. The regions `place-climb-wall-top` and `place-climb-net-high` end the
 routes. Settled when the bake's done line has printed; the climb itself is judged
-in motion (a presented burst while she climbs), not in stills.
+in motion (a presented burst while she climbs), not in stills. On a face, run climbs faster and never takes or releases
+the hold, jump leaps up the face and ends back on it, and the context button (`interact`) lets go; the routes press it
+to drop.
 
 The routes `climb-wall` and `climb-net` play the two climbs through seat 1's
 own controls (`world.benchmark run climb-wall`), and

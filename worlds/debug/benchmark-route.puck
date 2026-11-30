@@ -157,7 +157,8 @@ routes [
   // The gallery's climbing wall (gallery/climbing-wall.puck), climbed as a player climbs it: from the place before its
   // pad onto the pad, then straight at the face with the stick held forward, which takes the face and climbs it the
   // whole height of the hall to where it ends under the ceiling (`place-climbing-wall-top`, places.puck); she hangs
-  // there a moment, then runs back, which lets go, drops her onto the pad and walks her to where she started. The climb
+  // there a moment, then presses the context button, which lets go, drops her onto the pad, and runs her back to where
+  // she started. The climb
   // is a crossing whose arrival is the top's place, since a body on a face gains no ground toward any point.
   // The climbing lab's `climb-wall` route (labs/climbing.puck) plays the climb on the lab's copy as far as its ledge
   // and over it, headless in climbing-wall-tests.puck.
@@ -193,6 +194,7 @@ routes [
       {
         name: "the drop onto the pad"
         steps [
+          { $type: "press", action: "interact", seconds: 0.3 }
           {
             $type: "go"
             point: galleryWorld(((climbWallFace - climbWallPad.depth) - 2.5), floor0, climbWallZ)
@@ -208,7 +210,8 @@ routes [
   // The rope net panel on level 1's north edge (gallery/shell.puck, layout.puck's toyLatticeNetBay), climbed as a player
   // climbs it: posed 1.5 m back on the aisle at full size (the toybox's full-size pass), she walks straight at the net,
   // takes it after pushing into it, climbs until she is a metre up (`place-net-high`, places.puck), hangs a moment, then
-  // runs back, which lets go, drops her to the floor and walks her to where she started. The climbing lab's `climb-net`
+  // presses the context button, which lets go, drops her to the floor, and runs her back to where she started. The
+  // climbing lab's `climb-net`
   // route (labs/climbing.puck) plays the same climb on the lab's copy, headless in net-tests.puck.
   {
     name: "net-climb"
@@ -222,6 +225,7 @@ routes [
           stand(1)
           { $type: "cross", headingDegrees: 0, until: "place-net-high", pace: "walk", metres: 3 }
           stand(1.5)
+          { $type: "press", action: "interact", seconds: 0.3 }
           { $type: "go", point: netClimbStart, pace: "run", direct: true, within: 0.4 }
           stand(2)
         ]

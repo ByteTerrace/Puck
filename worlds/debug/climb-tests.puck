@@ -232,18 +232,36 @@ test "jump on the wall leaps up it for a fifth of the wheel" {
   }
 }
 
-test "run lets go and the wall does not take her straight back" {
+test "the context button lets go and the wall does not take her straight back" {
   when {
     ticks 15
     seat1: body.pose 5 0.05 0 270 0 0 0
     seat1: player.signal keyboard.w press
     ticks 45
-    seat1: player.signal keyboard.shiftLeft press
+    seat1: player.signal gamepad.rightShoulder press
     ticks 6
   }
   expect {
     fact(body, 0, HoldingUnwalkable) == 0
     bodyState(body, 0, climbRest) > 0
+  }
+}
+
+// Run is the kit's held pace on a face as on the ground: held from before she reaches the wall, it takes the face and
+// climbs it faster than the walking climb above, and never lets go of it.
+test "run takes the wall and climbs it faster" {
+  when {
+    ticks 15
+    seat1: body.pose 5 0.05 0 270 0 0 0
+    seat1: player.signal keyboard.shiftLeft press
+    seat1: player.signal keyboard.w press
+    ticks 45
+    seat1: player.signal keyboard.w release
+  }
+  expect {
+    bodyPosition(body, 0, y) > 3.3
+    bodyState(body, 0, climbRest) == 0
+    bodyState(body, 0, stamina) < 9.5
   }
 }
 
