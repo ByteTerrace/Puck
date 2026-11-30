@@ -333,10 +333,11 @@
 #define SDF_TEMPORAL_PERIOD        8u
 #define SDF_HISTORY_WEIGHT_CAP     8.0
 
-// The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile and the tile's edge in pixels.
-#define SDF_FIELD_ENTRY_ROWS   4u
-#define SDF_FIELD_TILE_ENTRIES 512u
-#define SDF_FIELD_TILE_EDGE    16u
+// The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile, the tile's edge in pixels and the words of the evaluation count past the field colours.
+#define SDF_FIELD_ENTRY_ROWS    4u
+#define SDF_FIELD_TILE_ENTRIES  512u
+#define SDF_FIELD_TILE_EDGE     16u
+#define SDF_FIELD_COUNTER_WORDS 2u
 
 // The glass sums the glass raster pass accumulates and the glass shading pass reads, the glass pool's slots (frame/sdf-glass.hlsli) and the glass tiles' layout (frame/sdf-glass-tiles.hlsli).
 #define SDF_GLASS_SUM_WORDS            18u

@@ -195,6 +195,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
     private readonly SdfWorldPickReadback? m_pick;
     private readonly SdfWorldPickReadback? m_diagnosticPick;
+    // The field pass's band of tiles a frame, sized by its evaluations read back.
+    private readonly SdfFieldBands? m_fieldBands;
 
     private SdfShadeDispatch? m_shadePlan;
 
@@ -254,6 +256,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.Views, comparisonType: StringComparison.Ordinal)) {
                 m_pick = new SdfWorldPickReadback(picker: owner.PickerOf(instance: context.Instance), context: context);
                 m_diagnosticPick = new SdfWorldPickReadback(picker: owner.DiagnosticPickerOf(instance: context.Instance), context: context);
+            }
+            if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.Field, comparisonType: StringComparison.Ordinal)) {
+                m_fieldBands = new SdfFieldBands(context: context, view: view.Residency.FieldView);
             }
 
             return;
@@ -432,6 +437,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_disposed = true;
         m_pick?.Dispose();
         m_diagnosticPick?.Dispose();
+        m_fieldBands?.Dispose();
         foreach (var framebuffer in m_framebuffers) {
             framebuffer.Dispose();
         }
@@ -482,8 +488,11 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 return false;
         }
     }
-    public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) =>
-        m_owner.SignatureOf(instance: m_context.Instance, part: m_part, temporal: m_temporal, context: in context, reads: reads);
+    public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) {
+        var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_part, temporal: m_temporal, context: in context, reads: reads);
+
+        return ((m_fieldBands is null) ? signature : m_fieldBands.Signature(signature: signature));
+    }
     public ulong? InputSignature(string input, long generation) => unchecked((ulong)generation);
     public void Stood() { }
 
@@ -501,6 +510,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             m_owner.SubmittedTaint(m_context.Instance, m_sourceTaint, m_readsHistory);
         }
         if ((m_part == SdfWorldPackage.Parts.Views) && !m_resolved) { m_owner.MarkSampleRendered(instance: m_context.Instance); }
+        m_fieldBands?.Recorded();
     }
     // Decides the pass's frame: everything the instance's later passes, its commit or its residency read (the rows and hits
     // it notes, the view's history, the shading plan it commits, the screens' leases) changes here, in pass order, and the
@@ -626,24 +636,27 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         }
     }
     public bool TryReadback(int slot, int index, out RenderGraphBufferReadback readback) {
-        // Each index takes the next prepared copy: the pick's, then the diagnostic pick's.
+        // Each index takes the next prepared copy: the pick's, then the diagnostic pick's, or the field band's count.
         readback = default;
-        return ((m_pick is not null) && (m_pick.Take(readback: out readback, slot: slot) ||
-            m_diagnosticPick!.Take(readback: out readback, slot: slot)));
+        return ((m_pick is not null)
+            ? (m_pick.Take(readback: out readback, slot: slot) || m_diagnosticPick!.Take(readback: out readback, slot: slot))
+            : ((m_fieldBands is not null) && m_fieldBands.TakeReadback(readback: out readback, slot: slot)));
     }
 
-    public ulong ReadbackBytes => ((m_pick?.ReadbackBytes ?? 0UL) + (m_diagnosticPick?.ReadbackBytes ?? 0UL));
+    public ulong ReadbackBytes => ((m_pick?.ReadbackBytes ?? 0UL) + (m_diagnosticPick?.ReadbackBytes ?? 0UL) + (m_fieldBands?.ReadbackBytes ?? 0UL));
 
     public void Submitted(int slot) {
         m_shade.Submitted(slot: slot);
         m_pick?.Submitted(slot: slot);
         m_diagnosticPick?.Submitted(slot: slot);
+        m_fieldBands?.Submitted(slot: slot);
         m_occlusion?.Submitted(slot: slot);
     }
     public void Completed(int slot) {
         m_shade.Completed(slot: slot);
         m_pick?.Completed(slot: slot);
         m_diagnosticPick?.Completed(slot: slot);
+        m_fieldBands?.Completed(slot: slot);
         m_occlusion?.Completed(slot: slot);
     }
     public void Abandoned(int slot) {
@@ -651,6 +664,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_shade.Abandoned(slot: slot);
         m_pick?.Abandoned(slot: slot);
         m_diagnosticPick?.Abandoned(slot: slot);
+        m_fieldBands?.Abandoned(slot: slot);
         m_occlusion?.Abandoned(slot: slot);
     }
 
@@ -702,6 +716,14 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     // The filter runs no program: one job of views' groups, whose pushed ordinal its entry remaps as views'
                     // does.
                     m_shadePlan = SdfShadeDispatch.ForEngine(previous: m_shadePlan, width: recording.Width, height: recording.Height);
+                    break;
+                }
+            case SdfWorldPackage.Parts.Field: {
+                    var colours = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.FieldColorsWritten)];
+
+                    m_fieldBands!.Decide(slot: recording.Slot,
+                        tiles: checked((int)(recording.Width.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge) * recording.Height.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge))),
+                        colours: colours.Version, colourBytes: colours.Buffer!.SizeBytes);
                     break;
                 }
             case SdfWorldPackage.Parts.ViewsBins: {
@@ -874,6 +896,31 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle,
                             sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
                             destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                    }
+                    if (m_fieldBands is not null) {
+                        // The band's evaluation count starts from zero, and the whole of the colours with it on the band
+                        // that first writes them, so a tile not yet swept shows nothing (SdfFieldBands).
+                        var colours = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.FieldColorsWritten)].Buffer!;
+                        var band = m_fieldBands.Band;
+                        var counterBytes = (ulong)(SdfWorldPackage.FieldCounterWords * sizeof(uint));
+
+                        if (band.Tiles == 0) { return; }
+                        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: colours.BufferHandle,
+                            sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                            destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
+                        if (band.Clear) {
+                            recorder.ClearStorageBuffer(commandBuffer, colours.BufferHandle, colours.SizeBytes, 0UL);
+                        } else {
+                            recorder.ClearStorageBuffer(commandBuffer, colours.BufferHandle, counterBytes, (colours.SizeBytes - counterBytes));
+                        }
+                        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: colours.BufferHandle,
+                            sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
+                            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                        recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: band.First,
+                            pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
+                        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: band.Tiles, groupCountY: 1, groupCountZ: 1);
+                        return;
                     }
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                     if (m_part == SdfWorldPackage.Parts.GlassProbes) {

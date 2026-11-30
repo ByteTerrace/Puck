@@ -586,10 +586,11 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_HISTORY_WINDOW_WORDS", value: SdfWorldPackage.HistoryWindowWords);
         declarations.Count(name: "SDF_TEMPORAL_PERIOD", value: SdfWorldPackage.TemporalPeriod);
         declarations.Tuning(name: "SDF_HISTORY_WEIGHT_CAP", value: SdfWorldPackage.TemporalPeriod);
-        declarations.Section(title: "The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile and the tile's edge in pixels.");
+        declarations.Section(title: "The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile, the tile's edge in pixels and the words of the evaluation count past the field colours.");
         declarations.Count(name: "SDF_FIELD_ENTRY_ROWS", value: SdfWorldPackage.FieldEntryRows);
         declarations.Count(name: "SDF_FIELD_TILE_ENTRIES", value: SdfWorldPackage.FieldTileEntries);
         declarations.Count(name: "SDF_FIELD_TILE_EDGE", value: SdfWorldPackage.FieldTileEdge);
+        declarations.Count(name: "SDF_FIELD_COUNTER_WORDS", value: SdfWorldPackage.FieldCounterWords);
         declarations.Section(title: "The glass sums the glass raster pass accumulates and the glass shading pass reads, the glass pool's slots (frame/sdf-glass.hlsli) and the glass tiles' layout (frame/sdf-glass-tiles.hlsli).");
         declarations.Count(name: "SDF_GLASS_SUM_WORDS", value: SdfWorldPackage.GlassSumWords);
         declarations.Count(name: "SDF_GLASS_TILE_HEADER_WORDS", value: SdfWorldPackage.GlassTileHeaderWords);

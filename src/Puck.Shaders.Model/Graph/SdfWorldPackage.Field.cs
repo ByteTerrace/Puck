@@ -22,6 +22,11 @@ public static partial class SdfWorldPackage {
     /// <summary>The edge, in pixels, of the square tile one field pass group shades. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_FIELD_TILE_EDGE</c>.</summary>
     public const uint FieldTileEdge = 16;
+    /// <summary>The words past the field colours' pixels in which the field pass counts the field evaluations its
+    /// dispatch made, a 64-bit count, low word first, which its recorder clears before the dispatch and reads back to size
+    /// the next band of tiles (<c>Puck.SdfVm.SdfFieldBands</c>). <c>SdfIsaHlsl</c> generates it as
+    /// <c>SDF_FIELD_COUNTER_WORDS</c>.</summary>
+    public const uint FieldCounterWords = 2;
 
     /// <summary>Returns a fragment with the field pass added after its surface pass, for a view showing a field view (the
     /// proximity debug view, <c>DebugViewModes.Proximity</c>, or the slicing plane, <c>Puck.SdfVm.SdfFieldView</c>); a view
@@ -65,7 +70,10 @@ public static partial class SdfWorldPackage {
             Passes = passes,
             Resources = [
                 .. fragment.Resources,
-                visibility with { Name = Parts.FieldColors, StrideBytes = sizeof(uint) },
+                // Retained as the visibility is, so a band of tiles leaves the others as they were last written, with the
+                // evaluation count in the last words past the pixels (a term per viewport, since a count must scale with a
+                // basis; the kernel and the recorder use only the last two words).
+                visibility with { Name = Parts.FieldColors, StrideBytes = sizeof(uint), Count = [.. visibility.Count!, Term(FieldCounterWords, ShaderPipelineCountBasis.Viewports)] },
             ],
         };
     }
