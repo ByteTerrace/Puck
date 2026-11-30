@@ -22,7 +22,7 @@ public static partial class SdfFieldReliefRows {
             Code: $$"""
                 if (open) {
                     weight *= {{BandWeight}};
-                    if (weight <= 0.0) { return 0.0; }
+                    if (weight <= 0.0) { weight = 0.0; vanished = true; break; }
                 }
                 band = rowData0;
                 distance = SDF_FAR_DISTANCE;

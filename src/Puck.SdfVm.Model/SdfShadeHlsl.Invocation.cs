@@ -72,15 +72,25 @@ void sdfShadeSetEdges(inout SdfShadeStamp stamp, SdfShadeEdges edges) {
     sdfShadeSet_edge_creaseCosine(stamp, edges.creaseCosine);
     sdfShadeSet_edge_depthGap(stamp, edges.depthGap);
 }
+// Starts the thread's one stamp: every input cleared, then the surface's. A draw direction the caller already holds for
+// this draw (hasDirection) is taken rather than derived again.
 SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 layerPosition, float3 normal,
-    float3 ray, float curvature, float footprint, float4 lanes, float contact, float thickness, float4 rotation, int frameSlot, SdfMeshHit hit) {
+    float3 ray, float curvature, float footprint, float4 lanes, float contact, float thickness, float4 rotation, int frameSlot, SdfMeshHit hit,
+    bool hasDirection, float3x3 direction) {
     SdfShadeStamp stamp = (SdfShadeStamp)0;
+    [unroll] for (uint input = 0u; input < SDF_SHADE_INPUTS; input++) { sdfShadeStampInputs[input] = 0u; }
     stamp.layerRotation = rotation;
     uint record = hit.record;
-    stamp.drawDirection = frameSlot != SDF_TRANSFORM_SLOT_NONE ? float3x3(1,0,0,0,1,0,0,0,1) : transpose(float3x3(
-        sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(1,0,0))),
-        sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,1,0))),
-        sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,0,1)))));
+    if (hasDirection) {
+        stamp.drawDirection = direction;
+    } else if (frameSlot != SDF_TRANSFORM_SLOT_NONE) {
+        stamp.drawDirection = float3x3(1,0,0,0,1,0,0,0,1);
+    } else {
+        stamp.drawDirection = transpose(float3x3(
+            sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(1,0,0))),
+            sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,1,0))),
+            sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,0,1)))));
+    }
     sdfShadeSet_surface_position(stamp, position);
     sdfShadeSet_surface_layerPosition(stamp, layerPosition);
     sdfShadeSet_surface_objectPosition(stamp, frameSlot != SDF_TRANSFORM_SLOT_NONE ? layerPosition : sdfMeshObjectPoint(record, position));

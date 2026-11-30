@@ -48,11 +48,7 @@ SdfDual2 sdfdVec2(SdfDual x, SdfDual y) { return sdfdMake(float2(x.v, y.v), floa
 SdfDual3 sdfdVec3(SdfDual x, SdfDual y, SdfDual z) { return sdfdMake(float3(x.v, y.v, z.v), float3x3(x.d, y.d, z.d)); }
 // A component at a runtime index and its row, and the vector with them replaced (Shared/component.hlsli's comparisons).
 SdfDual sdfdComponent(SdfDual3 a, uint i) { return sdfdMake(puckComponent(a.v, i), puckComponent(a.d, i)); }
-SdfDual3 sdfdWithComponent(SdfDual3 a, uint i, SdfDual x) {
-    puckSetComponent(a.v, i, x.v);
-    puckSetComponent(a.d, i, x.d);
-    return a;
-}
+SdfDual3 sdfdWithComponent(SdfDual3 a, uint i, SdfDual x) { return sdfdMake(puckWithComponent(a.v, i, x.v), puckWithComponent(a.d, i, x.d)); }
 
 // === Arithmetic ======================================================================================================
 // Each over two duals, a dual and a constant, and a constant and a dual.

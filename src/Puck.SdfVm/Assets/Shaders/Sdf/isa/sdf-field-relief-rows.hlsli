@@ -3,7 +3,7 @@ case SDF_RELIEF_ROW_KIND_BAND:
 {
     if (open) {
         weight *= sdfReliefBandWeight(distance, band.x, (band.x + band.y), band.z, band.w);
-        if (weight <= 0.0) { return 0.0; }
+        if (weight <= 0.0) { weight = 0.0; vanished = true; break; }
     }
     band = rowData0;
     distance = SDF_FAR_DISTANCE;

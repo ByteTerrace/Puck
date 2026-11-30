@@ -62,12 +62,15 @@ public static partial class SdfShadeHlsl {
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_EDGE_FAR {SdfShadeOps.EdgeFar:0.0}\n");
 
         foreach (var op in SdfShadeOps.Table) { text.Append(value: "#define SDF_SHADE_").Append(value: op.Op.ToString().ToUpperInvariant()).Append(value: ' ').Append(value: ((uint)op.Op)).Append(value: "u\n"); }
-        text.Append(value: "struct SdfShadeStamp { ");
-        for (var i = 0; (i < SdfShadeOps.Inputs.Count); i++) { text.Append(value: "uint4 i").Append(value: i).Append(value: "; "); }
-        text.Append(value: "float4 layerRotation; float3x3 drawDirection; };\n");
-        text.Append(value: "struct SdfShadeRegisters { ");
-        for (var i = 0; (i < SdfShadeProgram.MaxRegisters); i++) { text.Append(value: "uint4 r").Append(value: i).Append(value: "; "); }
-        text.Append(value: "};\nstruct SdfShadeOutputs { uint assigned; ");
+        // The stamp's inputs and the interpreter's registers are arrays the interpreter indexes by an operand, which the
+        // driver answers from memory; as one field each behind a switch, every one stayed in registers for the whole
+        // pixel. The inputs are one thread-private array rather than a stamp field, since a stamp passed by value copies
+        // an array member at every call: a thread holds one stamp at a time (sdfShadeStamp clears it). A straight-line arm
+        // indexes them by constants, which still promotes to registers.
+        text.Append(value: "#define SDF_SHADE_INPUTS ").Append(value: SdfShadeOps.Inputs.Count).Append(value: "u\n");
+        text.Append(value: "static uint4 sdfShadeStampInputs[SDF_SHADE_INPUTS];\n");
+        text.Append(value: "struct SdfShadeStamp { float4 layerRotation; float3x3 drawDirection; };\n");
+        text.Append(value: "struct SdfShadeOutputs { uint assigned; ");
         for (var i = 0; (i < SdfShadeProgram.OutputCapacity); i++) { text.Append(value: "uint4 o").Append(value: i).Append(value: "; "); }
         // A material's program as the stage holds it: its slice and parameter ranges, and the straight-line arm a
         // specialized kernel selected for it once a pixel (zero for the interpreter, and for none).
@@ -81,20 +84,15 @@ public static partial class SdfShadeHlsl {
         if (carried == 0) { text.Append(value: "uint unused; "); }
         for (var i = 0; (i < carried); i++) { text.Append(value: "uint4 c").Append(value: i).Append(value: "; "); }
         text.Append(value: "};\n");
-        text.Append(value: "uint4 sdfShadeInput(SdfShadeStamp stamp, uint index) { switch(index) {\n");
-        for (var i = 0; (i < SdfShadeOps.Inputs.Count); i++) { text.Append(value: "case ").Append(value: i).Append(value: "u: return stamp.i").Append(value: i).Append(value: ";\n"); }
-        text.Append(value: "default: return 0u; } }\nuint4 sdfShadeRegister(SdfShadeRegisters regs, uint index) { switch(index & (SDF_SHADE_MAX_REGISTERS - 1u)) {\n");
-        for (var i = 0; (i < SdfShadeProgram.MaxRegisters); i++) { text.Append(value: "case ").Append(value: i).Append(value: "u: return regs.r").Append(value: i).Append(value: ";\n"); }
-        text.Append(value: "default: return 0u; } }\nvoid sdfShadeWriteRegister(inout SdfShadeRegisters regs, uint index, uint4 value) { switch(index & (SDF_SHADE_MAX_REGISTERS - 1u)) {\n");
-        for (var i = 0; (i < SdfShadeProgram.MaxRegisters); i++) { text.Append(value: "case ").Append(value: i).Append(value: "u: regs.r").Append(value: i).Append(value: " = value; break;\n"); }
-        text.Append(value: "} }\nvoid sdfShadeWriteOutputs(inout SdfShadeOutputs outputs, uint mask, uint4 value) {\noutputs.assigned |= mask;\n");
+        text.Append(value: "uint4 sdfShadeInput(SdfShadeStamp stamp, uint index) { return ((index < SDF_SHADE_INPUTS) ? sdfShadeStampInputs[index] : 0u); }\n");
+        text.Append(value: "void sdfShadeWriteOutputs(inout SdfShadeOutputs outputs, uint mask, uint4 value) {\noutputs.assigned |= mask;\n");
         for (var i = 0; (i < SdfShadeProgram.OutputCapacity); i++) { text.Append(value: "if ((mask & ").Append(value: (1u << i)).Append(value: "u) != 0u) outputs.o").Append(value: i).Append(value: " = value;\n"); }
         text.Append(value: "}\n");
         for (var i = 0; (i < SdfShadeOps.Inputs.Count); i++) {
             text.Append(value: "#define SDF_SHADE_INPUT_").Append(value: SdfShadeOps.Inputs[i].Name.Replace(newChar: '_', oldChar: '.').ToUpperInvariant()).Append(value: ' ').Append(value: i).Append(value: "u\n");
             var input = SdfShadeOps.Inputs[i];
             text.Append("void sdfShadeSet_").Append(input.Name.Replace('.', '_')).Append("(inout SdfShadeStamp stamp, ")
-                .Append(Type(input.Type)).Append(" value) { stamp.i").Append(i).Append(" = ").Append(Encode("value", input.Type)).Append("; }\n");
+                .Append(Type(input.Type)).Append(" value) { sdfShadeStampInputs[").Append(i).Append("] = ").Append(Encode("value", input.Type)).Append("; }\n");
         }
         text.Append(value: Helpers);
         var signatures = new Dictionary<SdfShadeOp, List<(SdfShadeType[] Args, SdfShadeType Result)>>();
@@ -134,7 +132,8 @@ public static partial class SdfShadeHlsl {
 #ifndef SDF_SHADE_EMPTY
 
 void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp stamp, out SdfShadeOutputs outputs) {
-    SdfShadeRegisters regs = (SdfShadeRegisters)0;
+    uint4 regs[SDF_SHADE_MAX_REGISTERS];
+    [unroll] for (uint r = 0u; r < SDF_SHADE_MAX_REGISTERS; r++) { regs[r] = 0u; }
     outputs = (SdfShadeOutputs)0;
     if (phase >= SDF_SHADE_PHASES) return;
     uint4 header = sdfShadeRead(slice, phase);
@@ -147,8 +146,8 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
         uint4 types = sdfShadeRead(slice, offset + 2u);
         indices &= SDF_SHADE_MAX_REGISTERS - 1u;
         op.y &= SDF_SHADE_MAX_REGISTERS - 1u;
-        uint4 a = sdfShadeRegister(regs, indices.x), b = sdfShadeRegister(regs, indices.y);
-        uint4 c = sdfShadeRegister(regs, indices.z), d = sdfShadeRegister(regs, indices.w);
+        uint4 a = regs[indices.x], b = regs[indices.y];
+        uint4 c = regs[indices.z], d = regs[indices.w];
         uint signature = types.x | (types.y << 4u) | (types.z << 8u) | (types.w << 12u);
         uint4 value = 0u;
         switch (op.x) {
@@ -169,7 +168,7 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
             }
             text.Append(value: "        } break;\n");
         }
-        text.Append(value: "        }\n        sdfShadeWriteRegister(regs, op.y, value);\n        sdfShadeWriteOutputs(outputs, op.z >> 8u, value);\n    }\n    sdfWorkShadeOperations += count;\n}\n");
+        text.Append(value: "        }\n        regs[op.y] = value;\n        sdfShadeWriteOutputs(outputs, op.z >> 8u, value);\n    }\n    sdfWorkShadeOperations += count;\n}\n");
         text.Append(value: """
 uint sdfShadeArm(uint2 slice) { return 0u; }
 bool sdfShadeHas(SdfShadeBinding binding, uint phase) { return binding.range.y != 0u && (phase == 0u || !binding.unstyled) && sdfShadeRead(binding.range.xy, phase).y != 0u; }
@@ -343,7 +342,7 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
         var expression = value.Op switch {
             SdfShadeOp.Constant => Decode("uint4(" + string.Join(",", program.Words.Slice(checked((int)value.Immediate * 4), 4).ToArray().Select(w => $"{w}u")) + ")", result.Type),
             SdfShadeOp.Parameter => Decode($"sdfShadeRead(parameters, {value.Immediate}u)", result.Type),
-            SdfShadeOp.Input => Decode($"stamp.i{value.Immediate}", result.Type),
+            SdfShadeOp.Input => Decode($"sdfShadeStampInputs[{value.Immediate}]", result.Type),
             SdfShadeOp.Component => SdfShadeOps.Width(value.Operands[0].Type) == 1 ? args[0] : $"{args[0]}[{value.Immediate}u]",
             _ => $"{Function(op: value.Op, types: value.Operands.Select(selector: a => a.Type).ToArray())}(slice, stamp, {value.Immediate}u, {string.Join(", ", args)})",
         };
