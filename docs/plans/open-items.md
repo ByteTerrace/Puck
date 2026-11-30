@@ -220,9 +220,10 @@ off live (`gallery.module <name> off`) moves it by at most about 2 ms, so the
 cost is the pipeline's fixed per-pixel work, not content. The code sites, from
 reading the kernels: four passes re-read the full-resolution visibility buffer
 (surface writes it; views-filter loads a 16 by 16 tile per 8 by 8 group; views
-re-reads it per pixel; resolve loads a 13 by 13 tile); views walks the lights
+re-reads it per pixel; resolve loads a tile of 12 by 12); views walks the lights
 per pixel after a flat per-tile cull; resolve's 8-phase window and tile load
-dominate it, not its history taps (a 5-tap history measured no gain); glass
+dominated it, not its history taps (a 5-tap history measured no gain), and both
+are rebuilt ([reconstruction](frame-budget.md#reconstruction)), unread since; glass
 behind the nearest layer was the largest glass cost and is now shared with the
 nearest layer. The [frame budget](frame-budget.md) holds the design and steps
 this measures against. A fused views and filter pass measured slower (one heavy
@@ -2602,12 +2603,11 @@ check; this packet holds the defects beside it.
   memory at once on the RTX 2060 at the High tier. Stage the snapshot from the
   volume words under a hold of `m_blocks` instead of a copy, and size the
   staging by chunks.
-- [medium] The temporal resolve's window (`historyWindow`,
-  `SdfWorldPackage.HistoryWindowWords` words an output pixel, about 207 MB at
+- [low] The temporal resolve's window (`historyWindow`,
+  `SdfWorldPackage.HistoryWindowWords` words an output pixel, about 75 MB at
   1920 by 1080) follows the display and not the device's table, so the RTX
-  2060 holds what the RTX 4070 holds a pixel. A shorter period or narrower
-  words on that card is a reconstruction choice for its table, which the frame
-  budget owns.
+  2060 holds what the RTX 4070 holds a pixel. A shorter period on that card is
+  a reconstruction choice for its table, which the frame budget owns.
 - [low] A mesh region's staging is named for its own owner
   (`SdfResidencySelector.RegionStagingOwner`) and states no class, so a flush
   that stages more than the pool has room for is admitted past the limit and
@@ -3340,15 +3340,17 @@ item 1).
   Direct3D 12. Over 25 presented frames of a still part of the hall at 1280
   by 900, no pixel's luma ranged past two levels of 255 at render scale 1,
   and at render scale 0.75 at most 21 pixels a frame changed, by under one
-  level. The burst that showed it predates passes standing on their motion
-  scopes. A capture's changed-pixel counts include every moving body in
+  level. A capture's changed-pixel counts include every moving body in
   frame (the Moth's idle, the companion's hover, the grass), which reads as
-  a shimmer of half a percent of the frame: judge the still region alone. If
-  Vulkan or the bar's size shows it, the fix is the reconstruction's, not a
-  filter over it ([rendering P15](rendering.md#p15--temporal-reconstruction)):
-  a jitter period that follows the render scale, and history clipped by
-  variance where a min and max box rejects it on every phase. The press's
-  shaken words smear because moving glyphs are averaged by the history
+  a shimmer of half a percent of the frame: judge the still region alone. The
+  stationary window now keeps one colour word a phase with exact coverage, and
+  the feature memory, which cycled on the period, is gone
+  ([reconstruction](frame-budget.md#reconstruction)); a still pixel under
+  steady light shows the same bits every frame. What can still cycle is a pixel
+  that keeps restarting its window (a receiver the validation flips between
+  phases), which shows the clipped resolve; a burst of a still view on both
+  backends at 2,560 by 1,440 says whether any remain. The press's shaken words
+  smear because moving glyphs are averaged by the history
   ([the press](../game/press.md#what-it-does-not-do-yet)), which is its own
   item whatever the still view does.
 

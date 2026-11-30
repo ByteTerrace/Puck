@@ -1636,11 +1636,11 @@ one it writes, which is 392 bytes a pixel.
 
 1. *Split the history.* Forty of the surface history's forty-seven words
    are a window of the last eight frames. That window moves to one buffer
-   updated in place where a pixel did not move, with the phase mask that
-   says which of its phases hold samples, and only the six words that
-   follow motion stay in two copies, with the colour. As built
+   updated in place where a pixel did not move, and only the words that
+   follow motion stay in two copies, with the colour; the phases the window
+   holds, and their coverage, ride the history surface. As built
    (`SdfWorldPackage.HistoryWindowWords`, `HistorySurfaceWords`) that is
-   164 bytes once and 32 bytes twice: 228 bytes a pixel. A pixel that moved
+   36 bytes once and 20 bytes twice: 76 bytes a pixel. A pixel that moved
    restarts its window; it keeps no second store, so the figure holds in
    motion as well as at rest.
 2. *One shading path*, after decision 5 has fixed the colour conversion.
@@ -2138,8 +2138,8 @@ Each technique in turn.
   views kernels. It changes the files `views` owns and reads the history
   `history` splits, so it follows both.
 - *Risks.* Shimmer on specular and thin features, so the rate is gated on
-  the resolve's test for features smaller than a pixel
-  (`sdfResolveFeature`). Coarse tiles that feed the window of past frames
+  the resolve's smooth-footprint test (the receiver word's rate bits,
+  `frame/sdf-history-surface.hlsli`). Coarse tiles that feed the window of past frames
   can read as lower resolution while moving, so it is judged in presented
   frames in motion and never in stills.
 

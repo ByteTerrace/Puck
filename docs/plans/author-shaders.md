@@ -228,12 +228,13 @@ temporal resolve at ~3 ms, with 392 B/px of history before its split):
    lane). The history surface held 47 words (188 B) a pixel, 40 of them an
    8-frame jittered window, plus 8 B of colour, all double-buffered: 392 B/px
    (~1.45 GB at 2560 by 1440), copying the whole window every frame. Now the
-   surface keeps only the six words that follow motion in two copies
-   (`HistorySurfaceWords`), and the phase mask and eight-phase window
-   (`HistoryWindowWords`) live in one retained buffer the resolve updates in
-   place where the pixel's history position equals its own, restarting the
-   window for a pixel whose history comes from elsewhere: 228 B/px, about
-   0.84 GB for the main view. What remains: read temporal-supersampling
+   surface keeps only the three words that follow motion in two copies
+   (`HistorySurfaceWords`), its last the window's phases and their coverage,
+   and the eight-phase window's colour words (`HistoryWindowWords`) live in one
+   retained buffer the resolve updates in place where the pixel's history
+   position equals its own, restarting the window for a pixel whose history
+   comes from elsewhere: 76 B/px with the colour, about 0.28 GB for the main
+   view. What remains: read temporal-supersampling
    literature before the window's layout or sample count changes again; report
    how many nested views keep temporal history, since each pays the same bytes
    per pixel; and, if restarting on motion costs quality in presented motion,

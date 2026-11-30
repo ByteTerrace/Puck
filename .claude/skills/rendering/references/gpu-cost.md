@@ -345,7 +345,7 @@ splits it.
 - **Measured here.** The resolve's history surface and stationary window
   (`SdfWorldPackage.HistorySurfaceWords` and `HistoryWindowWords` an output
   pixel) lie in planes (`sdfHistoryWord` in
-  [`sdf-resolve.comp.hlsl`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-resolve.comp.hlsl)).
+  [`sdf-history-surface.hlsli`](../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-history-surface.hlsli)).
   With each pixel's words adjacent, every lane of every load and store touched
   its own sector: PIX read the resolve at 92 % of L2 throughput, 2.7 GB of L2
   traffic a 1280×900 frame against 0.5 GB of DRAM. A store moves a whole sector

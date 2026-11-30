@@ -1010,37 +1010,36 @@ writer records and its submission succeeds: a failed or skipped write keeps the
 last successful history and the sample count that went with it, reading history
 demands nothing of its writer, and device loss starts from none.
 
-- The **history color** holds, per output pixel, the weighted mean of every sample
-  the pixel has gathered: the lit color in its RGB and the coverage in its alpha,
-  premultiplied as the lit image is.
+- The **history color** holds, per output pixel, what the pixel shows: the lit
+  color in its RGB and the coverage in its alpha, premultiplied as the lit image
+  is. The composite reads it as the view's lit image, so a temporal view holds no
+  second image of the output extent.
 - The **history surface** holds the words that follow a pixel's motion
-  (`SdfWorldPackage.HistorySurfaceWords`): the visibility identity of the
-  pixel's receiver, the nearest of the render samples the resolve read that is
-  not a sub-pixel feature; that sample's ray distance and the samples' summed
-  weight, capped at one jitter period of full-weight samples (four periods
-  while the pixel carries a feature), as two half floats; the weighted mean of
-  the samples' surface transport, two words; and the feature the pixel's
-  footprint last showed, its YCoCg as three half floats with the frames the
-  memory has left, zero for none. The words lie in planes, one word of every
-  pixel per plane (`sdfHistoryWord`), so a wave reads or writes one word of
-  adjacent pixels in one transaction.
+  (`SdfWorldPackage.HistorySurfaceWords`, laid out by
+  `frame/sdf-history-surface.hlsli` and read only through it): the visibility
+  identity of the pixel's receiver, the render sample nearest its center; a
+  receiver word with that sample's distance along the output ray, the samples'
+  summed weight, capped at one jitter period of full-weight samples, and the
+  generation of the receiver's draw; and the stationary window's phases word,
+  a nibble a jitter phase naming whether the window holds it and its coverage
+  in `SdfWorldPackage.HistoryCoverageSteps` steps. The words lie in planes, one
+  word of every pixel per plane (`sdfHistoryWord`), so a wave reads or writes one
+  word of adjacent pixels in one transaction.
 - The **stationary window** (`SdfWorldPackage.HistoryWindowWritten`,
-  `SdfWorldPackage.HistoryWindowWords` words a pixel in the same planes) holds a
-  phase mask, with the sum of the phases' packed weights above it, and eight
-  phase samples, each holding color/coverage and transport
-  as halves and its Gaussian weight. It is not history: it is one retained
-  buffer the resolve updates in place, zeroed once. A pixel reads and writes
-  only its own window words, and keeps its window only while its history comes
-  from its own position, so no invocation reads what another writes in the same
-  dispatch; a pixel whose history comes from anywhere else restarts its window
-  at this frame's phase. Each frame writes only the current phase's samples and
-  the mask, rather than copying the whole window into a second copy. A complete
-  stationary window shows its own mean and reads no reprojected history. It
-  sums its eight phases once a period, on a frame its 8 by 8 group of pixels
-  shares, and on the other frames keeps the mean the frame before stored at
-  the pixel and moves it by the replaced phase's weight share of the
-  difference between that phase's new sample and its old one, so a still
-  pixel reads one phase's words a frame.
+  `SdfWorldPackage.HistoryWindowWords` words a pixel in the same planes) holds
+  each jitter phase's color over its coverage, a shared-exponent word, and the
+  air of the nearest surface the pixel's footprint last saw. It is not history:
+  it is one retained buffer the resolve updates in place, zeroed once. A pixel
+  reads and writes only its own window words, and keeps its window only while
+  its history comes from its own position, so no invocation reads what another
+  writes in the same dispatch; a pixel whose history comes from anywhere else
+  restarts its window at this frame's phase. Each frame writes only the current
+  phase's word, rather than copying the whole window into a second copy. A
+  complete stationary window shows its own mean and reads no reprojected
+  history. It sums its eight phases once a period, on a frame its 8 by 8 group
+  of pixels shares, and on the other frames keeps the mean the frame before
+  stored at the pixel and moves it by an eighth of the replaced phase's new term
+  less its old one, so a still pixel reads one word of its window a frame.
 
 The views pass also writes a one-channel **reactivity** buffer at the render
 extent, which only the resolve reads: one where a display screen's picture covers the
@@ -1057,13 +1056,16 @@ so the image holds still while the jitter moves.
 Coverage stays in the color's
 alpha. The sky, the atmosphere's glow and the bounded media never enter the
 history: they composite after the resolve. The atmosphere's transmittance does,
-inside the lit color and the transport, as a property of each sample's surface.
+inside the lit color, as a property of each sample's surface.
 In a view that resolves, views also stores each sample's **air**
 (`SdfWorldPackage.SampleAir`): the atmosphere's in-scatter weights and the
 scaled inverse ray distance along the sample's own ray, from the one evaluation
-it makes for the transmittance. The resolve scales a sample's air by its
-coverage for the sample's transport, so it evaluates no atmosphere for a sample
-it gathers; only a pixel it copies whole from its one sample evaluates its own.
+it makes for the transmittance. The resolve's transport for an output pixel is
+its shown coverage times the air of the nearest surface its footprint sees, the
+nearest-depth sample's, so it evaluates no atmosphere, and the air of a still
+depth edge is one surface's whichever side the jitter samples; only a pixel it
+copies whole from its one sample hands the composite that sample's distance to
+evaluate its own.
 
 The temporal resolve takes, for each output pixel, the 3x3 render samples
 nearest its center, each weighted by a Gaussian of its distance in output
@@ -1082,51 +1084,28 @@ nearest its center, so a steady pixel beside a screen keeps its history. A
 reactive pixel shows the spatial path by its reactivity, on the
 unjittered grid, whatever weight it gathered: this frame's samples alone gather a
 weight that swings about one sample's as the jitter moves, and blending by it
-would switch a whole screen between the two filters frame by frame. The transport history is clamped to the 3x3's
-range, as coverage is, and joined with the same weights.
-Non-finite history colors or transports are rejected before clipping. History
-writes stay within the half-float range; a non-finite accumulation stores zero
-weight, so a bright transient cannot contaminate later history after its source
-recovers.
+would switch a whole screen between the two filters frame by frame.
+Non-finite history colors are rejected before clipping. History writes stay
+within the half-float range; a picture that is not finite shows nothing and
+stores zero weight, so a bright transient cannot contaminate later history after
+its source recovers.
 
-A stationary, nonreactive receiver also keeps one sample for each jitter phase.
-Once all eight phases are present, the resolve sums that finite window in a fixed
-phase order. The current phase replaces its own sample; the other phases survive
-the current neighborhood's misses. Both new and retained samples use the same
-half precision. Repeating the same phase inputs therefore gives the same color,
-coverage and transport on every frame, without the newest-phase bias of an
-exponential mean capped at eight samples. Lighting changes replace every sample
-within one period. A rejected receiver, reactivity or motion past 0.05 output
-pixels restarts this window; the clipped resolve supplies the image while it
-fills. `SdfWorldPackage.TemporalPeriod` owns the phase count and history capacity.
-
-A detail smaller than a render sample (a device's power light, a thin bright
-trim, a glint on a glossy part, a label's stroke) is hit by the jitter in some
-positions of the period and missed in others; in a missed frame no sample in the
-whole image holds it, so the 3x3 box alone would clip its history to the
-background each time and the detail would flicker. The resolve tells such a
-**sub-pixel feature** by its shape rather than by the pixel's past: over a 5x5
-luma window it marks a render sample whose two neighbours in at least three of
-the four directions through it (across, down, the two diagonals) lie half its
-luma below it, or it below them, so a dot and a line thinner than a sample
-count and the corner of a sweeping edge, which keeps a neighbour on its own
-side, never does (`sdfResolveFeature`). The most contrasting unreactive feature
-in a pixel's 3x3 is written to its history surface for one jitter period, by
-which time the jitter has come round to it; an accepted history carries its
-memory on, one frame shorter, and a restarted one drops it. While the memory
-lives and the pixel's history moved less than 0.05 output pixels to reach it,
-the clip box widens to the feature's color, so the mean the jitter gathers over
-the feature (the coverage a supersampled image would give it) survives the
-frames that miss it, and the history saturates at four periods rather than one,
-so the warm-up mean pulses less until the stationary window is complete. A
-feature is never the pixel's receiver, so the frame the jitter leaves it does
-not reject the history the surface under it carries. The memory is one point
-added to the box, not a tolerance: a shadow sweeping behind a power light is
-still clipped to the lit neighbourhood, because the widening runs toward the
-feature's color alone. What it cannot tell is a sub-pixel feature that turns
-off from one the jitter missed, so such a light fades over a period rather than
-at once; and under camera or surface motion the memory is unused, so the
-feature flickers as it did, hidden by the motion.
+A stationary, nonreactive receiver also keeps one sample for each jitter phase:
+the phase's color over its coverage in a word of the window and its coverage in
+its nibble of the phases word. Once all eight phases are present, the pixel shows
+the window's mean, each phase weighing an eighth: its coverage the phases'
+coverage codes summed, which is exact, so a covered pixel stays exactly covered,
+and its color the mean of each phase's coverage times its color, so the two
+agree. The current phase replaces its own word and nibble; the other phases
+survive the current neighborhood's misses, so a sub-pixel detail (a device's
+power light, a label's stroke, a thin trim) that only some phases hit keeps the
+share a supersampled image gives it. Repeating the same phase inputs gives the
+same bits on every frame, without the newest-phase bias of an exponential mean
+capped at eight samples. Lighting changes replace every sample within one
+period. A rejected receiver, reactivity or motion past 0.05 output pixels
+restarts this window; the clipped resolve supplies the image while it fills, and
+a detail the jitter hits only in some phases pulses during those eight frames.
+`SdfWorldPackage.TemporalPeriod` owns the phase count and history capacity.
 
 History epochs are free: a reset sets the instance's frame count to zero, and the
 resolve then reads no history, so the first frame after a cut, a follow or a

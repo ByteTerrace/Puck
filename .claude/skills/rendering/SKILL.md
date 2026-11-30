@@ -1027,7 +1027,16 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   relative depth tolerance stay unchanged. The reprojection device witness
   maps two samples at distances 64 and 32 onto the same receiver depth 128.
 - **Stationary reconstruction keeps a complete jitter window.** The resolve's
-  stationary window retains each phase's color, coverage, transport and weight.
+  stationary window retains each phase's color over its coverage (a
+  shared-exponent word in the window) and its coverage (a nibble of the history
+  surface's phases word, `frame/sdf-history-surface.hlsli`, which also says which
+  phases the window holds); phases weigh an eighth each, the mean's coverage is
+  the codes summed and its color the phases' coverage times color, so the two
+  agree exactly. Transport is not windowed: an output pixel's transport is its
+  shown coverage times the nearest-depth tap's air, or the window's held air
+  word where this phase hits nothing. The history color is what the pixel
+  shows, and the composite reads it as the lit image (`TemporalFragment` has no
+  output-extent `lit`), so a pixel the history color stores is the picture.
   It is one retained buffer the resolve updates in place (a mutable input of the
   fragment's own, `SdfWorldPackage.HistoryWindowWritten`), not two-copy history:
   every access to it goes through `sdfHistoryWindowWord`, which takes the
@@ -1044,13 +1053,12 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   bias and keeps samples the current neighborhood misses. A complete window is
   summed in full only once a period, on its 8 by 8 group's turn; on the other
   frames it keeps its mean and replaces the one phase's term in it (the
-  replacing branch of `sdfResolveTemporal`). That branch rests on three things
-  a change to the resolve must keep: a full stored mask means the frame before
-  stored the window's mean at this pixel (the history color, the transport
-  words); the window's first word holds the sum of the phases' packed weights
-  above the mask (`sdfWindowSampleWeight`, `sdfWindowWeight`); and the turn is
-  uniform over a group, since a turn chosen by pixel puts a summing lane in
-  nearly every wave and saves nothing. Moving and reactive
+  replacing branch of `sdfResolveTemporal`). That branch rests on two things
+  a change to the resolve must keep: a complete stored phases word means the
+  frame before stored the window's mean at this pixel (the history color, since
+  a complete window shows its mean and a picture that is not finite stores an
+  empty phases word); and the turn is uniform over a group, since a turn chosen
+  by pixel puts a summing lane in nearly every wave and saves nothing. Moving and reactive
   pixels use the clipped resolve while their window fills. A stationary window
   keeps its validated receiver while the footprint still sees it; choosing a
   new thin adjoining face each phase can reject the window on the next phase.
@@ -1066,18 +1074,19 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   keeps ordinary receiver rejection; a stationary current receiver alone does not
   prove no disocclusion.
   The package owns
-  `TemporalPeriod`, `HistorySurfaceWords` and `HistoryWindowWords`; the generator
-  carries them into HLSL. A layout change needs a host with the matching history
-  allocation before loading its kernels. Account for this output-sized history in
-  GPU memory: the surface and the color in two copies, the window in one.
-  Keep the surface and window planar, every access through `sdfHistoryWord`:
-  interleaved, a pixel's words put each lane of each access on its own sector and held
-  the resolve at L2 bandwidth. A complete window shows its own mean, so only an
-  incomplete one reads the reprojected Catmull-Rom history.
-  Preserve a constant coverage component exactly before half packing and after
-  averaging the phases: bound the convex mean by its samples. A rounded value
-  just below one becomes 0.9995 in half storage and invents a background share
-  on an opaque surface. The analytic resolve device witness checks full coverage.
+  `TemporalPeriod`, `HistorySurfaceWords`, `HistoryCoverageSteps` and
+  `HistoryWindowWords`; the generator carries them into HLSL. A layout change
+  needs a host with the matching history allocation before loading its kernels.
+  Account for this output-sized history in GPU memory: the surface and the color
+  in two copies, the window in one. Keep the surface and window planar, every
+  access through `sdfHistoryWord`: interleaved, a pixel's words put each lane of
+  each access on its own sector and held the resolve at L2 bandwidth. A complete
+  window shows its own mean, so only an incomplete one reads the reprojected
+  Catmull-Rom history. Coverage is exact by construction (an integer sum of
+  codes), so full coverage stays one; never move it into a half-float running
+  mean, where a rounded value just below one becomes 0.9995 and invents a
+  background share on an opaque surface. The analytic resolve device witness
+  checks full coverage.
 - **Coincident exposed faces cannot accumulate a stable receiver.** Check
   `world.debug-view material-id` when a static patch changes identity or never
   completes its phase window. Separate meshes sharing an exposed plane can
@@ -1485,7 +1494,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   rough floor's blur is the same every frame and adds no noise the resolve must reject in
   motion; never spread a wide footprint over a few history taps, which shows the hit as
   offset blocks that break up as the camera moves. With it comes the air's in-scatter the composite added there, which the history does not hold
-  (the history surface's transport words, `sdfAirFogColor`, `sdfAirHazeColor`). A
+  (`sdfSampleTransport` along the preceding camera's ray to the hit, times the history's coverage there, then `sdfAirFogColor`, `sdfAirHazeColor`). A
   record is one cell's: colour at the stored scale, the screen and open-sky shares,
   and the representative's normal and tangent plane; views weighs the 2x2 cells about its
   pixel by a tent of one cell about each representative and by how nearly that

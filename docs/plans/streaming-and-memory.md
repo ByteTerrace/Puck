@@ -318,9 +318,9 @@ conditions and its figures belong in the commit that lands this page
   a 4.83 GB device pool, fixed storage held 2.6 to 3.0 GB and elastic detail
   0.24 to 0.54 GB; the mesh region refused 739 meshes on the part-warm run,
   and the cold boot drew thousands of holes. The largest fixed families were
-  the temporal resolve's window (`historyWindow`, 340 MB: it holds
-  `SdfWorldPackage.HistoryWindowWords` words for every output pixel, which at
-  1920 by 1080 is that figure, so a lower render scale does not shrink it), the
+  the temporal resolve's window (`historyWindow`, 340 MB: it held
+  `SdfWorldPackage.HistoryWindowWords` words for every output pixel then, so a
+  lower render scale does not shrink it), the
   lighting's trace scene and feedback volume (about half a gigabyte across the
   two pools, now named apart as `probe-scene` and `probe-feedback`), the
   probe trace's hit cache and the irradiance volume (about 0.2 GB each). The
