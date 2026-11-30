@@ -61,6 +61,8 @@ public sealed partial class SdfWorldPasses {
                 var asked = snapshot.RenderCeiling;
                 var temporal = snapshot.Quality.Temporal;
                 var reconstructs = snapshot.Reconstructs;
+                var shrunk = 0d;
+                double allocated;
 
                 lock (m_allocationGate) {
                     // An instance that resolves no view keeps what it allocated (Revision keeps its counts the same way),
@@ -71,13 +73,23 @@ public sealed partial class SdfWorldPasses {
                     } else if (asked < m_allocated) {
                         if (m_lowerFrame != Frame) {
                             m_lowerFrame = Frame;
-                            if (++m_lowerFrames >= AllocationShrinkFrames) { (m_allocated, m_allocatedReconstructs, m_lowerFrames) = (asked, reconstructs, 0); }
+                            if (++m_lowerFrames >= AllocationShrinkFrames) {
+                                shrunk = m_allocated;
+                                (m_allocated, m_allocatedReconstructs, m_lowerFrames) = (asked, reconstructs, 0);
+                            }
                         }
                     } else {
                         m_lowerFrames = 0;
                     }
-                    return m_allocated;
+                    allocated = m_allocated;
                 }
+                // The shrink rebuilds the view's graph at the lower ceiling: every storage it allocates anew, its history
+                // restarted. Named on stderr, outside the gate, so a frame that pays for it can be read against it.
+                if (shrunk > 0d) {
+                    Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+                        handler: $"[world.render] allocation-shrink residency={(View?.Residency.Name ?? "none")} ceiling={shrunk:0.###}->{allocated:0.###} after {AllocationShrinkFrames} frames below it"));
+                }
+                return allocated;
             }
         }
         // The allocation's state (Ceiling): its ceiling (zero before the first), the fragment choice it was made for, and
