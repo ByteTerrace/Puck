@@ -86,8 +86,9 @@ public sealed class WorldObservationSession {
     internal WorldPortalInputProducer? Input { get; set; }
 }
 public sealed partial class WorldInstanceHost {
-    // Each owning instance's observations, and the definition and door closures they were reconciled against.
-    private readonly Dictionary<string, (WorldDefinition? Reconciled, long Closures, SortedList<WorldObservationSite, WorldObservationSession> Rows)> m_screenSessions = new(comparer: StringComparer.Ordinal);
+    // Each owning instance's observations, and the definition, door closures and document admissions they were reconciled
+    // against.
+    private readonly Dictionary<string, (WorldDefinition? Reconciled, long Closures, int Admissions, SortedList<WorldObservationSite, WorldObservationSession> Rows)> m_screenSessions = new(comparer: StringComparer.Ordinal);
 
     // Both indexes publish together. Presentation's per-frame lookups use value keys, so reading an existing session
     // does not construct another observation identity.
@@ -333,11 +334,16 @@ public sealed partial class WorldInstanceHost {
 
         if (!TryResolveObservedDestination(
             destinationName: source.Destination,
+            pending: out var pending,
             reason: out var reason,
             resolved: out var resolved,
             source: owner,
             target: out var target
         )) {
+            // A destination still being admitted off the pump opens at a later settle.
+            if (pending) {
+                return null;
+            }
             session.Refusal = reason;
             NarrateScreenSession(text: $"[world.screen: {owner.Name} session {site} refused ({reason})]");
 
@@ -606,16 +612,18 @@ public sealed partial class WorldInstanceHost {
             key: instance.Name,
             value: out var owned
         )) {
-            owned = (null, -1L, new SortedList<WorldObservationSite, WorldObservationSession>());
+            owned = (null, -1L, m_admissions.Revision, new SortedList<WorldObservationSite, WorldObservationSession>());
         }
 
         var definition = instance.Server.Configuration;
         // The door scan is the closures' one writer, and it runs on this thread just before the settle.
         var closures = instance.PortalClosures;
         var closed = (closures?.Revision ?? owned.Closures);
+        // A destination whose admission refused is asked again once something that refusal rests on has moved.
+        var admissions = m_admissions.Revision;
         var changed = false;
 
-        if ((!ReferenceEquals(definition, owned.Reconciled)) || (closed != owned.Closures)) {
+        if ((!ReferenceEquals(definition, owned.Reconciled)) || (closed != owned.Closures) || (admissions != owned.Admissions)) {
             var selves = new Dictionary<WorldObservationSite, WorldScreenSource.Session>();
             var declared = DeclaredSessions(closures: closures, definition: definition, selves: selves);
 
@@ -635,7 +643,7 @@ public sealed partial class WorldInstanceHost {
                     _ = owned.Rows.Remove(key: screen);
                     changed = true;
                 } else if (owned.Rows[screen].Refusal is not null &&
-                    (!ReferenceEquals(definition, owned.Reconciled) || source != owned.Rows[screen].Source)) {
+                    (!ReferenceEquals(definition, owned.Reconciled) || (admissions != owned.Admissions) || source != owned.Rows[screen].Source)) {
                     CloseScreenSession(session: owned.Rows[screen]);
                     _ = owned.Rows.Remove(key: screen);
                     changed = true;
@@ -664,7 +672,7 @@ public sealed partial class WorldInstanceHost {
             }
 
             // A deferred open leaves the reconciliation owed, so the next settle opens it.
-            owned = (deferred ? null : definition, closed, owned.Rows);
+            owned = (deferred ? null : definition, closed, admissions, owned.Rows);
             m_screenSessions[instance.Name] = owned;
         }
 

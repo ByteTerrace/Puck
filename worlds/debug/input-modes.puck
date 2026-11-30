@@ -35,10 +35,11 @@ inputModes {
       default: "suited"
       states [
         { name: "pilot", values ["0"], channels: concat(movement, controls) }
-        // Either suit (the mech suit, 1, and the scout suit, 6): the scout grants no flight, so its flight key does nothing.
-        { name: "suited", values ["1", "6"], channels: concat(movement, controls, ["rise", "flight", "dash"]) }
+        // Any suit (the mech suit, 1, the scout suit, 6, and the bell suit, 8; noclip.puck numbers them): the scout grants
+        // no flight, so its flight key does nothing.
+        { name: "suited", values ["1", "6", "8"], channels: concat(movement, controls, ["rise", "flight", "dash"]) }
         { name: "pilot-noclip", values ["2"], channels: concat(movement, controls, ["rise"]) }
-        { name: "suited-noclip", values ["3", "7"], channels: concat(movement, controls, ["rise", "flight", "dash"]) }
+        { name: "suited-noclip", values ["3", "7", "9"], channels: concat(movement, controls, ["rise", "flight", "dash"]) }
         // A craft (the launch field's ship): a body no seat is, which flies on the movement and rise channels.
         { name: "craft", values ["4", "5"], channels: concat(movement, ["rise"]) }
       ]

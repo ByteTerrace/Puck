@@ -23,6 +23,8 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
     private readonly string m_sourceInstanceName;
     // Whether the host's boundary is resolving: only then may a handle be looked up through the host and attached.
     private bool m_resolving;
+    // Whether a neighbour the current resolving pass asked for is still being admitted off the host pump.
+    private bool m_admitting;
 
     private readonly Dictionary<string, Handle> m_handles = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<(string Name, string Destination, string Counterpart), LinkAuthority> m_linkAuthorities = [];
@@ -218,7 +220,8 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
             return m_handles.GetValueOrDefault(key: key);
         }
         if (!m_instances.TryResolveObservedProjection(source, destination, out var instanceName, out var generation,
-            out var definition, out var attach, out _) || definition is null || attach is null) {
+            out var definition, out var attach, out var pending, out _) || definition is null || attach is null) {
+            m_admitting |= pending;
             return null;
         }
 
@@ -238,11 +241,13 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
 
     /// <summary>Checks whether every reachable direct neighbour has delivered its first snapshot to a held row. It
     /// resolves each neighbour first, so it is a boundary read as <see cref="ResolveNeighbours"/> is: the host calls it
-    /// for a row it holds back from stepping, while no authority it steps holds a tick.</summary>
+    /// for a row it holds back from stepping, while no authority it steps holds a tick. A neighbour whose document is
+    /// still being admitted has delivered nothing yet.</summary>
     public bool MirrorsPrimed() {
         if (!m_instances.TryGet(instance: out var source, name: m_sourceInstanceName) || source is null) { return true; }
 
         m_resolving = true;
+        m_admitting = false;
         try {
             foreach (var row in source.Server.Configuration.Adjacencies ?? []) {
                 if (ResolveHandle(source, row.Name.Value, row.Destination, row.Counterpart, row.Boundary.CompileFrame()) is { } handle &&
@@ -253,7 +258,7 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
         } finally {
             m_resolving = false;
         }
-        return true;
+        return !m_admitting;
     }
 
     /// <summary>Resolves which authority each adjacency's neighbour is, direct edges and the corners two of them share,

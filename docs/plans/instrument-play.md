@@ -126,8 +126,7 @@ controls keep both:
 
 The standard's trigger pages (View, Debug) already hold each trigger alone, so
 the standard's instrument page opens on the squeeze of both, with the right
-trigger as the breath, and a world whose squeezes are taken moves it (the debug
-world's Go and Tour pages hold them, so its breath is Y on the keyboard).
+trigger as the breath, and a world whose squeezes are taken moves it.
 
 The left stick stays free, so the avatar walks, runs and strafes while it
 plays. Because each button is one finger and the trigger is the breath, the

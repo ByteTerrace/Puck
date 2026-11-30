@@ -122,8 +122,7 @@ controls and skin; each context's controls, camera and rules live in
 `worlds/standard/contexts/` (on foot, piloting, swimming, at a tabletop, at a
 terminal). The debug world set (the debug world, the garden, the night field,
 the moon) refines the standard in `worlds/debug/set-controls.puck`, and the
-debug world's Go/Tour pages and Places ring refine that in
-`worlds/debug/controls.puck`. Avatar tuning and rig animation live in the avatar
+debug world's console commands refine that in `worlds/debug/controls.puck`. Avatar tuning and rig animation live in the avatar
 document. Authors override rows by id in the importing document's own body, or
 replace or omit the package through the composition path; never copy a second
 standard into a world. [The package README](../../../worlds/standard/README.md)
@@ -1280,3 +1279,17 @@ The authority's `WorldInstanceHost.SettleScreenSessions` retains a refusal until
 document dependencies change. `WorldScreenBinder.ResolveSession` remembers the authority token,
 source and refusal so presentation logs it once. `WorldFederationWork.SessionRefusals` counts
 actual refused observation requests through the existing `world.counters` federation source.
+
+**The host pump never admits a document for an observation.** A destination a screen, a sky layer,
+an adjacency or a followed row starts is read, composed, parsed and validated on the thread pool
+(`WorldDocumentAdmissions`, the one door `TryResolveObservedProjection` and
+`TryResolveObservedDestination` reach a document through); until it answers, the session opens at a
+later settle and the neighbour or leader resolves at a later boundary. A refusal is held, keyed by
+the document and instance identity, and dropped once a fact its read recorded moves
+(`CompileInputWatch`, notified) or the code revision does, so a refused neighbour is never re-parsed
+each wave. A scenario host waits for each admission (`waitsForAdmissions`), since it must reproduce.
+`world.counters world.federation` reads `document-admissions`, `document-refusals-held` and
+`document-admissions-pending`. `puck compile --validate` on a root admits every document its
+references reach the same way (`WorldSemanticValidator.ValidateReachedDocuments`), so a destination
+that would refuse at run time fails at check time; a reference to a document that does not exist is
+an authored fallback and passes.

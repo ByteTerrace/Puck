@@ -74,6 +74,60 @@ public static class WorldSemanticValidator {
         static HashSet<string> Names(JsonArray? array) => [.. (array ?? []).Select(selector: static node => (node?["name"]?.GetValue<string>() ?? string.Empty))];
         static List<JsonNode> Added(JsonArray? array, HashSet<string> known) => [.. (array ?? []).OfType<JsonNode>().Where(predicate: node => !known.Contains(item: (node["name"]?.GetValue<string>() ?? string.Empty)))];
     }
+    /// <summary>Admits every document the references of <paramref name="composedRoot"/> reach, each once, through the
+    /// door the World admits it through when a portal, a screen, a sky layer, an adjacency or a followed row first
+    /// resolves it (<see cref="WorldDefinitionLoader.TryLoadFileForAdmission"/>, its adjacency neighbours proved beside
+    /// it), and reports each refusal as PUCK030 at the root's <c>references</c>. A reached document's own references are
+    /// followed in turn, since a world the root starts observes and starts the documents it names. A document
+    /// <paramref name="known"/> names, the root's own included, is not admitted again.</summary>
+    /// <param name="composedRoot">The root composed with its basis and imports, as
+    /// <see cref="ValidateComposedWorld"/> returned it.</param>
+    /// <param name="sourcePath">The root's source path, beside which its references resolve.</param>
+    /// <param name="known">The document names the root's source emits, which stand beside it.</param>
+    /// <param name="sourceMap">The root's source map, which places a refusal on its <c>references</c>.</param>
+    /// <param name="diagnostics">The bag the refusals are reported into.</param>
+    /// <param name="machines">The deployment's machine vocabulary.</param>
+    /// <param name="catalogFingerprint">The stable metadata fingerprint for composition under <paramref name="machines"/>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="composedRoot"/>, <paramref name="known"/> or
+    /// <paramref name="diagnostics"/> is <see langword="null"/>.</exception>
+    public static void ValidateReachedDocuments(JsonObject composedRoot, string sourcePath, IEnumerable<string> known, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines = null, string catalogFingerprint = "") {
+        ArgumentNullException.ThrowIfNull(composedRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+        ArgumentNullException.ThrowIfNull(known);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+
+        var span = (((sourceMap is not null) && sourceMap.TryGetSpan(jsonPointer: "/references", span: out var references)) ? references : SourceSpan.None);
+        var rootPath = Path.GetFullPath(path: sourcePath);
+        var admitted = new HashSet<string>(comparer: Puck.Abstractions.PuckPaths.Comparer) { Puck.Abstractions.PuckPaths.Normalize(path: rootPath) };
+        var pending = new Queue<(string Referrer, string? DocumentId, IEnumerable<string> Keys)>();
+
+        foreach (var name in known) {
+            _ = admitted.Add(item: Puck.Abstractions.PuckPaths.Normalize(path: WorldReference.DocumentPath(neighbourKey: name, sourceDocumentId: null, sourcePath: rootPath)));
+        }
+        pending.Enqueue(item: (rootPath, composedRoot["documentId"]?.GetValue<string>(), ((composedRoot["references"] as JsonArray) ?? [])
+            .Select(selector: static row => (row?["document"] as JsonValue)?.GetValue<string>()).OfType<string>().ToArray()));
+
+        while (pending.TryDequeue(result: out var next)) {
+            foreach (var key in next.Keys) {
+                var path = WorldReference.DocumentPath(neighbourKey: key, sourceDocumentId: next.DocumentId, sourcePath: next.Referrer);
+
+                // A document that does not exist is a destination an author may name on purpose: a portal that cannot
+                // reach it falls back to its mirror. One that exists and refuses is the drift this walk exists to find.
+                if (!admitted.Add(item: Puck.Abstractions.PuckPaths.Normalize(path: path)) || !WorldDefinitionFileSource.DocumentFileExists(path: path)) {
+                    continue;
+                }
+
+                var neighbours = new WorldFileNeighbourResolver(baseDirectory: () => WorldDocumentPaths.DirectoryOf(documentPath: path), catalog: machines, catalogFingerprint: catalogFingerprint);
+
+                if (!WorldDefinitionLoader.TryLoadFileForAdmission(admission: out var admission, catalog: machines, catalogFingerprint: catalogFingerprint, contentHash: out _,
+                    keys: WorldDrawSampler.Preview, neighbours: neighbours, path: path, reason: out var reason) || (admission is null)) {
+                    diagnostics.ReportError(code: PuckDiagnosticCodes.SemanticValidation, message: $"the world reaches document '{key}' through its references, and its admission refuses it: {reason}", span: span);
+                    continue;
+                }
+                pending.Enqueue(item: (path, admission.Definition.DocumentId, (admission.Definition.References ?? []).Select(selector: static row => row.Document).OfType<string>().ToArray()));
+            }
+        }
+    }
     /// <summary>Returns a value indicating whether <paramref name="loweredJson"/> is a ROOT — a whole world that
     /// stands on its own or on a basis chain — rather than a MODULE, a fragment some other root imports.</summary>
     /// <remarks>A root declares <see cref="WorldDefinition.SchemaVersion"/>, a <c>basis</c>, or both; every other document is a

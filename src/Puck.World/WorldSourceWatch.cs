@@ -13,19 +13,14 @@ namespace Puck.World;
 /// <remarks>Host presentation state only. The host supplies the authenticated text ingress; this watch never mutates a world.
 /// The sources are those of every world running in the process (the boot world and each instance started beside it), so
 /// a saved edit to any of them, or to anything their compiles read, requests one reload, which reloads every running
-/// world from its own source (<see cref="WorldReload"/>).
-/// A read asks <see cref="CompileInputs.Current"/> for each input, which stats it (existence, length and last write) and
-/// re-reads only an input whose stamp moved or was too recent to vouch for its last answer
-/// (<see cref="CompileInputs.RacyStampWindow"/>), so a read's cost over an unchanged tree is one stat per input and no
-/// content read. The stats run on a pool thread (<see cref="DependencyWatch{TKey, TStamp}"/>), so the host pump that
-/// calls <see cref="Poll"/> only adopts their answers. A notified watch reads when the host reports a change in a
-/// directory an input lives in, so an untouched tree is never read; one that is not notified reads on every poll
-/// interval.</remarks>
+/// world from its own source (<see cref="WorldReload"/>). The facts are read as <see cref="CompileInputWatch"/> reads
+/// them: on a pool thread, one stat per input over an unchanged tree, and only when the host notifies a change in a
+/// directory an input lives in for a notified watch.</remarks>
 public sealed class WorldSourceWatch {
     private readonly Func<IReadOnlyList<string>> m_sourcePaths;
     private readonly string m_catalogFingerprint;
     private readonly IMachineValidationCatalog? m_catalog;
-    private readonly DependencyWatch<CompileInput, CompileInput?> m_watch;
+    private readonly CompileInputWatch m_watch;
     // Each watched source's normalized path and the facts its compile last read, keyed by question.
     private readonly Dictionary<string, Dictionary<CompileInput, CompileInput?>> m_sources = new(comparer: PuckPaths.Comparer);
 
@@ -34,8 +29,6 @@ public sealed class WorldSourceWatch {
     private IReadOnlyList<string>? m_followed;
     private string? m_primary;
     private bool m_pending;
-    private long m_stampReads;
-    private long m_contentReads;
 
     /// <summary>Creates a watch over the sources a function names.</summary>
     /// <param name="sourcePaths">Returns the paths of the sources the running worlds were loaded from, the boot world's
@@ -50,14 +43,12 @@ public sealed class WorldSourceWatch {
         m_sourcePaths = sourcePaths;
         m_catalogFingerprint = catalogFingerprint;
         m_catalog = catalog;
-        m_watch = new DependencyWatch<CompileInput, CompileInput?>(read: Read, comparer: InputComparer.Instance, directory: (notified ? DirectoryOf : null));
+        m_watch = new CompileInputWatch(
+            countContent: static () => WorldBootWork.Count(WorldBootWork.WatchContentReads),
+            countStamp: static () => WorldBootWork.Count(WorldBootWork.WatchStampReads),
+            notified: notified
+        );
     }
-
-    // The directory whose entries decide an input's answer: the directory itself for a listing or its claims, the
-    // containing one for a file.
-    private static string? DirectoryOf(CompileInput input) => ((input.Kind is CompileInputKind.Listing or CompileInputKind.Claims)
-        ? input.Path
-        : Path.GetDirectoryName(path: input.Path));
 
     /// <summary>Gets whether source changes may request reloads.</summary>
     public bool Enabled => (m_reload is not null);
@@ -65,66 +56,19 @@ public sealed class WorldSourceWatch {
     public int ReloadCount { get; private set; }
     /// <summary>Gets the number of input stamps (existence, length, last write) polls have read during this watch's
     /// lifetime: one per watched input per poll.</summary>
-    public long StampReads => Interlocked.Read(location: ref m_stampReads);
+    public long StampReads => m_watch.StampReads;
     /// <summary>Gets the number of file contents hashed and directories listed during this watch's lifetime, which a
     /// poll does only for an input whose stamp moved or is too recent to trust.</summary>
-    public long ContentReads => Interlocked.Read(location: ref m_contentReads);
+    public long ContentReads => m_watch.ContentReads;
     /// <summary>Gets the most recent reload refusal, or null after a successful reload.</summary>
     public string? LastError { get; private set; }
     /// <summary>Gets or sets the host's inspector and toast report fan-out.</summary>
     public Action<string, bool>? Report { get; set; }
 
-    private sealed class InputComparer : IEqualityComparer<CompileInput> {
-        public static InputComparer Instance { get; } = new();
-
-        public bool Equals(CompileInput first, CompileInput second) => ((first.Kind == second.Kind) && PuckPaths.Comparer.Equals(x: first.Path, y: second.Path));
-        public int GetHashCode(CompileInput input) => HashCode.Combine(value1: input.Kind, value2: PuckPaths.Comparer.GetHashCode(obj: input.Path));
-    }
-
-    // A read that fails proves nothing, so it answers null and is tried again on the next poll.
-    private static CompileInput? ReadCurrent(CompileInput input) {
-        try { return input.ReadCurrent(); } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) { return null; }
-    }
-    private CompileInput? Read(CompileInput input) {
-        _ = Interlocked.Increment(location: ref m_stampReads);
-        WorldBootWork.Count(WorldBootWork.WatchStampReads);
-        try {
-            var fact = CompileInputs.Current(query: input, read: out var read);
-
-            if (read) { CountContentRead(); }
-            return fact;
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
-            CountContentRead();
-            return null;
-        }
-    }
-    private void CountContentRead() {
-        _ = Interlocked.Increment(location: ref m_contentReads);
-        WorldBootWork.Count(WorldBootWork.WatchContentReads);
-    }
     // Records what one source's compile read as that source's facts, the source file itself always among them.
-    private void Record(string path, CompileInputLog reads) {
-        var facts = new Dictionary<CompileInput, CompileInput?>(comparer: InputComparer.Instance);
-
-        foreach (var input in reads.Inputs) {
-            var normalized = input with { Path = PuckPaths.Normalize(path: input.Path) };
-
-            facts.TryAdd(key: normalized.Question, value: normalized);
-        }
-        var root = new CompileInput(ContentHash: string.Empty, Kind: CompileInputKind.Content, Path: path);
-
-        if (!facts.ContainsKey(root)) { facts.Add(root, ReadCurrent(input: root)); }
-        m_sources[path] = facts;
-    }
+    private void Record(string path, CompileInputLog reads) => m_sources[path] = CompileInputWatch.Facts(inputs: reads.Inputs, root: path);
     // Watches the union of every source's facts, keeping each fact's first recorded answer.
-    private void Refresh() {
-        var union = new Dictionary<CompileInput, CompileInput?>(comparer: InputComparer.Instance);
-
-        foreach (var facts in m_sources.Values) {
-            foreach (var (question, answer) in facts) { union.TryAdd(key: question, value: answer); }
-        }
-        m_watch.Refresh(union.Keys, firstRead: key => union[key]);
-    }
+    private void Refresh() => m_watch.Watch(sets: m_sources.Values);
     // Compiles and composes a source to learn what it reads.
     private void Track(string path) {
         var reads = new CompileInputLog();
@@ -225,9 +169,7 @@ public sealed class WorldSourceWatch {
 
         // A save may have landed since world.load read the accepted candidate.
         if (!ReferenceEquals(objA: sources, objB: m_followed) && Follow(bootReads: null, sources: sources)) { m_watch.Retry(now: timestamp); }
-        if (m_pending || !m_watch.Poll(debounceTicks: ((Stopwatch.Frequency * Client.WorldViewGraphHost.WatchDebounceMilliseconds) / 1000),
-            now: timestamp,
-            pollTicks: ((Stopwatch.Frequency * Client.WorldViewGraphHost.WatchPollMilliseconds) / 1000))) { return; }
+        if (m_pending || !m_watch.Poll(now: timestamp)) { return; }
         m_pending = true;
         ReloadCount++;
         reload();

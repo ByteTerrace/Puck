@@ -203,7 +203,7 @@ public sealed partial class WorldAdjacencyFields {
             if (string.Equals(a: handle.Identity.Destination, b: destination, comparisonType: StringComparison.Ordinal)) { return handle.Mirror; }
         }
         if (!m_instances.TryResolveObservedProjection(source, destination, out var instanceName, out var generation,
-            out var definition, out var attach, out _) || (definition is null) || (attach is null)) {
+            out var definition, out var attach, out _, out _) || (definition is null) || (attach is null)) {
             return null;
         }
         if (m_followLeases.TryGetValue(key: destination, value: out var held)) {

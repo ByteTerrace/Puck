@@ -265,9 +265,8 @@ what the standard provides. What the debug world set adds to them (Respawn to
 its stage, the Suit sector, its avatar's inspection layouts and jetpack
 isolation) lives in [`../debug/set-controls.puck`](../debug/set-controls.puck),
 which the debug world, the garden, the night field and the moon import in the
-standard's place; the debug world's Go and Tour pages, Places ring and gallery
-icons live in [`../debug/controls.puck`](../debug/controls.puck), which refines
-those.
+standard's place; the debug world's own console commands live in
+[`../debug/controls.puck`](../debug/controls.puck), which refines those.
 
 `free-camera.puck` is a library whose `freeCamera(...)` template authors Free Cam (a seat leaves its body and flies a camera):
 a seat mode with explicit inhabited placement ids and a named first-person camera program, plus the flying kit and the toggle. The importing world owns the population, so it adds `freeCameraBodies` to its
@@ -480,9 +479,7 @@ addon; inactive banks draw at half alpha. `sidebars` is straight bars at the
 wings plate size, likewise single (the active page in the bottom strip) or full
 (`sidebars stacked`: the Move strip along the bottom edge, the View/Debug columns
 at the left/right edges), with the modifier row and page name clear above the
-strip. The debug refinement adds Go and Tour to both (below the primary in
-full wings, inside the side columns) without putting its places or pages in
-the standard.
+strip.
 
 A player swaps live from the console: `run controls.bar
 wings`, `run controls.bar wings stacked`, `run controls.bar sidebars` and

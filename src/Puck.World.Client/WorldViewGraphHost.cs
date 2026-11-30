@@ -255,10 +255,12 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
 
     /// <summary>The name <see cref="Report"/> gives a report about the instance set as a whole.</summary>
     public const string SetReportName = "render-graph";
-    /// <summary>The source watch's quiet period before requesting compilation.</summary>
-    public const int WatchDebounceMilliseconds = 150;
-    /// <summary>The minimum interval between dependency metadata polls, independent of presentation cadence.</summary>
-    public const int WatchPollMilliseconds = 50;
+    /// <summary>The source watch's quiet period before requesting compilation: every source watch's
+    /// (<see cref="Puck.Hosting.CompileInputWatch.DebounceMilliseconds"/>).</summary>
+    public const int WatchDebounceMilliseconds = Puck.Hosting.CompileInputWatch.DebounceMilliseconds;
+    /// <summary>The minimum interval between dependency metadata polls, independent of presentation cadence: every source
+    /// watch's (<see cref="Puck.Hosting.CompileInputWatch.PollMilliseconds"/>).</summary>
+    public const int WatchPollMilliseconds = Puck.Hosting.CompileInputWatch.PollMilliseconds;
 
     private readonly Dictionary<string, Entry> m_entries = new(comparer: StringComparer.Ordinal);
     // Superseded and removed rows' compilations, let go of without waiting and joined at disposal.

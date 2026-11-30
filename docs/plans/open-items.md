@@ -5491,6 +5491,11 @@ their lane order; this packet keeps the single duplicates and leads.
   signature and resolved again at replay. The walks before a boot's definition line reach `Puck.World.Schema`,
   `Puck.World.Transpiler` and the libraries below them, so an edit higher in the graph (`Puck.SdfVm`, `Puck.World`)
   walks none of them; the bake's closures walk on an edit to `Puck.SdfVm`.
+- Two observation doors resolve a destination the same way: `WorldInstanceHost.TryResolveObservedDestination` and
+  `TryResolveObservedProjection` (`src/Puck.World.Server/WorldInstanceHost.TransferResolution.cs`) each find the
+  destination row and its reference, adopt a running authority by origin, resolve the session, ask
+  `WorldDocumentAdmissions` and start the instance; the projection form adds the remote authority. One resolution
+  answering both (a local instance or a projection contract) removes the second copy of the adopt and start steps.
 - Two rule vocabularies spell an engine enum the same way: `WorldKinematicsVocabulary` and `WorldNetVocabulary`
   (`Puck.World.Schema`) each keep a name array in enum order with `All`, `TryResolve` by `Array.IndexOf` and `KindOf`. One
   generic name table over the enum (names, resolve, kind) serves both and the next reading a rule takes.
@@ -6071,10 +6076,11 @@ and calibration, delivered cues, haptics) and the standard package's judge.
   budgets its terms, effectors and transform slots. Admitting a visiting
   look's rig waits on that budget, which the plan that admits visiting looks
   owns.
-- Decided (the lead's call): the bard takes the standard's squeeze of both
-  triggers in the debug world, and the debug tooling's Go and Tour pages
-  (`worlds/debug/controls.puck`) move off it, since the bard is the feature
-  and the pages are tooling. A small authored-controls lane.
+- The debug tooling has no Go and Tour pages: the bard holds the squeeze of
+  both triggers (the lead's call), and the standard's pad declares no other
+  modifier, so `worlds/debug/controls.puck` authors no trigger page. Bringing
+  them back needs a chord of their own: another modifier, or a context that
+  holds them. A small authored-controls lane.
 - [medium] The art pack's chase view shows the torso and the left upper arm
   hiding the instrument's vent lights at four metres. The stage that builds
   the instrument places or lights the deck so a chase camera reads it, checked

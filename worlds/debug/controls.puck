@@ -1,7 +1,7 @@
-// The debug world's Go and Tour pages, defined and blank like every modifier page, refine the debug world set's controls
-// (set-controls.puck), which refine the standard's.
+// The debug world's console commands over the debug world set's controls (set-controls.puck), which refine the
+// standard's. The squeeze of both triggers is the bard's instrument page (bard.puck), so this world adds no trigger page
+// of its own.
 import "set-controls"
-import "pad-kit"
 
 // The standard's screen material, re-exported so the debug world's devices and range name it.
 export binding crt
@@ -29,75 +29,5 @@ commands [
     lines [
       "world.state.cell.set galleryMotion all {state}"
     ]
-  }
-]
-
-bindingOverlays [
-  {
-    id: "pad-places"
-    document {
-      version: "puck.input.bindings.v1"
-      modifiers: padModifiers
-      chords [
-        {
-          chord ["lt", "rt"]
-          group: "play"
-          page {
-            id: "pad-lt-rt"
-            inherits: "base"
-            label: "Go"
-            entries []
-          }
-        }
-        {
-          chord ["rt", "lt"]
-          group: "play"
-          page {
-            id: "pad-rt-lt"
-            inherits: "base"
-            label: "Tour"
-            entries []
-          }
-        }
-      ]
-    }
-  }
-]
-
-bindingOverlays [
-  {
-    id: "bar"
-    bindingBar {
-      banks [
-        { id: "go", pageId: "pad-lt-rt", alpha: 0.5, activeAlpha: 1 }
-        { id: "tour", pageId: "pad-rt-lt", alpha: 0.5, activeAlpha: 1 }
-      ]
-      layouts {
-        wings {
-          // Two tiers of wings: View and Debug above the primary, Go and Tour mirrored below it.
-          anchor { edge: Bottom, inset: 5.8888889 }
-          banks {
-            move { anchor { edge: Bottom, inset: 0.8888889 } }
-            view { anchor { edge: Bottom, inset: 0.8888889 } }
-            debug { anchor { edge: Bottom, inset: 0.8888889 } }
-            go {
-              pieces [{ table: "left", at [2, -2] }, { table: "right", at [-2, -2] }]
-              anchor { edge: Bottom, inset: 0.8888889 }
-            }
-            tour {
-              pieces [{ table: "left", at [-1, -2] }, { table: "right", at [1, -2] }]
-              anchor { edge: Bottom, inset: 0.8888889 }
-            }
-          }
-        }
-        sidebars {
-          banks {
-            go { pieces [{ table: "column", at [1, 0] }], anchor { edge: Left, inset: 0.75 } }
-            tour { pieces [{ table: "column", at [-1, 0] }], anchor { edge: Right, inset: 0.75 } }
-          }
-        }
-
-      }
-    }
   }
 ]

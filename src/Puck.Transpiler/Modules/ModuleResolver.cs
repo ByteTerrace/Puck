@@ -67,16 +67,10 @@ public static class ModuleResolver {
     // What the loads a walk makes cost: the work charged, and the part of it that rewrote declarations, which an alias
     // over them rewrites again.
     private readonly record struct ImportCost(long RewriteWork, long Work);
-    private readonly record struct ModuleImportIdentity(string Path, string Namespace);
-    private sealed class ModuleImportIdentityComparer : IEqualityComparer<ModuleImportIdentity> {
-        public static ModuleImportIdentityComparer Instance { get; } = new();
-
-        public bool Equals(ModuleImportIdentity x, ModuleImportIdentity y) =>
-            (Puck.Abstractions.PuckPaths.Comparer.Equals(x: x.Path, y: y.Path) && StringComparer.Ordinal.Equals(x: x.Namespace, y: y.Namespace));
-        public int GetHashCode(ModuleImportIdentity obj) => HashCode.Combine(
-            value1: Puck.Abstractions.PuckPaths.Comparer.GetHashCode(obj: obj.Path),
-            value2: StringComparer.Ordinal.GetHashCode(obj: obj.Namespace)
-        );
+    // A library loaded under one namespace, its path spelled as its key (PuckPaths.Key), so two spellings of one file are
+    // one load.
+    private readonly record struct ModuleImportIdentity(string PathKey, string Namespace) {
+        public static ModuleImportIdentity Of(string path, string @namespace) => new(Namespace: @namespace, PathKey: Puck.Abstractions.PuckPaths.Key(path: path));
     }
     // The vocabulary-free reading of an import: the name is a library beside the importer.
     private sealed class FileDocuments : IDocumentVocabulary {
@@ -335,7 +329,7 @@ public static class ModuleResolver {
                 currentDir: rootDir,
                 depths: new(comparer: Puck.Abstractions.PuckPaths.Comparer),
                 document: rootDoc,
-                loaded: new(comparer: ModuleImportIdentityComparer.Instance),
+                loaded: [],
                 namespacePath: ""
             );
 
@@ -397,7 +391,7 @@ public static class ModuleResolver {
             }
             var nextNamespace = ((import.Alias is not { } alias) ? namespacePath : ((namespacePath.Length == 0) ? alias : QualifiedName.Parse(text: namespacePath).Append(member: alias).ToString()));
 
-            if (!loaded.Add(item: new ModuleImportIdentity(Namespace: nextNamespace, Path: path))) { continue; }
+            if (!loaded.Add(item: ModuleImportIdentity.Of(@namespace: nextNamespace, path: path))) { continue; }
             var imported = context.Read(path: path);
             var ownRewriteWork = (imported.Statements.Any(predicate: static statement => (statement is LetNode or TemplateNode))
                 ? Math.Max(val1: 1, val2: context.SourceLength(path: path))
@@ -459,7 +453,7 @@ public static class ModuleResolver {
         var fullPath = Path.GetFullPath(path: rootPath);
         var collected = new List<StatementNode>();
 
-        CollectModules(rootDoc, (Path.GetDirectoryName(path: fullPath) ?? ""), "", new(comparer: ModuleImportIdentityComparer.Instance), collected, context, [fullPath]);
+        CollectModules(rootDoc, (Path.GetDirectoryName(path: fullPath) ?? ""), "", [], collected, context, [fullPath]);
 
         return collected;
     }
@@ -473,7 +467,7 @@ public static class ModuleResolver {
             if ((chain.Count >= DocumentEvaluationBudget.DepthLimit) || chain.Contains(path, Puck.Abstractions.PuckPaths.Comparer)) { continue; }
             var nextNamespace = ((import.Alias is not { } alias) ? namespacePath : ((namespacePath.Length == 0) ? alias : QualifiedName.Parse(text: namespacePath).Append(member: alias).ToString()));
 
-            if (!loaded.Add(item: new ModuleImportIdentity(Namespace: nextNamespace, Path: path))) { continue; }
+            if (!loaded.Add(item: ModuleImportIdentity.Of(@namespace: nextNamespace, path: path))) { continue; }
             DocumentNode imported;
 
             try {
