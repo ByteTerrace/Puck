@@ -551,6 +551,13 @@ instance of an item below, so each fix also closes that item:
   pane), with no open edges. Fix it at its cause in the bake, owed a lane at
   the next free slot.
 - **Findings the walk's lanes handed back, each owed a lane at the next free slot:**
+  - the gallery tree's polish met three engine limits: boards gapped 10 mm under
+    the bake's 78 mm cell leave open and non-manifold edges (3 and 103); a
+    limb leaving the trunk toward the viewer shows the trunk's bark as rounder,
+    end-on cells where the blend favours it; and fringe leaves seen edge-on read
+    as sticks. Iteration on the tree costs about ten minutes per CPU
+    `mesh preview` or store audit, which the rapid-iteration ruling makes a
+    defect in itself;
   - the fixed-point twist (`SdfFieldFormulas.RotatePlanePoint`) now reduces its
     angle twice, once for `Cos` and once for `Sin`, where `SinCos` did it once:
     a vector-valued `SinCos` formula node lets every plain reader share one
