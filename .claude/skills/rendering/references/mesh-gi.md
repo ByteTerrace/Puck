@@ -194,7 +194,7 @@ is taken and every earlier job of the batch ran; so every probe of a batch reads
 the bounce the volume held before it, as the CPU reference does. The batch
 lands only once that commit completed, then frame upload copies the ready slots
 into the published GPU table. The device owns all runtime probe payloads. The CPU keeps cell keys,
-placement and scheduling metadata, captured input identities and light visibility bits;
+placement and scheduling metadata, captured input identities and nearest-traced-light visibility entries;
 `VolumeWords` refuses payload access on that path and `LightBlock` refuses cube access.
 `RecordCommit` installs the previous-light history beside the hits at the same time as the records,
 so an abandoned batch cannot affect convergence or local-light reuse. CPU gather and light queries

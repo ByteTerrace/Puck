@@ -1,0 +1,178 @@
+// The lights lab (README.md): one straight row of 512 point lights spaced every 0.5 m across 255.5 m of neutral studio
+// floor, grouped into 16-lamp colour bands (amber, warm gold, mint, ice blue) so each local pool shows only the lamps
+// whose reach meets its cluster.
+//
+// Boot it with `--world worlds/debug/labs/lights.puck`; the gallery's lab wing reaches it through its door `lab-lights`,
+// and the `arrival` frame behind the seat leads back there. `lights.look center|west|east|row` frames a band square on
+// or sights down the whole 512-lamp avenue to separate near, middle and far depth clusters.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "lab-lights"
+
+import "../still-noon"
+import "lab-standard"
+import "lab-kit"
+
+metadata {
+  title: "Lights lab"
+  description: "A 512-lamp avenue in 16-lamp colour bands for spatial light-grid binning and depth-clustered light lists."
+}
+
+// Hold midnight in the default sky mode as well as night so the 512 local lamps read immediately at boot; `lab.sky.active`
+// still runs the day cycle when desired.
+state {
+  world {
+    table labHours {
+      day = 0.0
+      night = 0.0
+    }
+  }
+}
+
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}
+
+render {
+  farDistance: 280
+}
+
+let lightsCount = 512
+let lightsStep = 0.5
+let lightsRowZ = -6
+let lightsPostHeight = 1.5
+let lightsLampRadius = 0.08
+let lightsLampPower = 450
+let lightsFloorColor = "#9E9A92"
+let lightsStemColor = "#262A30"
+let lightsAmber = "#FFB066"
+let lightsGold = "#FFE1A8"
+let lightsMint = "#8CFFD6"
+let lightsIce = "#8CB8FF"
+let lightsBands = [
+  { name: "amber", color: lightsAmber }
+  { name: "gold", color: lightsGold }
+  { name: "mint", color: lightsMint }
+  { name: "ice", color: lightsIce }
+]
+
+function lightsX(i) = ((i - ((lightsCount - 1) / 2.0)) * lightsStep)
+
+let lightsLooks = [
+  {
+    name: "center"
+    park: "lights-west"
+    eye [0, 2.2, 4]
+    target [0, 1.0, lightsRowZ]
+    fov: 65
+  }
+  {
+    name: "west"
+    park: "hero"
+    eye [-112, 2.2, 4]
+    target [-112, 1.0, lightsRowZ]
+    fov: 65
+  }
+  {
+    name: "east"
+    park: "hero"
+    eye [112, 2.2, 4]
+    target [112, 1.0, lightsRowZ]
+    fov: 65
+  }
+  {
+    name: "row"
+    park: "hero"
+    eye [-134, 2.4, (lightsRowZ + 1.8)]
+    target [40, 1.2, lightsRowZ]
+    fov: 60
+  }
+]
+
+spawnPoints [
+  { id: "hero", position [0, 0, 6], yawDegrees: 0 }
+  { id: "lights-west", position [-112, 0, 4], yawDegrees: 0 }
+  { id: "lights-east", position [112, 0, 4], yawDegrees: 0 }
+  { id: "lights-row", position [-134, 0, (lightsRowZ + 2)], yawDegrees: 270 }
+]
+
+commands: concat(
+  [
+    goCommand(
+      help: "Poses a body at one of the lights lab's places (hero, lights-west, lights-east, lights-row, or any spawn point) and returns the view to the play layout's chase camera."
+    )
+    {
+      name: "lights.look"
+      help: "Frames the middle, west or east stretch of the 512-lamp row (center, west, east) or sights down the avenue (row) with the operator camera; view.override camera auto hands the view back."
+      parameters [{ name: "view", kind: Choice, values ["center", "west", "east", "row"], default: "row" }]
+      lines ["run lights.look-{view}"]
+    }
+  ],
+  map(lightsLooks, look => {
+    name: $"lights.look-{look.name}"
+    help: $"Frames the lights lab's {look.name} view with the operator camera (lights.look {look.name})."
+    parameters []
+    lines [
+      $"body.pose spawn:{look.park} 0"
+      $"view.override camera look {look.eye[0]} {look.eye[1]} {look.eye[2]} {look.target[0]} {look.target[1]} {look.target[2]} {look.fov}"
+    ]
+  })
+)
+
+labFloor(halfX: 145, halfZ: 24, color: lightsFloorColor)
+labWayBack(id: "lights", at: [0, 0, 10], yaw: 0)
+
+prototypes {
+  for b in range(0, length(lightsBands)) {
+    let band = lightsBands[b]
+    prototype $"lights-post-{band.name}" {
+      document {
+        name: $"lights-post-{band.name}"
+        schema: "puck.creation.v2"
+        palette [
+          { color: lightsStemColor, roughness: 0.65, specular: 0.04 }
+          { color: band.color, roughness: 0.3, emissive: 1800 }
+        ]
+        shape Box "stem" {
+          material: 0
+          position [0, (lightsPostHeight / 2), 0]
+          scale [0.035, (lightsPostHeight / 2), 0.035]
+          detail: true
+        }
+        shape Sphere "bulb" {
+          material: 1
+          position [0, (lightsPostHeight + lightsLampRadius), 0]
+          scale [lightsLampRadius, lightsLampRadius, lightsLampRadius]
+          detail: true
+        }
+      }
+      lights [
+        point(
+          name: "lamp",
+          position: [0, (lightsPostHeight + lightsLampRadius + 0.04), 0],
+          color: band.color,
+          power: lightsLampPower
+        )
+      ]
+    }
+  }
+}
+
+placements {
+  for rep in range(0, 8) {
+    for b in range(0, length(lightsBands)) {
+      let band = lightsBands[b]
+      for j in range(0, 16) {
+        let i = ((((rep * length(lightsBands)) + b) * 16) + j)
+        placement $"lights-post-{i}" {
+          prototype: $"lights-post-{band.name}"
+          position [lightsX(i), 0, lightsRowZ]
+        }
+      }
+    }
+  }
+}
