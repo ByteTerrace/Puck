@@ -3,7 +3,8 @@
 // one it was taken at (sdf-probe-reuse.hlsli) instead of gathering again. Two readers keep one, each in a history buffer
 // pair of its own that it passes to every function here: the probe lookup the gathers of the opaque surface
 // (SdfWorldPackage.ViewsProbeHistory, sdf-world-views-probes.comp.hlsl) and the glass pass the gathers of the nearest glass
-// face (SdfWorldPackage.Parts.GlassProbeHistory, sdf-glass-probes.comp.hlsl). Every view keeps them, a nested view at the extent it
+// face (SdfWorldPackage.Parts.GlassProbeHistory, sdf-glass-probes.comp.hlsl), whose entries are the glass pool's, a cell's
+// at its tile's slot (sdfProbeHistoryEntryAt). Every view keeps them, a nested view at the extent it
 // is shown at: reuse needs no jittered history, only the preceding render's camera and grid to find an entry by
 // (previousView). A pass bound to storage that does not hold every cell of its view (the dummy) neither reads nor writes
 // it (sdfProbeHistoryCovers).
@@ -71,12 +72,48 @@ void sdfProbeHistoryReject(uint detail) {
 #endif
 }
 
+#if defined(SDF_VIEWS_PROBES_POOLED)
+// The glass lookup's history is the glass pool's (SdfWorldPackage.Parts.GlassProbeHistory), numbered as its records are
+// (sdfViewsProbeRecordAt): this render's entry of a cell at its tile's slot, and the preceding render's at the slot its
+// tile held then, which the tile's previous slot word names (frame/sdf-glass-tiles.hlsli). A tile the preceding render
+// did not list names an older render's slot, whose entry another tile may have written since; an entry validates itself
+// whatever render wrote it (the head of this file), so such a read finds a gather its receiver may reuse or none.
+bool sdfProbeHistoryEntryAt(uint2 cell, uint viewIndex, out uint entry) {
+    return sdfViewsProbeRecordAt(cell, viewIndex, entry);
+}
+bool sdfProbeHistoryPreviousAt(StructuredBuffer<uint> history, uint2 cell, uint viewIndex, out uint entry) {
+    uint words;
+    uint stride;
+    uint count;
+
+    SDF_GLASS_TILES_READ.GetDimensions(words, stride);
+    history.GetDimensions(count, stride);
+
+    uint capacity = sdfGlassTileCapacity(words);
+    uint tile = sdfGlassTileOf((cell * SDF_VIEWS_PROBE_RATE), passGroup.imageExtent);
+    uint slot = 0u;
+    bool held = (all(cell < sdfViewsProbeCells()) && (tile < capacity) && sdfGlassSlotOf(SDF_GLASS_TILES_READ[sdfGlassTilePreviousWord(capacity, tile)], slot));
+
+    entry = ((slot * SdfViewsProbeTileCells) + sdfViewsProbeCellPlace(cell));
+    return (held && (entry < (count / SDF_VIEWS_PROBE_HISTORY_WORDS)));
+}
+#else
 // A cell's entry index: its place among every view's cells, raster order within a view.
 uint sdfProbeHistoryEntry(uint2 cell, uint viewIndex) {
     uint2 cells = sdfViewsProbeCells();
 
     return ((((viewIndex * cells.y) + cell.y) * cells.x) + cell.x);
 }
+// A cell's entry in this render's history and in the preceding one's, which every cell of the view holds.
+bool sdfProbeHistoryEntryAt(uint2 cell, uint viewIndex, out uint entry) {
+    entry = sdfProbeHistoryEntry(cell, viewIndex);
+    return true;
+}
+bool sdfProbeHistoryPreviousAt(StructuredBuffer<uint> history, uint2 cell, uint viewIndex, out uint entry) {
+    entry = sdfProbeHistoryEntry(cell, viewIndex);
+    return true;
+}
+#endif
 // Word `word` of a preceding render's entry `entry`, and of this render's.
 uint sdfProbeHistoryRead(StructuredBuffer<uint> history, uint entry, uint word) {
     uint count;
@@ -93,12 +130,17 @@ void sdfProbeHistoryWrite(RWStructuredBuffer<uint> written, uint entry, uint wor
     written[(word * (count / SDF_VIEWS_PROBE_HISTORY_WORDS)) + entry] = value;
 }
 
-// Whether a history buffer of `count` words holds an entry for every cell of view `viewIndex`: the fragment's history
-// does, and the dummy a pass with no history port binds does not.
+// Whether a history buffer of `count` words holds an entry for every cell it numbers: for every cell of view `viewIndex`,
+// or for the glass pool's a slot's run at the least, which the fragment's history does and the dummy a pass with no
+// history port binds does not.
 bool sdfProbeHistoryCovers(uint count, uint viewIndex) {
+#if defined(SDF_VIEWS_PROBES_POOLED)
+    return ((count / SDF_VIEWS_PROBE_HISTORY_WORDS) >= SdfViewsProbeTileCells);
+#else
     uint2 cells = sdfViewsProbeCells();
 
     return ((count / SDF_VIEWS_PROBE_HISTORY_WORDS) > sdfProbeHistoryEntry((cells - 1u), viewIndex));
+#endif
 }
 // Whether the view keeps a history in `written`, and whether this render may read the preceding one's from `history`:
 // the history it reads holds the view, the preceding render's camera is known and its render grid is this one's, so a
@@ -201,11 +243,15 @@ SdfMeshProbes sdfProbeHistoryLoad(StructuredBuffer<uint> history, uint previous)
 // block's geometry serial, and under its window serial or surviving the windows' move since (sdfProbeHistoryHolds), at a
 // receiver the present one is compatible with within `tolerance` (sdfViewsProbeTolerance).
 bool sdfProbeHistoryStands(StructuredBuffer<uint> history, uint2 cell, uint viewIndex, uint2 cells, float3 surfacePoint, float3 normal, float2 tolerance, out uint previous) {
-    previous = sdfProbeHistoryEntry(cell, viewIndex);
+    previous = 0u;
     uint serial = passGroup.meshIrradianceGeometry.x;
 
     if (any(cell >= cells)) {
         sdfProbeHistoryReject(SdfGlassHistoryProjectionDetail);
+        return false;
+    }
+    if (!sdfProbeHistoryPreviousAt(history, cell, viewIndex, previous)) {
+        sdfProbeHistoryReject(SdfGlassHistoryEmptyDetail);
         return false;
     }
     uint keptSerial = sdfProbeHistoryRead(history, previous, SdfProbeHistoryGeometryWord);

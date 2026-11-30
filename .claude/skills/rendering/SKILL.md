@@ -1423,8 +1423,11 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   rounds the rest to seen or unseen. The gather
   supplies indirect light, reflections and traced static-light visibility. The glass lookup
   (`glass-probes`, `passes/sdf-glass-probes.comp.hlsl`) uses the same implementation
-  (`passes/sdf-probe-lookup-stage.hlsli`) at the nearest glass interfaces, with independent
-  records and history. It gathers at the surface's own normal before flow or programs tilt it;
+  (`passes/sdf-probe-lookup-stage.hlsli`) at the nearest glass interfaces, with records and
+  history of its own in the glass pool (`SDF_VIEWS_PROBES_POOLED`: `sdfViewsProbeRecordAt`,
+  `sdfViewsProbeMixWordAt`, `sdfProbeHistoryEntryAt` and `sdfProbeHistoryPreviousAt` number a
+  cell by its tile's slot, and a pooled kernel has no full-grid numbering to call), a group for
+  each block of tiles the glass covers. It gathers at the surface's own normal before flow or programs tilt it;
   shading reads the resolved slots along its shading normal. Far interfaces and a medium
   containing the camera still gather at their own receivers. The lookup skips with the glass
   raster when `GlassSeen` is false, preserving history without reading stale hits.
@@ -1565,8 +1568,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   after it (`sdfGlassNextLayer`), one loop composing front to back. The raster draws with no attachment
   (`SdfMeshRasterPass.GlassRenderPass`, a framebuffer of the allocated render extent): an interface's distance
   is its triangle's plane along the pixel's ray (`sdfGlassInterfaceAt`), the entry's distance code where the ray
-  grazes it. The key's draw and triangle fields hold every draw and triangle the region holds (24 bits each, a
-  16-bit distance code above them), since a face that took no entry would absorb but show no interface. The list
+  grazes it. The key holds a 20-bit triangle, a 22-bit draw and a 22-bit distance code above them (the code's
+  precision orders near-coplanar faces of different draws); a face of a draw past the first four million, or a
+  triangle past a mesh's first million, absorbs but takes no entry, so it shows no interface. The list
   is 64-bit keys (distance code, draw,
   triangle) a visible front face inserts by 64-bit atomic maximum, carrying the entry it displaces on, so the
   pixel's words never depend on raster order; the raster writes them through `sdfGlassLayersRW`, a 64-bit view
@@ -1593,28 +1597,38 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   (`frame/sdf-glass-sky-filter.hlsli`), a word a pixel of each shown tile in
   the tile's slot of the glass image.
   **The glass costs the tiles it covers.** The glass tiles
-  (`SdfWorldPackage.GlassTiles`, `frame/sdf-glass-tiles.hlsli`) hold a count, a
-  marked and a shown mask of the render grid's 8 by 8 tiles, a tile list and
-  each tile's slot word. The sums and the glass image are a pool, a slot each a
-  tile the view's glass can cover (`ShaderPipelineCountBasis.GlassTiles`): a sums
-  slot is its owner word, a spare word and the tile's pixels' sums
-  (`sdfGlassSumWord`), an image slot each pixel's colour as four halves and its
-  sky filter. The raster claims a tile's slot before it writes a sums word there
-  (`sdfGlassClaimSlot`, once a wave for each tile its lanes share): it marks the
-  tile, then walks the pool from the slot the tile's hash names and takes the
-  first free one by a compare-exchange of its owner word, or the one it owns, so
-  no lane waits and no slot is spent but by its tile; never claim by a counter a
-  racing loser would spend a slot from. The host sizes the pool
-  (`SdfGlassPool`): each prepared render bounds the tiles the frame's glass can
-  write in (`SdfWorldTables.GlassBounds`, `CameraSnapshot.TryBound`, united at the
-  frame's grid by `SdfGlassPool.TilesAt`), the capacity is held at twice the
-  bound and moves by a preferred revision that rebuilds beside the installed
-  graph (`IShaderPipelineStorageCounter.PreferredRevision`), and a frame whose
-  bound exceeds the installed pool holds the view's last image
-  (`IShaderPipelineStorageCounter.Renders`, the node's one door,
-  `ShaderPipelineRenderNode.CountsChanged`). A new writer of the sums claims through
-  `sdfGlassClaimSlot` and a new reader addresses them through the tile's slot word
-  (`sdfGlassPixelWord`). A glass draw whose box lies
+  (`SdfWorldPackage.GlassTiles`, `frame/sdf-glass-tiles.hlsli`) hold the counts, a
+  marked and a shown mask of the render grid's 8 by 8 tiles, a tile list, each
+  tile's slot word and its previous one, and a mask and list of the four by four
+  blocks of tiles the glass lookup's groups cover. The sums, the glass image and
+  the glass lookup's records and history are one pool, a slot each a tile the
+  view's glass can cover (`ShaderPipelineCountBasis.GlassTiles`): the sums hold
+  every slot's owner and spare words densely, then each slot's run of its
+  pixels' sums (`sdfGlassSumWord`); an image slot holds each pixel's colour as
+  four halves and its sky filter (`sdfGlassSlotPixelWord`, the address every
+  per-pixel storage of the pool shares; a new one joins by its count,
+  `SdfWorldPackage.PerGlassSlot`, and that address). The raster claims a tile's
+  slot before it writes a sums word there (`sdfGlassClaimTile`, once a wave for
+  each tile its lanes share): it marks the tile, then walks at most 128 slots from
+  the one the tile's hash names and takes the first free one by a
+  compare-exchange of its owner word, or the one it owns, so no lane waits and
+  no slot is spent but by its tile; a tile the walk refuses takes
+  `SdfGlassSlotRefused`, which every later claimant stops at, and shows no glass
+  that frame (`tiles-unslotted`). A pool of every tile the grid holds gives each
+  tile its own number. Never claim by a counter a racing loser would spend a slot
+  from. The host sizes the pool (`SdfGlassPool`): each prepared render bounds the
+  tiles the frame's glass can write in (`SdfWorldTables.GlassBounds`,
+  `CameraSnapshot.TryBound`, united at the grid the opaque mesh pass notes each
+  frame), and the capacity is fitted to twice the bound in steps of a
+  sixty-fourth of the tiles, grown past half (a claim walks a table at most half
+  full, whose longest runs stay well inside the walk's bound) and shrunk after
+  `SdfGlassPool.ShrinkRenders` decisions below a quarter, each move a preferred
+  revision that rebuilds beside the installed graph, which keeps rendering
+  (`IShaderPipelineStorageCounter.PreferredRevision`). Nothing holds a view for
+  the pool: a frame that outgrows the installed pool misses glass only in its
+  refused tiles until the grown graph lands. A new writer of the sums claims
+  through `sdfGlassClaimSlot` and a new reader addresses them through the tile's
+  slot word (`sdfGlassPixelWord`, `sdfGlassPixelSlot`). A glass draw whose box lies
   wholly beyond the near plane (`sdfGlassBeyondNear`) accumulates from the opaque
   hit, as a portal-cut draw does, so its faces behind opaque geometry write and
   mark nothing; only a draw a ray may start inside keeps the near-plane form with
@@ -1631,10 +1645,13 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   tile that holds a slot where some pixel needs glass (`sdfGlassPixelNeeds`) and
   writes the glass image and the filter into its slot for all of its pixels, and
   clears the shown bit of any other. The preceding `glass-probes` lookup resolves
-  the nearest interfaces through the shared spatial lookup and writes their
-  history. `glass-clear` (`SdfGlassTilesRecorder`, `passes/sdf-glass-tiles.comp.hlsl`)
-  zeroes only the slots and slot words of the tiles the last tiles pass listed,
-  then the count and both masks. Two invariants hold it, each at one door: every
+  the nearest interfaces through the shared spatial lookup, a group for each block
+  `glass-tiles` listed (dispatched from the arguments' last record), and writes
+  their history, both numbered by slot. `glass-clear` (`SdfGlassTilesRecorder`,
+  `passes/sdf-glass-tiles.comp.hlsl`) keeps each tile the last tiles pass listed's
+  slot word as its previous one (the lookup's way to the preceding render's
+  history), zeroes only those tiles' owners, runs and slot words, then the counts
+  and the three masks. Two invariants hold it, each at one door: every
   slot word outside the listed tiles and every sums word of a slot none of them
   holds is zero (the clear; the raster's claim before any write; only the raster
   and the clear write the marked mask and the slot words; the host clears a
@@ -1660,9 +1677,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   pixels of the tiles it shaded, `$glass-tiles` the pixels of the tiles it
   listed, and `$glass-clear` the pixels whose slots it zeroed; `glass-tiles`'s
   detail rows (`SdfGlassTilesRecorder.ListDetails`) count the pool's `slots`, the
-  `slots-claimed` and the `tiles-unslotted` (the bound's guarantee says zero), and
-  `world.counters sdf.glass` the host's decisions, bounds, fitted capacities,
-  grows, shrinks and holds (`SdfGlassWork`); `glass-shade`'s
+  `slots-claimed` and the `tiles-unslotted` (zero but in the frames a grow is
+  building through), and `world.counters sdf.glass` the host's decisions, bounds,
+  fitted capacities, grows and shrinks (`SdfGlassWork`); `glass-shade`'s
   detail rows (`SdfGlassRecorder.WorkDetails`) count the tiles listed and shown
   and its spatially served pixels, far gathers and starting-medium gathers.
   `glass-probes`'s rows (`SdfWorldPassRecorder.GlassProbeDetails`) count temporal hits
@@ -1760,11 +1777,13 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   allocation, one that moves a view that does not reconstruct over time across native
   (its fragment changes), or a shrink under pressure rebuilds: a rebuild allocates
   every storage again and restarts the view's history, a GPU stall of a frame or two.
-  The glass pool (`SdfGlassPool`) gives slots back under the same signal only. Its
-  rebuilds keep the extent, so the new graph carries the view's history and every
-  storage of unchanged size that only the view's graph reads
-  (`ShaderPipelineRenderNode.CarriedStoragesOf`), and allocates the glass sums and
-  image anew. A grid change still costs every view's probe lookup its
+  The glass pool (`SdfGlassPool`) is not bound by that rule: it shrinks once the
+  glass has left the view for about a second, since its rebuilds keep the extent
+  and hold nothing, so the new graph carries the view's history and every storage
+  of unchanged size that only the view's graph reads
+  (`ShaderPipelineRenderNode.CarriedStoragesOf`) and allocates the pool's
+  storages anew, the glass lookup's history among them, which the next render
+  gathers afresh. A grid change still costs every view's probe lookup its
   history (`sdfProbeHistoryReads` needs the preceding render's grid), so each cell
   gathers afresh that frame.
 - **A settled capture cannot show what changes between frames.** Flicker

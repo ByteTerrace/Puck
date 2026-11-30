@@ -62,29 +62,32 @@ Per-pixel storage of the main view at 2560 by 1440 (`host.memory families 0`):
 |---|---|---|---|
 | Stationary window (`historyWindow`) | 127 by arithmetic | 250 | A colour word a phase and an air word (`SdfWorldPackage.HistoryWindowWords`), [below](#reconstruction) |
 | Probe records (`viewsProbes`) | 64 by arithmetic | 80 | A cell of four pixels a side with interpolation, as built |
-| Probe histories (`viewsProbeHistory`, `glassProbeHistory`) | 30 each, two copies, by arithmetic | 60 | One world-space cache a residency in place of a history a view |
-| Glass pool (sums and image) and tiles | 19 at the pool's floor and 297 with glass over every tile, by arithmetic, and 64 for the glass lookup's records | 40 | A slot for each tile the view's glass can cover ([step 8](#the-steps)); the lookup's records by coverage are step 8's open part |
+| Probe history (`viewsProbeHistory`) | 30, two copies, by arithmetic | 60 | One world-space cache a residency in place of a history a view; the glass lookup's history is the glass pool's |
+| Glass pool (sums, image, the glass lookup's records and history), tiles and arguments | 8 at the pool's floor, 81 with glass over a tenth of the tiles and 392 over every tile, by arithmetic | 40 | A slot for each tile the view's glass can cover ([step 8](#the-steps)), shrunk once the glass leaves |
 | History surface and colour | 141 by arithmetic | 120 | Three words a pixel (`SdfWorldPackage.HistorySurfaceWords`) in two copies; the transport is no longer accumulated |
 | Visibility records, mesh target and depth | 197 by arithmetic | 150 | The target's draw and triangle as two integer words and its distance from the depth ([step 8](#the-steps)) |
 | Lit images, sky runs, transport, reactivity, filter | 267 by arithmetic, the samples' air included | 200 | Sky runs at half size; a temporal view keeps no lit image of the output extent, since the composite reads the history colour |
 | The root's frame (`main`) | 230 | 60 | The stages are gone with the one placement pass; what is left is one published image a frame in flight |
-| **Total** | **about 1,130 for the main view by arithmetic, the glass pool at its floor** | **under 1,000** | |
+| **Total** | **about 1,025 for the main view by arithmetic, the glass pool at its floor** | **under 1,000** | |
 
 The arithmetic is each storage's declared bytes a pixel at 2,560 by 1,440
 (3,686,400 pixels, 57,600 tiles of 8 by 8) times its instances: one for a
 retained storage, two for history, three for the view's published `color`. The
-glass pool holds a slot of `SdfWorldPackage.GlassSlotWords` and
-`GlassImageSlotWords` words, 5,384 bytes, for each tile the view's glass can
-cover, and the glass tiles four words a tile: at the pool's floor of a sixteenth
-of the tiles (3,600 slots) that is 19 MiB, about 5 bytes a pixel, and with glass
-over every tile 297 MiB, 84 bytes a pixel; a bound of a tenth of the tiles, fitted
-at twice itself, holds 12,600 slots, 66 MiB. With the pool at its floor the view's
-own storages sum to about 322 bytes a pixel, 1,130 MiB; the window, the history
-surface and the lit image of the output extent held 96 more, 337 MiB, before
-[the reconstruction below](#reconstruction). Reaching 1,000 MiB, about 291 bytes
-a pixel, takes the remaining rows' steps: the target as integer words (8) and the
-sky runs at half size (24), with the glass lookup's records by coverage (18) as
-room beside them.
+glass pool holds, for each tile the view's glass can cover, a sums slot
+(`SdfWorldPackage.GlassSlotWords`, 4,616 bytes), an image slot
+(`GlassImageSlotWords`, 768), the lookup's records for the tile's four cells
+(`ViewsProbeWords` each, 1,168) and their history in two copies
+(`ViewsProbeHistoryWords` each, 544): 7,096 bytes a slot. The glass tiles hold
+seven words a tile (1.5 MiB) and the arguments three (0.7 MiB). At the pool's
+floor of one step, a sixty-fourth of the tiles (900 slots), that is 8 MiB, about 2
+bytes a pixel; a bound of a tenth of the tiles, fitted at twice itself in whole
+steps, holds 11,700 slots, 81 MiB; and glass over every tile 392 MiB. Before the
+pool, the glass held 460 MiB whatever was in view. With the pool at its floor the
+view's own storages sum to about 292 bytes a pixel, 1,025 MiB; the window, the
+history surface and the lit image of the output extent held 96 more, 337 MiB,
+before [the reconstruction below](#reconstruction). Reaching 1,000 MiB, about 284
+bytes a pixel, takes the remaining rows' steps: the target as integer words (8)
+and the sky runs at half size (24).
 
 ## Where the time goes
 
@@ -564,47 +567,61 @@ pass's cost. Then the time:
    route shows each seat's view in its rect with `main$place$1` at one
    dispatch, on both backends.
 8. **Glass storage by coverage**, the mesh target as integer words, and one
-   published image a frame in flight. The glass is built: its sums and image are
-   a pool with a slot for each tile the view's glass can cover
-   (`ShaderPipelineCountBasis.GlassTiles`, `SdfGlassPool`), and the raster draws
-   with no attachment.
+   published image a frame in flight. The glass is built: its sums, its image
+   and the glass lookup's records and history are one pool with a slot for each
+   tile the view's glass can cover (`ShaderPipelineCountBasis.GlassTiles`,
+   `SdfGlassPool`), and the raster draws with no attachment.
    - The raster claims a tile's slot as it first writes in the tile, once a wave
-     for each tile the wave's lanes share (`sdfGlassClaimSlot` in
+     for each tile the wave's lanes share (`sdfGlassClaimTile` in
      `frame/sdf-glass.hlsli`): a wait-free insertion into an open-addressed
      table, walking from the slot the tile's hash names and taking the first
      free one by a compare-exchange of its owner word, so every claimant of one
      tile stops at the same slot, no lane waits on another, and no slot is spent
-     but by the tile that owns it. The tile's slot word names the slot; the clear
-     zeroes the listed tiles' slots and slot words; the probe lookup, the
-     shading pass and every reader of the sums and the image address a pixel
-     through it.
+     but by the tile that owns it. The owner words lie in a dense run before the
+     slots' sums, so a walk reads its neighbours from one cache line. The walk is
+     bounded at 128 slots (`SdfGlassClaimProbes`), twice the longest run a linear
+     walk meets in the largest pool at most half full; a tile it refuses takes a
+     refused slot word, which stops every later claimant of it at once, and shows no glass that frame
+     (`tiles-unslotted`). A pool of every tile the grid holds names each tile's
+     own slot and walks nothing. The tile's slot word names the slot; the clear
+     keeps it as the tile's previous slot word, then zeroes the listed tiles'
+     owners, runs and slot words; every reader of the pool addresses a pixel
+     through the slot word, and a new per-pixel storage joins the pool by its
+     count (`SdfWorldPackage.PerGlassSlot`) and its address
+     (`sdfGlassSlotPixelWord`), with no change to the claim or the clear.
    - The host bounds, as it prepares each render, the tiles the frame's glass
      can write in: each kept glass draw's box clipped to the near plane and
      bounded in the image (`CameraSnapshot.TryBound`), the parts' tiles united
-     at the grid the frame records at (`SdfGlassPool.TilesAt`). The capacity is
-     held at twice the bound and grown once the bound passes three quarters of
-     it. It shrinks to fit a bound below a quarter of it only while the device's
-     pool stands past its limit (`SdfResidencySelector.Excess`), the signal a
-     view's allocation ceiling shrinks under, since a larger pool costs nothing
-     until the device needs its bytes. It stays within a floor of a sixteenth of
-     the tiles (`SdfWorldPackage.GlassPoolFloorDivisor`) and all of them. A move
-     rebuilds the graph beside the installed one, which keeps rendering
+     at the grid the view last recorded at, which its opaque mesh pass notes
+     every frame. The capacity is fitted to twice the bound in steps of a
+     sixty-fourth of the grid's tiles (`SdfWorldPackage.GlassPoolFloorDivisor`),
+     one step at the least and every tile at the most, grown once the bound
+     passes half of it and shrunk once it has stood below a quarter
+     for `SdfGlassPool.ShrinkRenders` decisions, about a second. A move rebuilds
+     the graph beside the installed one, which keeps rendering and is not held
      (`IShaderPipelineStorageCounter.PreferredRevision`); the new graph carries
-     the history and the storages whose size did not change.
-     A frame whose bound exceeds the installed pool holds the view's last image
-     until a pool that holds it installs (`IShaderPipelineStorageCounter.Renders`),
-     and the check that holds it grows the pool when the bound at the frame's grid
-     is past it, so no tile goes without a slot and a grid that grows under the
-     glass cannot hold every frame after it.
+     the history and the storages whose size did not change. The first graph is
+     fitted to the latest decision, or is one step where none is made, and a view
+     whose program loses its glass forgets its decisions. A frame whose glass
+     outgrows the installed pool's headroom before the grown graph lands renders
+     with only its refused tiles missing glass, a local miss of a frame or two
+     rather than a held view.
    - The glass target and depth are gone: the layer list's first entry names the
      nearest visible front face, and the passes after the raster take its
      distance from its triangle's plane along the pixel's ray
-     (`frame/sdf-glass-front.hlsli`).
-   - Open: the glass lookup's records (64 MiB) and history (30 MiB) still cover
-     every tile. The lookup gathers over groups of cells with a ring about each,
-     so serving pooled tiles takes a lookup that walks the listed tiles, and its
-     slot layout waits on the light lists' change to a slot's agreement
-     ([lights at a city's scale](#lights-at-a-citys-scale)).
+     (`frame/sdf-glass-front.hlsli`). The layer key holds a 22-bit distance code
+     (four millionths of the distance: 0.04 mm at 10 m), a 22-bit draw and a
+     20-bit triangle; a face of a draw past the first four million or a triangle
+     past a mesh's first million absorbs but takes no entry. A per-frame dense
+     index of the glass draws' faces would lift that limit and is not built.
+   - The glass lookup runs a group for each block of four by four tiles the
+     glass tiles pass listed (a group's eight by eight cells), from the
+     arguments' last record, so it costs the blocks the glass covers. Its
+     records and history are numbered by slot (`sdfViewsProbeRecordAt`,
+     `sdfProbeHistoryEntryAt`): a cell of a tile no slot holds has no record and
+     writes nothing, and the preceding render's entry is found at the slot its
+     tile's previous slot word names, an entry another tile wrote there since
+     answering as any stale entry does (`passes/sdf-probe-history.hlsli`).
    The mesh target holds the draw and the triangle as floats beside the
    distance and the forward depth, and the two cannot share one word: each runs
    to 2^24 (`SdfMeshRegion.MaxDraws`, `SdfMesh.MaxTriangles`). As two integer words
@@ -614,8 +631,8 @@ pass's cost. Then the time:
    stage; the bay's glass unchanged in a presented burst turning toward it; and
    `world.counters gpu pass sdf.world$glass-tiles` reading `slots` at about twice
    the glass's tiles, `slots-claimed` at the tiles it wrote in and
-   `tiles-unslotted` at zero, with `world.counters sdf.glass`'s `holds` rare
-   against its `grows`.
+   `tiles-unslotted` at zero outside the frames just after
+   `world.counters sdf.glass` counts a grow.
 9. **Read what the slots give up.** A slot lists at most eight lights its
     corners disagree on, and the pool holds one extra slot a cell. The lookup
     counts the lights rounded and the groups that kept no extra

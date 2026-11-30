@@ -325,7 +325,7 @@
 // The glass sums the glass raster pass accumulates and the glass shading pass reads, the glass pool's slots (frame/sdf-glass.hlsli) and the glass tiles' layout (frame/sdf-glass-tiles.hlsli).
 #define SDF_GLASS_SUM_WORDS            18u
 #define SDF_GLASS_TILE_HEADER_WORDS    4u
-#define SDF_GLASS_TILE_WORDS           4u
+#define SDF_GLASS_TILE_WORDS           7u
 #define SDF_GLASS_SLOT_HEADER_WORDS    2u
 #define SDF_GLASS_SLOT_WORDS           1154u
 #define SDF_GLASS_IMAGE_SLOT_WORDS     192u

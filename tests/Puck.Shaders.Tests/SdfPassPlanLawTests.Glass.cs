@@ -63,7 +63,15 @@ public sealed partial class SdfPassPlanLawTests {
             Assert.Equal(expected: [SdfWorldPackage.Parts.Visibility, SdfWorldPackage.Parts.GlassProbeHistory, SdfWorldPackage.Parts.GlassSums, SdfWorldPackage.Parts.GlassTilesListed], actual: lookup.Inputs.Select(selector: static input => input.Name));
             Assert.True(condition: lookup.Inputs[1].PreviousFrame);
             Assert.Equal(expected: [SdfWorldPackage.Parts.GlassProbes, SdfWorldPackage.Parts.GlassProbeHistory], actual: lookup.Outputs.Select(selector: static output => output.Name));
-            Assert.Equal(expected: glassed.Resources.Single(predicate: static resource => resource.Name == SdfWorldPackage.Parts.Probes) with { Name = SdfWorldPackage.Parts.GlassProbes }, actual: glassed.Resources.Single(predicate: static resource => resource.Name == SdfWorldPackage.Parts.GlassProbes));
+            // The lookup's records and history are the glass pool's, a slot each a tile the glass covers, and it runs a group
+            // for each listed block from the glass arguments.
+            foreach (var pooled in (ReadOnlySpan<string>)[SdfWorldPackage.Parts.GlassProbes, SdfWorldPackage.Parts.GlassProbeHistory]) {
+                var name = pooled;
+                var count = glassed.Resources.Single(predicate: resource => resource.Name == name).Count!;
+
+                Assert.All(collection: count, action: static term => Assert.Equal(expected: [ShaderPipelineCountBasis.GlassTiles], actual: term.Per));
+            }
+            Assert.Equal(expected: ShaderPipelineDispatch.Indirect(arguments: SdfWorldPackage.Parts.GlassArguments), actual: lookup.Dispatch);
             Assert.Equal(expected: ShaderPipelineDispatch.Indirect(arguments: SdfWorldPackage.Parts.GlassArguments), actual: shade.Dispatch);
             Assert.Same(expected: SdfWorldPackage.GlassMembers, actual: shade.Members);
 
