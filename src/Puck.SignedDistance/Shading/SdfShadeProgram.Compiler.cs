@@ -321,55 +321,84 @@ public sealed partial class SdfShadeProgram {
 
         // Bounded named registers, with deterministic rematerialization instead of a GPU spill array. Canonical
         // values remain immutable: an evicted value is recomputed from its pure dependencies. The final stream,
-        // including recomputation, is priced before admission. Outputs are written at every defining instruction.
+        // including recomputation, is priced before admission.
+        // Values are computed on demand: each output's instruction is emitted at its turn in source order, which is the
+        // only place it writes its output (so two writes of one output keep their order), and pulls in what it reads, the
+        // operand needing the most registers first. A value's register is released once its last reader has been emitted.
+        // When the registers are full, the value evicted is a dead one, else the one cheapest to recompute (its work and
+        // its operands', by power of two), else the one read again latest.
         private static SdfShadeInstruction[] Allocate(SdfShadeInstruction[] instructions, SdfShadePhase phase, List<SdfShadeBinding> bindings) {
-            var last = Enumerable.Range(0, instructions.Length).ToArray();
-
-            for (var i = 0; (i < instructions.Length); i++) {
-                foreach (var operand in instructions[i].Operands) { last[operand.Index] = i; }
-            }
-            var slots = Enumerable.Repeat(-1, instructions.Length).ToArray();
+            var count = instructions.Length;
+            var slots = Enumerable.Repeat(-1, count).ToArray();
             var owners = Enumerable.Repeat(-1, MaxRegisters).ToArray();
-            var masks = new uint[instructions.Length];
-            var outputSlots = new int[instructions.Length];
-            var pressure = new int[instructions.Length];
-            for (var i = 0; i < instructions.Length; i++) {
+            var masks = new uint[count];
+            var outputSlots = new int[count];
+            var pressure = new int[count];
+            var cost = new int[count];
+            var readers = new List<int>[count];
+            var remaining = new int[count];
+            var nextReader = new int[count];
+            var emitted = new bool[count];
+
+            for (var i = 0; i < count; i++) {
+                readers[i] = [];
                 pressure[i] = Math.Max(1, instructions[i].Operands.Select(a => pressure[a.Index]).OrderDescending().Select((need, held) => need + held).DefaultIfEmpty(1).Max());
+                cost[i] = (int)Math.Min(1 << 20, SdfShadeOps.Get(instructions[i].Op).Work + instructions[i].Operands.Select(a => a.Index).Distinct().Sum(a => (long)cost[a]));
+                foreach (var operand in instructions[i].Operands.Select(a => a.Index).Distinct()) { readers[operand].Add(i); }
             }
             foreach (var output in bindings.Where(b => b.Phase == phase)) { masks[output.Value.Index] |= 1u << (int)OutputIndex(phase, output.Name); }
+            for (var i = 0; i < count; i++) { remaining[i] = readers[i].Count + ((masks[i] != 0) ? 1 : 0); }
             var allocated = new List<SdfShadeInstruction>();
             var protectedValues = new HashSet<int>();
-            var cursor = 0;
-            for (; cursor < instructions.Length; cursor++) {
-                _ = Ensure(cursor);
-                for (var slot = 0; slot < owners.Length; slot++) {
-                    if (owners[slot] is var owner && owner >= 0 && last[owner] <= cursor) { slots[owner] = -1; owners[slot] = -1; }
-                }
+
+            for (var cursor = 0; cursor < count; cursor++) {
+                if (masks[cursor] != 0) { _ = Ensure(cursor, write: true); }
             }
 
-            int Ensure(int index) {
-                if (slots[index] >= 0) { return slots[index]; }
+            // An operand an instruction still being gathered holds stays put; it is evicted first once free.
+            void Release(int index) {
+                if ((slots[index] >= 0) && !protectedValues.Contains(index)) { owners[slots[index]] = -1; slots[index] = -1; }
+            }
+            int NextRead(int index) {
+                var readersOf = readers[index];
+
+                while ((nextReader[index] < readersOf.Count) && emitted[readersOf[nextReader[index]]]) { nextReader[index]++; }
+                return (nextReader[index] < readersOf.Count) ? readersOf[nextReader[index]] : int.MaxValue;
+            }
+            int Ensure(int index, bool write) {
+                if ((slots[index] >= 0) && !write) { return slots[index]; }
                 if (allocated.Count >= MaxOps) { Fail("PUCK129", "Shade rematerialization exceeds its instruction capacity."); }
                 var instruction = instructions[index];
                 var newlyProtected = new List<int>();
                 var operands = new SdfShadeOperand[instruction.Operands.Count];
                 foreach (var a in Enumerable.Range(0, operands.Length).OrderByDescending(a => pressure[instruction.Operands[a].Index])) {
                     var operand = instruction.Operands[a];
-                    operands[a] = new(Ensure(operand.Index), operand.Type);
+                    operands[a] = new(Ensure(operand.Index, write: false), operand.Type);
                     if (protectedValues.Add(operand.Index)) { newlyProtected.Add(operand.Index); }
                 }
                 // A source can become the destination: the interpreter reads all operands before writing it.
                 foreach (var item in newlyProtected) { protectedValues.Remove(item); }
-                var slot = Array.IndexOf(owners, -1);
+                var first = !emitted[index];
+
+                emitted[index] = true;
+                foreach (var operand in instruction.Operands.Select(a => a.Index).Distinct()) {
+                    if (first) { remaining[operand]--; }
+                    if (remaining[operand] <= 0) { Release(operand); }
+                }
+                var slot = (slots[index] >= 0) ? slots[index] : Array.IndexOf(owners, -1);
                 if (slot < 0) {
                     slot = Enumerable.Range(0, MaxRegisters).Where(s => !protectedValues.Contains(owners[s]))
-                        .OrderBy(s => instructions[owners[s]].Operands.Count).ThenByDescending(s => last[owners[s]]).DefaultIfEmpty(-1).First();
+                        .OrderBy(s => (remaining[owners[s]] <= 0) ? 0 : 1)
+                        .ThenBy(s => System.Numerics.BitOperations.Log2((uint)Math.Max(1, cost[owners[s]])))
+                        .ThenByDescending(s => NextRead(owners[s]))
+                        .DefaultIfEmpty(-1).First();
                     if (slot < 0) { Fail("PUCK129", $"Shade expression needs more than {MaxRegisters} simultaneously held operands."); }
                     slots[owners[slot]] = -1;
                 }
                 owners[slot] = index; slots[index] = slot; outputSlots[index] = slot;
                 if (allocated.Count >= MaxOps) { Fail("PUCK129", "Shade rematerialization exceeds its instruction capacity."); }
-                allocated.Add(new(instruction.Op, new(slot, instruction.Result.Type), operands, instruction.Immediate, masks[index]));
+                allocated.Add(new(instruction.Op, new(slot, instruction.Result.Type), operands, instruction.Immediate, write ? masks[index] : 0u));
+                if (write && (--remaining[index] <= 0)) { Release(index); }
                 return slot;
             }
             for (var binding = 0; (binding < bindings.Count); binding++) {
