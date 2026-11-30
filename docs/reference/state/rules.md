@@ -327,6 +327,17 @@ the bound key itself, so reordering or removal can't redirect it to another
 cell. Any keyed row can supply keys, including a `Text` row, even though a
 numeric reduction can't aggregate text.
 
+A sweep reads a gate's leading conditions once when they read nothing `$each`
+names, such as `pending[$member] == 1 and pieceCell[$each] == target`. These
+conditions are the gate's guard (`RuleSweepGuard`, kept by `CompiledGate`).
+While the guard reads closed, every binding of the member reads closed at the
+same condition, so the evaluator records a closed verdict without running the
+rest of the gate. The verdict, the reads it captures and the latch bookkeeping
+are a judged closed gate's. A condition joins the guard only when the analysis
+can prove it free of `$each`, and only while the conditions before it stop the
+gate when false. A rule whose locals or live rows are judged before its gate
+takes no guard.
+
 ### Bound how many bindings fire
 
 A sweep's firings are priced at the iterated row's capacity, because any binding

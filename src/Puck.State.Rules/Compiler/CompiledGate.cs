@@ -35,6 +35,20 @@ public sealed class CompiledGate : CompiledTokens<GateToken> {
     /// <param name="gate">The gate, or <see langword="null"/> for the empty span.</param>
     public static implicit operator ReadOnlySpan<GateToken>(CompiledGate? gate) => (gate?.Tokens ?? []);
 
+    // The leading conjuncts no binding but $member reaches (RuleSweepGuard), derived at the first sweep that asks; this
+    // gate itself stands for "no guard".
+    private CompiledGate? m_sweepGuard;
+
+    // The sweep guard this gate lowers to, or null when its first conjunct already reads a binding.
+    internal CompiledGate? SweepGuard() {
+        if (Volatile.Read(location: ref m_sweepGuard) is not { } guard) {
+            guard = (RuleSweepGuard.Of(gate: this) ?? Always);
+            guard = (Interlocked.CompareExchange(comparand: null, location1: ref m_sweepGuard, value: guard) ?? guard);
+        }
+
+        return (ReferenceEquals(objA: guard, objB: Always) ? null : guard);
+    }
+
     // The tree this gate decides as, built at its first decision and kept.
     internal ProgramNode Root() {
         if (Volatile.Read(location: ref m_root) is { } root) {

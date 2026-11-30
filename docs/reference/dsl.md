@@ -804,7 +804,9 @@ use arithmetic, `min`, `max`, `select` and the conditional, `abs`, `saturate`, `
 `log2`, `sqrt`, the trigonometric functions, `dot`, `cross`, `length`, `normalize`, `reflect`, components, vector
 literals, a fixed rotation and the frame conversions, `lattice` and `cells`; `cells` takes its slope from the same
 cellular search that gives its value. A height that reads `shape`, `lines`, `refract`, `tilt` or a gradient op of its
-point has no derivative and is refused (PUCK126).
+point has no derivative and is refused (PUCK126). The lambda captures the values in scope where it is written, a
+document function's parameters included, so `function row(depth) = { shade: relief(q => h(q, depth), 1) }` gives each
+call its own depth; a lambda parameter that shares a captured value's name is refused (PUCK126).
 
 Only slope makes relief. `floor`, `step`, `quantize`, a comparison and a cell's id are flat on both sides of their
 jump, so a pattern built from hard steps gets no relief and reads as painted on. Carve an edge by ramping across it:

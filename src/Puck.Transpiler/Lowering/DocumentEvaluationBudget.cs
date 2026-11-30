@@ -8,7 +8,9 @@ namespace Puck.Transpiler.Lowering;
 public sealed class DocumentEvaluationBudget {
     /// <summary>The maximum elements in one compile-time collection.</summary>
     public const int CollectionLimit = 1_000_000;
-    /// <summary>The maximum simultaneously active evaluations or template expansions.</summary>
+    /// <summary>The maximum simultaneously active evaluations or template expansions within one binding's evaluation
+    /// (<see cref="Detach"/>): what stops a runaway recursive template or function. The thread's stack, which every
+    /// evaluation shares, is guarded apart from it (<see cref="Enter"/>).</summary>
     public const int DepthLimit = 64;
     /// <summary>The maximum source or generated string length in characters.</summary>
     public const int TextLimit = 4_000_000;
@@ -211,7 +213,9 @@ public sealed class DocumentEvaluationBudget {
         }
     }
 
-    /// <summary>Enters one recursive evaluation, charging work and depth.</summary>
+    /// <summary>Enters one recursive evaluation, charging work and depth. It refuses past <see cref="DepthLimit"/>
+    /// levels within the binding being evaluated, and wherever the thread's stack runs short, so a deep document is
+    /// refused by name and never overflows the stack of the process compiling it.</summary>
     /// <param name="span">The evaluated source.</param>
     /// <returns>A scope that releases depth when disposed.</returns>
     public Evaluation Enter(SourceSpan span) {
@@ -225,8 +229,24 @@ public sealed class DocumentEvaluationBudget {
                 span
             );
         }
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()) {
+            throw new DocumentEvaluationException(
+                "Evaluation nests deeper than the compiling thread's stack holds; check for recursive bindings or templates.",
+                span
+            );
+        }
         ++m_depth;
         return new Evaluation(budget: this);
+    }
+    /// <summary>Starts a binding's evaluation at depth zero, restoring the reader's depth when disposed. A binding is
+    /// evaluated once, wherever it is first read, so its value and whether it compiles must not depend on how deep that
+    /// read sits; a binding that reads itself is refused by name, and the stack by <see cref="Enter"/>.</summary>
+    /// <returns>The reader's depth, restored on dispose.</returns>
+    public Detached Detach() {
+        var outer = m_depth;
+
+        m_depth = 0;
+        return new Detached(budget: this, outer: outer);
     }
     /// <summary>Charges bounded work before allocating or expanding it.</summary>
     /// <param name="count">The nonnegative work count.</param>
@@ -254,6 +274,16 @@ public sealed class DocumentEvaluationBudget {
 
         /// <summary>Leaves the evaluation.</summary>
         public void Dispose() => --m_budget.m_depth;
+    }
+    /// <summary>A binding's evaluation begun by <see cref="Detach"/>.</summary>
+    public readonly struct Detached : IDisposable {
+        private readonly DocumentEvaluationBudget m_budget;
+        private readonly int m_outer;
+
+        internal Detached(DocumentEvaluationBudget budget, int outer) => (m_budget, m_outer) = (budget, outer);
+
+        /// <summary>Restores the reader's depth.</summary>
+        public void Dispose() => m_budget.m_depth = m_outer;
     }
 }
 /// <summary>The refusal a read of a <see cref="DocumentScope.BindRefused"/> binding's value reports.</summary>

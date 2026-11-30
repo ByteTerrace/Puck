@@ -43,8 +43,10 @@ public enum HostFrameWorkPart {
     TickEvents,
     /// <summary>Evaluates world rules and interactions.</summary>
     TickRules,
-    /// <summary>Steps board enforcement, searches, fields and deadlines.</summary>
+    /// <summary>Syncs body cells and steps board enforcement, fields and deadlines.</summary>
     TickFields,
+    /// <summary>Advances the search jobs, judging their candidates.</summary>
+    TickSearch,
     /// <summary>Installs placement responses and deals.</summary>
     TickResponses,
     /// <summary>Advances emulated machines.</summary>

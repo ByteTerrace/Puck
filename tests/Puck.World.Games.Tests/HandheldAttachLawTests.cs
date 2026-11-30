@@ -310,13 +310,11 @@ public sealed class HandheldAttachLawTests {
         var returned = Handheld(fixture: fixture);
 
         Assert.Null(@object: returned.Attach);
+        // A placement's position is fixed point (WorldPlacementTranslation): the authored 1.08 stands at its Q48.16
+        // quantization, so the stand pose is compared exactly in fixed point, never as the authored float.
         Assert.Equal(
-            expected: 0f,
-            actual: WorldPlacementFrameCompilation.LocalFrame(inheritScale: out _, parent: null, row: returned, worldSeed: 0UL).Position.X
-        );
-        Assert.Equal(
-            expected: 1.08f,
-            actual: WorldPlacementFrameCompilation.LocalFrame(inheritScale: out _, parent: null, row: returned, worldSeed: 0UL).Position.Y
+            expected: FixedVector3.FromVector3(value: new Vector3(x: 0f, y: 1.08f, z: 0f)),
+            actual: WorldPlacementFrameCompilation.LocalFrame(inheritScale: out _, parent: null, row: returned, worldSeed: 0UL).FixedPosition
         );
     }
     [Fact]

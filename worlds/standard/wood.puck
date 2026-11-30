@@ -1,0 +1,158 @@
+// Wood: the materials of living bark and of worked timber, a library of shade programs and the palette rows that use
+// them. Each reads the hit in the draw's own frame (`surface.objectPosition`), so every copy of a creation carries the
+// same bark and grain, and each lays its pattern in a grain frame of its own: the direction the wood's fibres run (up a
+// trunk, along a limb, along a board), whatever way the surface faces.
+//
+// Bark is form before colour. An old broadleaf's bark is long plates split by furrows that wander and interlace up the
+// stem, the plates' faces checked across, crusted pale where they weather and greened by moss and lichen where water
+// stands. So `barkFace` draws the plates and furrows as a stretched cellular pattern (cells long along the grain and
+// narrow across it, whose borders are the furrows), and `barkSurface`'s relief raises the plates and sinks the furrows
+// in the shading normal from that same pattern, so they light and shadow as relief rather than reading as a stain. A
+// furrow is a channel (`furrow`, a fraction of a plate's width, flat at its floor) and a plate's face is flat with a
+// steep edge: a ramp across the whole plate lights each one as a dome and reads as scales, and a hairline furrow reads
+// as cracked paving.
+//
+// Timber is grain, then use. `timberFace` draws the long streaks and growth rings a sawn board shows along its length,
+// then the wear a walkway gets: scuffed, paler and duller treads where feet go (on the faces that look up, along a path
+// when one is named), softened edges rubbed pale, grime in the joints, and a handrail's polish where hands go.
+
+import "shading"
+
+// The point `p` in a grain frame: turned by the inverse of `frame` so the frame's local +X (the fibres' direction) is the
+// pattern's x, then swirled about x by `twist` radians a unit along it (a trunk whose grain spirals as it climbs).
+function grainTwist(l, twist) = [
+  l.x
+  l.y * cos(l.x * twist) - l.z * sin(l.x * twist)
+  l.y * sin(l.x * twist) + l.z * cos(l.x * twist)
+]
+function grainPoint(p, frame, twist) = grainTwist(inverseRotate(p, frame), twist)
+// A point about the frame's +Y axis as (out, up, round): the distance from the axis, the height, and the arc round it from
+// `seam` radians (where the arc's one discontinuity falls, best laid on a joint), so a pattern can run out from an axis
+// (a spiral's treads) or round it (a rail round a trunk) with no frame per board.
+function grainAxial(p, seam) = [
+  length([p.x, p.z])
+  p.y
+  length([p.x, p.z]) * atan2(p.z * cos(seam) - p.x * sin(seam), p.x * cos(seam) + p.z * sin(seam))
+]
+// The grain point for `mode`: 0 the frame, 1 running out from the axis, 2 running round it.
+function grainAt(p, mode, frame, twist, seam) = mode == 1 ? grainAxial(p, seam) : (mode == 2 ? [
+  grainAxial(p, seam).z
+  grainAxial(p, seam).y
+  grainAxial(p, seam).x
+] : grainPoint(p, frame, twist))
+
+// Bark plates: the cellular pattern of `cells` over the grain point scaled by `size` (a plate's length along the grain
+// and its width across, metres, as [along, across, across]). Its y is the gap to the nearest plate border, 0 in a furrow's
+// middle, so `barkPlate` (0 over a furrow's floor, half of `furrow`, rising to 1 at `furrow`) is the plates' mask, and
+// its z the plate's own tone.
+function barkCells(p, frame, twist, size, seed) = cells(grainPoint(p, frame, twist) / size, seed)
+function barkPlate(c, furrow) = smoothstep(furrow * 0.5, furrow, c.y)
+// The bark's height in metres: plates `depth` proud of their furrows, their faces checked across by fine splits and
+// swelling a little plate by plate.
+function barkHeight(p, frame, twist, size, seed, depth, furrow) = depth * barkPlate(barkCells(p, frame, twist, size, seed), furrow) *
+  (0.8 + 0.2 * barkCells(p, frame, twist, size, seed).z -
+    0.25 * pow(1 - abs(lattice(grainPoint(p, frame, twist) / size * [6, 0.7, 0.7] + 31, seed + uint(7))), 8))
+
+// The bark's colour: plates of the row's own colour, each its own tone, crusted toward `crest` in broad patches where
+// they weather, split by furrows of `under`; `lichen` freckling the plates and `moss` greening the furrows and the faces
+// that look up, thicker toward the foot (`mossHeight` metres in the draw's frame) and in broad patches. Fine detail fades
+// to the plates' mean colour as a plate shrinks under a few pixels, so the bark never shimmers far off.
+shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5) {
+  surface {
+    let p = surface.objectPosition
+    let g = grainPoint(p, frame, twist)
+    let c = barkCells(p, frame, twist, size, seed)
+    let fade = shadeFade(surface.footprint / size.y)
+    let plate = mix(0.8, barkPlate(c, furrow), fade)
+    let tone = mix(0.86, 1.14, mix(0.5, c.z, fade))
+    let crusted = shadeStep(lattice(g / size * [0.35, 0.9, 0.9] + 11, seed + uint(1)), 0.25, 0.4) * fade
+    let plateColor = mix(material.albedo * tone, crest, 0.55 * crusted)
+    let colony = shadeStep(lattice(g / size * [0.2, 0.6, 0.6] + 41, seed + uint(4)), 0.35, 0.2)
+    let freckle = shadeStep(lattice(g / size * [3, 7, 7] + 23, seed + uint(2)), 0.5, 0.15) * colony *
+      shadeFade(surface.footprint / size.y * 7)
+    let plateColor = mix(plateColor, lichen, 0.55 * freckle * plate)
+    let lush = saturate(0.5 + 0.5 * lattice(g * 0.6 + 5, seed + uint(3)))
+    let low = 1 - smoothstep(0, mossHeight, p.y)
+    let wet = saturate(max(surface.normal.y, 0) * 1.4 + low) * mossCover
+    let mossy = shadeStep(lush * (wet + (1 - plate) * 0.4), 0.42, 0.15)
+    albedo: mix(mix(under, plateColor, plate), moss, mossy)
+    roughness: 0.96
+    specular: 0.02
+  }
+}
+// A palette row of bark: colour `color`, its furrows `under`, its weathered crust `crest`, lichen and moss, the grain
+// running along `frame` (the turn whose local +X runs along the stem, twisting `twist` radians a metre) in plates `size`
+// [along, across, across] metres, `depth` deep. Its relief raises the plates over their furrows in the shading normal,
+// from the same pattern barkFace colours.
+function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth = 0.05, twist = 0, mossHeight = 2, mossCover = 0.5) = {
+  color: color
+  roughness: 0.96
+  specular: 0.02
+  shade [
+    barkFace(
+      under,
+      crest,
+      lichen,
+      moss,
+      seed,
+      size,
+      frame,
+      twist: twist,
+      mossHeight: mossHeight,
+      mossCover: mossCover
+    ),
+    relief(q => barkHeight(q, frame, twist, size, seed, depth, 0.3), 1, steepest: 0.9, world: 0)
+  ]
+}
+
+// Worked timber. The grain point (grainAt, by `mode`) scaled by `scale`, metres a growth ring apart across the grain:
+// long streaks along x, and the growth rings as darker late-wood lines where the board's face cuts them, wandering as a
+// flat-sawn board's figure does. Then the wear, by `wear` (0 to 1): faces that look up scuffed toward `worn` (paler,
+// greyer, duller, their figure flattened), in patches and, with `path` [radius, half width] in mode 1, along a band at
+// that distance from the axis where feet go; convex edges rubbed toward `worn` and joints darkened by grime, by
+// `edges`; and with `polish` (0 to 1) the faces that look up oiled darker and glossy, as hands polish a rail.
+shade template timberFace(worn, seed, scale = 0.012, frame = [0, 0, 0, 1], seam = 0, wear = 0, path = [0, 0], edges = 0.5, polish = 0, structural mode = 0) {
+  surface {
+    let p = surface.objectPosition
+    let g = grainAt(p, mode, frame, 0, seam)
+    let rate = surface.footprint / scale
+    let streak = lattice([g.x * 0.08, g.y * 1.2, g.z * 1.2] / scale * 0.1 + 3, seed) * shadeFade(rate * 0.12)
+    let wander = lattice([g.x * 0.6, g.y * 2, g.z * 2] + 7, seed + uint(1))
+    let ring = (g.y * 0.6 + g.z) / scale + 1.8 * wander
+    let late = pow(abs(sin(ring * pi)), 10) * shadeFade(rate * 2)
+    let figure = (1 - 0.2 * late) * (1 + 0.1 * streak)
+    let up = smoothstep(0.55, 0.85, surface.normal.y)
+    let scuff = saturate(0.55 + 0.6 * lattice(p * [2.2, 2.2, 2.2] + 13, seed + uint(2)))
+    let along = path.y > 0 ? 1 - smoothstep(path.y * 0.5, path.y, abs(length([p.x, p.z]) - path.x)) : 1
+    let trodden = saturate(wear * up * scuff * (0.35 + 0.65 * along))
+    let rubbed = saturate(surface.curvature * 0.02) * edges
+    let grime = saturate(0 - surface.curvature * 0.03) * edges
+    let oiled = polish * saturate(surface.normal.y * 0.6 + 0.4)
+    let wood = material.albedo * mix(figure, 1 + 0.04 * streak, trodden * 0.7)
+    let wood = mix(wood, worn, saturate(0.75 * trodden + rubbed))
+    albedo: wood * (1 - 0.45 * grime) * (1 - 0.2 * oiled)
+    roughness: mix(mix(material.roughness, 0.9, trodden), 0.24, oiled)
+    coat: max(material.coat, 0.45 * oiled)
+    metal: 0
+  }
+}
+// A palette row of timber: colour `color`, its worn face `worn`, its grain by `mode` (0 along `frame`'s +X, 1 out from
+// the creation's +Y axis, 2 round it, its seam at `seam` radians), worn by `wear` along `path`, rubbed and grimed at its
+// edges by `edges`, polished by `polish`.
+function timberSurface(color, worn, seed, mode = 0, frame = [0, 0, 0, 1], seam = 0, wear = 0, path = [0, 0], edges = 0.5, polish = 0, roughness = 0.6, scale = 0.012) = {
+  color: color
+  roughness: roughness
+  specular: 0.045
+  shade: timberFace(
+    worn,
+    seed,
+    scale: scale,
+    mode: mode,
+    frame: frame,
+    seam: seam,
+    wear: wear,
+    path: path,
+    edges: edges,
+    polish: polish
+  )
+}

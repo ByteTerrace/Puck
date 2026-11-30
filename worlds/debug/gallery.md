@@ -645,8 +645,13 @@ on tile (26, 14), bay 6 on the nave's centre row (layout.puck's `treeX`,
   nests in two of the forks. A low rail of living branch runs along every
   edge a body could fall from, about the Moth's hip, rising from a stub here
   and there; it collides exactly as drawn, so a body can stand on it or jump
-  over it, and what keeps a walker on the walkway is its width. Lanterns hang
-  on brass arms over the treads and from a crook of branch at each pad.
+  over it, and what keeps a walker on the walkway is its width. The rail is a
+  hand-polished timber capsule on square posts sunk into the treads and decks,
+  with a thinner lower rail between them (drawn only). Each tread, pad and
+  deck segment is several boards of uneven width with gaps between them, pegged
+  with iron, and the timber is scuffed pale along the walking line and rubbed
+  at its edges. Lanterns hang on brass arms over the treads and from an iron
+  crook at each pad.
   Everything a body stands on or will climb is built from
   shapes contact admits, the standard's [limbs.puck](../standard/limbs.puck):
   a root or a branch's limb is a chain of flattened superellipsoids along a
@@ -657,13 +662,19 @@ on tile (26, 14), bay 6 on the nave's centre row (layout.puck's `treeX`,
   `contact: Shapes`, so those shapes collide as analytic primitives under the
   smooth blends that draw them as one grown surface, and a body walking the
   tree runs no field solve; the strands, boughs, forks, knots, burls,
-  brackets, the rails' stubs, the lanterns and nests are drawn only. Its bark
-  carries no creation relief, which would collide as drawn; its texture is a
-  grain that runs along each limb's own axis (foliage.puck's
-  `landscapeSurface` with `grain`), and twists as the trunk climbs.
+  brackets, the rails' posts, the lanterns and nests are drawn only. Its bark
+  carries no creation relief, which would collide as drawn. It is the
+  standard's [wood.puck](../standard/wood.puck) `barkSurface`: plates longer
+  along the grain than across, split by dark furrows, each plate its own tone,
+  crusted pale where it weathers, freckled with lichen and greened with moss
+  in the furrows, on faces that look up and low on the trunk. The plates raise
+  the shading normal (`relief`) from the same pattern that colours them. The
+  grain runs along each limb's own axis and twists as the trunk climbs; the
+  timber is the same file's `timberSurface`.
 - `gallery-tree-canopy`, not solid: the boughs that carry the foliage, each
-  crossing the walkway level between two of its turns, and the dark mass
-  closing the crown over the trunk's top.
+  crossing the walkway level between two of its turns, a twig from the
+  nearest bough's end to every clump no bough reaches, so no clump floats,
+  and the dark mass closing the crown over the trunk's top.
 - The foliage, not solid: leafy clumps (foliage.puck's `leafyClump`, a dark
   mass clothed in whole flat leaves), one creation for each colour family
   (`gallery-tree-clump-crown`, `-deep`, `-warm`, `-blossom`), placed in rings

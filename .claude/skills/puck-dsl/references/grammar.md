@@ -377,7 +377,12 @@ that grammar).
 One compilation admits at most 4,000,000 source characters, 1,000,000
 elements per collection, 64 levels of source nesting or active evaluation, and
 4,000,000 work units across evaluation, expansion, and output copies (checked
-before bulk allocation; exceeding one is **PUCK047**). Both vocabulary
+before bulk allocation; exceeding one is **PUCK047**). The nesting limit counts
+evaluation within one binding (`DocumentEvaluationBudget.Detach`): a `let` or
+template argument counts its own nesting from zero wherever it is first read, so
+a chain of lets that read each other never adds to its reader's depth, and a
+document compiles the same however deeply another imports it. The thread's stack
+is guarded apart from the count, also as PUCK047. Both vocabulary
 emitters accept a cancellation token. Objects compare independently of
 property order; integer comparison, sorting, group keys, and integer functions
 preserve values above 2^53.
