@@ -49,8 +49,7 @@ public sealed partial class ShaderCompiler {
         // SPIR-V compiles at -O0, which still legalizes: every SDF kernel fits the same register file at -O3, but RADV
         // allocates the mesh bake's kernels 256 VGPRs from the optimized module against 168 from this one, four waves per
         // SIMD instead of six (puck kernel-statistics). A kernel that spills on RADV meets an ACO scheduler defect that
-        // miscompiles spilling code (wrong, run-to-run varying samples; ACO_DEBUG=nosched makes it right), reproduced by
-        // puck mesh replay-bake on a world.shaders.bake-capture of the moth lab's group -211.
+        // miscompiles spilling code (wrong samples; ACO_DEBUG=nosched makes it right): docs/upstream/mesa-aco-gradient-spill.md.
         return [
             new ShaderCompileStep(
                 Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", "-O0", "-T", profile, "-E", entryPoint, .. defines],
