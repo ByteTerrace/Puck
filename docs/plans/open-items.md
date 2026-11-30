@@ -2124,42 +2124,6 @@ Next: fill the engine gaps first
    judge, which the tour's remaining reds and the Moth's shin groups share
    (below).
 
-- [high] **A hard-union crease between two curved shapes of one group contours
-  as a row of teeth, one a cell**, and this is what draws the Moth's pauldron
-  lips as a ragged, dashed seam. Her right pauldron's stored mesh (one group,
-  the three tiers in a plain union) has its worst audit clusters on the
-  cap/mid and mid/low creases (faces turned up to 173 degrees from the field,
-  13 folds, 13 flipped, 108 slivers), and the stretch of the cap's lip where
-  the lab's close capture draws its ink line in light dashes is the stretch
-  those clusters cover, with the line clean beside it. The teeth are at level
-  zero and grow with the collapse levels a close view draws (face normal p99
-  18.6 degrees at level 0, 41 at level 1, 53 at level 2). The cause is the
-  crease placement in `SdfDualContouring.Place`: a cell that sees both faces
-  puts its vertex on the crease only where every crossing's tangent plane
-  passes within `FeatureResidual` (a hundredth of a cell) of the point they
-  meet at, and a curved face's own planes miss it by the face's sag across
-  the cell (0.02 to 0.05 of a cell on the tiers, at 2 to 3.4 mm cells), so
-  the test passes in one cell and fails in the next; where it passes, the
-  meeting point can lie past `FeatureReach` (half a cell) and clamps; and a
-  concave crease is never handed to the cell that holds it (`ConvexCrease`).
-  A vertex left off the crease is then moved onto one face by the field
-  check, so the crease alternates between vertices on it and beside it.
-  Reproduce with two superellipsoids in one creation, `[0.238, 1.505, 0]`
-  turned 12 degrees about z, scale `[0.104, 0.064, 0.108]`, exponent 2.05,
-  and `[0.258, 1.452, 0]` turned 18 degrees, scale `[0.108, 0.054, 0.112]`,
-  exponent 2.15: `puck mesh preview --shading flat` along the crease shows the
-  teeth (CPU audit: 2 folds, 4 flipped, 117 slivers). Three placement changes
-  were tried and rejected: handing a concave crease off as a convex one, a
-  residual of a twentieth of a cell for every cell, and the same only for
-  cells that see a crease. None moved the Moth's 59 groups' CPU audit
-  materially from the base, and none cleared the reproduction's teeth, so the
-  next rule is not a threshold: a crease vertex
-  placed from each face's planes as a curved patch (the point on both faces'
-  fitted surfaces, not their tangent planes' meeting point), or the union's
-  operands drawn as meshes of their own where they cross transversally, so the
-  depth test makes the crease exact. Check: the reproduction's flat preview and
-  its folds and flips, then `puck mesh audit --group pauldronCap-right` on a
-  device store (the CPU's crease normals differ from the device's, above).
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre
   axis requested at 0.1 mm. The cell count saturates to `int.MaxValue` and
   adding the final endpoint wraps. Check dimensions and their product before
