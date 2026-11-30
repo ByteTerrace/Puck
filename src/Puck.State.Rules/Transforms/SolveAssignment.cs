@@ -17,13 +17,19 @@ public static partial class ArenaTransforms {
             for (var i = 0; i < manual.Length; i++) {
                 if (!arena.TryReadLiveNumber(rowOrdinal: solve.Sources[i], key: solve.Slot, time: time, value: out var value) ||
                     value is < 0 or > 63) {
-                    return Refuse(code: TransformRefusal.FiniteConstraintsInfeasible, reason: "assignment is illegal", refusal: out refusal);
+                    return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                        reason: "assignment is illegal", moved: out moved, refusal: out refusal);
                 }
                 manual[i] = (int)value;
             }
-            return solve.Model.Satisfies(manual, targets)
-                ? Applied(refusal: out refusal)
-                : Refuse(code: TransformRefusal.FiniteConstraintsInfeasible, reason: "assignment is illegal", refusal: out refusal);
+            if (!solve.Model.Satisfies(manual, targets)) {
+                return SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                    reason: "assignment is illegal", moved: out moved, refusal: out refusal);
+            }
+            if (solve.Refusal < 0) { return Applied(refusal: out refusal); }
+            using var check = new SolverPublication(in context, solve.Slot);
+            return check.TryCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal) &&
+                check.Commit(moved: out moved, refusal: out refusal);
         }
 
         targets = solve.Model.NormalizeTargets(targets);
@@ -42,42 +48,29 @@ public static partial class ArenaTransforms {
 
         if (result is null) {
             return work.Exhausted
-                ? Refuse(code: TransformRefusal.FiniteConstraintsUnknown, reason: "assignment work budget exhausted", refusal: out refusal)
-                : Refuse(code: TransformRefusal.FiniteConstraintsInfeasible, reason: "no legal assignment", refusal: out refusal);
+                ? SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsUnknown,
+                    reason: "assignment work budget exhausted", moved: out moved, refusal: out refusal)
+                : SolverVerdict(context: in context, refusalRow: solve.Refusal, slot: solve.Slot, code: TransformRefusal.FiniteConstraintsInfeasible,
+                    reason: "no legal assignment", moved: out moved, refusal: out refusal);
         }
         if (!arena.TryReadLiveNumber(rowOrdinal: solve.OpenTargets, key: solve.Slot, time: time, value: out var current) ||
             current != input || (!ReferenceEquals(result, previous) && !solve.Model.Verify(result, targets))) {
             return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: "assignment proposal is stale or not certified", refusal: out refusal);
         }
 
-        var mark = arena.BeginScope();
-        var commit = false;
-        var changed = false;
-        try {
-            for (var source = 0; source < solve.Sources.Count; source++) {
-                if (!TryPublishSolverCell(in context, solve.Sources[source], solve.Slot, result.Targets[source], out var written, out var reason)) {
-                    return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
-                }
-                changed |= written;
-            }
-            if (solve.WorkRow >= 0) {
-                if (!TryPublishSolverCell(in context, solve.WorkRow, solve.Slot, work.Total, out var written, out var reason)) {
-                    return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: reason, refusal: out refusal);
-                }
-                changed |= written;
-            }
-            if (solve.Checkpoint >= 0 && !ReferenceEquals(result, previous)) {
-                if (!arena.TryWriteText(rowOrdinal: solve.Checkpoint, key: solve.Slot, text: solve.Model.Encode(result), reason: out var checkpointReason)) {
-                    return Refuse(code: TransformRefusal.FiniteConstraintsState, reason: checkpointReason, refusal: out refusal);
-                }
-                changed = true;
-            }
-            commit = true;
-            moved = changed;
-            return Applied(refusal: out refusal);
-        } finally {
-            if (commit) { arena.Commit(mark: mark); } else { arena.Rewind(mark: mark); }
+        using var publish = new SolverPublication(in context, solve.Slot);
+        for (var source = 0; source < solve.Sources.Count; source++) {
+            if (!publish.TryCell(row: solve.Sources[source], wanted: result.Targets[source], refusal: out refusal)) { return false; }
         }
-
+        if (!publish.TryOptionalCell(row: solve.WorkRow, wanted: work.Total, refusal: out refusal) ||
+            !publish.TryOptionalCell(row: solve.Optimum, wanted: result.Cost, refusal: out refusal) ||
+            !publish.TryOptionalCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal)) {
+            return false;
+        }
+        if (solve.Checkpoint >= 0 && !ReferenceEquals(result, previous) &&
+            !publish.TryText(row: solve.Checkpoint, text: solve.Model.Encode(result), refusal: out refusal)) {
+            return false;
+        }
+        return publish.Commit(moved: out moved, refusal: out refusal);
     }
 }

@@ -90,20 +90,27 @@ public abstract record StateTransform {
     /// <param name="Budget">Maximum work units for the selected solver.</param>
     /// <param name="Assignment">Optional weighted distinct-target model. It cannot be combined with binary relations.</param>
     /// <param name="Knapsack">Optional shared-capacity model. It cannot be combined with an assignment or binary relations.</param>
+    /// <param name="Refusal">Optional integer slot that records a verdict instead of refusing the firing: 0 when the
+    /// solver answered, 1 when it proved no legal answer exists (or a checked choice is illegal), 2 when its budget ran
+    /// out first. A refusal that is not a verdict about the problem, such as an absent input, still refuses.</param>
     public sealed record SolveFinite(
         IReadOnlyList<FiniteUnknown> Variables,
         IReadOnlyList<FiniteRelation> Relations,
         int Budget = 128,
         AssignmentModel? Assignment = null,
-        KnapsackModel? Knapsack = null
+        KnapsackModel? Knapsack = null,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Refusal = null
     ) : StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(
             writes: (ChecksOnly ? [] : Destinations()).Concat(
-                Named(name: Assignment?.Checkpoint?.Spelling).Concat(Named(name: Assignment?.Work?.Spelling))),
+                Named(name: Assignment?.Checkpoint?.Spelling).Concat(Named(name: Assignment?.Work?.Spelling))
+                    .Concat(Named(name: Assignment?.Optimum?.Spelling)).Concat(Named(name: Knapsack?.Optimum?.Spelling))
+                    .Concat(Named(name: Knapsack?.Ties?.Spelling)).Concat(Named(name: Refusal?.Spelling))),
             reads: (Variables ?? []).Where(static variable => variable?.From is not null).Select(static variable => variable.From!.Spelling)
                 .Concat(Named(name: Assignment?.OpenTargets?.Spelling))
                 .Concat(Named(name: Knapsack?.Capacity?.Spelling))
+                .Concat(Named(name: Knapsack?.Variant?.Spelling))
                 .Concat(ChecksOnly ? Destinations() : [])
         );
 

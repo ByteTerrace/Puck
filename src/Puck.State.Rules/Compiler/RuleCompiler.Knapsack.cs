@@ -18,6 +18,14 @@ public static partial class RuleCompiler {
         }
         var (capacity, _) = Slot(model.Capacity);
         reads.Add(capacity);
+        var variant = -1;
+        if (model.Variant is not null) {
+            variant = Slot(model.Variant).Ordinal;
+            if (reads.Contains(variant) || model.CheckOnly) {
+                throw Invalid(detail: "a knapsack variant is its own slot and picks among a solve's optimal choices, which a checkOnly does not make");
+            }
+            reads.Add(variant);
+        }
         var count = solve.Variables.Count;
         var groups = new int[count];
         var domains = new ulong[count];
@@ -44,7 +52,32 @@ public static partial class RuleCompiler {
             weights[i] = weight.ToArray();
             values[i] = value.ToArray();
         }
+        // The least and greatest total value any choice of one eligible item a group can reach.
+        long least = 0, greatest = 0;
+        for (var i = 0; i < count; i++) {
+            long low = long.MaxValue, high = long.MinValue;
+            for (var candidates = domains[i]; candidates != 0; candidates &= candidates - 1) {
+                var item = values[i][BitOperations.TrailingZeroCount(candidates)];
+                low = Math.Min(low, item);
+                high = Math.Max(high, item);
+            }
+            least += low;
+            greatest += high;
+        }
+        var optimum = ResolveSolverOutput(context, model.Optimum, "knapsack", "optimum", least, greatest, reads, writes, ruleName);
+        var ties = ResolveSolverOutput(context, model.Ties, "knapsack", "ties", 1, long.MaxValue, reads, writes, ruleName);
+        if (model.CheckOnly && (optimum >= 0 || ties >= 0)) {
+            throw Invalid(detail: "knapsack checkOnly records only a refusal; it solves nothing, so it has no optimum or tie count to report");
+        }
+        var refusal = ResolveSolverRefusal(context, solve, "knapsack", reads, writes, ruleName);
         return new ArenaTransform.SolveKnapsack(new ChoiceKnapsack(weights, values, domains), capacity,
-            groups, InternKey(context: context, name: StateRow.SlotKey.Value), solve.Budget, model.CheckOnly);
+            groups, InternKey(context: context, name: StateRow.SlotKey.Value), solve.Budget, model.CheckOnly, optimum, refusal, ties, variant);
+    }
+
+    private static RuleWork KnapsackWork(RuleCompileContext context, ArenaTransform.SolveKnapsack solve) {
+        if (solve.CheckOnly) { return RuleWork.Known(units: 64L + (16L * solve.Groups.Count)) + SolverExtraWrites(context: context, solve.Refusal); }
+        var work = RuleWork.Known(units: 2048L + (16L * solve.Budget));
+        foreach (var row in solve.Groups) { work += 2L * TransformWork.LiveWrite(context: context, rowOrdinal: row); }
+        return work + SolverExtraWrites(context: context, solve.Optimum, solve.Ties, solve.Refusal);
     }
 }

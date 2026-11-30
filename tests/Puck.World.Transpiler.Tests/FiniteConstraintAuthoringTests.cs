@@ -17,6 +17,8 @@ public sealed class FiniteConstraintAuthoringTests {
             row { name: "pick1", kind: Int, value: -1, ruleOwned: true }
             row { name: "certificate", kind: Text, value: "", ruleOwned: true }
             slot work = 0
+            slot cost = 0
+            slot verdict = 0
           }
         }
 
@@ -25,7 +27,8 @@ public sealed class FiniteConstraintAuthoringTests {
             budget: 64,
             variables: [{ into: pick0, domain: 7 }, { into: pick1, domain: 7 }],
             relations: [],
-            assignment: { costs: [[0, 1, 2], [2, 1, 0]], openTargets: open, checkpoint: certificate, work: work }
+            assignment: { costs: [[0, 1, 2], [2, 1, 0]], openTargets: open, checkpoint: certificate, work: work, optimum: cost },
+            refusal: verdict
           )
         }
         """;
@@ -39,6 +42,10 @@ public sealed class FiniteConstraintAuthoringTests {
             slot capacity = 5
             row { name: "pickA", kind: Int, value: -1, ruleOwned: true }
             row { name: "pickB", kind: Int, value: -1, ruleOwned: true }
+            slot best = 0
+            slot ties = 0
+            slot variant = 0
+            slot verdict = 0
           }
         }
 
@@ -47,7 +54,8 @@ public sealed class FiniteConstraintAuthoringTests {
             budget: 64,
             variables: [{ into: pickA, domain: 3 }, { into: pickB, domain: 3 }],
             relations: [],
-            knapsack: { weights: [[0, 2], [0, 3]], values: [[0, 4], [0, 5]], capacity: capacity }
+            knapsack: { weights: [[0, 2], [0, 3]], values: [[0, 4], [0, 5]], capacity: capacity, optimum: best, ties: ties, variant: variant },
+            refusal: verdict
           )
         }
         """;
