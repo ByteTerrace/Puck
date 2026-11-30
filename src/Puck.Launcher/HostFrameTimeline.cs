@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
@@ -53,6 +54,12 @@ public sealed class HostFrameTimeline {
     // (HostWaits.ServicedTicks), and the reading the open iteration started from.
     private readonly long[] m_serviced = new long[Capacity];
     private long m_servicedStart;
+    // The most a service finished past its deadline during each iteration (HostWaits.TakeServiceOverrun, taken at each
+    // iteration's start), in TimeSpan ticks, and whose it was: the figure a report prints belongs to its window.
+    // The host's answer to whether what a reading measures is at rest, asked when a reading prints.
+    private readonly Func<IMeasurementState?>? m_measurement;
+    private readonly long[] m_serviceOverrun = new long[Capacity];
+    private readonly string?[] m_serviceOverrunReason = new string?[Capacity];
     private readonly int[] m_collections = new int[(Capacity * 3)];
     private readonly long[] m_allocated = new long[Capacity];
     private readonly long[] m_threadAllocated = new long[Capacity];
@@ -99,10 +106,11 @@ public sealed class HostFrameTimeline {
 
     /// <summary>Creates a timeline over the given clock.</summary>
     /// <param name="time">The host loop's clock.</param>
-    public HostFrameTimeline(TimeProvider time) {
+    public HostFrameTimeline(TimeProvider time, Func<IMeasurementState?>? measurement = null) {
         ArgumentNullException.ThrowIfNull(time);
 
         Time = time;
+        m_measurement = measurement;
         m_frequency = time.TimestampFrequency;
         Boot = new HostFrameRecording(capacity: BootCapacity) { Frequency = m_frequency };
     }
@@ -176,10 +184,13 @@ public sealed class HostFrameTimeline {
         var gen2 = GC.CollectionCount(generation: 2);
         var allocated = GC.GetTotalAllocatedBytes(precise: false);
         var threadAllocated = GC.GetAllocatedBytesForCurrentThread();
+        var overrun = HostWaits.TakeServiceOverrun(reason: out var overrunReason);
 
         if (m_iterationStart != 0L) {
             var slot = ((int)(m_count % Capacity));
 
+            m_serviceOverrun[slot] = overrun.Ticks;
+            m_serviceOverrunReason[slot] = overrunReason;
             m_intervals[slot] = (now - m_iterationStart);
             m_pauses[slot] = (pause - m_pauseStart);
             m_allocated[slot] = (allocated - m_allocatedStart);
@@ -404,6 +415,7 @@ public sealed class HostFrameTimeline {
     public double PeriodMilliseconds => Volatile.Read(location: ref m_periodMilliseconds);
     /// <summary>Forgets every recorded iteration.</summary>
     public void Reset() {
+        _ = HostWaits.TakeServiceOverrun(reason: out _);
         m_count = 0L;
         m_iterationStart = 0L;
         m_lastControl = 0L;
@@ -467,6 +479,9 @@ public sealed class HostFrameTimeline {
         // The most any iteration's wait spent running services, and the most a missed refresh's did.
         var mostServiced = 0.0;
         var missedServiced = 0.0;
+        // The most a service ran past its deadline in the window's iterations, and whose it was.
+        var overranTicks = 0L;
+        string? overranReason = null;
 
         for (var i = 0; (i < count); i++) {
             var slot = ((int)(indices[i] % Capacity));
@@ -493,13 +508,17 @@ public sealed class HostFrameTimeline {
                 intervalsOver++;
             }
             mostServiced = Math.Max(val1: mostServiced, val2: ServicedMilliseconds(slot: slot));
+            if (m_serviceOverrun[slot] > overranTicks) {
+                overranTicks = m_serviceOverrun[slot];
+                overranReason = m_serviceOverrunReason[slot];
+            }
             if (intervals[i] >= ((2.0 * period) - tolerance)) {
                 missed++;
                 missedServiced = Math.Max(val1: missedServiced, val2: ServicedMilliseconds(slot: slot));
             }
         }
 
-        var overran = HostWaits.MostServiceOverrun(reason: out var overranReason);
+        var overran = TimeSpan.FromTicks(value: overranTicks);
         var beside = 0;
 
         for (var i = 0; (i < count); i++) {
@@ -510,7 +529,7 @@ public sealed class HostFrameTimeline {
 
         builder.Append(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[host.frames: {count} iterations | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {period:0.00} ms: {intervalsOver} intervals past {(period + tolerance):0.00} ms, {over} of work, {missed} missed refreshes (intervals of two or more periods) | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | serviced in the wait at most {mostServiced:0.00} ms, {missedServiced:0.00} in a missed refresh{((overran > TimeSpan.Zero) ? $", a service ran {overran.TotalMilliseconds:0.00} ms past its deadline ({overranReason})" : "")} | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
+            handler: $"[host.frames: {count} iterations, {MeasurementState.Stamp(state: m_measurement?.Invoke())} | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {period:0.00} ms: {intervalsOver} intervals past {(period + tolerance):0.00} ms, {over} of work, {missed} missed refreshes (intervals of two or more periods) | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | serviced in the wait at most {mostServiced:0.00} ms, {missedServiced:0.00} in a missed refresh{((overran > TimeSpan.Zero) ? $", a service ran {overran.TotalMilliseconds:0.00} ms past its deadline ({overranReason})" : "")} | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
         );
 
         // The frame thread's own work per iteration: produce and simulate, the two phases a frame's cost lives in.

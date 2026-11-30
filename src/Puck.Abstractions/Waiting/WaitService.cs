@@ -25,7 +25,7 @@ public sealed class WaitService : IDisposable {
     /// <summary>Gets what the service does while its thread waits.</summary>
     public WaitReason Reason { get; }
     /// <summary>Gets or sets what the service is doing now, which a service sets before each unit of its work so an overrun
-    /// (<see cref="HostWaits.MostServiceOverrun"/>) names the kind of work that ran over. A constant label, set on the
+    /// (<see cref="HostWaits.TakeServiceOverrun"/>) names the kind of work that ran over. A constant label, set on the
     /// serving thread.</summary>
     public string? Doing { get; set; }
     /// <summary>Gets the event that wakes the serving thread from its pacer wait. It is the thread's one wake, shared by
