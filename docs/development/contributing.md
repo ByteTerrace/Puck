@@ -95,6 +95,13 @@ into the repository.
   Microsoft's package feed. On a read-only root such as SteamOS, extract the
   feed's `.deb` into a home directory and put its library directory on
   `LD_LIBRARY_PATH`; it needs only `libcrypto.so.3` and `libnuma.so.1` from the host.
+- **The Khronos validation layer on Linux**, for `--debug-layers` on Vulkan:
+  without `VK_LAYER_KHRONOS_validation` the instance fails with
+  `ErrorLayerNotPresent`. Install the distribution's validation-layers package
+  at the Vulkan loader's version. On a read-only root such as SteamOS, extract
+  that package into a home directory and put its layer manifest, with
+  `library_path` made absolute, in `~/.local/share/vulkan/explicit_layer.d`,
+  which the loader searches without any environment variable.
 - **The global `puck` tool, installed from the checkout**, as
   [Installing the checkout's CLI on PATH](../reference/cli.md#installing-the-checkouts-cli-on-path)
   describes, for running verbs by hand. An installed tool keeps its commit while
@@ -567,7 +574,7 @@ the World running (a World under the hot-reload watch too: an HLSL save
 restarts nothing), save the file, and type in its console or stdin:
 
 ```text
-world.shaders.reload src/Puck.SdfVm/Assets/Shaders/Sdf
+world.shaders.reload
 ```
 
 Each kernel installs as soon as its DXIL compiles, quickest first, and prints

@@ -86,9 +86,9 @@ public static partial class CanaryCommand {
             if (!applied.Applied) { throw new IOException(message: applied.Detail); }
             File.WriteAllText(Path.Combine(path1: run, path2: "initial-install.log"), applied.Detail);
         }
-        if (broken) { File.Delete(path: Path.Combine(path1: payload, path2: "Puck.World.exe")); }
+        if (broken) { File.Delete(path: Path.Combine(path1: payload, path2: Puck.Confinement.InstallLayout.ExecutableFileName(name: "Puck.World"))); }
         _ = PublishRelease(key: key, payloadDirectory: payload, releaseDirectory: source, sequence: 2, version: StubReleaseVersion);
-        var stub = Path.Combine(path1: install, path2: "Puck.Launcher.Stub.exe");
+        var stub = Path.Combine(path1: install, path2: Puck.Confinement.InstallLayout.ExecutableFileName(name: "Puck.Launcher.Stub"));
 
         WorldLaunchRequest Arguments(string version, string state) => new(Artifact: stub, Step: "canary") {
             Arguments = ["--update-config-file", Path.Combine(path1: run, path2: "update-config.json")],
@@ -212,7 +212,7 @@ public static partial class CanaryCommand {
 
         CliFiles.CopyDirectory(destination: installDirectory, files: Directory.EnumerateFiles(path: stubOutput), source: stubOutput);
         File.WriteAllBytes(
-            bytes: new Puck.Confinement.StubConfiguration(AppExecutableFileName: "Puck.World.exe", MaxAttempts: 1).Serialize(),
+            bytes: new Puck.Confinement.StubConfiguration(AppExecutableFileName: Puck.Confinement.InstallLayout.ExecutableFileName(name: "Puck.World"), MaxAttempts: 1).Serialize(),
             path: Path.Combine(
                 path1: installDirectory,
                 path2: Puck.Confinement.InstallLayout.StubConfigFileName

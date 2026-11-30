@@ -179,7 +179,6 @@ The queue, ranked by what limits the bars:
 4. **Constraint solvers follow-ups:** the knapsack counts its best choices and reads another back; what remains is the [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model), each with the check named there. The lab wing has no free bay left for another door: the assignment lab's stands on a pier between two bays, so another lab needs a second row or a wider wing.
 5. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
 6. **Tooling:** one observed case is the source watch: a World that watches its sources reloads an edit on its own, and an explicit `world.reload` after it answers "source unchanged", which is true but reads as a failure; the answer should name the loop (`world.iteration` #n) that already took the edit. `world.reload` reports "source unchanged" after some lab edits. A probe over the Moth lab's import closure (a numeric edit to each source, with the compile cache directory named as the World names it) found no edit that moved the composed document without moving the content pin `WorldReloadDoor` compares, so the cause is not in the compile or composition proofs (`CompileInputs`, `WorldCompileSession`, `WorldDefinitionFileSource.TryComposeChainBytes`). What it leaves: an edit to a file no compile reads (a comment, an unused `let`, a document the running World never started), a reload that reads another checkout's file than the one edited, or a file the loaded definition reads beside the document (machine content, voice sets) that the pin does not cover. The next occurrence should record the edited file and whether the importer's compile reads it.
-
 ### The gallery frame: where the next push starts
 
 The owner's direction for this push: no more incremental fixes; the next lead
@@ -249,7 +248,10 @@ form): no `[sdf.mesh-bake] start` line and no program build per swap
 count unchanged), `world.residency` `forms-handed` one more per swap, and frame
 times at the bar through the cycle. The cost to read beside it: the dormant
 forms' groups and bytes on `world.residency`'s forms line, and the rest pose
-the dormant forms write while the body moves.
+the dormant forms write while the body moves. To verify: a session that turns
+`world.render-scale auto` on keeps its view's storage at the native ceiling and
+prints no `[world.render] allocation-shrink` line unless the device pool is past
+its limit, with no GPU stall about 600 frames later.
 
 **Engine flaws seen this round, still open:** the gallery entrance's haze, the
 blocky reflection inside its doorway and a floating black blob seen through
@@ -302,7 +304,7 @@ Still open:
 
 ### The first lanes
 
-Subagents are not capped (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
+At most two Claude and two Antigravity lanes run at once on the lead machine (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
 the two milestones folded into them rather than queued behind them (the
 owner's ruling). How they run:
 

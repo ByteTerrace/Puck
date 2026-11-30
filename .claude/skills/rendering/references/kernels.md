@@ -47,7 +47,7 @@ do not raise that floor without evidence from every supported GPU.
 With `Puck.World` running, edit a kernel and reload; no build comes between:
 
 ```text
-world.shaders.reload src/Puck.SdfVm/Assets/Shaders/Sdf
+world.shaders.reload          # a checkout's World reads its src/Puck.SdfVm/Assets/Shaders/Sdf
 world.shaders.status          # idle | pending | applied | unchanged | failed
 ```
 

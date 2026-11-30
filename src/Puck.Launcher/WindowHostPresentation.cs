@@ -192,6 +192,7 @@ public sealed class WindowHostPresentation {
     public void Run(HostLoop loop, CancellationToken stoppingToken) {
         try {
             using var window = m_windowFactory.Create();
+            Puck.Abstractions.ProcessClock.Mark(name: "window");
             var activated = false;
             Exception? fault = null;
 
@@ -211,6 +212,7 @@ public sealed class WindowHostPresentation {
                 }
 
                 activated = true;
+                Puck.Abstractions.ProcessClock.Mark(name: "presenter");
 
                 if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
                     m_logger.LogInformation(
@@ -534,7 +536,7 @@ public sealed class WindowHostPresentation {
                             // The operator's gpu.faults lose or remove: the armed frame loses or removes the device here, and
                             // recovers through the same policy a real loss does.
                             DeviceLossRecovery.CountFrame(faults: m_faults, rootHostContext: m_rootHostContext);
-                            DeviceMemoryReadings.Refresh(rootHostContext: m_rootHostContext);
+                            m_timeline.NoteMemoryService(service: DeviceMemoryReadings.Refresh(rootHostContext: m_rootHostContext));
 
                             // BeginFrame recreates presentation resources when the size changed and waits for the frame queue
                             // to accept another present. The render root keeps its own frames in flight, as the offscreen

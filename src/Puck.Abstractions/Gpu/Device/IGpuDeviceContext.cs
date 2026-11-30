@@ -54,7 +54,8 @@ public interface IGpuDeviceContext {
     /// segment group, clamped to what the last reading says may be reserved. It is a hint the memory manager weighs,
     /// never capacity an account counts on; the next reading's reservation figure says what stands. The host passes the
     /// figure once a frame on its frame thread, and a device makes the native call only when the clamped figure
-    /// changes. A device not brought up, and an API with no reservation (Vulkan), do nothing.</summary>
+    /// changes (Direct3D 12 in whole granules, <c>DirectXVideoMemory.ReservationGranuleBytes</c>, so a floor that moves
+    /// a little passes nothing). A device not brought up, and an API with no reservation (Vulkan), do nothing.</summary>
     /// <param name="bytes">The bytes the process cannot run without.</param>
     /// <returns>The bytes passed to the API, after clamping, or <see langword="null"/> where there is no reservation
     /// or the API refused the call.</returns>

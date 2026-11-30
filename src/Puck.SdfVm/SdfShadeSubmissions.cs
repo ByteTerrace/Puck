@@ -80,20 +80,29 @@ public sealed class SdfShadeSlots {
     // by the capture before any native handle reaches the recorder, so the pin travels with the submission even if a later
     // frame publishes another set or this recorder follows another residency. The selection answers every kernel of the
     // recording from that one capture.
+    //
+    // Invariant: a recording shades with the kernels its plan was priced for. A plan bounds a job's work only on the
+    // kernels it was priced for and those before them (SdfShadeTier): the interpreter runs a straight-priced plan's pixels
+    // at its per-instruction cost, and either runs programs a neutral plan never priced. An indirect pass's plan is the one
+    // whose arguments another pass wrote (SdfWorldPasses.ShadePlanOf), which can stand on a frame that publishes a later
+    // tier while the shading pass records; such a plan, which does not cover the residency's tier
+    // (SdfShadeDispatch.Covers), records with the units it priced alone and the plain kernel for every other pixel, so a
+    // pixel of a program it never priced shades plainly for that frame, and the writer records again
+    // (SdfWorldPasses.SignatureOf). A recording never refuses its plan.
     internal SdfShadeSelection RecordSelection(int slot, SdfWorldResidency residency, SdfShadeDispatch plan, bool glass = false) {
         ArgumentNullException.ThrowIfNull(residency);
         ArgumentNullException.ThrowIfNull(plan);
         var pipelines = glass ? residency.Tables!.GlassShadeSelection(residency.Frame!, residency.ShadeSelection) : residency.ShadeSelection;
+        var priced = plan.Covers(tier: residency.ShadeTier);
 
-        // A plan bounds a job's work only on the kernels it was priced for and those before them (SdfShadeTier): the
-        // interpreter runs a straight-priced plan's pixels at its per-instruction cost, and either runs programs a neutral
-        // plan never priced. Every tier change re-renders the shading passes (SdfWorldResidency.PrepareShade), whose plans
-        // then price the new tier.
-        if (plan.Tier < residency.ShadeTier) {
-            throw new InvalidOperationException(message: $"A shading plan priced for the {plan.Tier} kernels cannot record with the {residency.ShadeTier} kernels.");
-        }
+        if (!priced) { pipelines = PricedUnits(pipelines: pipelines, plan: plan); }
         Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot);
-        return new SdfShadeSelection(pipelines: pipelines, residency: residency);
+        return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced);
+    }
+    // The units of a selection whose program a plan priced (SdfShadeDispatch.Identities): none for a neutral plan.
+    private static SdfShadePipelines[] PricedUnits(SdfShadePipelines[] pipelines, SdfShadeDispatch plan) {
+        if ((pipelines.Length == 0) || (plan.Identities.Count == 0)) { return []; }
+        return Array.FindAll(array: pipelines, match: unit => plan.Identities.Contains(value: unit.Request.Programs[0].Identity));
     }
     /// <summary>Reports the slot's recording submitted: its capture enters the recording residency's in-flight set. A slot
     /// with no capture since its last submission submits nothing.</summary>
@@ -127,10 +136,11 @@ public sealed class SdfShadeSlots {
 
 // The kernels one recording shades with, as SdfShadeSlots.RecordSelection captured them: a published set's
 // specialization of a kernel, or with none the residency's fixed kernel (the interpreter, or the plain one for a frame
-// with no active program); and a kernel's plain counterpart, which shades no program whatever the selection. Valid only
-// for the recording that captured it, whose capture pins the set.
-internal readonly struct SdfShadeSelection(SdfShadePipelines[] pipelines, SdfWorldResidency residency) {
-    internal IGpuComputePipeline Pipeline(SdfKernel kernel) => residency.ShadeFallback(kernel: kernel);
+// with no active program, or for a plan priced below the residency's tier, `plain`); and a kernel's plain counterpart,
+// which shades no program whatever the selection. Valid only for the recording that captured it, whose capture pins the
+// set.
+internal readonly struct SdfShadeSelection(SdfShadePipelines[] pipelines, SdfWorldResidency residency, bool plain = false) {
+    internal IGpuComputePipeline Pipeline(SdfKernel kernel) => (plain ? residency.ShadePlain(kernel: kernel) : residency.ShadeFallback(kernel: kernel));
     internal IReadOnlyList<SdfShadePipelines> Programs => pipelines;
     internal IGpuComputePipeline Plain(SdfKernel kernel) => residency.ShadePlain(kernel: kernel);
 }

@@ -92,7 +92,8 @@ mean. Rows show the sample count and the last submission that timed the pass.
 A row is stale once all its samples have left the window. Each readout (bare, `timeline` and `summary`)
 opens with two lines: `gpu-clock:` gives the adapter's graphics clock over the span of the window it covers (its
 median and range, its share of the adapter's highest clock, and the adapter's utilization, read every 100 ms by
-`AdapterTelemetryRecorder` while any timing demand stands), and `render-scale:` gives the world view's mode, grid
+`AdapterTelemetryRecorder`, which starts when `world.gpu-timing on` (or a benchmark recording) asks and stops when it
+ends, so the first readout after turning timing on may say it has too few readings), and `render-scale:` gives the world view's mode, grid
 and ceiling. Under vsync a driver lowers the clock until a light scene only just makes the frame interval, so a clock
 under 80% of the maximum means the milliseconds read high, and the line says so; with no adapter provider it says
 `unavailable` and why. The inspector's FPS and timing
@@ -306,8 +307,10 @@ failure. Each GPU consumer releases only what it allocated, so after a failed
 bring-up nothing asks for the device.
 
 SDF kernels can change within that running host: edit a kernel's HLSL, then
-issue `world.shaders.reload src/Puck.SdfVm/Assets/Shaders/Sdf`, which compiles
-the kernel sources the tree carries, and inspect `world.shaders.status`. The
+issue `world.shaders.reload`, which compiles the kernel sources the checkout's
+`src/Puck.SdfVm/Assets/Shaders/Sdf` carries (a World with no checkout reads its
+deployed copy; an argument names another tree), and inspect
+`world.shaders.status`; both answers name the directory read. The
 request swaps changed compute pipelines at a frame boundary while retaining
 world and GPU scene state. A compile error or failed validation keeps the
 previous set. See the [shader reload contract](../Puck.SdfVm/README.md#reload-compiled-shaders)
