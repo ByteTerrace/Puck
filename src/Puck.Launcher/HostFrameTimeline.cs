@@ -420,7 +420,10 @@ public sealed class HostFrameTimeline {
 
         Array.Sort(array: sorted);
 
+        // Iterations whose work ran past the budget, and iterations whose interval did: a missed refresh is the latter
+        // with little work (the wait), a frame-thread overrun the former.
         var over = 0;
+        var intervalsOver = 0;
         var total = 0.0;
         var busiest = 0.0;
         var busiestAt = 0;
@@ -449,6 +452,9 @@ public sealed class HostFrameTimeline {
             if (work > budgetMilliseconds) {
                 over++;
             }
+            if (intervals[i] > budgetMilliseconds) {
+                intervalsOver++;
+            }
         }
 
         var beside = 0;
@@ -461,7 +467,7 @@ public sealed class HostFrameTimeline {
 
         builder.Append(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[host.frames: {count} iterations | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {budgetMilliseconds:0.0} ms: {over} | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
+            handler: $"[host.frames: {count} iterations | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {budgetMilliseconds:0.0} ms: {intervalsOver} intervals, {over} of work | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
         );
 
         // The frame thread's own work per iteration: produce and simulate, the two phases a frame's cost lives in.

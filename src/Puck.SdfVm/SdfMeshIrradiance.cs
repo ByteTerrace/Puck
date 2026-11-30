@@ -431,9 +431,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         return totals;
     }
 
-    // The probes one trace batch takes before it looks again at the camera, the lighting and the budget: a scene change
-    // drops the batch in flight, so a trace batch stays small while bakes land.
+    // The probes one trace batch takes before it looks again at the camera, the lighting and the budget while bakes land:
+    // a scene change drops the batch in flight, so a trace batch then stays small. Once the bake owes no opaque static
+    // mesh (m_bakeSettled) the scene stands, and a trace batch takes DrainBatchProbes as a relight's does: a batch is one
+    // round trip through the probe service whatever its size, so the trace's rate is the batch over that round trip, and a
+    // small batch leaves the GPU idle between them.
     private const int BatchProbes = 384;
+    // Whether the latest staged frame's bake owed no opaque static mesh; under the gate.
+    private bool m_bakeSettled;
     // The probes a relight batch takes at most, within the frame's relight credit, and a converged frame's batch. A batch
     // is one round trip through the probe service, which cuts it into jobs within the live allowance, so a batch's size
     // bounds probes per round trip, not GPU time per frame: a batch smaller than the frame's credit leaves the GPU idle
@@ -1016,6 +1021,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         using (EnterStaging()) {
             m_wrote = false;
             m_geometryWrote = false;
+            m_bakeSettled = !bakePending;
             var resizing = (!m_windowValid || (layout.Levels != m_layout.Levels) || m_volume.Device != (GpuTrace is not null));
             // Another finest level lays the volume out again, since only the measured levels hold slots. The levels both
             // layouts measure keep their caches, which the refill writes into their new slots. A trace or a camera
@@ -1989,17 +1995,18 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Whether a frame that does not converge lighting may build a scene from its static draws: once no build runs, the
     // installed scene's traces are paid (none owed, or as many traced since it was installed as the windows hold, so a
     // camera that keeps the windows moving never holds a real change back) or cannot be paid at all (m_sceneUnplaced: the
-    // residency no longer places a mesh the scene names, so the trace would wait on the rebuild that waits on it), and
-    // PendingSceneInterval has passed since the last build began. The trace's progress paces a rebuild only while the bake
-    // still owes opaque static meshes (bakePending), so the probes finish measuring one scene before the next replaces it
-    // while the draws keep arriving; once the bake owes none, the draws standing are the scene the probes are meant to
-    // measure, and every probe still owed on the installed scene would measure geometry the next build replaces. A
-    // lighting-converged frame builds its own scene (AwaitScene), and a build that faulted is always due, so RefreshScene
-    // reports it.
+    // residency no longer places a mesh the scene names, so the trace would wait on the rebuild that waits on it), and,
+    // while the bake still owes opaque static meshes (bakePending), PendingSceneInterval has passed since the last build
+    // began. The trace's progress and the interval pace a rebuild only while the bake owes such meshes, so the probes
+    // finish measuring one scene before the next replaces it while the draws keep arriving; once the bake owes none, the
+    // draws standing are the scene the probes are meant to measure, every probe still owed on the installed scene would
+    // measure geometry the next build replaces, and the build starts at once rather than an interval after a build of
+    // half-landed draws. A lighting-converged frame builds its own scene (AwaitScene), and a build that faulted is always
+    // due, so RefreshScene reports it.
     private bool ScenePendingDue(SdfFrame frame, bool bakePending) =>
         ((m_build is { IsFaulted: true }) ||
         (!frame.ConvergesLighting && (m_build is null or { IsCompleted: true }) && ((m_scene is null) || !m_traceOwed || m_sceneUnplaced || !bakePending || (m_tracedSinceScene >= m_layout.TotalCount)) &&
-        ((m_sceneStartedAt == 0L) || (Time.GetElapsedTime(startingTimestamp: m_sceneStartedAt) >= PendingSceneInterval))));
+        ((m_sceneStartedAt == 0L) || !bakePending || (Time.GetElapsedTime(startingTimestamp: m_sceneStartedAt) >= PendingSceneInterval))));
     // The probes traced since the installed scene was (Install, Batch).
     private long m_tracedSinceScene;
     // Rebuilds the scene on the thread pool when the static draws changed, from the scene it replaces so only geometry new
@@ -2717,7 +2724,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     var credits = (trace ? traceCredits : relightCredits);
 
                     take = 0;
-                    var most = (trace ? BatchProbes : DrainBatchProbes);
+                    var most = ((trace && !m_bakeSettled) ? BatchProbes : DrainBatchProbes);
 
                     while (((index + take) < end) && (take < most) && (take < credits)) { take++; }
                     if (trace) {
