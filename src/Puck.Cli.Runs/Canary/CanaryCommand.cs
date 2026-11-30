@@ -379,7 +379,7 @@ public static partial class CanaryCommand {
             stubBuildDirectory = stubDirectory;
             var stubOutput = Path.Combine(path1: stubDirectory, path2: "output");
 
-            stubArtifact = Path.Combine(path1: stubOutput, path2: "Puck.Launcher.Stub.exe");
+            stubArtifact = Path.Combine(path1: stubOutput, path2: Puck.Confinement.InstallLayout.ExecutableFileName(name: "Puck.Launcher.Stub"));
 
             Console.Error.WriteLine(value: "canary: building Puck.Launcher.Stub once (Release).");
 
