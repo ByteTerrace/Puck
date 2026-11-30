@@ -17,6 +17,11 @@ public static class SdfMeshTier {
     public const float BaseCell = 0.001f;
     /// <summary>The display pixels a tier's cell stays under at the nearest demand point: half a pixel.</summary>
     public const float PixelShare = 0.5f;
+    /// <summary>The rungs a mesh a view draws may stand coarser than its demand before the finer tier is work the frame
+    /// owes rather than background work: two, a cell four times the demanded one, two display pixels at the demand point.
+    /// Within that the coarser mesh reads as the shape; past it its facets show (a floor after a camera jump), so the
+    /// finer tier bakes under the owed allowance (<see cref="SdfGpuWorkBudget.OwedAllowance"/>).</summary>
+    public const int OwedRungs = 2;
     /// <summary>The tier no group passes: its cell spans the longest lattice any group bakes.</summary>
     public const int Last = 24;
     /// <summary>The frames a finer tier must stay demanded before a group is planned again at it, so a view standing at a

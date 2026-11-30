@@ -248,8 +248,10 @@ public sealed partial class SdfMeshPathBake {
                     : (group.Dynamic ? FloorClass.Dynamic
                         : ((floor.Chunks.Count > 0) ? FloorClass.Chunked : FloorClass.Static)))));
 
-    /// <summary>Describes the residency's floors: the groups drawing their floor, still bringing it, whose floor meshed
-    /// nothing or failed, drawing a finer tier with a floor kept and with none; the floors planned on arrival that still
+    /// <summary>Describes the residency's floors: the groups drawing their floor, and of those the ones whose demand
+    /// asks a finer tier (floors on screen past their demand, with the worst one's cell in display pixels), still
+    /// bringing it, whose floor meshed nothing or failed, drawing a finer tier with a floor a coarser view can draw and
+    /// with none; the floors planned on arrival that still
     /// owe their demanded tier and the first details landed; the evictions to a floor and the bytes they let go; the
     /// groups in reach that drew no standing mesh at the latest frame and the frames that had any; and the floors' bytes
     /// in the mesh region by class (glass, lettering, skinned, dynamic, chunked, static), each floor once, logical words
@@ -258,7 +260,8 @@ public sealed partial class SdfMeshPathBake {
     /// <returns>One line of <c>key=value</c> pairs.</returns>
     public string DescribeFloors() {
         using (EnterGate(site: BakeGate.Read)) {
-            int shown = 0, pending = 0, empty = 0, failed = 0, kept = 0, none = 0;
+            int shown = 0, owed = 0, pending = 0, empty = 0, failed = 0, kept = 0, none = 0;
+            var owedError = 0f;
             Span<long> bytes = stackalloc long[6];
             Span<int> floors = stackalloc int[6];
             var counted = new HashSet<SdfMesh>(comparer: ReferenceEqualityComparer.Instance);
@@ -269,7 +272,21 @@ public sealed partial class SdfMeshPathBake {
                 var atFloor = group.AtFloor;
 
                 if (group.Shown is not null) {
-                    if ((group.Replaces ?? group).AtFloor) { shown++; } else if (group.KeptFloor is not null) { kept++; } else { none++; }
+                    var showing = (group.Replaces ?? group);
+
+                    if (showing.AtFloor) {
+                        shown++;
+                        // A floor a view reads whose demand asks a finer tier: facets on screen, whatever the tier
+                        // decisions owe.
+                        if (float.IsFinite(f: group.DemandPixel) && (group.DemandPixel > 0f) && (DemandedTierOf(group: group, pixel: group.DemandPixel) < showing.Tier)) {
+                            owed++;
+                            owedError = MathF.Max(x: owedError, y: (SdfMeshTier.Cell(tier: showing.Tier) / group.DemandPixel));
+                        }
+                    } else if (group.DrawableFloor is not null) {
+                        kept++;
+                    } else {
+                        none++;
+                    }
                 } else if (atFloor) {
                     if (!group.Done) { pending++; } else if (group.Failed) { failed++; } else if (group.Mesh is null) { empty++; }
                 }
@@ -290,7 +307,7 @@ public sealed partial class SdfMeshPathBake {
                 if (TraceOf(group: group) is null) { drawn++; } else { traced++; }
             }
             lock (m_judging) { judging = m_judging.Count; }
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-pending={pending} floor-empty={empty} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B holes={m_holes} hole-frames={m_holeFrames}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B holes={m_holes} hole-frames={m_holeFrames}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-floor={traced} trace-drawn={drawn} trace-admitted={Interlocked.Read(location: ref m_admittedFloors)} trace-declined={Interlocked.Read(location: ref m_declinedFloors)} trace-kept={Interlocked.Read(location: ref m_keptVerdicts)} trace-judging={judging}");
             for (var kind = 0; (kind < bytes.Length); kind++) {
                 var name = ((FloorClass)kind).ToString().ToLowerInvariant();
