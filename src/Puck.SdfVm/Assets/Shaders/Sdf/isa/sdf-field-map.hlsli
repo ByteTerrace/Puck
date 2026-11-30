@@ -21,18 +21,19 @@ case SDF_OP_RESET_POINT:
         uint key = SDF_RESET_FRAME_KEY(instructionHeader);
         if (key == 0u || key > index + 1u) { return sdfIsaErrorHit(); }
 
+        // The gradient walk runs a repeated frame's prefix again rather than carry the frame cache, a
+        // second point and Jacobian live across the whole walk (field/sdf-map.hlsli).
+        #ifndef SDF_FIELD_DUAL
         if (key == frameKey && framePending == SDF_SEGMENT_NONE) {
             localPosition = framePosition;
             distanceScale = frameScale;
-            #ifdef SDF_FIELD_DUAL
-            localJacobian = frameJacobian;
-            #endif
             currentSlot = frameSlot;
             index += frameLength;
         } else {
             frameKey = key;
             framePending = index + frameLength + 1u;
         }
+        #endif
     }
     break;
 }
@@ -463,13 +464,8 @@ case SDF_OP_SYMMETRY_PLANE:
 }
 case SDF_OP_PUSH_FIELD:
 {
-    switch (fieldDepth) {
-        case 0u: parent0 = result; break;
-        case 1u: parent1 = result; break;
-        case 2u: parent2 = result; break;
-        case 3u: parent3 = result; break;
-        default: return sdfIsaErrorHit();
-    }
+    if (fieldDepth >= SDF_MAX_FIELD_SCOPE_DEPTH) { return sdfIsaErrorHit(); }
+    parents[fieldDepth] = result;
     fieldDepth++;
     result.distance = SDF_FAR_DISTANCE;
 #ifdef SDF_FIELD_DUAL
@@ -514,12 +510,7 @@ case SDF_OP_POP_FIELD:
         SDF_VM_LOAD_DATA0;
         composeOperand = sdfMorphWeight(sdfFieldLane(currentSlot, (uint)data0.x), data0.y, data0.z);
     }
-    switch (fieldDepth) {
-        case 0u: result = parent0; break;
-        case 1u: result = parent1; break;
-        case 2u: result = parent2; break;
-        default: result = parent3; break;
-    }
+    result = parents[fieldDepth];
     composePending = true;
     break;
 }
