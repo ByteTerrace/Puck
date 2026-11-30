@@ -99,6 +99,8 @@ public sealed partial class SdfWorldTables : IDisposable {
     // The device's region-copy pipeline, leased from the pass-pipeline cache's GpuRegionCopyPass, which every staged
     // region records its copy with; the tables never own it.
     private readonly IGpuComputePipeline m_regionCopyPipeline;
+    // The region-copy pipeline, which the probe service's scatters record with too (SdfMeshProbeGpuWork).
+    internal IGpuComputePipeline RegionCopyPipeline => m_regionCopyPipeline;
     private readonly IGpuBindings m_bindings;
     private readonly IGpuDeviceContext m_deviceContext;
     // What a pass binds at a member whose storage it does not touch: a tiny buffer, a 1x1 storage image resting General,

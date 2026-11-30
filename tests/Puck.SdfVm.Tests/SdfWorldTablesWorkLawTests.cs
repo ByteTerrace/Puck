@@ -117,10 +117,11 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         // Tables create region-copy, the first attached tables the presentation's mesh-region store's (its region's copy,
         // moves and gathers), then strided-history-copy and World pools, then one for each shadow entry the world cannot
         // shadow without, which the shadows take when they are made. Admission also reserves the bake and probe clients'
-        // pools, which the residency creates after the tables; a standalone tables fixture has none.
+        // pools (the probe's scatters' copy pool among them), which the residency creates after the tables; a standalone
+        // tables fixture has none.
         var copyPool = SdfWorldTables.DescriptorPools[1];
         var stridedPool = GpuBufferStridedCopy.PoolSizes(frameSlotCount: SdfWorldTables.FrameRingSize, recordingCount: 2);
-        var shadowPools = SdfWorldTables.DescriptorPools[^6..^2];
+        var shadowPools = SdfWorldTables.DescriptorPools[^7..^3];
 
         Assert.Equal(
             expected: [copyPool, .. SdfMeshRegionStore.DescriptorPools, stridedPool, SdfWorldTables.DescriptorPoolSizes, .. shadowPools],
@@ -128,7 +129,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         );
         Assert.Equal(
             expected: [SdfWorldTables.DescriptorPoolSizes, copyPool, .. SdfMeshRegionStore.DescriptorPools, stridedPool, .. shadowPools],
-            actual: SdfWorldTables.DescriptorPools[..^2]
+            actual: SdfWorldTables.DescriptorPools[..^3]
         );
     }
     [Fact]

@@ -97,6 +97,12 @@ public interface ISdfGpuWorkClient : IDisposable {
     /// <param name="job">The taken job.</param>
     /// <returns>The description; by default the job's type name.</returns>
     string Describe(object job) => job.GetType().Name;
+    /// <summary>Names a taken job's kind in a constant word, which the service's report of a unit of its work that ran
+    /// past the time a wait handed it adds to the client's name (<see cref="Puck.Abstractions.Waiting.WaitService.Doing"/>),
+    /// so the report names the work that ran over.</summary>
+    /// <param name="job">The taken job.</param>
+    /// <returns>The kind, one of a few constants; by default <see langword="null"/>, which names the client alone.</returns>
+    string? KindOf(object job) => null;
 
     /// <summary>Gets the bytes of the client's own buffers that outlive a job (its tables and caches), by the memory
     /// they live in. A slot's buffers are the service's (<see cref="SdfGpuWorkRecording.HostBuffer"/>) and are not
@@ -935,8 +941,20 @@ public sealed class SdfGpuWork : IDisposable {
         public readonly WaitServiceUnit Complete = new(prior: HostBudget);
         public readonly WaitServiceUnit Take = new(prior: HostBudget);
         public readonly string CompleteLabel = $"completing a {client.GetType().Name} job";
-        public readonly string SubmitLabel = $"recording and submitting a {client.GetType().Name} job";
         public readonly string TakeLabel = $"taking a {client.GetType().Name} job";
+        private readonly string m_submitLabel = $"recording and submitting a {client.GetType().Name} job";
+        // The submit label of each job kind the client names (ISdfGpuWorkClient.KindOf), made the first time a kind is
+        // seen. Read and written on the recording thread.
+        private readonly Dictionary<string, string> m_submitLabels = new(comparer: StringComparer.Ordinal);
+
+        public string SubmitLabelOf(object job) {
+            if (Client.KindOf(job: job) is not { } kind) { return m_submitLabel; }
+            if (!m_submitLabels.TryGetValue(key: kind, value: out var label)) {
+                label = $"recording and submitting a {Client.GetType().Name} {kind} job";
+                m_submitLabels.Add(key: kind, value: label);
+            }
+            return label;
+        }
     }
     // The end of the time the host handed the step now refilling, as an m_time timestamp, or zero outside one; and whether a
     // client was passed over for want of time since the refill began.
@@ -1068,7 +1086,7 @@ public sealed class SdfGpuWork : IDisposable {
                         // A job handed back for want of room leaves its slot to the other clients.
                         var owedUnits = UnitsOf(client: owedClient);
 
-                        Doing(label: owedUnits.SubmitLabel);
+                        Doing(label: owedUnits.SubmitLabelOf(job: owedJob));
 
                         var owedSubmitted = Submit(allowance: owed.Seconds, charged: true, client: owedClient, estimate: owedEstimate, index: index, job: owedJob, owed: true, slot: slot, tables: tables);
 
@@ -1132,7 +1150,7 @@ public sealed class SdfGpuWork : IDisposable {
             // A job handed back for want of room leaves its slot to the other clients.
             var units = UnitsOf(client: client);
 
-            Doing(label: units.SubmitLabel);
+            Doing(label: units.SubmitLabelOf(job: job));
 
             var submitted = Submit(allowance: fit.Seconds, charged: budgeted, client: client, estimate: estimate, index: index, job: job, owed: false, slot: slot, tables: tables);
 

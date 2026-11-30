@@ -108,8 +108,8 @@ public sealed partial class SdfWorldTables {
     //   - the pass values       : compared by value on every read (a record struct, so a value it gains is compared with
     //                             it), the exposures object among them by reference.
     //   - the exposures' values : compared by their revision (SdfViewExposures.Revision), which moves at every stage.
-    //   - the shadows' cameras  : compared by the shadows' content revision (SdfWorldShadows.ContentRevision), which moves
-    //                             with every camera a completed static layer changes.
+    //   - the shadows' cameras  : compared by the view's shadow revision (SdfWorldShadows.ContentRevisionOf), which moves
+    //                             with every camera a completed layer the view reads changes.
     // Everything else a signature folds (the tables' group signatures, the environment publications, the material wraps,
     // the shading demand, the view's bloom and tone) is read afresh on every call, never memoized.
     private sealed class ViewInputs {
@@ -260,7 +260,7 @@ public sealed partial class SdfWorldTables {
         var clamped = Math.Clamp(value: view, min: 0, max: (frame.Views.Count - 1));
         // Read first: the shadows decide the frame's upload here, and the revision follows that decision.
         var cascades = CascadesOf(frame: frame, view: clamped);
-        var shadows = (m_shadows?.ContentRevision ?? -1L);
+        var shadows = ShadowContentRevisionOf(view: clamped);
 
         if (inputs.Built && (inputs.Values == values) && (inputs.Exposures == exposures) && (inputs.Shadows == shadows)) {
             return inputs;
@@ -480,7 +480,7 @@ public sealed partial class SdfWorldTables {
     /// <summary>Returns the 64-bit FNV-1a signature of what one view renders from in the frame the tables hold: the
     /// tables' signature (<see cref="UpdateTablesSignature"/>) folded with the view's pass block
     /// (<see cref="SdfFrameBlock"/>), written with no render extent and with the world's cascade set as the view reads it
-    /// (<see cref="CascadesOf"/>), what the shared shadow layers hold (<see cref="SdfWorldShadows.ContentRevision"/>), and
+    /// (<see cref="CascadesOf"/>), what it reads of the shared shadow layers (<see cref="SdfWorldShadows.ContentRevisionOf"/>), and
     /// its separate sky field fraction. A collision would need a
     /// 64-bit hash clash across two genuinely different input sets — negligible, and still only presentation, never
     /// simulation.</summary>

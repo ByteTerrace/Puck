@@ -180,7 +180,7 @@ public sealed partial class SdfWorldPassesLawTests {
         using var rig = new TemporalRig(views: 1, cadence: true, temporal: true);
 
         rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8f)], IndirectSources = SdfIndirectSources.None };
-        Assert.True(condition: StandsAgain(), userMessage: $"the caster's view never stood: {rig.Selected.Tables!.DescribeShadows()}");
+        rig.StandConverged();
         rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8.5f)] };
         var moved = false;
         var renders = 0;
@@ -196,18 +196,7 @@ public sealed partial class SdfWorldPassesLawTests {
         }
         Assert.True(condition: (renders > 0), userMessage: "the shadow change rendered the view");
         Assert.True(condition: moved, userMessage: $"the shadow change armed no phase restart over {renders} renders: {rig.Selected.Tables!.DescribeShadows()}");
-        Assert.True(condition: StandsAgain(), userMessage: "the view stood again once the shadow stood");
-
-        // Whether the view stands for a converged period of frames in a row, within a bound.
-        bool StandsAgain() {
-            var standing = 0;
-
-            for (var frame = 0; ((frame < (SdfTemporalHistory.RecurringFrames + (8 * SdfWorldPackage.ConvergedRenders))) && (standing < SdfWorldPackage.ConvergedRenders)); frame++) {
-                rig.Produce();
-                standing = (rig.Stood() ? (standing + 1) : 0);
-            }
-            return (standing >= SdfWorldPackage.ConvergedRenders);
-        }
+        rig.StandConverged();
 
         // A quad standing up out of the floor, a unit high, at an x the camera on the z axis does not see.
         static SdfMeshDraw Caster(float x) => new(identity: "caster", material: 0, objectToWorld: Matrix4x4.CreateTranslation(xPosition: x, yPosition: 0f, zPosition: 0f),

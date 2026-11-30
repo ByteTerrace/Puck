@@ -52,8 +52,8 @@ public sealed partial class SdfWorldPasses {
     }
 
     // Classifies what changed of the inputs the view's pixels are rendered from since the last frame that asked, for its
-    // temporal history: a moved change (draws the view shows, or what the world's shadow layers hold) settles over
-    // SdfTemporalHistory.MovedRenders and recurs under its window; any other over a period. The shadow layers' content is
+    // temporal history: a moved change (draws the view shows, or the shadow layers it reads) settles over
+    // SdfTemporalHistory.MovedRenders and recurs under its window; any other over a period. The view's shadow revision is
     // read after the views signature, whose inputs decide the frame's shadow upload (SdfWorldTables.InputsOf).
     private void UpdateSurfaceInputs(Entry entry, string instance, SdfWorldView view, SdfWorldTables tables, int displayHertz) {
         var frame = view.Residency.Frame!;
@@ -65,7 +65,7 @@ public sealed partial class SdfWorldPasses {
             view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)),
             motionless: out var motionless
         );
-        var shadows = tables.ShadowContentRevision;
+        var shadows = tables.ShadowContentRevisionOf(view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)));
         var rescaled = (entry.RenderedScale != entry.CurrentScale);
 
         if ((entry.SurfaceSignature != signature) || (entry.SurfaceShadows != shadows) || rescaled) {
@@ -88,7 +88,7 @@ public sealed partial class SdfWorldPasses {
         public ulong? SurfaceSignature { get; set; }
         // The views pass's signature without its motion scope's revision, as of SurfaceSignature.
         public ulong SurfaceMotionless { get; set; }
-        // What the world's shadow layers held as of SurfaceSignature (SdfWorldTables.ShadowContentRevision).
+        // What the view read of the shadow layers as of SurfaceSignature (SdfWorldTables.ShadowContentRevisionOf).
         public long SurfaceShadows { get; set; }
         public long CadenceFrame { get; set; } = -1;
         public long SampleRevision { get; set; }
