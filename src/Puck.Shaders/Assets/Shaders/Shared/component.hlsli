@@ -10,15 +10,13 @@
 float puckComponent(float3 v, uint i) {
     return (i == 0u) ? v.x : ((i == 1u) ? v.y : v.z);
 }
-void puckSetComponent(inout float3 v, uint i, float value) {
-    if (i == 0u) { v.x = value; }
-    else if (i == 1u) { v.y = value; }
-    else { v.z = value; }
-}
-// The vector with the component at a runtime index replaced, by the same comparisons.
+// The vector with the component at a runtime index replaced, by the same comparisons, as a select: a value built whole,
+// where a write through an inout argument (a member of a struct passed by value, above all) is a copy in and out at -O0.
 float3 puckWithComponent(float3 v, uint i, float value) {
-    puckSetComponent(v, i, value);
-    return v;
+    return select(bool3(i == 0u, i == 1u, i >= 2u), value.xxx, v);
+}
+void puckSetComponent(inout float3 v, uint i, float value) {
+    v = puckWithComponent(v, i, value);
 }
 float puckComponent(float4 v, uint i) {
     return ((i == 0u) ? v.x : ((i == 1u) ? v.y : ((i == 2u) ? v.z : v.w)));
@@ -33,10 +31,11 @@ int puckComponent(int4 v, uint i) {
 float3 puckComponent(float3x3 m, uint i) {
     return (i == 0u) ? m[0] : ((i == 1u) ? m[1] : m[2]);
 }
+float3x3 puckWithComponent(float3x3 m, uint i, float3 row) {
+    return float3x3(select((i == 0u).xxx, row, m[0]), select((i == 1u).xxx, row, m[1]), select((i >= 2u).xxx, row, m[2]));
+}
 void puckSetComponent(inout float3x3 m, uint i, float3 row) {
-    if (i == 0u) { m[0] = row; }
-    else if (i == 1u) { m[1] = row; }
-    else { m[2] = row; }
+    m = puckWithComponent(m, i, row);
 }
 
 #endif

@@ -37,7 +37,7 @@ precise float sdfReliefRegionDistance(uint shapeType, float3 p, float4 data0, fl
     float result;
     switch (shapeType) {
 #include "../isa/sdf-field-relief-shapes.hlsli"
-        default: return asfloat(0x7fc00000u);
+        default: result = asfloat(0x7fc00000u); break;
     }
     return result;
 }
@@ -53,9 +53,13 @@ float sdfMaskProduct(uint firstRow, uint rowCount, float3 q, uint dataOffset) {
     bool open = false;
     float3 origin = float3(0.0, 0.0, 0.0);
     float4 turn = float4(0.0, 0.0, 0.0, 1.0);
+    // One return: inlined into the gradient walk, an early return's value stayed live around the walk's loops. A malformed
+    // row ends the product as NaN, and a band that zeroes it (vanished) ends it at zero.
+    bool malformed = false;
+    bool vanished = false;
     [loop]
     for (uint step = 0u; step < SDF_MAX_RELIEF_ROWS; step++) {
-        if (step >= rowCount) { break; }
+        if ((step >= rowCount) || malformed || vanished) { break; }
         uint row = (firstRow + step);
         uint4 header = sdfFieldHeader(row);
         float4 rowData0 = sdfFieldData(dataOffset, row, 0u);
@@ -63,10 +67,12 @@ float sdfMaskProduct(uint firstRow, uint rowCount, float3 q, uint dataOffset) {
         uint kind = SDF_INSTRUCTION_BLEND(header);
         switch (kind) {
 #include "../isa/sdf-field-relief-rows.hlsli"
-            default: return asfloat(0x7fc00000u);
+            default: malformed = true; break;
         }
     }
-    if (open) {
+    if (malformed) {
+        weight = asfloat(0x7fc00000u);
+    } else if (open && !vanished) {
         weight *= sdfReliefBandWeight(distance, band.x, (band.x + band.y), band.z, band.w);
     }
     return weight;
