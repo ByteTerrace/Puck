@@ -24,8 +24,7 @@ both reach real hardware only through `Puck.Platform` seams (`platform`).
 [Audio](../../../docs/reference/audio.md) and
 [recording](../../../docs/reference/recording.md) are the human references;
 [the World audio README](../../../src/Puck.World/Audio/README.md) documents
-the presentation side. When this file and the code disagree, the code wins and
-this file is corrected in the same change.
+the presentation side.
 
 ## Find the owner by what you need
 
@@ -79,11 +78,15 @@ this file is corrected in the same change.
 - **Speech is a function of text and voice.** `TextSpeechSource` schedules
   characters at exact audio-frame boundaries with no wall clock, frame delta
   or history, so two exports of the same text and voice are byte-identical.
-- **Capture is a product capability (owner ruling).** Keep the
-  `capture.*` surface, `--recording`, the document format, the Windows encoder
-  ladder and loopback and microphone capture, and the Linux factories, even
-  with no current world caller ([puck-world](../puck-world/SKILL.md#contracts-that-bite)).
-  Headless Worlds do not compose the capture verbs.
+- **Capture is a product capability** (AGENTS.md, "Unreached is not
+  unwanted"). Keep the `capture.*` surface, `--recording`, the document
+  format, the Windows encoder ladder and loopback and microphone capture, and
+  the Linux factories, even with no current world caller
+  ([puck-world](../puck-world/SKILL.md#contracts-that-bite)). Headless Worlds
+  do not compose the capture verbs.
+- **AV1 OBU framing has one home.** `Av1Obu.TryRead` (`Puck.Abstractions`)
+  frames a header, extension and size and refuses a set forbidden bit;
+  `Av1Bitstream` and `Av1TemporalDelimiterFilter` both walk through it.
 - **A factory declines with a reason, never throws.** `RecordingSession.TryCreate`
   opens only what the machine can encode and capture and fails whole when
   neither a video encoder nor an audio lane resolves.
@@ -131,25 +134,29 @@ this file is corrected in the same change.
 - **Highlights and `capture.start frames` are unproven on a window**: the
   press's row has not been watched writing a file.
 - **`LinearResampler` is linear**, not polyphase or anti-aliased.
-- **AV1 OBU framing has one home.** `Av1Obu.TryRead` (`Puck.Abstractions`)
-  frames a header, extension and size and refuses a set forbidden bit;
-  `Av1Bitstream` and `Av1TemporalDelimiterFilter` both walk through it.
+- **No gallery root or lab carries a voiced HUD sign.** The guide panel
+  (`worlds/debug/guide.puck`) is imported only by the debug world, which no
+  agent boots while the gallery is the focus (AGENTS.md).
 - The references' and README's canaries (`voice-babble`,
-  `music-conditional-layer-and-embellishment`, `instrument-clock-source`) are
-  quarantined under `experimental/`.
+  `music-conditional-layer-and-embellishment`, `instrument-clock-source`) sit
+  under `experimental/`, which is prior art: never run them.
 
 ## Verify
 
+A lane builds and hands back; every World run below is a verification request
+the lead runs (AGENTS.md, "Code first, verification after").
+
 - Unit laws: `tests/Puck.Audio.Tests` (mixer, synth, `MusicClock`,
   `MusicDirector`, `VoiceBabbler`), `tests/Puck.Recording.Tests`.
-- Headless speech (the lead's run, requested by a lane): boot the debug world and run the reference's
-  `audio.render` recipe ([text speech](../../../docs/reference/audio.md#text-speech))
-  twice; two exports of unchanged text and voice are byte-identical. The guide
-  and the map sign in `worlds/debug/guide.puck` are the live examples.
-- Live sound needs a windowed World with an audio device, which is a GPU leg
-  (`verification`): read `audio.state` (device, frames, faults, `peak`),
-  `audio.emitters`, `audio.mix`, `speaker.state` (including `lastCue:<token>`)
-  and `voice.state` over stdin. A headless World composes none of them.
+- Headless speech: on a gallery root or lab whose HUD carries a voiced `Text`
+  element, run the reference's `audio.render` recipe
+  ([text speech](../../../docs/reference/audio.md#text-speech)) twice; two
+  exports of unchanged text and voice are byte-identical. The guide panel in
+  `worlds/debug/guide.puck` is the authored example (see Open gaps).
+- Live sound needs a windowed World with an audio device: read `audio.state`
+  (device, frames, faults, `peak`), `audio.emitters`, `audio.mix`,
+  `speaker.state` (including `lastCue:<token>`) and `voice.state` over stdin.
+  A headless World composes none of them.
 - The score needs no device: `music.state` and `instrument.state`
   (`WorldMusicCommandModule`) answer in a headless World, and
   `WorldDeliveredScoreLawTests` steps the press's score through

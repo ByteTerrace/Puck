@@ -77,7 +77,8 @@ intermediate code only, though an `alloca` in the DXIL is a dynamically indexed
 local array, which NVIDIA places in local memory (the local-array rule below):
 count them over every kernel after a shader change. Read the driver's numbers
 one of these ways, as a GPU leg under `puck lease gpu`, windowed, after
-`world.wait bakes` and `[sdf.mesh-gi] done`.
+`world.wait bakes` and `[sdf.mesh-gi] done`; that leg is the lead's, so a lane
+asks for the reading as a verification request.
 
 **In process (Vulkan).** A World whose device names its objects (`--capture-tool
 renderdoc` or `--debug-layers`) creates every compute pipeline with
@@ -108,8 +109,8 @@ then carries `lts__throughput.avg.pct_of_peak_sustained_elapsed` and
 `l1tex__t_sectors_pipe_lsu_mem_local_op_ld.sum` and `_st.sum` (local memory),
 `sm__warps_active_shader_cs.avg.pct_of_peak_sustained_elapsed` (achieved
 occupancy), `Compute Register Allocation(%)` and `sm__inst_executed.sum`. A
-debug-world capture is about 1.8 GB and its replay can hold 17 GB of memory for
-many minutes, so collect one capture's counters at a time.
+large world's capture runs to gigabytes and its replay can hold several times
+that in memory for many minutes, so collect one capture's counters at a time.
 
 **Nsight Graphics GPU Trace (Direct3D 12 and Vulkan).** Its Shader Profiler
 supports both APIs ([NV-SHPROF]). Launch the World under the dotnet host, never
@@ -124,7 +125,7 @@ on Nsight Graphics 2026.2 with the Direct3D 12 backend:
 <Nsight install>/host/windows-desktop-nomad-x64/ngfx.exe
   --activity "GPU Trace Profiler"
   --exe "C:/Program Files/dotnet/dotnet.exe" --dir <worktree>
-  --args "src/Puck.World/bin/Release/net11.0/Puck.World.dll --world worlds/debug --devices none --backend directx"
+  --args "src/Puck.World/bin/Release/net11.0/Puck.World.dll --world worlds/debug/gallery-root.puck --devices none --backend directx"
   --start-after-hotkey --limit-to-frames 3 --set-gpu-clocks base
   --architecture Ada --metric-set-name "Throughput Metrics" --real-time-shader-profiler
   --auto-export --output-dir <worktree>/.claude/scratch/<lane>-gputrace
@@ -465,12 +466,12 @@ large blocks.
   ([kernels](kernels.md#buffer-hazards)).
 - **Allocate in blocks.** Both backends bind resources at offsets of 64 MiB
   blocks (`VulkanMemoryArena`, `DirectXHeapArena`, one `GpuMemoryPool` policy), which cut the native
-  allocations of a debug-world boot by an order of magnitude on both backends.
+  allocations of a boot by an order of magnitude on both backends.
   While every Vulkan resource was its own allocation, a crossing's submissions
   could block for tens of milliseconds inside `vkQueueSubmit`; the rendering
   plan attributes that to residency paid on first reference.
 - **Write descriptors only when they change.** Skipping writes a set already
-  holds cut the debug world's per-frame descriptor writes on Vulkan by an order
+  holds cut a world's per-frame descriptor writes on Vulkan by an order
   of magnitude.
 - **Record only what changed.** Session and window views whose residencies
   move with the tick record on tick frames only, so `RenderFrame` is several

@@ -40,7 +40,7 @@ function inkPresence(weight, thin) = saturate(weight / (max(surface.pixel, 0.000
 // The coverage of the four classes of edge at this pixel.
 function inkEdges(width, presence, silhouette, crease, objects, materials, fold, far) = max(
   max(
-    inkLine(edge.depth, width * silhouette) * max(presence, far),
+    inkLine(edge.depth, width * silhouette * smoothstep(1.25, 2.5, edge.depthGap)) * max(presence, far),
     inkLine(edge.crease, width * 0.5 * crease * (1 - shadeStep(edge.creaseCosine, fold + 0.1, 0.2))) * presence
   ),
   max(inkLine(edge.object, width * 0.5 * objects), inkLine(edge.material, width * 0.5 * materials)) * presence
@@ -69,9 +69,27 @@ function inkStrokeLevel(pitch, spacing) = max(log2(max(spacing * inkFootprint() 
 function inkStrokes(pitch, width, spacing) = dot(
   inkPlanes(toLayer(surface.geometricNormal)),
   [
-    inkStrokeLevels(surface.layerPosition.y + surface.layerPosition.z, pitch, width, inkFootprint(), inkStrokeLevel(pitch, spacing)),
-    inkStrokeLevels(surface.layerPosition.x + surface.layerPosition.z, pitch, width, inkFootprint(), inkStrokeLevel(pitch, spacing)),
-    inkStrokeLevels(surface.layerPosition.x + surface.layerPosition.y, pitch, width, inkFootprint(), inkStrokeLevel(pitch, spacing))
+    inkStrokeLevels(
+      surface.layerPosition.y + surface.layerPosition.z,
+      pitch,
+      width,
+      inkFootprint(),
+      inkStrokeLevel(pitch, spacing)
+    ),
+    inkStrokeLevels(
+      surface.layerPosition.x + surface.layerPosition.z,
+      pitch,
+      width,
+      inkFootprint(),
+      inkStrokeLevel(pitch, spacing)
+    ),
+    inkStrokeLevels(
+      surface.layerPosition.x + surface.layerPosition.y,
+      pitch,
+      width,
+      inkFootprint(),
+      inkStrokeLevel(pitch, spacing)
+    )
   ]
 )
 // The width's unevenness along a line: a noise over the surface, about one.

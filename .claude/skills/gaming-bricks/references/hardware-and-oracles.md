@@ -3,7 +3,7 @@
 This reference holds the specialized cross-generation facts that are not
 obvious from the repository layout. Verify changing stage inventories,
 diagnostic switches, asset variables, and known limitations against current
-source and the two Post READMEs.
+source and the Post READMEs.
 
 ## Contents
 
@@ -375,8 +375,8 @@ relevant stage rather than treating a trace as a gate.
 
 ## 5. Oracle discipline
 
-External suites and co-simulators are evidence, never repository gates. A
-self-checking Post stage or golden replay is a gate.
+External suites and co-simulators are evidence, never the judge. A
+self-checking Post stage or golden replay is the judge of the hardware model.
 
 - Normalize mGBA or ares traces before comparing them: cumulative cycle
   counters can reset at frame boundaries, so compare per-instruction deltas;
@@ -399,9 +399,9 @@ self-checking Post stage or golden replay is a gate.
   partner-polling micro-ROM and update this reference with it.
 
 Keep proprietary ROMs, retail BIOS images, and external corpora outside the repository.
-Original bundled Puck firmware is the exception: its generated images and
-permissive licenses are package inputs, verified against their source by `puck firmware`.
-Local retail images may serve as black-box test oracles, never as bundled
-payloads or instruction sources for replacement firmware. Use the
+Bundled Puck firmware is derived from its maintained source into the derived
+cache and never committed; `puck firmware` exports it. A local retail image may
+serve a by-hand diagnostic as a black-box oracle (`--bios`), never a test, a
+bundled payload or an instruction source for replacement firmware. Use the
 current Post README and command-line parser as the authority for environment
 variables and supported diagnostic switches.

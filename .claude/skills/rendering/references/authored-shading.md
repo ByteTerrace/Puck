@@ -208,12 +208,17 @@ and prices the tier the residency records the frame with (`SdfWorldResidency.Sha
 an `SdfShadeTier`): no program for the plain kernels, a specialized selection's
 straight-line arms (`SdfShadeStraight.Costs`: each canonical value once, without the
 interpreter's `SdfShadeOps.DispatchWork`), the interpreter otherwise. A plan bounds
-its own tier and every cheaper one, and `SdfShadeSlots.RecordSelection` refuses a
-plan with a costlier tier's kernels; `PrepareShade` invalidates the shading passes
-whenever the tier grows costlier, while a publication moves to a cheaper tier and
-invalidates nothing. A binned views pass records the plan its bins pass last
-committed (`SdfWorldPasses.CommitShadePlan`, `ShadePlanOf`), so it advances by the
-widths its arguments hold while the bins pass stands, as after a publication.
+its own tier and every cheaper one (`SdfShadeDispatch.Covers`). A binned views pass
+and the glass shading pass record the plan their arguments' writer last committed
+(the bins pass, the glass tiles pass: `SdfWorldPasses.CommitShadePlan`, `ShadePlanOf`),
+so they advance by the widths the arguments hold while the writer stands. A writer can
+stand, or be skipped, on a frame that publishes a costlier tier while its reader
+records, so `SdfShadeSlots.RecordSelection` never refuses a plan: one that does not
+cover the residency's tier records with the units it priced and the plain kernel for
+every other pixel, and the writer whose committed plan does not cover the tier records
+whatever its signature says (`SdfWorldPasses.WritesStalePlan`), so the plain fallback
+lasts at most the frames the writer is skipped. A publication that moves to a cheaper
+tier invalidates nothing.
 Its `Record` door pushes each job's first group; both recorders use it.
 The shared pixel entry remaps that ordinal to the original grid, preserving the
 views filter's local lanes and barrier. `SdfWorldResidency.InFlightShadeIdentities`
@@ -359,9 +364,9 @@ in one process, the tick paused (`world.rate pause`), the exposure pinned to an
 explicit EV and the camera fixed (`view.override camera look`), on Direct3D 12
 and Vulkan, with the debug sweep's still tolerance (`worlds/debug/sweep.json`:
 a channel more than 16 levels apart, amber past 2 % of pixels). Fresh lockstep
-processes do not repeat. The debug world's stills drift between captures even
-paused (two back-to-back captures of one mode differ in 0.2 to 0.5 % of pixels
-past the tolerance, and more as wall time passes), so a comparison reads each
+processes do not repeat. A large world's stills drift between captures even
+paused (two back-to-back captures of one mode differ in a fraction of a percent
+of pixels past the tolerance, and more as wall time passes), so a comparison reads each
 cross-mode pair beside a same-mode pair taken over the same interval; confirm
 the graph a still came from before it (`world.counters gpu pass <label>` names
 a binned pass only while the binned graph is installed). Check backfaces

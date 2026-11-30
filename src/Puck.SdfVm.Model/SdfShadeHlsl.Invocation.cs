@@ -53,13 +53,15 @@ float3 sdfShadeDiagnostic(int material, int mode) {
 }
 // A pixel's edges, which a program reads as its edge.* members: the distance in display pixels to the nearest edge of
 // each class on the pixel's own surface (x an occlusion, y a crease, z an object boundary, w a material boundary), each
-// SDF_SHADE_EDGE_FAR where none lies within the search's reach, and the cosine between the two faces at the nearest
-// crease. A pixel whose view searched no edge has none, as every glass interface has.
-struct SdfShadeEdges { float4 distance; float creaseCosine; };
+// SDF_SHADE_EDGE_FAR where none lies within the search's reach, the cosine between the two faces at the nearest
+// crease, and the overhang clearance in pixel footprints at the nearest occlusion. A pixel whose view searched no edge
+// has none, as every glass interface has.
+struct SdfShadeEdges { float4 distance; float creaseCosine; float depthGap; };
 SdfShadeEdges sdfShadeNoEdges() {
     SdfShadeEdges edges;
     edges.distance = SDF_SHADE_EDGE_FAR;
     edges.creaseCosine = 1.0;
+    edges.depthGap = 0.0;
     return edges;
 }
 void sdfShadeSetEdges(inout SdfShadeStamp stamp, SdfShadeEdges edges) {
@@ -68,6 +70,7 @@ void sdfShadeSetEdges(inout SdfShadeStamp stamp, SdfShadeEdges edges) {
     sdfShadeSet_edge_object(stamp, edges.distance.z);
     sdfShadeSet_edge_material(stamp, edges.distance.w);
     sdfShadeSet_edge_creaseCosine(stamp, edges.creaseCosine);
+    sdfShadeSet_edge_depthGap(stamp, edges.depthGap);
 }
 SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 layerPosition, float3 normal,
     float3 ray, float curvature, float footprint, float4 lanes, float contact, float thickness, float4 rotation, int frameSlot, SdfMeshHit hit) {

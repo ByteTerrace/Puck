@@ -88,6 +88,14 @@ public sealed class SdfShadeDispatch {
     /// with a tier no later than its own (<c>SdfShadeSlots.RecordSelection</c>).</summary>
     public SdfShadeTier Tier { get; private set; }
 
+    /// <summary>Returns whether the plan bounds the work of the kernels a residency at a tier records with: a plan priced
+    /// at that tier or a later one. A plan that does not cover the residency's tier records only with its own kernels
+    /// (<c>SdfShadeSlots.RecordSelection</c>), and the pass that writes its arguments records again
+    /// (<c>SdfWorldPasses.SignatureOf</c>).</summary>
+    /// <param name="tier">The residency's tier (<c>SdfWorldResidency.ShadeTier</c>).</param>
+    /// <returns>Whether the plan covers it.</returns>
+    public bool Covers(SdfShadeTier tier) => (Tier >= tier);
+
     /// <summary>Returns a frame's plan for a pass of the given extent, reusing <paramref name="previous"/> without
     /// allocating whenever every input in the key still holds. Prices each pixel's walk at the view's light-walk
     /// maximum: the lights its mask holds (<see cref="SdfLightSelection.Select"/>), which every tile's walk narrows and

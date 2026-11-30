@@ -668,7 +668,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         float3 normal = sdfMeshSurfaceNormal(resolved, surfacePoint, rayDirection, face, value.curvature, value.frameSlot);
         uint flags = sdfMeshRecordWord(resolved.record + SDF_MESH_FLAGS_WORD);
 
-        value.objectKey = (flags >> SDF_MESH_OBJECT_KEY_SHIFT);
+        value.objectKey = sdfMeshRecordWord(resolved.record + SDF_MESH_EDGE_KEY_WORD);
         value.cut = (((flags & SDF_MESH_CLIP_FLAG) != 0u) && (sdfMeshClipDistance(resolved.record, surfacePoint) < ((3.0 * pixelFootprint) * meshHit.t)));
         value.normal = normal;
         packedNormal = sdfVisibilityPackNormal(normal);

@@ -564,6 +564,7 @@ public sealed class SdfMeshDresser : IDisposable {
                     MotionIdentity = m_motionIdentity,
                     // Every group and piece of one placed copy is one object.
                     ObjectKey = SdfMeshObjectKeys.OfCopy(copy: m_copyIndex),
+                    EdgeKey = SdfMeshObjectKeys.OfCopy(copy: m_copyIndex),
                     Piece = m_piece,
                     Tier = ((m_group is null) ? -1 : m_tier),
                     Trace = m_trace,
@@ -592,8 +593,10 @@ public sealed class SdfMeshDresser : IDisposable {
                 Displacement = m_group.Displacement,
                 IsDynamic = m_group.Dynamic,
                 // Every piece and tier of one bake group is one object, and so is every group of one object the program
-                // declares (SdfInstanceRange.JoinsPreviousObject).
+                // declares (SdfInstanceRange.JoinsPreviousObject); separately baked groups take their own edge keys so
+                // part junctions report an edge.object seam without splitting the object in field proximity.
                 ObjectKey = SdfMeshObjectKeys.OfGroup(head: SdfMeshObjectKeys.HeadOf(instances: frame.Program.Instances, instance: m_group.FirstInstance)),
+                EdgeKey = SdfMeshObjectKeys.OfGroup(head: SdfMeshObjectKeys.HeadOf(instances: frame.Program.Instances, instance: m_group.FirstInstance, separateGroups: true)),
                 Piece = m_piece,
                 Tier = m_tier,
                 Trace = m_trace,

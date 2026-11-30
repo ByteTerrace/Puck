@@ -16,6 +16,8 @@ namespace Puck.DirectX.Tests;
 public sealed class DirectXWarpDeviceApiLawTests {
     [Fact]
     public void TheSoftwareDeviceApiAnswersEveryMemberOfItsInterface() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Direct3D 12 exists only on Windows."); }
+
         var api = new DirectXWarpDeviceApi();
         DirectXDevice device;
 

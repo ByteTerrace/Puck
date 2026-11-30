@@ -40,6 +40,8 @@ public static class VulkanShaderCapabilities {
     public const uint ImageQuery = 50u;
     /// <summary>The SPIR-V <c>GroupNonUniform</c> capability, for the subgroup's lanes.</summary>
     public const uint GroupNonUniform = 61u;
+    /// <summary>The SPIR-V <c>GroupNonUniformVote</c> capability, for a subgroup's all, any and all-equal votes.</summary>
+    public const uint GroupNonUniformVote = 62u;
     /// <summary>The SPIR-V <c>GroupNonUniformArithmetic</c> capability, for subgroup sums.</summary>
     public const uint GroupNonUniformArithmetic = 63u;
     /// <summary>The SPIR-V <c>GroupNonUniformBallot</c> capability, for subgroup ballots.</summary>
@@ -80,6 +82,7 @@ public static class VulkanShaderCapabilities {
         (StorageBufferArrayDynamicIndexing, "StorageBufferArrayDynamicIndexing", "the shaderStorageBufferArrayDynamicIndexing feature every device is created with"),
         (ImageQuery, "ImageQuery", "Vulkan core"),
         (GroupNonUniform, "GroupNonUniform", "Vulkan 1.1 core"),
+        (GroupNonUniformVote, "GroupNonUniformVote", "Vulkan 1.1 core"),
         (GroupNonUniformArithmetic, "GroupNonUniformArithmetic", "Vulkan 1.1 core"),
         (GroupNonUniformBallot, "GroupNonUniformBallot", "Vulkan 1.1 core"),
         (DrawParameters, "DrawParameters", "the shaderDrawParameters feature every device is created with"),

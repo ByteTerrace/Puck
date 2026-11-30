@@ -61,9 +61,9 @@ host tool.
   safety or deletion safety. Route those questions to `symbol-analysis`, whose
   verbs are `puck references` and `puck declarations`.
 - Quote patterns for the active shell; do not silently rewrite regex syntax.
-- The walk reads `.puck` DSL sources by default. The owner's ruling removes
-  committed cartridge JSON twins: search the authored source and its imported
-  modules. If the question concerns lowered defaults or expanded values, compile
+- The walk reads `.puck` DSL sources by default. Cartridge JSON twins are never
+  committed (AGENTS.md, derived products are caches): search the authored source
+  and its imported modules. If the question concerns lowered defaults or expanded values, compile
   into a lane scratch directory and inspect that fresh output explicitly; ignored
   generated output is outside the default walk. An empty source search cannot
   establish that a generated value is absent.

@@ -179,7 +179,6 @@ The queue, ranked by what limits the bars:
 4. **Constraint solvers follow-ups:** the knapsack counts its best choices and reads another back; what remains is the [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model), each with the check named there. The lab wing has no free bay left for another door: the assignment lab's stands on a pier between two bays, so another lab needs a second row or a wider wing.
 5. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
 6. **Tooling:** one observed case is the source watch: a World that watches its sources reloads an edit on its own, and an explicit `world.reload` after it answers "source unchanged", which is true but reads as a failure; the answer should name the loop (`world.iteration` #n) that already took the edit. `world.reload` reports "source unchanged" after some lab edits. A probe over the Moth lab's import closure (a numeric edit to each source, with the compile cache directory named as the World names it) found no edit that moved the composed document without moving the content pin `WorldReloadDoor` compares, so the cause is not in the compile or composition proofs (`CompileInputs`, `WorldCompileSession`, `WorldDefinitionFileSource.TryComposeChainBytes`). What it leaves: an edit to a file no compile reads (a comment, an unused `let`, a document the running World never started), a reload that reads another checkout's file than the one edited, or a file the loaded definition reads beside the document (machine content, voice sets) that the pin does not cover. The next occurrence should record the edited file and whether the importer's compile reads it.
-
 ### The gallery frame: where the next push starts
 
 The owner's direction for this push: no more incremental fixes; the next lead
@@ -249,7 +248,10 @@ form): no `[sdf.mesh-bake] start` line and no program build per swap
 count unchanged), `world.residency` `forms-handed` one more per swap, and frame
 times at the bar through the cycle. The cost to read beside it: the dormant
 forms' groups and bytes on `world.residency`'s forms line, and the rest pose
-the dormant forms write while the body moves.
+the dormant forms write while the body moves. To verify: a session that turns
+`world.render-scale auto` on keeps its view's storage at the native ceiling and
+prints no `[world.render] allocation-shrink` line unless the device pool is past
+its limit, with no GPU stall about 600 frames later.
 
 **Engine flaws seen this round, still open:** the gallery entrance's haze, the
 blocky reflection inside its doorway and a floating black blob seen through
@@ -302,7 +304,7 @@ Still open:
 
 ### The first lanes
 
-Subagents are not capped (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
+At most two Claude and two Antigravity lanes run at once on the lead machine (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
 the two milestones folded into them rather than queued behind them (the
 owner's ruling). How they run:
 
@@ -2361,20 +2363,6 @@ Next: fill the engine gaps first
   depth test makes the crease exact. Check: the reproduction's flat preview and
   its folds and flips, then `puck mesh audit --group pauldronCap-right` on a
   device store (the CPU's crease normals differ from the device's, above).
-- [medium · unconfirmed] **A junction between two separately meshed parts can
-  draw a bristly fringe its geometry does not hold.** The Moth's collar top,
-  where the chest yoke (riding the torso's slot) meets the pauldron cap (riding
-  the upper arm's), draws a fringe of light dashes in the lab's close capture,
-  yet `puck mesh preview --level 0` and `--level 2` draw the junction as a clean
-  occluding edge. So what the GPU draws there differs from the geometry: each
-  draw takes its level apart (a pixel of error each), and the ink's edge
-  classes read each pixel's record ([ink](#ink)). The lead's close capture
-  with `world.detail 0`, with `world.toon off`, and in
-  `world.debug-view material-id` decides between the level, the ink and the
-  raster. The pale oval about her eyes matches the socket's own fillet (the
-  face's `SmoothSubtraction` of 12 mm times the head scale), which the preview
-  draws lighter than the face at every level: a pick of the band reads the
-  face's group if so, and it is then the head's look, not a junction.
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre
   axis requested at 0.1 mm. The cell count saturates to `int.MaxValue` and
   adding the final endpoint wraps. Check dimensions and their product before
@@ -3405,20 +3393,6 @@ and the standard's ink are built ([what is built](ink.md#what-is-built)).
   alone: a federated world a seat has crossed into (the city) keeps its
   kernels and its documents, so its look cannot be iterated without a
   restart. Found styling the city's ink.
-- [medium] A fold seen at a grazing angle can read as an occlusion
-  ([the neighbour pass](ink.md#the-neighbour-pass)): the two classes are told
-  apart by the nearer surface's tangent plane alone. A look that weighs
-  silhouettes and creases very differently shows a line that changes weight
-  along such a fold. The same holds where one part's rounded edge sits nearly
-  flush on another (unconfirmed): the step between the two lies near the
-  occlusion test's reach, so the pairs along the edge flip between occlusion
-  and crease. The Moth's suit ink draws a silhouette at full width and a crease
-  at a quarter of it, and her chest tab's lower edge, clean as geometry at
-  levels 0 to 2 (`puck mesh preview --level`), draws in the lab's close capture
-  as flat runs with a lighter step every few pixels. A capture with
-  `world.toon off` beside the inked one decides it; the fix then weighs the
-  class by how far the step passes the reach instead of switching at it.
-
 - [low] The material cut now shares the contour's crease threshold. A chamfer
   whose faces meet between that threshold and the old one has not been looked
   at since; capture one material seam there.

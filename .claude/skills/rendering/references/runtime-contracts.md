@@ -308,9 +308,7 @@ yields an empty, default or stale result that the frame presents as success.
 (`APassWhoseOutputAnotherPassReadsIsRefusedByNameWhenItDrawsNothing`,
 `AnOutputCannotStandForAPreviousFrameInputAndIsRefusedByName`),
 `RenderGraphRuntimeLawTests.UnboundReads`, `RenderGraphRuntimeLawTests.Withdrawal`
-(the carrying value, the held binding and the latch). The `pipeline-package` and
-`no-device-compile` canaries that held it on the real World are quarantined
-under `experimental/tests/Puck.World.Canaries` with every other canary.
+(the carrying value, the held binding and the latch).
 
 **Violations to hunt.** A path that returns null, empty or a default handle and
 lets the frame present; a stand-in bound without being recorded; a refusal
@@ -453,7 +451,7 @@ frame rendered, and holds the tick (composing it again, stepping none) while it
 is not yet renderable; a refused frame releases the tick. Both rendered hosts
 also hold their clock at an armed, unserved capture.
 
-**Laws.** `RenderGraphRuntimeLawTests.Completion`, `OffscreenTickPacingLawTests`,
+**Laws.** `RenderGraphRuntimeLawTests.Completion`, `OffscreenBoundaryLawTests`,
 `WorldCaptureHoldLawTests`,
 `WorldCaptureFillLawTests.AnExternalSourceWithNoImageShowsItsFillAndNeverHoldsTheRoot`,
 `RenderGraphRuntimeLawTests.AnAbsentUploadHoldsNoReaderIncomplete` and `SdfPipelineBuildLivenessLawTests` (the pump never

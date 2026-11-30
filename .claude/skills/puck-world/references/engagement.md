@@ -465,7 +465,7 @@ left trigger) switches the seat between the
 framed picture and the other view, which is the held view of a carried screen
 with a camera and the seat's own camera (the room) for any other screen; the
 choice lasts until the engaged screen changes (`WorldPerceptionAnchor.ToggleFrame`,
-`ScreenFramed`, `HoldView`). `WorldScreenFraming.Apply` eases the seat camera to
+`ScreenFramed`, `WorldHeldView`). `WorldScreenFraming.Apply` eases the seat camera to
 the held view and on to the framing on the rig's dynamics, and only the framing
 carries the screen fidelity, the matte and the near plane, so the held view and
 the room show the in-world look. The device's controls read the seat's channels,

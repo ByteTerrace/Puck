@@ -82,6 +82,11 @@ against a threshold, never by bytes.
 
 ## Driving the game from a script
 
+This boots a World, which only the lead does (AGENTS.md, "Code first,
+verification after"): a lane hands the script back as a verification request.
+Boot a gallery root or a lab, never `worlds/debug/debug.puck` while the
+gallery is the focus.
+
 ```bash
 dotnet run --project src/Puck.World -c Release -- \
   --world <path> --devices none --exit-after-seconds N --state-dir <tmp> \
@@ -212,8 +217,8 @@ The builder refuses a parent that is not yet declared:
    or a boot on them.
 2. `creation stats` — distinguish whole-document validation and budget from
    the separate static/pooled emission inspection; inspect clamp diagnostics.
-3. Run the game and capture. A claim about how something reads is not verified
-   until you have looked at the image.
+3. Capture it running (a verification request from a lane). A claim about how
+   something reads is not verified until someone has looked at the image.
 4. If the placement carries a `solid` row, distinguish named refusals from
    accepted facets omitted by contact emission. Check contact explicitly;
    successful validation alone does not prove the picture matches collision.

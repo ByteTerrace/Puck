@@ -5,34 +5,28 @@ description: "Authors Puck.Maths.Tests laws: laws/*.json rows, LawRegistry bindi
 
 # Writing a Puck.Maths law that bites
 
-During the refactoring campaign, AGENTS.md suspends blanket coverage, testing
-and gate requirements. Follow an explicit brief's verification, and write laws
-for exact properties that running cannot show. The declaration/binding workflow
-below keeps any laws a change does add structurally complete.
-
 This skill owns authoring and validating `tests/Puck.Maths.Tests`. The suite's
 code and tests are authoritative; reconcile its README, XML documentation and
-this skill with them when they disagree.
+this skill with them when they disagree. AGENTS.md lifts test requirements for
+the refactoring campaign and holds the owner's suspended suite target; the
+workflow below keeps any law a change does add structurally complete.
 
 ## What a law is for
 
-`AGENTS.md` sets the owner's target for the suite, suspended during the
-campaign: the smallest set of tests that reaches 100% line coverage, plus a
-short keep-list of invariant tests that coverage cannot see (determinism, exact
-fixed-point results). That shapes every decision here.
-
 - Write a law where running the change cannot show the behavior: an exact
   fixed-point result, a refusal or overflow boundary, a determinism property.
-  A new public member is classified by a law or a precise waiver when the change
-  needs one.
+  A new public member is classified by a law or a precise waiver when the
+  change needs one. Nothing checks the whole public surface yet, so this is a
+  convention, never a landing check, while AGENTS.md lifts test requirements.
 - Author at the `Default` tier. A Deep row that only draws more random
   operands from its Default sibling's domain adds no evidence and no line
   coverage; write one only for a domain Default cannot reach (the exhaustive
   edge cross product, a whole finite carrier, a longer ladder), and delete a
   mirror you touch that does not.
-- The owner's ruling deletes the Maths coverage ratchet, its floor, all recorded
-  registers and their generator. Keep structural declaration/binding completeness and member-reference checks
-  against current LawRegistry data; write no recorded artifact.
+- Write no recorded artifact: the Maths coverage ratchet, its floor and every
+  recorded register stay deleted (AGENTS.md, no recorded ledgers).
+  Declaration/binding completeness and member references are checked against
+  current LawRegistry data.
 
 ## Required workflow
 
@@ -59,19 +53,26 @@ fixed-point results). That shapes every decision here.
    `LawCompletenessTests` validates those references and waiver reasons without a
    baseline; declaration/binding parity lives in `LawDeclarationTests`.
 7. When it is in doubt whether a new law can fail, apply a plausible one-line
-   mutation in a worktree of your own and watch the law go red, or run
+   mutation in your own worktree and watch the law go red (a filtered run, which
+   a lane makes only when its brief names it, as [Run a tier](#run-a-tier)
+   says), or run
    `puck laws prove <law> --fix <commit>` (`--file-list` for an uncommitted
-   fix). Most laws are rows of one theory, which `puck laws prove` cannot
-   select one at a time; prove such a row with an exact mutation, failing at
-   the intended assertion, and name the mutation in the commit. Never
-   hand-revert files in a shared tree.
+   fix), which works in its own clone. `puck laws prove` selects a test class
+   or method, and most laws are rows of the one `LawTests.Law` theory, so prove
+   such a row with an exact mutation, failing at the intended assertion, and
+   name the mutation in the commit. Commit your work before mutating and
+   restore the kernel from that commit; never hand-revert files in a shared
+   tree.
 
 Deleting a law removes its JSON row, binding and any oracle only it used.
 Every run uses the same deterministic operand window; no counter is persisted.
 
 ## Run a tier
 
-Build the test project with `-nodeReuse:false`, then run it:
+Only the lead runs a suite (AGENTS.md): a lane builds the test project, runs a
+filtered law when its brief names one, and otherwise files the run as a
+verification request. The whole Default run and the Deep and Exhaustive tiers
+are the lead's batch pass.
 
 ```text
 dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release -nodeReuse:false
@@ -100,8 +101,8 @@ mutation procedure and deliberate-correction rules.
 
 | Skill | Use when |
 |---|---|
-| [`maths-usage`](../maths-usage/SKILL.md) | Selecting a Maths primitive, applying consumer determinism rules, or deciding which verification tier an implementation change owes. |
+| [`maths-usage`](../maths-usage/SKILL.md) | Selecting a Maths primitive, applying consumer determinism rules, or choosing which verification tier shows a change. |
 | [`content-search`](../content-search/SKILL.md) | Finding law ids, declarations, member names or textual patterns across the suite. |
 | [`symbol-analysis`](../symbol-analysis/SKILL.md) | Resolving semantic C# references, overloads, implementers or rename and deletion safety. |
 | [`gaming-bricks`](../gaming-bricks/SKILL.md) | Verifying a Maths change that reaches emulator code and its dedicated batteries. |
-| [`verification`](../verification/SKILL.md) | The landing bar, optional checks beyond the law suite, and the CLI copy. |
+| [`verification`](../verification/SKILL.md) | Builds, the CLI copy and checks beyond the law suite. |

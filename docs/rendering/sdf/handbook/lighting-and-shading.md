@@ -776,8 +776,10 @@ bounce's own hue survives (the rest is their luminance), both under the linear
 RGB `shadowTint`, with ambient occlusion still affecting them, so a lawn's green
 bounce does not turn every shade olive. `form` keeps that share of the cosine's
 falloff on the lit side, so a lit mass still reads round. Specular
-lobes become bounded discs: `specularSize` is one minus their half-vector
-cosine. The banded lights shade the paint flat, metals included; the rim
+lobes become bounded discs (`specularSize` is one minus their half-vector
+cosine), scaled and softened by coat-adjusted roughness, `softness` and per-pixel
+normal turn so matte surfaces, cavities and narrow fillets take no false band.
+The banded lights shade the paint flat, metals included; the rim
 lights, the environment reflection and ambient occlusion stay in the cel
 response as in the continuous one. The program omits the surface phase, so a
 banded material keeps its weathering, inset and flow layers as its surface
@@ -831,6 +833,7 @@ view's edge search fills (`passes/sdf-views-filter.hlsli`):
 | Member | What it holds |
 |---|---|
 | `edge.depth` | The display pixels to the nearest occlusion the pixel's surface owns: one form in front of another, or against the sky. The nearer surface owns it |
+| `edge.depthGap` | The overhang clearance at that occlusion in render-pixel footprints, so a program tapers shallow steps smoothly |
 | `edge.crease` | The display pixels to the nearest fold of the surface, two hits at one depth whose normals turn more than thirty degrees |
 | `edge.creaseCosine` | The cosine between the two faces at that fold, so a program draws the folds it wants and tapers the rest |
 | `edge.object` | The display pixels to the nearest boundary between two objects at one depth: two placed copies, or two bake groups |
@@ -842,8 +845,9 @@ pixel measures only to edges on its own surface: the search never crosses an
 occlusion or an object boundary, so each side of a boundary draws its own
 half of a line from its own program, and a material that wants no line draws
 none. A draw clipped by a portal's glass seeds no edge along the cut, and an
-object is what the dresser keys alike (`SdfMeshDraw.ObjectKey`), so the
-chunks of one mesh have no boundary between them.
+object boundary is what the dresser keys apart (`SdfMeshDraw.EdgeKey`,
+`SdfMeshRecord.EdgeKeyWord`), distinct across placed copies and separately baked
+dynamic groups while uniting the chunks and tiers of one group.
 
 Widths have one unit, the display pixel a viewer sees. `surface.pixel` is the
 world size of one at the surface, so a width in metres is that width over

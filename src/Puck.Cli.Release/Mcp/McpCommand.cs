@@ -145,7 +145,7 @@ public static class McpCommand {
                     // does, or a client's probe-and-reconnect reaches the attempt ceiling and rolls a good build back.
                     await LocalAdapterInstall.HealthyAsync(install: installRoot, cancellationToken: stop.Token).ConfigureAwait(continueOnCapturedContext: false);
                     await OperatorMcpFront.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
-                        Path.Combine(path1: installRoot, path2: (OperatingSystem.IsWindows() ? "Puck.Launcher.Stub.exe" : "Puck.Launcher.Stub")),
+                        Path.Combine(path1: installRoot, path2: Puck.Confinement.InstallLayout.ExecutableFileName(name: "Puck.Launcher.Stub")),
                         ["mcp", "--profile", "operator", "--worker", "--install-root", installRoot, "--build-source", buildSource,
                             "--checkout", (checkoutPath ?? RepositoryPaths.FindRoot()!), "--attach", (attachmentPath ?? "latest")],
                         LocalAdapterInstall.Follow(build: buildSource, install: installRoot), stop.Token).ConfigureAwait(continueOnCapturedContext: false);

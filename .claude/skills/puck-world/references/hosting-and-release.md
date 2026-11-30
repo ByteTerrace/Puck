@@ -259,7 +259,9 @@ directory store, with the release's own silo started as a child process on a man
 the release-control routes. Use it before any change to the silo's startup, the release transaction or the worker's
 silo document reaches a deploy: `--silo <Puck.World.Silo.dll> --extensions-dir <dir> --document-directory worlds/debug`
 locally (publish the GB, AGB and HGD forge projects, and `Puck.World.Azure` to load the provider's extension, into that
-directory, as `puck world host build` does), `--install` through an installed host release, as CI's `host-release` job does. `--mode
+directory, as `puck world host build` does), `--install` through an installed host release, as CI's `host-release` job does. Both this
+and `puck azure test-world-host` boot the debug world, so like the Azure release they serve,
+they wait while the gallery ruling stands. `--mode
 durable` adds a reset deployment through the source's `/release/drain` and a failed deployment the source is recovered
 from; the storage steps over drained roots are `WorldReleaseRoots`, shared with `AzureCommand`'s runtime. Each silo's
 lines are `<name>.log` in the output directory (`source`, `candidate`, `refused-candidate`, `recovered-source`) and the
@@ -482,9 +484,11 @@ refuses a sign-in the folder's extensions cannot select
 ([decision](../../../../docs/decisions/runtime-and-delivery.md#the-deployments-issuer)).
 No token belongs in world content or checkpoints, and no world verifies one:
 Azure's provider validates ByteTerrace API membership at the issuer only. Prove
-the flow locally with `puck benchmark --headless --route debug --remote issued`
-(an authority with an issuer and the engine's `puck.accounts` sign-in, and a
-client that pins no key in the document). Run the real client against the
+the flow locally with `puck benchmark --headless --world worlds/debug/labs/climbing.puck
+--route climb-wall --remote issued` (an authority with an issuer and the engine's
+`puck.accounts` sign-in, and a client that pins no key in the document; the pair
+stages any world, a `.puck` source included, so a lab stands in for the debug
+route while the gallery ruling holds that world). Run the real client against the
 deployed endpoint for admission, authoritative interaction, and reconnect
 evidence; a QUIC key probe alone does not prove these. `docs/development/ci.md`
 owns Azure deployment policy.

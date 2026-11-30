@@ -60,8 +60,11 @@ internal static class WorldBuildCurrency {
         }
     }
 
-    // The checkout holding a path: the nearest directory at or above it with a Puck.slnx and a src directory.
-    private static string? CheckoutOf(string path) {
+    /// <summary>Returns the checkout holding a path: the nearest directory at or above it with a <c>Puck.slnx</c> and a
+    /// <c>src</c> directory.</summary>
+    /// <param name="path">The path of a file or directory.</param>
+    /// <returns>The checkout's root directory, or <see langword="null"/> when no checkout holds the path.</returns>
+    public static string? CheckoutOf(string path) {
         for (var directory = new DirectoryInfo(path: Path.GetFullPath(path: path)); (directory is not null); directory = directory.Parent) {
             if (File.Exists(path: Path.Combine(path1: directory.FullName, path2: "Puck.slnx")) && Directory.Exists(path: Path.Combine(path1: directory.FullName, path2: "src"))) {
                 return directory.FullName;

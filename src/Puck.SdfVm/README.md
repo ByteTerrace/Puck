@@ -331,11 +331,13 @@ build writes the cache to disk from its own thread when it finishes.
 After editing HLSL, a running `Puck.World` accepts:
 
 ```text
-world.shaders.reload src/Puck.SdfVm/Assets/Shaders/Sdf
+world.shaders.reload
 world.shaders.status
 ```
 
-The reload reads the kernels the tree's `passes` directory carries and keeps
+With no argument the reload reads the kernel tree of the checkout the World's document lives in
+(`src/Puck.SdfVm/Assets/Shaders/Sdf`), and the deployed tree when the World runs from no checkout (a player's
+install); `world.shaders.reload <tree>` names another, and the answer's `directory=` names the one read. The reload reads the kernels the tree's `passes` directory carries and keeps
 the rest (`SdfKernelTreeLoad`). A kernel carried as its `sdf-*.comp.hlsl`
 source compiles to the running backend's target alone, through the per-user
 shader cache the build compiles into, so an unchanged source is a hit and the

@@ -1,9 +1,10 @@
 # Cartridge backend contracts
 
-Read this when a change touches memory addresses, register bits, the cost model, or either native
-compiler's instruction-level behavior. `SKILL.md` covers the authoring surface (the `.puck` DSL, the
+Read this when a change touches memory addresses, register bits, the cost model, or the cgb/dmg or
+agb compiler's instruction-level behavior. `SKILL.md` covers the authoring surface (the `.puck` DSL, the
 verify-in-a-world loop); this file covers what `HgbCartridgeCompiler`/`AgbCartridgeCompiler` do with a
-lowered document. None of this is author-facing DSL syntax — it has no DSL spelling to give.
+lowered document (the Deck compiler's map is in `DeckCartridgeEmitter`'s remarks). None of this is
+author-facing DSL syntax — it has no DSL spelling to give.
 
 - A variable's declared `max` decides its representation: <= 255 is one byte, more is
   two, little-endian, and the window bounds the total BYTES rather than the slot
@@ -69,9 +70,10 @@ lowered document. None of this is author-facing DSL syntax — it has no DSL spe
   against the snapshot, so a write names the NEXT frame's scene and can never
   open a second one in this frame. The advance step may then live inside its own
   arm, and the partition holds wherever it sits. One byte is reserved for the
-  snapshot on each machine — 0xC283 on cgb (arrays move up to 0xC284) and
-  0x020000C1 on agb. `RuleCount` is 1024: rules cost CODE, which capacity
-  refuses, and `scene` is what keeps per-frame work flat as the count grows.
+  snapshot on each machine (each compiler's memory map names it; on cgb the
+  arrays start above it). `CartridgeLimits.RuleCount` is generous: rules cost
+  CODE, which capacity refuses, and `scene` is what keeps per-frame work flat as
+  the count grows.
 - Cost is advice, not a gate. Validation refuses what makes an image wrong — a
   shape the hardware has no room for — never what merely makes it slow: a
   cartridge that misses frames still runs, and the emulator already absorbs that
