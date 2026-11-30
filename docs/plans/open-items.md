@@ -551,6 +551,17 @@ instance of an item below, so each fix also closes that item:
   pane), with no open edges. Fix it at its cause in the bake, owed a lane at
   the next free slot.
 - **Findings the walk's lanes handed back, each owed a lane at the next free slot:**
+  - the gallery's portal and sky sessions to debug-world places (sun, city,
+    globe, night, the moon's sky) are still refused, now on
+    `seatModes[1].states[1].possess` holding text where the schema takes a
+    list. The structural defect is that nothing validates a destination a
+    gallery root reaches: `puck compile --validate` on a root should validate
+    every document its portals, screens and adjacencies resolve to, so drift in
+    `debug.puck` fails where the gallery is checked, not at runtime;
+  - a cold `gallery-quick` run reached only 217 iterations in its 600 s limit
+    and left every chapter unmeasured. The machine was busy, so it is no
+    verdict, but a fresh World that cannot finish a one-minute route in ten
+    minutes needs its boot and first bake read from a timestamped log;
   - `puck format` is not idempotent: a second run on `worlds/debug/gallery/shell.puck`
     after a merge rewrote one more line. A formatter must reach a fixed point in
     one run;
