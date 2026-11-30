@@ -56,11 +56,24 @@ public readonly record struct FixedEllipsoidProjection(int Side, FixedQ4816 Lowe
     /// <param name="semiX">The semi-axis along X; a value below one raw is taken as one raw.</param>
     /// <param name="semiY">The semi-axis along Y; a value below one raw is taken as one raw.</param>
     /// <returns>The side, the interval and the scalar.</returns>
-    public static FixedEllipsoidProjection Project(FixedVector2 point, FixedQ4816 semiX, FixedQ4816 semiY) {
+    public static FixedEllipsoidProjection Project(FixedVector2 point, FixedQ4816 semiX, FixedQ4816 semiY) => Project(foot: out _, point: point, semiX: semiX, semiY: semiY);
+    /// <summary>Returns the distance from a point to the ellipse of semi-axes (<paramref name="semiX"/>,
+    /// <paramref name="semiY"/>) about the origin, and the surface point the distance was measured to.</summary>
+    /// <param name="point">The point, in the ellipse's frame.</param>
+    /// <param name="semiX">The semi-axis along X; a value below one raw is taken as one raw.</param>
+    /// <param name="semiY">The semi-axis along Y; a value below one raw is taken as one raw.</param>
+    /// <param name="foot">The surface point <see cref="Distance"/> measures to, in the point's quadrant, each coordinate
+    /// rounded to the nearest raw: the point itself where the side is undecided. The curve's outward normal there is
+    /// along <c>foot_i / semi_i²</c>.</param>
+    /// <returns>The side, the interval and the scalar.</returns>
+    public static FixedEllipsoidProjection Project(FixedVector2 point, FixedQ4816 semiX, FixedQ4816 semiY, out FixedVector2 foot) {
         Span<long> radii = [Radius(raw: semiX.Value), Radius(raw: semiY.Value)];
         Span<long> coordinates = [Magnitude(raw: point.X.Value), Magnitude(raw: point.Y.Value)];
+        Span<long> feet = stackalloc long[2];
+        var answer = Solve(foot: feet, point: coordinates, radii: radii);
 
-        return Solve(radii: radii, point: coordinates);
+        foot = new FixedVector2(X: FixedQ4816.CopySign(value: FixedQ4816.FromRawBits(value: feet[0]), sign: point.X), Y: FixedQ4816.CopySign(value: FixedQ4816.FromRawBits(value: feet[1]), sign: point.Y));
+        return answer;
     }
     /// <summary>Returns the distance from a point to the ellipsoid of radii <paramref name="radii"/> about the
     /// origin.</summary>

@@ -13,8 +13,8 @@ namespace Puck.SignedDistance.Queries;
 // Every operation is integer arithmetic on raws: deterministic on every machine, like the point walk.
 //
 // A walk that meets an op or a formula node the reader has no dual of (a fold that strides materials, a lane erosion, a
-// masked relief, a shape whose reader is hand-written, a varying exponent, the ellipse's root, the cell noise) answers
-// nothing, and TryFieldGradient takes its six taps.
+// shape whose reader is hand-written, a varying exponent, the cell noise) answers nothing, and TryFieldGradient takes its
+// six taps.
 public sealed partial class SdfFieldEvaluator {
     // Set by the dispatch's fallback when the walk reached a formula without a fixed-point dual.
     [ThreadStatic]
@@ -53,6 +53,34 @@ public sealed partial class SdfFieldEvaluator {
             Z: ScaleScope(candidate: candidate.Gradient.Z, scale: scale)
         )
     );
+
+    // The point walk's MaskProduct over a dual point: the masks' weight with its slope, each region's distance the winning
+    // region's dual and each band's weight the shared formula's dual, so a masked relief's gradient is exact.
+    private static FixedGradient MaskProduct(ReliefMaskFixed[] masks, FixedGradient3 q, ref PowerWork powerWork) {
+        var weight = (FixedGradient)FixedQ4816.One;
+
+        foreach (var mask in masks) {
+            var distance = (FixedGradient)FixedQ4816.MaxValue;
+
+            foreach (var region in mask.Regions) {
+                var u = FixedGradients.Subtract(a: q, b: region.Origin);
+
+                if (!region.Identity) {
+                    u = FixedGradients.RotateInverse(p: u, q: region.Rotation);
+                }
+
+                distance = FixedGradients.Min(a: distance, b: EvaluateShape(instruction: region.Primitive, p: u, powerWork: ref powerWork));
+
+                if (distance.Value <= mask.Start) { break; }
+            }
+
+            weight = FixedGradients.Multiply(a: weight, b: SdfReliefBandWeight(distance: distance, end: mask.End, inside: mask.Inside, outside: mask.Outside, start: mask.Start));
+
+            if (weight.Value == FixedQ4816.Zero) { break; }
+        }
+
+        return weight;
+    }
 
     // Walks a tape at one point in forward mode and answers the distance with its gradient, or refuses a tape that holds an
     // op or formula the reader has no dual of.
@@ -113,9 +141,12 @@ public sealed partial class SdfFieldEvaluator {
                             break;
                         }
                     case SdfPointAction.WeightedRelief: {
-                            // A masked relief's weight varies along the surface and has no dual yet.
-                            if (instruction.ReliefMasks is not null) { return false; }
-                            result = NoiseDisplaceField(distance: result, instruction: in instruction, p: local, weight: FixedQ4816.One);
+                            result = NoiseDisplaceField(
+                                distance: result,
+                                instruction: in instruction,
+                                p: local,
+                                weight: ((instruction.ReliefMasks is { } masks) ? MaskProduct(masks: masks, powerWork: ref powerWork, q: local) : FixedQ4816.One)
+                            );
                             break;
                         }
                     case SdfPointAction.Identity: {
@@ -173,7 +204,7 @@ public sealed partial class SdfFieldEvaluator {
     /// <param name="position">The world-space point to evaluate.</param>
     /// <param name="gradient">The gradient on success; zero on failure.</param>
     /// <returns><see langword="false"/> when the program declares no shape, the point leaves the frame, or the walk meets
-    /// an op or a formula the dual reader has none of (a fold that strides materials, a masked relief, a primitive whose
+    /// an op or a formula the dual reader has none of (a fold that strides materials, a primitive whose
     /// reader is hand-written, a formula node without a fixed-point dual); a caller that must answer there takes a
     /// stencil.</returns>
     public bool TryExactGradient(FixedPosition position, out FixedVector3 gradient) {

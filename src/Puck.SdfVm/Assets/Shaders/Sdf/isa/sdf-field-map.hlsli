@@ -502,10 +502,14 @@ case SDF_OP_NOISE_DISPLACE:
     // ReliefRows.cs); malformed words that count past the segment's start or the row cap are refused here.
     uint reliefRows = SDF_INSTRUCTION_MATERIAL(instructionHeader);
     if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { return sdfIsaErrorHit(); }
-    float weight = ((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
 #ifdef SDF_FIELD_DUAL
-    // The masks' weight varies along the surface, and the dual overload reads it as a constant.
+    // The masks' weight varies along the surface, and the kernels carry it as a constant: a masked relief's sample
+    // takes the stencil. (A dual mask walk inlined here costs the gradient kernel a third of its occupancy on RADV;
+    // the fixed-point reader's walk carries the weight's slope, SdfFieldEvaluator.Gradient.cs.)
+    SdfDual weight = sdfdLift((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
     if (reliefRows != 0u) { SDF_FIELD_DUAL_UNCOVERED; }
+#else
+    float weight = ((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
 #endif
 #ifdef SDF_FIELD_DUAL
     { SdfDual sdfDualEdited = sdfReliefField(sdfdMake(result.distance, result.gradient), sdfdMake(localPosition, localJacobian), weight, data0.x, data0.y, data0.z, data0.w, data1.x, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader)); result.distance = sdfDualEdited.v; result.gradient = sdfDualEdited.d; }

@@ -658,7 +658,7 @@ internal static partial class SdfFieldFormulas {
     // A relief mask band's weight at its regions' distance: its outside at or beyond its end, its inside at or below
     // its start, and the smoothstep between.
     internal static readonly SdfFormula<SdfScalar> ReliefBandWeight = Helper("sdfReliefBandWeight", static f => {
-        var distance = f.ParameterOf<SdfScalar>("distance");
+        var distance = f.Input("distance", Distance);
         var start = f.ParameterOf<SdfScalar>("start");
         var end = f.ParameterOf<SdfScalar>("end");
         var inside = f.ParameterOf<SdfScalar>("inside");

@@ -270,9 +270,9 @@ internal class SdfFormula {
     // it reads an active input, except where its derivative is zero everywhere it is defined (a rounding, a comparison),
     // and an active node lowers to the dual library's function of its operation while an inactive one keeps the plain
     // reader's text. A helper is emitted once for each pattern of active arguments its callers pass, as an overload. A node
-    // the fixed-point target has no dual of (a loop the kernels carry as a primitive: the cell noise, the ellipse's root, a
-    // power whose exponent varies) leaves the formula without a fixed-point dual, and its readers there take the stencil.
-    private static readonly string[] DualStates = ["p", "current", "candidate", "distance"];
+    // the fixed-point target has no dual of (a loop the kernels carry as a primitive: the cell noise, a power whose exponent
+    // varies) leaves the formula without a fixed-point dual, and its readers there take the stencil.
+    private static readonly string[] DualStates = ["p", "current", "candidate", "distance", "weight"];
 
     // A formula whose fixed-point dual would need a node that target has no dual of.
     private sealed class DualUncovered(SdfFormulaOp op) : Exception($"Field formula operation {op} has no fixed-point dual.");
@@ -438,7 +438,11 @@ internal class SdfFormula {
                 ? throw new InvalidOperationException("A field formula's smoothstep edges have no derivative.")
                 : Function("sdfdSmoothstep", Value(0), Value(1), Lifted(2)),
             SdfFormulaOp.RotateInverse => DualFunction("sdfdRotateInverse", shader) + "(" + Lifted(0) + Constants(1) + ")",
-            SdfFormulaOp.Ellipse2D => KernelOnly("sdfEllipse2D(" + Lifted(0) + ", float2(" + Constants(1).Substring(2) + "))"),
+            // The fixed-point dual is the projection's foot normal (SdfFieldEvaluator.SdfEllipse2D's dual overload), over
+            // constant semi-axes.
+            SdfFormulaOp.Ellipse2D => shader
+                ? "sdfEllipse2D(" + Lifted(0) + ", float2(" + Constants(1).Substring(2) + "))"
+                : (ActiveAt(1) || ActiveAt(2)) ? throw new DualUncovered(node.Op) : $"SdfEllipse2D({Lifted(0)}, {Value(1)}, {Value(2)})",
             SdfFormulaOp.Fbm3 => shader
                 ? "sdfFbm3(" + Lifted(0) + Constants(1) + ")"
                 : (ActiveAt(1) || ActiveAt(2) || ActiveAt(3) || ActiveAt(4)) ? throw new DualUncovered(node.Op) : $"Pcg3dLatticeNoise.Fbm3(q: {Lifted(0)}, seed: {Value(1)}, octaves: ((int){Value(2)}), gain: {Value(3)}, lacunarity: {Value(4)})",

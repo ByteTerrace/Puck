@@ -116,7 +116,7 @@ commands [
   )
 ]
 
-labFloor(halfX: 40, halfZ: 40)
+labFloor(halfX: 52, halfZ: 40)
 citizenLooks(coats: ["#7A4E8C"], hats: ["#2F2A26"])
 
 // A room's shell in world bounds: the walls round its inside, the south wall holed by its doorway (or left out), the

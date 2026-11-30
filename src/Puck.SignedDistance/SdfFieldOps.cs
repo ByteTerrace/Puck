@@ -1391,10 +1391,14 @@ public static partial class SdfFieldOps {
             // ReliefRows.cs); malformed words that count past the segment's start or the row cap are refused here.
             uint reliefRows = SDF_INSTRUCTION_MATERIAL(instructionHeader);
             if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { return sdfIsaErrorHit(); }
-            float weight = ((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
             #ifdef SDF_FIELD_DUAL
-            // The masks' weight varies along the surface, and the dual overload reads it as a constant.
+            // The masks' weight varies along the surface, and the kernels carry it as a constant: a masked relief's sample
+            // takes the stencil. (A dual mask walk inlined here costs the gradient kernel a third of its occupancy on RADV;
+            // the fixed-point reader's walk carries the weight's slope, SdfFieldEvaluator.Gradient.cs.)
+            SdfDual weight = sdfdLift((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
             if (reliefRows != 0u) { SDF_FIELD_DUAL_UNCOVERED; }
+            #else
+            float weight = ((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
             #endif
             """);
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
