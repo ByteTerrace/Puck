@@ -8,7 +8,6 @@
 
 import "../standard/ship"
 import "suit"
-import "ship-rows"
 
 shipCraft()
 
@@ -33,8 +32,6 @@ kits {
           { value: 0, row: "pilot" }
           { value: 6, row: "scout" }
           { value: 8, row: "bell" }
-          { value: 4, row: "ship" }
-          { value: 5, row: "ship-space" }
         ]
       }
     ]
@@ -51,8 +48,6 @@ looks {
           { value: 0, row: "moth-pilot" }
           { value: 6, row: "moth-scout" }
           { value: 8, row: "moth-bell" }
-          { value: 4, row: "ship" }
-          { value: 5, row: "ship" }
         ]
       }
     ]
