@@ -156,6 +156,13 @@ the lead machine's own work as well gets a lane at once. Its display is an
 external 2560 by 1440 panel, not the Deck's own, so its readings are judged
 against no device bar until it runs the Deck's native configuration.
 
+On the lead machine, Antigravity is a partner beside Claude's agents (the
+owner's ruling, while Codex is unavailable there; the partner machines have only
+Claude): its coding lanes are used liberally, because it often brings its own
+ideas, and it takes the hazard reviews where a review pays, without a review of
+every change. A wave the lead briefs mostly to Claude is a routing lapse to
+correct at the next launch.
+
 What worked with a partner this round: hand it a pushed branch and a brief with
 the exact checks and conditions, and have it report before and after under the
 same conditions with the clock and render scale recorded. A partner pushes only
