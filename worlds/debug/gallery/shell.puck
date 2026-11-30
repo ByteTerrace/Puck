@@ -160,19 +160,18 @@ function shellFaceBays(level, face) = map(
   filter(shellBays, bay => ((bay.level == level) and (bay.face == face))),
   bay => bay.at
 )
-function bayOpening(at) = {
-  a0: (at - (bayWidth / 2))
-  a1: (at + (bayWidth / 2))
-  y0: (baySill + 0.05)
-  y1: ((baySill + 0.05) + bayHeight)
+// Cut the rough opening behind the surround. The kit's head, sill and jambs overlap the wall and own the visible reveal.
+let bayClearance = 0.05
+function bayOpening(at, width = bayWidth, height = bayHeight) = {
+  a0: (at - ((width / 2) + bayClearance))
+  a1: (at + ((width / 2) + bayClearance))
+  y0: ((galleryFloor[0] + baySill) - bayClearance)
+  y1: ((galleryFloor[0] + baySill) + height + bayClearance)
 }
 // A tall bay crosses two storeys: the lower storey's wall opens from the sill to its top, the upper's from its base.
-function tallOpening(level, at) = {
-  a0: (at - (tallBayWidth / 2))
-  a1: (at + (tallBayWidth / 2))
-  y0: (((level % 2) == 0) ? (baySill + 0.05) : 0)
-  y1: (((level % 2) == 0) ? galleryStorey : (((baySill + 0.05) + tallBayHeight) - galleryStorey))
-}
+function tallOpening(level, at) = let opening = bayOpening(at, tallBayWidth, tallBayHeight) in
+let offset = ((level % 2) * galleryStorey) in
+(opening with { y0: maximum(0, (opening.y0 - offset)), y1: minimum(galleryStorey, (opening.y1 - offset)) })
 // Where a bay's kit piece stands in plan, `out` metres outside its wall's centre plane, and the yaw that turns its
 // outside out of each face.
 function shellBayAt(face, at, out) = (
