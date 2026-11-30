@@ -39,16 +39,13 @@ How the file stays usable:
 
 The lead session orchestrates on the integration branch `lead/next`, and
 every lane lands there. The next lead rewrites this section when it hands off.
-A new lead can act from this section alone: where things stand, the first
-lanes, [the release](#the-release), the
+A new lead can act from this section and [Next](#next) alone: where things
+stand, the partners, [the release](#the-release), the
 [verification debts](#verification-debts), the
 [tooling caveats](#tooling-caveats) and the
 [open owner calls](#owner-decisions).
 
-### Start here: the latest hand-off
-
-This subsection is the newest state. Where it and the older text below
-disagree, this one holds.
+### Start here
 
 **Focus** (the owner's rulings, AGENTS.md):
 - The CPU, GPU and memory foundation: engine flaws and performance, together
@@ -56,7 +53,7 @@ disagree, this one holds.
 - Visual flaws are engine flaws. The small labs are cleaned first.
 - Proof runs on the gallery root and the labs, never on the debug world.
 
-Two rulings from the last session lead the queue below:
+Two rulings from the last session lead [Next](#next):
 
 - **Reliable measurement.** The owner: "ensure that our measurements aren't
   noisy or corrupted by mistakes in our design/programming… Measurement
@@ -119,211 +116,28 @@ Steam Machine, RADV, 2560×1440:
 - **No device profile exists for that adapter**, so there is no memory bar
   to read against.
 
-**The queue**, ranked:
+The ranked queue is [Next](#next); the
+[verification debts](#verification-debts) list what is merged but unread, and
+[owner decisions](#owner-decisions) what waits on the owner.
 
-1. **Measurement reliability.** Every instrument gives a reading you can
-   trust, or says why it can't:
-   - Every figure in a windowed report belongs to its window. `host.frames`
-     prints a since-boot "service ran past its deadline" maximum right after
-     a reset.
-   - One shared `settled` answer stamps each timing, capture and benchmark
-     reading `settled` or `partial(<what is still moving>)`. That answer
-     covers bakes done, all landed, lighting settled, programs specialized
-     and the GPU clock.
-   - Per-residency ledgers: the `world.cadence` ledger is process-wide, so
-     laws move each other's counts.
-   - Frame-counted, not host-timed, law rigs.
-   - A probe readout picks the probe by its weight at the named receiver.
-   - `gpu-timing` says which figure is per submission and which per frame.
-   - The rule goes into the verification skill: a reading names its window
-     and settled state.
+Older readings that still frame the bars:
+- **City simulation** (`worlds/debug/city.puck`, 1,920 citizens and 100
+  vehicles, headless): the quiet RTX 2060 read about 22.5 Hz against 30
+  before the CPU work on the authority's step ([the CPU frame](#the-cpu-frame),
+  item 6), and has not been read since.
+- **The moon:** `world.benchmark run moon` flies the round trip, but not
+  continuously yet. The valley's exposure blows out above about 1,500 m, the
+  valley drops out of view below at the seam, and the crossing stalls
+  ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)).
+- **The last release on Azure** predates every change of this campaign. The
+  player channel is held with no mesh cache set ([the release](#the-release)).
 
-   Started, and pushed as `wip/tidy-18` (not merged):
-   - `host.frames` now takes its service overrun per iteration, so a reset
-     clears it.
-   - `IMeasurementState` and `MeasurementState.Stamp` exist in
-     `Puck.Abstractions.Counting`, but the World doesn't register an
-     implementation yet, so the stamp prints `settled=unknown`.
+### The partners
 
-   Merge that branch and carry on from there.
-2. **The gallery benchmark routes**, on the existing route machinery
-   (`world.benchmark`, `puck benchmark --route`, the standard's `walker`
-   seat program, `worlds/debug/benchmark-route.puck` as the model). The
-   gallery root imports no route today, so every walkthrough is driven by hand.
-   - `gallery`, a few minutes: in through the entrance, each floor walked end
-     to end, up by lift or stairs, until every wing is covered (the lab wing,
-     the glass, the painting wing, the stations).
-   - `gallery-quick`, about a minute: short chapters, each spawned at a
-     stress area, since a chapter starts at a declared spawn and faster than
-     real time is refused.
-   - The gallery root joins the standing `puck benchmark` set while it is the
-     main test.
-3. **Station-arrival hitches:** capture, prepare and pack spikes and
-   collections on arrival, on the 4070 and the Steam Machine both. Take a
-   .NET trace on the new route. Look for large-object allocations and
-   per-arrival rebuilds.
-4. **`views` growing over a session on the 2060** (above): read it every few
-   minutes on a fresh D3D12 boot, then take a PIX capture.
-5. **Specialization and pipeline caching:**
-   - Key compiled specializations by program identity so a warm store reuses
-     them, and find why cel+ink has two identities.
-   - Build the Vulkan frame-critical pipelines first, so the first frame
-     doesn't wait on glass and bloom.
-6. **The views chain**, the largest GPU cost on every machine. Look for the
-   structural answer: views-probes at a lower rate or resolution, reused
-   while its inputs stand; shading only the tiles moved draws cover on a
-   moved-only frame.
-7. **Memory:**
-   - One resident bake per look shared across bodies: eight bodies each hold
-     the four Moth looks, `forms-dormant-bytes` 145 MB. Key the bake by
-     content, and land dormant looks from the store.
-   - Then the shadow layers and the screen-size targets on the 4070 (above).
-8. **Glass draws at collapse level 0 only** (1.77M triangles): give glass the
-   opaque draws' level selection.
-9. **Background GPU-work overruns:** probe and bake jobs past their service
-   deadline. The probe commit and trace now record a fixed number of
-   dispatches. If the overrun label then names `structure-bottoms`, bound
-   bottoms per job by host cost (`SdfMeshProbeGpuWork.Rays.cs`).
-10. **Lighting laws:** 26 `SdfMeshIrradianceLawTests` failures. The RTX 2060
-    session was partway through splitting them:
-    - Reflection breaks: `WindowLow`'s arity, `Layout.Of`, `RefreshLighting`.
-    - A stale budget law: the 8192 arrival batch against 1–500.
-    - Its own relight changes: the `Trace` helper waits on `!Settling`,
-      which no longer waits on the history fill.
-11. **The light lab's corner leak at medium:** first, a probe strictly behind
-    the receiver's offset tangent plane weighs zero when any probe in front
-    carries weight; then probe classification. Check at the corner pin and
-    at a pillar silhouette, at both qualities.
-12. **On the Steam Machine**, in order. Thread classes (`HostThreadClass`)
-    have landed: Linux threads lower themselves, and the station walk went
-    from a 218 ms p99 to 25–41 ms. Next:
-    - A bounded `world.slice.live` field dispatch (in progress there).
-    - A per-frame budget for the bake's GPU work: a rebake after a window
-      resize holds the GPU about 30 ms a frame.
-    - Classes for the thread creators still at Normal (recording, audio,
-      the camera and gamepad threads, the console writer).
-    - Its device profile.
-    - The instance-level field walk.
-
-**Verification debts** (merged but not run in a World):
-- **Probe jobs, Shapes lab, D3D12 and Vulkan with debug layers:** the
-  overrun label names its job kind, and the commit and hit-cache copies are
-  now compute writes with compute barriers.
-- **Views with different shadow layers:** a caster moving in one view's near
-  layer leaves another view standing.
-- **Climbing lab, settled:** `pose.displacements` near zero and the posed
-  line reaching `buffers=1`. The net mirror now holds an endpoint when both
-  ticks agree.
-- **Moth lab:** one `tables.meshIrradiance` move when the history fill ends.
-- **An off-view caster's shadow sweeping the floor** leaves no ghost.
-- **The Moth idle:** no dark plume at the jetpack nozzles or heels, and
-  `volume[n]` standing in `world.cadence status`.
-- **Host thread classes on Windows:** bake workers now run at BelowNormal.
-  Check that boot bake time hasn't regressed in the Moth lab's `world.iteration`.
-
-**Open owner calls:**
-- Whether to restart the paused Antigravity crease lane (its work is in
-  `.tmp/wt/agy-crease`).
-- Whether to file the Mesa ACO spill bug upstream. SPIR-V now compiles at
-  `-O0`, which avoids it.
-- Whether a skinned creature should exercise the skinning path, which nothing
-  at runtime uses.
-
-- **The aim is structural change** (the owner's ruling, AGENTS.md "Change is
-  the default"). A system whose shape is the limit is replaced, not tuned.
-- **The order** (the owner's rule): first the bounds that keep the
-  performance targets from being met; interleaved with them, never starved,
-  the development and testing the MMO work needs; then places and features.
-  [Next](#next) is ranked that way, around two milestones the owner set. M1:
-  the debug world is hosted on Azure and the RTX 2060 plays in it as a
-  consumer. M2: four-player split screen on the RTX 4070, all four seats
-  joined to one remote host.
-- **The rhythm** ([orchestration](../../.claude/skills/orchestration/SKILL.md#the-rhythm)).
-  Lanes write code and hand back after compiling what they changed. The lead
-  merges, then builds and tests in bulk windows on the lead machine's RTX
-  4070. A green window and a green Azure validation run let the lead push the
-  integration branch to `main`, which deploys (the owner's standing approval).
-  The RTX 2060 machine then plays the release as a player does. No lane takes
-  a timing reading on a shared machine, and a windowed check never holds a
-  landing or a push back.
-- **The owner's direction for the next session: few agents, huge passes.**
-  The owner: "All of them need SERIOUS work and I'm tired of us taking
-  incremental steps to get there. We need to make huge leaps during the next
-  session... Collapse as much as you can into a single pass, as I want as few
-  agents as possible to get as much code written/implemented as we can." The
-  session runs four campaigns, one strongest-judgement lane each ([the roster](../../.claude/skills/orchestration/SKILL.md#the-claude-roster)), and the RTX 2060
-  partner session on the city. Each campaign is one long lane that carries
-  its whole list to its success line, merging into its own branch as it goes,
-  and hands back only at the line, at a named engine wall, or when its context
-  runs out (then a fresh lane takes the exact remainder at once). No
-  per-step hand-backs, no small lanes beside them unless a campaign names a
-  wall that blocks it. Fewer agents also means fewer collisions: the last
-  session lost three re-merges to lanes in the same files and hours to
-  windowed admission waits with eight lanes holding memory.
-- **Where things stand** (the rendering integration branch at the session's end; all readings
-  are attribution on a shared machine unless marked quiet):
-  - **Released:** `0335a67b44` is live on Azure (admission open). The player
-    channel is held: no mesh cache set exists for that build, and the player
-    build's device checks failed on the rtx2060 device budget and on Vulkan
-    tiers. The refusal half is fixed (`bd1cc960bb`); the Vulkan tier misses
-    are diagnosed only as far as the shedding tables' re-dealt groups
-    (`SdfMeshBakeReport.RungMissed` now names geometry and path).
-  - **GPU, RTX 4070, 2560 by 1440, D3D12:** 13.7 to 18 ms a frame over the
-    route (the main view 10 to 14 ms: views-probes 2.9 to 4.6, views 1.4 to
-    2.3, resolve 1.9 to 2.8, surface 1.3 to 1.9, views-filter 1.3 to 1.7,
-    mesh 0.5 to 1.1), 42 ms in the lift where device memory crossed the
-    process budget. The 8 ms budget and its architecture are in
-    [the frame budget](frame-budget.md). Device oversubscription is the
-    worst frame problem: a chapter over the budget slows every pass.
-  - **Memory:** the 4070 held its 8 GiB device bar on the route after the
-    tier ladder continued past the floor, then memory step 2 (the bias stops
-    at the floor, so near detail and the plaques hold) gave some of that
-    back. The rtx2060 bars fail (device 6.4 GB against 4.3, host 10 GB
-    against 6 GiB); the fixed class is the largest holder (the lighting's
-    hit cache, bottom levels, irradiance volume, feedback volume and trace
-    scene, and the programs, once per residency); a world is now resident
-    once (one mesh region, `SdfMeshRegionStore`, and a second scene of the
-    boot world that follows its tiers and shares its meshes), so the fixed
-    class is what is left over the bars; every sky-layer session is its own
-    residency; host private is 13 to 20 GB.
-    The budgets by class and the ordered steps are in
-    [streaming and memory](streaming-and-memory.md).
-  - **CPU frame thread:** 8 to 12 ms an iteration (capture 4.2 to 4.5,
-    record 2.0 to 2.5, pump 1.3 to 2.2, pack 1.5 to 1.8). Eight residencies
-    are captured almost every frame whether or not a view renders them
-    ([the frame-production plan](frame-production.md)).
-  - **City simulation** (`worlds/debug/city.puck`, 1,920 citizens and 100
-    vehicles, headless): the quiet RTX 2060 read about 22.5 Hz against 30
-    before the `cpu` campaign's first pass, which has not been read there
-    since. That pass made a citizen at rest sleep, moved the kit plan into its
-    partitions, and cut the per-body walks of the input standings and the
-    step's end ([the CPU frame](#the-cpu-frame), item 6, holds what is built
-    and what is left). The source watch reads on the host's change
-    notification, not on a timer: on the lead machine
-    `world.boot.watch-stamp-reads` stood still over 300 ticks. Rules are
-    evaluated by change, collision events only for listeners, kit bodies in
-    partitions.
-  - **The moon:** `world.benchmark run moon` flies the round trip from the
-    launch pad through the sky seam to a landing at the moon's pole and
-    back, on the ship's own camera, and the painting reaches the pole. The
-    moon is lit in the valley's sky by the day both worlds run, the sky
-    fades to space with height, and past the seam the seat sees the moon's
-    own scene with the ship drawn as it looks. Not continuous yet: the
-    valley's exposure blows out above about 1,500 m, the valley drops out
-    of view below at the seam, and the crossing stalls
-    ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)).
-  - **Landed:** the frame-production work (one owed capture a frame,
-    residencies packed and their uploads recorded side by side) and the GPU
-    architecture work are both on the integration branch; their branches are
-    deleted.
-
-### The next lead's partners and queue
-
-The owner's direction for the next session: two dedicated partner machines take
-the lead machine's graphics bottleneck off it, and the lead relies on them
-heavily to validate and benchmark changes quickly, or recruits them for other
-work when that serves better. Each is a remote Claude session the lead messages
-by name (`SendMessage`; `ListAgents` shows whether it is connected):
+Two partner machines take the lead machine's graphics bottleneck off it. The
+lead relies on them to validate and benchmark changes, or recruits them for
+other work when that serves better. Each is a remote Claude session the lead
+messages by name (`SendMessage`; `ListAgents` shows whether it is connected):
 
 | Session | Machine | Use it for |
 |---|---|---|
@@ -331,63 +145,35 @@ by name (`SendMessage`; `ListAgents` shows whether it is connected):
 | `puck-mmo-steam-deck-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | first, bringing Puck's GPU path up on it; then runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
-and on RADV (the owner's ruling: the hurdles it meets come first while it
-works). Each one it meets (device creation, the window and display seams,
-SPIR-V and shader compilation, driver faults, the toolchain on a read-only
-root) is an engine or tooling defect fixed at its cause, in the area that owns
-it, ahead of anything else the machine is asked to measure; a fix that needs
-the lead machine's own work as well gets a lane at once. Its display is an
-external 2560 by 1440 panel, not the Deck's own, so its readings are judged
-against no device bar until it runs the Deck's native configuration.
+and on RADV (the owner's ruling: the hurdles it meets come first). Each one it
+meets is an engine or tooling defect fixed at its cause, ahead of anything else
+it is asked to measure. Its display is an external 2560 by 1440 panel, not the
+Deck's own, so its readings are judged against no device bar until it runs the
+Deck's native configuration with its own device profile.
 
-On the lead machine, Antigravity is a partner beside Claude's agents (the
-owner's ruling, while Codex is unavailable there; the partner machines have only
-Claude): its coding lanes are used liberally, because it often brings its own
-ideas, and it takes the hazard reviews where a review pays, without a review of
-every change. A wave the lead briefs mostly to Claude is a routing lapse to
-correct at the next launch.
+What works with a partner: hand it a pushed branch and a brief with the exact
+checks and conditions, and have it report before and after under the same
+conditions, with the clock, the render scale and the settled state recorded. A
+partner pushes only its own branch; the lead merges. A partner cannot see the
+text of the owner's permission prompts.
 
-What worked with a partner this round: hand it a pushed branch and a brief with
-the exact checks and conditions, and have it report before and after under the
-same conditions with the clock and render scale recorded. A partner pushes only
-its own branch; the lead merges. A partner cannot see the text of the owner's
-permission prompts. Two habits kept prompting the owner: shell writes to tracked
-files (use the edit tool) and computed program names in commands (write program
-names literally); both are AGENTS.md working rules now.
+### The gallery's per-pixel cost and its leads
 
-The queue, ranked by what limits the bars:
+Earlier readings on the lead machine's RTX 4070 (D3D12, 2560 by 1421, sky
+pinned at day 0.5, settled, every program specialized). The settled gallery
+now reads about 11 ms of GPU work (above), so read these as the shape of the
+cost, not its size.
 
-1. **The per-pixel pipeline** (below, and the [frame budget](frame-budget.md)): the gallery's world node is 20 to 27 ms against 16.7 ms whatever content is shown. Measure on a partner with the clock and render scale recorded.
-2. **The swap and restart continuity, to verify** (below): a suit swap is a rebinding of resident forms, and a restart pairs groups by what they are and draws stand-ins through their own materials; the lead's runs in the Moth lab decide it.
-3. **Memory** (below): the ranked byte audit, none landed.
-4. **Constraint solvers follow-ups:** the knapsack counts its best choices and reads another back; what remains is the [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model), each with the check named there. The lab wing has no free bay left for another door: the assignment lab's stands on a pier between two bays, so another lab needs a second row or a wider wing.
-5. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
-6. **Tooling:** one observed case is the source watch: a World that watches its sources reloads an edit on its own, and an explicit `world.reload` after it answers "source unchanged", which is true but reads as a failure; the answer should name the loop (`world.iteration` #n) that already took the edit. `world.reload` reports "source unchanged" after some lab edits. A probe over the Moth lab's import closure (a numeric edit to each source, with the compile cache directory named as the World names it) found no edit that moved the composed document without moving the content pin `WorldReloadDoor` compares, so the cause is not in the compile or composition proofs (`CompileInputs`, `WorldCompileSession`, `WorldDefinitionFileSource.TryComposeChainBytes`). What it leaves: an edit to a file no compile reads (a comment, an unused `let`, a document the running World never started), a reload that reads another checkout's file than the one edited, or a file the loaded definition reads beside the document (machine content, voice sets) that the pin does not cover. The next occurrence should record the edited file and whether the importer's compile reads it.
-### The gallery frame: where the next push starts
-
-The owner's direction for this push: no more incremental fixes; the next lead
-takes the per-pixel pipeline, the swap and lighting hitches and the memory bar
-as structural work, from the measured state below. The readings are attribution
-on the lead machine's RTX 4070 (D3D12, 2560 by 1421 window, sky pinned at day
-0.5, bakes and residency settled, every program specialized); their commits
-carry the full figures.
-
-**Read every GPU timing with the clock and the render scale beside it.**
+Read every GPU timing with the clock and the render scale beside it:
 
 - *Clocks.* Under vsync a light scene lets the driver lower the graphics clock
-  until the frame only just makes the interval: the Moth lab ran at about
-  1.3 GHz of a 3.1 GHz maximum, the gallery at about 2.9 GHz. Lab
-  `world.gpu-timing` figures are therefore inflated roughly twice and sit at
-  the frame interval by construction, and a burst of work at a lowered clock
-  drops frames while the clock ramps. `world.gpu-timing` records no clock; a
-  timing instrument that reads the adapter's clock with each window is a gap to
-  fill before more per-pass work is judged, and timing claims go through
-  `puck benchmark`, whose report records clocks and refuses a disturbed run.
-- *Render scale.* The Moth lab renders with automatic scaling (ceiling about
-  0.87, so native size is not measurable there); the gallery renders native.
-  Pin the scale (`world.render-scale pin <s>`) and record it with every
-  reading. `resolve` and `composite` run at output resolution and do not fall
-  with the render scale.
+  until the frame only just makes the interval, so a lab's per-pass figures
+  can read twice their size. `world.gpu-timing` prints the clock and flags a
+  reading taken below 80 % of the maximum.
+- *Render scale.* The Moth lab renders with automatic scaling, and the gallery
+  renders native. Pin the scale (`world.render-scale pin <s>`) and record it
+  with every reading. `resolve` and `composite` run at output resolution and
+  do not fall with the render scale.
 
 **The gallery's per-pixel cost (native, about 2.9 GHz, ms per frame):**
 
@@ -486,172 +272,28 @@ Still open:
   by 1440, so a view's two lookups hold about 60 MB in their two allocations
   each, and a nested view a share of that.
 
-### The first lanes
-
-At most two Claude and two Antigravity lanes run at once on the lead machine (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one strongest-judgement lane each (orchestration's roster), with
-the two milestones folded into them rather than queued behind them (the
-owner's ruling). How they run:
-
-- **Integration.** Each campaign lane merges the integration tip into its branch
-  often, and the lead merges a campaign's branch into `lead/next`
-  whenever it builds and boots, so the four branches stay close, no work is
-  lost and a regression names one campaign.
-- **Measurement is the lead's instrument** (the owner's ruling: observations
-  that are reliable, quick and never misleading). One `measure` lane builds it
-  first, from [the benchmark](benchmark.md): a single quiet-window run that
-  takes both backends over the route, the moon round trip, the four-seat
-  route and the remote-authority route, and reports frame-time statistics,
-  counters, a memory census and captures from every side. The lead runs it
-  under an exclusive `puck lease quiet` at the start, whenever a campaign
-  says it is near its line, and after each merge batch; campaigns work from
-  load-independent counts between windows.
-- **The RTX 2060 session is the second judge** (the owner's ruling). It takes
-  clean visual captures on its own player install and judges them beside the
-  lead's, alongside the city.
-- **Release first.** A green validation run, then the push, so the 2060 has a
-  consumer baseline from this head before the campaigns move it.
-
-The foundation's own reading of the four (the owner's ruling): the moon trip
-is foundational, because it proves how the planet, space and another body
-connect and whether memory, CPU and GPU are allocated as they should be; the
-gallery's near-black exhibits and the still shimmer are likely foundational
-defects, not looks.
-
-0. **`measure`** · the instrument above, landed before the first campaign
-   checkpoint.
-
-1. **`gpu-frame`: the GPU frame to 8 ms at 2560 by 1440 on the RTX 4070.**
-   Build [the frame budget](frame-budget.md)'s architecture end to end in one
-   lane. Built and unread (the `gpu-frame` readings under
-   [verification debts](#verification-debts)): the coarse probe lookup, the
-   shadow classes ahead of the filter, the samples' air for the resolve, and
-   the counts of what the probe slots give up. Left, in
-   [the budget's order](frame-budget.md#the-steps): light lists replacing the
-   128-light masks; the rest of the resolve's sample record (motion and
-   identity); windows allocated by octave; main view storage under 1,000 MiB
-   (the stationary window, glass by coverage, the history surface); the
-   prefiltered environment and ink's edge search, each after the reading that
-   says its share is still over. Success line: the whole route at or under
-   10 ms in the quiet window, the look held in motion on both backends; 8 ms
-   is the budget it keeps going toward.
-   It owns, first, the diagnosis of the gallery's near-black exhibits and the
-   8-frame still shimmer ([verification debts](#verification-debts), item 1),
-   since its rewrite is judged against the gallery, with the 2060's captures
-   as the second judge; and M2's rendering: four views of one world inside
-   the 4070's bar.
-2. **`memory`: every device inside its bars, and streaming where it pays.**
-   One mesh store per presentation, so a mesh any number of residencies name
-   is placed once (ends the duplicate debug world and the sky sessions'
-   copies); a residency's fixed tables given back when unobserved and woken
-   ahead of need; irradiance stored per measured level; the host heap's
-   program copies and unnamed tenants; draw rows shed on a refused growth;
-   far and unseen content streamed rather than held. Success line: a fresh
-   boot under `world.device-profile rtx2060` holds its 4.3 GB device and
-   6 GiB host bars on the route with the city painting; the 4070 sits under
-   6 GiB device; the player build's four device checks settle (with the
-   Vulkan tier misses fixed, which this lane owns since it owns the bake's
-   residency and tiers); the next release publishes the player channel.
-   It owns M2's residency: four seats on one client hold one world
-   resident once however many views show it.
-3. **`cpu`: the frame thread under 3 ms and the city's authority at 30 Hz
-   with headroom.** One lane over both, since both are the same discipline
-   (work proportional to change, off the one thread). Its first pass took the
-   authority's half without a GPU grant: [the CPU frame](#the-cpu-frame)'s
-   item 6 lists what it built and what is left there, most to least. The
-   frame thread's half is untouched and needs a windowed leg to choose and to
-   check each step: [the frame-production plan](frame-production.md#what-is-left-of-the-architecture)
-   orders it, and `world.counters sdf.captures` over a route chapter says
-   which of capture, pack, pump and record a step moves. It leads the
-   authority's half: on the RTX 2060's player build the frame thread binds
-   the frame, Record and Capture first, and stepping the worlds is a small
-   share. Its first step is a frame-thread trace of a settled route on each
-   backend (`puck host samples --pid <World> --focus RecordWave --depth 5`,
-   the same with `--leaves 3`, and both again for `CaptureFrame`), which any
-   session that holds a windowed World can take.
-   Success line: the
-   frame thread under 3 ms on the route at 2560 by 1440 and in the city
-   through its painting; the city's headless authority at 30 Hz on the quiet
-   RTX 2060 with the step thread under 60% busy.
-   It owns [a multi-seat client](#a-multi-seat-client) (M2), since it
-   rewrites the input runtime around seated bodies: four seats on one
-   client, each admitted to one remote authority under its own identity,
-   with a remote seat's input moving its body (M1).
-4. **`moon-trip`: the flight seamless from every perspective.** The moon lit
-   in the valley's sky; the pilot's view past the seam correct, with the
-   neighbour drawn from the shared mesh store, not a second bake (coordinate
-   with `memory`); altitude in the air, so sky, fog and exposure fade from
-   blue through the limb to black (the view clock in the plan's gap 5); a
-   pilot camera rig the seat takes while it drives a body; boost on a
-   scripted tape so a flight is one line.
-   Success line: a recorded continuous round trip, pad to moon landing and
-   back, presented in motion on D3D12 and Vulkan with no visible seam.
-   It owns [a hosted world on a client](#a-hosted-world-on-a-client) (M1):
-   a world delivered from another authority shows its text, machines and
-   session screens, which the moon on its own authority needs as much as a
-   client of the hosted debug world does.
-
-**The city stays with the RTX 2060 session** ([the city plan](city.md),
-stage 7 zoned districts, then stage 8 platform-generated sections, then the
-perspectives in stage 6). Its engine gaps go to the campaign that owns the
-area, not to new lanes.
-
 ### The release
 
-The last release run from `main` committed and admitted the hosted world, the
-first run to do so, and failed one step later: the public QUIC probe timed
-out. Public `/healthz` was answering unhealthy because checkpoint
-retention failed, retention failed because the store's role could not delete
-blobs, and the role lacked that right because a Template Spec's source had
-changed under a version already published. The next push's deploy then refused
-because that release's admitted operation still held the group's pending slot,
-and the pipeline never finalizes.
-
-Fixed on `lead/creature` since, and not yet deployed:
-
-- A deploy follows whatever its predecessor left
-  ([CI](../development/ci.md#world-maintenance-and-recovery)): it accepts an
-  admitted release in the write that claims the group, admits a committed one
-  first, and abandons or recovers an unfinished one, so no failed release needs
-  a hand-run resume. Run 44971428829 showed it working: it began over the
-  admitted operation, then refused at qualification because the hosted
-  checkpoints predate the irradiance budget's rename.
-- A source whose exported state this build cannot decode is reset rather than
-  refused (hosted data is scratch): the deploy qualifies and starts the new
-  release fresh and records the reset and its reason in the operation's history
-  ([CI](../development/ci.md#world-maintenance-and-recovery)). The next push's
-  deploy resets the hosted world this way.
-
-- Template Specs `world-silo` 0.0.7 and `public-flex-api` 0.0.6 are published.
-  The lead publishes and republishes them in place (AGENTS.md), and
-  `puck azure build-infrastructure` refuses a pinned version that differs from
-  its source ([CI](../development/ci.md#build-and-validate)).
-- A retention failure no longer fails public health (`WorldSiloHost`'s health
-  answer); private health still reports it.
-- The MCP front's TLS state persists across workers.
-- The documentation link the run's link check failed on.
-
-What to do next:
+Releases wait while the gallery is the focus (AGENTS.md: the Azure release
+builds and caches the debug world, which is not validated now, and a red
+release run is not chased). The deploy's recovery work is on `lead/next`
+([CI](../development/ci.md#world-maintenance-and-recovery)): a deploy follows
+whatever its predecessor left, and a source whose exported state the build
+cannot decode is reset, since hosted data is scratch. When the owner resumes
+releases:
 
 1. Run the bulk window on the head, and produce each backend's cache set for
    the commit being pushed
    ([the player channel](../development/ci.md#the-player-channel) has the two
-   commands). `puck world player` now fills every tier and checks each
-   target, and it refuses a folder whose check did not settle; Vulkan has not
-   run it yet. The bake identity has moved since the last set, so without new
-   sets the `player` job holds its publish and names what to run.
-2. Read the validation run the last lead started (`gh run list --workflow
-   azure.yml --branch lead/creature -L 1`; it ran with `-f deploy=false`
-   on the code the head carries, since only documents landed after it). If
-   it is red, or the head has gained code, start another:
-   `gh workflow run azure.yml --ref lead/creature -f deploy=false`. The
-   owner asked for this deploy directly, so a green validation run is enough
-   to push; the bulk window may run beside the release rather than before
-   it, and step 1's cache sets only hold the `player` job, never the deploy.
-3. When that run is green, push `lead/creature` to `main` and
+   commands). Without new sets the `player` job holds its publish and names
+   what to run.
+2. Start a validation run on the head:
+   `gh workflow run azure.yml --ref lead/next -f deploy=false`.
+3. When that run is green, push `lead/next` to `main` and
    watch the release to its end. It should deploy, pass the public probe
    (`puck azure test-production` reads the worker's `/healthz` first, so a
    withheld readiness names its reason) and publish the player channel. A red
-   step is fixed on `lead/creature` as ordinary work. The hosted dev store is
+   step is fixed on `lead/next` as ordinary work. The hosted dev store is
    scratch and resets at this deploy.
 4. Tell the RTX 2060 session to install the release through the launcher from
    the player channel and to run its two legs at 1920 by 1080 on both
@@ -668,7 +310,40 @@ Windowed checks lanes asked for and nobody has run. Run them in one bulk
 window on the head: boot each backend once, read every request for that
 backend in the one World, and hold new builds while it runs
 ([tooling caveats](#tooling-caveats)). A packet's own checks stay in the
-packet; these are the ones owed now, most valuable first.
+packet; these are the ones owed now, most valuable first. Every reading names
+its window and whether the world was settled.
+
+On the labs and the gallery root, from the last session's merges:
+
+- **Probe jobs, Shapes lab, D3D12 and Vulkan with debug layers:** the
+  overrun label in `host.frames` names its job kind, and the commit and
+  hit-cache copies are now compute writes with compute barriers. A label of
+  `structure-bottoms` sends the work to Next's background-overrun item.
+- **Views with different shadow layers:** a caster moving in one view's near
+  layer leaves another view standing.
+- **Climbing lab, settled:** `pose.displacements` near zero, and the posed
+  line of `world.residency` reaching `buffers=1`.
+- **Moth lab:**
+  - one `tables.meshIrradiance` move when the history fill ends;
+  - no dark plume at the jetpack nozzles or heels while the Moth idles;
+  - `volume[n]` standing in `world.cadence status`;
+  - boot bake time in `world.iteration` not regressed now that bake workers
+    run at a lower thread priority on Windows.
+- **An off-view caster's shadow sweeping the floor** leaves no ghost.
+- **The suit swap**
+  ([the per-pixel section's suit swap](#the-gallerys-per-pixel-cost-and-its-leads)):
+  no bake and no program build per swap, and frame times at the bar through
+  a `moth.suit` cycle.
+- **`SdfWorldPassesLawTests`**, items 10 and 11 below: they are laws, so
+  they run now, under `puck lease heavy`.
+- **The affine bounds lane's laws**, and its review-only skip review
+  (`SdfMeshPathBake.Classify`, `FixedAffineForms`).
+- **A long sampled `puck test` run**, to see whether the multi-GB growth the
+  RTX 2060 measured survives the search-restart fix: chess-tests read 10.4 GB
+  and freecell-tests 6.1 GB before it.
+
+Held while the debug world is not validated (AGENTS.md), except items 10 and
+11; run them when the owner lifts that:
 
 1. **The two defects, read again on Vulkan and at the bar's size.** Both were
    read on Direct3D 12 in a window of 1280 by 900 on the RTX 4070.
@@ -831,6 +506,12 @@ What this session met on the lead machine; each is true until the named fix.
   the bulk window.
 - **Local Bicep is older than CI's.** A Bicep build that passes locally can
   differ from CI's; CI's result decides.
+- **`world.reload` can answer "source unchanged" after an edit** the source
+  watch already took on its own. The answer should name the loop
+  (`world.iteration` #n) that took the edit. A probe over the Moth lab's
+  import closure found no edit that moved the composed document without
+  moving the content pin `WorldReloadDoor` compares. The next occurrence
+  should record the edited file and whether the importer's compile reads it.
 
 ## Next
 
@@ -856,75 +537,137 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
-**The current focus** (the owner's ruling, which overrides the order below until the owner changes it): the engine's
-flaws and performance, with the avatar's module work and the state system's solvers, which they are tied to. The visual
-pass waits; no pairing session runs on the RTX 4070 for now.
+**The current focus** (the owner's ruling, which overrides the order below
+until the owner changes it): the engine's flaws and performance, with the
+avatar's module work and the state system's solvers, which they are tied to.
+Visual flaws are engine flaws, and the small labs are cleaned first. Proof runs
+on the gallery root and the labs, never the debug world (AGENTS.md).
 
-**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign.
-The owner sequenced it on the next session's start: item 4 runs on the RTX 4070 first, item 2 on the RTX 2060 beside it, then
-item 3 with the board games' performance and memory solved; item 1 starts only after that, and item 5 waits.
+**The foundation: measurement first, then what the measurements show.**
 
-1. [high] [The gallery's visual pass](visual-pass.md): rapid visual feedback in quick bursts on the RTX 4070, with
-   an authoring wall handed to a lane. In order: the tree's pathing and feel, then foliage, planters and decorations,
-   then the netting, a climbing wall and the windows. The stations are left alone.
-2. [high] The rendering walls the pass already knows ([the visual pass](visual-pass.md#walls-already-known)), on
-   the RTX 2060 machine:
-   - glass washing out, and the stair-stepped reflection streaks across glass, floors and piers;
-   - coloured light through glass;
-   - emitters too weak at night;
-   - the haze, the black smudge and the pier blotches.
-3. [high] [Card tables in the board game room](#card-tables-in-the-board-game-room): physical cards on the holodeck,
-   and the twelve stations' set's dearest lines (that packet's items).
-4. [medium] The verification still owed from that session:
-   - the affine bounds lane's laws and its review-only skip review (`SdfMeshPathBake.Classify`, `FixedAffineForms`);
-   - a long sampled `puck test` run, to see whether the multi-GB growth the RTX 2060 measured survives the
-     search-restart fix (chess-tests 10.4 GB and freecell-tests 6.1 GB before it; the live worlds hold flat);
-   - the SDF field views, automatic relief (`worlds/debug/shade-relief-checks.puck`) and the cleanup lane's deliberate
-     look changes (valley relief masks, grouped trees, the gallery canopy's limbs), each seen live;
-   - a Vulkan boot of the batch.
-5. [medium] Unlanded branches to decide:
-   - `lane/moth-suit`, `lane/moth-pilot` and `lane/swallow-7`: stopped by the owner; still in creation frame v1, so
-     each needs `puck migrate frame` before it can land;
-   - `lane/companion-v1`, `lane/g5` and `lane/toon-3`: older;
-   - the RTX 2060's `test/2060-*` capture branches, which are not meant to merge.
-
-**The bounds on the bars.** The route's frame-thread trace
-([verification debts](#verification-debts), item 2) orders the remaining CPU work.
-
-1. [high] [The CPU frame](#the-cpu-frame): the authority's step leaves the
-   frame thread. A design memo first, since it touches determinism.
-4. [high] [The CPU frame](#the-cpu-frame): presentation queries stop
-   interpreting the field on the CPU. A design memo first.
-5. [high] [The CPU frame](#the-cpu-frame): background garbage leaves the
-   shared heap, and a `gc-verbose` trace decides the collector's settings.
-6. [high] [Memory](#memory-on-the-deck-tier): the RTX 2060 holds about twice
-   its host bar, and the RTX 4070 is past its own. The large tenants move to
-   owned storage under the one account, and a program's field splits from
-   its appearance.
+1. [high] **Measurement reliability** (the owner's ruling: "Measurement should
+   be as reliable and predictable as possible"). Every instrument gives a
+   reading you can trust, or says why it can't. Started on `wip/tidy-18`, not
+   merged: `host.frames` takes its service overrun per iteration, so a reset
+   clears it, and `IMeasurementState` and `MeasurementState.Stamp` exist in
+   `Puck.Abstractions.Counting` with no World implementation yet, so the stamp
+   prints `settled=unknown`. Merge that branch, then:
+   - the World's one `settled` answer: bakes done, all landed, lighting
+     `settling=none`, programs specialized, the GPU clock above its threshold.
+     It stamps every timing, capture and benchmark reading `settled` or
+     `partial(<what is still moving>)`;
+   - `world.gpu-timing` labels which figure is per submission and which per
+     presented frame;
+   - per-residency change ledgers in place of the process-wide `world.cadence`
+     ledger, whose counts laws running beside each other move;
+   - frame-counted law rigs (`TemporalRig.StandConverged` is the model);
+   - a probe readout that picks the probe by its weight at a named receiver;
+   - the rule in the verification skill: a reading names its window and its
+     settled state.
+2. [high] **The gallery benchmark routes** (the owner's ruling: a walkthrough
+   is booted and measured, never hand-driven). The gallery root imports no
+   route today. Build its routes on [the benchmark](benchmark.md)'s machinery
+   (`world.benchmark`, `puck benchmark --route`, the standard's `walker` seat
+   program, `worlds/debug/benchmark-route.puck` as the model):
+   - `gallery`, a few minutes: in through the entrance, each floor walked end
+     to end, up by lift or stairs, until every wing is covered (the lab wing,
+     the glass, the painting wing, the stations);
+   - `gallery-quick`, about a minute: short chapters, each spawned at a stress
+     area, since a chapter starts at a declared spawn and running faster than
+     real time is refused;
+   - the gallery root joins the standing `puck benchmark` set while it is the
+     main test.
+3. [high] **Station-arrival hitches** ([the CPU frame](#the-cpu-frame)): moving
+   between stations drops many frames on the 4070 and the Steam Machine both.
+   The causes are capture, prepare and pack spikes and collections. Take a
+   .NET trace on the new route, and find the large-object allocations and the
+   per-arrival rebuilds.
+4. [high] **`views` growing over a D3D12 session on the RTX 2060**, from about
+   2 ms to 50–65 ms at one spot (the RTX 2060 session has it).
+5. [high] **Specialization and pipeline caching**
+   ([edit to running](#edit-to-running-hot-reload-and-boot)):
+   - Compiled program specializations rebuild on every boot of a warm store,
+     37–157 s each. Key them by program identity, and find why cel+ink has
+     two identities.
+   - Vulkan's first frame waits for the glass, sky-environment, bloom and
+     display pipelines. Build the frame-critical pipelines first.
+6. [high] **The views chain**, the largest GPU cost on every machine (9.2 of
+   15.1 ms on the Steam Machine). Look for the structural answer, not
+   shaving: views-probes at a lower rate or resolution, reused while its
+   inputs stand, and a moved-only frame shading only the tiles its moved draws
+   cover. [The frame budget](frame-budget.md) holds the design, and
+   [the per-pixel section](#the-gallerys-per-pixel-cost-and-its-leads) holds
+   the leads.
+7. [high] **Memory** ([residency](#residency-and-streaming)):
+   - one resident bake per look, shared across bodies. Eight bodies each hold
+     the four Moth looks, `forms-dormant-bytes` 145 MB. Key the bake by
+     content, and land dormant looks from the store;
+   - then the shadow layers (about 370 MB on the 4070) and the screen-size
+     targets (about 650 MB);
+   - then [the Deck tier's packet](#memory-on-the-deck-tier): the RTX 2060
+     holds about twice its host bar. The large tenants move to owned storage
+     under the one account, and a program's field splits from its appearance.
+8. [high] **Glass draws at collapse level 0 only** (1.77M triangles in the
+   gallery): give glass the opaque draws' level selection.
+9. [high] **Background GPU work past its service deadline**: probe and bake
+   jobs, the 29–36 ms fences on the RTX 2060. If the overrun label names
+   `structure-bottoms`, bound bottoms per job by host cost
+   (`SdfMeshProbeGpuWork.Rays.cs`). A per-frame budget for the bake's GPU
+   work belongs here too: a rebake after a window resize holds the GPU about
+   30 ms a frame on the Steam Machine.
+10. [high] **The lighting laws:** 26 `SdfMeshIrradianceLawTests` failures (the
+    RTX 2060 session has them). They split into reflection breaks
+    (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`), a stale budget law
+    (the 8,192-probe arrival batch against 1–500), and the `Trace` helper
+    waiting on `!Settling`, which no longer waits on the history fill.
+11. [high] **The light lab's corner leak at medium quality**
+    ([lighting](#lighting-and-gi)): first, a probe strictly behind the
+    receiver's offset tangent plane weighs zero when any probe in front carries
+    weight; then probe classification. Check at the corner and at a pillar
+    silhouette, at both qualities.
+12. [high] **The Steam Machine** ([Linux bring-up](#linux-bring-up)), which
+    the Steam Machine session has: a bounded `world.slice.live` field dispatch;
+    its device profile; thread classes for the creators still at Normal
+    (recording, audio, the camera and gamepad threads, the console writer);
+    the instance-level field walk.
+13. [high] [The CPU frame](#the-cpu-frame), each a design memo first since it
+    touches determinism: the authority's step leaves the frame thread;
+    presentation queries stop interpreting the field on the CPU; background
+    garbage leaves the shared heap, with a `gc-verbose` trace deciding the
+    collector's settings. Success line: the frame thread under 3 ms in the
+    gallery at 2560 by 1440, and the city's headless authority at 30 Hz on the
+    quiet RTX 2060.
+14. [high] **The state solvers' follow-ups:** the
+    [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model),
+    each with the check named there. The lab wing has no free bay for another
+    door, so another lab needs a second row or a wider wing.
+15. [medium] **Arithmetic in the right place:** affine bounds in `RuleBounds`
+    where repeated reads of one value correlate, and units of measure on live
+    state slots and rule parameters, erased before the tick loop.
 
 **Interleaved: what the MMO work needs in order to be built, tested and
-measured.**
+measured.** The release waits while the gallery is the focus.
 
-7. [high, M1] [Delivery](#delivery-launcher-and-ci):
+16. [high, M1] [Delivery](#delivery-launcher-and-ci):
    [the release](#the-release), then the RTX 2060's hosted leg, the first
    reading of either bar against a hosted authority.
-8. [high, M1] [A hosted world on a client](#a-hosted-world-on-a-client): a
+17. [high, M1] [A hosted world on a client](#a-hosted-world-on-a-client): a
    world delivered from another authority shows no text, no machines and no
    session screens, and a remote seat's input does not move its body. Until
    both are closed the 2060 would join a debug world whose paintings, press,
    cabinets and chess screens are blank.
-9. [high, M1] [The player build's cache sets](#the-player-builds-cache-sets):
+18. [high, M1] [The player build's cache sets](#the-player-builds-cache-sets):
    the whole cache and the stored-only draw are built, and a complete set of
    both backends and both targets is produced; its push and the RTX 2060's own
    boots are owed.
-10. [high, M2] [A multi-seat client](#a-multi-seat-client): the design memo
+19. [high, M2] [A multi-seat client](#a-multi-seat-client): the design memo
     to the owner's direction, before any code.
-11. [high] [The debug world at MMO scale](#the-debug-world-at-mmo-scale): the
+20. [high] [The debug world at MMO scale](#the-debug-world-at-mmo-scale): the
     verb that connects a crowd of bot peers, which measures replication and
     egress. Beside it, [replication](replication.md#the-build-order)'s step
     1, the generated records, which is also
     [code size](code-size.md#the-build-order)'s step 3.
-12. [high] [CLI and lease machinery](#cli-and-lease-machinery): windowed
+21. [high] [CLI and lease machinery](#cli-and-lease-machinery): windowed
     admission and the GPU lease, which cost lanes hours and left their work
     unverified; then one built CLI
     ([the authoring loop](iteration/authoring-loop.md#build-order)'s step 9),
@@ -932,50 +675,56 @@ measured.**
 
 **Then, each chosen for what it stresses.**
 
-13. [high] [The debug world at MMO scale](#the-debug-world-at-mmo-scale): the
+22. [high] [The debug world at MMO scale](#the-debug-world-at-mmo-scale): the
     town, a moon on another authority, and live authoring on the hosted
     world.
-14. [high] [The visual bar](#the-visual-bar)'s engine gaps, each ahead of any
+23. [high] The rendering walls the gallery already shows
+    ([the visual pass](visual-pass.md#walls-already-known)): glass washing
+    out and stair-stepped reflection streaks across glass, floors and piers;
+    coloured light through glass; emitters too weak at night; the haze, the
+    black smudge and the pier blotches. The gallery's visual pass itself
+    ([the plan](visual-pass.md)) waits on the current focus.
+24. [high] [The visual bar](#the-visual-bar)'s engine gaps, each ahead of any
     look lane that would sculpt around it: the water's gaps 5, 6 and 9
     ([water](#water)), the terrain pass's steps
     ([the valley's terrain](#the-valleys-terrain)), the contour rule and the
     moving cutter ([bake detail](#bake-detail)). They compete for the same
     rendering lanes and run in the order written here (the lead's decision).
-15. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view
+25. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view
     shimmers on an 8-frame cycle. The fix is the reconstruction's
     ([rendering P15](rendering.md#p15--temporal-reconstruction)): a jitter
     period that follows the render scale and history clipped by variance.
-16. [high] [Bake proportional to change](#bake-proportional-to-change): the
+26. [high] [Bake proportional to change](#bake-proportional-to-change): the
     bake samples a dense lattice in about twenty round trips a group. Its
     replacement is sampling in one round trip a stage from one root-search
     source, with coarse-to-fine pruning; the CPU-stage cuts follow it.
-17. [high, before the hosted world admits players] [Security review](#security-review):
+27. [high, before the hosted world admits players] [Security review](#security-review):
     the write door's remaining leaks, then
     [disclosure](disclosure.md#the-build-order)'s next steps and what
     [rule faults](rule-faults.md) lists as not built.
-18. [high] [Edit to running](#edit-to-running-hot-reload-and-boot):
+28. [high] [Edit to running](#edit-to-running-hot-reload-and-boot):
     [the authoring loop](iteration/authoring-loop.md#build-order)'s step 5.
-19. [high] [Residency and streaming](#residency-and-streaming):
+29. [high] [Residency and streaming](#residency-and-streaming):
     [the streaming plan](streaming-and-memory.md#the-build-order)'s next step,
     and the mesh region's growth without a second buffer on Vulkan.
-20. [high] [Lighting and GI](#lighting-and-gi): emitters
+30. [high] [Lighting and GI](#lighting-and-gi): emitters
     integrated over their solid angle, then what the GPU trace still owes
     under a moving sun.
-21. [high] [Refactoring campaign](#refactoring-campaign) and
+31. [high] [Refactoring campaign](#refactoring-campaign) and
     [code size](code-size.md#the-build-order): the generator families, as
     parallel lanes beside everything above.
-22. [high] [The benchmark](#the-benchmark): a route against a remote
+32. [high] [The benchmark](#the-benchmark): a route against a remote
     authority and a four-seat route, without which neither milestone has a
     verdict; then stage 4's remainder.
-23. [high] [Transfers, federation and server](#transfers-federation-and-server),
+33. [high] [Transfers, federation and server](#transfers-federation-and-server),
     [dense landscapes](#dense-landscapes), [transmission](transmission.md)
     and [test runner and replay](#test-runner-and-replay) (the body's write
     door from step D5), each at its plan's next step.
-24. [medium] [Collision versus drawn mesh](#collision-versus-drawn-mesh),
+34. [medium] [Collision versus drawn mesh](#collision-versus-drawn-mesh),
     [certified field contact](#certified-field-contact),
     [language and authoring](#language-and-authoring) and
     [author leaks to the standard](#author-leaks-to-the-standard).
-25. Then, by ordinary priority:
+35. Then, by ordinary priority:
     [the port](#port-the-experimental-worlds-missing-features),
     [rigid bodies](#rigid-bodies-and-physics),
     [MCP](#mcp-and-the-operator-attachment),
@@ -1073,6 +822,25 @@ rule"), so a look value is not a call: [the rendering research page](rendering-r
 names where each is authored. The owner corrects the debug world's looks as
 its art lead, in the sittings below, and no step waits for a sitting. An
 engineering call is the lead's and sits in its packet as a "Decide" line.
+
+**To decide now**, each small and each blocking or wasting something:
+
+- **The paused crease lane.** Its Antigravity work is in `.tmp/wt/agy-crease`,
+  uncommitted, after its relaunch was killed by the low-memory reaper. Restart
+  it from that worktree, or drop it.
+- **The Mesa ACO spill bug.** RADV's compiler spilled the surface-slope bake
+  kernel into wrong samples, and SPIR-V now compiles at `-O0`, which avoids
+  it at no cost on NVIDIA. File it upstream with the reproduction, or leave
+  it.
+- **Skinning.** Nothing at runtime uses the skinned mesh path, though the
+  code and its laws exist. Exercise it with a skinned creature in a lab, or
+  leave it until a creature needs it.
+- **Unlanded branches:**
+  - `lane/moth-suit`, `lane/moth-pilot` and `lane/swallow-7` were stopped by
+    the owner, and each needs `puck migrate frame` before it can land. Keep
+    them for a pair session, or delete them.
+  - `lane/companion-v1`, `lane/g5` and `lane/toon-3` are older (the table
+    under [beside the queue](#beside-the-queue)). Keep or delete.
 
 Owner-only actions:
 
