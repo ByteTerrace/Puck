@@ -353,17 +353,10 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         ) {
             return false;
         }
-
-        for (var index = 0; (index < schedule.Rows.Length); index++) {
-            if (
-                !m_host.TryRowContent(
-                content: out var version,
-                rowOrdinal: schedule.Rows[index]
-            ) ||
-                (version != cached[index])
-            ) {
-                return false;
-            }
+        // The arena is asked for once: a host's accessor may guard each read (WorldServer.Arena refuses while a tick
+        // is pending), and a sweep's binding names a hundred rows.
+        if (!m_host.Arena.ContentMatches(captured: cached, rows: schedule.Rows)) {
+            return false;
         }
         for (var index = 0; (index < schedule.Facts.Length); index++) {
             if (!TryFactVersion(fact: schedule.Facts[index], version: out var version) || (version != cached[(schedule.Rows.Length + index)])) {
@@ -381,15 +374,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             cache = new ulong[schedule.Dependencies];
         }
 
-        for (var index = 0; (index < schedule.Rows.Length); index++) {
-            cache[index] = (m_host.TryRowContent(
-                content: out var version,
-                rowOrdinal: schedule.Rows[index]
-            )
-                ? version
-                : 0UL
-            );
-        }
+        m_host.Arena.CaptureContent(into: cache, rows: schedule.Rows);
         for (var index = 0; (index < schedule.Facts.Length); index++) {
             cache[(schedule.Rows.Length + index)] = (TryFactVersion(fact: schedule.Facts[index], version: out var version) ? version : 0UL);
         }

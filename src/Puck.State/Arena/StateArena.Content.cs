@@ -65,6 +65,39 @@ public sealed partial class StateArena {
 
         return ((alias != 0UL) ? alias : m_rowVersions[rowOrdinal]);
     }
+    /// <summary>Writes each named row's <see cref="RowContent"/> into <paramref name="into"/> at the same position, and
+    /// zero for an ordinal that names no row: the capture a scheduler keeps to prove later that nothing it reads
+    /// moved (<see cref="ContentMatches"/>), in one call however many rows it names.</summary>
+    /// <param name="rows">The rows' catalog ordinals.</param>
+    /// <param name="into">The content numbers, at least as long as <paramref name="rows"/>.</param>
+    public void CaptureContent(ReadOnlySpan<int> rows, Span<ulong> into) {
+        var count = m_layout.RowCount;
+
+        for (var index = 0; (index < rows.Length); index++) {
+            var row = rows[index];
+
+            into[index] = ((((uint)row) < ((uint)count)) ? RowContent(rowOrdinal: row) : 0UL);
+        }
+    }
+    /// <summary>Returns whether every named row answers the <see cref="RowContent"/> held for it at the same position
+    /// in <paramref name="captured"/>; an ordinal that names no row never matches, whatever was captured for it.</summary>
+    /// <param name="rows">The rows' catalog ordinals.</param>
+    /// <param name="captured">The content numbers a <see cref="CaptureContent"/> wrote, at least as long as
+    /// <paramref name="rows"/>.</param>
+    /// <returns><see langword="true"/> when no named row's content moved.</returns>
+    public bool ContentMatches(ReadOnlySpan<int> rows, ReadOnlySpan<ulong> captured) {
+        var count = m_layout.RowCount;
+
+        for (var index = 0; (index < rows.Length); index++) {
+            var row = rows[index];
+
+            if ((((uint)row) >= ((uint)count)) || (RowContent(rowOrdinal: row) != captured[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     // Marks a row as having taken a change other than to a number cell in the commit being settled.
     private void MarkContentOpaque(ArenaColumn column, int index) {

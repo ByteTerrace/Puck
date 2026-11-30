@@ -147,6 +147,14 @@ public sealed partial class WorldServer {
     private bool m_consumersOwed;
     private bool m_driveGateOwed;
     private bool m_fieldsOwed;
+    private bool m_inhabitOwed;
+    // The document rows a cell-driven inhabit count or pool reads, by ordinal, collected for one placement list over
+    // one layout. A row with a value-over-time trait moves without a commit, so one makes every publication owe the
+    // reconcile (m_inhabitEvery).
+    private bool[] m_inhabitRows = [];
+    private object? m_inhabitPlacements;
+    private object? m_inhabitLayout;
+    private bool m_inhabitEvery;
     // Open DeferStateConsumers scopes; publications settle the consumers only while none is open.
     private int m_consumerDeferrals;
     // Document rows occupy the catalog's first ordinals, so this bounds every walk that only the exported document
@@ -477,6 +485,8 @@ public sealed partial class WorldServer {
         var proposal = PublicationChanges();
 
         if (proposal.Moved) {
+            var inhabitRows = InhabitRows();
+
             m_snapshotKeys.Include(m_arena.ChangedKeys);
             m_arena.CopyChangedRows(clear: true, rows: m_publicationRows);
             for (var row = 0; (row < m_documentRowCount); row++) {
@@ -485,7 +495,9 @@ public sealed partial class WorldServer {
                 NoteMovedRow(ordinal: row, rowCount: m_documentRowCount);
                 m_publishedVersions[row] = m_arena.RowVersion(rowOrdinal: row);
                 m_fieldsOwed |= (m_arena.Rows[row] is WorldStateRow { Field: not null });
+                m_inhabitOwed |= inhabitRows[row];
             }
+            m_inhabitOwed |= m_inhabitEvery;
             m_document.MarkStateDeliveryPending();
             m_driveGateOwed |= proposal.DriveGate;
             m_consumersOwed = true;
@@ -518,9 +530,39 @@ public sealed partial class WorldServer {
         if (!m_consumersOwed) { return; }
         var driveGate = m_driveGateOwed;
         var fields = m_fieldsOwed;
+        var inhabit = m_inhabitOwed;
 
-        m_consumersOwed = false; m_driveGateOwed = false; m_fieldsOwed = false;
-        m_document.ReconcileStateConsumers(definition: m_document.Definition, driveGate: driveGate, fields: fields);
+        m_consumersOwed = false; m_driveGateOwed = false; m_fieldsOwed = false; m_inhabitOwed = false;
+        m_document.ReconcileStateConsumers(definition: m_document.Definition, driveGate: driveGate, fields: fields, inhabit: inhabit);
+    }
+    // The document rows whose move owes the inhabit counts a reconcile (m_inhabitRows), collected again when the
+    // placements or the layout change.
+    private bool[] InhabitRows() {
+        var placements = m_document.Definition.Placements;
+        var layout = m_arena.Layout;
+
+        if (ReferenceEquals(objA: placements, objB: m_inhabitPlacements) && ReferenceEquals(objA: layout, objB: m_inhabitLayout)) {
+            return m_inhabitRows;
+        }
+
+        var rows = new bool[m_documentRowCount];
+        var every = false;
+
+        foreach (var placement in placements) {
+            if (placement.Inhabit is not { FollowsCells: true } inhabit) { continue; }
+            foreach (var name in (ReadOnlySpan<string?>)[inhabit.Count?.Row, inhabit.Pool?.Row]) {
+                if ((name is null) || !m_arena.Catalog.TryResolve(lane: StateLane.Document, name: name, handle: out var handle)) { continue; }
+                if (layout[handle.Ordinal].HasTraits) { every = true; }
+                if (handle.Ordinal < rows.Length) { rows[handle.Ordinal] = true; }
+            }
+        }
+
+        m_inhabitRows = rows;
+        m_inhabitEvery = every;
+        m_inhabitPlacements = placements;
+        m_inhabitLayout = layout;
+
+        return rows;
     }
     private void BindArenaDocument() => AdoptBound(definition: m_document.Definition);
     /// <summary>Adopts this server's own projection of a definition whose state the arena already holds: every
