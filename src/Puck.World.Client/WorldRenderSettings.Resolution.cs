@@ -126,6 +126,16 @@ public sealed partial class WorldRenderSettings {
         }
         return (Governed(view: view) && ((m_defaultPin > 0f) || DynamicResolution));
     }
+    /// <summary>The fraction of the output a view renders at now: the controller's current grid while the view adapts or
+    /// holds a pin, otherwise its ceiling.</summary>
+    /// <param name="view">The view's name.</param>
+    /// <returns>The grid, as a fraction of the output on each axis.</returns>
+    public double Grid(string view) {
+        var controller = Resolution(view: view).Controller;
+        var ceiling = Ceiling(view: view);
+
+        return ((Enabled(view: view) && (controller.Grid > 0d)) ? controller.Grid : WorldDynamicResolution.GridOf(ceiling: ceiling, scale: ceiling));
+    }
     /// <summary>Applies one parsed lever. An invalid pin is refused by name without changing any state.</summary>
     public bool SetResolution(string view, WorldRenderScaleOperation operation, float scale, out string? refusal) {
         refusal = null;

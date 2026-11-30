@@ -135,7 +135,7 @@ public sealed partial class PlacementDealLawTests {
             Child(
                 fixture.Server,
                 "a"
-            ).Scale
+            ).Scale.Value
         );
         Assert.Equal(
             (100 - proposal.Cost),
