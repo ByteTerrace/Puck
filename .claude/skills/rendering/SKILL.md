@@ -1867,7 +1867,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **Keep control flow uniform around barriers and groupshared gathers.**
   Inactive lanes still reach the barriers.
 - **Hot reload compiles kernel sources only.** With `Puck.World` running:
-  `world.shaders.reload src/Puck.SdfVm/Assets/Shaders/Sdf`, then
+  `world.shaders.reload` (a World run from a checkout reads that checkout's `src/Puck.SdfVm/Assets/Shaders/Sdf`), then
   `world.shaders.status` (`unchanged` means no shipped kernel compiles the code
   you edited). A host ABI, buffer-layout or C# ISA change needs a rebuild: the
   reload keeps the previous kernels when a tree's kernels do not match the

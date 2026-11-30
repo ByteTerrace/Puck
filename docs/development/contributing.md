@@ -567,7 +567,7 @@ the World running (a World under the hot-reload watch too: an HLSL save
 restarts nothing), save the file, and type in its console or stdin:
 
 ```text
-world.shaders.reload src/Puck.SdfVm/Assets/Shaders/Sdf
+world.shaders.reload
 ```
 
 Each kernel installs as soon as its DXIL compiles, quickest first, and prints
