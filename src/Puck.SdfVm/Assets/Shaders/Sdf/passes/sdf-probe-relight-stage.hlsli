@@ -41,6 +41,8 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint hits = sdfProbeInput[input + 3] * SDF_PROBE_CACHE_WORDS + 2;
     uint flags = sdfProbeInput[input];
     uint draw = flags >> SDF_PROBE_RELIGHT_DRAW_SHIFT;
+    // A relight whose history is zero holds its correction: it draws no quarter (SdfMeshIrradiance.ProbeData.SampledHistory).
+    bool sampled = ((flags >> SDF_PROBE_RELIGHT_HISTORY_SHIFT) & SDF_PROBE_RELIGHT_HISTORY_MASK) != 0;
     bool valid = (flags & 1u) != 0;
     bool reuse = (flags & 2u) != 0;
     float3 origin = sdfProbeOrigins[probe].xyz;
@@ -75,9 +77,9 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             }
             float3 sky = sdfProbeLighting[SDF_PROBE_RELIGHT_SKY_ROW + texel].xyz;
             probeAccumulate(lane, ray, hit, varying, local, sky, 1, false);
-            if (sdfProbeInQuarter(texel, draw)) { probeAccumulate(lane, ray, hit, varying, local, sky, -1, true); }
+            if (sampled && sdfProbeInQuarter(texel, draw)) { probeAccumulate(lane, ray, hit, varying, local, sky, -1, true); }
         }
-    } else if (valid && place < SDF_PROBE_HIT_COUNT + SDF_PROBE_HIT_COUNT / SDF_PROBE_RELIGHT_RADIANCE_QUARTERS) {
+    } else if (valid && sampled && place < SDF_PROBE_HIT_COUNT + SDF_PROBE_HIT_COUNT / SDF_PROBE_RELIGHT_RADIANCE_QUARTERS) {
         uint texel = sdfProbeQuarterTexel(place - SDF_PROBE_HIT_COUNT, draw);
         float4 ray = float4(sdfProbeRadianceDirection(texel, draw), sdfProbeDirections[texel].w);
         uint2 identity;

@@ -26,12 +26,14 @@ public static class SdfMeshProbeRelight {
     /// one quarter (<see cref="RadianceQuarters"/>) by the probe's draw (<see cref="DrawShift"/>): the quarter's jittered
     /// light less its centre light estimates the correction, the difference between the cells' whole light and the fixed
     /// rays', which blends into the history at one over the samples it holds. The correction removes the aliasing of one
-    /// fixed ray set without slowing the bounce iteration: the fixed part converges as it would alone, and a probe owes
-    /// relights until its history is full. A trace starts the history from no correction, and a lighting jump from the
-    /// one held, each counted as one sample.</summary>
+    /// fixed ray set without slowing the bounce iteration: the bounce's relights under one lighting hold the correction
+    /// and converge as the fixed rays alone do, and background relights then fill the history without holding the volume
+    /// settling. A trace starts the history from no correction, and a lighting jump from the one held, each holding no
+    /// sample, so the first sample replaces it; a multiple of <see cref="RadianceQuarters"/>, so a full history weighs
+    /// every quarter alike.</summary>
     public const int HistoryLimit = 12;
     /// <summary>The first bit of a relight's flags word holding the samples its correction history holds with this
-    /// relight's, two to <see cref="HistoryLimit"/>.</summary>
+    /// relight's, one to <see cref="HistoryLimit"/>, or zero where the relight holds its correction and draws no quarter.</summary>
     public const int HistoryShift = 4;
     /// <summary>The bits of a relight's flags word holding its history.</summary>
     public const int HistoryBits = 4;
