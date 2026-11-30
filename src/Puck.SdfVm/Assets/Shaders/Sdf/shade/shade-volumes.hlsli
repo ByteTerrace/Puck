@@ -329,21 +329,27 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
         float begin = max(interval.x, nearDistance);
         float skyEnd = min(interval.y, farDistance);
         float surfaceEnd = min(interval.y, surfaceDistance);
-        v.intensity *= sdfVolumeIntensityScale(v);
-        float3 bodies = ((v.scatter > 0.0) ? (v.scatter * sdfAirBodies(rayDirection, SDF_VOLUME_SCATTER_ANISOTROPY)) : float3(0.0, 0.0, 0.0));
-        float3 radiance = float3(0.0, 0.0, 0.0);
-        float transmission = 1.0;
-        if (skyShare) {
-            sdfIntegrateVolume(v, localOrigin, localDirection, begin, skyEnd, dither, bodies, radiance, transmission);
-            sky = ((skyCoverage * radiance) + (transmission * sky));
-        }
-        if (surfaceShare && (surfaceEnd > begin)) {
-            if (!skyShare || (surfaceEnd < skyEnd)) {
-                sdfIntegrateVolume(v, localOrigin, localDirection, begin, surfaceEnd, dither, bodies, radiance, transmission);
+        // The lane's gain scales the medium: emission and extinction both, so a gain of zero is a medium that is not there,
+        // neither lit nor dark.
+        float gain = sdfVolumeIntensityScale(v);
+        v.intensity *= gain;
+        v.extinction *= gain;
+        if (gain > 0.0) {
+            float3 bodies = ((v.scatter > 0.0) ? (v.scatter * sdfAirBodies(rayDirection, SDF_VOLUME_SCATTER_ANISOTROPY)) : float3(0.0, 0.0, 0.0));
+            float3 radiance = float3(0.0, 0.0, 0.0);
+            float transmission = 1.0;
+            if (skyShare) {
+                sdfIntegrateVolume(v, localOrigin, localDirection, begin, skyEnd, dither, bodies, radiance, transmission);
+                sky = ((skyCoverage * radiance) + (transmission * sky));
             }
-            surface = ((surfaceCoverage * radiance) + (transmission * surface));
+            if (surfaceShare && (surfaceEnd > begin)) {
+                if (!skyShare || (surfaceEnd < skyEnd)) {
+                    sdfIntegrateVolume(v, localOrigin, localDirection, begin, surfaceEnd, dither, bodies, radiance, transmission);
+                }
+                surface = ((surfaceCoverage * radiance) + (transmission * surface));
+            }
+            covered = 1.0;
         }
-        covered = 1.0;
         previousNear = selectedNear;
         previousIndex = selected;
     }
