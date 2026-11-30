@@ -554,12 +554,16 @@ one says so:
 see ranks at the top and has a lane on its cause. Most of these are an
 instance of an item below, so each fix also closes that item:
 
-- **Light missing near the camera.** A dark band climbs from the bottom of the
-  screen, its edge a horizontal line stepped at tile granularity. With
-  `world.indirect off` the floor below the line is black. So direct light is
-  dropped for near depths, in the light assignment. The light cutoff that item
-  5 names, a threshold over exposure in `sdfLightReachesBox`, is read in the
-  same pass.
+- **The shade light pool's follow-ups** (the pool now fits to read-back
+  demand, `SdfShadeLightPool`). Three specified optimizations, for a cheap
+  lane:
+  - every lit tile stores the directional lights in both its near and its far
+    list; one run ordered near-only, shared, far-only would about halve the
+    pool's demand without changing the readers' header;
+  - `SdfWorldPickReadback` keeps its own per-slot ring, which belongs on
+    `RenderGraphSlotReadback` with a discard callback;
+  - the shade bins clear every tile's 68 share words each frame, and that
+    clear can go once every share word is proven written before it is read.
 - **Reflection streaks in motion** off the arcade cabinet's stripes onto the
   floor. They settle once the camera stops, and are gone with
   `world.reflections off`. This is item 22's stair-stepped reflection streaks,
