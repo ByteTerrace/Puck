@@ -84,7 +84,10 @@ Decompile once to import a hand-authored JSON document, then edit the `.puck`.
 ## The loop
 
 A world booted with `--world <file>.puck` transpiles in memory
-(`PuckWorldLoader`), and authoring against that live process needs no restart:
+(`PuckWorldLoader`), and authoring against that live process needs no restart.
+The lead drives the live World; a lane writes the edit, checks it offline (above)
+and hands the console steps back as a verification request (AGENTS.md, "Code
+first, verification after"):
 
 ```
 world.row.set creations <id> document.shapes[name=<shape>].<field> <json>
@@ -222,8 +225,8 @@ per non-whitespace glyph. These increase bake work rather than consume a stamp
 budget. `puck creation stats` reports field instructions, bake groups and encoded
 bytes. Read actual mesh vertices, draws, baked groups and resident bytes from
 `world.counters gpu` and `world.budget` after the bake settles. `detail: true`
-saves contact work; its render field still bakes normally. Edit-to-running stays
-under 30 seconds, checked on a quiet machine by the lead.
+saves contact work; its render field still bakes normally. An edit's loop to the
+running World is held to AGENTS.md's "Rapid iteration", timed by the lead.
 
 The limits retained protect representations or per-pixel work: 255 skin members
 per bake group (`SdfSkinLimits.MaxMembers`; validation refuses a group whose
@@ -387,23 +390,15 @@ touches `detail: true`, and stand a conservative contact shape (a cylinder
 stack, `limbs.puck`'s `trunkCore`) inside a primitive whose analytic collider is
 a bounding box (a cone, a prism).
 
-CPU cull certificates live in `SdfFieldEvaluator.Cull.cs`. A scoped instance's
-lowering candidates include its finite `FarDistance` seed after slack and pop
-scaling, not just its shapes. Slack accumulation must fit independently of the
-point carrier. `SdfProgram.RequireSegmentsStartAtTheWorldPoint` rejects inherited
-moved points across segment and instance boundaries; `ClosesAtScopeEdge` checks
-reads within the segment. `SdfCullAdversarialLawTests` compares cull certificates
-with the cull-off walk.
-
 ## Making it read
 
 A creation is held to [the visual bar](../../../docs/game/art/README.md#the-visual-bar).
-What a first swallow taught, in the order it went wrong:
+What goes wrong first, in order:
 
 - **References before shapes.** Name the references and the traits to hit
   (silhouette, proportion, the two or three marks that say what it is) in the
-  place's guide first. Guessing numbers from memory took ten passes to reach a
-  bird that still failed.
+  place's guide first; numbers guessed from memory take many passes and still
+  miss.
 - **Sculpt with the shaping vocabulary, not primitive soup.** A body is one
   shaped mass (`Superellipsoid` with `flare` and `shear` for a teardrop), not
   stacked ellipsoids; an eye is a palette `inset` under a cornea
@@ -434,23 +429,21 @@ What a first swallow taught, in the order it went wrong:
   head blended into the body in one group tore the throat into spikes
   mid-motion. Give each moving part its own group (a crease, no tear) or one
   motion owner, and check the extreme poses frame by frame.
-- **Judge every side.** A side view read right while the front showed a
-  screaming face. Capture front, side, three-quarter, back and close, plus a
-  presented burst for motion, and keep going while any of them shows a
-  defect your authoring can fix. Work you can see fails is not shown as
-  progress.
-- **A creation that pushes the engine is a probe (AGENTS.md, "Puck's
-  purpose").** When a defect is an engine limit (a tear the bake cannot close,
-  detail the animated bake cannot hold), stop sculpting around it: name the
-  limit with its evidence and hand it back, so the gap goes to the front of its
-  owning plan. A creation gets at most two look-critic rounds per wave. One
-  that still misses the bar may land when it is a material improvement on what
-  the tree holds, with its failures and the gaps behind them stated in the
-  commit.
-- **Push a live edit as a row when `world.reload` is refused.** The debug
-  world's rebuild exceeds the transport cap (open items), so compile the
+- **Judge every side.** One view can read right while another fails. Ask for
+  front, side, three-quarter, back and close captures, plus a presented burst
+  for motion (`puck mesh preview` shows form from every side offline), and keep
+  going while any of them shows a defect your authoring can fix. Work you can
+  see fails is not shown as progress.
+- **A creation that pushes the engine is a probe** (AGENTS.md, "Puck's
+  purpose", which also caps its look-critic rounds and says when one that
+  misses the bar may land). When a defect is an engine limit (a tear the bake
+  cannot close, detail the animated bake cannot hold), stop sculpting around
+  it: name the limit with its evidence and hand it back, so the gap goes to
+  the front of its owning plan.
+- **Push a live edit as a row when `world.reload` is refused.** A large
+  world's rebuild can exceed the console transport's cap, so compile the
   `.puck` and send the creation's document with
-  `world.row.set creations <id> document <json>`; a rebake shows in about 20 s.
+  `world.row.set creations <id> document <json>`.
 
 ## Verifying
 
@@ -482,8 +475,10 @@ Source first, then structure, then pixels:
    (magenta is a surface seen from behind, red a triangle on an open edge), and
    name a close window (`head=30,10,0,0.07,0.05,0.04`) for a detail. It omits
    paints, insets and wear, so it cannot judge a look, only form.
-5. Run the game and look: a claim about how something reads is not verified
-   until you have looked at a capture (`references/loop.md`).
+5. Look at it running: a claim about how something reads is not verified
+   until someone has looked at a capture of a settled scene
+   (`references/loop.md`). A lane asks for that capture as a verification
+   request, naming the World, the views and what decides it.
 6. Audit what the boot baked:
    `puck mesh audit --world <file>.puck --prototype <id> --group <shape> --images <dir>`
    names the shapes at each group's worst clusters, in the creation's frame, and

@@ -7,10 +7,12 @@ description: "Tunes Puck .NET 11 performance: allocation, gen0 pauses, layout, f
 
 Judge a change by code, disassembly and load-independent counts (allocations,
 operation counts, work counters). A wall-clock benchmark (`puck bench`) is
-evidence beside those counts, never alone, and runs as interleaved A/B rounds
-in the lead's quiet window through `puck measure run` or `puck lease quiet`.
-The heavy lease alone does not make a timing window quiet. Keep runtime improvements
-apart from workload-specific evidence.
+evidence beside those counts, never alone. A lane takes no timing reading
+(AGENTS.md, "Code first, verification after"): it freezes before and after
+builds with `puck measure request`, and the lead answers the question as
+interleaved A/B rounds in its quiet window (`puck measure run` or
+`puck lease quiet`; the heavy lease alone does not make a window quiet). Keep
+runtime improvements apart from workload-specific evidence.
 
 `bench world` runs its collector against each frozen build's engine. Read a
 source's `IWorkCounterSource.WorkKinds` rather than binding the CLI to individual
@@ -180,9 +182,9 @@ outside this contract and takes the references as written.
   closure-bearing slow rebuild. A test of it measures warmed calls on an active
   path; an inactive-tick test cannot see the allocation. A lambda in a rarely
   taken branch does the same: the compiler merges the branch's closure scope
-  into the method's, so a recursive builder allocated a display class on every
-  node (`SdfMeshIrradianceScene.Hierarchy.BuildNode`'s median sort, most of the
-  small-object garbage a meadow arrival made). Pass a struct comparer to the
+  into the method's, so a recursive builder allocates a display class on every
+  node (`SdfMeshIrradianceScene.Hierarchy.BuildNode`'s median sort was the
+  case). Pass a struct comparer to the
   generic span sort, or move the lambda into a method of its own. The struct
   comparer is fully free only on .NET 11: earlier runtimes boxed it on every
   sort call and compared through an interface
@@ -195,11 +197,9 @@ outside this contract and takes the references as written.
   build's workspace rather than letting it die young. `puck host allocations
   --pid` records and attributes one; the small objects decide how often the
   young generation is collected, so split a site's bytes by `AllocationKind`
-  before ranking it. The steady garbage in play came from work done per item on
-  a repeating path: a poll that spelled a path string per input every 50 ms, a
-  spatial grid that made a `List<int>` per cell for every floor the bake judged,
-  a diagnostic read that formatted thousands of lines to keep twelve, and a store
-  listing that joined a full path per file. A shared pool emptied whenever one
+  before ranking it. Steady garbage in play comes from work done per item on a
+  repeating path (a string spelled per input per poll, a list made per grid
+  cell, lines formatted only to be dropped). A shared pool emptied whenever one
   consumer finished (the bake trimmed the large array pool at every `Finish`,
   which a world in play reaches at each program change in each residency)
   allocates afresh what the next consumer rents; a pool the process account
@@ -244,9 +244,7 @@ outside this contract and takes the references as written.
   the caller's loop, not to the copy. `SpanHelpers.ZeroMemoryNative` under a
   method returning a large struct with references (`WorldBody.CaptureIntegrationResidue`)
   is the same skid: confirm such a share with an untraced reading before
-  cutting it. The debug world's scoped replay (the chess table's idle demo)
-  starts 60 s after boot, from tick 1800 at 30 Hz: a trace that ends before
-  then holds no scope hash. Per-frame costs that matter here come in
+  cutting it. Per-frame costs that matter here come in
   0.1-0.5 ms pieces; a scan of thousands of objects per call (a cache miss
   each) and a closure a method allocates on entry because one of its lambdas
   captures a parameter are the usual shapes.
@@ -262,8 +260,8 @@ outside this contract and takes the references as written.
   that replaces a LINQ pipeline may run eagerly and throw differently, and the
   internal callers are updated in the same change.
 - Record first-use work separately from warm tables, and distinguish allocated
-  bytes from retained pools or peak workspace. Use idle, serial runs; sampled
-  timings alone never establish an algorithmic or full-domain claim.
+  bytes from retained pools or peak workspace. Sampled timings alone never
+  establish an algorithmic or full-domain claim.
 - Keep identities structural on hot read paths: formatting a principal or a parsed
   channel just to check a public policy or compare a channel name creates garbage
   even when the check has no work to do. Format only when the policy or output
@@ -282,8 +280,8 @@ outside this contract and takes the references as written.
   Outside the existing harnesses, say which harness you built and why it
   measures the claim.
 - Record the runtime, build configuration, workload, and the counts or
-  disassembly behind a performance claim, plus the `puck bench` result when the
-  owner asked for a timing.
+  disassembly behind a performance claim, and file any timing it needs as a
+  measurement request.
 
 ## First-call latency and tiering
 
@@ -308,9 +306,9 @@ calls in a fresh process can run several times slower than its steady state.
   `WorldAddonMutationDecoder`'s vocabulary and JSON contracts before its first
   submitted write; this runs no guest and submits no mutation.
 - Check each hot method's tier with `DOTNET_JitDisasmSummary` in a scratch
-  process pinned to one CPU, and record first-call cost beside the steady state.
-  Pinning a harness to one CPU before it warms up starves the background tiering
-  thread, so warm up first.
+  process pinned to one CPU; a first-call cost beside the steady state is a
+  timing, so it goes in a measurement request. Pinning a harness to one CPU
+  before it warms up starves the background tiering thread, so warm up first.
 
 ## Route adjacent work
 
