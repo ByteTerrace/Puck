@@ -777,6 +777,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     private StateArena? m_guardArena;
     private long m_guardMoves;
     private ulong m_guardTick;
+    private bool m_guardRead;
     private bool m_guardClosed;
 
     // Whether a sweep's guard (CompiledGate.SweepGuard) reads closed for the binding in flight, so its gate reads closed
@@ -796,6 +797,19 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         if (!ReferenceEquals(objA: m_guardRule, objB: rule) || !ReferenceEquals(objA: m_guardArena, objB: arena) ||
             (m_guardMoves != moves) || (m_guardTick != tick) || !m_guardMember.Equals(other: member)) {
+            // The first binding under these inputs judges its own gate, so a member with one key (a sweep over a
+            // family of single-cell rows) never reads its guard beside its gate; the next binding reads the guard.
+            m_guardRule = rule;
+            m_guardArena = arena;
+            m_guardMoves = moves;
+            m_guardTick = tick;
+            m_guardMember = member;
+            m_guardRead = false;
+            m_guardClosed = false;
+
+            return false;
+        }
+        if (!m_guardRead) {
             var frame = new EvaluationFrame(reader: m_host);
 
             m_guardClosed = (RuleEvaluation.Decide(frame: ref frame, gate: guard) switch {
@@ -803,11 +817,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                 Verdict.Open or Verdict.Faulted => false,
                 _ => throw new System.Diagnostics.UnreachableException(),
             });
-            m_guardRule = rule;
-            m_guardArena = arena;
-            m_guardMoves = moves;
-            m_guardTick = tick;
-            m_guardMember = member;
+            m_guardRead = true;
         }
 
         return m_guardClosed;

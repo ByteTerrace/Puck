@@ -15,15 +15,15 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     /// <param name="keyFrom">The live key indirection, or <see langword="null"/> for a literal key.</param>
     /// <param name="valueKind">The row's own cell kind.</param>
     /// <param name="rowFrom">The live row, or <see langword="null"/> for a fixed row.</param>
-    /// <param name="positional">Whether the fixed row is one the arena stores by position, a lattice or a ring whose
-    /// every in-range position's decimal spelling the catalog interns, so an integer key reads the cell at that
-    /// position.</param>
+    /// <param name="positional">Whether the fixed row, or every row <paramref name="rowFrom"/> can select, is one the
+    /// arena stores by position, a lattice or a ring whose every in-range position's decimal spelling the catalog
+    /// interns, so an integer key reads the cell at that position in the row read.</param>
     public StateCellOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, CellKind valueKind, LiveRow? rowFrom = null, bool positional = false) : base(valueKind: valueKind) {
         Key = key;
         KeyFrom = keyFrom;
         RowFrom = rowFrom;
         RowOrdinal = rowOrdinal;
-        ReadsByPosition = (positional && (rowFrom is null) && (keyFrom is { } reference) && SpellsPosition(reference: in reference));
+        ReadsByPosition = (positional && (keyFrom is { } reference) && SpellsPosition(reference: in reference));
         m_addresses = OperandAddress.List(
             first: rowFrom?.Index,
             second: keyFrom,
@@ -77,15 +77,6 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     public override RuleWork Cost(IRuleCostContext context) => 1L;
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
-        if (ReadsByPosition) {
-            return RuleReads.ReadPosition(
-                frame: ref frame,
-                kind: ValueKind,
-                position: in keys[0],
-                rowOrdinal: RowOrdinal
-            );
-        }
-
         var next = 0;
         var ordinal = RowOrdinal;
 
@@ -93,7 +84,16 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
             if (!live.Select(each: (live.SelectsByBinding ? RuleReads.BoundOwnIndex(reader: frame.Reader) : null), index: in keys[next++]).TryNamed(value: out ordinal)) {
                 return Fact.Absent(kind: ValueKind);
             }
-        } else if ((KeyFrom is null) && Key.IsValid && (ordinal >= 0)) {
+        }
+        if (ReadsByPosition) {
+            return RuleReads.ReadPosition(
+                frame: ref frame,
+                kind: ValueKind,
+                position: in keys[next],
+                rowOrdinal: ordinal
+            );
+        }
+        if ((RowFrom is null) && (KeyFrom is null) && Key.IsValid && (ordinal >= 0)) {
             var time = frame.Time;
 
             return Fact.Finite(

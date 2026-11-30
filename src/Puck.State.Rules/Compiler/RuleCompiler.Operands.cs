@@ -689,6 +689,7 @@ public static partial class RuleCompiler {
                 operand: new StateCellOperand(
                     key: default,
                     keyFrom: dynamicKey,
+                    positional: EverySelectionPositional(context: context, live: live),
                     rowFrom: live,
                     rowOrdinal: -1,
                     valueKind: kind
@@ -737,6 +738,16 @@ public static partial class RuleCompiler {
                 valueKind: kind
             )
         );
+    }
+    // Whether every row a live row can select stores its cells by position (RuleCompileContext.CreateCellRead's
+    // test), so an integer key reads the cell at that position in whichever row the index selects.
+    private static bool EverySelectionPositional(RuleCompileContext context, LiveRow live) {
+        var candidates = new List<CellAccess>();
+
+        live.CollectRows(into: candidates, isSet: false);
+
+        return ((candidates.Count > 0) && candidates.TrueForAll(match: candidate => (context.FindRowAt(rowOrdinal: candidate.RowOrdinal) is { } row) &&
+            !row.HostOwned && (row.EffectiveDomain is StateDomain.CellsOf or StateDomain.Ring)));
     }
     // $phase:<row> — the row's own generation, the same value a PhaseGuard checks against it.
     private static ResolvedOperand ResolvePhaseOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, RuleCompileContext context) {
