@@ -29,6 +29,10 @@ public sealed partial class SdfWorldTables {
     // tables' signature and the lighting passes' signature fold it (UpdateTablesSignature).
     private long m_meshIrradianceRevision;
 
+    /// <summary>Gets the irradiance revision a view's signature folds: it moves with a publication of the volume that a
+    /// still view must render again to show, and stands through the publications of a history fill whose probes all stay
+    /// within the convergence bound, until the fill ends.</summary>
+    public long MeshIrradianceRevision => m_meshIrradianceRevision;
     /// <summary>Gets the device bytes of the irradiance table the views read: the probe service's feedback table, which
     /// the service's own bytes count (<see cref="SdfMeshProbeGpuWork.OwnedBytes"/>), so no total adds them again.</summary>
     public GpuMemoryBytes MeshIrradianceBufferBytes => new(DeviceLocal: m_meshIrradiance?.SizeBytes ?? 0, HostVisible: 0);
