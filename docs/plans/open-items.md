@@ -2324,6 +2324,57 @@ Next: fill the engine gaps first
    judge, which the tour's remaining reds and the Moth's shin groups share
    (below).
 
+- [high] **A hard-union crease between two curved shapes of one group contours
+  as a row of teeth, one a cell**, and this is what draws the Moth's pauldron
+  lips as a ragged, dashed seam. Her right pauldron's stored mesh (one group,
+  the three tiers in a plain union) has its worst audit clusters on the
+  cap/mid and mid/low creases (faces turned up to 173 degrees from the field,
+  13 folds, 13 flipped, 108 slivers), and the stretch of the cap's lip where
+  the lab's close capture draws its ink line in light dashes is the stretch
+  those clusters cover, with the line clean beside it. The teeth are at level
+  zero and grow with the collapse levels a close view draws (face normal p99
+  18.6 degrees at level 0, 41 at level 1, 53 at level 2). The cause is the
+  crease placement in `SdfDualContouring.Place`: a cell that sees both faces
+  puts its vertex on the crease only where every crossing's tangent plane
+  passes within `FeatureResidual` (a hundredth of a cell) of the point they
+  meet at, and a curved face's own planes miss it by the face's sag across
+  the cell (0.02 to 0.05 of a cell on the tiers, at 2 to 3.4 mm cells), so
+  the test passes in one cell and fails in the next; where it passes, the
+  meeting point can lie past `FeatureReach` (half a cell) and clamps; and a
+  concave crease is never handed to the cell that holds it (`ConvexCrease`).
+  A vertex left off the crease is then moved onto one face by the field
+  check, so the crease alternates between vertices on it and beside it.
+  Reproduce with two superellipsoids in one creation, `[0.238, 1.505, 0]`
+  turned 12 degrees about z, scale `[0.104, 0.064, 0.108]`, exponent 2.05,
+  and `[0.258, 1.452, 0]` turned 18 degrees, scale `[0.108, 0.054, 0.112]`,
+  exponent 2.15: `puck mesh preview --shading flat` along the crease shows the
+  teeth (CPU audit: 2 folds, 4 flipped, 117 slivers). Three placement changes
+  each failed over the Moth's 59 groups, CPU audit, against the base's 874
+  folds, 1057 flipped, 6042 slivers and 8164 faces over threshold: handing a
+  concave crease off as a convex one is (920, 1091, 5918, 8379); a residual of
+  a twentieth of a cell for every cell (999, 1113, 6719, 8183); the same only
+  for cells that see a crease (896, 1065, 5833, 7877). None clears the
+  reproduction's teeth, so the next rule is not a threshold: a crease vertex
+  placed from each face's planes as a curved patch (the point on both faces'
+  fitted surfaces, not their tangent planes' meeting point), or the union's
+  operands drawn as meshes of their own where they cross transversally, so the
+  depth test makes the crease exact. Check: the reproduction's flat preview and
+  its folds and flips, then `puck mesh audit --group pauldronCap-right` on a
+  device store (the CPU's crease normals differ from the device's, above).
+- [medium · unconfirmed] **A junction between two separately meshed parts can
+  draw a bristly fringe its geometry does not hold.** The Moth's collar top,
+  where the chest yoke (riding the torso's slot) meets the pauldron cap (riding
+  the upper arm's), draws a fringe of light dashes in the lab's close capture,
+  yet `puck mesh preview --level 0` and `--level 2` draw the junction as a clean
+  occluding edge. So what the GPU draws there differs from the geometry: each
+  draw takes its level apart (a pixel of error each), and the ink's edge
+  classes read each pixel's record ([ink](#ink)). The lead's close capture
+  with `world.detail 0`, with `world.toon off`, and in
+  `world.debug-view material-id` decides between the level, the ink and the
+  raster. The pale oval about her eyes matches the socket's own fillet (the
+  face's `SmoothSubtraction` of 12 mm times the head scale), which the preview
+  draws lighter than the face at every level: a pick of the band reads the
+  face's group if so, and it is then the head's look, not a junction.
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre
   axis requested at 0.1 mm. The cell count saturates to `int.MaxValue` and
   adding the final endpoint wraps. Check dimensions and their product before
@@ -3358,7 +3409,15 @@ and the standard's ink are built ([what is built](ink.md#what-is-built)).
   ([the neighbour pass](ink.md#the-neighbour-pass)): the two classes are told
   apart by the nearer surface's tangent plane alone. A look that weighs
   silhouettes and creases very differently shows a line that changes weight
-  along such a fold.
+  along such a fold. The same holds where one part's rounded edge sits nearly
+  flush on another (unconfirmed): the step between the two lies near the
+  occlusion test's reach, so the pairs along the edge flip between occlusion
+  and crease. The Moth's suit ink draws a silhouette at full width and a crease
+  at a quarter of it, and her chest tab's lower edge, clean as geometry at
+  levels 0 to 2 (`puck mesh preview --level`), draws in the lab's close capture
+  as flat runs with a lighter step every few pixels. A capture with
+  `world.toon off` beside the inked one decides it; the fix then weighs the
+  class by how far the step passes the reach instead of switching at it.
 
 - [low] The material cut now shares the contour's crease threshold. A chamfer
   whose faces meet between that threshold and the old one has not been looked

@@ -2234,7 +2234,12 @@ wrong. The contracts that bite most often:
   can reuse products before any boot.
 - **`puck mesh audit --world <file>` checks a bake without a GPU or a person
   looking**, against the CPU field; `--cpu` bakes offline so a contour or field
-  change shows with no boot. Run it before calling a bake change done.
+  change shows with no boot. Run it before calling a bake change done. A seam
+  where two parts meet is judged at the level a close view draws, not at level
+  zero: `puck mesh preview --level <n>` draws every group at that level, and
+  `mesh audit --level <n> --images <dir>` draws a group's worst clusters there.
+  A hard union of two curved shapes in one group contours its crease as teeth
+  ([mesh bake](references/mesh-bake.md#contouring)).
 
 ## Performance and cost
 
