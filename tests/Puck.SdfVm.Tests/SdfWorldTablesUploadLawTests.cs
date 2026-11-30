@@ -95,12 +95,13 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             UnifiedMemory: true
         );
 
-        // Fourteen per-frame tables; the draw records and shadow handoffs are staged. The other twelve (program,
-        // transforms, screen surfaces and mappings, volumes, decals, lights, occluders, sky, sky layers, frame-sampled
-        // and the field views' entries) each use one aperture buffer per ring slot, and a transform move copies nothing.
+        // Sixteen per-frame tables; the draw records and shadow handoffs are staged. The other fourteen (program,
+        // transforms, screen surfaces and mappings, volumes, decals, lights, the light grid, occluders, sky, sky layers,
+        // frame-sampled, the field views' entries and the pose table) each use one aperture buffer per ring slot, and a
+        // transform move copies nothing.
         using (var rig = new Rig(profile: discrete, slots: 40)) {
             rig.Warm();
-            Assert.Equal(expected: (12 * SdfWorldTables.FrameRingSize), actual: rig.Gpu.ApertureBuffers);
+            Assert.Equal(expected: (14 * SdfWorldTables.FrameRingSize), actual: rig.Gpu.ApertureBuffers);
             rig.Move(slot: 3);
             rig.Render(time: 0f);
             Assert.Equal(expected: 0, actual: rig.Gpu.UploadCopies);

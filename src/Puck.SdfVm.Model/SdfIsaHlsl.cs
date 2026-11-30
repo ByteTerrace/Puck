@@ -480,6 +480,11 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_MOST_CLUSTER_LEVELS", value: SdfMeshRecord.MostClusterLevels);
         declarations.Count(name: "SDF_MESH_BAND_WORD", value: SdfMeshRecord.BandWord);
         declarations.Count(name: "SDF_MESH_EDGE_KEY_WORD", value: SdfMeshRecord.EdgeKeyWord);
+        declarations.Section(title: "The posed vertices and their pose table (SdfMeshPosed).");
+        declarations.Count(name: "SDF_MESH_POSED_VERTEX_WORDS", value: SdfMeshPosed.VertexWords);
+        declarations.Bits(name: "SDF_MESH_UNPOSED", value: SdfMeshPosed.Unposed);
+        declarations.Count(name: "SDF_MESH_POSE_JOB_WORDS", value: SdfMeshPosed.JobWords);
+        declarations.Count(name: "SDF_MESH_POSE_GROUP_SIZE", value: SdfMeshPosed.GroupSize);
         declarations.Section(title: "The frame's sampled table (SdfFrameSampled): a handle with no entry, a displacement entry's header and its kinds, the reference height a height field's baked reference stands at, the table's header and a form band's words.");
         declarations.Bits(name: "SDF_FRAME_SAMPLED_NONE", value: SdfFrameSampled.None);
         declarations.Count(name: "SDF_FRAME_SAMPLED_HEADER_WORDS", value: SdfFrameSampled.HeaderWords);

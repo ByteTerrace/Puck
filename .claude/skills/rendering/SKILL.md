@@ -445,9 +445,12 @@ subsets, planar compaction, codec and uploads. Planar merge compares full tuples
 blend-zone vertex. Motion reseats must consider either used member.
 
 `frame/sdf-mesh-skin.hlsli` owns group-relative dual-quaternion blending, the first-owner hemisphere
-rule and the Jacobian normal correction. Current, previous and shadow positions share it.
-`sdfMeshWorldVertex` returns position and corrected normal together; `sdfMeshSurfaceNormal` resolves
-each triangle's vertices once. The CPU audit reuses Maths' `FixedRigidTransform` carrier; posed GPU
+rule and the Jacobian normal correction. The current pose runs once an upload, in the pose kernel
+(`sdf-mesh-pose.comp`, `SdfWorldTables.PosedVertices.cs`), which writes every skinned or displaced
+draw's world vertices into the posed vertices, one set a distinct pose overlay; previous positions
+(reprojection) still pose inline. `sdfMeshWorldVertex` returns position and corrected normal together,
+fetched from the view's pose set for a posed draw and placed inline for a rigid one, so a new reader of
+a vertex goes through it and never skins; `sdfMeshSurfaceNormal` resolves each triangle's vertices once. The CPU audit reuses Maths' `FixedRigidTransform` carrier; posed GPU
 arithmetic remains presentation float and cross-backend bit identity is not claimed.
 
 `puck mesh audit --cpu --world <source> --prototype <id>` prints blend-zone vertices, split-tuple
@@ -1130,7 +1133,9 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   to every skin member read (`sdfMeshSkinSlotsOf`), to the frame slot a draw rides
   (`sdfMeshPoseOf`, `sdfMeshPreviousPoseOf`, so the view poses the draw from the
   overlay row), and to a hit's shading frame
-  (`sdfMeshHitFrameSlot`, `sdfMeshSurfaceNormal`). Only a seat's own view carries
+  (`sdfMeshHitFrameSlot`, `sdfMeshSurfaceNormal`). The residency's upload poses a
+  posed draw's vertices once a distinct overlay (`SdfPoseOverlay.SetOf`), and the
+  pass block's `poseOverlay.w` names the set the view reads. Only a seat's own view carries
   one, for its guess layer (`WorldCreationInstances.GuessOverlay`); a new reader of
   a mesh vertex's or a hit's slot goes through `sdfViewPoseSlot`, or that view draws
   the shared pose there. A light anchored to a slot, a mirror's or portal's own

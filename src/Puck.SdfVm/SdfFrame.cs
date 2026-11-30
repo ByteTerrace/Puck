@@ -137,7 +137,74 @@ public readonly record struct SdfStampFade(int FirstSlot, int SlotCount, float O
 /// <param name="SlotCount">The number of slots the overlay replaces; zero disables it.</param>
 /// <param name="OverlaySlot">The first row of the overlay's range, which holds the replacement for
 /// <paramref name="FirstSlot"/> and the rows after it in order.</param>
-public readonly record struct SdfPoseOverlay(int FirstSlot, int SlotCount, int OverlaySlot);
+public readonly record struct SdfPoseOverlay(int FirstSlot, int SlotCount, int OverlaySlot) {
+    /// <summary>Returns the pose set a frame's view reads its posed draws' vertices from (<see cref="SdfMeshPosed"/>):
+    /// zero, the shared rows', for a view with no overlay, else one more than the place of its overlay among the distinct
+    /// overlays the views up to it carry. The residency's upload poses each set through its overlay
+    /// (<see cref="OverlayOf"/>), and the view's pass block names the set it reads, both from this.</summary>
+    /// <param name="views">The frame's views.</param>
+    /// <param name="view">The view's index among <paramref name="views"/>.</param>
+    /// <returns>The set.</returns>
+    public static int SetOf(IReadOnlyList<SdfViewSnapshot> views, int view) {
+        ArgumentNullException.ThrowIfNull(argument: views);
+
+        var overlay = views[view].PoseOverlay;
+
+        if (overlay.SlotCount <= 0) { return 0; }
+
+        var set = 0;
+
+        for (var index = 0; (index <= view); index++) {
+            if (FirstAt(views: views, index: index)) {
+                set++;
+                if (views[index].PoseOverlay == overlay) { return set; }
+            }
+        }
+
+        return set;
+    }
+    /// <summary>Returns how many pose sets a frame's views read: the shared rows' and one a distinct overlay.</summary>
+    /// <param name="views">The frame's views.</param>
+    /// <returns>The sets, at least one.</returns>
+    public static int SetCount(IReadOnlyList<SdfViewSnapshot> views) {
+        ArgumentNullException.ThrowIfNull(argument: views);
+
+        var sets = 1;
+
+        for (var index = 0; (index < views.Count); index++) {
+            if (FirstAt(views: views, index: index)) { sets++; }
+        }
+
+        return sets;
+    }
+    /// <summary>Returns the overlay a pose set is posed through: none for set zero, else the overlay of the first view that
+    /// reads the set (<see cref="SetOf"/>).</summary>
+    /// <param name="views">The frame's views.</param>
+    /// <param name="set">The set, below <see cref="SetCount"/>.</param>
+    /// <returns>The overlay, or the default, which replaces no slot.</returns>
+    public static SdfPoseOverlay OverlayOf(IReadOnlyList<SdfViewSnapshot> views, int set) {
+        ArgumentNullException.ThrowIfNull(argument: views);
+
+        var seen = 0;
+
+        for (var index = 0; ((index < views.Count) && (set > 0)); index++) {
+            if (FirstAt(views: views, index: index) && (++seen == set)) { return views[index].PoseOverlay; }
+        }
+
+        return default;
+    }
+    // Whether a view carries an overlay no view before it carries.
+    private static bool FirstAt(IReadOnlyList<SdfViewSnapshot> views, int index) {
+        var overlay = views[index].PoseOverlay;
+
+        if (overlay.SlotCount <= 0) { return false; }
+        for (var before = 0; (before < index); before++) {
+            if (views[before].PoseOverlay == overlay) { return false; }
+        }
+
+        return true;
+    }
+}
 /// <summary>One infinity layer's fitted sampling parameters and the render-graph image this consumer reads.</summary>
 /// <param name="Layer">The infinity layer's unique authored name.</param>
 /// <param name="Parameters">The sampling basis and rectangle fitted to this consumer. The sky retains the

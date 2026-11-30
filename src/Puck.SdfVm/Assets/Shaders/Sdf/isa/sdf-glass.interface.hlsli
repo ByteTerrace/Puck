@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-glass' (sha256/b21b98c3936555b0bc3839da60b0091c96e80b279cf7853794407e6611dac2b0). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-glass' (sha256/f88ab6c6517dcfb13426d38760c76cd3f23c9dc715bc9341f3df0404101022c0). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_GLASS
 #define PUCK_SHADER_INTERFACE_SDF_GLASS
 
@@ -143,6 +143,8 @@ struct SdfGlassFrame {
 [[vk::binding(25, 1)]] StructuredBuffer<SdfOccluder> sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb : register(t25, space1);
 #define sdfOccluders sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb
 [[vk::binding(26, 1)]] StructuredBuffer<uint> sdfLightGrid : register(t26, space1);
+[[vk::binding(27, 1)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t27, space1);
+[[vk::binding(28, 1)]] StructuredBuffer<uint2> sdfMeshPosed : register(t28, space1);
 
 // The Pass group: descriptor set 3, register space 3.
 struct SdfGlassPass {
@@ -232,8 +234,7 @@ struct SdfGlassPass {
     [[vk::offset(984)]] uint occluderCount;
     [[vk::offset(988)]] uint _pad988;
     [[vk::offset(992)]] uint4 occluderMask;
-    [[vk::offset(1008)]] uint3 poseOverlay;
-    [[vk::offset(1020)]] uint _pad1020;
+    [[vk::offset(1008)]] uint4 poseOverlay;
     [[vk::offset(1024)]] float4 previousView[6];
     [[vk::offset(1120)]] uint reflectionSteps;
     [[vk::offset(1124)]] uint screenCount;
@@ -281,8 +282,8 @@ struct SdfGlassPass {
     [[vk::offset(3500)]] uint _pad3500;
     [[vk::offset(3504)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa07D1AAE1 : register(b0, space3);
-#define passGroup passGroupIsa07D1AAE1
+[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa588D33FA : register(b0, space3);
+#define passGroup passGroupIsa588D33FA
 [[vk::binding(1, 3)]] Texture2D<float4> lit : register(t1, space3);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t3, space3);

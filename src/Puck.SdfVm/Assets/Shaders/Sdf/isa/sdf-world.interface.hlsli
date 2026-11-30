@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/d3c58037dce6245edbfd3bbe4570e79402607c759d3bd02e93d91924a340f59b). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/5694ba38cdd163d9c50f2fde29d23b196428d5564b84d5e7983c9902f78ae341). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -143,6 +143,8 @@ struct SdfWorldFrame {
 [[vk::binding(25, 1)]] StructuredBuffer<SdfOccluder> sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb : register(t25, space1);
 #define sdfOccluders sdfOccludersLayout1ee5b9129421340ef17acf996aed0e8e75902434e1e044ca975870520f7526fb
 [[vk::binding(26, 1)]] StructuredBuffer<uint> sdfLightGrid : register(t26, space1);
+[[vk::binding(27, 1)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t27, space1);
+[[vk::binding(28, 1)]] StructuredBuffer<uint2> sdfMeshPosed : register(t28, space1);
 
 // The Pass group: descriptor set 3, register space 3.
 struct SdfWorldPass {
@@ -229,8 +231,7 @@ struct SdfWorldPass {
     [[vk::offset(968)]] uint occluderCount;
     [[vk::offset(972)]] uint _pad972;
     [[vk::offset(976)]] uint4 occluderMask;
-    [[vk::offset(992)]] uint3 poseOverlay;
-    [[vk::offset(1004)]] uint _pad1004;
+    [[vk::offset(992)]] uint4 poseOverlay;
     [[vk::offset(1008)]] float4 previousView[6];
     [[vk::offset(1104)]] uint reflectionSteps;
     [[vk::offset(1108)]] uint screenCount;
@@ -278,8 +279,8 @@ struct SdfWorldPass {
     [[vk::offset(3484)]] uint _pad3484;
     [[vk::offset(3488)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa07D1AAE1 : register(b0, space3);
-#define passGroup passGroupIsa07D1AAE1
+[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa588D33FA : register(b0, space3);
+#define passGroup passGroupIsa588D33FA
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfVisibilityRecordsRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<float> reactivityRW : register(u3, space3);

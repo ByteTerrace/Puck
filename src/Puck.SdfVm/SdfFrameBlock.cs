@@ -21,7 +21,9 @@ namespace Puck.SdfVm;
 /// screens' face lights), or <see langword="null"/> for the frame's own.</param>
 /// <param name="ShadeDefaultReady">Whether the default program has a published straight-line permutation.</param>
 /// <param name="FrameLightCount">The count of the frame's own lights before face lights, or <see langword="null"/> for <c>frame.Lights.Count</c>.</param>
-public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, bool ShadeDefaultReady = false, uint? FrameLightCount = null);
+/// <param name="PosedVertices">The vertices one pose set of the posed vertices holds (<see cref="SdfWorldTables.PosedVertices"/>),
+/// which a view's set starts at that many times its set (<see cref="SdfPoseOverlay.SetOf"/>).</param>
+public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, bool ShadeDefaultReady = false, uint? FrameLightCount = null, uint PosedVertices = 0);
 /// <summary>
 /// Writes what one view's passes read of a frame into an <c>sdf.world</c> pass block: the world values, the view's camera,
 /// the frame's levers, its light count and shadow slots, and its curvature shading, each at the offset the generated
@@ -382,12 +384,14 @@ public static partial class SdfFrameBlock {
         WriteFlag(block: block, offset: GeometryOnly, value: quality.GeometryOnly);
         WriteSingle(block: block, offset: ScreenFidelity, value: Math.Clamp(max: 1f, min: 0f, value: snapshot.ScreenFidelity));
         WriteVector3(block: block, offset: StampFade, value: new System.Numerics.Vector3(x: snapshot.StampFade.FirstSlot, y: snapshot.StampFade.SlotCount, z: snapshot.StampFade.Opacity));
-        // A disabled overlay writes zeros, which no slot falls inside (sdfViewPoseSlot).
+        // A disabled overlay writes zeros, which no slot falls inside (sdfViewPoseSlot). The fourth word is the first vertex
+        // of the pose set the upload posed through the view's overlay (SdfMeshPosed).
         var overlay = ((snapshot.PoseOverlay.SlotCount > 0) ? snapshot.PoseOverlay : default);
 
         WriteUInt32(block: block, offset: PoseOverlay, value: ((uint)overlay.FirstSlot));
         WriteUInt32(block: block, offset: (PoseOverlay + sizeof(uint)), value: ((uint)overlay.SlotCount));
         WriteUInt32(block: block, offset: (PoseOverlay + (2 * sizeof(uint))), value: ((uint)overlay.OverlaySlot));
+        WriteUInt32(block: block, offset: (PoseOverlay + (3 * sizeof(uint))), value: (tables.PosedVertices * ((uint)SdfPoseOverlay.SetOf(views: frame.Views, view: view))));
     }
 
 

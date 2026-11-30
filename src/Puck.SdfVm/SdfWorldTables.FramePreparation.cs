@@ -223,8 +223,8 @@ public sealed partial class SdfWorldTables {
     public SdfViewExposures? ViewExposures { get; set; }
     /// <summary>Gets what every pass block of the latest packed frame takes from the tables: the bound screens, the
     /// instance-mask width, the mesh draws (the bound of the mesh hit door, zero on a frame <see cref="ForceHitBound"/>
-    /// armed), the debug view mode, the views' exposures, the field views and the lights the residency shades
-    /// (<see cref="Lights"/>).</summary>
+    /// armed), the debug view mode, the views' exposures, the field views, the lights the residency shades
+    /// (<see cref="Lights"/>) and the vertices a pose set holds (<see cref="PosedVertices"/>).</summary>
     public SdfPassValues PassValues => new(
         DebugMode: DebugMode,
         DebugOptions: DebugOptions,
@@ -234,6 +234,7 @@ public sealed partial class SdfWorldTables {
         InstanceMaskWordCount: InstanceMaskWordCount,
         Lights: m_shadedLights,
         MeshDraws: (m_hitBoundForced ? 0u : MeshDrawCount),
+        PosedVertices: m_posedVertices,
         ScreenCount: BoundScreenCount(),
         ShadeDefaultFirst: m_shadeDefaultFirst,
         ShadeDefaultReady: m_shadeDefaultReady
@@ -281,8 +282,9 @@ public sealed partial class SdfWorldTables {
     /// <param name="frame">The frame.</param>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
     /// <exception cref="ObjectDisposedException">The tables are disposed.</exception>
-    /// <exception cref="ArgumentException">The frame has no view, supplies fewer dynamic transforms than the program
-    /// requires, or a far distance that is not finite and positive.</exception>
+    /// <exception cref="ArgumentException">The frame has no view, its views carry more distinct pose overlays than
+    /// <see cref="MostPoseSets"/> sets hold, it supplies fewer dynamic transforms than the program requires, or a far
+    /// distance that is not finite and positive.</exception>
     public void Pack(SdfFrame frame) {
         ArgumentNullException.ThrowIfNull(frame);
         ObjectDisposedException.ThrowIf(
@@ -294,6 +296,12 @@ public sealed partial class SdfWorldTables {
         if (frame.Views.Count == 0) {
             throw new ArgumentException(
                 message: "A frame renders at least one view.",
+                paramName: nameof(frame)
+            );
+        }
+        if (SdfPoseOverlay.SetCount(views: frame.Views) > MostPoseSets) {
+            throw new ArgumentException(
+                message: $"A frame's views carry at most {MostPoseSets - 1} distinct pose overlays.",
                 paramName: nameof(frame)
             );
         }

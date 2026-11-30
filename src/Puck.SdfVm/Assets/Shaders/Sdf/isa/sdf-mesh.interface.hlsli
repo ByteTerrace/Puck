@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/8490d0bc6d5075222dcf708d5e5a5f9b12ed1524c256766484d59270d4027499). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/85268a5825c37ad32632e7805b7b325e5f498c2c4a93cea1db11541e6f744b44). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -87,8 +87,7 @@ struct SdfMeshPass {
     [[vk::offset(968)]] uint occluderCount;
     [[vk::offset(972)]] uint _pad972;
     [[vk::offset(976)]] uint4 occluderMask;
-    [[vk::offset(992)]] uint3 poseOverlay;
-    [[vk::offset(1004)]] uint _pad1004;
+    [[vk::offset(992)]] uint4 poseOverlay;
     [[vk::offset(1008)]] float4 previousView[6];
     [[vk::offset(1104)]] uint reflectionSteps;
     [[vk::offset(1108)]] uint screenCount;
@@ -154,6 +153,9 @@ struct SdfMeshPass {
 [[vk::binding(15, 3)]] StructuredBuffer<uint> sdfMeshIndirectCommands : register(t15, space3);
 [[vk::binding(16, 3)]] StructuredBuffer<uint4> sdfWords : register(t16, space3);
 [[vk::binding(17, 3)]] StructuredBuffer<uint> sdfMeshDraws : register(t17, space3);
+[[vk::binding(18, 3)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t18, space3);
+[[vk::binding(19, 3)]] StructuredBuffer<uint2> sdfMeshPosed : register(t19, space3);
+[[vk::binding(20, 3)]] RWStructuredBuffer<uint2> sdfMeshPosedRW : register(u20, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfMeshPushedIndex {
