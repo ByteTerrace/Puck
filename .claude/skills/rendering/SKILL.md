@@ -1310,11 +1310,15 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   automatic exposure meters the view's own composite output a few frames late
   (`SdfExposure.Meter`), so a debug view meters nothing and holds; pin the
   exposure for any before/after comparison. A view never assumes the open sky for
-  its air: until a camera sample of its current shot arrives (before its first, and
-  after a cut) its `airLight` is zero, so the fog and haze in-scatter no sky, while
-  the last sample's light holds across the cut for surfaces no probe answers, as the
-  exposure holds. Only before a view's first sample ever do those surfaces read the
-  open sky. `camera=none` or `held` names its `wait=`, and `air=` the share the
+  its air: before its first camera sample its `airLight` is zero, so the fog and
+  haze in-scatter no sky, and only then do surfaces no probe answers read the open
+  sky. The camera sample lights the whole view at once (its air and every
+  unanswered surface), so a reader takes only a whole answer: its corners read every
+  written probe whatever epoch it was relit under, as the views do
+  (`sdfMeshIrradianceWritten`), and across a cut a view keeps its last sample, as
+  the exposure keeps its EV, until the device answers the cut, then eases to it; the
+  frame thread's trace (`TrySampleCamera`'s `holding`) seeds only a view with no
+  sample. `camera=none` or `held` names its `wait=`, and `air=` the share the
   composite applies ([mesh GI](references/mesh-gi.md)).
 - **A view stores its light at a scale near its exposure** (the pass block's
   `lightScale`, `SdfPhotometry.StoredLightScale`, a power of two kept within
@@ -1683,6 +1687,16 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   below it (`WorldRenderSettings.Ceiling`, through `DressResolution`). With no
   table a nested view gives up nothing else, so a portal is lit as the room
   behind it.
+- **A live render-scale change moves the grid, not the graph.** A view's storage
+  is allocated at the largest ceiling it asked since its fragment last changed
+  (`SdfWorldPasses`' `Entry.Ceiling`, which the extent's revision and the temporal
+  epoch read), and falls to a lower ceiling only once that has stood
+  `AllocationShrinkFrames` frames; below it the ceiling and a pin move the grid as
+  dynamic resolution does. Only a ceiling raised past the allocation, or one that
+  moves a view that does not reconstruct over time across native (its fragment
+  changes), rebuilds. A grid change still costs every view's probe lookup its
+  history (`sdfProbeHistoryReads` needs the preceding render's grid), so each cell
+  gathers afresh that frame.
 - **A settled capture cannot show what changes between frames.** Flicker
   (jitter moiré on a screen, a still scene whose pixels change), ghosting and
   trails show only in a presented capture (`FrameCaptureMode.Presented`:

@@ -391,7 +391,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         return new SdfTemporalEpoch(
             Binding: entry.Bindings,
-            Ceiling: snapshot.RenderScale,
+            // The ceiling the graph is allocated at: a ceiling asked below it moves the grid, which keeps history as the
+            // dynamic resolution's grid does (SdfTemporalHistory.Prepare).
+            Ceiling: ((float)entry.AllocatedCeiling),
             Cut: snapshot.CutRevision,
             Debug: (DebugViewModes.PreservesScene(mode: debug) ? 0 : debug),
             Enabled: (temporal || (entry.Convergence is { IsActive: true })),
