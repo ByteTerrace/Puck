@@ -749,7 +749,7 @@ public sealed partial class WorldPopulation {
         definition: definition,
         placement: placement
     ) is { } kitName)
-        ? ResolveRowIndex(
+        ? ResolveRowIndex<WorldKit, byte>(
             name: kitName,
             nameOf: KitRowName,
             rows: definition.Kits

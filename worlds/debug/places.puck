@@ -109,8 +109,9 @@ let galleryPlaces = concat(
     }
     // The board game room: level 2's south gallery and the wing that projects over the forecourt.
     storeyPlace("board-room", wingLevel, wingWest, galleryEast, (wingSouth + galleryWall), naveSouth)
-    // The climbing wall (gallery/climbing-wall.puck): the column of the nave over its pad and up its face to the ledge,
-    // and its top, the ledge over the frame on the east walkway, which a climb reaches only by its mantle.
+    // The climbing wall (gallery/climbing-wall.puck): the column of the nave over its pad and up its face to the
+    // ceiling, and its top, the last three metres before the face under the ceiling, where a body's feet stand only
+    // once it has climbed the hall's whole height.
     {
       id: "climbing-wall"
       at [(((climbWallFace - climbWallPad.depth) + galleryEast) / 2), ((galleryFloor[0] + climbWallTop) / 2), climbWallZ]
@@ -120,14 +121,7 @@ let galleryPlaces = concat(
         (climbWallPad.width / 2)
       ]
     }
-    storeyPlace(
-      "climbing-wall-top",
-      climbWallLevel,
-      climbWallFace,
-      galleryEast,
-      (climbWallZ - climbWallFrameHalf),
-      (climbWallZ + climbWallFrameHalf)
-    )
+    { id: "climbing-wall-top", at [(climbWallFace - 0.6), (climbWallTop - 1.5), climbWallZ], half [0.6, 1.5, climbWallFrameHalf] }
   ],
   // Each gallery level whole, and the north lift's landing before its door on it.
   map(

@@ -259,7 +259,7 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
     // The fixed-point derived tables — recompiled in place by Rebuild when a sim-affecting section mutates (a live kit
     // tune, motion/producer retune, seat-kit or assignment change), so they are no longer readonly.
     private FixedMotionDefaults m_fixedMotion;
-    private byte[]? m_lookAssignmentRows;
+    private ushort[]? m_lookAssignmentRows;
     // The compiled population.reconnectGraceSeconds (see WorldDefinition.PopulationReconnectGraceTicks' own
     // remarks) — how long a disconnected body stays PARKED before ReclaimExpiredParks tears it down, or NEVER (a
     // positive authored grace compiled against simulation.rateHz 0 has no tick mapping — see CompiledTickDuration).
@@ -557,7 +557,7 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
         public required byte KitIndex { get; set; }
         // The resolved LOOK row index (PRESENTATION-ONLY; carried out on the snapshot). Reassigned by ResolveLookIndices
         // on construction and on every Rebuild.
-        public byte LookIndex { get; set; }
+        public ushort LookIndex { get; set; }
 
         // The kit and look rows this body's own cell of an assignment selector picks, or -1 where none does. They
         // outrank KitIndex/LookIndex and the seat kit, and are derived from state (ResolveSelections). An inactive

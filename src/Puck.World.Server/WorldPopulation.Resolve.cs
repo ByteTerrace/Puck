@@ -497,7 +497,7 @@ public sealed partial class WorldPopulation {
     }
     // The look row an inhabited placement's bodies wear: its Inhabit.Look when it names an authored look, else the
     // implicit index-derived look (the client renders the creation stamp from the placement's own PrototypeId regardless).
-    private byte ResolveInhabitLook(WorldPlacement placement) {
+    private ushort ResolveInhabitLook(WorldPlacement placement) {
         if (
             (placement.Inhabit?.Look is { Length: > 0 } lookName) &&
             (ResolveLookOrNull(name: lookName) is { } lookIndex)
@@ -548,13 +548,13 @@ public sealed partial class WorldPopulation {
             : m_entries[index].KitIndex
         )
     );
-    private byte? ResolveKitOrNull(string name) => ResolveRowIndex(
+    private byte? ResolveKitOrNull(string name) => ResolveRowIndex<WorldKit, byte>(
         name: name,
         nameOf: KitRowName,
         rows: m_kitRows
     );
     // The look row index a kebab name resolves to. The validator gates unknown names at startup / apply.
-    private byte ResolveLook(string name) => (ResolveLookOrNull(name: name)
+    private ushort ResolveLook(string name) => (ResolveLookOrNull(name: name)
         ?? throw new InvalidOperationException(message: $"No look row named '{name}' in the world definition."));
     // Resolve every entry's LookIndex from the definition's authored sequence and row view.
     private void ResolveLookIndices(WorldDefinition definition) {
@@ -572,33 +572,35 @@ public sealed partial class WorldPopulation {
             );
         }
     }
-    private byte? ResolveLookOrNull(string name) => ResolveRowIndex(
+    private ushort? ResolveLookOrNull(string name) => ResolveRowIndex<WorldLook, ushort>(
         name: name,
         nameOf: LookRowName,
         rows: m_lookRows
     );
     // The one ordinal name search every named row table resolves through, so a kit lookup and a look lookup can never
-    // disagree on what "the same name" means. Cached nameOf delegates keep the call allocation-free.
-    private static byte? ResolveRowIndex<TRow>(IReadOnlyList<TRow> rows, string name, Func<TRow, string> nameOf) {
+    // disagree on what "the same name" means. Cached nameOf delegates keep the call allocation-free. The row's place
+    // is answered as the index a body carries, one byte for a kit and sixteen bits for a look, which the validator's
+    // bounds on the two tables keep exact (WorldDefinitionRows.MaxKitRows, MaxLookRows).
+    private static TIndex? ResolveRowIndex<TRow, TIndex>(IReadOnlyList<TRow> rows, string name, Func<TRow, string> nameOf) where TIndex : struct, System.Numerics.INumberBase<TIndex> {
         for (var row = 0; (row < rows.Count); row++) {
             if (string.Equals(
                 a: nameOf(arg: rows[row]),
                 b: name,
                 comparisonType: StringComparison.Ordinal
             )) {
-                return ((byte)row);
+                return TIndex.CreateChecked(value: row);
             }
         }
 
         return null;
     }
     // An authored row view resolved to table indices. Empty means every declared row in declaration order.
-    private static byte[]? ResolveRows(WorldRowAssignment assignment, Func<string, byte> resolve) {
+    private static TIndex[]? ResolveRows<TIndex>(WorldRowAssignment assignment, Func<string, TIndex> resolve) {
         if (assignment.Rows.Count == 0) {
             return null;
         }
 
-        var table = new byte[assignment.Rows.Count];
+        var table = new TIndex[assignment.Rows.Count];
 
         for (var entry = 0; (entry < table.Length); entry++) {
             table[entry] = resolve(arg: assignment.Rows[entry]);
@@ -606,7 +608,7 @@ public sealed partial class WorldPopulation {
 
         return table;
     }
-    private static byte SelectRow(int index, WorldRowAssignment assignment, byte[]? rows, int rowCount) {
+    private static TIndex SelectRow<TIndex>(int index, WorldRowAssignment assignment, TIndex[]? rows, int rowCount) where TIndex : struct, System.Numerics.INumberBase<TIndex> {
         var sourceCount = (rows?.Length ?? rowCount);
         var selected = WorldSequenceSampling.Bucket(
             sequence: assignment.Sequence,
@@ -615,7 +617,7 @@ public sealed partial class WorldPopulation {
         );
 
         return ((rows is null)
-            ? (byte)selected
+            ? TIndex.CreateChecked(value: selected)
             : rows[selected]
         );
     }

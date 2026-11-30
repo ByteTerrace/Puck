@@ -33,10 +33,12 @@ public static class MeshReplayBakeCommand {
         var gradientOption = new Option<float>(name: "--gradient-tolerance") { DefaultValueFactory = static _ => 0.05f, Description = "The largest distance between the device's and the CPU's unit gradient directions that matches." };
         var validationOption = new Option<bool>(name: "--validation") { Description = "Runs the device under the Khronos validation layer, its messages on standard error." };
         var latticesOption = new Option<bool>(name: "--lattices") { Description = "Also prints each compared lattice's mismatches." };
+        var samplesOption = new Option<string?>(name: "--samples-out") { Description = "Writes the last replay's samples to this file, raw, in the capture's layout, for comparing two runs of a module that no longer computes the captured field (a reduced one)." };
+        var poisonOption = new Option<string?>(name: "--poison") { Description = "Follows every buffer the kernel reads with a megabyte of this 32-bit word (hex, such as 7fc00000), past its bound range, and also runs each repeat unpoisoned: a sample that differs between the two read past a binding's end." };
         var command = new Command(
             description: "Runs the gradient bake kernel on a captured batch on a headless Vulkan device and compares every sample with the CPU's answer and with the World device's samples. Exit 0 all matched, 1 a mismatch, 2 an error.",
             name: "replay-bake"
-        ) { captureArgument, kernelOption, repeatOption, distanceOption, gradientOption, validationOption, latticesOption };
+        ) { captureArgument, kernelOption, repeatOption, distanceOption, gradientOption, validationOption, latticesOption, poisonOption, samplesOption };
 
         command.SetAction(action: parseResult => Run(
             capturePath: parseResult.GetValue(argument: captureArgument)!,
@@ -44,6 +46,8 @@ public static class MeshReplayBakeCommand {
             gradientTolerance: parseResult.GetValue(option: gradientOption),
             kernelPath: parseResult.GetValue(option: kernelOption),
             lattices: parseResult.GetValue(option: latticesOption),
+            poison: parseResult.GetValue(option: poisonOption),
+            samplesOut: parseResult.GetValue(option: samplesOption),
             repeat: parseResult.GetValue(option: repeatOption),
             validation: parseResult.GetValue(option: validationOption)
         ));
@@ -51,10 +55,20 @@ public static class MeshReplayBakeCommand {
         return command;
     }
 
-    private static int Run(string capturePath, string? kernelPath, int repeat, float distanceTolerance, float gradientTolerance, bool validation, bool lattices) {
+    private static int Run(string capturePath, string? kernelPath, int repeat, float distanceTolerance, float gradientTolerance, bool validation, bool lattices, string? poison, string? samplesOut) {
         if (repeat < 1) {
             Console.Error.WriteLine(value: $"{Verb}: --repeat is at least 1.");
             return 2;
+        }
+
+        uint? poisonWord = null;
+
+        if (poison is not null) {
+            if (!uint.TryParse(s: poison, style: NumberStyles.HexNumber, provider: CultureInfo.InvariantCulture, result: out var parsed)) {
+                Console.Error.WriteLine(value: $"{Verb}: --poison is a hex 32-bit word, such as 7fc00000.");
+                return 2;
+            }
+            poisonWord = parsed;
         }
 
         var kernel = Path.GetFullPath(path: (kernelPath ?? Path.Combine(path1: SdfKernelSet.PassesDirectory(tree: SdfKernelSet.DeployedTree), path2: "sdf-mesh-bake-gradient.comp.spv")));
@@ -98,7 +112,16 @@ public static class MeshReplayBakeCommand {
                 var comparison = SdfMeshBakeReplay.Compare(capture: capture, distanceTolerance: distanceTolerance, gradientTolerance: gradientTolerance, samples: samples);
 
                 mismatched |= (comparison.Mismatched != 0);
+                if (samplesOut is not null) { File.WriteAllBytes(bytes: samples, path: samplesOut); }
                 Console.Out.WriteLine(value: Describe(label: $"replay {run + 1}", comparison: comparison, differing: Differing(capture: capture, left: samples, right: worldSamples), lattices: lattices));
+                if (poisonWord is { } word) {
+                    var poisoned = SdfMeshBakeReplay.Run(bytecode: bytecode, capture: capture, poison: word, services: device.Services);
+                    var poisonedComparison = SdfMeshBakeReplay.Compare(capture: capture, distanceTolerance: distanceTolerance, gradientTolerance: gradientTolerance, samples: poisoned);
+
+                    mismatched |= (poisonedComparison.Mismatched != 0);
+                    Console.Out.WriteLine(value: Describe(label: $"poisoned {run + 1}", comparison: poisonedComparison, differing: Differing(capture: capture, left: poisoned, right: worldSamples), lattices: lattices)
+                        + string.Create(provider: CultureInfo.InvariantCulture, handler: $" words-differing-from-unpoisoned={Differing(capture: capture, left: poisoned, right: samples)}"));
+                }
             }
 
             return (mismatched ? 1 : 0);

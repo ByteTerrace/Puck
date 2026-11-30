@@ -269,6 +269,12 @@ public static class WorldDefinitionRows {
         name: name,
         rows: rows
     );
+    /// <summary>The most kit rows a world declares: a body carries its kit row's index in one byte, on the snapshot and
+    /// in the population.</summary>
+    public const int MaxKitRows = (byte.MaxValue + 1);
+    /// <summary>The most look rows a world declares: a body carries its look row's index in sixteen bits, on the
+    /// snapshot and in the population.</summary>
+    public const int MaxLookRows = (ushort.MaxValue + 1);
     /// <summary>Resolves an entity's look row: <paramref name="rows"/> indexed at <paramref name="index"/>, or the
     /// implicit single catalog look (<see cref="WorldLook.Implicit"/>) when the world authors no <c>looks</c>
     /// section, or for an index no declared row covers.</summary>

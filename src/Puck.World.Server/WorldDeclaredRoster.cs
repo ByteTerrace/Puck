@@ -10,7 +10,7 @@ namespace Puck.World.Server;
 /// what it draws from the roster only when the roster it sees changed, never on an ordinary tick.</summary>
 internal sealed class WorldDeclaredRoster {
     // The declared fields of one delivered body, in delivery order.
-    internal readonly record struct Declared(int Index, bool Active, int Generation, Vector3 BodyColor, byte Kit, byte Look, string? PlacementId) {
+    internal readonly record struct Declared(int Index, bool Active, int Generation, Vector3 BodyColor, byte Kit, ushort Look, string? PlacementId) {
         public static Declared Of(in EntitySnapshot entry) => new(Active: entry.Active, BodyColor: entry.BodyColor, Generation: entry.Generation, Index: entry.Index, Kit: entry.Kit, Look: entry.Look, PlacementId: entry.PlacementId);
     }
 

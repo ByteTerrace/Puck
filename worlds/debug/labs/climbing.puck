@@ -6,12 +6,14 @@
 //   middle   the rope net panel: the gallery's (gallery/shell.puck), a toy-lattice frame whose net is the standard's
 //            rope net (architecture.puck's `latticeNet`), in the `climb-net-slot` placement
 //   east     the climbing wall: the gallery's (gallery/climbing-wall.puck), the standard's wall kit
-//            (worlds/standard/climbing.puck) with its routes (gallery/climbing-routes.puck): a face as tall as the
-//            hall's from level 0's floor to level 3's, its frame and ledge, holds and pad, and a landing past the
-//            ledge standing as level 3's floor does
+//            (worlds/standard/climbing.puck) with its routes (gallery/climbing-routes.puck), as far up as a ledge the
+//            height of the gallery's level 3 over level 0: its face, its frame and coping, holds and pad, and a
+//            landing past the ledge. The hall's wall runs on to its ceiling and has no ledge; the lab keeps one so a
+//            climb here ends in the climb's mantle
 //
-// The routes `climb-wall` and `climb-net` play the two climbs as a player makes them, the same routes the gallery's
-// benchmark plays (benchmark-route.puck), and ../climbing-wall-tests.puck and ../net-tests.puck run them here.
+// The routes `climb-wall` and `climb-net` play the two climbs as a player makes them, as the debug world's benchmark
+// plays the gallery's wall and net (benchmark-route.puck), and ../climbing-wall-tests.puck and ../net-tests.puck run
+// them here.
 // Boot it with `--world worlds/debug/labs/climbing.puck`; the gallery's lab wing reaches it through its door
 // `lab-climbing`, and the `arrival` frame behind the seat leads back there.
 
@@ -124,9 +126,9 @@ prototypes {
       climbingFace(
         base: 0,
         width: climbWallWidth,
-        height: climbWallFaceHeight,
+        height: climbLabFaceHeight,
         columns: climbFacets.columns,
-        rows: climbFacets.rows,
+        rows: climbFacetRows(climbLabFaceHeight),
         relief: climbFacets.relief,
         tilt: climbFacets.tilt,
         thickness: climbWallThickness,
@@ -144,7 +146,8 @@ prototypes {
         width: climbWallWidth,
         height: climbLabTop,
         depth: climbWallDepth,
-        coping: climbWallCoping,
+        cheek: climbWallCheek,
+        coping: climbLabCoping,
         thickness: climbWallThickness
       )
     }
@@ -247,14 +250,14 @@ placements {
     position [climbLabWallX, 0, (climbFaceZ + climbWallDepth)]
     solid
   }
-  for (volume, n) in climbVolumes {
+  for (volume, n) in climbVolumesTo(climbLabFaceHeight) {
     placement $"climb-wall-volume-{n}" {
       prototype: $"climb-wall-volume-{volume.tone}"
       position: (climbLabAt(volume.at[0], volume.at[1]) - [0, 0, climbHoldSeat])
       scale: volume.size
     }
   }
-  for (hold, n) in climbHolds {
+  for (hold, n) in climbHoldsTo(climbLabFaceHeight) {
     placement $"climb-wall-hold-{n}" {
       prototype: $"climb-wall-{hold.family}-{hold.kind}"
       position: (climbLabAt(hold.at[0], hold.at[1]) - [0, 0, (climbHoldSeat + climbStandOff(hold.at))])
