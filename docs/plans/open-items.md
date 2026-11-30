@@ -243,15 +243,21 @@ that moves often belongs at render time, not in a re-meshed bake.
 
 **The Moth's suits are being rebuilt as a module system** (the owner's ruling): a suit is composed from components (chassis, head, chest, legs, jetpack, each its own file under `worlds/debug/avatars/moth/suits/`), and it replaces the prototype suits in `suits.puck` entirely; the old mech and scout carry no weight. The bell suit (Suit B) and the head's eye fix (the eye white and its opening no longer move, so blinks and swaps start no operand bakes) were built in the prototype and are ported into the module system, not dropped, when the module branch merges.
 
-**Engine flaws seen this round, all open:** a lighting rebuild is shown while
-in progress (the whole ground brightens and turns bluer for two frames on a
-suit swap with the sky unchanged; the live-scale floor shift and the camera-cut
-flash are the same class); the whole scene brightens and fades back over about
-four frames after a camera reframe; the gallery entrance's haze, the blocky
-reflection inside its doorway and a floating black blob seen through it; a
-shimmer around both glass lifts seen from the tree; live scale still drops a
-frame of 70 to 100 ms on each change because indirect light and shadow
-cascades are world-space.
+**Engine flaws seen this round, still open:** the gallery entrance's haze, the
+blocky reflection inside its doorway and a floating black blob seen through
+it; a shimmer around both glass lifts seen from the tree, unnamed: if a
+presented burst from the tree with `world.temporal off` shows it gone, it is
+the resolve's eight-frame window at the lifts' thin glass silhouettes (each
+jitter phase covers other pixels of glass and of what stands behind), and
+otherwise the glass lookup, whose interfaces past the nearest gather afresh at
+each frame's jittered receiver; the views reading the irradiance volume's
+relights before they finish ([illumination](illumination.md#after-the-gpu-trace)
+owes the published table); and a live render-scale change still costs every
+view's probe lookup its history, since `sdfProbeHistoryReads` reads the
+preceding render's entries only at an equal grid, so each cell gathers afresh
+in the frame after any grid change, a likely share of the 70 to 100 ms frame
+(unmeasured) and of the floor's shift. The probe histories are moving to one
+world-space cache a residency, which ends the grid's part.
 
 **Continuity across a program restart (open, unmerged work on `codex/restart-continuity`).** A suit swap or a reload is a program change, and the frames after it can draw less than the frame before: on main the Moth lab's look-stage walls vanish for a frame or two about 1.2 s after a swap, when the leaving form retires and the program recomposes. Static groups are keyed by `-(first instance + 1)`, so a change in the worn creation's instance count shifts every later selector, and the restart paired old and new groups by selector. The branch pairs by geometry and holds a stand-in until a tier at least as fine lands. Its first form kept the walls but drew stand-ins through the new group's material table (walls orange, floor teal, skin purple for 3-10 ticks); requiring equal materials and the same surface then left groups with no stand-in at all (bell to mech blanked the walls and the body for 2 frames) while one mis-coloured case remained. Neither form is mergeable. The design the review pointed to: a stand-in keeps drawing the old group's mesh through the old group's own material table until the new group's product lands, so continuity never depends on the new group's table. The review evidence is in the branch's and the partner's reports; a coarse box on the first bake after a reload did not reproduce there.
 

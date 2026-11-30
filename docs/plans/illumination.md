@@ -1080,11 +1080,46 @@ method. In the debug world, lowering the skylight blinds moves the shadow's
 edge correctly. Keep a field method only where it beats triangles inside the
 one tracer; otherwise the field stays the bake-time judge.
 
-**A moved window published slot by slot.** `SdfMeshIrradiance.Publish` makes
-completed cells available during a refill. The gather checks the slot's world
-coordinates and tries a measured parent for the missing share. A view whose
-camera sample is still pending after a cut reads its authored sky. Measure the
-first published light and `world.iteration`'s `lit=` stage after a teleport.
+**Readers see whole lighting, never a rebuild in progress.** A reader of the
+lighting (a view's surfaces, its air and the light of surfaces no probe
+answers) shows a state the lighting has finished, and keeps the one before
+until the next is ready. Built for the camera sample, which lights the whole
+view at once (its air's in-scatter and every unanswered surface): its corners
+read every written probe whatever epoch it was relit under, as the views do
+(`sdfMeshIrradianceWritten`, and `SdfMeshIrradiance.TrySampleCamera` on the
+CPU), so a lighting jump no longer drops it to the camera's own trace for the
+frames before the probes about the camera are relit; and on a device, a view
+that holds a sample keeps it across a cut until the device answers the cut
+(`TrySampleCamera`'s `holding`, which `SdfViewExposures.SampleCamera` passes),
+then eases to it at the exposure's rate. The frame thread's trace, which reads
+none of the device's bounce, seeds only a view with no sample of its own or a
+volume whose device has not answered yet.
+
+Owed, the volume's own publication. The views read the probe service's
+feedback table, which every batch commit writes into before the publication
+that names it (`SdfWorldTables.PublishMeshIrradiance`), so a relight that takes
+several batches shows partway: after an epoch jump a seen probe's first relight
+reads no bounce, and the views show it bounce-free until its `JumpRelights`
+land; after a window move the entering cells read their coarser parents until
+the worker relights them (the device's refill lists no cell,
+`SdfMeshIrradiance.RefillRound`). The structural answer is a published table
+apart from the working one: the World sets bind a table only a publication
+writes, by copying the slots a whole publication changed from the feedback in
+the residency's upload, and the feedback, which the relights read and commit
+into, is bound by no World set. A publication is whole when no seen probe owes
+the views a relight after a jump (`OwesSeenRelight`) and a moved window's seen
+cells hold measured probes. The invariant, that a view reads only published
+slots, is enforced if the table the World sets bind is a type only the
+publication writes and the commit records into the other. Price it first: a
+second table is the volume's whole size again per lighting residency (247 words
+a probe, `SdfMeshIrradianceProbe.ProbeWords`, over the windows
+`SdfMeshIrradiance.LevelsOf` lays out: about 73 MB at High), of which
+the views read the light words and the surface map, so a published copy of the
+light words alone is a fraction of that if the gather reads the surface map
+from the feedback, whose retrace already keeps its measurement until it lands.
+Check: through a lamp switched in the light lab and a teleport in the gallery,
+a presented burst shows each seen surface step once to its new light, never to
+a bounce-free or coarser one first.
 
 **Hardware ray query, one kernel with two traversals (built; its reading is
 owed).** The probe trace, the relight and the camera sample each have one body

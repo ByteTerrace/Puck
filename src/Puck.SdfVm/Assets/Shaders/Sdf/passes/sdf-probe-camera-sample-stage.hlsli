@@ -21,7 +21,10 @@ float3 cameraSampleNormal(uint axis) {
     return normal;
 }
 // KEEP IN SYNC with SdfMeshIrradiance.TrySampleCamera: eight unobstructed fine probes, otherwise a sample at the camera itself,
-// closed over the hits no probe answers (CloseCameraSample). The answer is the
+// closed over the hits no probe answers (CloseCameraSample). The corners are read as the views read them, whatever epoch
+// each was relit under (sdfMeshIrradianceWritten): the sample is a reader of the published light, never written into the
+// volume, so after a lighting jump it keeps the light the probes about the camera last measured until their relights
+// land, as the surfaces the views shade do, instead of falling to its own trace for the frames between. The answer is the
 // light the sample receives along each axis, RGB (SdfMeshProbeRelight.CameraSampleOutputWords), then its sky visibility and
 // its flags.
 [numthreads(SDF_PROBE_GROUP_SIZE, 1, 1)]
@@ -49,7 +52,7 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         cell += high;
         uint address = (sdfMeshIrradianceBase(level) + sdfMeshIrradianceSlot(cell, sdfMeshIrradianceDims(level))) * SDF_MESH_IRRADIANCE_PROBE_WORDS;
         uint key = sdfMeshIrradiance[address];
-        if ((key & SDF_MESH_IRRADIANCE_INVALID) == 0u && sdfMeshIrradianceHolds(address, key, cell)) {
+        if ((key & SDF_MESH_IRRADIANCE_INVALID) == 0u && sdfMeshIrradianceWritten(address, key, cell)) {
             float3 toward = (cell + 0.5) * spacing + sdfMeshProbeOffset(address) - origin.xyz;
             float distance = length(toward);
             if (distance <= SDF_MESH_IRRADIANCE_CAMERA_SAMPLE_COINCIDENT || probeClear(origin.xyz, toward / distance, distance, lane, false)) {
