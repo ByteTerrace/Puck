@@ -2987,7 +2987,7 @@ The volume's cost and convergence:
   beside the volume's own words (`SdfMeshProbeGpuWork.TryTake`);
   `RecordCommit` records one buffer copy per probe where one scatter dispatch
   would do; `SdfMeshProbeGpuWork.Record` reads back
-  `SdfMeshProbeRelight.ResultWords` while `SdfMeshIrradiance.RelightGpu`
+  `SdfMeshProbeRelight.ResultWords` while `SdfMeshIrradiance.EndRelightGpu`
   decodes only the `SdfMeshProbeRelight.OutputWords` prefix. Pack the host
   output separately from the feedback, keeping the readback token's fence
   ownership through commit. Where hardware

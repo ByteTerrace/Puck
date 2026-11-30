@@ -415,6 +415,13 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
             m_aheadJobs = 0;
         }
     }
+    /// <summary>Gets the frames that have passed (<see cref="FramePassed"/>) since the budget was made: a clock of frames,
+    /// which a client reads to count how many frames a job's round trip spans. Safe to read from any thread.</summary>
+    public long FramesPassed {
+        get {
+            lock (m_gate) { return m_epoch; }
+        }
+    }
     /// <summary>Gets the frames judged so far that background work may have cost: those behind background work whose own
     /// GPU time and that work together exceeded the display's period. An upper bound; zero supports the claim that
     /// background work never costs a frame.</summary>

@@ -268,9 +268,12 @@ not reach.
    probes as a relight batch: each batch is one round trip through the probe
    service, so the trace's rate is probes per round trip. An arrival spends
    no per-frame credit, since the owed allowance meters it, and a batch holds
-   a sizeable share of a lab's window. Keeping a second batch in flight while
-   the first is read back is the cut after these, if `gpu-work` occupancy
-   stays low. The boot's
+   a sizeable share of a lab's window. A relight batch that traces nothing
+   waits on the device while the worker lists and submits the next, up to one
+   batch a slot of the probe service, so the relights are not paced one round
+   trip apart; `trace-jobs` splits each kind's round trip into its wait to be
+   taken and its flight, in milliseconds and frames, beside its GPU time, which
+   names whether admission or the queue's depth holds what is left. The boot's
    `world.iteration` line splits its wait for `lit` by the settling term that
    held (`lit-waits`), which names what the next cut is.
    Left: light reused across boots, so a boot over an unchanged scene starts

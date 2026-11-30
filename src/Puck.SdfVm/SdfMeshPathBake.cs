@@ -2496,9 +2496,13 @@ public sealed partial class SdfMeshPathBake {
         var complete = (final.Planes >= final.Lattice.Dims.Z);
         var empty = false;
 
-        // A lattice all of one sign whose field holds no sheet between its samples (SdfSampledLattice.SheetsBetween) has
-        // no surface; it finishes here, once its last slab lands. One that does refines next, and its fine samples cross
-        // the sheet.
+        // A lattice all of one sign whose field holds no sheet between its samples (SdfSampledLattice.SheetsBetween) and
+        // whose refinement measures nothing has no surface; it finishes here, once its last slab lands. One that does
+        // refines next, and its fine samples cross the sheet. Its regions' refinement is planned first, and is the judge:
+        // a stroke thinner than the lattice's spacing in a region whose field is a bound (a glyph's, at a tier finer
+        // than its spacing) leaves every sample outside it, and only the refinement the region asks reaches it.
+        var planned = false;
+
         if (complete) {
             var inside = false;
             var outside = false;
@@ -2508,6 +2512,11 @@ public sealed partial class SdfMeshPathBake {
                 outside |= (value >= 0f);
             }
             empty = (!(inside && outside) && !SheetBetween(lattice: final.Lattice, values: final.Values));
+            if (empty && (final.Regions.Length > 0)) {
+                PlanRefinement(group: group, final: final);
+                planned = true;
+                empty = ((final.PlannedFine ?? 0L) == 0L);
+            }
             if (empty) { StoreEmpty(group); }
         }
 
@@ -2536,7 +2545,7 @@ public sealed partial class SdfMeshPathBake {
         // The refinement is planned here, within the admission (AdmissionPeakOf), so the queue's door reserves the fine
         // samples it will measure, not their bound; it then waits in the queue for room for that peak, holding the lattice,
         // the plan's masks and no worker (Refinement).
-        PlanRefinement(group: group, final: final);
+        if (!planned) { PlanRefinement(group: group, final: final); }
         Refinement.Enqueue(bake: this, final: final, group: group);
     }
     // Builds a group's sampled lattice from its final lattice and chooses the cells it refines (SdfSampledLattice.Plan),
