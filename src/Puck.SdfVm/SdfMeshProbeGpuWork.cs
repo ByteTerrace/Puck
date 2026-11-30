@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
@@ -32,12 +33,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8),
     ];
-    // The coordinator's window (Run): the parts of one call it has submitted and not yet read, oldest first, at most
-    // SdfGpuWork.SlotCount. The arrays the parts answer into are the caller's (Answers), never this client's: the
-    // coordinator reads them on its own thread after a job's answer, so they live as long as the coordinator does, and a
-    // client the tables' retirement disposes (a park, a device loss) frees nothing the coordinator still reads. The
-    // coordinator's alone: one coordinator calls Trace, Select and Relight at a time.
+    // The coordinator's window (Begin, Finish): the parts it has submitted and not yet read, of any of its calls, oldest
+    // first, at most SdfGpuWork.SlotCount; and the calls whose parts are not all submitted, oldest first. The arrays the
+    // parts answer into are the caller's (Answers), never this client's: the coordinator reads them on its own thread after
+    // a job's answer, so they live as long as the coordinator does, and a client the tables' retirement disposes (a park, a
+    // device loss) frees nothing the coordinator still reads. The coordinator's alone: one coordinator calls Trace, Select
+    // and Relight at a time, and finishes every call it began.
     private readonly Queue<Job> m_window = new();
+    private readonly Queue<Call> m_open = new();
     private long m_parts;
     // The selection's changes by geometry, ascending, each with the hierarchy walks of it and of every later one
     // (SelectTestsOf).
@@ -174,15 +177,17 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // slot (none where it is negative). `rays` holds each probe's predicted rays, which cut the batch into jobs within
     // RelightRaysWithinShare. Every job of the batch reads the feedback volume as it stood before the batch, since only
     // the batch's last job commits, after every relight of the batch, so a probe's bounce does not depend on how the batch
-    // was cut. That job is cancelled, and the call throws, when an earlier job of the batch did not run or the publication
-    // (`geometry`, `window`) no longer stands as it is taken.
-    // Returns each probe's SdfMeshProbeRelight.ResultWords words, the probes in order.
-    internal ReadOnlySpan<uint> Relight(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> input, Vector4[] lighting,
+    // was cut. That job is cancelled, and the call's Answer throws, when an earlier job of the batch did not run or the
+    // publication (`geometry`, `window`) no longer stands as it is taken.
+    // Begins the batch's call into `rows` (Begin), which Answer waits out: each probe's SdfMeshProbeRelight.ResultWords
+    // words, the probes in order. The arrays the memories view stay the caller's, unchanged, until Answer returns or throws;
+    // the coordinator may begin later calls, a later batch's relight among them, before it.
+    internal Call Relight(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> input, Vector4[] lighting,
         int volumeWords, uint hitCapacity, ReadOnlyMemory<long> rays, ReadOnlyMemory<int> destinations, int geometry, int window,
-        Answers answer) {
+        OwnedBuffer<uint> rows, Answers answer) {
         var batch = new RelightBatch(Probes: origins.Length);
 
-        return Run(count: origins.Length, rowWords: SdfMeshProbeRelight.ResultWords, answer: answer, next: start => {
+        return Begin(count: origins.Length, parts: answer.Parts, rows: rows, rowWords: SdfMeshProbeRelight.ResultWords, next: start => {
             var predicted = rays.Span;
             var bound = RelightRaysWithinShare;
             var end = start + 1;
@@ -199,6 +204,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             };
         });
     }
+    // Waits out a call Relight began (Finish): its rows, or its first failure thrown.
+    internal ReadOnlySpan<uint> Answer(Call call) => Finish(call: call);
     // The feedback table the relights commit into and the views read, or null while a relayout replaces it.
     internal IGpuBuffer? FeedbackBuffer => m_feedback?.Buffer(0);
 
@@ -268,59 +275,117 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             Result = result ?? new uint[slots.Length * ReadRecordWords + 1],
         });
     }
-    // Runs one call of `count` rows, `rowWords` words each, as the jobs `next` cuts from the row it is handed, keeping up
-    // to SdfGpuWork.SlotCount of them in flight, so a call of many jobs waits about one round trip per SlotCount jobs
-    // rather than one a job. The coordinator's window holds a call's parts submitted and not yet read, oldest first, and
-    // part k answers into the caller's part k mod SlotCount (Answers.Parts), which part k + SlotCount reuses only once
-    // part k was read. Returns the rows in order, in the caller's rows (Answers.Rows), resized to the call: the caller keeps
-    // its answers for its next call and frees them once it stops calling (SdfMeshIrradiance's batches end), so no answer is
-    // an array on the large object heap, and the borrow this returns ends at the caller's next call. Every job has been answered or
-    // cancelled before this returns or throws, so the caller may then overwrite the arrays its jobs' memories view. One
-    // coordinator calls this at a time.
-    private ReadOnlySpan<uint> Run(int count, int rowWords, Answers answer, Func<int, Job> next) {
-        var rows = answer.Rows;
-
+    // Runs one call to its answer (Begin, then Finish) in the caller's rows (Answers.Rows): the borrow this returns ends at
+    // the caller's next call of this kind.
+    private ReadOnlySpan<uint> Run(int count, int rowWords, Answers answer, Func<int, object> next) =>
+        Finish(call: Begin(count: count, next: next, parts: answer.Parts, rows: answer.Rows, rowWords: rowWords));
+    // Begins one call of `count` rows, `rowWords` words each, as the jobs `next` cuts from the row it is handed, and
+    // submits as many of its parts as the window has room for; Finish submits the rest as earlier parts are read and
+    // returns the rows. The window keeps up to SdfGpuWork.SlotCount parts in flight across every call begun and not
+    // finished, so a coordinator that begins its next call before it finishes the last keeps the device fed through the
+    // round trip: a call of many jobs, or several calls of one, wait about one round trip per SlotCount jobs rather than one
+    // a job. Part k answers into the caller's part k mod SlotCount (Answers.Parts), which part k + SlotCount reuses only once
+    // part k was read, and each part read is copied into its own call's rows, resized here to the call, which stay the
+    // caller's until its Finish returns: the caller keeps its answers for its next call and frees them once it stops
+    // calling (SdfMeshIrradiance's batches end), so no answer is an array on the large object heap.
+    // Invariant: a call's parts reach the queue after every part of every call begun before it (m_open is drained in
+    // order), so a relight batch's commit runs before a later batch's relights read the volume or reuse the batch output.
+    private Call Begin(int count, int rowWords, OwnedBuffer<uint> rows, OwnedBuffer<uint>[] parts, Func<int, object> next) {
         rows.Resize(clear: false, length: ((count * rowWords) + 1), preserve: false);
-        try {
-            for (var start = 0; ((start < count) || (m_window.Count > 0));) {
-                while ((start < count) && (m_window.Count < SdfGpuWork.SlotCount)) {
-                    var job = next(start);
-                    var ring = (int)(m_parts++ % SdfGpuWork.SlotCount);
 
-                    job.First = start;
-                    var part = answer.Parts[ring];
+        var call = new Call(Count: count, Next: next, Parts: parts, Rows: rows, RowWords: rowWords);
 
-                    part.Resize(clear: false, length: ((job.Origins.Length * rowWords) + 1), preserve: false);
-                    job.Result = part.Memory;
-                    m_window.Enqueue(item: job);
-                    _ = SubmitAsync(job: job);
-                    start += job.Origins.Length;
-                }
+        m_open.Enqueue(item: call);
+        Fill();
+        return call;
+    }
+    // Submits the open calls' next parts, oldest call first, while the window has room. A call whose part could not be cut
+    // or given its answer's storage fails, and submits no more of its parts; the ring moves only past a part submitted, so
+    // the parts in the window always hold distinct entries of it.
+    private void Fill() {
+        while ((m_window.Count < SdfGpuWork.SlotCount) && m_open.TryPeek(out var call)) {
+            if (call.Submitted) {
+                _ = m_open.Dequeue();
+                continue;
+            }
 
-                var done = m_window.Peek();
+            Job job;
+
+            try { job = (Job)call.Next(arg: call.Start); } catch (Exception failure) {
+                call.Fail(failure: failure);
+                continue;
+            }
+
+            var part = call.Parts[(int)(m_parts % SdfGpuWork.SlotCount)];
+
+            try { part.Resize(clear: false, length: ((job.Origins.Length * call.RowWords) + 1), preserve: false); } catch (Exception failure) {
+                job.Scene.Dispose();
+                call.Fail(failure: failure);
+                continue;
+            }
+            m_parts++;
+            job.First = call.Start;
+            job.Call = call;
+            job.Result = part.Memory;
+            m_window.Enqueue(item: job);
+            call.Unread++;
+            call.Start += job.Origins.Length;
+            _ = SubmitAsync(job: job);
+        }
+    }
+    // Waits out a call: reads the window's parts in order, each into its own call's rows, until every part of this call
+    // was submitted and read, then returns its rows or throws its first failure. Every part of the call has been answered
+    // or cancelled when this returns or throws, so the caller may then overwrite the arrays its jobs' memories view;
+    // later calls' parts may still be in flight. One coordinator calls this, for each call it began.
+    private ReadOnlySpan<uint> Finish(Call call) {
+        while (true) {
+            Fill();
+            if (call.Submitted && (call.Unread == 0)) { break; }
+
+            var done = m_window.Dequeue();
+            var owner = done.Call!;
+
+            try {
                 var answered = Await(answer: done.Answer.Task);
 
-                _ = m_window.Dequeue();
-                answered.Span.Slice(start: 0, length: (done.Origins.Length * rowWords)).CopyTo(destination: rows.GetSpan().Slice(start: (done.First * rowWords)));
+                answered.Span.Slice(start: 0, length: (done.Origins.Length * owner.RowWords)).CopyTo(destination: owner.Rows.GetSpan().Slice(start: (done.First * owner.RowWords)));
+            } catch (Exception failure) {
+                owner.Fail(failure: failure);
+            } finally {
+                owner.Unread--;
             }
-        } catch {
-            // Whatever failed (a part's answer, or cutting the next part), every part already submitted is waited out, so
-            // the window is empty for the next call and no job still reads the caller's arrays.
-            while (m_window.TryDequeue(out var rest)) {
-                try { _ = Await(answer: rest.Answer.Task); } catch (Exception) { }
-            }
-            throw;
         }
-        return rows.GetSpan();
+        call.Failure?.Throw();
+        return call.Rows.GetSpan();
     }
-    /// <summary>The native buffers one coordinator's calls answer into: the rows a call returns and the ring of
-    /// <see cref="SdfGpuWork.SlotCount"/> arrays its parts answer into. They belong to the coordinator's owner (the volume),
-    /// which disposes them only once its coordinator has stopped, never to the probe client, whose retirement can run
-    /// while the coordinator still reads a part a job answered.</summary>
+    /// <summary>One coordinator call's parts (<see cref="Begin"/>): the rows it answers into and how they are cut, the row
+    /// its next part starts at, its parts submitted and not yet read, and the first failure among them.</summary>
+    internal sealed class Call(int Count, int RowWords, OwnedBuffer<uint> Rows, OwnedBuffer<uint>[] Parts, Func<int, object> Next) {
+        internal int Count { get; } = Count;
+        internal int RowWords { get; } = RowWords;
+        internal OwnedBuffer<uint> Rows { get; } = Rows;
+        internal OwnedBuffer<uint>[] Parts { get; } = Parts;
+        internal Func<int, object> Next { get; } = Next;
+        internal int Start { get; set; }
+        internal int Unread { get; set; }
+        internal System.Runtime.ExceptionServices.ExceptionDispatchInfo? Failure { get; private set; }
+        // Whether no part of the call is left to submit: every row is cut, or a part failed.
+        internal bool Submitted => ((Start >= Count) || (Failure is not null));
+        internal void Fail(Exception failure) => Failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: failure);
+    }
+    /// <summary>The native buffers one coordinator's calls answer into: the rows a call returns, the rows of each relight
+    /// batch the coordinator keeps on the device at once (<see cref="BatchRows"/>), and the ring of
+    /// <see cref="SdfGpuWork.SlotCount"/> arrays the parts of every call answer into. They belong to the coordinator's owner
+    /// (the volume), which disposes them only once its coordinator has stopped, never to the probe client, whose retirement
+    /// can run while the coordinator still reads a part a job answered.</summary>
     internal sealed class Answers : IDisposable {
+        private readonly IAllocator? m_allocator;
+        private readonly List<OwnedBuffer<uint>> m_batchRows = [];
+
         /// <summary>Initializes a new instance of the <see cref="Answers"/> class, holding no storage until a call sizes it.</summary>
         /// <param name="allocator">The native allocator the buffers take their storage from, or <see langword="null"/> for the process's.</param>
         internal Answers(IAllocator? allocator) {
+            m_allocator = allocator;
             Rows = new OwnedBuffer<uint>(allocator: allocator);
             Parts = new OwnedBuffer<uint>[SdfGpuWork.SlotCount];
             for (var ring = 0; (ring < Parts.Length); ring++) { Parts[ring] = new OwnedBuffer<uint>(allocator: allocator); }
@@ -329,14 +394,24 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         internal OwnedBuffer<uint> Rows { get; }
         /// <summary>Gets the arrays a call's parts answer into, part k into entry k mod <see cref="SdfGpuWork.SlotCount"/>.</summary>
         internal OwnedBuffer<uint>[] Parts { get; }
-        /// <summary>Frees every buffer's storage, keeping each usable for a later call.</summary>
+        /// <summary>Returns the rows the relight batch at <paramref name="index"/> of the coordinator's batches on the device
+        /// answers into, made the first time the index is asked for.</summary>
+        /// <param name="index">The batch's index among those on the device at once; non-negative.</param>
+        /// <returns>The rows.</returns>
+        internal OwnedBuffer<uint> BatchRows(int index) {
+            while (m_batchRows.Count <= index) { m_batchRows.Add(item: new OwnedBuffer<uint>(allocator: m_allocator)); }
+            return m_batchRows[index];
+        }
+        /// <summary>Frees every buffer's storage, keeping each usable for a later call; only with no call in flight.</summary>
         internal void Free() {
             Rows.Free();
+            foreach (var rows in m_batchRows) { rows.Free(); }
             foreach (var part in Parts) { part.Free(); }
         }
         /// <inheritdoc/>
         public void Dispose() {
             Rows.Dispose();
+            foreach (var rows in m_batchRows) { rows.Dispose(); }
             foreach (var part in Parts) { part.Dispose(); }
         }
     }
@@ -367,6 +442,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 return job.Answer.Task;
             }
             job.SubmittedAt = Stopwatch.GetTimestamp();
+            job.SubmittedFrame = m_tables.GpuWork.FramesPassed;
             m_pending.Enqueue(job);
         }
         m_tables.GpuWork.Wake();
@@ -522,6 +598,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             m_takeRefusal = "taken";
             m_pending.Dequeue();
             m_inFlight++;
+            pending.TakenAt = Stopwatch.GetTimestamp();
+            pending.TakenFrame = m_tables.GpuWork.FramesPassed;
             pending.Serial = Admit();
             pending.Top = pending.RecordSlots is null ? TopFor(query: pending) : null;
             pending.Exclusive = exclusive;
@@ -881,25 +959,41 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     }
     public GpuQueueCategory Category => GpuQueueCategory.Probe;
     // Counts an answered job in its volume's counters (SdfMeshIrradiance.GpuJobs, GpuJobUnits, GpuJobWaitNanoseconds), so
-    // a reader sees whether the volume's work is bound by its jobs' count and round trips or by their GPU time.
+    // a reader sees whether the volume's work is bound by its jobs' count and round trips or by their GPU time; and the
+    // round trip's two parts, in wall time and in the frames the presentation passed: from the worker's submission to the
+    // service's take (GpuJobTakeNanoseconds, GpuJobTakeFrames), and from the take, which records and submits the job, to its
+    // answer, read back once its fence signaled (GpuJobFlightNanoseconds, GpuJobFlightFrames). Its GPU time is the kind's
+    // GPU counter (Complete).
     private void CountAnswered(Job query) {
         var kind = (int)KindOf(query);
+        var now = Stopwatch.GetTimestamp();
+        var frame = m_tables.GpuWork.FramesPassed;
 
         m_volume.Counters.Add(SdfMeshIrradiance.GpuJobs[kind], 1);
         m_volume.Counters.Add(SdfMeshIrradiance.GpuJobUnits[kind], UnitsOf(query));
-        if (query.SubmittedAt != 0L) { m_volume.Counters.Add(SdfMeshIrradiance.GpuJobWaitNanoseconds[kind], (long)Stopwatch.GetElapsedTime(startingTimestamp: query.SubmittedAt).TotalNanoseconds); }
+        if (query.SubmittedAt != 0L) { m_volume.Counters.Add(SdfMeshIrradiance.GpuJobWaitNanoseconds[kind], (long)Stopwatch.GetElapsedTime(startingTimestamp: query.SubmittedAt, endingTimestamp: now).TotalNanoseconds); }
+        if ((query.SubmittedAt == 0L) || (query.TakenAt == 0L)) { return; }
+        m_volume.Counters.Add(SdfMeshIrradiance.GpuJobTakeNanoseconds[kind], (long)Stopwatch.GetElapsedTime(startingTimestamp: query.SubmittedAt, endingTimestamp: query.TakenAt).TotalNanoseconds);
+        m_volume.Counters.Add(SdfMeshIrradiance.GpuJobFlightNanoseconds[kind], (long)Stopwatch.GetElapsedTime(startingTimestamp: query.TakenAt, endingTimestamp: now).TotalNanoseconds);
+        m_volume.Counters.Add(SdfMeshIrradiance.GpuJobTakeFrames[kind], (query.TakenFrame - query.SubmittedFrame));
+        m_volume.Counters.Add(SdfMeshIrradiance.GpuJobFlightFrames[kind], (frame - query.TakenFrame));
     }
-    // Each kind's answered jobs, units and mean wait from submission to answer, from the volume's counters.
+    // The GPU time counter of each kind, indexed as JobKind.
+    private static readonly WorkKind[] GpuNanoseconds = [SdfMeshIrradiance.GpuTraceNanoseconds, SdfMeshIrradiance.GpuRelightNanoseconds, SdfMeshIrradiance.GpuSelectNanoseconds, SdfMeshIrradiance.GpuCameraSampleNanoseconds];
+    // Each kind's answered jobs and units, then the mean of one job's round trip: from submission to answer, and its parts,
+    // the wait to be taken and the flight from take to answer, in milliseconds and frames, and the GPU time within the
+    // flight; from the volume's counters.
     private string DescribeJobs() {
-        var text = new System.Text.StringBuilder(capacity: 160);
+        var text = new System.Text.StringBuilder(capacity: 320);
+        var counters = m_volume.Counters;
 
         _ = text.Append(value: "trace-jobs=[");
         for (var kind = 0; (kind < SdfMeshIrradiance.GpuJobs.Length); kind++) {
-            var jobs = m_volume.Counters.Read(kind: SdfMeshIrradiance.GpuJobs[kind]);
-            var milliseconds = ((jobs == 0L) ? 0.0 : (m_volume.Counters.Read(kind: SdfMeshIrradiance.GpuJobWaitNanoseconds[kind]) / (1e6 * jobs)));
+            var jobs = counters.Read(kind: SdfMeshIrradiance.GpuJobs[kind]);
+            var each = ((jobs == 0L) ? 0.0 : (1.0 / jobs));
 
             _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture,
-                handler: $"{((kind == 0) ? string.Empty : ",")}{((JobKind)kind).ToString().ToLowerInvariant()}:{jobs}/{m_volume.Counters.Read(kind: SdfMeshIrradiance.GpuJobUnits[kind])}u/{milliseconds:0.0}ms");
+                handler: $"{((kind == 0) ? string.Empty : ",")}{((JobKind)kind).ToString().ToLowerInvariant()}:{jobs}/{counters.Read(kind: SdfMeshIrradiance.GpuJobUnits[kind])}u/{(counters.Read(kind: SdfMeshIrradiance.GpuJobWaitNanoseconds[kind]) * each * 1e-6):0.0}ms(take:{(counters.Read(kind: SdfMeshIrradiance.GpuJobTakeNanoseconds[kind]) * each * 1e-6):0.0}ms/{(counters.Read(kind: SdfMeshIrradiance.GpuJobTakeFrames[kind]) * each):0.0}f,flight:{(counters.Read(kind: SdfMeshIrradiance.GpuJobFlightNanoseconds[kind]) * each * 1e-6):0.0}ms/{(counters.Read(kind: SdfMeshIrradiance.GpuJobFlightFrames[kind]) * each):0.0}f,gpu:{(counters.Read(kind: GpuNanoseconds[kind]) * each * 1e-6):0.00}ms)");
         }
         return text.Append(value: ']').ToString();
     }
@@ -1033,8 +1127,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         public bool ClearsFeedback;
         // Whether TryTake admitted the job alone (Exclusive).
         public bool Exclusive;
-        // When a worker submitted the job (SubmitAsync), in Stopwatch ticks; zero for one never submitted.
+        // When a worker submitted the job (SubmitAsync) and when the service took it (TryTake), in Stopwatch ticks, zero for
+        // neither yet; and the frames the presentation had passed at each (SdfGpuWork.FramesPassed), so its answer counts
+        // the round trip's parts in time and in frames (CountAnswered).
         public long SubmittedAt;
+        public long TakenAt;
+        public long SubmittedFrame;
+        public long TakenFrame;
+        // The coordinator call the job is a part of (Begin); null for a query submitted alone.
+        public Call? Call;
         public int Geometry;
         public int Window;
         // The serial TryTake admitted the job under (zero before), and the top level its kernel's ray-query variant traces,

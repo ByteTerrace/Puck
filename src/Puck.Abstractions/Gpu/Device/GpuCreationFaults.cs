@@ -614,12 +614,13 @@ file sealed class FaultingRenderPassFactory(IGpuRenderPassFactory inner, GpuCrea
 
         return inner.Create(description: description, name: name);
     }
-    public IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) {
+    public IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent = null) {
         Enter(kind: GpuCreationKind.Framebuffer);
 
         return inner.CreateFramebuffer(
             colors: colors,
             depth: depth,
+            extent: extent,
             renderPass: renderPass
         );
     }

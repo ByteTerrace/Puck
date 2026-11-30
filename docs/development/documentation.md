@@ -445,7 +445,9 @@ verbs, symptoms), with at most a short pointer to the sibling that owns a
 look-alike area. A trailing "Use for/when …" trigger clause is allowed after
 the third-person opening. `claude plugin eval` lists a longer description by the skill's
 name alone, so its triggering goes unmeasured, and every session carries every
-description. It closes with a routing table to its sibling skills, which names
+description. The 200-character limit is for skills only: a `.claude/agents/*.md`
+description tells the lead which agent to pick, is not measured by
+`claude plugin eval`, and may run longer, as a sentence or two. It closes with a routing table to its sibling skills, which names
 the owner of each excluded area. A skill stays only while its evaluation
 shows it changes outcomes ([evaluating a skill](#evaluate-an-agent-skill)).
 
@@ -592,7 +594,7 @@ puck evals compare <with-without>/aggregate-result.json <after>/aggregate-result
   | `implementer` | `claude-sonnet-5-5` | `delegate`, and the area skills its briefs name |
   | `specialist` | `claude-opus-5-5` | `delegate`, and the area skills its briefs name |
   | `reviewer` | `claude-opus-5-5` | `delegate`, `review-passes`, `content-search`, `symbol-analysis` |
-  | `principal` | `claude-fable-5-2` | `delegate`, and the area skills its design touches |
+  | `principal` | `claude-fable-5-2` | `delegate`, and the area skills its design touches; not run for now, since Fable is not routed (AGENTS.md) |
   | The lead | Opus | `orchestration` |
 
 - **Load and cost:** `run` defaults to `--jobs 4` and a $20 `--max-cost-usd`

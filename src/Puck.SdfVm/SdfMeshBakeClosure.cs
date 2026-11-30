@@ -181,7 +181,7 @@ public sealed class SdfMeshBakeClosure {
     public static SdfMeshBakeClosure Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots) =>
         new(Puck.Assets.CodeIdentity.Of(directory: directory, roots: roots, stopTypes: StopTypes), ReadEntryVersion(directory: directory));
     private static string ReadEntryVersion(string directory) {
-        using var modules = new Puck.Assets.CodeClosure.ModuleSet(directory);
+        using var modules = Puck.Assets.CodeClosure.ModuleSet.Acquire(directory: directory);
 
         return SdfMeshStore.VersionText(magic: modules.ReadUInt64Constant(assembly: "Puck.SdfVm", type: "Puck.SdfVm.SdfMeshStore", field: "Magic"));
     }

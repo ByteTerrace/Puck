@@ -3,46 +3,53 @@ using Puck.Hosting;
 namespace Puck.Shaders;
 
 public static partial class SdfWorldPackage {
-    /// <summary>The glass raster pass's writable binding of the glass sums. Each render pixel holds the signed
-    /// path length, winding, RGB optical depth, the layer list of its nearest front faces, signed material key and
-    /// nearest exit, laid out tile by tile (<see cref="GlassTilePixels"/> pixels a tile, a tile's pixels contiguous).
-    /// The raster integrates oriented crossings up to the opaque hit in integer arithmetic so draw order does not
-    /// change the result. See <c>frame/sdf-glass.hlsli</c> for the packing and clipping rules.</summary>
+    /// <summary>The glass raster pass's writable binding of the glass sums: a pool of slots, one a tile of the render grid
+    /// the frame's glass covers, which the raster claims as it first writes in the tile. The buffer holds every slot's
+    /// header first, densely (its owner word, the tile it holds plus one or zero while free, and a spare word), then each
+    /// slot's sums: for each of the tile's <see cref="GlassTilePixels"/> pixels the signed path length, winding, RGB
+    /// optical depth, the layer list of its nearest front faces, signed material key and nearest exit. The raster
+    /// integrates oriented crossings up to the opaque hit in integer arithmetic so draw order does not change the result.
+    /// See <c>frame/sdf-glass.hlsli</c> for the packing, the clipping rules and the claim.</summary>
     public const string GlassSumsWritten = "sdfGlassSumsRW";
     /// <summary>The glass raster pass's 64-bit view of the glass sums' buffer, through which a front face enters the
     /// pixel's layer list (<see cref="GlassLayers"/> entries, each one atomically ordered key). See
     /// <c>frame/sdf-glass.hlsli</c>.</summary>
     public const string GlassLayersWritten = "sdfGlassLayersRW";
-    /// <summary>The glass sums as the glass shading pass reads them.</summary>
+    /// <summary>The glass sums as the glass tiles pass, the glass probe lookup and the glass shading pass read them: the
+    /// layer list's first entry names the nearest visible front face, which those passes take their interface from.</summary>
     public const string GlassSums = "sdfGlassSums";
-    /// <summary>The glass sums as the glass clear zeroes the tiles the preceding raster listed
+    /// <summary>The glass sums as the glass clear zeroes the slots of the tiles the preceding raster listed
     /// (<c>passes/sdf-glass-tiles.comp.hlsl</c>).</summary>
     public const string GlassSumsClearWritten = "sdfGlassSumsClearRW";
-    /// <summary>The glass visibility target as the glass shading pass samples it: per pixel the nearest glass front
-    /// face's ray parameter, its draw plus one (zero where no glass face lies before the opaque hit) and its triangle,
-    /// in the mesh target's format.</summary>
-    public const string GlassVisibility = "glassVisibility";
-    /// <summary>The glass tiles as the sky, the resolve and the composite read them: the header (the tiles listed), the
-    /// marked and shown masks of the render grid's 8 by 8 tiles, the tile list and each shown tile's sky filter,
-    /// <c>frame/sdf-glass-tiles.hlsli</c> owning the layout. The glass raster marks every tile it writes sums in, the glass
-    /// tiles pass lists the marked tiles in tile order, and the glass shading pass shades only the listed tiles, shows each
-    /// where some pixel needs glass and writes the sky filter of every pixel of a tile it shows; the readers take the glass
-    /// image and the sky filter only where the shown mask holds the pixel's tile, and the lit image views wrote everywhere
-    /// else. A reader binds them only in a frame whose glass passes ran (<c>SdfWorldPasses.GlassSeen</c>), the tables'
-    /// dummy otherwise, which holds no tile.</summary>
+    /// <summary>The glass tiles as the glass probe lookup, the sky, the resolve and the composite read them: the header (the
+    /// tiles and the blocks listed), the marked and shown masks of the render grid's 8 by 8 tiles, the tile list, each
+    /// tile's slot word (its slot in the glass pool plus one, zero for a tile no slot holds) and the slot word it held the
+    /// frame before, and the marked mask and list of the blocks of tiles the probe lookup's groups cover,
+    /// <c>frame/sdf-glass-tiles.hlsli</c> owning the layout. The glass raster marks every tile it writes sums in and claims
+    /// its slot, the glass tiles pass lists the marked tiles in tile order and the blocks holding a slotted one, and the glass
+    /// shading pass shades only the listed tiles that hold a slot, shows each where some pixel needs glass and writes the
+    /// glass image and the sky filter of every pixel of a tile it shows; the readers take them only where the shown mask
+    /// holds the pixel's tile, and the lit image views wrote everywhere else. A reader binds them only in a frame whose glass
+    /// passes ran (<c>SdfWorldPasses.GlassSeen</c>), the tables' dummy otherwise, which holds no tile.</summary>
     public const string GlassTiles = "sdfGlassTiles";
     /// <summary>The glass tiles as the glass clear, the glass raster, the glass tiles pass and the glass shading pass write
     /// them (<see cref="GlassTiles"/>).</summary>
     public const string GlassTilesWritten = "sdfGlassTilesRW";
-    /// <summary>The glass shading pass's indirect dispatch arguments as the glass tiles pass writes them: a record of
-    /// three group counts for each job of the pass's plan, a job of tiles past the listed count dispatching nothing.</summary>
+    /// <summary>The glass passes' indirect dispatch arguments as the glass tiles pass writes them: a record of three group
+    /// counts for each job of the shading pass's plan, a job of tiles past the listed count dispatching nothing, and the
+    /// buffer's last record the glass probe lookup's, a group for each listed block (<see cref="GlassProbeArgumentsRecord"/>).</summary>
     public const string GlassArgumentsWritten = "sdfGlassArgumentsRW";
     /// <summary>The pass-group value holding the glass shading plan's jobs: the tiles one job dispatches at most, and the
     /// jobs it records, which the glass tiles pass writes the arguments of and the shading pass dispatches.</summary>
     public const string GlassJobs = "glassJobs";
-    /// <summary>The glass image as the sky, the resolve and the composite read it: the lit image with every pixel of a
-    /// tile the glass tiles show shaded through the glass, written only in those tiles (<see cref="GlassTiles"/>).</summary>
-    public const string GlassLitImage = "glassLit";
+    /// <summary>The glass image as the sky, the resolve and the composite read it: a slot of the glass pool's for each tile
+    /// the glass tiles show, at the slot the tile's slot word names (<see cref="GlassTiles"/>), holding each of the tile's
+    /// pixels' glass-shaded colour as four halves in two words, then each pixel's sky filter, written only in the tiles
+    /// the shading pass shows (<c>frame/sdf-glass-tiles.hlsli</c>). Its slots are the glass sums' slots, so a tile's sums and
+    /// image share one slot number.</summary>
+    public const string GlassImage = "sdfGlassImage";
+    /// <summary>The glass image as the glass shading pass writes it (<see cref="GlassImage"/>).</summary>
+    public const string GlassImageWritten = "sdfGlassImageRW";
     /// <summary>The words one render-extent pixel holds in the glass sums: the sums, the layer list's
     /// <see cref="GlassLayers"/> 64-bit entries, the material key and the nearest exit. Even, so every pixel's layer list
     /// lies on 64-bit words. <c>SdfIsaHlsl</c> generates it as <c>SDF_GLASS_SUM_WORDS</c>.</summary>
@@ -50,13 +57,31 @@ public static partial class SdfWorldPackage {
     /// <summary>The pixels of one glass tile, an 8 by 8 group of the render grid, as the views' groups are
     /// (<see cref="ShaderPipelineStorageCounts.TileEdge"/> a side).</summary>
     public const uint GlassTilePixels = (ShaderPipelineStorageCounts.TileEdge * ShaderPipelineStorageCounts.TileEdge);
-    /// <summary>The words of the glass tiles' header, before the mask: the count of tiles listed, then spare words.
-    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_GLASS_TILE_HEADER_WORDS</c>.</summary>
+    /// <summary>The words of the glass tiles' header, before the masks: the count of tiles listed, the count of blocks
+    /// listed, then spare words. <c>SdfIsaHlsl</c> generates it as <c>SDF_GLASS_TILE_HEADER_WORDS</c>.</summary>
     public const uint GlassTileHeaderWords = 4;
-    /// <summary>The words the glass tiles hold for each tile of their capacity: a word of each mask's region (of which the
-    /// mask uses one bit), its list entry and its pixels' sky filter. <c>SdfIsaHlsl</c> generates it as
-    /// <c>SDF_GLASS_TILE_WORDS</c>.</summary>
-    public const uint GlassTileWords = (3 + GlassTilePixels);
+    /// <summary>The words the glass tiles hold for each tile of the render grid: a word of each of the tile masks' regions
+    /// (of which the mask uses one bit), its list entry, its slot word, the slot word it held the frame before, and a word
+    /// of the block mask's and the block list's regions, which a block's first tile's number bounds.
+    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_GLASS_TILE_WORDS</c>.</summary>
+    public const uint GlassTileWords = 7;
+    /// <summary>The words each glass sums slot's header holds, in the dense run of headers before the slots' sums: the
+    /// owner word the raster claims the slot through, and a spare word, so the headers end on a 64-bit word and every
+    /// pixel's layer list lies on 64-bit words. <c>SdfIsaHlsl</c> generates it as <c>SDF_GLASS_SLOT_HEADER_WORDS</c>.</summary>
+    public const uint GlassSlotHeaderWords = 2;
+    /// <summary>The words the glass sums hold for one slot: its header and a tile's pixels' sums. <c>SdfIsaHlsl</c>
+    /// generates it as <c>SDF_GLASS_SLOT_WORDS</c>.</summary>
+    public const uint GlassSlotWords = (GlassSlotHeaderWords + (GlassTilePixels * GlassSumWords));
+    /// <summary>The words of one glass image slot: three a pixel, its colour as four halves in two, then its sky filter.
+    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_GLASS_IMAGE_SLOT_WORDS</c>.</summary>
+    public const uint GlassImageSlotWords = (3 * GlassTilePixels);
+    /// <summary>The share of the render grid's tiles one step of the glass pool's capacity is, and so the least it holds
+    /// while a view's program has glass: the pool is fitted in whole steps, so a bound that moves a little fits the same
+    /// size (<c>SdfGlassPool</c>).</summary>
+    public const uint GlassPoolFloorDivisor = 64;
+    /// <summary>The record of the glass arguments the glass probe lookup dispatches by, counted from the buffer's end: the
+    /// last (<see cref="GlassArgumentsWritten"/>).</summary>
+    public const uint GlassProbeArgumentsRecord = 1;
     /// <summary>The front faces a pixel's layer list holds: the nearest that many visible glass entries, ordered by
     /// distance whatever order they rasterized in, each of which the glass shading pass shades as an interface of its
     /// own. Every glass face still absorbs through the sums however many lie along the ray. <c>SdfIsaHlsl</c> generates
@@ -87,18 +112,24 @@ public static partial class SdfWorldPackage {
         return ((words > GlassTileHeaderWords) ? ((words - GlassTileHeaderWords) / GlassTileWords) : 0UL);
     }
     /// <summary>Returns the words the glass clear zeroes in a glass tiles buffer of <paramref name="capacity"/> tiles, so the
-    /// raster marks from nothing and no tile shows before the shading pass says so: the header and the used words of both
-    /// masks (the twin of <c>sdfGlassTileClearWords</c> in <c>frame/sdf-glass-tiles.hlsli</c>).</summary>
+    /// raster marks from nothing and no tile shows before the shading pass says so: the header and the used words of the
+    /// three masks (the twin of <c>sdfGlassTileClearWords</c> in <c>frame/sdf-glass-tiles.hlsli</c>).</summary>
     /// <param name="capacity">The tiles the buffer lays out (<see cref="GlassTileCapacity"/>).</param>
     /// <returns>The words, which the clear's second step dispatches an invocation each for.</returns>
-    public static ulong GlassTileClearWords(ulong capacity) => (GlassTileHeaderWords + (2UL * ((capacity + 31UL) / 32UL)));
+    public static ulong GlassTileClearWords(ulong capacity) => (GlassTileHeaderWords + (3UL * ((capacity + 31UL) / 32UL)));
 
-    /// <summary>The glass passes' interface: the common frame values, the lit image views wrote (sampled), the glass
-    /// visibility target (sampled), the visibility records and the glass sums it reads, the reactivity it raises at a
-    /// glass pixel in a temporal view (a filler elsewhere), the image it writes, the resolved probe slots, the glass tiles it shades and
-    /// marks, the work counters and the World group's tables. The glass clear and the glass tiles pass read the same
-    /// interface (<c>passes/sdf-glass-tiles.comp.hlsl</c>): the sums they zero, the tiles they read and the arguments they
-    /// write, with the plan's jobs (<see cref="GlassJobs"/>).</summary>
+    // The count of a storage the glass pool holds a run of for each slot: `words` words for each pixel of a tile. Every
+    // storage counted this way is addressed through the tile's slot word (the slot, then the pixel's place in the tile,
+    // frame/sdf-glass-tiles.hlsli's sdfGlassSlotPixelWord), so a per-pixel answer of the glass joins the pool by stating
+    // its count here and its words there, and the pool's capacity, the claim and the clear need no change.
+    private static ShaderPipelineCountTerm[] PerGlassSlot(uint words) => [Term((words * GlassTilePixels), ShaderPipelineCountBasis.GlassTiles)];
+
+    /// <summary>The glass passes' interface: the common frame values, the lit image views wrote (sampled), the visibility
+    /// records and the glass sums it reads, the reactivity it raises at a glass pixel in a temporal view (a filler
+    /// elsewhere), the resolved probe slots, the glass tiles it shades and marks, the glass image it writes, the work
+    /// counters and the World group's tables. The glass clear and the glass tiles pass read the same interface
+    /// (<c>passes/sdf-glass-tiles.comp.hlsl</c>): the sums they zero or count the slots of, the tiles they read and the
+    /// arguments they write, with the plan's jobs (<see cref="GlassJobs"/>).</summary>
     public static IReadOnlyList<ShaderInterfaceMember> GlassMembers => GlassDeclaration.Members;
 
     private static class GlassDeclaration {
@@ -106,15 +137,14 @@ public static partial class SdfWorldPackage {
             .. Values,
             Value(name: GlassJobs, type: ShaderValueType.Uint2),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: LitImage, type: ShaderValueType.Float4),
-            ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: GlassVisibility, type: ShaderValueType.Float4),
             Read(element: ShaderValueType.Uint, name: VisibilityRecords),
             Read(element: ShaderValueType.Uint, name: GlassSums),
             Written(element: ShaderValueType.Float, name: ReactivityWritten),
-            ShaderInterfaceMember.StorageImage(format: RenderGraphPackageCatalog.WorkingFormat, group: ShaderInterfaceGroup.Pass, name: Output, type: ShaderValueType.Float4),
             Read(element: ShaderValueType.Uint, name: ViewsProbeRecords),
             Written(element: ShaderValueType.Uint, name: GlassTilesWritten),
             Written(element: ShaderValueType.Uint, name: GlassSumsClearWritten),
             Written(element: ShaderValueType.Uint, name: GlassArgumentsWritten),
+            Written(element: ShaderValueType.Uint, name: GlassImageWritten),
             ShaderWorkCounters.BufferMember,
             .. Tables,
         ];
@@ -123,19 +153,23 @@ public static partial class SdfWorldPackage {
     /// <summary>Returns a fragment with the glass contract added after its views pass, for a view of a program that
     /// holds a glass shape (<c>SdfProgram.HasGlass</c>); a view of any other program runs the fragment as it stands and
     /// pays nothing. The glass passes follow views:
-    /// <see cref="Parts.GlassClear"/> zeroes the sums of the tiles the preceding frame listed and the tiles' masks;
-    /// <see cref="Parts.Glass"/> rasterizes the glass draws, every face accumulating its signed ray distance into the sums
-    /// where it lies before the opaque hit, the nearest front face winning the glass target through a depth of its own,
-    /// and every tile it writes in marked in the glass tiles; <see cref="Parts.GlassTiles"/> lists the marked tiles in
-    /// tile order and writes the shading pass's indirect arguments from their count; <see cref="Parts.GlassProbes"/>
-    /// resolves spatially shared lighting at the nearest glass faces; and <see cref="Parts.GlassShade"/>
-    /// shades each listed tile's pixels into the glass image: the opaque image sampled along the refracted ray and
-    /// absorbed over the distance through the glass, the sky reflected by Fresnel, the lights' highlights, frosted by the
-    /// material's roughness. The sky, a temporal view's resolve and a native view's composite read the glass image and
-    /// the glass tiles' sky filter where the tiles show a pixel's tile and the lit image views wrote elsewhere, so no pass copies
-    /// the image; a temporal view's resolve reads the reactivity the glass pass raised. The sums' and the tiles' versions
-    /// declare their predecessors preserved: the clear and the raster record on one signature and one input (the
-    /// geometry's, and the visibility records), so a raster never accumulates onto a clear it did not see.</summary>
+    /// <see cref="Parts.GlassClear"/> zeroes the sums slots of the tiles the preceding frame listed, their slot words and
+    /// the tiles' masks; <see cref="Parts.Glass"/> rasterizes the glass draws with no attachment, every face accumulating
+    /// its signed ray distance into the sums where it lies before the opaque hit and every visible front face entering
+    /// the pixel's layer list, and every tile it writes in marked in the glass tiles and given a slot of the pool;
+    /// <see cref="Parts.GlassTiles"/> lists the marked tiles in tile order and writes the shading pass's indirect arguments
+    /// from their count, and lists the blocks of tiles that hold a slot; <see cref="Parts.GlassProbes"/> resolves spatially
+    /// shared lighting at the nearest glass faces (the layer list's first entry), a group for each listed block; and
+    /// <see cref="Parts.GlassShade"/> shades each listed tile's pixels into the glass image:
+    /// the opaque image sampled along the refracted ray and absorbed over the distance through the glass, the sky reflected
+    /// by Fresnel, the lights' highlights, frosted by the material's roughness. The sky, a temporal view's resolve and a
+    /// native view's composite read the glass image and its sky filter where the tiles show a pixel's tile and the lit image
+    /// views wrote elsewhere, so no pass copies the image; a temporal view's resolve reads the reactivity the glass pass
+    /// raised. The sums, the image and the probe lookup's records and history are a pool of
+    /// <see cref="ShaderPipelineCountBasis.GlassTiles"/> slots, which the host sizes for the tiles the view's glass can cover
+    /// (<c>SdfGlassPool</c>), a tile's slot word naming its run in each. The sums' and the tiles' versions declare their
+    /// predecessors preserved: the clear and the raster record on one signature and one input (the geometry's, and the
+    /// visibility records), so a raster never accumulates onto a clear it did not see.</summary>
     /// <param name="fragment">The fragment, any of the package's, with or without its cascades.</param>
     /// <returns>The fragment with the glass passes and their storages.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>
@@ -155,18 +189,21 @@ public static partial class SdfWorldPackage {
 
         var lit = views.Outputs[0].Name;
         var temporal = fragment.Resources.Any(predicate: static resource => (resource.Name == Parts.Reactivity));
-        var litResource = fragment.Resources.Single(predicate: resource => (resource.Name == lit));
-        var meshTarget = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.MeshTarget));
-        var meshDepth = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.MeshDepth));
         var visibility = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Visibility));
-        // The glass shades one view, so its storages follow the render grid's tiles once, whatever the viewports.
-        var sumCount = PerTile(pixels: visibility.Count!, elements: (GlassTilePixels * GlassSumWords), perViewport: false);
+        // The glass shades one view, so its storages follow the render grid's tiles once, whatever the viewports. The sums,
+        // the image, the probe lookup's records and its history are the pool's: a slot each a tile the glass can cover, as
+        // the host counts them, one slot number naming a tile's run in each.
+        ShaderPipelineCountTerm[] sumCount = [Term(GlassSlotWords, ShaderPipelineCountBasis.GlassTiles)];
+        var imageCount = PerGlassSlot(words: (GlassImageSlotWords / GlassTilePixels));
+        ShaderPipelineCountTerm[] probeCount = [Term((ViewsProbeWords * ViewsProbeCellsPerTile), ShaderPipelineCountBasis.GlassTiles)];
+        ShaderPipelineCountTerm[] probeHistoryCount = [Term((ViewsProbeHistoryWords * ViewsProbeCellsPerTile), ShaderPipelineCountBasis.GlassTiles)];
         // A count term scales with a basis, so the header scales with the viewports, as the shade bins' does: at one viewport
         // it is the header, and at more the capacity a kernel derives from the length only grows into the extra words.
         ShaderPipelineCountTerm[] tileCount = [Term(GlassTileHeaderWords, ShaderPipelineCountBasis.Viewports), .. PerTile(pixels: visibility.Count!, elements: GlassTileWords, perViewport: false)];
-        // The glass pass runs on the render grid, the probe history's basis in every fragment.
+        // A record of three group counts a job of the shading plan, which holds a tile at the least, and the probe lookup's
+        // record after them.
+        ShaderPipelineCountTerm[] argumentCount = [.. PerTile(pixels: visibility.Count!, elements: 3, perViewport: false), Term((3UL * GlassProbeArgumentsRecord), ShaderPipelineCountBasis.Viewports)];
         var probeHistory = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.ProbeHistory));
-        var probeRecords = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Probes));
         var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 5));
         var after = false;
 
@@ -185,29 +222,35 @@ public static partial class SdfWorldPackage {
                     OutputAccesses: [RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
                     Outputs: [new ResourceReference(Name: Parts.GlassSumsCleared), new ResourceReference(Name: Parts.GlassTilesCleared)]
                 ));
+                // The raster draws with no attachment: its one product is what it writes through its bindings.
                 passes.Add(item: new RenderGraphFragmentPass(
                     CountsKernelWork: true,
                     InputAccesses: [RenderGraphPortAccess.FragmentSampled],
                     Inputs: [new ResourceReference(Name: Parts.Visibility)],
                     Name: Parts.Glass,
-                    OutputAccesses: [RenderGraphPortAccess.ColorAttachmentWrite, RenderGraphPortAccess.ColorAttachmentWrite, RenderGraphPortAccess.FragmentWrite, RenderGraphPortAccess.FragmentWrite],
-                    Outputs: [new ResourceReference(Name: Parts.GlassTarget), new ResourceReference(Name: Parts.GlassDepth), new ResourceReference(Name: Parts.GlassSums), new ResourceReference(Name: Parts.GlassTilesMarked)]
+                    OutputAccesses: [RenderGraphPortAccess.FragmentWrite, RenderGraphPortAccess.FragmentWrite],
+                    Outputs: [new ResourceReference(Name: Parts.GlassSums), new ResourceReference(Name: Parts.GlassTilesMarked)]
                 ));
-                // The tiles pass compacts the marked mask into the list in place, a version preserving the marks.
-                passes.Add(item: Pass(name: Parts.GlassTiles, outputs: [Parts.GlassTilesListed, Parts.GlassArguments]) with { Members = GlassMembers });
+                // The tiles pass compacts the marked mask into the list in place, a version preserving the marks, and reads
+                // the sums for the pool's capacity, which it counts beside the slots claimed.
+                passes.Add(item: Pass(inputs: [Parts.GlassSums], name: Parts.GlassTiles, outputs: [Parts.GlassTilesListed, Parts.GlassArguments]) with { Members = GlassMembers });
+                // The lookup finds each pixel's nearest glass face in the sums' layer list, through its tile's slot, a group
+                // for each block of tiles the tiles pass listed, from the arguments' last record.
                 passes.Add(item: ProbeLookup with {
+                    Dispatch = ShaderPipelineDispatch.Indirect(arguments: Parts.GlassArguments),
                     Name = Parts.GlassProbes,
-                    Inputs = [new ResourceReference(Name: Parts.Visibility), new ResourceReference(Name: Parts.GlassProbeHistory, PreviousFrame: true), new ResourceReference(Name: Parts.GlassTarget)],
-                    InputAccesses = [RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead],
+                    Inputs = [new ResourceReference(Name: Parts.Visibility), new ResourceReference(Name: Parts.GlassProbeHistory, PreviousFrame: true), new ResourceReference(Name: Parts.GlassSums), new ResourceReference(Name: Parts.GlassTilesListed)],
+                    InputAccesses = [RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead],
                     Outputs = [new ResourceReference(Name: Parts.GlassProbes), new ResourceReference(Name: Parts.GlassProbeHistory)],
                 });
                 var shade = Pass(
-                    inputs: [lit, Parts.Visibility, Parts.GlassTarget, Parts.GlassSums],
+                    inputs: [lit, Parts.Visibility, Parts.GlassSums],
                     name: Parts.GlassShade,
-                    outputs: (temporal ? [Parts.GlassLit, Parts.GlassReactivity] : [Parts.GlassLit])
+                    outputs: (temporal ? [Parts.GlassImage, Parts.GlassReactivity] : [Parts.GlassImage])
                 );
 
-                // The shading reads the lookup's resolved slots, writes the sky filter and takes back empty tiles.
+                // The shading reads the lookup's resolved slots, writes the image and its sky filter and takes back empty
+                // tiles.
                 passes.Add(item: shade with {
                     Dispatch = ShaderPipelineDispatch.Indirect(arguments: Parts.GlassArguments),
                     InputAccesses = [.. shade.InputAccesses, RenderGraphPortAccess.ComputeRead],
@@ -225,14 +268,14 @@ public static partial class SdfWorldPackage {
 
             // A pass after the glass that reads the lit image views wrote reads the glass image and the tiles beside it,
             // selecting the glass where the tiles show a pixel's tile; a resolved composite reads the resolve's lit image,
-            // which already holds the glass, and the tiles alone for the sky filter.
+            // which already holds the glass, and the image and the tiles for the sky filter alone.
             var readsLit = pass.Inputs.Any(predicate: input => (input.Name == lit));
             var renamed = pass with {
                 Inputs = [.. pass.Inputs.Select(selector: static input => ((input.Name == Parts.Reactivity) ? input with { Name = Parts.GlassReactivity } : input))],
             };
-            ResourceReference[] glassReads = (readsLit
-                ? [new ResourceReference(Name: Parts.GlassLit), new ResourceReference(Name: Parts.GlassTilesShaded)]
-                : ((renamed.Name == Parts.Composite) ? [new ResourceReference(Name: Parts.GlassTilesShaded)] : []));
+            ResourceReference[] glassReads = ((readsLit || (renamed.Name == Parts.Composite))
+                ? [new ResourceReference(Name: Parts.GlassImage), new ResourceReference(Name: Parts.GlassTilesShaded)]
+                : []);
 
             passes.Add(item: ((glassReads.Length == 0)
                 ? renamed
@@ -246,11 +289,9 @@ public static partial class SdfWorldPackage {
             Passes = passes,
             Resources = [
                 .. fragment.Resources,
-                litResource with { Name = Parts.GlassLit },
-                probeHistory with { Name = Parts.GlassProbeHistory },
-                probeRecords with { Name = Parts.GlassProbes },
-                meshTarget with { Name = Parts.GlassTarget },
-                meshDepth with { Name = Parts.GlassDepth },
+                Buffer(count: imageCount, name: Parts.GlassImage, sizeBytes: null, strideBytes: sizeof(uint)),
+                probeHistory with { Count = probeHistoryCount, Name = Parts.GlassProbeHistory },
+                Buffer(count: probeCount, name: Parts.GlassProbes, sizeBytes: null, strideBytes: sizeof(uint)),
                 Buffer(count: sumCount, name: Parts.GlassSumsCleared, sizeBytes: null, strideBytes: sizeof(uint)),
                 new ShaderPipelineResource(
                     Count: sumCount,
@@ -285,8 +326,7 @@ public static partial class SdfWorldPackage {
                     PreservesPredecessor: true,
                     StrideBytes: sizeof(uint)
                 ),
-                // A record of three group counts a job, and a job holds at least one tile.
-                Buffer(count: PerTile(pixels: visibility.Count!, elements: 3, perViewport: false), name: Parts.GlassArguments, sizeBytes: null, strideBytes: sizeof(uint)),
+                Buffer(count: argumentCount, name: Parts.GlassArguments, sizeBytes: null, strideBytes: sizeof(uint)),
                 .. (temporal
                     ? new[] {
                         new ShaderPipelineResource(
@@ -304,11 +344,11 @@ public static partial class SdfWorldPackage {
     }
 
     public static partial class Parts {
-        /// <summary>The pass zeroing the sums of the tiles the preceding frame listed, and the glass tiles' masks, ahead of
-        /// the glass raster pass.</summary>
+        /// <summary>The pass zeroing the sums slots of the tiles the preceding frame listed, their slot words and the glass
+        /// tiles' masks, ahead of the glass raster pass.</summary>
         public const string GlassClear = "glass-clear";
-        /// <summary>The glass raster pass: the frame's glass draws into the glass target, the glass sums and the glass
-        /// tiles' marked mask.</summary>
+        /// <summary>The glass raster pass: the frame's glass draws, with no attachment, into the glass sums, the glass
+        /// tiles' marked mask and the slots it claims for the tiles it writes in.</summary>
         public const string Glass = "glass";
         /// <summary>The glass tiles pass: the marked tiles listed in tile order, and the glass shading pass's indirect
         /// arguments from their count.</summary>
@@ -318,15 +358,9 @@ public static partial class SdfWorldPackage {
         public const string GlassShade = "glass-shade";
         /// <summary>The spatial lookup of resolved lighting at the nearest glass interfaces.</summary>
         public const string GlassProbes = "glass-probes";
-        /// <summary>The glass visibility target the glass raster pass draws: the nearest glass front face before the
-        /// opaque hit, as the mesh target holds a hit.</summary>
-        public const string GlassTarget = "glassTarget";
-        /// <summary>The glass raster pass's own reversed-Z depth, cleared each frame, which keeps the nearest front
-        /// face.</summary>
-        public const string GlassDepth = "glassDepth";
-        /// <summary>The glass sums as the clear leaves them: zero in every word.</summary>
+        /// <summary>The glass sums as the clear leaves them: zero in every word of every slot.</summary>
         public const string GlassSumsCleared = "glassSumsCleared";
-        /// <summary>The glass sums as the raster pass leaves them: each pixel's signed distance sum and face count
+        /// <summary>The glass sums as the raster pass leaves them: each claimed slot's owner and its pixels' sums
         /// (<see cref="SdfWorldPackage.GlassSumsWritten"/>).</summary>
         public const string GlassSums = "glassSums";
         /// <summary>The glass tiles as the clear leaves them: no tile marked, listed or shown.</summary>
@@ -335,14 +369,14 @@ public static partial class SdfWorldPackage {
         public const string GlassTilesMarked = "glassTilesMarked";
         /// <summary>The glass tiles as the glass tiles pass leaves them: every marked tile listed, in tile order.</summary>
         public const string GlassTilesListed = "glassTilesListed";
-        /// <summary>The glass tiles as the glass shading pass leaves them: the listed tiles that show glass shown, with
-        /// their pixels' sky filter, which the passes after it read (<see cref="SdfWorldPackage.GlassTiles"/>).</summary>
+        /// <summary>The glass tiles as the glass shading pass leaves them: the listed tiles that show glass shown, which the
+        /// passes after it read (<see cref="SdfWorldPackage.GlassTiles"/>).</summary>
         public const string GlassTilesShaded = "glassTilesShaded";
         /// <summary>The glass shading pass's indirect dispatch arguments.</summary>
         public const string GlassArguments = "glassArguments";
-        /// <summary>The glass image: the lit image with the pixels of each tile the glass tiles show shaded through the
-        /// glass, written only in those tiles.</summary>
-        public const string GlassLit = "glassLit";
+        /// <summary>The glass image: a pool slot for each tile the glass tiles show, holding its pixels shaded through the
+        /// glass and their sky filter (<see cref="SdfWorldPackage.GlassImage"/>), written only in those tiles.</summary>
+        public const string GlassImage = "glassImage";
         /// <summary>The reactivity with each glass pixel's raised where its refracted sample comes from elsewhere on
         /// screen, which a temporal view's resolve reads in the reactivity's place.</summary>
         public const string GlassReactivity = "glassReactivity";

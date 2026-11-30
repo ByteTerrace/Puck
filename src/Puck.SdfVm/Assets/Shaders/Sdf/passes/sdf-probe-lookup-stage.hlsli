@@ -13,11 +13,46 @@
 // every job's into a slot, a job a lane: the representative's in its cell's record and every extra's in the pool, which
 // views reads in place of gathering. The kernel therefore holds the resolve once, and a lane that reused a gather
 // resolves beside one that gathered. Each representative's gather is written into the history for the next render.
+// The glass lookup (SDF_GLASS_PROBES_PASS) keeps its records and history in the glass pool (SDF_VIEWS_PROBES_POOLED) and
+// runs a group for each block of tiles the glass tiles pass listed, a block a group's cells, so it costs the blocks the
+// glass covers; a cell of a tile the pool holds no slot for has no record and writes nothing, and its pixels read none.
 #define SDF_VIEWS_PROBES_PASS
+#if defined(SDF_GLASS_PROBES_PASS)
+#define SDF_VIEWS_PROBES_POOLED
+#endif
 #include "sdf-pixel-pass.hlsli"
 #include "sdf-views-probes.hlsli"
 #include "sdf-probe-history.hlsli"
 #include "sdf-views-rate.hlsli"
+#if defined(SDF_GLASS_PROBES_PASS)
+#include "../frame/sdf-glass-front.hlsli"
+
+// The first cell of the group of the glass tiles' listed block `entry` (frame/sdf-glass-tiles.hlsli).
+uint2 sdfGlassProbeBlockCell(uint entry) {
+    uint words;
+    uint stride;
+
+    sdfGlassTiles.GetDimensions(words, stride);
+
+    uint capacity = sdfGlassTileCapacity(words);
+    uint block = ((entry < capacity) ? sdfGlassTiles[sdfGlassBlockListWord(capacity, entry)] : 0u);
+
+    return (sdfGlassBlockPixel(block, passGroup.imageExtent) / SDF_VIEWS_PROBE_RATE);
+}
+
+// The glass lookup's receiver at a pixel: its nearest visible glass front face (frame/sdf-glass-front.hlsli) and that
+// face's ray distance; false for a pixel of a tile the pool holds no slot for, or one with no glass face before its
+// opaque hit.
+bool sdfGlassProbeFront(SdfPixel p, uint2 pixel, uint viewIndex, out SdfMeshHit hit, out float t) {
+    SdfVisibility visibility = sdfLoadVisibility(worldVisibilityRecord(pixel, viewIndex));
+    float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(p.view));
+    uint word;
+
+    hit = (SdfMeshHit)0;
+    t = opaque;
+    return (sdfGlassPixelWord(pixel, passGroup.imageExtent, word) && sdfGlassFrontAt(word, p.rayOrigin, p.rayDirection, opaque, hit, t));
+}
+#endif
 
 #if SDF_VIEWS_PROBE_RATE != 4
 #error The centre-outward order of a cell's pixels (sdfProbeOrder) and a job's place are a four-pixel cell's.
@@ -97,20 +132,17 @@ bool sdfProbeWantedReceiver(ViewportData view, uint2 pixel, uint viewIndex, int 
     packedNormal = 0u;
     tolerance = 0.0;
     if (!sdfDebugComposesFinal(passGroup.debugMode)) { return false; }
-    float4 front = meshVisibility.Load(int3(pixel, 0));
-    if (front.y < 1.0) { return false; }
-    SdfVisibility visibility = sdfLoadVisibility(worldVisibilityRecord(pixel, viewIndex));
-    if (sdfVisibilityHit(visibility) && (front.x >= visibility.t)) { return false; }
-    SdfMeshHit hit = (SdfMeshHit)0;
-    if (!sdfMeshResolveHit((uint)front.y - 1u, (uint)front.z, hit)) { return false; }
     SdfPixel p = sdfPixelAt(view, pixel, viewIndex);
-    surfacePoint = sdfPixelSurfacePoint(p, front.x);
+    SdfMeshHit hit;
+    float t;
+    if (!sdfGlassProbeFront(p, pixel, viewIndex, hit, t)) { return false; }
+    surfacePoint = sdfPixelSurfacePoint(p, t);
     float3 face;
     float curvature;
     int frameSlot;
     normal = sdfMeshSurfaceNormal(hit, surfacePoint, p.rayDirection, face, curvature, frameSlot);
     packedNormal = sdfVisibilityPackNormal(normal);
-    tolerance = sdfViewsProbeTolerance(p.pixelFootprint * front.x, abs(dot(p.rayDirection, normal)));
+    tolerance = sdfViewsProbeTolerance(p.pixelFootprint * t, abs(dot(p.rayDirection, normal)));
     return true;
 #else
     uint record = worldVisibilityRecord(pixel, viewIndex);
@@ -195,7 +227,8 @@ SdfProbeJob sdfProbeJobOf(uint job, uint2 firstCell, uint viewIndex) {
     decoded.extra = ((job >> 10u) & 3u);
     decoded.cell = (firstCell + uint2((decoded.cellLane % SDF_VISIBILITY_GROUP_EDGE), (decoded.cellLane / SDF_VISIBILITY_GROUP_EDGE)));
     decoded.pixel = ((decoded.cell * SDF_VIEWS_PROBE_RATE) + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
-    decoded.record = sdfViewsProbeRecord(decoded.cell, viewIndex);
+    // A job's cell holds a representative, so it holds a record.
+    sdfViewsProbeRecordAt(decoded.cell, viewIndex, decoded.record);
     return decoded;
 }
 // Leaves job `at`'s gather in group memory, its weights quantized as a history entry holds them.
@@ -251,7 +284,11 @@ void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, 
     uint first = ((base == SdfProbeNoExtras) ? 0u : (base + sdfProbeCellExtras[job.cellLane]));
     SdfPixel p = sdfPixelAt(view, job.pixel, viewIndex);
 #if defined(SDF_GLASS_PROBES_PASS)
-    float t = meshVisibility.Load(int3(job.pixel, 0)).x;
+    SdfMeshHit front;
+    float t;
+
+    // A job's pixel is a receiver, which holds a front face (sdfProbeWantedReceiver).
+    sdfGlassProbeFront(p, job.pixel, viewIndex, front, t);
 #else
     float t = asfloat(sdfVisibilityRecordBuffer[worldVisibilityRecord(job.pixel, viewIndex) + SdfVisibilityTWord]);
 #endif
@@ -292,7 +329,7 @@ uint sdfProbeMixOf(float4 weights) {
 }
 
 [numthreads(SDF_VISIBILITY_GROUP_EDGE, SDF_VISIBILITY_GROUP_EDGE, 1)]
-void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint groupLane : SV_GroupIndex) {
+void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 groupThread : SV_GroupThreadID, uint groupLane : SV_GroupIndex) {
     uint viewIndex = worldViewOf(id.z);
 
     // Uniform across the group: every lane of it shares id.z.
@@ -302,10 +339,17 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint gro
 
     ViewportData view = worldView();
     uint2 dims = worldViewDims(view);
-    uint2 origin = (id.xy * SDF_VIEWS_PROBE_RATE);
     int viewMode = (int)round(view.forward.w);
+#if defined(SDF_GLASS_PROBES_PASS)
+    uint2 firstCell = sdfGlassProbeBlockCell(groupId.x);
+#else
     uint2 firstCell = (groupId.xy * SDF_VISIBILITY_GROUP_EDGE);
-    int2 local = int2(id.xy - firstCell);
+#endif
+    uint2 cell = (firstCell + groupThread.xy);
+    uint2 origin = (cell * SDF_VIEWS_PROBE_RATE);
+    int2 local = int2(groupThread.xy);
+    uint ownRecord;
+    bool recorded = sdfViewsProbeRecordAt(cell, viewIndex, ownRecord);
     // Uniform across the view.
     bool keeps = sdfProbeHistoryKeeps(sdfViewsProbeHistoryRW, viewIndex);
     bool reads = sdfProbeHistoryReads(sdfViewsProbeHistory, keeps, dims, viewIndex);
@@ -320,18 +364,18 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint gro
 #if defined(SDF_GLASS_PROBES_PASS)
     uint rate = 0u;
 #else
-    uint rate = sdfRateTile(view, viewIndex, id.xy, origin);
+    uint rate = sdfRateTile(view, viewIndex, cell, origin);
 #endif
 
     // Every cell's representative: each lane its own cell's, and the first lanes a cell of the ring each.
-    sdfProbeRepresentative(view, viewIndex, int2(id.xy), dims, viewMode, sdfProbeRingEntry(local));
+    sdfProbeRepresentative(view, viewIndex, int2(cell), dims, viewMode, sdfProbeRingEntry(local));
     if (groupLane < (SdfProbeRingCells - SdfProbeGroupCells)) {
         int2 ring = sdfProbeRingCell(groupLane);
 
         sdfProbeRepresentative(view, viewIndex, (int2(firstCell) + ring), dims, viewMode, sdfProbeRingEntry(ring));
     }
     GroupMemoryBarrierWithGroupSync();
-    if (all(origin < dims) && all(id.xy < sdfViewsProbeCells())) {
+    if (all(origin < dims) && all(cell < sdfViewsProbeCells()) && recorded) {
         uint own = sdfProbeRingEntry(local);
         bool present = (sdfProbeRingPoint[own].w != 0.0);
         uint lane = sdfProbeRingPlace[own];
@@ -399,13 +443,20 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint gro
                     mix = ((extra < SdfViewsProbeExtras) ? (SdfViewsProbeMixServed | SdfViewsProbeMixExtra | extra) : sdfProbeMixOf(held));
                 }
             }
-            sdfViewsProbeRecordsRW[sdfViewsProbeMixWord(pixel, viewIndex)] = mix;
+            uint mixWord;
+
+            // The cell holds a record, so each of its pixels holds a mix beside it.
+            sdfViewsProbeMixWordAt(pixel, viewIndex, mixWord);
+            sdfViewsProbeRecordsRW[mixWord] = mix;
         }
 
         if (!present) {
-            sdfViewsProbesStoreEmpty(sdfViewsProbeRecord(id.xy, viewIndex), rate);
+            sdfViewsProbesStoreEmpty(ownRecord, rate);
             if (keeps) {
-                sdfProbeHistoryStore(sdfViewsProbeHistoryRW, sdfProbeHistoryEntry(id.xy, viewIndex), false, float3(0.0, 0.0, 0.0), 0u, 0u, sdfMeshProbesNone());
+                uint entry;
+
+                sdfProbeHistoryEntryAt(cell, viewIndex, entry);
+                sdfProbeHistoryStore(sdfViewsProbeHistoryRW, entry, false, float3(0.0, 0.0, 0.0), 0u, 0u, sdfMeshProbesNone());
             }
         } else {
             uint first;
@@ -460,7 +511,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint gro
             puckCountDetail(SdfGlassNearReusedDetail, 1u, 0u, 0u, 0u, 0u);
 #endif
             if (decoded.extra == 0u) {
-                sdfProbeHistoryCarry(sdfViewsProbeHistory, sdfViewsProbeHistoryRW, sdfProbeHistoryEntry(decoded.cell, viewIndex), previous);
+                uint entry;
+
+                sdfProbeHistoryEntryAt(decoded.cell, viewIndex, entry);
+                sdfProbeHistoryCarry(sdfViewsProbeHistory, sdfViewsProbeHistoryRW, entry, previous);
             }
         } else {
             if (!reads) { sdfProbeHistoryReject(SdfGlassHistoryCameraDetail); }
@@ -500,8 +554,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint gro
         if (keeps && (decoded.extra == 0u)) {
             // A gather no probe answers names no cage to keep; an incomplete one would stand past the probe that lands.
             uint hold = sdfProbeHistoryHoldOf((surfacePoint + (normal * SDF_MESH_IRRADIANCE_NORMAL_BIAS)), windowBound);
+            uint entry;
 
-            sdfProbeHistoryStore(sdfViewsProbeHistoryRW, sdfProbeHistoryEntry(decoded.cell, viewIndex), (complete && (probes.share > 0.0)), surfacePoint, packedNormal, hold, probes);
+            sdfProbeHistoryEntryAt(decoded.cell, viewIndex, entry);
+            sdfProbeHistoryStore(sdfViewsProbeHistoryRW, entry, (complete && (probes.share > 0.0)), surfacePoint, packedNormal, hold, probes);
         }
         sdfWorkTexels += 1u;
     }

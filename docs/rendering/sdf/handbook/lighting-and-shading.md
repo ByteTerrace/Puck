@@ -494,10 +494,10 @@ ranged light the view shades (a point, spot, line or face light) may fall where
 it sees (`SdfLightSelection.SelectOccluders`, `SdfWorldTables.OccluderMaskOf`);
 each views tile, once its walk stands (the probes' answer included), narrows it
 to those whose sphere meets one of the tile's two boxes or whose shadow toward
-one of the cluster's listed lights can (`sdfOccluderReachesWalk` in `sdfViewsTileLights`,
+one of the cluster's listed lights can (`sdfOccluderReachesLight` in `sdfClusterNarrowOccluders`,
 the occluder mask of `SdfLightList`, written into the shade bins for a binned
-view); and glass narrows it the same way by its wave's box
-(`sdfWaveLightList`). Per pixel, a light whose segment passes an occluder's
+view); and glass narrows it the same way by its tile's box
+(`sdfGlassTileLights`). Per pixel, a light whose segment passes an occluder's
 bounding sphere by the widest penumbra or more skips that occluder's gap search,
 since its share is one there. A view whose mask is empty
 reads no occluder record, and a view stands while every occluder its mask keeps

@@ -37,9 +37,13 @@ public interface IGpuRenderPassFactory {
     /// <see cref="GpuImageUsage.ColorAttachment"/>.</param>
     /// <param name="depth">The depth image when the pass has a depth attachment, declaring
     /// <see cref="GpuImageUsage.DepthAttachment"/>; otherwise <see langword="null"/>.</param>
+    /// <param name="extent">The extent of a framebuffer whose render pass has no attachment
+    /// (<see cref="GpuRenderPassDescription.HasNoAttachment"/>), which no image gives it; <see langword="null"/> for any
+    /// other, whose images give it theirs.</param>
     /// <returns>A new, owning <see cref="IGpuFramebuffer"/>, which does not own the images.</returns>
-    /// <exception cref="ArgumentException">The images do not match the render pass or each other's extent.</exception>
-    IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth);
+    /// <exception cref="ArgumentException">The images do not match the render pass or each other's extent, or the extent
+    /// is missing, empty or given beside images.</exception>
+    IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent = null);
 }
 /// <summary>
 /// The rules every render pass factory applies to a framebuffer's images.
@@ -80,15 +84,30 @@ public static class GpuFramebuffers {
     }
     /// <summary>Refuses images that do not match a render pass: a color image count other than its color attachment
     /// count, a depth image where it has no depth attachment or none where it has one, an image of another format or
-    /// without the attachment usage, or images of differing extents.</summary>
+    /// without the attachment usage, or images of differing extents; and an extent stated beside images, or missing or
+    /// empty for a pass with no attachment, which only the stated extent sizes.</summary>
     /// <param name="description">The render pass's attachments.</param>
     /// <param name="colors">The color images.</param>
     /// <param name="depth">The depth image, or <see langword="null"/>.</param>
-    /// <returns>The extent every image shares.</returns>
-    /// <exception cref="ArgumentException">An image does not match.</exception>
-    public static (uint Width, uint Height) Validate(GpuRenderPassDescription description, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) {
+    /// <param name="stated">The extent of a pass with no attachment, or <see langword="null"/> for any other.</param>
+    /// <returns>The extent every image shares, or the stated extent of a pass with no attachment.</returns>
+    /// <exception cref="ArgumentException">An image or the extent does not match.</exception>
+    public static (uint Width, uint Height) Validate(GpuRenderPassDescription description, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? stated = null) {
         ArgumentNullException.ThrowIfNull(description);
         ArgumentNullException.ThrowIfNull(colors);
+
+        if (description.HasNoAttachment) {
+            if ((colors.Count != 0) || (depth is not null)) {
+                throw new ArgumentException(message: "The render pass has no attachment; the framebuffer binds images.");
+            }
+            if (stated is not { Width: > 0, Height: > 0 } own) {
+                throw new ArgumentException(message: "A framebuffer of a render pass with no attachment states a nonzero extent.");
+            }
+            return own;
+        }
+        if (stated is not null) {
+            throw new ArgumentException(message: "A framebuffer with attachments takes their extent; it states none of its own.");
+        }
 
         if (colors.Count != description.Colors.Count) {
             throw new ArgumentException(message: $"The render pass has {description.Colors.Count} color attachments; the framebuffer binds {colors.Count} images.");

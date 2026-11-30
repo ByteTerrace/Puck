@@ -31,7 +31,8 @@ public sealed class SdfMeshRasterPass {
     public const string ShadowGlassShaderStem = "sdf-mesh-shadow-glass";
     /// <summary>The file stem of the glass pipeline's fragment stage, <c>sdf-mesh-glass.frag</c>, drawn with the mesh
     /// pass's vertex stage: every glass face accumulates its signed ray distance into the glass sums where it lies before
-    /// the opaque hit, and the nearest front face writes the glass target through the pass's own depth.</summary>
+    /// the opaque hit, and every visible front face enters the pixel's layer list, which the later glass passes take the
+    /// nearest front face from.</summary>
     public const string GlassShaderStem = "sdf-mesh-glass";
     /// <summary>The file stem of the mesh pass's occlusion kernel, <c>sdf-mesh-occlusion.comp</c>, which tests each
     /// draw's box against the depth of the pass's first phase and writes both phases' counted indirect draws.</summary>
@@ -127,9 +128,10 @@ public sealed class SdfMeshRasterPass {
 
     /// <summary>Gets the shadow pipeline's description: the mesh pass's without culling, named for the shadow stages.</summary>
     public static GpuGraphicsPipelineDescription ShadowDescription { get; } = Description with { Cull = GpuCullMode.None, Name = ShadowShaderStem };
-    /// <summary>Gets the glass pipeline's description: the mesh pass's without culling, named for the glass stage. It draws in the mesh
-    /// pass's render pass (<see cref="RenderPass"/>), into the glass target and the glass pass's own depth.</summary>
-    public static GpuGraphicsPipelineDescription GlassDescription { get; } = Description with { Cull = GpuCullMode.None, Name = GlassShaderStem };
+    /// <summary>Gets the glass pipeline's description: the mesh pass's without culling or depth test, named for the glass
+    /// stage. It draws in a render pass of its own with no attachment (<see cref="GlassRenderPass"/>), writing only the
+    /// glass sums and tiles through its bindings.</summary>
+    public static GpuGraphicsPipelineDescription GlassDescription { get; } = Description with { Cull = GpuCullMode.None, DepthCompare = null, Name = GlassShaderStem };
     /// <summary>Gets the render pass the pipeline draws in: the target (<see cref="SdfWorldPackage.MeshTargetFormat"/>)
     /// cleared and stored, left in its attachment layout, and the depth attachment
     /// (<see cref="SdfWorldPackage.MeshDepthAttachment"/>) cleared to its reversed-Z far plane and stored, which the
@@ -159,6 +161,9 @@ public sealed class SdfMeshRasterPass {
         Name: OcclusionShaderStem,
         PushConstantBinding: null
     );
+    /// <summary>Gets the render pass the glass pipeline draws in: no attachment, its fragments writing only through their
+    /// bindings, over a framebuffer of the glass pass's allocated render extent (<c>SdfWorldPassRecorder</c>).</summary>
+    public static GpuRenderPassDescription GlassRenderPass { get; } = new(Colors: [], Depth: null, ShaderWrites: true);
     /// <summary>Gets the render pass a shadow cascade draws in: no color attachment, and the cascade's depth
     /// (<see cref="SdfWorldPackage.MeshShadowDepthAttachment"/>) cleared to its reversed-Z far plane and stored for the
     /// surface pass to sample.</summary>
@@ -216,7 +221,7 @@ public sealed class SdfMeshRasterPass {
         GpuPassPipelineKey.OfGraphics(
             description: GlassDescription,
             fragment: fragment,
-            renderPass: RenderPass,
+            renderPass: GlassRenderPass,
             vertex: vertex
         );
     /// <summary>Returns the key of the occlusion kernel built from given bytecode.</summary>
@@ -285,7 +290,7 @@ public sealed class SdfMeshRasterPass {
     /// <summary>Takes a lease on the glass pipeline for a device, joining its build or starting it on the thread
     /// pool.</summary>
     /// <param name="device">The device.</param>
-    /// <returns>The lease; its <see cref="GpuPassPipeline"/> carries the pipeline and the mesh render pass.</returns>
+    /// <returns>The lease; its <see cref="GpuPassPipeline"/> carries the pipeline and the glass render pass.</returns>
     public GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> AcquireGlass(IGpuDeviceContext device) {
         ArgumentNullException.ThrowIfNull(argument: device);
 

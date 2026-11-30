@@ -76,6 +76,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.ReflectionDepthWritten,
         SdfWorldPackage.ReflectionColorWritten,
         SdfWorldPackage.FieldColorsWritten,
+        SdfWorldPackage.GlassSums,
+        SdfWorldPackage.GlassTiles,
     ];
     // Each layer of the world's shared shadows (SdfWorldShadows) a compute pass samples: its entry, whether it is the exit
     // layer, and the binding.
@@ -156,6 +158,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private const int MeshSetCounters = 2;
     private const int MeshSetGlassSums = 4;
     private const int MeshSetGlassTiles = 8;
+    // The glass raster pass's outputs by position (SdfWorldPackage.WithGlass): the glass sums, then the glass tiles.
+    private const int GlassSumsOutput = 0;
+    private const int GlassTilesOutput = 1;
     private const int MeshSetOcclusionBuffers = 6;
     private const int MeshSetVisibility = 3;
     private const int OcclusionSetsPerMesh = 2;
@@ -339,17 +344,28 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 );
             }
 
-            m_meshTargets = groups.OutputImages[0];
-            m_framebuffers = new IGpuFramebuffer[m_meshTargets.Count];
-            m_targetsWritten = new bool[m_meshTargets.Count];
-            m_targetsClear = new bool[m_meshTargets.Count];
+            if (IsGlass) {
+                // The glass pass draws with no attachment, over the render extent the graph allocates at, which every
+                // grid the pass records at lies inside (SdfMeshRasterPass.GlassRenderPass).
+                m_framebuffers = [context.Services.RenderPassFactory.CreateFramebuffer(
+                    colors: [],
+                    depth: null,
+                    extent: (context.Width, context.Height),
+                    renderPass: tables.GlassRenderPass
+                )];
+            } else {
+                m_meshTargets = groups.OutputImages[0];
+                m_framebuffers = new IGpuFramebuffer[m_meshTargets.Count];
+                m_targetsWritten = new bool[m_meshTargets.Count];
+                m_targetsClear = new bool[m_meshTargets.Count];
 
-            for (var index = 0; (index < m_framebuffers.Length); index++) {
-                m_framebuffers[index] = context.Services.RenderPassFactory.CreateFramebuffer(
-                    colors: [m_meshTargets[index]],
-                    depth: groups.OutputImages[1][index],
-                    renderPass: tables.MeshRenderPass
-                );
+                for (var index = 0; (index < m_framebuffers.Length); index++) {
+                    m_framebuffers[index] = context.Services.RenderPassFactory.CreateFramebuffer(
+                        colors: [m_meshTargets[index]],
+                        depth: groups.OutputImages[1][index],
+                        renderPass: tables.MeshRenderPass
+                    );
+                }
             }
             if (m_part == SdfWorldPackage.Parts.Mesh) {
                 m_lateRenderPass = context.Services.RenderPassFactory.Create(
@@ -520,7 +536,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         var width = recording.Width;
         var height = recording.Height;
 
-        if (IsGlass) {
+        // The opaque mesh pass records every frame the view renders, so the glass decision counts the grid the view renders
+        // now whether or not the frame sees glass.
+        if ((m_part == SdfWorldPackage.Parts.Mesh) || IsGlass) {
             m_owner.NoteGlassExtent(instance: m_context.Instance, width: width, height: height);
         }
         residency.RequestExtent(height: recording.FrameHeight, width: recording.FrameWidth);
@@ -864,6 +882,16 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                             destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
                     }
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                    if (m_part == SdfWorldPackage.Parts.GlassProbes) {
+                        // A group for each block of tiles the glass tiles pass listed, from the arguments' last record
+                        // (passes/sdf-glass-tiles.comp.hlsl).
+                        var arguments = (recording.Arguments ?? throw new InvalidOperationException(message: "The glass probe lookup records with no indirect arguments."));
+                        var records = (arguments.SizeBytes / ShaderPipelineDispatch.ArgumentBytes);
+
+                        recorder.DispatchIndirect(commandBufferHandle: commandBuffer, argumentBufferHandle: arguments.BufferHandle,
+                            argumentBufferOffset: ((records - SdfWorldPackage.GlassProbeArgumentsRecord) * ShaderPipelineDispatch.ArgumentBytes));
+                        return;
+                    }
                     recorder.Dispatch(
                         commandBufferHandle: commandBuffer,
                         groupCountX: x,
@@ -880,7 +908,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private static int MeshSetOf(int slot, SdfWorldTables tables) =>
         ((slot * SdfWorldTables.FrameRingSize) + tables.CurrentSlot);
     // Selects draws and levels on the GPU, then draws one indirect phase (two for opaque occlusion), pulling triangles
-    // from the shared mesh region. A frame with no draws records the render pass alone, which clears the target.
+    // from the shared mesh region. A frame with no draws records the render pass alone, which clears the target; the glass
+    // pass has no target, and draws over the recording's grid inside its framebuffer.
     private void RecordMesh(in RenderGraphPackageRecording recording, SdfWorldTables tables, in SdfMeshCull cull, in SdfMeshDetail detail, bool occlude) {
         var count = tables.MeshDrawCount;
         var slot = recording.Slot;
@@ -888,7 +917,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         var commandBuffer = recording.CommandBuffer;
         var pipeline = (IsGlass ? tables.GlassPipeline : tables.MeshPipeline);
         var meshSet = MeshSetOf(slot: slot, tables: tables);
-        var target = recording.Outputs[0].Owned!;
+        var target = (IsGlass ? null : recording.Outputs[0].Owned!);
         var framebuffer = m_framebuffers[0];
         var lateFramebuffer = ((m_lateFramebuffers.Length > 0) ? m_lateFramebuffers[0] : null);
         var occlusion = ((count > 0) ? m_occlusion : null);
@@ -905,7 +934,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         // A frame holding none of the part's draws certifies its target clear (m_recordedTarget), so later empty frames
         // skip: it clears the whole allocation, since the render grid can later grow within it and a render pass clears
         // only its area.
-        var area = ((PartDrawCount(tables: tables) == 0)
+        var area = (((target is not null) && (PartDrawCount(tables: tables) == 0))
             ? new GpuPixelRect(Height: target.Height, Width: target.Width, X: 0, Y: 0)
             : new GpuPixelRect(Height: recording.Height, Width: recording.Width, X: 0, Y: 0));
 
@@ -920,7 +949,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         }
         recorder.EndRenderPass(commandBufferHandle: commandBuffer);
 
-        if (twoPhase && (occlusion is not null) && (occlusion.CandidateCount > 0)) {
+        // Only the mesh pass, which has a target, draws in two phases.
+        if (twoPhase && (target is not null) && (occlusion is not null) && (occlusion.CandidateCount > 0)) {
             occlusion.RecordLate(commandBuffer: commandBuffer, pipeline: tables.OcclusionPipeline, recorder: recorder, set: m_occlusionSets[((meshSet * OcclusionSetsPerMesh) + 1)], target: target.ImageHandle);
             recorder.BeginRenderPass(area: area, commandBufferHandle: commandBuffer, framebuffer: lateFramebuffer!);
             RecordMeshPhase(commandBuffer: commandBuffer, phase: 1, pipeline: pipeline, recorder: recorder, selection: occlusion, set: set);
@@ -929,8 +959,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     }
     // Writes a mesh set's tables and counters, stages the selection's draws into it and records the selection's first
     // step: the set and its two selection sets are one group's (meshSet), and `target` is the image the selection's second
-    // phase samples.
-    private void SelectDraws(in RenderGraphPackageRecording recording, SdfWorldTables tables, SdfMeshOcclusion? occlusion, int meshSet, IGpuImage target, in SdfMeshCull cull,
+    // phase samples, none for the glass pass, which draws in one phase.
+    private void SelectDraws(in RenderGraphPackageRecording recording, SdfWorldTables tables, SdfMeshOcclusion? occlusion, int meshSet, IGpuImage? target, in SdfMeshCull cull,
         in SdfMeshDetail detail, bool twoPhase) {
         if (tables.MeshDrawCount == 0) {
             return;
@@ -948,7 +978,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             counters: WorkCountersOf(recording: in recording).Buffer,
             set: set
         );
-        // The glass pass reads each pixel's opaque hit, its one input, and accumulates into the glass sums, its third
+        // The glass pass reads each pixel's opaque hit, its one input, and accumulates into the glass sums, its first
         // output, through the raster accumulation binding; the mesh pass binds the dummy at both.
         tables.WriteMeshBuffer(
             bound: ref m_meshSetBuffers[meshSet][MeshSetVisibility],
@@ -958,13 +988,14 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         );
         tables.WriteMeshAccumulation(
             bound: ref m_meshSetBuffers[meshSet][MeshSetGlassSums],
-            buffer: (IsGlass ? recording.Outputs[2].Buffer! : tables.DummyBuffer),
+            buffer: (IsGlass ? recording.Outputs[GlassSumsOutput].Buffer! : tables.DummyBuffer),
             set: set
         );
-        // The glass pass marks and lists every tile it accumulates into in the glass tiles, its fourth output.
+        // The glass pass marks every tile it accumulates into in the glass tiles, its second output, and writes the slot
+        // it claims for the tile there.
         tables.WriteMeshBuffer(
             bound: ref m_meshSetBuffers[meshSet][MeshSetGlassTiles],
-            buffer: (IsGlass ? recording.Outputs[3].Buffer! : tables.DummyBuffer),
+            buffer: (IsGlass ? recording.Outputs[GlassTilesOutput].Buffer! : tables.DummyBuffer),
             member: SdfWorldPackage.GlassTilesWritten,
             set: set
         );
@@ -994,7 +1025,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             tables.WriteMeshAccumulation(bound: ref bound[MeshSetGlassSums], buffer: tables.DummyBuffer, set: occlusionSet);
             tables.WriteMeshBuffer(bound: ref bound[MeshSetGlassTiles], buffer: tables.DummyBuffer, member: SdfWorldPackage.GlassTilesWritten, set: occlusionSet);
             occlusion.Bind(bound: bound, boundTarget: ref m_occlusionSetTargets[index], first: MeshSetBuffers, set: occlusionSet, tables: tables,
-                target: ((twoPhase && (phase != 0)) ? target.ImageViewHandle : tables.SampledFiller.ImageViewHandle));
+                target: ((twoPhase && (phase != 0) && (target is not null)) ? target.ImageViewHandle : tables.SampledFiller.ImageViewHandle));
         }
         occlusion.RecordEarly(commandBuffer: recording.CommandBuffer, pipeline: tables.OcclusionPipeline, recorder: recording.Recorder, set: m_occlusionSets[(meshSet * OcclusionSetsPerMesh)]);
     }
@@ -1055,7 +1086,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 if (!SdfHistoryPorts.IsHistory(version: name) && (ReadMemberOf(version: name) is { } member)) {
                     tables.WriteInterfaceBuffer(buffer: buffer, layout: layout, member: member, set: set);
                 }
-            } else if (name is SdfWorldPackage.Parts.MeshTarget or SdfWorldPackage.Parts.GlassTarget) {
+            } else if (name is SdfWorldPackage.Parts.MeshTarget) {
                 meshVisibility = bound.ReadImage(latch: recording.Latch).ImageViewHandle;
             }
         }
@@ -1125,6 +1156,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.Reflections => SdfWorldPackage.ViewsReflections,
         SdfWorldPackage.Parts.ReflectionDepth => SdfWorldPackage.ReflectionDepth,
         SdfWorldPackage.Parts.ShadeTiles or SdfWorldPackage.Parts.ShadeBinned => SdfWorldPackage.ShadeTiles,
+        SdfWorldPackage.Parts.GlassSums => SdfWorldPackage.GlassSums,
+        _ when SdfGlassTilesRecorder.IsTilesVersion(name: version) => SdfWorldPackage.GlassTiles,
         _ => null,
     };
     // The cell edge of the reflection records among a pass's ports, read from the allocation the graph declares for them

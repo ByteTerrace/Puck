@@ -71,6 +71,39 @@ public static class BitWords {
     /// <param name="index">The member, inside the span.</param>
     /// <exception cref="IndexOutOfRangeException"><paramref name="index"/> lies past the span.</exception>
     public static void Add(Span<ulong> words, int index) => words[index >> 6] |= (1UL << (index & 63));
+    /// <summary>Sets every member of one run of positions of a span of words, <paramref name="start"/> through
+    /// <paramref name="start"/> + <paramref name="count"/> - 1, a word at a time, so the cost is one step a word the run
+    /// touches, never one a position; a set member stays set.</summary>
+    /// <param name="words">The words.</param>
+    /// <param name="start">The first position of the run, zero or more.</param>
+    /// <param name="count">How many positions the run holds, zero or more; the run lies inside the span.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="start"/> or <paramref name="count"/> is
+    /// negative.</exception>
+    /// <exception cref="ArgumentException">The run reaches past the span's last position.</exception>
+    public static void AddRun(Span<ulong> words, int start, int count) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: start);
+        ArgumentOutOfRangeException.ThrowIfNegative(value: count);
+        if (count == 0) { return; }
+
+        var end = ((long)start + count);
+
+        if (end > (((long)words.Length) << 6)) {
+            throw new ArgumentException(message: $"a run of {count} positions from {start} reaches past {words.Length} words", paramName: nameof(count));
+        }
+
+        var first = (start >> 6);
+        var last = (int)((end - 1L) >> 6);
+        var low = (ulong.MaxValue << (start & 63));
+        var high = (((end & 63L) == 0L) ? ulong.MaxValue : ((int)(end & 63L)).LowMask<ulong>());
+
+        if (first == last) {
+            words[first] |= (low & high);
+            return;
+        }
+        words[first] |= low;
+        words[(first + 1)..last].Fill(value: ulong.MaxValue);
+        words[last] |= high;
+    }
     /// <summary>Clears a member of a span of words.</summary>
     /// <param name="words">The words.</param>
     /// <param name="index">The member, inside the span.</param>

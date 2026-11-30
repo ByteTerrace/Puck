@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/8958135b47badb8603a91c6950f23ca0e1ef4153d9e4129c62ff898d5185af19). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/7c25792742545c8d1a4a68dc18fb83d3ffa4380194cd1b4dfbd200a34f9c3af1). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -282,8 +282,8 @@ struct SdfSkyPass {
     [[vk::offset(4140)]] uint _pad4140;
     [[vk::offset(4144)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsaF3F290BC : register(b0, space3);
-#define passGroup passGroupIsaF3F290BC
+[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsaCE50977E : register(b0, space3);
+#define passGroup passGroupIsaCE50977E
 [[vk::binding(1, 3)]] Texture2D<float4> skyViewImages[8] : register(t1, space3);
 [[vk::binding(9, 3)]] Texture2D<float4> lit : register(t9, space3);
 [[vk::binding(10, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t10, space3);
@@ -291,7 +291,7 @@ struct SdfSkyPass {
 [[vk::binding(12, 3)]] RWStructuredBuffer<uint> exposureMeterRW : register(u12, space3);
 [[vk::binding(13, 3)]] RWStructuredBuffer<uint> moteLightRW : register(u13, space3);
 [[vk::binding(14, 3)]] StructuredBuffer<uint> sdfFieldColors : register(t14, space3);
-[[vk::binding(15, 3)]] Texture2D<float4> glassLit : register(t15, space3);
+[[vk::binding(15, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t15, space3);
 [[vk::binding(16, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t16, space3);
 [[vk::binding(17, 3)]] Texture2D<float4> skyBase : register(t17, space3);
 [[vk::binding(18, 3)]] Texture2D<float4> skyUpper0 : register(t18, space3);

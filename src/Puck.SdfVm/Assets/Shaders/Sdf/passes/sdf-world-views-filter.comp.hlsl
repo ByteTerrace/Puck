@@ -73,7 +73,7 @@ void sdfViewsFilterStage(SdfPixel p) {
     // The tile's depth-clustered light lists and occluder mask, which sdfViewsTileLights stores into the shade bins and
     // the binned views kernels walk by: every lane joins the tile's boxes with the point and the material the views stage
     // shades its pixel by. The view's mode is uniform across the group, so every lane reaches the tile's barriers.
-    (void)sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+    sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
 
     if (first) {
         uint tileBin = (sdfViewsTilePrograms == 0u ? SdfShadeBinPlain : SdfShadeBinShaded);

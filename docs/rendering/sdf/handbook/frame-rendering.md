@@ -79,8 +79,8 @@ tables the upload wrote. The passes finish that view's own output image:
    upload (with the world's shadows) → mask → bake → mesh → pyramid → surface → views → sky → composite
 ```
 
-A view of a program that holds a glass shape runs four more passes between
-views and the sky, `glass-clear → glass → glass-tiles → glass-shade`
+A view of a program that holds a glass shape runs five more passes between
+views and the sky, `glass-clear → glass → glass-tiles → glass-probes → glass-shade`
 ([glass after the opaque image](#glass-after-the-opaque-image)); any other view
 runs the chain as it stands and pays nothing for them.
 
@@ -842,11 +842,11 @@ wherever the glass tiles show the pixel's tile:
 
 | Pass | Does |
 |---|---|
-| `glass-clear` | Zeroes the glass sums (`SdfWorldPackage.GlassSumWords` words a pixel, laid out tile by tile) of the tiles the previous raster listed, and the glass tiles' count and mask. |
-| `glass` | Rasterizes the glass draws. Its reversed-Z target retains the nearest front face before the opaque hit. Integer sums hold the clipped path length, RGB optical depth, winding, and material key. The layer list holds the nearest `SdfWorldPackage.GlassLayers` front faces in distance order, and a word holds the nearest back face. Every tile it writes sums in is marked in the glass tiles. |
-| `glass-tiles` | Lists the marked tiles in tile order and writes `glass-shade`'s indirect arguments from their count. |
-| `glass-probes` | Resolves lighting at the nearest glass interfaces through the shared spatial probe lookup (`sdf-probe-lookup-stage.hlsli`): compatible 4×4 representatives with neighbouring interpolation and extra slots at discontinuities, independent history, and resolved cubes and traced-light visibility. |
-| `glass-shade` | Shades each listed tile into the glass image, writing every pixel of a tile where some pixel shows glass (the lit image's own texel where none covers it) and giving back the mark of a tile where none does; at a glass pixel, shading the target's nearest front face and the layer list's faces after it, nearest first, each by the one loop body: the glass surface's normal and material are resolved from the target as the surface pass resolves an opaque hit; the light behind is the lit image, read once where the ray, bent by Snell's law at each interface and carried through its share of the glass, carries on parallel to the pixel's ray to the opaque hit's depth, and absorbed by Beer–Lambert over the optical depth the sums hold; the interfaces compose front to back, each showing its own light under what the nearer ones pass; an emissive glass adds its emission (the material's `emissive`, scaled by its emissive lane) to what it shows; a material's flow layer (`sdfShadeFlow`, the one the light stage runs) tilts the normal it reflects and refracts by; the surroundings reflect by Fresnel as an opaque surface's do (`worldEnvironmentReflection` blurred by the roughness, then `sdfMeshReflection` from the pixel's one probe gather, the sky alone where no probe answers), and each light adds its highlight through the one light interface (`sdfLightResponse`), its shadowing the probes'; the medium and the contact (below) add their light; frost spreads the read over a disc of taps whose radius grows with each interface's roughness and its distance to what lies behind. |
+| `glass-clear` | Zeroes the glass pool's slots (`SdfWorldPackage.GlassSumWords` words a pixel, a tile's run a slot) of the tiles the previous raster listed, keeping each one's slot word as its previous one, and the glass tiles' counts and masks. |
+| `glass` | Rasterizes the glass draws with no attachment. Integer sums hold the clipped path length, RGB optical depth, winding, and material key. The layer list holds the nearest `SdfWorldPackage.GlassLayers` front faces in distance order, the first the near interface, and a word holds the nearest back face. Every tile it writes sums in is marked in the glass tiles and claims a slot of the pool. |
+| `glass-tiles` | Lists the marked tiles in tile order and the blocks of tiles that hold a slot, and writes `glass-shade`'s indirect arguments from the tiles' count and `glass-probes`' from the blocks'. |
+| `glass-probes` | Resolves lighting at the nearest glass interfaces through the shared spatial probe lookup (`sdf-probe-lookup-stage.hlsli`), a group for each listed block: compatible 4×4 representatives with neighbouring interpolation and extra slots at discontinuities, history of its own, and resolved cubes and traced-light visibility, its records and history in the glass pool. |
+| `glass-shade` | Shades each listed tile into the glass image, writing every pixel of a tile where some pixel shows glass (the lit image's own texel where none covers it) and giving back the mark of a tile where none does; at a glass pixel, shading the layer list's faces, nearest first, each by the one loop body: the glass surface's normal and material are resolved from the face's draw and triangle as the surface pass resolves an opaque hit; the light behind is the lit image, read once where the ray, bent by Snell's law at each interface and carried through its share of the glass, carries on parallel to the pixel's ray to the opaque hit's depth, and absorbed by Beer–Lambert over the optical depth the sums hold; the interfaces compose front to back, each showing its own light under what the nearer ones pass; an emissive glass adds its emission (the material's `emissive`, scaled by its emissive lane) to what it shows; a material's flow layer (`sdfShadeFlow`, the one the light stage runs) tilts the normal it reflects and refracts by; the surroundings reflect by Fresnel as an opaque surface's do (`worldEnvironmentReflection` blurred by the roughness, then `sdfMeshReflection` from the pixel's one probe gather, the sky alone where no probe answers), and each light adds its highlight through the one light interface (`sdfLightResponse`), its shadowing the probes'; the medium and the contact (below) add their light; frost spreads the read over a disc of taps whose radius grows with each interface's roughness and its distance to what lies behind. |
 
 For a closed solid each back face adds and each front face subtracts the
 distance from the near plane to that crossing, clipped at the opaque hit.
@@ -914,25 +914,44 @@ through the pavilion's pane shows its surface, waterline, medium and flow under
 the pane's tint; the light of the interfaces behind one, transmission included,
 is what it transmits. A slot with neither is the clear absorbing glass above.
 
-**The layer list.** The glass target holds one record, the nearest front face
-its depth test keeps; a depth test keeps one extremum, so the faces behind it
-come from the sums' layer list (`frame/sdf-glass.hlsli`). Every visible front
-face enters it as one 64-bit key, its distance's code above its draw and
-triangle, stored inverted so the cleared zero is empty: at each of the list's
-`SdfWorldPackage.GlassLayers` entries a 64-bit atomic maximum keeps the nearer
-key and hands the one it displaced on to the next entry. Whatever order the
+**The layer list.** The interfaces a pixel shades come from the sums' layer list
+(`frame/sdf-glass.hlsli`), and its first entry is the nearest front face, so the
+glass raster draws with no attachment (`frame/sdf-glass-front.hlsli`). Every
+visible front face enters it as one 64-bit key, its distance's code above its
+draw and triangle, stored inverted so the cleared zero is empty: at each of the
+list's `SdfWorldPackage.GlassLayers` entries a 64-bit atomic maximum keeps the
+nearer key and hands the one it displaced on to the next entry. Whatever order the
 faces rasterize in, the list ends holding the nearest that many in distance
 order, ties going to the lower draw and triangle, so a pixel's words are
-identical for every raster order (`SdfGlassSumsDeviceLawTests`). The shading
-pass walks it after the target's face (`sdfGlassNextLayer`), placing each face
-at its triangle's plane. A face past the list's length absorbs through the sums
-but is not shaded, and a face whose draw or triangle passes its field of the key
-takes no entry. The key's atomics need 64-bit buffer atomics, which every device
-Puck creates has: Vulkan's `shaderInt64` and `shaderBufferInt64Atomics`, and
-Direct3D 12's shader model 6.6.
+identical for every raster order (`SdfGlassSumsDeviceLawTests`). The probe lookup
+and the shading pass take the first entry as the near interface and walk the rest
+after it (`sdfGlassNextLayer`), placing each face at its triangle's plane. A face
+past the list's length absorbs through the sums but is not shaded. The key holds
+a 22-bit distance code, which orders faces about four millionths of their
+distance apart (0.04 mm at 10 m, 0.4 mm at 100 m), a 22-bit draw and a 20-bit
+triangle: a face of a draw past the mesh region's first four million, or of a
+triangle past its mesh's first million, absorbs but is not shaded either. The
+key's atomics need 64-bit buffer atomics, which every device Puck creates has:
+Vulkan's `shaderInt64` and `shaderBufferInt64Atomics`, and Direct3D 12's shader
+model 6.6.
+
+**The glass pool.** The sums, the glass image and the glass lookup's records and
+history hold a slot for each tile of the render grid the view's glass can cover,
+not for every tile (`ShaderPipelineCountBasis.GlassTiles`). The raster claims a
+tile's slot as it first writes in the tile, without waiting on another lane, and
+the tile's slot word in the glass tiles names it for every later pass; the glass
+lookup runs a group for each block of four by four tiles that holds a slotted
+one. The host bounds the tiles the frame's glass draws can cover from their boxes
+as it prepares the frame, fits the pool to twice the bound, grows it as the bound
+rises and gives slots back about a second after the glass has left
+(`SdfGlassPool`). Nothing waits for the pool: a frame whose glass outgrows the
+installed pool before a grown one lands shows no glass only in the tiles its
+claims were refused, for a frame or two. `world.counters gpu pass
+sdf.world$glass-tiles` counts the pool's slots, those the frame claimed and the
+tiles it found no slot for.
 
 **The cost of a layer.** Nothing runs for glass while no glass draw's box meets
-a view's frustum (`SdfWorldPasses.GlassSeen` skips the three passes). Each
+a view's frustum (`SdfWorldPasses.GlassSeen` skips every glass pass). Each
 glass fragment pays its sums' atomics as before and, if it is a visible front
 face, at most `GlassLayers` 64-bit atomic maximums, fewer once the list is
 full of nearer faces. Each interface the shading pass shades pays one surface
@@ -966,7 +985,7 @@ surface reads no screen-space occlusion and no cascade, its shadowing coming
 from the probes alone; and glass in the irradiance volume is an open item ([lighting and GI](../../../plans/open-items.md#lighting-and-gi)).
 A world with no glass shape allocates and runs none of this; `world.budget`
 prints the glass storages' bytes and the glass draw count, and
-`world.counters gpu` the three passes' work.
+`world.counters gpu` the glass passes' work.
 
 ## Temporal reconstruction
 

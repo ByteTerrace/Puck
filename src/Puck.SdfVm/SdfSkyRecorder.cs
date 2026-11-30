@@ -32,10 +32,10 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private static readonly int ExposureCenterOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ExposureCenter));
     private const ulong MeterBytes = (SdfExposure.MeterWords * sizeof(uint));
     // The interface's image members a port reads through, and those a port writes through.
-    private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.GlassLitImage, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
+    private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
     private static readonly string[] StorageMembers = [SdfWorldPackage.SkyBaseWritten, .. SdfWorldPackage.SkyUpperWritten, SdfWorldPackage.Output];
     private static readonly string[] ReadParts = [SdfWorldPackage.Parts.SkyUpper0, SdfWorldPackage.Parts.SkyUpper1, SdfWorldPackage.Parts.SkyUpper2];
-    private static readonly string[] BufferMembers = [SdfWorldPackage.VisibilityRecords, SdfWorldPackage.TransportRead, SdfWorldPackage.ExposureMeterWritten, SdfWorldPackage.FieldColors, SdfWorldPackage.GlassTiles, SdfWorldPackage.MoteLightWritten];
+    private static readonly string[] BufferMembers = [SdfWorldPackage.VisibilityRecords, SdfWorldPackage.TransportRead, SdfWorldPackage.ExposureMeterWritten, SdfWorldPackage.FieldColors, SdfWorldPackage.GlassImage, SdfWorldPackage.GlassTiles, SdfWorldPackage.MoteLightWritten];
     // The recordings a composite makes with no mote before it gives its slots' mote light back.
     private const int MoteIdleRecordings = 600;
 
@@ -58,8 +58,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     // marked them; the dummy the set binds otherwise holds no tile, so every pixel reads the lit image and passes the sky as
     // it is (frame/sdf-glass-tiles.hlsli).
     private readonly bool[] m_portGlass;
-    // Per frame slot, the glass image view the slot's pass set binds, zero where it binds the filler.
-    private readonly nint[] m_portGlassLit;
+    // Per frame slot, the glass image the slot's pass set binds, null where it binds the dummy.
+    private readonly IGpuBuffer?[] m_portGlassImage;
     private readonly bool m_readsGlass;
     // Per slot, the infinity-view image each array element of the slot's set binds now, and the tables whose filler a
     // zero there stands for; a filler that already sits in an element is not written again, while a leased image always
@@ -108,7 +108,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
         m_portLit = new nint[context.InFlightFrames];
         m_portGlass = new bool[context.InFlightFrames];
-        m_portGlassLit = new nint[context.InFlightFrames];
+        m_portGlassImage = new IGpuBuffer?[context.InFlightFrames];
         m_readsGlass = m_fragmentPass.Inputs.Any(predicate: static input => SdfGlassTilesRecorder.IsTilesVersion(name: input.Name));
         m_skyViewTables = new SdfWorldTables?[context.InFlightFrames];
         m_skyViewImages = new nint[context.InFlightFrames][];
@@ -299,9 +299,18 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         }
         return light;
     }
+    // The glass image this recording reads, or null for a pass no port of which reads it.
+    private IGpuBuffer? GlassImageOf(in RenderGraphPackageRecording recording) {
+        for (var port = 0; (port < m_fragmentPass.Inputs.Count); port++) {
+            if (m_fragmentPass.Inputs[port].Name == SdfWorldPackage.Parts.GlassImage) {
+                return recording.Inputs[port].Buffer;
+            }
+        }
+
+        return null;
+    }
     // The image view this recording reads through a sampled member: the lit image (the one views wrote, the resolve's in
-    // a reduced composite, or the history color it wrote in a temporal one), or the glass image beside it; zero for a
-    // member no port of the pass reads.
+    // a reduced composite, or the history color it wrote in a temporal one); zero for a member no port of the pass reads.
     private nint ImageOf(in RenderGraphPackageRecording recording, string member) {
         for (var port = 0; (port < m_fragmentPass.Inputs.Count); port++) {
             var name = m_fragmentPass.Inputs[port].Name;
@@ -319,14 +328,14 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         var slot = recording.Slot;
         var lit = ImageOf(recording: in recording, member: SdfWorldPackage.LitImage);
         var glass = (m_readsGlass && m_owner.GlassSeen(instance: m_context.Instance, view: m_view, context: recording.Context));
-        var glassLit = (glass ? ImageOf(recording: in recording, member: SdfWorldPackage.GlassLitImage) : 0);
+        var glassImage = (glass ? GlassImageOf(recording: in recording) : null);
 
-        if (ReferenceEquals(objA: m_portTables[slot], objB: tables) && (m_portLit[slot] == lit) && (m_portGlass[slot] == glass) && (m_portGlassLit[slot] == glassLit)) {
+        if (ReferenceEquals(objA: m_portTables[slot], objB: tables) && (m_portLit[slot] == lit) && (m_portGlass[slot] == glass) && ReferenceEquals(objA: m_portGlassImage[slot], objB: glassImage)) {
             return;
         }
         m_portLit[slot] = lit;
         m_portGlass[slot] = glass;
-        m_portGlassLit[slot] = glassLit;
+        m_portGlassImage[slot] = glassImage;
 
         var bindings = m_context.Services.Bindings;
         var layout = SdfWorldInterfaces.SkyParameters.Layout;
@@ -443,12 +452,12 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         }
     }
     // Whether a fragment version is one of the glass's, which a pass binds only in a frame whose glass passes ran.
-    private static bool IsGlassRead(string name) => ((name == SdfWorldPackage.Parts.GlassLit) || SdfGlassTilesRecorder.IsTilesVersion(name: name));
+    private static bool IsGlassRead(string name) => ((name == SdfWorldPackage.Parts.GlassImage) || SdfGlassTilesRecorder.IsTilesVersion(name: name));
     // The member a pass reads a fragment version through. A temporal composite reads the history color the resolve wrote
     // this frame as its lit image (SdfWorldPackage.TemporalFragment).
     private static string ReadMemberOf(string version) => version switch {
         SdfWorldPackage.Parts.Lit or SdfWorldPackage.CurrentColor or SdfWorldPackage.Parts.HistoryColor => SdfWorldPackage.LitImage,
-        SdfWorldPackage.Parts.GlassLit => SdfWorldPackage.GlassLitImage,
+        SdfWorldPackage.Parts.GlassImage => SdfWorldPackage.GlassImage,
         _ when SdfGlassTilesRecorder.IsTilesVersion(name: version) => SdfWorldPackage.GlassTiles,
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecords,
         SdfWorldPackage.Parts.Transport => SdfWorldPackage.TransportRead,

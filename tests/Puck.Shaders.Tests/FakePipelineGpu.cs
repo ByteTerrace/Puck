@@ -565,11 +565,12 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         created: Create(kind: "render pass"),
         description: description
     );
-    public IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth) {
+    public IGpuFramebuffer CreateFramebuffer(IGpuRenderPass renderPass, IReadOnlyList<IGpuImage> colors, IGpuImage? depth, (uint Width, uint Height)? extent = null) {
         var (width, height) = GpuFramebuffers.Validate(
             colors: colors,
             depth: depth,
-            description: renderPass.Description
+            description: renderPass.Description,
+            stated: extent
         );
 
         return new FakeFramebuffer(

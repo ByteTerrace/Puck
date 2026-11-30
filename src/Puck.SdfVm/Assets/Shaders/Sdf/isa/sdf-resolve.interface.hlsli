@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/30f0d701e3a7619e5672ad458cfc3b5dc22ef973d66f7a5adf16e0e972cac513). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/ef64466dd70a888e44d53d3bdd4a2d3944c75dc89db0cba8cc52682c49a5db34). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -282,8 +282,8 @@ struct SdfResolvePass {
     [[vk::offset(3500)]] uint _pad3500;
     [[vk::offset(3504)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsaF3F290BC : register(b0, space3);
-#define passGroup passGroupIsaF3F290BC
+[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsaCE50977E : register(b0, space3);
+#define passGroup passGroupIsaCE50977E
 [[vk::binding(1, 3)]] Texture2D<float4> currentColor : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t3, space3);
@@ -295,7 +295,7 @@ struct SdfResolvePass {
 [[vk::binding(9, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> historyColorRW : register(u9, space3);
 [[vk::binding(10, 3)]] RWStructuredBuffer<uint> historySurfaceRW : register(u10, space3);
 [[vk::binding(11, 3)]] RWStructuredBuffer<uint> historyWindowRW : register(u11, space3);
-[[vk::binding(12, 3)]] Texture2D<float4> glassLit : register(t12, space3);
+[[vk::binding(12, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t12, space3);
 [[vk::binding(13, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t13, space3);
 [[vk::binding(14, 3)]] RWStructuredBuffer<uint> workCounters : register(u14, space3);
 

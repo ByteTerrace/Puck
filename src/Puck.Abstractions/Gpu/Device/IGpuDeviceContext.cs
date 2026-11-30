@@ -68,7 +68,10 @@ public interface IGpuDeviceContext {
     /// that needs the device. Safe to call from any thread, once or many times; a caller that needs the device while
     /// the bring-up runs waits for it. A context whose device needs nothing brought up ahead (a test device, a backend
     /// whose device waits for a surface) does nothing.</summary>
+    /// <returns><see langword="true"/> when this call brought the device up; <see langword="false"/> when it was already
+    /// up, another thread's bring-up finished it, or the context brings nothing up ahead.</returns>
     /// <exception cref="GpuDeviceUnavailableException">No device could be created; the next call that needs the device
     /// tries again.</exception>
-    void Open() { }
+    /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
+    bool Open() => false;
 }

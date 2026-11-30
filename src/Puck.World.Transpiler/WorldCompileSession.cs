@@ -117,6 +117,10 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     // renderer, a physics solver, the World's client) leaves it standing, so the restart after such an edit compiles
     // nothing.
     internal static string CompilerIdentity => CompilerCode.Value.Applied();
+    /// <summary>Works out the compiler's code identity now, on the calling thread, so a host can start it beside its other
+    /// start work; the first compile then finds it, or waits for the one under way. Reading a remembered identity is a
+    /// few header reads; a build whose compiler code no earlier build carried walks it.</summary>
+    public static void PrepareIdentity() => _ = CompilerCode.Value.Hash;
     // The compile's code: every method and layout the compiler, the import index and this session's own persistence reach.
     private static readonly Lazy<CodeIdentity> CompilerCode = new(valueFactory: static () => CodeIdentity.Of(
         directory: AppContext.BaseDirectory,

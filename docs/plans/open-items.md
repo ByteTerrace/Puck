@@ -67,7 +67,7 @@ lanes, [the release](#the-release), the
   incremental steps to get there. We need to make huge leaps during the next
   session... Collapse as much as you can into a single pass, as I want as few
   agents as possible to get as much code written/implemented as we can." The
-  session runs four campaigns, one principal agent each, and the RTX 2060
+  session runs four campaigns, one strongest-judgement lane each ([the roster](../../.claude/skills/orchestration/SKILL.md#the-claude-roster)), and the RTX 2060
   partner session on the city. Each campaign is one long lane that carries
   its whole list to its success line, merging into its own branch as it goes,
   and hands back only at the line, at a named engine wall, or when its context
@@ -304,11 +304,11 @@ Still open:
 
 ### The first lanes
 
-At most two Claude and two Antigravity lanes run at once on the lead machine (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
+At most two Claude and two Antigravity lanes run at once on the lead machine (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one strongest-judgement lane each (orchestration's roster), with
 the two milestones folded into them rather than queued behind them (the
 owner's ruling). How they run:
 
-- **Integration.** Each principal merges the integration tip into its branch
+- **Integration.** Each campaign lane merges the integration tip into its branch
   often, and the lead merges a campaign's branch into `lead/next`
   whenever it builds and boots, so the four branches stay close, no work is
   lost and a regression names one campaign.
@@ -987,8 +987,9 @@ Open calls, each with its sides:
 
 ### The CPU frame
 
-Owner: the lead; a principal designs items 1 and 4 and another family reviews
-each design before code; specialists build · high · Next: the frame-thread
+Owner: the lead; a strongest-judgement lane (orchestration's roster) designs
+items 1 and 4, and each design's one review, where one pays, runs beside the
+build; specialists build · high · Next: the frame-thread
 trace on the integration head ([verification debts](#verification-debts),
 item 2), which orders items 1 to 3. The two design lanes start beside it.
 
@@ -1557,8 +1558,9 @@ and job-system plans own the mechanisms.
 
 ### Engine job system
 
-Owner: principal designs, another family reviews the design before any build,
-a specialist builds · high · Next: [the CPU frame](#the-cpu-frame) orders this
+Owner: a strongest-judgement lane (orchestration's roster) designs, a
+specialist builds, and the design's one review, where one pays, runs beside the
+build · high · Next: [the CPU frame](#the-cpu-frame) orders this
 plan's structural steps, where the tick runs
 ([open question 7](engine-job-system.md#open-questions)) and the pool's
 design (J1) with the frame fork. The rest follows
@@ -2849,7 +2851,7 @@ its lab:
   jumps with the pyramid's power-of-two alignment. The structural fix is a
   cheaper march near surfaces.
 
-Owner: next lighting batch (rendering, principal-grade review) · high · Next:
+Owner: next lighting batch (rendering, strongest-judgement review) · high · Next:
 [what the GPU trace still owes](illumination.md#after-the-gpu-trace), the
 plan's step 3: the moving-sun lockstep drain and the outdoor difference from
 the CPU reference. Measure the live relight backlog under an accelerated day,
@@ -2985,7 +2987,7 @@ The volume's cost and convergence:
   beside the volume's own words (`SdfMeshProbeGpuWork.TryTake`);
   `RecordCommit` records one buffer copy per probe where one scatter dispatch
   would do; `SdfMeshProbeGpuWork.Record` reads back
-  `SdfMeshProbeRelight.ResultWords` while `SdfMeshIrradiance.RelightGpu`
+  `SdfMeshProbeRelight.ResultWords` while `SdfMeshIrradiance.EndRelightGpu`
   decodes only the `SdfMeshProbeRelight.OutputWords` prefix. Pack the host
   output separately from the feedback, keeping the readback token's fence
   ownership through commit. Where hardware
@@ -3881,12 +3883,6 @@ P1 last. The plan owns the feature end to end; these are the defects it does not
   window; if the 2060 misses its bar there, give the device quality table a
   glass-layers lever the shading loop stops at, with the storage left at the
   list's length.
-- [low] The glass target and its depth duplicate the layer list's nearest face
-  (the target's reversed-Z test keeps the same face the list's first entry
-  holds, `sdf-mesh-glass.frag.hlsl`). The shading pass could take its near face
-  from the list and the raster drop both attachments, a render-sized float4 image
-  and a depth the size of the view, once the list's draw and triangle fields
-  are wide enough for every draw (a face past them takes no entry today).
 - [low] Edge shimmer: `sdfGlassLitAt` takes one bilinear refracted sample and
   marks refraction displacement as reactive in a stationary scene, so the
   resolve suppresses history at the silhouette. Give refraction motion,
@@ -5734,6 +5730,15 @@ proves itself with `puck compile` lowering to the same document.
 [Code size](code-size.md) holds the measured map, the generator families and
 their lane order; this packet keeps the single duplicates and leads.
 
+- A code identity walks its whole closure again after an edit to any assembly it reads (`CodeClosure.Walk`,
+  `src/Puck.Assets/CodeClosure.cs`). Remembering each method's hash and the members it reaches by its assembly's module
+  version and token would re-read only the edited assembly, but a method's hashed text and its callees also read names
+  resolved through the assemblies it references (`Walk.Token`, `Walk.Resolve`, `Module.FullName`), so such a record is
+  exact only beside each referenced assembly's reference surface: a hash of the public and protected type, member and
+  signature names other assemblies can reach (`InternalsVisibleTo` is forbidden), with callees recorded by name and
+  signature and resolved again at replay. The walks before a boot's definition line reach `Puck.World.Schema`,
+  `Puck.World.Transpiler` and the libraries below them, so an edit higher in the graph (`Puck.SdfVm`, `Puck.World`)
+  walks none of them; the bake's closures walk on an edit to `Puck.SdfVm`.
 - Two rule vocabularies spell an engine enum the same way: `WorldKinematicsVocabulary` and `WorldNetVocabulary`
   (`Puck.World.Schema`) each keep a name array in enum order with `All`, `TryResolve` by `Array.IndexOf` and `KindOf`. One
   generic name table over the enum (names, resolve, kind) serves both and the next reading a rule takes.

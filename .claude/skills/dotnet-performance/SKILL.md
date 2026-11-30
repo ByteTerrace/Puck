@@ -88,8 +88,12 @@ Code the post makes worth revisiting is filed in the
   `Microsoft.Extensions.AI`, which `Puck.World.Embeddings` uses). Adding a direct
   reference is a dependency decision.
 - **AOT and trim compatibility analysis is the default; Native AOT publication
-  is not.** `Directory.Build.props` sets `IsAotCompatible=true`, enabling the AOT
-  and trimming analyzers under warnings-as-errors, and executables opt into
+  is not.** `Directory.Build.props` sets `IsAotCompatible=true` in CI (`CI=true`)
+  and in a local build given `-p:PuckAotAnalysis=true`, enabling the AOT and
+  trimming analyzers under warnings-as-errors; an ordinary local build skips
+  them, since the trim analyzer's data flow is most of a compile's analyzer
+  time. Pass the property before handing back a change that adds reflection or
+  serialization, or CI is the first build to refuse it. Executables opt into
   `PublishAot` deliberately when they ship that artifact. A project that cannot
   satisfy the analyzers sets `IsAotCompatible=false` locally with a comment
   naming the blocker (`src/Puck.Launcher/Puck.Launcher.csproj` is one). Discover

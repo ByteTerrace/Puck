@@ -112,4 +112,7 @@ public enum ShaderPipelineCountBasis : byte {
     ExtentTiles = 11,
     /// <summary>Per tile of the package's allocated render extent, as <see cref="ExtentTiles"/> counts them.</summary>
     RenderExtentTiles = 12,
+    /// <summary>Per slot of the glass pool: the tiles of the render grid the view's glass draws can cover, as the host
+    /// bounds them and holds headroom over the bound, never more than <see cref="RenderExtentTiles"/>.</summary>
+    GlassTiles = 13,
 }

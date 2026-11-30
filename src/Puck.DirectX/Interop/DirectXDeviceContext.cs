@@ -41,7 +41,8 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     private nint m_commandQueue;
     private DirectXDevice? m_device;
     private nint m_dispatchSignature;
-    private bool m_disposed;
+    // Set under m_createGate; read outside it by the fast paths that refuse a disposed context.
+    private volatile bool m_disposed;
     private bool m_removalReported;
     private nint m_idleFence;
     private nint m_infoQueue;
@@ -163,25 +164,25 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         }
     }
     /// <inheritdoc />
-    /// <remarks>Read from the adapter when the device is created; <see langword="null"/> before, and reading it never
-    /// creates the device.</remarks>
-    public GpuDeviceIdentity? Identity => m_identity;
+    /// <remarks>Read from the adapter when the device is created; <see langword="null"/> until its bring-up has
+    /// finished, and reading it never creates the device.</remarks>
+    public GpuDeviceIdentity? Identity => (m_created ? m_identity : null);
     /// <inheritdoc />
-    /// <remarks>Read from the device when it is created; <see langword="null"/> before, and reading it never creates
-    /// the device.</remarks>
-    public GpuDeviceCapabilities? Capabilities => m_capabilities;
+    /// <remarks>Read from the device when it is created; <see langword="null"/> until its bring-up has finished, and
+    /// reading it never creates the device.</remarks>
+    public GpuDeviceCapabilities? Capabilities => (m_created ? m_capabilities : null);
     /// <inheritdoc />
     /// <remarks>Set by the host's composition; it survives device recreation, so a replaced device counts into the same
     /// instance.</remarks>
     public GpuDeviceMemoryWork? Memory { get; init; }
     /// <inheritdoc />
-    /// <remarks>Read from the device and its adapter when the device is created; the default profile before, and
-    /// reading it never creates the device.</remarks>
-    public GpuMemoryProfile MemoryProfile => m_memoryProfile;
+    /// <remarks>Read from the device and its adapter when the device is created; the default profile until its
+    /// bring-up has finished, and reading it never creates the device.</remarks>
+    public GpuMemoryProfile MemoryProfile => (m_created ? m_memoryProfile : default);
     /// <inheritdoc />
     /// <remarks>Read from the adapter the device was created on (<see cref="DirectXVideoMemory"/>); absent before the
     /// device is brought up and after disposal, lost while a removed device is being recreated.</remarks>
-    public GpuMemoryReading MemoryReading => (Volatile.Read(location: ref m_videoMemory)?.Reading ?? ((m_broughtUp && !m_disposed)
+    public GpuMemoryReading MemoryReading => ((m_created ? Volatile.Read(location: ref m_videoMemory)?.Reading : null) ?? ((m_broughtUp && !m_disposed)
         ? GpuMemoryReading.Lost(serial: m_readingSerial)
         : GpuMemoryReading.Absent));
 
@@ -190,6 +191,10 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// passed or the device refused an allocation since the last refresh; a device not brought up is not brought up by
     /// it.</remarks>
     public void RefreshMemoryReading() {
+        if (!m_created) {
+            return;
+        }
+
         var refusals = (Memory?.DeviceRefusals ?? 0L);
 
         _ = m_videoMemory?.Refresh(stale: (refusals != m_seenRefusals));
@@ -197,7 +202,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     }
     /// <inheritdoc />
     /// <remarks>Passed to the adapter the device was created on (<see cref="DirectXVideoMemory.Reserve"/>).</remarks>
-    public ulong? ReserveMemory(ulong bytes) => m_videoMemory?.Reserve(bytes: bytes);
+    public ulong? ReserveMemory(ulong bytes) => (m_created ? m_videoMemory?.Reserve(bytes: bytes) : null);
 
     // The ledger's device refusals as the last refresh read them; a count that moved makes the reading stale.
     private long m_seenRefusals;
@@ -312,22 +317,29 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// <remarks>Direct3D 12 needs no surface to create its device, so the host's start calls this on a thread of its own
     /// while it composes its render root; the first use on the frame thread then finds the device standing, or waits for
     /// the bring-up already under way.</remarks>
-    public void Open() => EnsureCreated();
-    private void EnsureCreated() {
+    public bool Open() => EnsureCreated();
+    // The one door to the device: brings it up when it is not up, answering whether this call did.
+    private bool EnsureCreated() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
         );
 
         if (m_created) {
-            return;
+            return false;
         }
         lock (m_createGate) {
             if (m_created) {
-                return;
+                return false;
             }
+            // A disposal that took the gate first leaves nothing to bring up.
+            ObjectDisposedException.ThrowIf(
+                condition: m_disposed,
+                instance: this
+            );
             BringUpOnce();
             m_created = true;
+            return true;
         }
     }
     // One bring-up, under m_createGate.
@@ -503,11 +515,11 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     // Writes the current device's removal record once, when the device reports a removal reason: the breadcrumb trail
     // and page fault DRED kept, or why there is none. A healthy device writes nothing.
     private void ReportRemoval() {
-        if ((m_device is null) || m_removalReported) {
+        if (!m_created || (m_device is not { } device) || m_removalReported) {
             return;
         }
 
-        var reason = new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device.Handle)).DeviceRemovedReason();
+        var reason = new DirectXDeviceCommandCalls(device: ((ID3D12Device*)device.Handle)).DeviceRemovedReason();
 
         if (!reason.Failed) {
             return;
@@ -518,7 +530,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         var output = (DebugOutput ?? Console.Error);
 
         foreach (var line in DirectXRemovalReport.Read(
-            device: ((ID3D12Device*)m_device.Handle),
+            device: ((ID3D12Device*)device.Handle),
             reason: reason.Value
         )) {
             output.WriteLine(value: line);
@@ -538,11 +550,11 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             instance: this
         );
 
-        if ((m_device is null) || !OperatingSystem.IsWindowsVersionAtLeast(major: 10, minor: 0, build: 17763)) {
+        if (!m_created || (m_device is not { } device) || !OperatingSystem.IsWindowsVersionAtLeast(major: 10, minor: 0, build: 17763)) {
             return false;
         }
 
-        if (((IUnknown*)m_device.Handle)->QueryInterface(ppvObject: out ID3D12Device5* device5).Failed) {
+        if (((IUnknown*)device.Handle)->QueryInterface(ppvObject: out ID3D12Device5* device5).Failed) {
             return false;
         }
 
@@ -552,23 +564,31 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         return true;
     }
 
-    // Releases the fence, its event, the queue, the info queue, the dispatch signature, the pipeline library, the
-    // descriptor heaps, the budget reading and the device, without a GPU drain, leaving the context with no device.
-    private void ReleaseDeviceObjects() {
+    // Releases the fence, its event, the queue, the dispatch signature, the budget reading, the pipeline library, the
+    // descriptor heaps, the info queue and the device, without a GPU drain, leaving the context with no device; the one
+    // release a failed bring-up, a recreation and a disposal share. A disposal first reports every object the device
+    // still holds once the context's own are gone (reportLive), while the info queue that reports them stands.
+    private void ReleaseDeviceObjects(bool reportLive = false) {
         m_created = false;
         ReleaseQueueObjects();
+        ReleaseDispatchSignature();
         ReleaseVideoMemory();
+        // Serializing a removed device's library can fail; that is reported, and the file already on disk stays.
+        PipelineLibrary?.Dispose();
+        PipelineLibrary = null;
+        m_bindings.ReleaseDeviceHeaps();
+        if (reportLive) {
+            // The arena's heaps go before the live objects are reported; a placed resource still alive keeps its own.
+            m_heapArena?.FreeAll();
+            m_heapArena = null;
+            ReportLiveObjects();
+        }
 
         if (0 != m_infoQueue) {
             _ = ((IUnknown*)m_infoQueue)->Release();
             m_infoQueue = 0;
         }
 
-        ReleaseDispatchSignature();
-        // Serializing a removed device's library can fail; that is reported, and the file already on disk stays.
-        PipelineLibrary?.Dispose();
-        PipelineLibrary = null;
-        m_bindings.ReleaseDeviceHeaps();
         m_idleFenceValue = 1;
         ReleaseDevice();
     }
@@ -811,12 +831,18 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             instance: this
         );
 
-        ReportRemoval();
-        ReleaseDeviceObjects();
-
-        // m_device is now null, so this rebuilds a fresh device + queue + fence + event.
+        // The release and the bring-up after it hold the creation gate together, so no other thread's first use brings
+        // a device up between them that this release would then free.
         try {
-            EnsureCreated();
+            lock (m_createGate) {
+                ObjectDisposedException.ThrowIf(
+                    condition: m_disposed,
+                    instance: this
+                );
+                ReportRemoval();
+                ReleaseDeviceObjects();
+                EnsureCreated();
+            }
             reinitialize?.Invoke();
         } catch (GpuDeviceUnavailableException exception) {
             throw new DeviceLostException(
@@ -839,10 +865,17 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// <exception cref="InvalidOperationException">An allocation counted in <see cref="Memory"/>, device-local or host-visible, was still held on
     /// the device; the message names each one, and the device is released regardless.</exception>
     public void Dispose() {
-        if (m_disposed) {
-            return;
+        // A bring-up under way on another thread (Open) finishes first, and its device is released here; a bring-up that
+        // takes the gate after this finds the context disposed.
+        lock (m_createGate) {
+            if (m_disposed) {
+                return;
+            }
+            DisposeDevice();
         }
-
+    }
+    // Disposal's work, under m_createGate.
+    private void DisposeDevice() {
         if (
             (0 != m_commandQueue) &&
             (0 != m_idleFence)
@@ -859,23 +892,6 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
 
         ReportRemoval();
         m_disposed = true;
-        ReleaseQueueObjects();
-
-        ReleaseDispatchSignature();
-        ReleaseVideoMemory();
-        PipelineLibrary?.Dispose();
-        PipelineLibrary = null;
-        m_bindings.ReleaseDeviceHeaps();
-        // The arena's heaps go before the live objects are reported; a placed resource still alive keeps its own.
-        m_heapArena?.FreeAll();
-        m_heapArena = null;
-        ReportLiveObjects();
-
-        if (0 != m_infoQueue) {
-            _ = ((IUnknown*)m_infoQueue)->Release();
-            m_infoQueue = 0;
-        }
-
-        ReleaseDevice();
+        ReleaseDeviceObjects(reportLive: true);
     }
 }

@@ -200,7 +200,14 @@ latest readings against them:
   longer compiles the world's sources or walks its code again (above). What
   remains is the authority's build, the destination instances the screen
   sessions open one at a time before the first frame, and the renderer's
-  composition. `puck bench loops` reads the boot, a `.puck` edit, its revert
+  composition. The restart's build is a publish of `Puck.World`
+  (`WorldArtifactBuild.Command`): an edit to one file of a project low in the
+  graph recompiles that project, and every project above it only when its
+  reference assembly moved. Its compile time was mostly the trim analyzer's
+  data flow, which a local build now skips unless asked
+  (`-p:PuckAotAnalysis=true`; CI runs it), and the publish runs projects on half
+  the machine's processors, since the build lease runs one World build at a
+  time. `puck bench loops` reads the boot, a `.puck` edit, its revert
   and the restart, each as its own figure ([the reference](../reference/cli.md#puck-bench-loops)).
   The [edit-to-running packet](open-items.md#edit-to-running-hot-reload-and-boot)
   owns the restart, the build and their quiet timing.
@@ -259,7 +266,14 @@ not reach.
    Once the bake owes no opaque static mesh, a scene build starts at once
    rather than an interval after the last, and a trace batch takes as many
    probes as a relight batch: each batch is one round trip through the probe
-   service, so the trace's rate is probes per round trip. The boot's
+   service, so the trace's rate is probes per round trip. An arrival spends
+   no per-frame credit, since the owed allowance meters it, and a batch holds
+   a sizeable share of a lab's window. A relight batch that traces nothing
+   waits on the device while the worker lists and submits the next, up to one
+   batch a slot of the probe service, so the relights are not paced one round
+   trip apart; `trace-jobs` splits each kind's round trip into its wait to be
+   taken and its flight, in milliseconds and frames, beside its GPU time, which
+   names whether admission or the queue's depth holds what is left. The boot's
    `world.iteration` line splits its wait for `lit` by the settling term that
    held (`lit-waits`), which names what the next cut is.
    Left: light reused across boots, so a boot over an unchanged scene starts

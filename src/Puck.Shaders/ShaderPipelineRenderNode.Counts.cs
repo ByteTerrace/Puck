@@ -10,8 +10,15 @@ namespace Puck.Shaders;
 /// (<see cref="IRenderGraphPackageFactory.CounterOf"/>).</summary>
 public interface IShaderPipelineStorageCounter {
     /// <summary>Gets the storage revision, which moves whenever <see cref="CountsAt"/> would return another value
-    /// at an unchanged extent or the installed recorders must bind replacement package storage.</summary>
+    /// at an unchanged extent that the installed graph cannot render with, or the installed recorders must bind
+    /// replacement package storage.</summary>
     long Revision { get; }
+    /// <summary>Gets the revision of counts the installed graph still renders with: it moves when <see cref="CountsAt"/>
+    /// would return another value at an unchanged extent that a graph allocated at the earlier counts renders under (a
+    /// pool whose frames find a slot or count the miss, grown as what they fill rises and shrunk once it falls), so the
+    /// node builds the new graph beside the installed one and keeps rendering the installed one until it lands. Zero,
+    /// the default, for a counter whose counts never move that way.</summary>
+    long PreferredRevision => 0L;
 
     /// <summary>Returns the counts at a frame extent.</summary>
     /// <param name="width">The frame width, in pixels.</param>
@@ -25,14 +32,21 @@ public interface IShaderPipelineStorageCounter {
 // the installed graph beside it, as a resize does, so a counted buffer is never resized in place. A graph whose packages
 // state no counter resolves the extent alone, and a counted buffer scaling with any other basis is refused by name when
 // it is built.
+//
+// Invariant: no frame records with a graph whose storage revision or render extent revision has moved since it was
+// allocated. Enforced at one door, CountsChanged, which Produce answers with the last image while it holds. It reads
+// revisions alone, never the frame, so a candidate's build key and the replacement's give-way stay fixed while it builds.
+// A moved preferred revision rebuilds without holding: the installed graph renders until the new one installs.
 public sealed partial class ShaderPipelineRenderNode {
-    // The counter the installed graph was allocated by, the counts it resolved and their revision, and whether the graph
+    // The counter the installed graph was allocated by, the counts it resolved and their revisions, and whether the graph
     // must be rebuilt because the counter moved since.
     private IShaderPipelineStorageCounter? m_installedCounter;
     private ShaderPipelineStorageCounts m_installedCounts;
     private long m_installedCountRevision;
-    // The last revision queued, so a refused recount is retried by the refusal policy, not every frame.
+    private long m_installedPreferredRevision;
+    // The last revisions queued, so a refused recount is retried by the refusal policy, not every frame.
     private long m_requestedCountRevision;
+    private long m_requestedPreferredRevision;
     private bool m_recountPending;
 
     // The counter a plan's package passes' factories state for this instance, or null when none does.
@@ -83,17 +97,25 @@ public sealed partial class ShaderPipelineRenderNode {
         ((m_installedRenderExtent is { } extent) && (extent.Revision != m_installedRenderRevision))
     );
 
-    // Marks the installed graph for a rebuild when its counter has moved since it was allocated.
+    // Marks the installed graph for a rebuild when its counter has moved since it was allocated: its storage revision
+    // (which also holds the last image, CountsChanged) or only its preferred one (which keeps the installed graph
+    // rendering until the rebuild lands).
     private void CheckCounts() {
+        if (!m_ready || (m_pipeline is null)) {
+            return;
+        }
+
+        var countRevision = (m_installedCounter?.Revision ?? 0L);
+        var preferredRevision = (m_installedCounter?.PreferredRevision ?? 0L);
+        var renderRevision = (m_installedRenderExtent?.Revision ?? 0L);
+
         if (
-            m_ready &&
-            (m_pipeline is not null) &&
-            CountsChanged &&
-            (((m_installedCounter?.Revision ?? 0L) != m_requestedCountRevision) ||
-             ((m_installedRenderExtent?.Revision ?? 0L) != m_requestedRenderRevision))
+            (CountsChanged || (preferredRevision != m_installedPreferredRevision)) &&
+            ((countRevision != m_requestedCountRevision) || (preferredRevision != m_requestedPreferredRevision) || (renderRevision != m_requestedRenderRevision))
         ) {
-            m_requestedCountRevision = (m_installedCounter?.Revision ?? 0L);
-            m_requestedRenderRevision = (m_installedRenderExtent?.Revision ?? 0L);
+            m_requestedCountRevision = countRevision;
+            m_requestedPreferredRevision = preferredRevision;
+            m_requestedRenderRevision = renderRevision;
             // A new request replaces the refused candidate and its refusal, as a swap does.
             ForgetRefusal();
             m_lastSwapError = null;

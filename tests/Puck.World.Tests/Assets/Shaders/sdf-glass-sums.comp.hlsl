@@ -1,6 +1,7 @@
 // Calls the production glass accumulation and decoding (frame/sdf-glass.hlsli). Each workgroup adds every face of one
 // case to its own pixel's sums, one face after another in the order the law supplies, so the law compares orders
-// deterministically, then decodes the pixel and writes its raw words beside the decoded values.
+// deterministically, then decodes the pixel and writes its raw words beside the decoded values. The first face claims
+// the pixel's tile a slot of the pool, which every later face of the tile finds.
 [[vk::binding(0, 3)]] StructuredBuffer<float4> glassFaces : register(t0, space3);
 [[vk::binding(1, 3)]] StructuredBuffer<float4> glassAbsorptions : register(t1, space3);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> glassOrders : register(t2, space3);
@@ -25,7 +26,6 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     uint2 extent;
     glassResults.GetDimensions(extent.x, extent.y);
     extent.y = 1u;
-    uint word = sdfGlassSumWord(id.xy, extent);
 
     for (uint index = 0u; (index < faces); index++) {
         uint faceIndex = glassOrders[((id.x * faces) + index)];
@@ -34,6 +34,9 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
         sdfGlassAccumulate(id.xy, extent, face.x, 0.0, face.y, (face.z > 0.5), glassAbsorptions[(uint)face.w].xyz,
             (int)face.w, faceIndex, ((3u * faceIndex) + 1u), false);
     }
+    uint word;
+
+    sdfGlassPixelWord(id.xy, extent, word);
     float opaque = glassFaces[0].y;
 
     glassResults[uint2(id.x, 0u)] = float4(sdfGlassOpticalDepthAt(word), sdfGlassThicknessAt(word, 0.0, opaque));

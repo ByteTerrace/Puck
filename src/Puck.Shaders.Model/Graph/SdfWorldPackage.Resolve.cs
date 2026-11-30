@@ -90,8 +90,8 @@ public static partial class SdfWorldPackage {
             Written(element: ShaderValueType.Uint, name: HistorySurfaceWritten),
             Written(element: ShaderValueType.Uint, name: HistoryWindowWritten),
             // The render-grid color is the glass image where the glass tiles show a sample's tile (GlassTiles); a view with
-            // no glass this frame binds a filler and the tables' dummy, which holds no tile.
-            ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: GlassLitImage, type: ShaderValueType.Float4),
+            // no glass this frame binds the tables' dummy at both, which holds no tile.
+            Read(element: ShaderValueType.Uint, name: GlassImage),
             Read(element: ShaderValueType.Uint, name: GlassTiles),
             ShaderWorkCounters.BufferMember,
             .. Tables,

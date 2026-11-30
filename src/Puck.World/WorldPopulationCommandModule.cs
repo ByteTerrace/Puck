@@ -321,8 +321,8 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         return m_liveText.ToString();
     }
     // The bytes the world's view allocates for its visibility records, and for the mesh pass's target and depth
-    // attachment, and for the glass passes' target, depth, sums, tiles, arguments and image: storages of its sdf.world passes, zero
-    // before its graph installs, and the glass's zero for a world with no glass shape.
+    // attachment, and for the glass passes' pool (sums and image), tiles and arguments: storages of its sdf.world passes,
+    // zero before its graph installs, and the glass's zero for a world with no glass shape.
     private (ulong Visibility, ulong MeshAttachments, ulong Glass) WorldViewBytes() {
         var visibility = 0UL;
         var mesh = 0UL;
@@ -338,12 +338,10 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
                 ) {
                     mesh += status.AllocationBytes;
                 } else if (
-                    IsWorldStorage(name: status.Name, part: Puck.Shaders.SdfWorldPackage.Parts.GlassTarget) ||
-                    IsWorldStorage(name: status.Name, part: Puck.Shaders.SdfWorldPackage.Parts.GlassDepth) ||
                     IsWorldStorage(name: status.Name, part: Puck.Shaders.SdfWorldPackage.Parts.GlassSumsCleared) ||
                     IsWorldStorage(name: status.Name, part: Puck.Shaders.SdfWorldPackage.Parts.GlassTilesCleared) ||
                     IsWorldStorage(name: status.Name, part: Puck.Shaders.SdfWorldPackage.Parts.GlassArguments) ||
-                    IsWorldStorage(name: status.Name, part: Puck.Shaders.SdfWorldPackage.Parts.GlassLit)
+                    IsWorldStorage(name: status.Name, part: Puck.Shaders.SdfWorldPackage.Parts.GlassImage)
                 ) {
                     glass += status.AllocationBytes;
                 }

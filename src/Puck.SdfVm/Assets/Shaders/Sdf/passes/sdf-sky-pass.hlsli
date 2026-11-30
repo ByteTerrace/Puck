@@ -26,7 +26,9 @@
 // views wrote everywhere else (frame/sdf-glass-tiles.hlsli). A view with no glass this frame binds the tables' dummy at
 // the tiles, which marks none.
 float4 sdfSkyPassRenderLit(uint2 pixel) {
-    return (sdfGlassTileShows(sdfGlassTiles, pixel, passGroup.imageExtent) ? glassLit.Load(int3(pixel, 0)) : lit.Load(int3(pixel, 0)));
+    uint slot;
+
+    return (sdfGlassTileShownSlot(sdfGlassTiles, pixel, passGroup.imageExtent, slot) ? sdfGlassImageColor(sdfGlassImage, slot, pixel) : lit.Load(int3(pixel, 0)));
 }
 // The lit image at a pixel, clamped to the output: the color premultiplied by its coverage, the coverage in alpha. A
 // resolved composite reads the resolve's lit image, which already holds the glass; every other pass reads the render

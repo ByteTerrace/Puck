@@ -1146,6 +1146,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
             m_installedCounts = key.Counts;
             m_installedCounter = CounterOf(plan: key.Pipeline!.Plan);
             m_installedCountRevision = key.CountRevision;
+            m_installedPreferredRevision = key.PreferredRevision;
             m_installedRenderExtent = RenderExtentOf(plan: key.Pipeline.Plan);
             m_installedRenderRevision = key.RenderRevision;
             if (key.Candidate) {

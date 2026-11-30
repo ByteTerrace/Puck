@@ -36,6 +36,7 @@
 #include "../shade/sdf-transport.hlsli"
 #include "Shared/reconstruction.hlsli"
 #include "Shared/shared-exponent.hlsli"
+#include "Shared/half-code.hlsli"
 
 // The stationary window (historyWindowRW, SDF_HISTORY_WINDOW_WORDS a pixel in planes, as the history surface's are) is one
 // buffer the resolve updates in place, not history in two copies. Word p of the first SDF_TEMPORAL_PERIOD holds jitter
@@ -140,7 +141,9 @@ SdfResolveSample sdfResolveSampleLoad(int2 position, uint2 render) {
     SdfResolveSample sample;
 
     // The glass image where the glass tiles show the sample's tile, the color views wrote everywhere else.
-    sample.color = (sdfGlassTileShows(sdfGlassTiles, pixel, render) ? glassLit.Load(int3(pixel, 0)) : currentColor.Load(int3(pixel, 0)));
+    uint slot;
+
+    sample.color = (sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot) ? sdfGlassImageColor(sdfGlassImage, slot, pixel) : currentColor.Load(int3(pixel, 0)));
     sample.reactive = reactivity[sdfReactivityIndex(pixel, 0u, render)];
     sample.hit = sdfVisibilityHit(visibility);
     sample.identity = (sample.hit ? visibility.identity : 0u);
@@ -165,7 +168,7 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render) {
         int2 at = (sdfResolveTileOrigin + int2((int)(entry % (uint)SdfResolveTileEdge), (int)(entry / (uint)SdfResolveTileEdge)));
         SdfResolveSample sample = sdfResolveSampleLoad(at, render);
 
-        sdfResolveTileColor[entry] = uint2((f32tof16(sample.color.r) | (f32tof16(sample.color.g) << 16u)), (f32tof16(sample.color.b) | (f32tof16(sample.color.a) << 16u)));
+        sdfResolveTileColor[entry] = puckPackHalf4(sample.color);
         sdfResolveTilePlane[entry] = sample.plane;
         sdfResolveTileSurface[entry] = uint2(sample.identity, asuint(sample.t));
         sdfResolveTileReactive[entry] = sample.reactive;
@@ -182,9 +185,7 @@ uint sdfResolveTileEntry(int2 position) {
 // One render sample's lit color from the group's tile. The lit image is half-float
 // (RenderGraphPackageCatalog.WorkingFormat), so the tile's packed color is the color loaded.
 float4 sdfResolveTileColorAt(int2 position) {
-    uint2 color = sdfResolveTileColor[sdfResolveTileEntry(position)];
-
-    return float4(f16tof32(color.x & 0xFFFFu), f16tof32(color.x >> 16u), f16tof32(color.y & 0xFFFFu), f16tof32(color.y >> 16u));
+    return puckUnpackHalf4(sdfResolveTileColor[sdfResolveTileEntry(position)]);
 }
 // One render sample at a render-grid position, from the group's tile.
 SdfResolveSample sdfResolveSampleAt(int2 position) {

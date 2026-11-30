@@ -49,7 +49,12 @@ public static class WorldArtifactBuild {
     /// <param name="spirv">Whether the build carries Vulkan SPIR-V.</param>
     /// <returns>The arguments.</returns>
     public static string[] Command(bool spirv) =>
-        [.. CliProjectBuild.Arguments(project: WorldArtifactClosure.WorldProject, publish: true), .. BuildProperties(spirv: spirv)];
+        [.. CliProjectBuild.Arguments(nodes: Nodes, project: WorldArtifactClosure.WorldProject, publish: true), .. BuildProperties(spirv: spirv)];
+
+    // The nodes a World build runs projects on. The machine-wide build lease runs one World build at a time, and an edit
+    // to a project low in the graph recompiles every project above it, so the build takes half the machine's
+    // processors (at least two, at most eight) rather than the two a lane's own builds share.
+    private static int Nodes => Math.Clamp(value: (Environment.ProcessorCount / 2), min: 2, max: 8);
 
     private const string AppendRuntimeIdentifier = "-p:AppendRuntimeIdentifierToOutputPath=false";
 
@@ -298,6 +303,7 @@ public static class WorldArtifactBuild {
                     cancellationToken: cancellationToken,
                     error: out error,
                     logDirectory: logDirectory,
+                    nodes: Nodes,
                     outputDirectory: staging,
                     project: WorldArtifactClosure.WorldProject,
                     properties: properties,
