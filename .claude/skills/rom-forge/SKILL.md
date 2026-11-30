@@ -41,9 +41,15 @@ into a C# template. `Puck.GamingBricks.Forge` depends on Abstractions, Assets an
    in its hand-back as a verification request.
 3. In a running `Puck.World` (a gallery root, whose rental and toybox stations
    host the bricks and the Deck, never the debug world), `forge.open
-   <file>.cartridge.json` loads the compiled JSON as the console's draft, then
-   `forge.play <screen-index> <file>.cartridge.json` hot-loads the draft into a
-   screen. The console cannot compile `.puck`, so `forge.open` reads JSON only.
+   <file>.cartridge.json` loads the compiled JSON (the scratch output of step 2)
+   as the console's draft, then `forge.play <screen-index> <play>.cartridge.json`
+   hot-loads the draft into a screen, where `<play>` is a file directly in one of
+   the target machine's `contentFolders` (`*.cartridge.json` is git-ignored
+   under `worlds/`). In a gallery root only the toybox's Deck stations name
+   folders (`toyboxLibrary`, so `worlds/debug/cartridges/deck/`); the rental
+   bricks name none, so `forge.play` refuses there and a cgb or agb cartridge is
+   seen through the machine's configured content path instead (below). The console cannot
+   compile `.puck`, so `forge.open` reads JSON only.
    `forge.play` needs a draft first (`forge: create or open a draft first`
    otherwise), and its path is an output: it writes the draft's canonical source
    there, then inserts it through the screen's named machine
@@ -52,9 +58,10 @@ into a C# template. `Puck.GamingBricks.Forge` depends on Abstractions, Assets an
    be a file in one of that machine's `contentFolders`, as every mount must, and
    the play needs Control over the screen and the machine. Failed draft edits
    leave the draft intact; check, save, build, export and play always validate.
-   A world screen whose `source` is a machine may instead name the `.puck`
-   source as its `contentPath`; its content provider resolves imports and
-   compiles the source at bind.
+   A machine's configured content path may instead name the `.puck` source, as
+   the gallery's rental bricks do (`brickMachine` in
+   `worlds/standard/machines.puck`); the source's imports resolve and it
+   compiles at bind.
 4. Look at it with `world.screenshot`. Cartridges are verified in a
    world, never in a bespoke driver.
 
@@ -194,9 +201,12 @@ or verify mode compares with repository bytes.
   `Cartridge*Tests` run cartridges on both real emulators),
   `tests/Puck.GamingBricks.Transpiler.Tests` (the round trip) and
   `tests/Puck.HumbleGamingBrick.Forge.Tests` (boot ROM and bundle container).
-  No change owes them while the campaign lifts test requirements; where one
-  shows an exact result running cannot, `dotnet build <project> -c Release
-  -nodeReuse:false`, then `dotnet test <project> -c Release --no-build`.
+  No change owes them while the campaign lifts test requirements. Where one
+  shows an exact result running cannot, a lane whose brief names it builds the
+  project (`dotnet build <project> -c Release -nodeReuse:false`) and runs the
+  classes it reaches (`dotnet test <project> -c Release --no-build
+  --filter-class "*<Class>"`); otherwise it files the run as a verification
+  request. Whole suites are the lead's batch pass (AGENTS.md).
 - **Settle out of OAM DMA before reading the bus.** A fixed stepping boundary
   can land inside OAM DMA, where WRAM reads 0xFF. Every SM83 verifier calls
   `VerifyMachineSettle.SettleOutOfOamDma` after stepping frames; use
