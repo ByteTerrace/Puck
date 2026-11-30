@@ -89,9 +89,6 @@ public enum SdfKernel {
     /// preceding raster listed and of the tiles' mask, and the glass tiles pass's indirect arguments for the glass shading
     /// pass, each a step its pushed index chooses.</summary>
     GlassTiles,
-    /// <summary>The glass reflections, on the glass interface: the screen-space mirror ray off each listed pixel's nearest
-    /// pane face, which the glass shading pass dispatches over its tiles before it shades.</summary>
-    GlassReflections,
     /// <summary>The sky's environment map, the gradient in every texel's direction, dispatched by the residency's
     /// <c>sdf.environment</c> graph producer when lighting-visible irradiance crosses one display code.</summary>
     SkyEnvironment,

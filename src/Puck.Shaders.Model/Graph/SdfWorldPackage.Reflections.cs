@@ -21,9 +21,6 @@ public static partial class SdfWorldPackage {
     /// hit reads the level its specular lobe's footprint spans in one filtered sample (<c>frame/sdf-reflection-color.hlsli</c>
     /// owns the layout).</summary>
     public const string ReflectionColorWritten = "sdfReflectionColorRW";
-    /// <summary>The prefiltered history colour (<see cref="ReflectionColorWritten"/>) as a pass after the reflection pass
-    /// reads it: the glass shading pass, whose panes trace the same mirror rays.</summary>
-    public const string ReflectionColor = "sdfReflectionColor";
     /// <summary>The levels of the prefiltered history colour (<see cref="ReflectionColorWritten"/>) above the output extent,
     /// the coarsest a texel of 32 pixels a side: one group of the prefilter reduces a 32 by 32 block of history pixels to
     /// every level. <c>SdfIsaHlsl</c> generates it as <c>SDF_REFLECTION_COLOR_LEVELS</c>.</summary>
