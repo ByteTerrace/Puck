@@ -2,6 +2,8 @@
 // midday with the debug world's thin air. From west to east along the plaza's north side, each room's doorway in its
 // south wall:
 //
+//   mirror      a room floored in the gallery's glossy tile, lit through a wide east window, with a dark pier and a
+//               clear glass balustrade: the screen's reflections on a floor seen at a glance, and glass against light
 //   occluders   a roofed room behind a baffle under a pendant lamp: the Moth when she walks in, a standing citizen and
 //               props with the standard's `propOcclusion`, each darkening the floor about it and shadowing the lamp
 //   night       a closed room behind a baffle, dark but for its own light: bare bulbs, a screen showing the test
@@ -18,6 +20,8 @@ basis: "../stage"
 documentId: "lab-light"
 
 import "light-noon"
+// The debug world's air: a clear day's density thinning with height, scattering the sun forward.
+import "../air"
 import "lab-standard"
 import "../gallery/look"
 import "../../standard/bounds"
@@ -48,26 +52,16 @@ bodies {
   seatSpawns [hero]
 }
 
-// The debug world's air (debug.puck): a clear day's density thinning with height, scattering the sun forward.
-render {
-  atmosphere {
-    fog {
-      density: 0.0006
-      anisotropy: 0.5
-      height {
-        base: 0
-        falloff: 900
-      }
-    }
-  }
-}
-
 // The rooms' walls, 0.3 m thick, and their inside height: tall enough for the stained bay's surround.
 let lightWall = 0.3
 let lightHeight = 4.6
 // Each room's inside, its doorway in the south wall (`door`, a span along x, `doorTop` high), and the openings of its
 // east wall; `open` leaves the south wall out. A room's spawn point stands 3 m south of its doorway, facing in.
 let lightRooms = [
+  {
+    id: "mirror", x0: -48, x1: -36, z0: -20, z1: -6, door [-44, -40], doorTop: 3
+    east [{ a0: -18, a1: -8, y0: 0.8, y1: 3.8 }], open: false
+  }
   { id: "occluders", x0: -32, x1: -22, z0: -16, z1: -6, door [-29, -25], doorTop: 3, east [], open: false }
   { id: "night", x0: -19, x1: -11, z0: -16, z1: -6, door [-16, -14], doorTop: 2.6, east [], open: false }
   {
@@ -118,7 +112,7 @@ spawnPoints: concat(
 
 commands [
   goCommand(
-    help: "Poses a body at one of the light lab's places (hero, light-occluders, light-night, light-stained, light-barrier, light-haze, or any spawn point) and returns the view to the play layout's chase camera."
+    help: "Poses a body at one of the light lab's places (hero, light-mirror, light-occluders, light-night, light-stained, light-barrier, light-haze, or any spawn point) and returns the view to the play layout's chase camera."
   )
 ]
 
@@ -359,6 +353,35 @@ prototypes {
     }
   }
 
+  // The mirror room's furnishing: the gallery's floor tile as a slab over the lab floor (its finish, look.puck's
+  // `lookFloorRoughness` and `lookFloorSpecular`), a dark pier before the window and a clear balustrade pane
+  // (the gallery's glazing, shell.puck's) across the room.
+  prototype "light-mirror" {
+    document {
+      name: "light-mirror"
+      schema: "puck.creation.v2"
+      palette [
+        { color: lookTile, roughness: lookFloorRoughness, specular: lookFloorSpecular }
+        { color: "#1E3A40", roughness: 0.5, specular: 0.04 }
+        { color: lookGlass, roughness: 0.03, glass { depth: 0.04, ior: 1.5 } }
+      ]
+      shape Box "floor" {
+        material: 0
+        position [0, 0.01, 0]
+        scale [6, 0.01, 7]
+      }
+      shape Box "pier" {
+        material: 1
+        position [3, 2.3, -1]
+        scale [0.3, 2.3, 0.3]
+      }
+      shape Box "balustrade" {
+        material: 2
+        position [-1, 0.57, 1.5]
+        scale [2.5, 0.55, 0.02]
+      }
+    }
+  }
   prototype "light-stained" {
     document {
       name: "light-stained"
@@ -453,6 +476,11 @@ placements {
     prototype: "light-console"
     position: lightConsoleAt
     yawDegrees: 90
+    solid
+  }
+  placement "light-mirror" {
+    prototype: "light-mirror"
+    position [-42, 0, -13]
     solid
   }
   placement "light-stained" {

@@ -1479,7 +1479,11 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   which turns through a 2x2 cell's pixels frame by frame (`sdfViewsReflectionPhase`).
   The ray is marched through the reflection pyramid (`frame/sdf-reflection-depth.hlsli`:
   each texel the nearest surface's inverse forward depth over its block, linear along
-  a ray's projection, so a cell the ray passes in front of is skipped whole), which
+  a ray's projection, so a cell the ray passes in front of is skipped whole; and the plane
+  its block's covered pixels lie on, if one, since a plane's inverse depth is affine on
+  screen, so a ray in front of that plane where it enters and leaves a cell skips it too:
+  without it a ray rising off a floor sees the floor's near edge in every coarse cell and
+  crawls a pixel at a time until its budget runs out, in stripes by row), which
   the pyramid pass writes beside the occlusion's pyramid in a reflecting fragment;
   level zero is the mesh target itself. Levels above a group's own are gathered with
   atomics into words the recorder clears (`SdfWorldPackage.ReflectionDepthWordsBelow`,

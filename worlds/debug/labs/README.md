@@ -163,6 +163,10 @@ midday ([light-noon.puck](light-noon.puck): the real sun's size, so a window's
 patch stays crisp) and the debug world's thin air, so no subject's light
 reaches another's:
 
+- `light-mirror`: a room floored in the gallery's glossy tile (`lookTile`,
+  `lookFloorRoughness`), lit through a wide east window, with a dark pier and a
+  clear glass balustrade (`lookGlass`): the screen-space reflections of a pier,
+  a window and glass on a floor seen at a glance, and clear glass against light;
 - `light-occluders`: a roofed room behind a baffle under a bright pendant lamp
   holding a standing citizen and three props with the standard's
   `propOcclusion` (a crate, a drum, a plinth); walk the Moth in to add her
