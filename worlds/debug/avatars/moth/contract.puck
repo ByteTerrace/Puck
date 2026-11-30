@@ -22,9 +22,14 @@ import "../../../standard/player/actions"
 // worn-screen module's.
 let mothWristMount = {
   part: "forearm"
-  at [-0.513, 0.995, 0]
-  shoulder [-0.295, 1.4515, 0]
-  elbow [-0.336, 1.2201, -0.004]
+  at [-0.305, 1.115, -0.006]
+  shoulder [-0.228, 1.455, 0]
+  elbow [-0.288, 1.225, 0]
+}
+let mothSuitScreenShape = {
+  bezel { half [0.002, 0.015, 0.017], rounding: 0.002 }
+  screen { half [0.013, 0.011], depth: 0.0018, out: 0.0012 }
+  cover { half [0.001, 0.017, 0.019], rounding: 0.001, out: 0.001, open: -1.9 }
 }
 let mothWornScreen = wornScreenMount(mount: mothWristMount, screens: { left: 29, right: 30 })
 
@@ -53,9 +58,9 @@ let mothMantleSeconds = 0.3
 // keeps her solid), and a first-person eye in her face.
 let mothSuitCamera = {
   pivot [0, 1, 0]
-  fadeClose [0, 1.74, 0]
-  cutawayClose [0, 1.55, 0]
-  eye [0, 1.75, 0.22]
+  fadeClose [0, 1.72, 0]
+  cutawayClose [0, 1.54, 0]
+  eye [0, 1.72, 0.22]
 }
 
 let mothBody = playerForm(

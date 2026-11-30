@@ -1,0 +1,797 @@
+// Suit C Pelvis & Legs component (leg-set-09b + boot study 03/08): wider x=±0.210 stance,
+// broad waistBand + smooth upper-thigh transition (ZERO belt-thigh pinch shelves!), blind
+// sage thigh louver pockets (ZERO cream bleed-through), clean kneecap (ZERO split/crease lines),
+// wrapping Superellipsoid medial + outer cream calf inlays & top-rim knee corner tabs,
+// smooth ankle collar arch, clearly proud medial ankle hubs, sharp #03/#08 two-tone boots,
+// and protruding brushed-steel heel thrusters. ID range: 500..699. Pure library.
+import "../../../../standard/mirror"
+import "../../../../standard/rig"
+import "chassis"
+
+// Sleek 09B hip-tapered thigh profile (narrow crown inside broad belt -> zero horizontal pinch shelf!).
+let thighLathe = latheProfile([
+  [0.46, 1] // rounded hip crown merging smoothly under belt
+  [0.82, 0.78] // smooth diagonal upper hip-to-thigh curve
+  [0.96, 0.44] // mid-upper fullness
+  [1, 0.04] // natural mid-thigh swell
+  [0.86, -0.5] // graceful taper toward knee
+  [0.68, -1] // snug knee collar
+])
+
+// Sweeping 09B bell greave profile.
+let greaveBellLathe = latheProfile([
+  [0.44, 1]
+  [0.6, 0.62]
+  [0.79, 0.15]
+  [0.95, -0.35]
+  [1, -0.74]
+  [0.9, -1]
+])
+
+let legsCBootPlan = [
+  [-0.66, -1], [-0.94, -0.72], [-1, -0.25], [-0.94, 0.44], [-0.72, 0.82], [-0.38, 0.97], [0, 1],
+  [0.38, 0.97], [0.72, 0.82], [0.94, 0.44], [1, -0.25], [0.94, -0.72], [0.66, -1]
+]
+
+let legsCHeelNozzleTurn = compose(suitHalfTurn, rotate([1, 0, 0], 14))
+
+// Paints contributed by Legs C (#03/#08 purple center toe ridge, medial & outer calf inlays,
+// top-rim knee corner tabs, stepped ankle collar crease, clean 09B thigh seams).
+function legsCPaints(colors) = {
+  ivory: flatMap(
+    [["left", 0], ["right", 1]],
+    s => [
+      {
+        parent: $"boot-{s[0]}"
+        type: "Prism"
+        position [0.155, 0.015, 0]
+        rotation [suitDiagonal, 0, 0, suitDiagonal]
+        scale [0.139, 0.08, 0.09]
+        profile { kind: "Convex", cornerRadius: 0.25, vertices [[-1, -0.82], [-1, 0.82], [1, 0.58], [1, -0.58]] }
+        color: colors.ivorySeam
+      }
+      {
+        parent: $"boot-{s[0]}"
+        type: "Prism"
+        position [0.155, 0.015, 0]
+        rotation [suitDiagonal, 0, 0, suitDiagonal]
+        scale [0.135, 0.075, 0.09]
+        profile { kind: "Convex", cornerRadius: 0.25, vertices [[-1, -0.82], [-1, 0.82], [1, 0.58], [1, -0.58]] }
+        color: colors.lavender
+      }
+      {
+        parent: $"boot-{s[0]}"
+        type: "Box"
+        position [0.16, 0.02, 0]
+        scale [0.14, 0.09, 0.0024]
+        color: colors.lavenderSeam
+      }
+    ]
+  )
+  accent: flatMap(
+    [["left", 0], ["right", 1]],
+    s => [
+      {
+        parent: $"thighVent-{s[0]}"
+        type: "Cylinder"
+        position: mirrorX(s[1], [-0.024, -0.058, 0.025])
+        rotation: rotate([1, 0, 0], 90)
+        scale [0.0055, 0.032, 0.0055]
+        color: colors.accentSeam
+      }
+    ]
+  )
+  plainIvory: flatMap(
+    [["left", 0], ["right", 1]],
+    s => [
+      // Clean angled 09B thigh armor panel seam & knee cuff groove (zero stray dots or kneecap bisect crease!)
+      {
+        parent: $"thighArmor-{s[0]}"
+        type: "Box"
+        position: mirrorX(s[1], [-0.036, 0.01, 0.08])
+        rotation: mirrorRotation(s[1], rotate([0, 0, 1], -6))
+        scale [0.0022, 0.19, 0.08]
+        color: colors.ivorySeam
+      }
+      {
+        parent: $"thighArmor-{s[0]}"
+        type: "Box"
+        position [0, -0.15, 0]
+        rotation: mirrorRotation(s[1], rotate([0, 0, 1], 4))
+        scale [0.16, 0.0022, 0.16]
+        color: colors.ivorySeam
+      }
+      // Crisp #08 double-stepped bevel crease & vertical front instep seam on ankle collar
+      {
+        parent: $"shinCollarShell-{s[0]}"
+        type: "Box"
+        position [0, -0.175, 0]
+        scale [0.2, 0.0024, 0.2]
+        color: colors.ivorySeam
+      }
+      {
+        parent: $"shinCollarShell-{s[0]}"
+        type: "Box"
+        position [0, -0.21, 0.15]
+        scale [0.0024, 0.055, 0.06]
+        color: colors.ivorySeam
+      }
+    ]
+  )
+  greave: flatMap(
+    [["left", 0], ["right", 1]],
+    s => [
+      // Rear vertical shin panel seam ONLY (09B has clean smooth front shins!)
+      {
+        parent: $"shin-{s[0]}"
+        type: "Box"
+        position [0, -0.02, -0.14]
+        scale [0.0024, 0.23, 0.12]
+        color: colors.lavenderSeam
+      }
+      // 09B Outer lateral wrapping cream calf inlay + dark border (Superellipsoid wraps smoothly around bell curve!)
+      {
+        parent: $"shin-{s[0]}"
+        type: "Superellipsoid"
+        position: mirrorX(s[1], [0.135, -0.068, 0.022])
+        scale [0.1, 0.152, 0.122]
+        exponent: 2.2
+        color: colors.lavenderSeam
+      }
+      {
+        parent: $"shin-{s[0]}"
+        type: "Superellipsoid"
+        position: mirrorX(s[1], [0.135, -0.068, 0.022])
+        scale [0.095, 0.148, 0.118]
+        exponent: 2.2
+        color: colors.ivory
+      }
+      // 09B Inner MEDIAL wrapping cream calf inlay + border (clearly visible on BOTH inner calves in Front/3/4/Back!)
+      {
+        parent: $"shin-{s[0]}"
+        type: "Superellipsoid"
+        position: mirrorX(s[1], [-0.132, -0.07, 0.018])
+        scale [0.1, 0.149, 0.132]
+        exponent: 2.2
+        color: colors.lavenderSeam
+      }
+      {
+        parent: $"shin-{s[0]}"
+        type: "Superellipsoid"
+        position: mirrorX(s[1], [-0.132, -0.07, 0.018])
+        scale [0.095, 0.145, 0.128]
+        exponent: 2.2
+        color: colors.ivory
+      }
+      // 09B Top-rim outer & medial knee corner cream tabs flanking kneecap!
+      {
+        parent: $"shin-{s[0]}"
+        type: "Superellipsoid"
+        position: mirrorX(s[1], [0.056, 0.264, 0.052])
+        scale [0.027, 0.029, 0.051]
+        exponent: 2.4
+        color: colors.lavenderSeam
+      }
+      {
+        parent: $"shin-{s[0]}"
+        type: "Superellipsoid"
+        position: mirrorX(s[1], [0.056, 0.264, 0.052])
+        scale [0.024, 0.026, 0.048]
+        exponent: 2.4
+        color: colors.ivory
+      }
+      {
+        parent: $"shin-{s[0]}"
+        type: "Superellipsoid"
+        position: mirrorX(s[1], [-0.056, 0.264, 0.052])
+        scale [0.027, 0.029, 0.051]
+        exponent: 2.4
+        color: colors.lavenderSeam
+      }
+      {
+        parent: $"shin-{s[0]}"
+        type: "Superellipsoid"
+        position: mirrorX(s[1], [-0.056, 0.264, 0.052])
+        scale [0.024, 0.026, 0.048]
+        exponent: 2.4
+        color: colors.ivory
+      }
+    ]
+  )
+  lavender []
+  gunmetal []
+}
+
+function legsCHeelExhaust(side, seed) = {
+  kind: "flow"
+  parent: $"heelLight-{side}"
+  position [0, 0, -0.17]
+  rotation [0.707107, 0, 0, 0.707107]
+  halfExtent [0.11, 0.17, 0.07]
+  axis: 0.34
+  width: 0.048
+  spread: 1.4
+  fade: 1.1
+  noiseScale: 0.05
+  noiseDepth: 0.4
+  speed: 2.5
+  seed: seed
+  steps: 32
+  intensity: 330000
+  extinction: 1.2
+  pulseAmplitude: 0.06
+  pulseFrequency: 18
+  intensityLane: 3
+  ramp: suitExhaustRamp
+}
+
+template legsCShapes(hasHeelJets = true) {
+  // ---- Group: grpPelvis (compact hip core transitioning cleanly into thighs) ----
+  shape Superellipsoid "pelvis" {
+    id: 500
+    position [0, 1.055, 0]
+    scale [0.104, 0.088, 0.09]
+    material: matCharcoal
+    group: grpPelvis
+    exponent: 2.25
+    swings: suitPelvisSwings
+    slides: suitPelvisSlides
+  }
+
+  // ---- Group: grpPelvisArmor (wider 09B pelvis V, broad belt Eliminating hip pinch shelf, crisp brass clasp) ----
+  shape Prism "pelvicFront" {
+    id: 501
+    position [0, 1.055, -0.06]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
+    scale [0.108, 0.084, 0.044]
+    material: matLavender
+    group: grpPelvisArmor
+    parent: "pelvis"
+    profile {
+      kind: "Convex"
+      vertices [[-1, 0.92], [1, 0.92], [0.76, 0.12], [0.22, -1], [-0.22, -1], [-0.76, 0.12]]
+      cornerRadius: 0.18
+    }
+    rounding: 0.012
+  }
+
+  shape Prism "pelvicBack" {
+    id: 502
+    position [0, 1.058, 0.076]
+    rotation: compose(suitHalfTurn, rotate([1, 0, 0], -6))
+    scale [0.128, 0.096, 0.05]
+    material: matLavender
+    group: grpPelvisArmor
+    parent: "pelvis"
+    profile {
+      kind: "Convex"
+      vertices [[-0.9, 0.95], [0.9, 0.95], [1, 0.12], [0.52, -0.95], [-0.52, -0.95], [-1, 0.12]]
+      cornerRadius: 0.24
+    }
+    rounding: 0.015
+  }
+
+  // Slimmed 09B belt blending hip-to-belt smoothly without outer shadow gap
+  shape Superellipsoid "waistBand" {
+    id: 503
+    position [0, 1.135, 0]
+    rotation: suitHalfTurn
+    scale [0.162, 0.028, 0.114]
+    material: matLavender
+    group: grpPelvisArmor
+    parent: "pelvis"
+    exponent: 3
+  }
+
+  shape Prism "waistClasp" {
+    id: 504
+    position [0, 1.135, -0.112]
+    rotation: suitHalfTurn
+    scale [0.056, 0.028, 0.02]
+    material: matBrass
+    group: grpPelvisArmor
+    parent: "pelvis"
+    profile {
+      kind: "Convex"
+      vertices [[-1, 0.72], [0, 0.96], [1, 0.72], [0.64, -1], [-0.64, -1]]
+      cornerRadius: 0.18
+    }
+    rounding: 0.005
+  }
+
+  shape Sphere "waistClaspStud" {
+    id: 505
+    position [0, 1.135, -0.132]
+    scale [0.011, 0.011, 0.008]
+    material: matGunmetal
+    group: grpPelvisArmor
+    parent: "pelvis"
+  }
+
+  shape Box "waistClaspNotch" {
+    id: 506
+    position [0, 1.158, -0.12]
+    scale [0.032, 0.012, 0.026]
+    material: matBrass
+    blend: "CubicSmoothSubtraction"
+    smooth: 0.002
+    group: grpPelvisArmor
+    parent: "pelvis"
+  }
+
+  // ---- Left & Right Legs (wider x=±0.210 stance, blind sage louvers, proud medial hubs, smooth collar!) ----
+  for (side, isRight) in ["left", "right"] {
+    let base = 550 + isRight * 75
+
+    shape Sweep $"thigh-{side}" {
+      id: base
+      position: mirrorX(isRight, [-0.122, 1.045, 0])
+      rotation: suitHalfTurn
+      material: matCharcoal
+      group: grpThigh(isRight)
+      parent: "pelvis"
+      curve {
+        a [0, -0.02, 0]
+        b: mirrorX(isRight, [0.023, -0.185, 0.003])
+        c: mirrorX(isRight, [0.046, -0.37, 0.006])
+        radiusStart: 0.05
+        radiusEnd: 0.064
+      }
+      swings: suitThighSwings(isRight)
+    }
+
+    shape Superellipsoid $"knee-{side}" {
+      id: base + 1
+      position: mirrorX(isRight, [-0.168, 0.675, -0.006])
+      scale [0.064, 0.064, 0.066]
+      material: matCharcoal
+      group: grpThigh(isRight)
+      parent: $"thigh-{side}"
+      exponent: suitSoftness
+    }
+
+    shape Prism $"kneeGuard-{side}" {
+      id: base + 15
+      position: mirrorX(isRight, [-0.168, 0.66, -0.068])
+      rotation: suitHalfTurn
+      scale [0.064, 0.066, 0.034]
+      material: matPlainIvory
+      group: grpThigh(isRight)
+      parent: $"thigh-{side}"
+      profile {
+        kind: "Convex"
+        vertices [[-0.82, 0.95], [0.82, 0.95], [0.96, 0.1], [0.58, -1], [-0.58, -1], [-0.96, 0.1]]
+        cornerRadius: 0.14
+      }
+      rounding: 0.008
+    }
+
+    // ---- Group: grpThighArmor (smoothly tapered upper hip tucked cleanly under belt + quad/hamstring fullness) ----
+    shape Prism $"thighArmor-{side}" {
+      id: base + 10
+      lift: "Revolve"
+      position: mirrorX(isRight, [-0.128, 0.91, 0.002])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5.5)))
+      scale [0.12, 0.226, 0]
+      material: matPlainIvory
+      group: grpThighArmor(isRight)
+      parent: $"thigh-{side}"
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.18
+        vertices: thighLathe
+      }
+    }
+
+    shape Superellipsoid $"thighBackCurve-{side}" {
+      id: base + 16
+      position: mirrorX(isRight, [-0.138, 0.918, 0.05])
+      scale [0.09, 0.17, 0.088]
+      material: matPlainIvory
+      blend: "SmoothUnion"
+      smooth: 0.03
+      group: grpThighArmor(isRight)
+      parent: $"thigh-{side}"
+      exponent: 2.1
+    }
+
+    shape Superellipsoid $"thighFrontCurve-{side}" {
+      id: base + 17
+      position: mirrorX(isRight, [-0.138, 0.91, -0.044])
+      scale [0.09, 0.162, 0.084]
+      material: matPlainIvory
+      blend: "SmoothUnion"
+      smooth: 0.03
+      group: grpThighArmor(isRight)
+      parent: $"thigh-{side}"
+      exponent: 2.1
+    }
+
+    shape Superellipsoid $"thighKneeNotch-{side}" {
+      id: base + 11
+      position: mirrorX(isRight, [-0.168, 0.686, -0.062])
+      scale [0.08, 0.074, 0.09]
+      material: matCharcoal
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.012
+      group: grpThighArmor(isRight)
+      parent: $"thigh-{side}"
+      exponent: 2.2
+    }
+
+    // ---- Group: grpThighVent (blind louver pockets — NEVER punch through to reveal cream thigh!) ----
+    shape Prism $"thighVent-{side}" {
+      id: base + 12
+      position: mirrorX(isRight, [-0.22, 0.895, -0.026])
+      rotation: compose(
+        suitHalfTurn,
+        mirrorRotation(isRight, rotate([0, 1, 0], 54)),
+        mirrorRotation(isRight, rotate([1, 0, 0], -4))
+      )
+      scale [0.084, 0.104, 0.036]
+      material: matAccent
+      group: grpThighVent(isRight)
+      parent: $"thigh-{side}"
+      profile {
+        kind: "Convex"
+        vertices [[-0.72, 1], [0.72, 1], [1, 0.18], [0.66, -1], [-0.56, -1], [-1, -0.14]]
+        cornerRadius: 0.24
+      }
+      rounding: 0.013
+    }
+
+    shape Box $"thighVentSlotTop-{side}" {
+      id: base + 13
+      position: mirrorX(isRight, [-0.254, 0.916, -0.051])
+      rotation: compose(
+        suitHalfTurn,
+        mirrorRotation(isRight, rotate([0, 1, 0], 54)),
+        mirrorRotation(isRight, rotate([0, 0, 1], 22))
+      )
+      scale [0.036, 0.0085, 0.011]
+      rounding: 0.002
+      material: matCharcoal
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.002
+      group: grpThighVent(isRight)
+      parent: $"thigh-{side}"
+    }
+
+    shape Box $"thighVentSlotBot-{side}" {
+      id: base + 14
+      position: mirrorX(isRight, [-0.254, 0.874, -0.051])
+      rotation: compose(
+        suitHalfTurn,
+        mirrorRotation(isRight, rotate([0, 1, 0], 54)),
+        mirrorRotation(isRight, rotate([0, 0, 1], 22))
+      )
+      scale [0.036, 0.0085, 0.011]
+      rounding: 0.002
+      material: matCharcoal
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.002
+      group: grpThighVent(isRight)
+      parent: $"thigh-{side}"
+    }
+
+    // ---- Group: grpGreave (wider x=±0.210 stance, wrapping medial+outer calf inlays, knee tabs, proud medial hubs) ----
+    shape Prism $"shin-{side}" {
+      id: base + 25
+      lift: "Revolve"
+      position: mirrorX(isRight, [-0.21, 0.36, -0.004])
+      rotation: suitHalfTurn
+      scale [0.16, 0.285, 0]
+      material: matGreave
+      group: grpGreave(isRight)
+      parent: $"thigh-{side}"
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.14
+        vertices: greaveBellLathe
+      }
+      swings: suitShinSwings(isRight)
+    }
+
+    shape Superellipsoid $"shinKneeNotch-{side}" {
+      id: base + 32
+      position: mirrorX(isRight, [-0.17, 0.638, -0.06])
+      scale [0.086, 0.066, 0.084]
+      material: matGreave
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.012
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      exponent: 2.2
+    }
+
+    shape Cylinder $"shinArch-{side}" {
+      id: base + 26
+      position: mirrorX(isRight, [-0.21, 0.092, -0.14])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
+      scale [0.1, 0.145, 0.056]
+      material: matGreave
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.016
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+    }
+
+    if hasHeelJets {
+      shape Cylinder $"shinArchBack-{side}" {
+        id: base + 27
+        position: mirrorX(isRight, [-0.21, 0.094, 0.135])
+        rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
+        scale [0.1, 0.13, 0.058]
+        material: matGreave
+        blend: "CubicSmoothSubtraction"
+        smooth: 0.008
+        group: grpGreave(isRight)
+        parent: $"shin-{side}"
+      }
+    }
+
+    // Proud outer AND unmistakably visible medial circular ankle hubs!
+    shape Cylinder $"ankleBoss-{side}" {
+      id: base + 30
+      position: mirrorX(isRight, [-0.36, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [0.052, 0.03, 0.052]
+      material: matPlainIvory
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.008
+    }
+
+    shape Cylinder $"ankleHub-{side}" {
+      id: base + 34
+      position: mirrorX(isRight, [-0.378, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [0.044, 0.018, 0.044]
+      material: matGunmetal
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.005
+    }
+
+    shape Cylinder $"ankleHubCap-{side}" {
+      id: base + 28
+      position: mirrorX(isRight, [-0.388, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [0.031, 0.012, 0.031]
+      material: matLavender
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.004
+    }
+
+    shape Cylinder $"ankleBossInner-{side}" {
+      id: base + 31
+      position: mirrorX(isRight, [-0.052, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [0.048, 0.026, 0.048]
+      material: matPlainIvory
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.008
+    }
+
+    shape Cylinder $"ankleHubInner-{side}" {
+      id: base + 35
+      position: mirrorX(isRight, [-0.036, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [0.04, 0.018, 0.04]
+      material: matGunmetal
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.005
+    }
+
+    shape Cylinder $"ankleHubInnerCap-{side}" {
+      id: base + 29
+      position: mirrorX(isRight, [-0.028, 0.134, 0.004])
+      rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
+      scale [0.028, 0.01, 0.028]
+      material: matLavender
+      group: grpGreave(isRight)
+      parent: $"shin-{side}"
+      rounding: 0.004
+    }
+
+    // ---- Group: grpGreaveCollar (smooth +14 mm 3D rainbow-arched collar, zero scalloping/waviness!) ----
+    shape Prism $"shinCollarShell-{side}" {
+      id: base + 36
+      lift: "Revolve"
+      position: mirrorX(isRight, [-0.21, 0.36, -0.004])
+      rotation: suitHalfTurn
+      scale [0.174, 0.285, 0]
+      material: matPlainIvory
+      group: grpGreaveCollar(isRight)
+      parent: $"shin-{side}"
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.14
+        vertices: greaveBellLathe
+      }
+    }
+
+    shape Prism $"shinCollarTopArch-{side}" {
+      id: base + 39
+      position: mirrorX(isRight, [-0.21, 0.168, -0.014])
+      rotation: rotate([0, 1, 0], 90)
+      scale [0.195, 0.098, 0.245]
+      material: matPlainIvory
+      blend: "CubicSmoothIntersection"
+      smooth: 0.016
+      group: grpGreaveCollar(isRight)
+      parent: $"shin-{side}"
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.3
+        vertices [[-1, -1], [-1, 0], [-0.35, 0.48], [0.4, 1], [1, 0.92], [1, -1]]
+      }
+    }
+
+    shape Cylinder $"shinCollarFrontArch-{side}" {
+      id: base + 37
+      position: mirrorX(isRight, [-0.21, 0.094, -0.14])
+      rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
+      scale [0.104, 0.16, 0.052]
+      material: matPlainIvory
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.014
+      group: grpGreaveCollar(isRight)
+      parent: $"shin-{side}"
+    }
+
+    if hasHeelJets {
+      shape Cylinder $"shinCollarBackArch-{side}" {
+        id: base + 38
+        position: mirrorX(isRight, [-0.21, 0.094, 0.135])
+        rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
+        scale [0.104, 0.145, 0.058]
+        material: matPlainIvory
+        blend: "CubicSmoothSubtraction"
+        smooth: 0.008
+        group: grpGreaveCollar(isRight)
+        parent: $"shin-{side}"
+      }
+    }
+
+    // ---- Group: grpBoot (sharp #03/#08 painted two-tone boot + protruding steel heel thruster) ----
+    shape Prism $"boot-{side}" {
+      id: base + 45
+      position: mirrorX(isRight, [-0.21, 0.088, -0.004])
+      rotation: compose(suitHalfTurn, [0, -suitDiagonal, 0, suitDiagonal])
+      scale [0.256, 0.114, 0.136]
+      material: matIvory
+      group: grpBoot(isRight)
+      parent: $"shin-{side}"
+      swings: suitBootSwings(isRight)
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.24
+        vertices [[-0.36, -0.34], [-0.36, 0.42], [0.06, 0.52], [0.46, 0.34], [0.78, 0.08], [1, -0.18], [1, -0.34]]
+      }
+    }
+
+    shape Prism $"bootPlan-{side}" {
+      id: base + 46
+      position: mirrorX(isRight, [-0.21, 0.126, -0.094])
+      rotation: compose(suitHalfTurn, [suitDiagonal, 0, 0, suitDiagonal])
+      scale [0.138, 0.214, 0.2]
+      material: matIvory
+      blend: "CubicSmoothIntersection"
+      smooth: 0.022
+      group: grpBoot(isRight)
+      parent: $"boot-{side}"
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.28
+        vertices: legsCBootPlan
+      }
+    }
+
+    shape Superellipsoid $"ankle-{side}" {
+      id: base + 47
+      position: mirrorX(isRight, [-0.21, 0.142, -0.026])
+      scale [0.102, 0.052, 0.074]
+      material: matCharcoal
+      group: grpBoot(isRight)
+      parent: $"boot-{side}"
+      exponent: 2
+    }
+
+    shape Prism $"soleWall-{side}" {
+      id: base + 49
+      position: mirrorX(isRight, [-0.21, 0.022, -0.094])
+      rotation: compose(suitHalfTurn, [suitDiagonal, 0, 0, suitDiagonal])
+      scale [0.142, 0.214, 0.022]
+      rounding: 0.004
+      material: matLavender
+      group: grpBoot(isRight)
+      parent: $"boot-{side}"
+      profile {
+        kind: "Convex"
+        cornerRadius: 0.1
+        vertices: legsCBootPlan
+      }
+    }
+
+    if hasHeelJets {
+      shape Prism $"bootJetClearance-{side}" {
+        id: base + 60
+        position: mirrorX(isRight, [-0.21, 0.1, 0.122])
+        rotation: legsCHeelNozzleTurn
+        scale [0.096, 0.048, 0.09]
+        material: matCharcoal
+        blend: "CubicSmoothSubtraction"
+        smooth: 0.005
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        profile {
+          kind: "RoundedRectangle"
+          cornerRadius: 1
+        }
+      }
+
+      shape Prism $"heelHousing-{side}" {
+        id: base + 61
+        position: mirrorX(isRight, [-0.21, 0.1, 0.11])
+        rotation: legsCHeelNozzleTurn
+        scale [0.092, 0.046, 0.048]
+        material: matSteel
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        profile {
+          kind: "RoundedRectangle"
+          cornerRadius: 1
+        }
+        rounding: 0.009
+      }
+
+      shape Prism $"heelBore-{side}" {
+        id: base + 62
+        position: mirrorX(isRight, [-0.21, 0.096, 0.13])
+        rotation: legsCHeelNozzleTurn
+        scale [0.072, 0.028, 0.04]
+        material: matPupil
+        blend: "CubicSmoothSubtraction"
+        smooth: 0.004
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        profile {
+          kind: "RoundedRectangle"
+          cornerRadius: 1
+        }
+      }
+
+      shape Prism $"heelLight-{side}" {
+        id: base + 63
+        position: mirrorX(isRight, [-0.21, 0.104, 0.078])
+        rotation: legsCHeelNozzleTurn
+        scale [0.052, 0.016, 0.01]
+        material: matBootCyan
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        profile {
+          kind: "RoundedRectangle"
+          cornerRadius: 1
+        }
+      }
+
+      shape Prism $"heelCore-{side}" {
+        id: base + 64
+        position: mirrorX(isRight, [-0.21, 0.103, 0.084])
+        rotation: legsCHeelNozzleTurn
+        scale [0.036, 0.0085, 0.008]
+        material: matBootGlow
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        profile {
+          kind: "RoundedRectangle"
+          cornerRadius: 1
+        }
+      }
+    }
+  }
+}
