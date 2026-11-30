@@ -1,3 +1,5 @@
+using Puck.Maths;
+
 namespace Puck.SdfVm;
 
 /// <summary>
@@ -11,7 +13,8 @@ namespace Puck.SdfVm;
 /// while.</para>
 /// <para>A rate that follows the mean (<c>rise</c> below one: a kind whose jobs each mix units of many costs, a bake
 /// batch of several groups' lattices, a relight of probes near and far from lamps) fits a job's time as a fixed part a job
-/// plus a part a unit, by least squares over its measurements, each older one weighed down by <see cref="Fall"/>. A job's
+/// plus a part a unit, by least squares over its measurements (<see cref="DecayedLineFit"/>), each older one weighed down
+/// by <see cref="Fall"/>. A job's
 /// fixed part (its dispatches, barriers and copies) is otherwise charged to its units: a kind whose jobs range from a few
 /// units to millions then prices its large jobs at many times their measured time, and the budget holds them for room
 /// they never use. The part a unit is never taken below half the measured time a unit over all the measurements
@@ -29,13 +32,8 @@ public sealed class SdfGpuWorkRate {
     // The fit: seconds = m_fixed + (units * m_perUnit). A rate that rises at once keeps m_fixed at zero.
     private double m_fixed;
     private double m_perUnit;
-    // A mean-following rate's decayed sums over its measurements: their weight, units, seconds, squared units and units
-    // times seconds.
-    private double m_weight;
-    private double m_units;
-    private double m_seconds;
-    private double m_unitsSquared;
-    private double m_unitSeconds;
+    // A mean-following rate's line through its measurements, seconds over units.
+    private DecayedLineFit m_fit = new(keep: (1.0 - Fall));
 
     /// <summary>Initializes a new instance of the <see cref="SdfGpuWorkRate"/> class at a prior rate, which the first
     /// measurement replaces.</summary>
@@ -55,7 +53,7 @@ public sealed class SdfGpuWorkRate {
 
     /// <summary>Gets whether a completed job has been measured since the prior.</summary>
     public bool Measured {
-        get { lock (m_gate) { return (m_weight > 0.0) || m_measured; } }
+        get { lock (m_gate) { return (m_fit.Weight > 0.0) || m_measured; } }
     }
     private bool m_measured;
     /// <summary>Gets the GPU time, in seconds, one more unit is estimated to cost.</summary>
@@ -107,27 +105,16 @@ public sealed class SdfGpuWorkRate {
             m_measured = true;
         }
     }
-    // Folds a measurement into a mean-following rate's decayed sums and fits its fixed and per-unit parts again. Under the
-    // gate.
+    // Folds a measurement into a mean-following rate's line and reads its fixed and per-unit parts again. Under the gate.
     private void Fit(long units, double seconds) {
-        const double Keep = (1.0 - Fall);
-        var u = (double)units;
+        m_fit.Add(x: units, y: seconds);
 
-        m_weight = ((m_weight * Keep) + 1.0);
-        m_units = ((m_units * Keep) + u);
-        m_seconds = ((m_seconds * Keep) + seconds);
-        m_unitsSquared = ((m_unitsSquared * Keep) + (u * u));
-        m_unitSeconds = ((m_unitSeconds * Keep) + (u * seconds));
-
-        var meanUnits = (m_units / m_weight);
-        var meanSeconds = (m_seconds / m_weight);
-        var variance = ((m_unitsSquared / m_weight) - (meanUnits * meanUnits));
-        // Half the measured time a unit over every measurement, the floor of the part a unit.
-        var least = (0.5 * (m_seconds / m_units));
+        var ratio = (m_fit.SumY / m_fit.SumX);
         // Jobs of nearly one size cannot tell a job's part from its units': the whole time goes to the units.
-        var perUnit = ((variance > (1e-6 * meanUnits * meanUnits)) ? (((m_unitSeconds / m_weight) - (meanUnits * meanSeconds)) / variance) : (2.0 * least));
+        var perUnit = (m_fit.TryLine(intercept: out _, slope: out var slope) ? slope : ratio);
 
-        m_perUnit = Math.Max(val1: perUnit, val2: least);
-        m_fixed = Math.Max(val1: 0.0, val2: (meanSeconds - (m_perUnit * meanUnits)));
+        // Half the measured time a unit over every measurement is the floor of the part a unit.
+        m_perUnit = Math.Max(val1: perUnit, val2: (0.5 * ratio));
+        m_fixed = Math.Max(val1: 0.0, val2: ((m_fit.SumY - (m_perUnit * m_fit.SumX)) / m_fit.Weight));
     }
 }

@@ -10,8 +10,9 @@ namespace Puck.World;
 /// render graph took, read back from their timestamps (a <see cref="WorldFrameLoadSource"/> over every node), so the
 /// budget's share follows what the frame's own work leaves free (<see cref="SdfGpuWorkBudget.Observe"/>), with the
 /// frame's span on the queue's timestamp clock, which the budget judges against the background jobs that ran ahead of it
-/// (<see cref="SdfGpuWorkBudget.FramesMissedBehind"/>). It keeps the
-/// timestamp demand standing while a display period is known (<see cref="WorldGpuTiming.RequireAllowance"/>). A frame
+/// (<see cref="SdfGpuWorkBudget.FramesMissedBehind"/>), and the adapter's clock share (<see cref="WorldGpuTiming.ClockShare"/>),
+/// which bounds the owed allowance at the adapter's full clock. It keeps the timestamp demand, and with it the adapter's
+/// reader, standing while a display period is known (<see cref="WorldGpuTiming.RequireAllowance"/>). A frame
 /// with no display period (an offscreen World) or no timed submission (a device without timestamps, or none read back
 /// yet) leaves the budget at its fixed share and names why (<see cref="SdfGpuWorkBudget.Unread"/>).
 /// </summary>
@@ -37,7 +38,7 @@ internal sealed class WorldBackgroundAllowance(WorldGpuTiming timing, IWorldFram
 
         timing.RequireAllowance(required: true);
         if (load.TryReadGpuFrame(reading: out var reading)) {
-            target.Observe(frameSeconds: reading.Load, periodSeconds: period, queueEndSeconds: reading.QueueEnd, queueStartSeconds: reading.QueueStart);
+            target.Observe(clockShare: (timing.ClockShare ?? 1.0), frameSeconds: reading.Load, periodSeconds: period, queueEndSeconds: reading.QueueEnd, queueStartSeconds: reading.QueueStart);
         } else {
             target.Unread(periodSeconds: period, reason: "untimed");
         }

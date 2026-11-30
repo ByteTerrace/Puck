@@ -405,15 +405,22 @@ edit's) is frame work the frame owes, not optional background work: a lattice
 of a group that draws nothing yet, or of the first detail an arrival bakes over
 the floor it landed first (`SdfMeshPathBake.OwedGroups`), is taken first on each budgeted step
 (`ISdfGpuWorkClient.TryTakeOwed`) under its own allowance
-(`SdfGpuWorkBudget.OwedAllowance`): what the frames leave idle of the time
-between them, their measured interval short of a tenth less their own GPU time
-(`SdfGpuWorkBudget.OwedFrameSecondsOf`), never less than `SdfGpuWork.GpuShare`
-of the period and never more than one period. Owed jobs join the same queue, so
+(`SdfGpuWorkBudget.OwedAllowance`), which presentation governs. Each frame's
+reading raises it by a twentieth of the period while frames present on time,
+and halves it at once when a frame misses a refresh with owed work queued in
+the last three frames, or when a frame is judged missed behind background work.
+After a fall it holds for eight readings. It never falls below
+`SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
+tenth less the frames' own GPU time at the adapter's highest clock
+(`SdfGpuWorkBudget.OwedCeilingOf`). The frames' GPU time is scaled by the
+clock share `WorldGpuTiming.ClockShare` reads, because a GPU the light load
+lets down-clock stretches every timestamp. Owed jobs join the same queue, so
 the ordinary jobs behind them still fit the frame allowance less everything
 queued, and they never draw on the credit, so landing and lighting keep their
 share beside them. The `work-budget` line prints the frames' `interval`, the
-`owed-allowance` it set and the owed jobs' count and GPU time, and the
-`gpu-work` line counts `owed-jobs`. The three cascades and `mesh`
+`owed-allowance`, its `owed-ceiling`, the `clock-share`, the `owed-falls`, the
+`missed-refreshes` the readings saw, and the owed jobs' count and GPU time, and
+the `gpu-work` line counts `owed-jobs`. The three cascades and `mesh`
 scale with the triangles drawn and the fragments they cover. `surface` and
 `views` scale with the render grid's pixels: every pixel runs the same fixed
 occlusion and shadow filter taps, and a hit pixel's lighting scales with the

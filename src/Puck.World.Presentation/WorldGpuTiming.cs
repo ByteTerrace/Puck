@@ -70,7 +70,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     // demand: the reader opens on the thread pool, and a stopped one is disposed here, so a World that renders no frames
     // (a headless benchmark) still gets its clocks.
     private void UpdateClock() {
-        var wanted = (m_operator || m_recording);
+        var wanted = (m_operator || m_recording || m_allowance);
 
         Volatile.Write(location: ref m_clockWanted, value: (wanted ? 1 : 0));
         if (wanted) {
@@ -87,6 +87,13 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <param name="to">The span's last tick; zero for now.</param>
     /// <returns>The summary, or <see langword="null"/> while no demand wants the reader or it is still opening.</returns>
     public AdapterTelemetrySummary? SummarizeAdapter(long from, long to) => Volatile.Read(location: ref m_adapter)?.Summarize(from: from, to: to);
+    /// <summary>Gets the adapter's latest graphics clock over its highest, in (0, 1], or <see langword="null"/> while no
+    /// reader runs or the adapter reports either figure: what the background budget scales the frames' GPU time by to
+    /// bound the owed allowance at the adapter's full clock (<see cref="SdfVm.SdfGpuWorkBudget.Observe"/>).</summary>
+    public double? ClockShare =>
+        ((Volatile.Read(location: ref m_adapter) is { } adapter) && (adapter.Latest?.GraphicsClockMhz is { } clock and > 0.0) && (adapter.Info.MaxGraphicsClockMhz is { } ceiling and > 0.0))
+            ? Math.Min(val1: 1.0, val2: (clock / ceiling))
+            : null;
 
     /// <summary>Copies each node's closing submission window, including the overlay pass, into a report.</summary>
     /// <returns>A detached report with explicit availability.</returns>
