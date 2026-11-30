@@ -27,6 +27,7 @@
 
 import "../../standard/foliage"
 import "../../standard/limbs"
+import "../../standard/wood"
 import "../shapes"
 import "layout"
 import "look"
@@ -39,6 +40,10 @@ let treeDeckWidth = [1.8, 1.6]
 let treeBranchWidth = [1.7, 1.25]
 let treeBranchDepth = [1, 0.5]
 let treeBranchSegments = 8
+// Every board's edges are softened by `treeBoardRounding`, and a pad is `treePadBoards` boards `treePadGap` apart.
+let treeBoardRounding = 0.012
+let treePadBoards = 7
+let treePadGap = 0.01
 // Each branch forks a share `at` along it, to its left on even branches and its right on odd ones: the fork leaves the
 // limb's flank `drop` under the deck, reaches `reach` metres out and `rise` up, clear of the guard, `radius` thick at
 // its root and tip.
@@ -120,9 +125,8 @@ let treeRings = [
     turn: 83, wander: 0.7, every: 3, limb [0.2, 0.14, 0.05]
   }
 ]
-// Each fork's foliage: a loose cluster of small clumps round its tip rather than one spray, and a twig to every
-// `every`-th clump.
-let treeForkFoliage = { radius: 1.4, height: 0.7, count: 6, size [0.8, 0.53, 0.77], every: 3 }
+// Each fork's foliage: a loose cluster of small clumps round its tip rather than one spray, a twig into each.
+let treeForkFoliage = { radius: 1.4, height: 0.7, count: 6, size [0.8, 0.53, 0.77] }
 let treeCrownCore = { at [0, 17.2, 0], r [2.4, 0.5, 2.4] }
 
 // Where a body walks, as a leafy clump `size` in radii standing at `at` (tree frame, from the trunk's foot) may not reach:
@@ -182,7 +186,8 @@ function treeBoughLevel(at) = first(
   (at[1] - 0.4)
 )
 
-// Materials.
+// Materials. Each branch carries its own bark, whose grain runs along it, and its own deck timber, whose grain runs
+// across it as its boards do.
 let treeBark = 0
 let treeTimber = 1
 let treeFungus = 2
@@ -191,31 +196,54 @@ let treeBrass = 4
 let treeWicker = 5
 let treeEgg = 6
 function treeBranchBark(i) = (7 + i)
+function treeDeckTimber(i) = ((7 + length(treeLimbs)) + i)
+let treeHandrail = (7 + (2 * length(treeLimbs)))
+let treePost = (treeHandrail + 1)
+let treeIron = (treeHandrail + 2)
 let treeLeaf = 0
 let treeTwig = 1
+// The bark's plates, [along, across, across] metres: broad on the trunk, finer on the branches and finest on the
+// canopy's boughs and twigs, as a stem's plates shrink with its girth.
+let treeTrunkPlates = [0.95, 0.2, 0.2]
+let treeBranchPlates = [0.6, 0.11, 0.11]
+let treeTwigPlates = [0.28, 0.05, 0.05]
+// The trunk's ridges: thin strands winding with the stems over the taper (braidedTrunk), so its outline is fluted and
+// ridged as an old trunk's is, under the plates the bark draws.
+let treeRidges = { count: 13, segments: 4, out [2.02, 1.0], radius [0.2, 0.1], bow: 0.04, smooth: 0.12 }
+// Where the spiral's radial grain (wood.puck's grainAxial) has its one seam: on a riser, so no board shows it.
+let treeGrainSeam = (((((treeTreadStart + treeAuthorTurn) + 180) - (treeTreadStep / 2)) * pi) / 180)
 // The families of leafy clump (look.puck's lookTree.foliage) and the creation each is.
 let treeFamilies = ["crown", "deep", "warm", "blossom"]
 function treeClump(family) = $"gallery-tree-clump-{family}"
 // Every third fork's foliage is golden.
 function treeForkFamily(i) = (((i % 3) == 2) ? "blossom" : "crown")
-// Bark whose grain runs along `frame` (limbs.puck's barkAlong, barkUpright), twisting `twist` radians a metre about the
-// trunk's axis.
-function treeBarkSurface(color, under, seed, frame, twist = 0) = galleryCel(landscapeSurface(
-  { color: color, roughness: 0.94, specular: 0.025 },
-  under: under,
-  deposit: lookTree.moss,
-  seed: seed,
-  scale: 1,
-  lines: 0,
-  settle: 0.12,
-  noise: 1,
-  patternScale: lookTree.streak,
-  threshold: 0.6,
-  softness: 0.25,
-  grain: 1,
+// Bark (wood.puck's barkSurface) whose grain runs along `frame` (limbs.puck's barkAlong, barkUpright), twisting `twist`
+// radians a metre about the trunk's axis, in plates `plates` metres.
+function treeBarkSurface(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5) = galleryCel(barkSurface(
+  color,
+  under,
+  lookTree.barkCrest,
+  lookTree.lichen,
+  lookTree.moss,
+  seed,
+  plates,
+  frame,
+  depth: (0.25 * plates[1]),
+  twist: twist,
+  mossHeight: mossHeight
+))
+// Timber (wood.puck's timberSurface) of `color`, worn toward lookTree.worn.
+function treeTimberSurface(color, seed, mode = 0, frame = [0, 0, 0, 1], wear = 0, path = [0, 0], polish = 0, roughness = 0.6) = galleryCel(timberSurface(
+  color,
+  lookTree.worn,
+  seed,
+  mode: mode,
   frame: frame,
-  origin: [treeX, galleryFloor[0], treeZ],
-  twist: twist
+  seam: treeGrainSeam,
+  wear: wear,
+  path: path,
+  polish: polish,
+  roughness: roughness
 ))
 
 // A pad's tree-frame point `r` metres out from the axis along its tread's bearing and `lat` metres across it (positive
@@ -248,12 +276,20 @@ template treeLantern(label, at) {
   }
 }
 
+// A bough's reach into the clump at `into` (tree frame), the quadratic Bezier from where it leaves the walkway's annulus,
+// level at its crossing height (treeBoughLevel), rising to the clump.
+function treeBoughCurve(into) = treeBoughCurveAt(into, treeBoughLevel(into), vectorUnit((into * [1, 0, 1])))
+function treeBoughCurveAt(into, level, out) = [
+  ((out * treeBoughCross) + [0, level, 0])
+  ((out * ((treeBoughCross + vectorLength((into * [1, 0, 1]))) / 2)) + [0, level, 0])
+  (into - [0, 0.1, 0])
+]
 // A bough of the canopy from inside the trunk out to the clump at `into` (tree frame): level across the walkway's annulus
-// at its crossing height (treeBoughLevel), then rising to the clump, tapering through `radius`.
+// at its crossing height, then its reach (treeBoughCurve) to the clump, tapering through `radius`.
 template treeBoughInto(label, into, radius) {
   let level = treeBoughLevel(into)
   let out = vectorUnit((into * [1, 0, 1]))
-  let far = vectorLength((into * [1, 0, 1]))
+  let reach = treeBoughCurve(into)
   shape Sweep $"{label}-cross" {
     rotation: rotate([0, 1, 0], 180)
     material: treeTwig
@@ -273,11 +309,41 @@ template treeBoughInto(label, into, radius) {
     blend: SmoothUnion
     smooth: 0.15
     curve {
-      a: ((out * treeBoughCross) + [0, level, 0])
-      b: ((out * ((treeBoughCross + far) / 2)) + [0, level, 0])
-      c: (into - [0, 0.1, 0])
+      a: reach[0]
+      b: reach[1]
+      c: reach[2]
       radiusStart: radius[1]
       radiusEnd: radius[2]
+    }
+  }
+}
+
+// Whether lobe `m` of a ring's kept clumps carries a bough.
+function treeRingBough(ring, m) = ((ring.every > 0) and ((m % maximum(ring.every, 1)) == 0))
+// Where the boughs end, inside the clumps they reach (treeBoughCurve's last point): every clump without a bough of its
+// own hangs on a twig from the nearest of them, so no clump stands in the air.
+function treeSprigsOf(kept) = flatMap(
+  range(0, length(treeRings)),
+  r => map(
+    filter(range(0, length(kept[r])), m => treeRingBough(treeRings[r], m)),
+    m => (treeRingAt(treeRings[r], kept[r][m]) - [0, 0.1, 0])
+  )
+)
+function treeNearest(points, p) = (let d = map(points, q => vectorLength((q - p))) in points[indexOf(d, minimum(d))])
+// A twig from tree-frame point `from` into a clump `size` in radii at `into`, arching a little as it goes.
+template treeTwigInto(label, from, into, size) {
+  let span = vectorLength((into - from))
+  shape Sweep $"{label}" {
+    rotation: rotate([0, 1, 0], 180)
+    material: treeTwig
+    blend: SmoothUnion
+    smooth: 0.08
+    curve {
+      a: from
+      b: (((from + into) / 2) + [0, (0.12 * span), 0])
+      c: (into - [0, (0.2 * size[1]), 0])
+      radiusStart: (0.05 + (0.04 * size[0]))
+      radiusEnd: (0.02 + (0.02 * size[0]))
     }
   }
 }
@@ -292,15 +358,10 @@ template galleryTree(frame) {
         contact: Shapes
         palette: concat(
           [
-            treeBarkSurface(lookTree.bark, lookTree.barkUnder, 6113, barkUpright, lookTree.twist)
-            galleryCel(
-              {
-                color: lookTree.deck
-                roughness: 0.62
-                specular: 0.04
-                shade: brushed(0.08, 1.6, [1, 0.86, 0.62], 6114)
-              }
-            )
+            treeBarkSurface(lookTree.bark, lookTree.barkUnder, 6113, barkUpright, treeTrunkPlates, lookTree.twist)
+            // The treads and pads: grain out from the trunk as their boards run, scuffed most along the line a walker
+            // takes round the spiral.
+            treeTimberSurface(lookTree.deck, 6114, mode: 1, wear: 0.9, path: [treeWalkRadius, 0.9])
             galleryCel(canopySurface(lookTree.fungus, 6118))
             { color: lookTree.lantern, roughness: 0.5, emissive: lookTree.lanternGlow }
             { color: lookTree.brass, roughness: 0.3, metal: 1 }
@@ -313,9 +374,27 @@ template galleryTree(frame) {
               lookTree.branch,
               lookTree.branchUnder,
               (6120 + i),
-              barkAlong((treeBranchC(b) - treeBranchA(b)))
+              barkAlong((treeBranchC(b) - treeBranchA(b))),
+              treeBranchPlates,
+              mossHeight: 0
             )
-          )
+          ),
+          map(
+            treeLimbs,
+            (b, i) => treeTimberSurface(
+              lookTree.deck,
+              (6140 + i),
+              frame: barkAlong(limbLeft(treeBranchA(b), treeBranchB(b), treeBranchC(b), 0.5)),
+              wear: 0.75
+            )
+          ),
+          [
+            // The handrails, oiled and polished where hands go; the posts, dressed timber with its grain upright; and
+            // the iron that pins the boards and carries the lamps.
+            treeTimberSurface(lookTree.handrail, 6150, mode: 2, polish: 1, roughness: 0.45)
+            treeTimberSurface(lookTree.post, 6151, frame: barkUpright, wear: 0.2)
+            galleryCel({ color: lookTree.iron, roughness: 0.55, metal: 0.7, specular: 0.2 })
+          ]
         )
         // No creation relief and no blend but the unions: a relief can carry the surface inside the shapes, so it would
         // collide as drawn, a field solve over the whole tree, and a carving blend would scope the whole creation into one
@@ -345,6 +424,19 @@ template galleryTree(frame) {
           segments: treeStems.segments,
           bow: treeStems.bow,
           smooth: treeStems.smooth
+        )
+        braidedTrunk(
+          label: "ridge",
+          count: treeRidges.count,
+          foot: 0.1,
+          top: treeTrunk.top,
+          out: treeRidges.out,
+          radius: treeRidges.radius,
+          material: treeBark,
+          turn: treeStems.turn,
+          segments: treeRidges.segments,
+          bow: treeRidges.bow,
+          smooth: treeRidges.smooth
         )
         for (root, i) in treeRootRows {
           limb(
@@ -396,7 +488,8 @@ template galleryTree(frame) {
           bracket: treeBark,
           thickness: treeTreadThickness,
           accent: treeFungus,
-          accentEvery: treeFungusEvery
+          accentEvery: treeFungusEvery,
+          peg: treeIron
         )
         spiralGuard(
           label: "guard",
@@ -405,8 +498,11 @@ template galleryTree(frame) {
           step: treeTreadStep,
           rise: treeTreadRise,
           rim: treeRim,
-          material: treeBark,
-          height: treeGuardHeight
+          material: treeHandrail,
+          height: treeGuardHeight,
+          postEvery: 2,
+          postMaterial: treePost,
+          lower: true
         )
         // The last tread has no tread over its forward run, so a guard closes its leading edge from the bark to the rim
         // and on round the rim to its pad's guard.
@@ -419,16 +515,22 @@ template galleryTree(frame) {
           from: (polarPoint((treeBarkAt(last) + 0.15), lastBack, treeTreadTop(last)) + lastAcross),
           to: (polarPoint((treeRim - 0.06), lastBack, treeTreadTop(last)) + lastAcross),
           side: -1,
-          material: treeBark,
-          height: treeGuardHeight
+          material: treeHandrail,
+          height: treeGuardHeight,
+          post: true,
+          postMaterial: treePost,
+          lower: true
         )
         guardRun(
           label: "guard-end-rim",
           from: (polarPoint((treeRim - 0.06), lastBack, treeTreadTop(last)) + lastAcross),
           to: treePadPoint(treeLimbs[(length(treeLimbs) - 1)], treeRim, ((treePadWidth / 2) - 0.06)),
           side: 1,
-          material: treeBark,
-          height: treeGuardHeight
+          material: treeHandrail,
+          height: treeGuardHeight,
+          post: true,
+          postMaterial: treePost,
+          lower: true
         )
         // Lanterns on brass arms out of the bark, over a walker's head.
         for k in filter(range(treeLanternFrom, treeTreadCount), k => (((k - treeLanternFrom) % treeLanternEvery) == 0)) {
@@ -458,14 +560,20 @@ template galleryTree(frame) {
           let line = treeDeckLine(b)
           let under = [0, treeDeck, 0]
           let side = ((treePadWidth / 2) - 0.06)
-          // The pad is a sharp box, so its outer edge meets the deck's first board flush: a rounded edge would dip under
-          // the board's end and leave a lip a walker steps up.
-          shape Box $"pad-{i}" {
-            material: treeTimber
-            position: (polarPoint(((treePadFrom + treePadReach) / 2), angle, (top - (treeTreadThickness / 2))) *
-              [-1, 1, -1])
-            rotation: rotate([0, 1, 0], (0 - angle))
-            scale [((treePadReach - treePadFrom) / 2), (treeTreadThickness / 2), (treePadWidth / 2)]
+          // The pad: boards out from the trunk side by side across its width, their tops level with the tread's and the
+          // deck's first board, their edges softened no more than the deck's own so the joint onto the deck stays flush.
+          let padWidths = plankWidths(treePadWidth, treePadBoards, treePadGap, (100 + (i * treePadBoards)))
+          let padStarts = scan(map(padWidths, w => (w + treePadGap)))
+          for j in range(0, treePadBoards) {
+            shape Box $"pad-{i}-{j}" {
+              material: treeTimber
+              position: ((polarPoint(((treePadFrom + treePadReach) / 2), angle, (top - (treeTreadThickness / 2))) +
+                polarPoint(((padStarts[j] + (padWidths[j] / 2)) - (treePadWidth / 2)), (angle + 90), 0)) *
+                [-1, 1, -1])
+              rotation: rotate([0, 1, 0], (0 - angle))
+              scale [((treePadReach - treePadFrom) / 2), (treeTreadThickness / 2), (padWidths[j] / 2)]
+              rounding: treeBoardRounding
+            }
           }
           shape Sweep $"bough-{i}" {
             rotation: rotate([0, 1, 0], 180)
@@ -498,8 +606,10 @@ template galleryTree(frame) {
             c: line[2],
             width: treeDeckWidth,
             thickness: treeDeck,
-            material: treeTimber,
-            segments: treeBranchSegments
+            material: treeDeckTimber(i),
+            segments: treeBranchSegments,
+            rounding: treeBoardRounding,
+            peg: treeIron
           )
           for s in [-1, 1] {
             limbGuard(
@@ -509,33 +619,39 @@ template galleryTree(frame) {
               c: line[2],
               width: treeDeckWidth,
               side: s,
-              material: treeBranchBark(i),
+              material: treeHandrail,
               segments: treeBranchSegments,
-              height: treeGuardHeight
+              height: treeGuardHeight,
+              postEvery: 1,
+              postMaterial: treePost,
+              lower: true
             )
             guardRun(
               label: $"pad-guard-{i}-{(s + 1) / 2}",
               from: treePadPoint(b, treeRim, (s * side)),
               to: treePadPoint(b, (treePadReach - 0.06), (s * side)),
               side: (0 - s),
-              material: treeBranchBark(i),
+              material: treeHandrail,
               height: treeGuardHeight,
-              post: true
+              post: true,
+              postMaterial: treePost,
+              lower: true
             )
           }
+          // The pad's lamp: a wrought-iron crook bolted to the pad's forward outer corner, its lantern hung out over the
+          // deck.
           let lamp = treePadPoint(b, (treePadReach - 0.12), ((treePadWidth / 2) + 0.05))
           let reach = polarPoint(0.55, angle, 0)
           shape Sweep $"lamp-crook-{i}" {
             rotation: rotate([0, 1, 0], 180)
-            material: treeBranchBark(i)
-            blend: SmoothUnion
-            smooth: 0.05
+            detail: true
+            material: treeIron
             curve {
               a: (lamp - [0, 0.3, 0])
               b: ((lamp + [0, (treeLampHeight + 0.5), 0]) - (reach * 0.2))
               c: ((lamp + reach) + [0, (treeLampHeight + 0.35), 0])
-              radiusStart: 0.07
-              radiusEnd: 0.03
+              radiusStart: 0.04
+              radiusEnd: 0.022
             }
           }
           treeLantern(label: $"lamp-{i}", at: ((lamp + reach) + [0, (treeLampHeight + 0.05), 0]))
@@ -609,7 +725,7 @@ template galleryTree(frame) {
         schema: "puck.creation.v2"
         palette [
           galleryCel(canopySurface(lookTree.foliage.crown.inner, 6115))
-          treeBarkSurface(lookTree.branch, lookTree.branchUnder, 6116, barkUpright)
+          treeBarkSurface(lookTree.branch, lookTree.branchUnder, 6116, barkUpright, treeTwigPlates, mossHeight: 0)
         ]
         shape Superellipsoid "crown-core" {
           material: treeLeaf
@@ -620,32 +736,31 @@ template galleryTree(frame) {
         // Boughs from the trunk into every `every`-th clump that stands of each ring: a few boughs a ring, as a tree
         // carries, with the clumps between them massed on them, each crossing the walkway between two of its turns
         // (treeBoughInto).
-        for (ring, r) in treeRings {
-          for (k, m) in treeRingsKept[r] {
-            if ((ring.every > 0) and ((m % maximum(ring.every, 1)) == 0)) {
-              treeBoughInto(label: $"{ring.name}-limb-{k}", into: treeRingAt(ring, k), radius: ring.limb)
-            }
-          }
-        }
-        // A few twigs from each fork's tip into its clumps.
-        for (b, i) in treeLimbs {
-          for (n, m) in treeForksKept[i] {
-            if ((m % treeForkFoliage.every) == 0) {
-              let into = treeRingAt(treeForkRing(b, i), n)
-              shape Sweep $"fork-twig-{i}-{n}" {
-                rotation: rotate([0, 1, 0], 180)
-                material: treeTwig
-                blend: SmoothUnion
-                smooth: 0.1
-                curve {
-                  a: (treeForkTip(b, i) - [0, 0.2, 0])
-                  b: (((treeForkTip(b, i) * 0.55) + (into * 0.45)) + [0, 0.35, 0])
-                  c: (into - [0, 0.15, 0])
-                  radiusStart: 0.12
-                  radiusEnd: 0.04
+        // Every other clump hangs on a twig from the nearest bough's end. The kept clumps and the boughs' ends are
+        // bound by the loops' heads, which evaluate them once and shallow: computed inside the twigs' arguments, their
+        // chain (treeClumpClear down to the treads) passes the document evaluation's nesting limit.
+        for kept in [treeRingsKept] {
+          for sprigs in [treeSprigsOf(kept)] {
+            for (ring, r) in treeRings {
+              for (k, m) in kept[r] {
+                if treeRingBough(ring, m) {
+                  treeBoughInto(label: $"{ring.name}-limb-{k}", into: treeRingAt(ring, k), radius: ring.limb)
+                } else {
+                  treeTwigInto(label: $"{ring.name}-twig-{k}", from: treeNearest(sprigs, treeRingAt(ring, k)), into: treeRingAt(ring, k), size: ring.size)
                 }
               }
             }
+          }
+        }
+        // A twig from each fork's tip into every one of its clumps.
+        for (b, i) in treeLimbs {
+          for n in treeForksKept[i] {
+            treeTwigInto(
+              label: $"fork-twig-{i}-{n}",
+              from: (treeForkTip(b, i) - [0, 0.2, 0]),
+              into: treeRingAt(treeForkRing(b, i), n),
+              size: treeForkFoliage.size
+            )
           }
         }
       }
@@ -657,7 +772,12 @@ template galleryTree(frame) {
           lookTree.foliage[family].tones,
           (leaves, j) => galleryCel(leafySurface(leaves, ((6130 + (10 * k)) + j), soft: lookTree.soft))
         ),
-        inner: galleryCel(leafySurface(lookTree.foliage[family].inner, (6139 + (10 * k)), soft: lookTree.soft))
+        inner: galleryCel(leafySurface(lookTree.foliage[family].inner, (6139 + (10 * k)), soft: lookTree.soft)),
+        // Dense, shingled leaves over a smaller core, so a clump reads as leaves all the way in and its core only as
+        // the shade between them.
+        count: 220,
+        core: 0.78,
+        lift: [1.1, 1.65]
       )
     }
   }

@@ -105,6 +105,14 @@ template limbKnot(label, a, b, c, at, side, width, size, material, depth = 0.35)
   }
 }
 
+// The widths of `count` boards laid side by side across `span` metres `gap` apart, no two runs alike: each board's share
+// wanders between 0.7 and 1.3 of the mean by a Weyl sequence from `salt`, and the shares are scaled to fill the span.
+function plankShares(count, salt) = map(range(0, count), j => (0.7 + (0.6 * weylShare(((salt + j) + 1), 0.7548776662))))
+function plankWidths(span, count, gap, salt) = map(
+  plankShares(count, salt),
+  s => ((s * (span - (gap * (count - 1)))) / sum(plankShares(count, salt)))
+)
+
 // The radius of a conical trunk `base` wide at the foot whose taper would close at `apex` metres up, at height `y`.
 function trunkRadius(base, apex, y) = (base * (1 - (y / apex)))
 
@@ -135,8 +143,11 @@ template trunkCore(label, base, apex, top, count, material, inset = 0.02, smooth
 // rise closes the riser under the next. A step of 18 degrees and a rise of 0.225 m climb one 4.5 m storey a turn in
 // twenty risers, under a 0.3 m step. Each board rests on a bracket of bark, `bracket`'s material, grown from the trunk
 // under the middle of its step, drawn only; every `accentEvery`-th bracket (none at 0) is a shelf fungus of `accent`.
-// Boxes joined by union, so the walkway collides as drawn.
-template spiralTreads(label, count, start, step, rise, base, apex, rim, material, bracket, thickness = 0.32, inset = 0.35, rounding = 0.025, accent = 0, accentEvery = 0) {
+// A tread is `planks` boards side by side across its step, each running out from the bark to the rim, their widths
+// varying tread by tread (plankShares) and `gap` apart, their edges softened by `rounding`; with `peg` (a material, none
+// below 0) each board is pinned to its bracket by two pegs, drawn only. Boxes joined by union, so the walkway collides
+// as drawn: the boards' tops are one level, and a gap narrower than a foot is walked over.
+template spiralTreads(label, count, start, step, rise, base, apex, rim, material, bracket, thickness = 0.32, inset = 0.35, rounding = 0.012, accent = 0, accentEvery = 0, planks = 3, gap = 0.01, peg = -1) {
   for k in range(0, count) {
     let top = treadTop(rise, k)
     let bark = trunkRadius(base, apex, top)
@@ -145,14 +156,29 @@ template spiralTreads(label, count, start, step, rise, base, apex, rim, material
     let half = (((rim * sine(((absolute(step) * pi) / 180))) / 2) + 0.02)
     let angle = (start + (step * k))
     let shelf = ((rim - bark) * 0.62)
-    shape Box $"{label}-{k}" {
-      material: material
-      position: ((polarPoint(((inner + rim) / 2), back, (top - (thickness / 2))) +
-        polarPoint(half, (back + (sign(step) * 90)), 0)) *
-        [-1, 1, -1])
-      rotation: rotate([0, 1, 0], (0 - back))
-      scale [((rim - inner) / 2), (thickness / 2), half]
-      rounding: rounding
+    let across = (back + (sign(step) * 90))
+    let widths = plankWidths((2 * half), planks, gap, (k * planks))
+    let starts = scan(map(widths, w => (w + gap)))
+    for j in range(0, planks) {
+      let off = (starts[j] + (widths[j] / 2))
+      shape Box $"{label}-{k}-{j}" {
+        material: material
+        position: ((polarPoint(((inner + rim) / 2), back, (top - (thickness / 2))) + polarPoint(off, across, 0)) *
+          [-1, 1, -1])
+        rotation: rotate([0, 1, 0], (0 - back))
+        scale [((rim - inner) / 2), (thickness / 2), (widths[j] / 2)]
+        rounding: rounding
+      }
+      if (peg >= 0) {
+        for (r, n) in [(bark + 0.3), (bark + (shelf * 0.75))] {
+          shape Cylinder $"{label}-{k}-{j}-peg-{n}" {
+            detail: true
+            material: peg
+            position: ((polarPoint(r, back, (top + 0.002)) + polarPoint(off, across, 0)) * [-1, 1, -1])
+            scale [0.016, 0.006, 0.016]
+          }
+        }
+      }
     }
     shape Superellipsoid $"{label}-bracket-{k}" {
       detail: true
@@ -172,8 +198,10 @@ template spiralTreads(label, count, start, step, rise, base, apex, rim, material
 // bar that climbs with it. The rail collides: a standing body's collider spans the rail's height, so the bar holds it
 // with no pane or infill, and its round face guides a body sliding along it without snagging. With `post`, a stub of
 // the same branch grows up into the rail from the surface at `from`, curling out of the edge on `side` (1 the run's
-// left, round +Y from its heading; -1 its right), drawn only.
-template guardRun(label, from, to, side, material, height = 0.75, radius = 0.07, post = false) {
+// left, round +Y from its heading; -1 its right), drawn only. With `postMaterial` (a material, none below 0) the post is
+// instead a squared timber post `postWidth` across, its edges softened, standing under the rail at `from`, and with
+// `lower` a lighter rail of `postMaterial` runs between the posts a little under half the height; both drawn only.
+template guardRun(label, from, to, side, material, height = 0.75, radius = 0.07, post = false, postMaterial = -1, postWidth = 0.1, lower = false, sink = 0.04) {
   let joint = (from + [0, height, 0])
   let d = (to - from)
   let flat = vectorUnit((d * [1, 0, 1]))
@@ -184,7 +212,26 @@ template guardRun(label, from, to, side, material, height = 0.75, radius = 0.07,
     rotation: (compose(turnAlong(d), rotate([0, 0, 1], -90)) * [-1, 1, -1, 1])
     scale [radius, (2 * vectorLength(d)), radius]
   }
-  if post {
+  if (lower and (postMaterial >= 0)) {
+    shape Capsule $"{label}-lower" {
+      detail: true
+      material: postMaterial
+      position: ((from + [0, (height * 0.42), 0]) * [-1, 1, -1])
+      rotation: (compose(turnAlong(d), rotate([0, 0, 1], -90)) * [-1, 1, -1, 1])
+      scale [(radius * 0.55), (2 * vectorLength(d)), (radius * 0.55)]
+    }
+  }
+  if (post and (postMaterial >= 0)) {
+    shape Box $"{label}-post" {
+      detail: true
+      material: postMaterial
+      position: (((from + (flat * (postWidth * 0.6))) + [0, (((height - (radius * 0.5)) - sink) / 2), 0]) * [-1, 1, -1])
+      rotation: (turnAlong(flat) * [-1, 1, -1, 1])
+      scale [(postWidth / 2), (((height - (radius * 0.5)) + sink) / 2), (postWidth / 2)]
+      rounding: 0.014
+    }
+  }
+  if (post and (postMaterial < 0)) {
     shape Sweep $"{label}-post" {
       rotation: rotate([0, 1, 0], 180)
       material: material
@@ -205,7 +252,7 @@ template guardRun(label, from, to, side, material, height = 0.75, radius = 0.07,
 // the chord across the tread's step, from the riser before it to the riser after, its foot climbing from the middle of
 // that riser to the middle of the next, so the rail climbs one even helix over the treads, and a post every
 // `postEvery`-th tread.
-template spiralGuard(label, treads, start, step, rise, rim, material, height = 0.75, inset = 0.06, postEvery = 3) {
+template spiralGuard(label, treads, start, step, rise, rim, material, height = 0.75, inset = 0.06, postEvery = 3, postMaterial = -1, lower = false) {
   for k in treads {
     guardRun(
       label: $"{label}-{k}",
@@ -214,34 +261,58 @@ template spiralGuard(label, treads, start, step, rise, rim, material, height = 0
       side: sign(step),
       material: material,
       height: height,
-      post: ((k % postEvery) == 0)
+      post: ((k % postEvery) == 0),
+      postMaterial: postMaterial,
+      lower: lower,
+      sink: ((rise / 2) + 0.06)
     )
   }
 }
 
-// A timber deck along a limb's walking line, the quadratic Bezier `a`, `b`, `c`: `segments` boards, each a box whose
-// top lies on the chord between two points of the line, `thickness` thick and kept level across, its width tapering
-// from `width[0]` at `a` to `width[1]` at `c`. Neighbouring boards meet at the line's points, their top edges on one
-// level line there, so the deck's top is the line's chords, with a crease of the curve's turn between two boards and no
-// step, and it ends square at `c` (a balcony's edge). Each board but the first may reach `overlap` back past its start,
-// under the end of the board before; where the line bends over a crest that lifts the board's end above the one before
-// by the overlap times the change of slope, a lip a walker meets as a riser, so a walked deck keeps none. Boxes joined
-// by union, so the deck collides as drawn.
-template deckedLimb(label, a, b, c, width, thickness, material, segments = 8, overlap = 0) {
+// A timber deck along a limb's walking line, the quadratic Bezier `a`, `b`, `c`, laid as `segments` runs, each a run of
+// boards across the line whose tops lie on the chord between two points of the line, `thickness` thick and kept level
+// across, the deck's width tapering from `width[0]` at `a` to `width[1]` at `c`. Neighbouring runs meet at the line's
+// points, their top edges on one level line there, so the deck's top is the line's chords, with a crease of the curve's
+// turn between two runs and no step, and it ends square at `c` (a balcony's edge). A run is boards about `board` metres
+// wide, `gap` apart, their widths varying (plankWidths) and their ends standing a little ragged (`ragged` metres either
+// way), their edges softened by `rounding`; with `peg` (a material, none below 0) each board is pinned to the limb under
+// it by a peg near each end, drawn only. Each run but the first may reach `overlap` back past its start, under the end
+// of the run before; where the line bends over a crest that lifts the board's end above the one before by the overlap
+// times the change of slope, a lip a walker meets as a riser, so a walked deck keeps none. Boxes joined by union, so the
+// deck collides as drawn.
+template deckedLimb(label, a, b, c, width, thickness, material, segments = 8, overlap = 0, board = 0.24, gap = 0.012, ragged = 0.025, rounding = 0.012, peg = -1) {
   for i in range(0, segments) {
     let p0 = quadraticPoint(a, b, c, (i / segments))
     let p1 = quadraticPoint(a, b, c, ((i + 1) / segments))
     let back = ((i == 0) ? 0 : overlap)
     let along = vectorUnit((p1 - p0))
     let turn = turnAlong((p1 - p0))
-    shape Box $"{label}-{i}" {
-      material: material
-      position: (((((p0 - (along * back)) + p1) / 2) - rotatePoint(turn, [0, (thickness / 2), 0])) * [-1, 1, -1])
-      rotation: (turn * [-1, 1, -1, 1])
-      scale [((vectorLength((p1 - p0)) + back) / 2), (thickness / 2), ((width[0] +
-          ((width[1] - width[0]) * ((i + 0.5) / segments))) /
-          2)
-      ]
+    let span = (vectorLength((p1 - p0)) + back)
+    let count = maximum(1, floor(((span / board) + 0.5)))
+    let widths = plankWidths(span, count, gap, (i * 7))
+    let starts = scan(map(widths, w => (w + gap)))
+    let half = ((width[0] + ((width[1] - width[0]) * ((i + 0.5) / segments))) / 2)
+    for j in range(0, count) {
+      let mid = ((p0 - (along * back)) + (along * (starts[j] + (widths[j] / 2))))
+      let shift = ((weylShare(((i * 7) + j), 0.5698402910) - 0.5) * (2 * ragged))
+      shape Box $"{label}-{i}-{j}" {
+        material: material
+        position: ((mid + rotatePoint(turn, [0, (0 - (thickness / 2)), shift])) * [-1, 1, -1])
+        rotation: (turn * [-1, 1, -1, 1])
+        scale [(widths[j] / 2), (thickness / 2), half]
+        rounding: rounding
+      }
+      if (peg >= 0) {
+        for (s, n) in [-1, 1] {
+          shape Cylinder $"{label}-{i}-{j}-peg-{n}" {
+            detail: true
+            material: peg
+            position: ((mid + rotatePoint(turn, [0, 0.002, (shift + (s * (half - 0.2)))])) * [-1, 1, -1])
+            rotation: (turn * [-1, 1, -1, 1])
+            scale [0.016, 0.006, 0.016]
+          }
+        }
+      }
     }
   }
 }
@@ -250,7 +321,7 @@ template deckedLimb(label, a, b, c, width, thickness, material, segments = 8, ov
 // to `to` (board indices; -1 runs to the last board), `inset` inside the deck's edge, its ends on the line's points
 // carried sideways along the line's own level left there, so the runs meet end to end round the curve, with a post at
 // every `postEvery`-th board's start.
-template limbGuard(label, a, b, c, width, side, material, segments = 8, from = 0, to = -1, height = 0.75, inset = 0.06, postEvery = 3) {
+template limbGuard(label, a, b, c, width, side, material, segments = 8, from = 0, to = -1, height = 0.75, inset = 0.06, postEvery = 3, postMaterial = -1, lower = false) {
   let end = ((to < 0) ? segments : to)
   for i in range(from, end) {
     let t0 = (i / segments)
@@ -264,7 +335,9 @@ template limbGuard(label, a, b, c, width, side, material, segments = 8, from = 0
       side: side,
       material: material,
       height: height,
-      post: (((i - from) % postEvery) == 1)
+      post: (((i - from) % postEvery) == 1),
+      postMaterial: postMaterial,
+      lower: lower
     )
   }
 }

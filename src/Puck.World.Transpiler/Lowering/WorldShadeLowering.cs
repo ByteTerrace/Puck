@@ -426,7 +426,17 @@ internal sealed class WorldShadeLowering {
         }
         var constants = lexical.Constants.With(name: function.Parameters[0], value: new Variable());
 
-        return new("gradient", [Expression(point, scope), Expression(function.Body, lexical.WithConstants(constants), SdfShadeType.Float)]);
+        return new("gradient", [Expression(point, scope), Expression(function.Body, Capturing(lexical: lexical, constants: constants, parameters: function.Parameters), SdfShadeType.Float)]);
+    }
+    // The scope a lambda's body lowers in: its lexical scope with its parameters bound as `constants`, keeping the locals
+    // it captured (the parameters of the document function that wrote it), which a scope of new constants alone would
+    // drop. A local reads ahead of a constant, so a parameter that shares a captured local's name is refused rather than
+    // silently reading the local.
+    private static DocumentScope Capturing(DocumentScope lexical, DocumentBindings<ExpressionNode> constants, IReadOnlyList<string> parameters) {
+        if (parameters.FirstOrDefault(predicate: lexical.Locals.ContainsKey) is { } shadowed) {
+            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(fix: $"Rename the parameter '{shadowed}'", problem: $"A shade function's parameter '{shadowed}' has the name of a value it captures"));
+        }
+        return lexical.WithConstants(invocationConstants: constants).WithLocals(lambdaLocals: lexical.Locals);
     }
     // The function an expression names, with the scope it was written in: a lambda, or a binding or argument that holds
     // one; null for anything else.
@@ -454,7 +464,7 @@ internal sealed class WorldShadeLowering {
             var held = new Bound(fold.Arguments[1].Value, scope);
             held.Values.Add(0, running);
             var constants = scope.Constants.With(first: step.Parameters[0], firstValue: held, second: step.Parameters[1], secondValue: Structural.Syntax(value: value));
-            running = Expression(step.Body, scope.WithConstants(constants), expected);
+            running = Expression(step.Body, Capturing(lexical: scope, constants: constants, parameters: step.Parameters), expected);
         }
         return running;
     }

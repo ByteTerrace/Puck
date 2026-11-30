@@ -163,22 +163,28 @@ function lookTelevisionPalette(t) = [
   { color: t.beanbag, roughness: 0.7, specular: 0.03 }
   { color: t.beanbagAlt, roughness: 0.7, specular: 0.03 }
 ]
-// The central tree (tree.puck): an old broadleaf's bark, a warm grey-brown streaked along the grain, with a darker
-// under-tone in its furrows and moss settling where it faces up; its shelves wear paler where feet have polished them,
-// its branches a shade warmer than the trunk, and shelf fungus in ochre to cream (dark underneath, pale on top) grows
-// along the climb. The canopy is leafy clumps in four families (`foliage`): the crown's greens, a deeper tier under it,
-// a warmer one under that, and golden clumps at some of the forks, echoing the hall's amber glass. Each family names
-// the three tones its leaves draw from at random and its inner mass, every one a canopy triple that runs dark underneath
-// to sunlit on top; `soft` is how far a clump's leaves take the clump's own round shading (0 each leaf's own, 1 the
-// clump's alone). `relief` is the bark's lumpy relief in metres and `grain` its features a metre. `streak` is the bark
-// grain's frequency along and across it (fine across, long along), and `twist` how many radians a metre the trunk's
-// grain turns as it climbs.
+// The central tree (tree.puck): an old broadleaf's bark (wood.puck's barkSurface), grey-brown plates split by deep
+// umber furrows, the plates crusted silver-grey where they weather (`barkCrest`) and freckled with pale `lichen`, moss
+// greening the furrows and the faces that look up, thickest at the foot; its branches a shade warmer than the trunk, and
+// shelf fungus in ochre to cream (dark underneath, pale on top) grows along the climb. The canopy is leafy clumps in four
+// families (`foliage`): the crown's greens, a deeper tier under it, a warmer one under that, and golden clumps at some of
+// the forks, echoing the hall's amber glass. Each family names the three tones its leaves draw from at random and its
+// inner mass, every one a canopy triple that runs dark underneath to sunlit on top; `soft` is how far a clump's leaves
+// take the clump's own round shading (0 each leaf's own, 1 the clump's alone). `twist` is how many radians a metre the
+// trunk's grain turns as it climbs.
 let lookTree = {
-  bark: "#8A6B4F"
-  barkUnder: "#3F2F24"
-  // The walkway (the gallery tree pack's honey timber): its decks and treads, the lanterns' glow and their brass, the
-  // woven wicker of the nests, and the teal of an egg in one. Its rails are the tree's own bark.
+  bark: "#7A6654"
+  barkUnder: "#33251C"
+  barkCrest: "#A39887"
+  lichen: "#B4BE9A"
+  // The walkway (the gallery tree pack's honey timber): its decks and treads, scuffed toward `worn` (paler and greyer)
+  // where feet go; the handrails, oiled darker by hands; the posts; the iron of the pegs and the lamp crooks; the
+  // lanterns' glow and their brass, the woven wicker of the nests, and the teal of an egg in one.
   deck: "#C8904F"
+  worn: "#D8C3A2"
+  handrail: "#9A5E2E"
+  post: "#A9733F"
+  iron: "#2E2925"
   lantern: "#FFD9A8"
   lanternGlow: 2200
   brass: "#C8902E"
@@ -207,9 +213,6 @@ let lookTree = {
     }
   }
   soft: 0.85
-  relief: 0.035
-  grain: 1.6
-  streak [0.22, 7, 7]
   twist: 0.09
 }
 // The level-1 branches' magic barrier (architecture.puck's filmArch): `colors`, its rainbow, outermost first (the
