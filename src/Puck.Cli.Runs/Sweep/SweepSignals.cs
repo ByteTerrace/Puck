@@ -118,7 +118,8 @@ public static partial class SweepSignals {
         return metrics;
     }
 
-    // [host.frames: 4 iterations | avg=707.92 p50=591.47 p99=2023.74 max=2023.74 ms | over 16.7 ms: 4 | ...], then one
+    // [host.frames: 4 iterations | avg=707.92 p50=591.47 p99=2023.74 max=2023.74 ms | over 16.7 ms: 4 intervals, 3 of work | ...]
+    // (`over` reads the intervals), then one
     // "  <phase>: avg=… p50=… p99=… max=… ms" line per phase.
     private static void ReadFrames(SortedDictionary<string, string> metrics, string output) {
         var lines = output.Split(separator: '\n');

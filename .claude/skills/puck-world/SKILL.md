@@ -834,7 +834,9 @@ step count. In a paced run the pump can drain a released command between steps o
 `host.frames` reads only completed iterations: an echo immediately before the reading need not belong to that row.
 Use the unpaced recipe for individual ticks; its machine-queue backpressure still contributes to simulate time.
 Rendered phases are zero. Each slow iteration's line ends with `parts=(…)`, the produce and tick parts
-(`HostFrameWorkPart`) that took at least half a millisecond in it, so a boot's first frames name their work.
+(`HostFrameWorkPart`) that took at least half a millisecond in it, so a boot's first frames name their work. The
+header's `over <bar> ms: N intervals, M of work` counts both: an interval over the bar with little work is a
+missed refresh (the wait), work over it a frame-thread overrun.
 
 **Test a feature in its lab.** Boot the lab that holds the feature (`worlds/debug/labs/<lab>.puck`, also reached through the gallery's lab wing; [the lab book](../../../worlds/debug/labs/README.md) says what each tests and how to boot it), not the whole debug world (AGENTS.md, the labs ruling). A lab bakes in minutes and settles. Judge a look only once the bake's `[sdf.mesh-bake] done` line has printed, `world.residency` reads `all-landed`, `world.shaders.tier` shows no program `compiling`, and the lighting counters hold steady across two reads. Mark any earlier capture partial. Composition and seams run on `worlds/debug/gallery-root.puck` while the gallery ruling stands; the whole debug world (`worlds/debug`) is booted for composition, seams and the benchmark route only once the owner lifts it.
 
