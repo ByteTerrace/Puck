@@ -438,7 +438,8 @@ What goes wrong first, in order:
   purpose", which also caps its look-critic rounds and says when one that
   misses the bar may land). When a defect is an engine limit (a tear the bake
   cannot close, detail the animated bake cannot hold), stop sculpting around
-  it: name the limit with its evidence and hand it back.
+  it: name the limit with its evidence and hand it back, so the gap goes to
+  the front of its owning plan.
 - **Push a live edit as a row when `world.reload` is refused.** A large
   world's rebuild can exceed the console transport's cap, so compile the
   `.puck` and send the creation's document with
