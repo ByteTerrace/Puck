@@ -293,7 +293,13 @@ On the labs and the gallery root:
     (`world.counters sdf.mesh-cache` `groups-baked` unchanged),
     `world.residency` `forms-handed` one more per swap, and frame times at the
     bar through the cycle; beside it, the dormant forms' groups and bytes on
-    `world.residency`'s forms line;
+    `world.residency`'s forms line, and the rest pose the dormant forms write
+    while the body moves;
+  - the skinned torso group (the waist turning on the breath driver), on
+    Direct3D 12 and Vulkan: the skin resident in `world.residency`, its pose
+    dispatched, and the joint visibly moving; the CPU mesh audit's folds and
+    flipped faces near the lower right harness strap are worth a look while
+    there;
   - `world.render-scale auto` keeps the view's storage at the native ceiling
     and prints no `[world.render] allocation-shrink` line unless the device
     pool is past its limit, with no GPU stall about 600 frames later;
@@ -776,9 +782,6 @@ engineering call is the lead's and sits in its packet as a "Decide" line.
   kernel into wrong samples, and SPIR-V now compiles at `-O0`, which avoids
   it at no cost on NVIDIA. File it upstream with the reproduction, or leave
   it.
-- **Skinning.** Nothing at runtime uses the skinned mesh path, though the
-  code and its laws exist. Exercise it with a skinned creature in a lab, or
-  leave it until a creature needs it.
 
 Owner-only actions beyond pushing `main` (AGENTS.md holds that rule and its
 standing exception; the [security review](#security-review)'s remainder blocks
@@ -1201,9 +1204,11 @@ design; what it leaves to others:
   a four-seat route against a remote authority.
 - [high] One image per screen index cannot show different destinations to
   split-screen viewers
-  ([worlds](../architecture/worlds.md#observation-and-display)); the memo's
-  seat mask is the input, and [panes](#panes-split-screens-the-player-drives)
-  holds that work with the local split views' other open items.
+  ([worlds](../architecture/worlds.md#observation-and-display)). Each
+  split-screen viewport needs its own screen destination; the seat mask of
+  [the memo's decision 3](multi-seat-client.md#decision-3-one-replica-of-a-world-for-the-seats-in-it)
+  is the input. This bullet is the work's home until the panes packet takes
+  it.
 - The fixed CPU cost per view is [the CPU frame](#the-cpu-frame)'s to remove.
 
 ### The debug world at MMO scale
