@@ -550,6 +550,38 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
+**First: what the owner saw walking the gallery root.** A defect the owner can
+see ranks at the top and has a lane on its cause. Most of these are an
+instance of an item below, so each fix also closes that item:
+
+- **Light missing near the camera.** A dark band climbs from the bottom of the
+  screen, its edge a horizontal line stepped at tile granularity. With
+  `world.indirect off` the floor below the line is black. So direct light is
+  dropped for near depths, in the light assignment. The light cutoff that item
+  5 names, a threshold over exposure in `sdfLightReachesBox`, is read in the
+  same pass.
+- **Reflection streaks in motion** off the arcade cabinet's stripes onto the
+  floor. They settle once the camera stops, and are gone with
+  `world.reflections off`. This is item 22's stair-stepped reflection streaks,
+  and the history half belongs with item 24.
+- **Displays and game tables blown out at night**, crisp only by day. A
+  display's emission follows the scene's exposure. This is item 5's face
+  lights and item 22's "emitters at night": one mechanism expresses a display
+  surface's luminance against what the view already receives, for its own
+  shading and for the light it casts.
+- **The tree's barrier films**: outlines of what lies behind drawn over the
+  glass, posterised bands, smears in motion and colour spilled below. The
+  compositing of layered glass with the edge pass and the temporal path is
+  item 22's glass, and its draw cost is item 9.
+- **Teeth along seams**: the shape stations' bases and the windows' reveals.
+  The union crease contour is merged; the walk re-checks both, and a remainder
+  goes to [bake detail](#bake-detail)'s contour rule (item 23).
+- **The architecture**: the climbing wall short of the ceiling, a strip left
+  over from an earlier layout, lifts standing off their walls, railings that
+  guard nothing, and the debug world's ship showing in the gallery. One
+  authoring pass over the whole shell takes these. Item 2's routes walk the
+  building it leaves.
+
 **The foundation: measurement first, then what the measurements show.**
 
 1. [high] **Measurement reliability.** Every instrument gives a reading you can

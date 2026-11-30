@@ -17,9 +17,9 @@
 // compute pass shades those layers as interfaces of their own and the medium at the start of the ray; every face,
 // listed or not, absorbs through the sums.
 //
-// A pixel's words, SDF_GLASS_SUM_WORDS of them: the clipped thickness (0), the winding (1), the RGB optical depth as
+// A pixel's words, SDF_GLASS_SUM_WORDS of them: the 64-bit clipped thickness (0 to 1), the RGB optical depth as
 // three 64-bit sums (2 to 7), the layer list (SdfGlassLayerWord, two words an entry, low word first), the signed
-// material key (SdfGlassMaterialWord) and the nearest back face (SdfGlassNearestBackWord).
+// material key, the nearest back face, the winding and a spare word for 64-bit alignment.
 //
 // The sums are a pool of slots, one a tile of the render grid the frame's glass covers (SdfWorldPackage.GlassSumsWritten),
 // sized by the host for the tiles the view's glass draws can cover (SdfGlassPool). The buffer holds every slot's
@@ -59,10 +59,10 @@
 #define SDF_GLASS_TILES_READ sdfGlassTiles
 #endif
 
-static const uint SdfGlassWindingWord = 1u;
 static const uint SdfGlassLayerWord = 8u;
 static const uint SdfGlassMaterialWord = (SdfGlassLayerWord + (2u * SDF_GLASS_LAYERS));
 static const uint SdfGlassNearestBackWord = (SdfGlassMaterialWord + 1u);
+static const uint SdfGlassWindingWord = (SdfGlassNearestBackWord + 1u);
 // A layer key's fields, from the low bit: the triangle (20 bits), the draw (22 bits) and the distance's code (22 bits).
 // A face of a draw at index SdfGlassLayerDrawLimit or past it, or of a triangle at SdfGlassLayerTriangleLimit or past it
 // within its mesh, absorbs through the sums but takes no entry, so it is shaded by no interface: a residency's first
@@ -129,13 +129,13 @@ bool sdfGlassPixelWord(uint2 pixel, uint2 extent, out uint word) {
     word = sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel));
     return held;
 }
-// The clipped intervals' summed length, bounded to the segment being shaded.
-float sdfGlassThickness(int sum, float front, float opaque) {
-    return clamp((float(sum) / SDF_GLASS_SUM_SCALE), 0.0, max((opaque - front), 0.0));
-}
-// The thickness of the pixel whose sums start at `word`.
+// The clipped intervals' signed sum at the optical-depth distance precision, bounded to the segment being shaded.
 float sdfGlassThicknessAt(uint word, float front, float opaque) {
-    return sdfGlassThickness(asint(SDF_CHECKED(SDF_GLASS_SUMS_READ, word, SdfGlassSiteSumsThickness)), front, opaque);
+    uint low = SDF_CHECKED(SDF_GLASS_SUMS_READ, word, SdfGlassSiteSumsThickness);
+    uint high = SDF_CHECKED(SDF_GLASS_SUMS_READ, (word + 1u), SdfGlassSiteSumsThickness);
+    int64_t steps = int64_t((uint64_t(high) << 32u) | uint64_t(low));
+
+    return clamp(float(steps) / SDF_GLASS_DEPTH_DISTANCE_SCALE, 0.0, max(opaque - front, 0.0));
 }
 // One 64-bit optical depth sum, its low word at `word` and its high word after it, in optical depth.
 float sdfGlassDepthOf(uint word) {
@@ -300,10 +300,10 @@ void sdfGlassAccumulate(uint2 pixel, uint2 extent, float t, float start, float o
     float from = (relative ? t : start);
     float to = (relative ? opaque : max(start, min(t, opaque)));
     bool positive = (relative ? front : !front);
-    int distance = (int)round(to * SDF_GLASS_SUM_SCALE) - (int)round(from * SDF_GLASS_SUM_SCALE);
+    uint64_t distance = sdfOpticalDepthSpan(from, to, SDF_GLASS_DEPTH_DISTANCE_SCALE);
     uint before;
 
-    InterlockedAdd(sdfGlassSumsRW[word], asuint(positive ? distance : -distance), before);
+    InterlockedAdd(sdfGlassLayersRW[word / 2u], (positive ? distance : (uint64_t(0) - distance)));
     if (!relative) {
         InterlockedAdd(sdfGlassSumsRW[word + SdfGlassWindingWord], asuint(front ? -1 : 1), before);
         InterlockedAdd(sdfGlassSumsRW[word + SdfGlassMaterialWord], asuint((front ? -1 : 1) * (material + 1)), before);

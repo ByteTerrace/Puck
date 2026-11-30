@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Presentation;
 using Puck.Assets;
 using Puck.Attestation;
@@ -263,7 +264,7 @@ public static class LauncherServiceRegistration {
     /// own stdin reader instead — the command pump and terminal baton are still wired identically either way.</param>
     public static IServiceCollection AddLauncherHeadlessTerminal(this IServiceCollection services, bool readStandardInput = true) {
         AddLauncherTerminalShared(services: services);
-        services.TryAddSingleton(implementationFactory: static sp => new HostFrameTimeline(time: sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton(implementationFactory: static sp => new HostFrameTimeline(time: sp.GetRequiredService<TimeProvider>(), measurement: () => sp.GetService<IMeasurementState>()));
         services.AddSingleton<ICommandModule, HostFrameCommandModule>();
         services.AddSingleton(implementationFactory: static sp => (sp.GetRequiredService<LauncherOptions>().Unpaced ? HostPacing.Unpaced : HostPacing.WallClockInline));
         services.TryAddSingleton<HostLoop>();
@@ -289,7 +290,7 @@ public static class LauncherServiceRegistration {
         services.AddSingleton(implementationInstance: HostPacing.OneTickPerFrame);
         services.TryAddSingleton<HostLoop>();
         services.TryAddSingleton<OffscreenHostPresentation>();
-        services.TryAddSingleton(implementationFactory: static sp => new HostFrameTimeline(time: sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton(implementationFactory: static sp => new HostFrameTimeline(time: sp.GetRequiredService<TimeProvider>(), measurement: () => sp.GetService<IMeasurementState>()));
         services.AddSingleton<ICommandModule, HostFrameCommandModule>();
         services.AddHostedService<OffscreenTickHostedService>();
         AddStandardInputReader(services: services);
@@ -311,7 +312,7 @@ public static class LauncherServiceRegistration {
         // only arm it with their chosen ICaptureSink (PNG sequence, recording session, verifier, and so on).
         services.TryAddSingleton<FrameCaptureController>();
         services.AddSingleton(implementationFactory: static sp => sp.GetRequiredService<PresentPacingControl>().HostPacing);
-        services.TryAddSingleton(implementationFactory: static sp => new HostFrameTimeline(time: sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton(implementationFactory: static sp => new HostFrameTimeline(time: sp.GetRequiredService<TimeProvider>(), measurement: () => sp.GetService<IMeasurementState>()));
         services.AddSingleton<ICommandModule, HostFrameCommandModule>();
         services.TryAddSingleton<HostLoop>();
         services.TryAddSingleton<WindowHostPresentation>();

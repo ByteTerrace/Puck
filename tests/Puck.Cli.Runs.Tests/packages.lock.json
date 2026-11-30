@@ -792,6 +792,13 @@
           "Parlot": "[2.*, )"
         }
       },
+      "ByteTerrace.Puck.Vulkan": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Abstractions": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Shaders": "[0.1.0-alpha, )"
+        }
+      },
       "puck.cli.core": {
         "type": "Project",
         "dependencies": {
@@ -871,6 +878,8 @@
           "Puck.Cli.Format": "[1.0.0, )",
           "Puck.Cli.Harness": "[1.0.0, )",
           "Puck.Cli.Shaders": "[1.0.0, )",
+          "Puck.Platform": "[1.0.0, )",
+          "Puck.Vulkan.Presentation": "[1.0.0, )",
           "Puck.World.Client": "[1.0.0, )",
           "Puck.World.Machines": "[1.0.0, )",
           "Puck.World.Server": "[1.0.0, )",
@@ -900,6 +909,14 @@
           "ByteTerrace.Puck.Text": "[0.1.0-alpha, )"
         }
       },
+      "puck.platform": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Abstractions": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Commands": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Input": "[0.1.0-alpha, )"
+        }
+      },
       "puck.sdfvm": {
         "type": "Project",
         "dependencies": {
@@ -925,6 +942,16 @@
           "ByteTerrace.Puck.Abstractions": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Maths": "[0.1.0-alpha, )"
+        }
+      },
+      "puck.vulkan.presentation": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Assets": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Shaders": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Vulkan": "[0.1.0-alpha, )",
+          "Microsoft.Extensions.Hosting": "[11.*, )"
         }
       },
       "puck.world.authoring": {

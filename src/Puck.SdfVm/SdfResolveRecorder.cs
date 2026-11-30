@@ -10,7 +10,7 @@ namespace Puck.SdfVm;
 // color, the visibility records and the samples' air it reads the grid through, and the surface transport it writes;
 // a spatial resolve also the lit image it writes, and a temporal one the reactivity, the history of the preceding frame
 // and of this one, whose color is the picture it writes in the lit image's place, and the stationary window it updates in
-// place. A spatial resolve binds the tables' fillers at the temporal members and a temporal one a filler at the lit image.
+// place. A temporal resolve with glass also writes the lit image for the composite.
 // The sky and the composite follow it, so it leaves the render to the composite to complete.
 internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageRecorder {
     // Resolve-only values may shift common members. Compile the name-based copies once; native pass blocks retain
@@ -41,13 +41,14 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     private readonly RenderGraphPackageWorkCounters m_work;
     // Per frame slot, the tables the slot's pass set was written against.
     private readonly SdfWorldTables?[] m_portTables;
-    private readonly (nint Lit, nint ColorRead, nint SurfaceRead, nint ColorWrite, nint SurfaceWrite, nint Window)[] m_portHistory;
+    private readonly (nint Current, nint Lit, nint ColorRead, nint SurfaceRead, nint ColorWrite, nint SurfaceWrite, nint Window)[] m_portHistory;
     // Per frame slot, the glass image and glass tiles the slot's pass set binds: only in a frame whose glass passes ran
     // (SdfWorldPasses.GlassSeen), the tables' dummy otherwise, which shows no tile (frame/sdf-glass-tiles.hlsli).
     private readonly (IGpuBuffer? Image, IGpuBuffer? Tiles)[] m_portGlass;
     // The positions of the glass image and the glass tiles among the pass's inputs, or -1 in a view with no glass.
     private readonly int m_glassImageInput;
     private readonly int m_glassTilesInput;
+    private readonly int m_litOutput;
 
     private bool m_disposed;
 
@@ -55,12 +56,13 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         m_context = context;
         m_owner = owner;
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
-        m_portHistory = new (nint, nint, nint, nint, nint, nint)[context.InFlightFrames];
+        m_portHistory = new (nint, nint, nint, nint, nint, nint, nint)[context.InFlightFrames];
         m_portGlass = new (IGpuBuffer?, IGpuBuffer?)[context.InFlightFrames];
         var inputs = LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Inputs);
 
         m_glassImageInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassImage);
         m_glassTilesInput = Array.FindIndex(array: inputs, match: SdfGlassTilesRecorder.IsTilesVersion);
+        m_litOutput = Array.IndexOf(array: LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Outputs), value: SdfWorldPackage.Parts.Lit);
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: view.Residency.Tables!.Pipeline(kernel: SdfKernel.Resolve).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
     }
@@ -86,6 +88,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
             width: render.Width, height: render.Height, temporal: temporal, temporalEnabled: m_temporal, residency: residency,
             occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
         BinaryPrimitives.WriteSingleLittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.UpscaleSharpness))..], value: frame.Views[index].UpscaleSharpness);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ResolveGlassOutput))..], value: ((m_temporal && (m_litOutput >= 0)) ? 1u : 0u));
         var set = m_sets.PassSet(slot: recording.Slot);
 
         m_work.Write(passSet: set, recording: recording);
@@ -104,14 +107,15 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     // and so are the glass image and tiles, bound only while the frame's glass passes run.
     private void BindPorts(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
         var slot = recording.Slot;
-        var lit = recording.Inputs[0].ReadImage(latch: recording.Latch).ImageViewHandle;
+        var current = recording.Inputs[0].ReadImage(latch: recording.Latch).ImageViewHandle;
+        var lit = ((m_litOutput >= 0) ? recording.Outputs[m_litOutput].ReadImage(latch: recording.Latch).ImageViewHandle : tables.StorageFiller.ImageViewHandle);
         // The temporal fragment's outputs open with the transport (SdfWorldPackage.TemporalFragment), the spatial one's
         // with the lit image it writes.
         var transportOutput = (m_temporal ? 0 : 1);
         var history = (m_temporal
-            ? (lit, recording.Inputs[(Inputs.Length + 2)].ReadImage(latch: recording.Latch).ImageViewHandle, recording.Inputs[(Inputs.Length + 3)].Buffer!.BufferHandle,
+            ? (current, lit, recording.Inputs[(Inputs.Length + 2)].ReadImage(latch: recording.Latch).ImageViewHandle, recording.Inputs[(Inputs.Length + 3)].Buffer!.BufferHandle,
                 recording.Outputs[1].ReadImage(latch: recording.Latch).ImageViewHandle, recording.Outputs[2].Buffer!.BufferHandle, recording.Inputs[(Inputs.Length + 4)].Buffer!.BufferHandle)
-            : (lit, (nint)0, (nint)0, (nint)0, (nint)0, (nint)0));
+            : (current, lit, (nint)0, (nint)0, (nint)0, (nint)0, (nint)0));
 
         var seen = ((m_glassImageInput >= 0) && (m_glassTilesInput >= 0) && m_owner.GlassSeen(instance: m_context.Instance, view: m_view, context: recording.Context));
         var glass = (seen
@@ -129,9 +133,8 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         tables.WriteInterfaceBuffer(buffer: glass.Item2!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.GlassTiles, set: set);
         m_portGlass[slot] = glass;
 
-        bindings.WriteSampledImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.CurrentColor), descriptorSetHandle: set, imageViewHandle: lit);
-        bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.Output), descriptorSetHandle: set,
-            imageViewHandle: (m_temporal ? tables.StorageFiller.ImageViewHandle : recording.Outputs[0].ReadImage(latch: recording.Latch).ImageViewHandle));
+        bindings.WriteSampledImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.CurrentColor), descriptorSetHandle: set, imageViewHandle: current);
+        bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.Output), descriptorSetHandle: set, imageViewHandle: lit);
         tables.WriteInterfaceBuffer(buffer: recording.Outputs[transportOutput].Buffer!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.TransportWritten, set: set);
         for (var port = 0; (port < Inputs.Length); port++) {
             tables.WriteInterfaceBuffer(buffer: recording.Inputs[(port + 1)].Buffer!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: Inputs[port], set: set);
