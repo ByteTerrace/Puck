@@ -52,10 +52,11 @@ workflow below keeps any law a change does add structurally complete.
    in its declaration) or a precise waiver (`Coverage.WaiverDeclarations`).
    `LawCompletenessTests` validates those references and waiver reasons without a
    baseline; declaration/binding parity lives in `LawDeclarationTests`.
-7. When it is in doubt whether a new law can fail, mutate the kernel by one
-   plausible line **in your own worktree, never the shared tree**, and watch the
-   law go red. Commit your work first, restore the kernel from that commit
-   afterwards, and never hand-revert files in a shared tree. A lane makes the
+7. **The mutation probe runs in your own worktree, never the shared tree.**
+   When it is in doubt whether a new law can fail, mutate the kernel by one
+   plausible line there and watch the law go red. Commit your work first,
+   restore the kernel from that commit afterwards, and never hand-revert files
+   in a shared tree. A lane makes the
    filtered run only when its brief names it ([Run a tier](#run-a-tier)).
    Alternatively run `puck laws prove <law> --fix <commit>` (`--file-list` for
    an uncommitted fix), which works in its own clone. `puck laws prove` selects
