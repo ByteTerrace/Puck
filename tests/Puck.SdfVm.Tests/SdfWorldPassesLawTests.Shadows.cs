@@ -26,7 +26,7 @@ public sealed partial class SdfWorldPassesLawTests {
     // fade policy nor a live handoff plans, allocates or rebuilds anything.
     [Fact]
     public void ShadowFadePoliciesAndHandoffsNeverMoveThePlan() {
-        var gpu = new UploadModelGpu();
+        var gpu = new UploadModelGpu(clock: VirtualClock.ForDevice());
         var pipelines = SdfTestPipelines.Cache(regionCopy: UploadModelGpu.RegionCopyBytecode);
         var current = ShadowFrame(active: false, capacity: 0, weight: 0f);
         using var view = new SdfTestView(device: gpu, extent: Extent, hostsOnDirectX: false, pipelines: pipelines,

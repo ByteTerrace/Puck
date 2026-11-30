@@ -20,7 +20,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         // The sources the frame names as indirect light: a frame that names the sky owes the environment whatever its
         // ambient, reflection and air ask.
         public EnvironmentRig(bool holdFences = false, SdfIndirectSources indirect = SdfIndirectSources.All) {
-            Gpu = new FakeGpuDevice(holdFences: holdFences);
+            Gpu = new FakeGpuDevice(holdFences: holdFences, clock: VirtualClock.ForDevice());
             var pipelines = SdfTestPipelines.Cache();
 
             Frame = new SdfFrame(Program: Program(), ProgramChanged: false, Time: 0f,

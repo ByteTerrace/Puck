@@ -580,15 +580,15 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         var words = Array.Empty<uint>();
         var parameters = default(SdfMeshIrradianceParameters);
 
-        // One frame a step; the worker that traces runs on the thread pool, which the liveness bound waits for.
-        TestLiveness.Until(reason: volume.Describe, step: () => {
-
+        // One frame a step on the virtual clock; waits out the thread-pool worker between frames so frame counts, not
+        // wall time, bound the trace.
+        TestLiveness.Within(frames: 200_000, step: () => {
             Step(volume: volume);
             parameters = volume.Stage(bakePending: false, frame: frame, tier: tier, write: memory => {
                 words = memory.ToArray();
             });
             return !volume.Settling;
-        });
+        }, building: () => volume.HostWorking, reason: volume.Describe);
 
         Assert.True(condition: (words.Length > 0), userMessage: volume.Describe());
 
@@ -1147,11 +1147,11 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         };
         var volume = Volume();
 
-        TestLiveness.Until(reason: volume.Describe, step: () => {
+        TestLiveness.Within(frames: 200_000, step: () => {
             Step(volume: volume);
             _ = volume.Stage(bakePending: true, frame: frame, tier: SdfIndirectTier.Medium, write: static _ => { });
             return !volume.Settling;
-        });
+        }, building: () => volume.HostWorking, reason: volume.Describe);
 
         Assert.NotNull(@object: volume.DiagnosticScene(frame: frame));
         Assert.True(condition: volume.SampleLuminance(forward: Vector3.UnitX, luminance: out var luminance, position: frame.Views[0].Camera.Position, skyVisibility: out _, source: out var source));

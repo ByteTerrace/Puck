@@ -199,8 +199,7 @@ public sealed partial class SdfWorldPassesLawTests {
         const int Rendered = 8;
         using var rig = new TemporalRig(views: 1, cadence: true);
 
-        rig.Produce();
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
         var request = new FrameCaptureRequest(converge: (Rendered + 1), path: "unused-still-temporal-law.png");
 
         rig.Runtime.RequestCapture(request: request);
@@ -221,7 +220,9 @@ public sealed partial class SdfWorldPassesLawTests {
     [Fact]
     public void AStillViewKeptByAReconfigurationRendersNoMore() {
         using var rig = new TemporalRig(views: 1, cadence: true);
-        // The rig renders until the view is ready and its bake has settled; the still view stands from there.
+
+        rig.StandConverged();
+        // The rig has stood converged with its lighting and history fill at rest; the still view stands from there.
         var rendered = rig.World.FrameCounter;
         var before = new GpuWorkSample();
 
@@ -247,8 +248,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void TheMotionViewRendersItsStationaryMotionUnderCadenceBeforeStanding() {
         using var rig = new TemporalRig(views: 1, cadence: true);
 
-        rig.Produce();
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
         rig.Selected.DebugMode = DebugViewModes.Motion;
         rig.Produce();
         Assert.False(condition: rig.Stood());
@@ -273,10 +273,11 @@ public sealed partial class SdfWorldPassesLawTests {
         rig.Produce(named: false);
         Assert.Equal(expected: 0UL, actual: rig.Runtime.Node(instance: 0).OwnedBytes);
         Assert.False(condition: rig.Passes.HasRenderedResolvedView(instance: "world"));
-        TestLiveness.Until(step: () => {
+        TestLiveness.Within(frames: 128, step: () => {
             rig.Produce();
             return !rig.Stood();
-        }, reason: () => "The released view never rendered again.");
+        }, building: () => (rig.Selected.MeshIrradiance.HostWorking || rig.World.IsBuildingCandidate),
+            reason: () => "The released view never rendered again.");
 
         Assert.Equal(expected: revision, actual: rig.Passes.CounterOf(instance: "world")!.Revision);
         Assert.False(condition: rig.PreviousValid());
@@ -340,6 +341,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void AStillTemporalViewRendersUntilItConvergesAndThenStands() {
         using var rig = new TemporalRig(views: 1, cadence: true, temporal: true);
 
+        rig.StandConverged();
         // A debug view resets the epoch twice: on, then off again.
         rig.Selected.DebugMode = 1;
         rig.Produce();
@@ -474,8 +476,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void AParkedViewShownAgainStartsANewEpochOnlyWhereItReconstructs(bool temporal) {
         using var rig = new TemporalRig(views: 1, cadence: true, temporal: temporal);
 
-        for (var frame = 0; (frame <= SdfWorldPackage.ConvergedRenders); frame++) { rig.Produce(); }
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
         rig.Parked = true;
         for (var frame = 0; (frame < 3); frame++) {
             rig.Produce();
@@ -516,8 +517,7 @@ public sealed partial class SdfWorldPassesLawTests {
     public void AStillViewChangedOnAFailedSubmissionRendersAgain() {
         using var rig = new TemporalRig(views: 1, cadence: true);
 
-        rig.Produce();
-        Assert.True(condition: rig.Stood());
+        rig.StandConverged();
         rig.Selected.DebugMode = 1;
         rig.RefuseRenderSubmission();
         Assert.Throws<InvalidOperationException>(testCode: () => rig.Produce());
@@ -695,18 +695,18 @@ public sealed partial class SdfWorldPassesLawTests {
             return !(Selected.MeshIrradiance.Settling || (Second?.MeshIrradiance.Settling ?? false));
         }, building: () => (Selected.MeshIrradiance.HostWorking || (Second?.MeshIrradiance.HostWorking ?? false)),
             reason: () => $"The irradiance volume's lighting never settled within {SettleFrames} frames: {Selected.MeshIrradiance.Describe()}");
-        // Produces frames until the view has stood a converged period of frames in a row, within StandFrames: the
-        // irradiance volume's host work lands on the thread pool's schedule, so a relight can begin a period of renders at
-        // any frame after the rig was built, and a law that counts renders starts from a view that stands.
+        // Produces frames until the view has stood a converged period of frames in a row and the irradiance volume is
+        // not settling, within StandFrames: waits out settling host work between frames so frame counts, never
+        // thread-pool timing, decide when the view stands.
         public void StandConverged() {
             var standing = 0U;
 
-            for (var frame = 0; (frame < StandFrames); frame++) {
+            TestLiveness.Within(frames: StandFrames, step: () => {
                 Produce();
                 standing = (Stood() ? (standing + 1U) : 0U);
-                if (standing >= SdfWorldPackage.ConvergedRenders) { return; }
-            }
-            Assert.Fail(message: $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Selected.MeshIrradiance.Describe()}");
+                return ((standing >= SdfWorldPackage.ConvergedRenders) && !Selected.MeshIrradiance.Settling && !(Second?.MeshIrradiance.Settling ?? false));
+            }, building: () => ((Selected.MeshIrradiance.Settling && Selected.MeshIrradiance.HostWorking) || ((Second?.MeshIrradiance.Settling ?? false) && Second.MeshIrradiance.HostWorking)),
+                reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Selected.MeshIrradiance.Describe()}");
         }
         private const int StandFrames = 4096;
         // Whether the latest frame let the view's previous output stand.

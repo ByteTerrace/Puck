@@ -7,16 +7,11 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfWorldPassesLawTests {
-    // Produces frames of a view on the device's wall clock until its irradiance volume has settled
-    // (SdfMeshIrradiance.Settling), a camera sample included.
-    private static void SettleWallLighting(SdfTestView view, FrameContext context) => TestLiveness.Until(
-        step: () => (view.Produce(context: in context) && !view.Residency.MeshIrradiance.Settling),
-        reason: () => view.Residency.MeshIrradiance.Describe(), wait: view.Residency.WaitPipelineBuilds);
     [Fact]
     public void VariableRenderGridKeepsOutputAndCeilingStorageWhilePickingUsesTheActiveStride() {
         // The view's three shadow cascades hold about 250 MB, so a rebuild's replacement peak needs a device that reports
         // more memory than the unreported device's pipeline budget.
-        var gpu = new UploadModelGpu {
+        var gpu = new UploadModelGpu(clock: VirtualClock.ForDevice()) {
             MemoryProfile = new GpuMemoryProfile(CoherentUnifiedMemory: false, DeviceLocalBytes: (8UL << 30), HostVisibleDeviceLocalBytes: 0UL, LargestDeviceLocalHeapBytes: (8UL << 30), UnifiedMemory: false),
         };
         var pipelines = SdfTestPipelines.Cache(regionCopy: UploadModelGpu.RegionCopyBytecode);
@@ -41,9 +36,9 @@ public sealed partial class SdfWorldPassesLawTests {
 
         Assert.Equal(expected: ((24 * 24) * SdfWorldPackage.VisibilityPixelByteLength), actual: storage.Length);
         var picker = view.Passes.PickerOf(instance: SdfTestView.Instance);
-        // The irradiance volume's first lighting, which creates its GPU work's objects as it starts and lands in wall time,
-        // settles before the scale changes count buffers.
-        SettleWallLighting(view: view, context: context);
+        // The irradiance volume's first lighting, which creates its GPU work's objects as it starts, settles by frame
+        // count on the virtual clock before the scale changes count buffers.
+        view.SettleLighting(context: in context);
         // Picking allocates its tiny readback only on demand; warm every frame slot before measuring scale changes.
         for (var warm = 0; (warm < 4); warm++) {
             _ = picker.Request(x: 0.25f, y: 0.75f);
@@ -107,10 +102,8 @@ public sealed partial class SdfWorldPassesLawTests {
             Assert.Equal(expected: reconstructs, actual: node.Plan!.Storages.Any(predicate: static item => item.Versions.Any(predicate: static version => version.EndsWith(comparisonType: StringComparison.Ordinal, value: $"${SdfWorldPackage.CurrentColor}"))));
         }
         // Each publication of the irradiance volume renders the view again (SdfWorldTables.UpdateTablesSignature).
-        SettleWallLighting(view: view, context: context);
         current = current with { EnableCadenceGate = true };
-        _ = view.Produce(context: in context);
-        _ = view.Produce(context: in context);
+        view.StandConverged(context: in context);
         Assert.Equal(expected: RenderGraphInstanceStatus.Waiting, actual: view.Runtime.Latest!.Instances[0].Status);
         // The resolve-only value is outside the native pass signature, but changing it must still render once.
         current = current with { Views = [current.Views[0] with { UpscaleSharpness = 0.9f }] };
