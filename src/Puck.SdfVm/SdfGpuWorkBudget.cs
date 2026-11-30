@@ -424,10 +424,13 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// <returns>The owed allowance's ceiling, in seconds.</returns>
     public static double OwedCeilingOf(double periodSeconds, double frameSeconds) {
         var least = (SdfGpuWork.GpuShare * periodSeconds);
-        var idle = (((1.0 - HeadroomShare) * periodSeconds) - Math.Max(val1: 0.0, val2: frameSeconds));
+        var idle = IdleSecondsOf(frameSeconds: frameSeconds, periodSeconds: periodSeconds);
 
         return (double.IsNaN(d: idle) ? least : Math.Clamp(max: periodSeconds, min: least, value: idle));
     }
+    // What a frame whose own submissions take `frameSeconds` leaves of its period short of HeadroomShare: the one
+    // figure the share (ShareOf) and the owed ceiling (OwedCeilingOf) bound; NaN for a NaN input.
+    private static double IdleSecondsOf(double periodSeconds, double frameSeconds) => (((1.0 - HeadroomShare) * periodSeconds) - Math.Max(val1: 0.0, val2: frameSeconds));
     // One reading's step of the owed allowance's control law (OwedAllowance), under the gate: falls at once on a missed
     // refresh behind owed work or a frame newly judged missed behind background work, holds after a fall, and otherwise
     // rises, between the floor and the ceiling.
@@ -520,7 +523,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// <returns>The share.</returns>
     public static double ShareOf(double periodSeconds, double frameSeconds) {
         var least = Math.Min(val1: (LeastFrameSeconds / periodSeconds), val2: SdfGpuWork.GpuShare);
-        var free = ((((1.0 - HeadroomShare) * periodSeconds) - Math.Max(val1: 0.0, val2: frameSeconds)) / periodSeconds);
+        var free = (IdleSecondsOf(frameSeconds: frameSeconds, periodSeconds: periodSeconds) / periodSeconds);
 
         return (double.IsNaN(d: free) ? least : Math.Clamp(max: SdfGpuWork.GpuShare, min: least, value: free));
     }
