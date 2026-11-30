@@ -573,7 +573,7 @@ pass's cost. Then the time:
       a raster pass with no attachment on both backends.
    The mesh target holds the draw and the triangle as floats beside the
    distance and the forward depth, and the two cannot share one word: each runs
-   to 2^24 (`SdfMesh.MaxDraws`, `SdfMesh.MaxTriangles`). As two integer words
+   to 2^24 (`SdfMeshRegion.MaxDraws`, `SdfMesh.MaxTriangles`). As two integer words
    with the distance and forward depth taken from the depth attachment, it holds
    half the bytes; the pyramid, the occlusion kernel, the probe lookup and the
    reflection pyramid read the depth there. Check: the fixed class at the
