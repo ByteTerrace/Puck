@@ -75,3 +75,38 @@ with repair on the exact same edits before setting a frame-time target. A
 scene where the same constraints validate a manual placement, suggest an
 automatic one, and repair it after the map changes proves more than three
 separate solver demos.
+
+## What the formation proof establishes
+
+`FormationAssignment` implements the kernel, not a new `.puck` construct.
+It checks manual placements, solves from scratch, and repairs a certified
+answer after one tile is withdrawn. It accepts independent integer
+unit-to-tile costs. Opening tiles, changing costs, and constraints between
+two selected tiles are outside the repair contract.
+
+**Optimality.** Give every unit a label `u` and every tile a label `v`.
+For each allowed edge require `u[i] + v[j] <= cost[i,j]`, and require every
+tile label to be nonpositive. The sum of all labels then bounds every
+legal assignment's cost from below. When the assigned edges are tight
+and unused tiles have zero labels, the bound equals the assignment's
+cost. The independent verifier checks that equality, the model and
+current availability, and that the assignment is legal.
+
+**Repair.** Closing an unused tile removes no assigned edge. Closing an
+occupied tile removes one edge; the other assigned edges are still
+tight, and the labels still satisfy every remaining edge. Find a shortest
+alternating path from the displaced unit to a free tile. Unmatched forward
+edges have reduced cost `cost[i,j] - u[i] - v[j]`; the reverse of a matched
+edge costs zero. All are nonnegative. Capping each shortest-path distance
+at the endpoint distance preserves the reduced-cost inequalities.
+Updating the unit and tile labels by those capped distances makes the
+path tight. Flipping the path restores a full assignment, with unused
+tile labels still zero. If no free tile is reachable, the reachable
+units have fewer neighboring tiles than units, so no full assignment
+exists.
+
+**Limits.** The same optimum cost does not imply the same placement. A
+warm solve can choose different equally good tiles than a cold solve.
+World integration must choose and test one contract: checkpoint the
+matching and replay its edit history, or canonicalize the optimum before
+publication. Do not let an optional cache decide authoritative state.
