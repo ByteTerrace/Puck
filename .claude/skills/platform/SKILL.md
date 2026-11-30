@@ -119,8 +119,11 @@ means:
   OS event before a seat; never inject real input to test
   ([puck-world](../puck-world/SKILL.md#an-agents-world-opens-no-physical-device)).
 - **A device or OS protocol is independent work** (AGENTS.md, "Puck is
-  independent work"): cite the sources a backend rests on in its comment, as
-  the touch and pen backends do.
+  independent work"): consult several independent sources (vendor
+  documentation, kernel drivers, other open implementations), never one library
+  as the specification, note where they disagree, verify on hardware where
+  possible, and cite them in the backend's comment, as `XcbNativeWindow.Touch`
+  does.
 
 ## Where each contract is enforced
 
