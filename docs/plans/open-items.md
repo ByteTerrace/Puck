@@ -573,9 +573,10 @@ instance of an item below, so each fix also closes that item:
   glass, posterised bands, smears in motion and colour spilled below. The
   compositing of layered glass with the edge pass and the temporal path is
   item 22's glass, and its draw cost is item 9.
-- **Teeth along seams**: the shape stations' bases and the windows' reveals.
-  The union crease contour is merged; the walk re-checks both, and a remainder
-  goes to [bake detail](#bake-detail)'s contour rule (item 23).
+- **Teeth at the shape stations' bases.** The isolated mesh and the stored
+  Direct3D 12 bake put the measured defects above the floor seam. Compare the
+  same seam with ambient occlusion, indirect light and temporal reconstruction
+  toggled to locate the pass that produces the fringe.
 - **The architecture**: the climbing wall short of the ceiling, a strip left
   over from an earlier layout, lifts standing off their walls, railings that
   guard nothing, and the debug world's ship showing in the gallery. One
