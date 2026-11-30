@@ -120,7 +120,9 @@ public sealed class SdfGlassSumsDeviceLawTests {
                 Assert.True(condition: (MathF.Abs(x: (decoded[channel] - glassCase.Expected[channel])) <= tolerance[channel]),
                     userMessage: $"{glassCase.Name}: channel {channel} decoded {decoded[channel]}, expected {glassCase.Expected[channel]} within {tolerance[channel]}.");
             }
-            Assert.InRange(actual: decoded.W, low: (glassCase.Thickness - (glassCase.Faces.Length / 4096f)), high: (glassCase.Thickness + (glassCase.Faces.Length / 4096f)));
+            var thicknessError = (glassCase.Faces.Length / SdfWorldPackage.GlassDepthDistanceScale);
+
+            Assert.InRange(actual: decoded.W, low: (glassCase.Thickness - thicknessError), high: (glassCase.Thickness + thicknessError));
         }
     }
     // The first order is the faces as listed; the rest are seeded shuffles.

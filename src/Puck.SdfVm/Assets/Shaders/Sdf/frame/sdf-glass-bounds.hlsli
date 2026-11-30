@@ -39,7 +39,6 @@ static const uint SdfGlassSiteSumsBack = 14u;
 static const uint SdfGlassSiteSumsWinding = 15u;
 static const uint SdfGlassSiteSumsMaterial = 16u;
 static const uint SdfGlassSiteImage = 20u;
-static const uint SdfGlassSiteReactivity = 21u;
 static const uint SdfGlassSiteReflectionRead = 22u;
 static const uint SdfGlassSiteReflectionWrite = 23u;
 static const uint SdfGlassSiteVisibility = 24u;

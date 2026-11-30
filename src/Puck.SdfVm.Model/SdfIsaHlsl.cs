@@ -607,7 +607,6 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_GLASS_LAYERS", value: SdfWorldPackage.GlassLayers);
         // Raster encodes these integers and compute decodes them. Raster pipelines are composition-owned and do not
         // hot reload with the compute kernels, so their shared encoding scale must remain in the interface stamp.
-        declarations.Real(name: "SDF_GLASS_SUM_SCALE", value: SdfWorldPackage.GlassSumScale);
         declarations.Real(name: "SDF_GLASS_DEPTH_DISTANCE_SCALE", value: SdfWorldPackage.GlassDepthDistanceScale);
         declarations.Real(name: "SDF_GLASS_ABSORPTION_SCALE", value: SdfWorldPackage.GlassAbsorptionScale);
         declarations.Section(title: "The flow layer's clock period in seconds (SdfFlow.ClockPeriodSeconds) and its control word (SdfAppearance.FlowLaneMask, SdfAppearance.FlowWorldFrame, SdfAppearance.FlowCoverageLaneShift).");
