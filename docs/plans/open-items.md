@@ -302,7 +302,7 @@ Still open:
 
 ### The first lanes
 
-Subagents are not capped (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
+At most two Claude and two Antigravity lanes run at once on the lead machine (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
 the two milestones folded into them rather than queued behind them (the
 owner's ruling). How they run:
 
