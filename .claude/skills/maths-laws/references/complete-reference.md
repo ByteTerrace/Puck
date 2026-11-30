@@ -439,9 +439,9 @@ is decorative and its text must say so as an `ENVELOPE`.
 
 **The mutation probe** — the empirical version, an optional tool:
 
-1. Work in **your own worktree** (a lane's worktree is already its own; the
-   lead creates any other), so the broken kernel never meets another session's
-   build. Commit your work first.
+1. Work in an **isolated worktree** (`EnterWorktree`, or `git worktree add`; a
+   lane's own worktree already is one, and the lead creates any other), so the
+   broken kernel never meets another session's build. Commit your work first.
 2. Break the kernel the case claims to pin, **one line**.
 3. Run the tier the case lives in.
 4. **The new case should go red.** If it stays green, it does not bite — the

@@ -53,9 +53,9 @@ workflow below keeps any law a change does add structurally complete.
    `LawCompletenessTests` validates those references and waiver reasons without a
    baseline; declaration/binding parity lives in `LawDeclarationTests`.
 7. When it is in doubt whether a new law can fail, apply a plausible one-line
-   mutation in your own worktree and watch the law go red (a filtered run, which
-   a lane makes only when its brief names it, as [Run a tier](#run-a-tier)
-   says), or run
+   mutation, in your own worktree, never the shared tree, and watch the law go
+   red. A lane makes that filtered run only when its brief names it
+   ([Run a tier](#run-a-tier)). Or run
    `puck laws prove <law> --fix <commit>` (`--file-list` for an uncommitted
    fix), which works in its own clone. `puck laws prove` selects a test class
    or method, and most laws are rows of the one `LawTests.Law` theory, so prove
