@@ -445,6 +445,11 @@ public sealed partial class SdfWorldTables {
     private static void AddMembers(ref Fnv1aHash hash, Span<byte> block, (int Offset, int Length)[] members) {
         foreach (var member in members) { hash.Add(values: block.Slice(length: member.Length, start: member.Offset)); }
     }
+    // The sky environment projection a view of this frame samples, as a signature term: a projection the frame owes moves
+    // it in the frame that records the projection, which the views of that frame record after (EnvironmentPublication),
+    // and the publication that follows leaves it where it was. A change below the map's refresh threshold owes no
+    // projection and moves nothing.
+    private ulong SkyEnvironmentTerm => unchecked((ulong)(m_skyEnvironment.Publication.Renders + (m_skyEnvironment.Owes ? 1 : 0)));
 
     /// <summary>Returns the 64-bit FNV-1a signature of what one view renders from in the frame the tables hold: the
     /// tables' signature (<see cref="UpdateTablesSignature"/>) folded with the view's pass block
@@ -470,7 +475,7 @@ public sealed partial class SdfWorldTables {
         }
         hash.Add(value: ((uint)scopes));
         hash.Add(value: ((scopes > 0) ? m_tablesStillSignature : m_tablesSignature));
-        hash.Add(value: unchecked((ulong)m_skyEnvironment.Publication.Renders));
+        hash.Add(value: SkyEnvironmentTerm);
         hash.Add(value: unchecked((ulong)m_screenEmission.Publication.Renders));
         hash.Add(value: inputs.Whole);
         hash.Add(value: unchecked((ulong)inputs.Shadows));
@@ -567,6 +572,8 @@ public sealed partial class SdfWorldTables {
         lighting.Add(value: handoffs);
         // The views and glass shading gather the irradiance volume, which a publication rewrites behind one binding.
         lighting.Add(value: unchecked((ulong)m_meshIrradianceRevision));
+        // They read the sky environment's map and coefficients behind one binding too (SkyEnvironmentTerm).
+        lighting.Add(value: SkyEnvironmentTerm);
         Span<float> hitSky = [sky.Ambient, sky.Reflection];
 
         lighting.Add(values: MemoryMarshal.AsBytes(span: hitSky));
