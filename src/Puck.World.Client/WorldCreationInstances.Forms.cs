@@ -10,8 +10,14 @@ namespace Puck.World.Client;
 // (m_bodySlots); the bake draws one form of the owner (SdfMeshPathBake's forms: the named one once every group of it has
 // landed, the one it drew until then) and answers which through SdfMeshForm.Drawn.
 //
-// The requested form enters the bake when the look changes. Its predecessor remains drawable until every group
-// in the requested form lands and its authored leave effect ends.
+// Which forms a body keeps (ReconcileBodies): the one its look wears; every other its look's selectors can choose (every
+// case row of the look assignment and every row its sequence draws by name, each look wearing a creation the pool draws),
+// for as long as the body stays; and any form the bake still draws or whose leave effect still plays. So a switch between
+// a body's forms finds the new form planned, baked and resident (a dormant form, SdfMeshPathBake's forms) and changes only
+// which form is named: no registration comes or goes, the program is not composed again (EmissionRevision stands) and the
+// bake starts nothing. Forms that share parts share their meshes too, since a dynamic group's geometry is its slot's frame
+// and names materials by place, so a suit composed of parts over one chassis holds only what its parts add. A form neither
+// named, drawn, lingering nor chosen leaves at the next reconcile, which TryTakeFormsMove asks for.
 //
 // A form neither named nor drawn rests (Rests): its slots hold the rest pose on the body's root, which is all its bake
 // reads (the demand box rides the slot; a skin bakes at rest), so it costs no drivers, effectors, cues or rates. One that
@@ -24,6 +30,18 @@ public sealed partial class WorldCreationInstances {
     private readonly List<SdfMeshFormRange> m_formRanges = [];
     private bool m_formRangesDirty = true;
     private int m_formRangesSlotBase = -1;
+    // The forms each body's selectors can choose, kept between reconciles: the reconcile that admitted them already
+    // resolved the looks and their creations, and every later one asks again only once the looks or the assignment move.
+    private Dictionary<string, (WorldLook Look, WorldPrototype? Creation)> m_switching = new(comparer: StringComparer.Ordinal);
+    private IReadOnlyList<WorldLook>? m_switchingLooks;
+    private WorldRowAssignment? m_switchingAssignment;
+    private IReadOnlyList<WorldPrototype>? m_switchingCreations;
+
+    /// <summary>Gets the revision of what the pool's body registrations emit into a program: one more each time a reconcile
+    /// admits, releases or newly latches a body's form (another creation, or the same one under another look), and never
+    /// for a switch between forms the pool already keeps, which only names another of them. An owning emitter reports it
+    /// as a program-rebuild component.</summary>
+    public int EmissionRevision { get; private set; }
 
     /// <summary>Gets the slots each form of every body with several forms rides, as the latest
     /// <see cref="PackTransforms"/> placed them (<see cref="ISdfSceneEmitter.MeshForms"/>): the named form first, then
@@ -31,7 +49,10 @@ public sealed partial class WorldCreationInstances {
     /// moved slot base.</summary>
     public IReadOnlyList<SdfMeshFormRange> MeshForms => m_formRanges;
 
-    /// <summary>Wakes a form whose draw state changed and releases its predecessor after the hand-over.</summary>
+    /// <summary>Wakes each form whose drawn flag the bake moved, so the next pack poses it as what it now is, and answers
+    /// whether a form the pool keeps must leave: one neither named, drawn, lingering nor chosen by its body's selectors,
+    /// such as the form a body wore before a look its selectors cannot choose. Called once a frame by the owning emitter
+    /// before it decides whether to reconcile; a <see langword="true"/> answer owes a reconcile, which releases it.</summary>
     /// <returns><see langword="true"/> when the forms the pool keeps must change.</returns>
     public bool TryTakeFormsMove() {
         var moved = false;
@@ -42,7 +63,7 @@ public sealed partial class WorldCreationInstances {
             foreach (var index in forms) {
                 if (m_pool[index] is not { Form: { } form } live) { continue; }
                 NoteDrawn(index: index, live: live);
-                moved |= (!form.Drawn && !live.FormLingers);
+                moved |= (!form.Drawn && !live.FormLingers && !live.FormChosen);
             }
         }
         return moved;
@@ -60,8 +81,11 @@ public sealed partial class WorldCreationInstances {
     // precedes its geometry.
     private static bool Shows(Registration live) => ((live.Form?.Drawn ?? true) || live.FormLingers);
 
-    // Keep the named form and every previous form that still contributes draws or a leave effect.
-    private void ReconcileBodies(IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<DynamicsRow> dynamics) {
+    // Reconciles every body's forms against the census: a body that left releases every form; a body's look's creation
+    // names the form it wears (an existing one, updated in place, or a new registration); every other form its look's
+    // selectors can choose stays, or is registered once, dormant; and any other stays while the bake draws it or its leave
+    // effect plays, and leaves otherwise.
+    private void ReconcileBodies(IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<WorldLook> looks, WorldRowAssignment? lookAssignment) {
         var stamps = new Dictionary<int, BodyStamp>(capacity: bodyStamps.Count);
 
         foreach (var stamp in bodyStamps) { _ = stamps.TryAdd(key: stamp.BodyIndex, value: stamp); }
@@ -77,6 +101,7 @@ public sealed partial class WorldCreationInstances {
             _ = m_bodyForms.Remove(key: body);
         }
 
+        var switching = SwitchingLooks(assignment: lookAssignment, creations: creations, looks: looks);
         var kept = new List<int>();
 
         m_formBodies.Clear();
@@ -104,9 +129,13 @@ public sealed partial class WorldCreationInstances {
 
             wearing.Form ??= new SdfMeshForm(Owner: owner);
             wearing.FormNamed = true;
+            wearing.FormChosen = false;
             ForgetLinger(live: wearing);
             ArrayCapacity.EnsureLength(array: ref m_bodySlots, required: (body + 1));
             m_bodySlots[body] = (worn + 1);
+
+            // The forms the body's selectors can choose besides the one it wears, by creation.
+            var choices = Choices(stamp: stamp, switching: switching);
 
             kept.Clear();
             foreach (var index in others) {
@@ -116,10 +145,26 @@ public sealed partial class WorldCreationInstances {
                 // drawn past the hand-over (SdfMeshFormRange.Lingers) until the effect has played.
                 if (form.FormNamed && (form.Form?.Drawn == true) && (form.Look?.Transition?.LeaveTo(look: wearing.Look?.Name.Value) is not null)) { form.FormLingers = true; }
                 form.FormNamed = false;
-                if ((form.Form?.Drawn == true) || form.FormLingers) {
+
+                var choice = default(BodyStamp);
+
+                form.FormChosen = ((choices is not null) && choices.Remove(key: form.Creation.Hash, value: out choice));
+                if (form.FormChosen) {
+                    Wear(dynamics: dynamics, live: form, stamp: choice);
+                    kept.Add(item: index);
+                } else if ((form.Form?.Drawn == true) || form.FormLingers) {
                     kept.Add(item: index);
                 } else {
                     Release(index: index);
+                }
+            }
+            if (choices is not null) {
+                foreach (var choice in choices.Values) {
+                    var index = Admit(dynamics: dynamics, owner: owner, stamp: choice);
+
+                    m_pool[index]!.FormNamed = false;
+                    m_pool[index]!.FormChosen = true;
+                    kept.Add(item: index);
                 }
             }
             // A body drawn in no form it keeps has nothing to hold, so the form it wears is drawn.
@@ -139,24 +184,82 @@ public sealed partial class WorldCreationInstances {
         var index = FreeSlot();
 
         ApplyMotion(dynamics: dynamics, live: fresh, motion: stamp.Look.Motion);
+        fresh.LatchedDynamics = dynamics;
         fresh.Form = new SdfMeshForm(Owner: owner);
         m_pool[index] = fresh;
+        EmissionRevision++;
         return index;
     }
-    // Updates a kept form in place from the stamp it now stands for: a same-content edit, or a form a switch named.
-    private static void Wear(Registration live, BodyStamp stamp, IReadOnlyList<DynamicsRow> dynamics) {
+    // Updates a kept form in place from the stamp it now stands for: a same-content edit, or a form a switch named. A form
+    // handed the look and the dynamics rows it already latched keeps its motion plan, and only takes the stamp's size; a
+    // new look moves what the form emits (its motion plan partitions its shapes), so the program is composed again.
+    private void Wear(Registration live, BodyStamp stamp, IReadOnlyList<DynamicsRow> dynamics) {
         live.Creation = stamp.Creation;
         live.Scale = stamp.Scale;
+        if (ReferenceEquals(objA: live.Look, objB: stamp.Look) && ReferenceEquals(objA: live.LatchedDynamics, objB: dynamics)) { return; }
+        if (live.Look != stamp.Look) { EmissionRevision++; }
         LatchLook(live: live, stamp: stamp);
         ApplyMotion(dynamics: dynamics, live: live, motion: stamp.Look.Motion);
+        live.LatchedDynamics = dynamics;
     }
     // Releases a pool entry's registration and its reads.
     private void Release(int index) {
         m_pool[index]!.Reads.Release();
         m_pool[index] = null;
         m_freeSlots.Push(item: index);
+        EmissionRevision++;
     }
     private static bool SameCreation(Registration live, WorldPrototype creation) => SameHash(creation: live.Creation, other: creation);
+
+    // The looks an assignment's selectors switch between, by name (every row a case names and every row its sequence draws
+    // from by literal name), each with the creation it wears, or null where the pool would not draw it as a form (a
+    // catalog look, a rigid creation, which the rigid catalog copies, or a creation the document lacks). A body wearing one
+    // of them can be switched to any other. Kept until the looks, the assignment or the creations move.
+    private Dictionary<string, (WorldLook Look, WorldPrototype? Creation)> SwitchingLooks(IReadOnlyList<WorldLook> looks, IReadOnlyList<WorldPrototype> creations, WorldRowAssignment? assignment) {
+        if (ReferenceEquals(objA: looks, objB: m_switchingLooks) && ReferenceEquals(objA: assignment, objB: m_switchingAssignment) && ReferenceEquals(objA: creations, objB: m_switchingCreations)) {
+            return m_switching;
+        }
+
+        var switching = new Dictionary<string, (WorldLook Look, WorldPrototype? Creation)>(comparer: StringComparer.Ordinal);
+
+        (m_switchingLooks, m_switchingAssignment, m_switchingCreations, m_switching) = (looks, assignment, creations, switching);
+        if ((assignment is null) || (assignment.Selectors.Count == 0)) { return switching; }
+
+        var names = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        foreach (var selector in assignment.Selectors) {
+            foreach (var choice in selector.Cases) { _ = names.Add(item: choice.Row); }
+        }
+        foreach (var row in assignment.Rows) {
+            if (row.Reference is null) { _ = names.Add(item: row.Value); }
+        }
+        foreach (var look in looks) {
+            if ((look.Name.Reference is not null) || !names.Contains(item: look.Name.Value)) { continue; }
+
+            var creation = (((look.Source is WorldLookSource.Creation { PrototypeId.Reference: null } source) &&
+                (WorldDefinitionRows.FindCreation(creations: creations, id: source.PrototypeId.Value) is { } found) && !WorldRigidAssets.IsRigid(creation: found, look: look))
+                ? found
+                : null);
+
+            switching[look.Name.Value] = (look, creation);
+        }
+        return switching;
+    }
+    // The forms a body's selectors can choose besides the one it wears, by creation hash, each as the stamp the body would
+    // wear it as: the look's scale in place of the worn look's, the body's live scale kept. Null for a body wearing a look
+    // the selectors do not switch from.
+    private static Dictionary<string, BodyStamp>? Choices(BodyStamp stamp, Dictionary<string, (WorldLook Look, WorldPrototype? Creation)> switching) {
+        if ((switching.Count == 0) || (stamp.Look.Name.Reference is not null) || !switching.ContainsKey(key: stamp.Look.Name.Value)) { return null; }
+
+        var choices = new Dictionary<string, BodyStamp>(comparer: StringComparer.Ordinal);
+        var unscaled = ((stamp.Look.Scale != 0f) ? (stamp.Scale / stamp.Look.Scale) : stamp.Scale);
+
+        foreach (var (look, creation) in switching.Values) {
+            if ((creation is null) || SameHash(creation: creation, other: stamp.Creation)) { continue; }
+            _ = choices.TryAdd(key: creation.Hash, value: new BodyStamp(BodyIndex: stamp.BodyIndex, Creation: creation, Look: look, Scale: (unscaled * look.Scale)));
+        }
+        return choices;
+    }
 
     private static bool SameHash(WorldPrototype creation, WorldPrototype other) => string.Equals(a: creation.Hash, b: other.Hash, comparisonType: StringComparison.Ordinal);
 

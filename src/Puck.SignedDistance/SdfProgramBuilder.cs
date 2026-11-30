@@ -201,6 +201,7 @@ public sealed partial class SdfProgramBuilder {
         ResetOpenInstance();
         m_displacementScope = null;
         m_objectInstances = -1;
+        m_objectKey = 0UL;
         m_shapeCount = 0;
     }
 

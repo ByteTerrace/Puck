@@ -893,8 +893,8 @@ laws exercise that boundary.
   half a pixel there: the demand is past the budget, which is the reading to
   act on, never a raised limit.
 - **A group arrives at its floor and keeps it.** A residency's group that
-  arrives in view with nothing to draw (no group at its selector, or one still
-  bringing its floor, `SdfMeshPathBake.Arrives`; in view is
+  arrives in view with nothing to draw (no group the bake held draws its shape,
+  or only ones still bringing their floor, `SdfMeshPathBake.HeldTiers.PlansFloor`; in view is
   `SdfMeshDemand.Sees`, every box with no demand point) plans its coarsest
   tier first (`SdfMeshPathBake.Tiers`), so a place lands whole and coarse
   before it is sharp. One arriving out of view plans its demanded tier at
@@ -1320,6 +1320,46 @@ laws exercise that boundary.
   until it does. `world.residency` counts the products that took their
   draws (`handed`, with `handed-refused` for the last case) and those
   waiting (`ahead`).
+- **A new program's group succeeds what it is, never what stood at its
+  selector.** A selector is a group's address in one program (a static run's
+  first instance, a dynamic group's slot), which every instance or slot a
+  program gains or loses before it moves. `SdfMeshPathBake.Predecessors` is
+  the one index a restart and a build-thread plan read the previous groups
+  through: a group of the planned group's shape (`SdfMeshBakeGroup.Shape`),
+  its own part's first (`SdfMeshBakeGroup.Part`, the key its emitter names
+  the object by, `SdfProgramBuilder.BeginObject(key)`, mixed with the
+  instance's place in the object), then one at its own binding; failing that,
+  for a group an edit reshaped, the group of its part (or, with no key, at its
+  selector) whose shape no planned group keeps. Reusing the old group object
+  (`Keeps`, `Shifts`, `Renumbers`) needs the same binding
+  (`SdfMeshBakeGroup.SameBinding`), since a running bake samples its selector
+  and the dresser binds its instances; a predecessor of the same geometry bound
+  elsewhere hands the new group its landed product (`Group.TryAdopt`), so no
+  bake or landing follows. The static rung-key memo is the bake's by shape
+  (`RungKeys`), so it outlives a restart. The emitters key their objects by
+  what they are: a placement's copy by the placement and the copy's ordinal
+  in its lattice, a pool registration by its row or by its body and the
+  creation it wears (`WorldPlacementStamper.ObjectKey`).
+- **Every mesh a group draws names its own materials at one offset.** A
+  mesh's triangles carry the material ids of the group whose bake numbered
+  them (`SdfMeshNumbering`: that group's order and whether its field is
+  closed over it, `SdfMeshGeometryBuilder.MaterialsClosed`), and a draw adds
+  its material word to each (`sdfMeshMaterialOf`, and every CPU reader). A
+  group carries the numbering of its product, the mesh it shows while one
+  lands ahead and its kept floor, and the dresser draws each at the offset
+  that numbering shifts onto the group's order (`FrameAccess.MaterialOf`,
+  `FloorMaterialOf`): zero for the same ids, the one difference where every
+  place moved alike (a palette registered before them came or went), never a
+  draw where places moved apart. The doors that take a mesh numbered in
+  another order or move the order under one check it: `Group.TryStandIn` (a
+  predecessor's mesh drawn through the predecessor's own materials until the
+  group's product stands), `TryAdopt`, `TryShift` (a finished group kept with
+  its ids moved alike, no renumbered mesh and no landing) and `Renumber`
+  (whose renumbered mesh takes the draws at once where the old mesh's ids
+  would be misread). A trace numbered apart from the drawn mesh is not traced,
+  since one draw word serves both. The guarantee stops at a palette whose
+  places moved apart (an edit inside one creation's palette): that group's
+  renumbered mesh is out of the frame until it lands.
 - **A body never draws a look whose groups have not all landed.** A body
   that can switch looks (its own body, a suit) rides every form it keeps
   in the program at once, each a stamp-pool registration on slots of its
@@ -1339,8 +1379,17 @@ laws exercise that boundary.
   form leaves the frame (nothing is left to hold), and at a piece the
   region refused, as above. The pool side is
   `WorldCreationInstances.Forms.cs`: a body keeps the form its look wears,
-  every form the bake still draws (`SdfMeshForm.Drawn`), and any form
-  playing its authored leave effect. A view moving nearer a body leaves
+  every other form its look assignment's selectors can choose
+  (`Registration.FormChosen`, for as long as the body stays), every form
+  the bake still draws (`SdfMeshForm.Drawn`), and any form playing its
+  authored leave effect. A switch between kept forms only names another
+  form: no registration comes or goes, so the program is not composed
+  again (`WorldCreationInstances.EmissionRevision`, the emitters' rebuild
+  component, stands) and the bake plans and bakes nothing; the new form
+  takes the draws the next prepared frame its groups stand. Forms that share
+  parts share meshes, since a dynamic group's geometry is its slot's frame
+  with materials by place, so a suit of parts over one chassis holds only
+  what its parts add. A view moving nearer a body leaves
   its geometry program and its set of forms intact. A form whose look plays a leave
   effect lingers past the hand-over (`SdfMeshFormRange.Lingers`, set by
   the pool when the form loses the name while drawn): it is neither

@@ -6,6 +6,8 @@ public sealed partial class SdfProgramBuilder {
     // The instances the open object has declared (BeginObject), or -1 while no object is open: every instance after an
     // object's first joins it (SdfInstanceRange.JoinsPreviousObject).
     private int m_objectInstances = -1;
+    // The key the open object's emitter names it by across programs (BeginObject), zero for none.
+    private ulong m_objectKey;
     private bool m_openInstanceBakesSeparately;
     private bool m_openInstanceBoundInSlotFrame;
     private bool m_openInstanceRestPoseSkin;
@@ -324,7 +326,7 @@ public sealed partial class SdfProgramBuilder {
             Active: m_openInstanceActive,
             BakesWithPrevious: m_openInstanceBakesWithPrevious,
             Detail: m_openInstanceDetail
-        ) { BakesSeparately = m_openInstanceBakesSeparately, BoundInSlotFrame = m_openInstanceBoundInSlotFrame, Box = box, Fitted = fitted, Glyphs = glyphSpan, Displacement = m_openInstanceDisplacement, JoinsPreviousObject = (m_objectInstances > 0), Operands = m_openInstanceOperands, Parts = parts, RestPoseSkin = m_openInstanceRestPoseSkin });
+        ) { BakesSeparately = m_openInstanceBakesSeparately, BoundInSlotFrame = m_openInstanceBoundInSlotFrame, Box = box, Fitted = fitted, Glyphs = glyphSpan, Displacement = m_openInstanceDisplacement, JoinsPreviousObject = (m_objectInstances > 0), Operands = m_openInstanceOperands, Part = PartKey(objectKey: m_objectKey, ordinal: m_objectInstances), Parts = parts, RestPoseSkin = m_openInstanceRestPoseSkin });
 
         if (m_objectInstances >= 0) {
             m_objectInstances++;
@@ -389,15 +391,23 @@ public sealed partial class SdfProgramBuilder {
     /// such as one placed creation whose shapes, text and glass bake into several groups
     /// (<see cref="SdfInstanceRange.JoinsPreviousObject"/>). An instance declared outside any object is an object of its
     /// own.</summary>
+    /// <param name="key">The key the emitter names the object by across the programs it emits, such as a hash of the
+    /// placement or registration it is: every instance of the object carries it mixed with its place among the object's
+    /// instances (<see cref="SdfInstanceRange.Part"/>). Zero, the default, keys none.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">An object is already open.</exception>
-    public SdfProgramBuilder BeginObject() {
+    public SdfProgramBuilder BeginObject(ulong key = 0UL) {
         if (m_objectInstances >= 0) {
             throw new InvalidOperationException(message: "BeginObject was called with an object already open (unbalanced Begin/EndObject).");
         }
         m_objectInstances = 0;
+        m_objectKey = key;
         return this;
     }
+    // An instance's part key: its object's key mixed with its place among the object's instances, through the SplitMix64
+    // finalizer (a bijection, so distinct places of one object never share a key); zero outside a keyed object.
+    private static ulong PartKey(ulong objectKey, int ordinal) =>
+        (((objectKey == 0UL) || (ordinal < 0)) ? 0UL : Puck.Maths.InvertibleBitMix.Mix64(value: unchecked(objectKey + (((ulong)(ordinal + 1)) * Puck.Maths.SplitMix64.GoldenGamma))));
     /// <summary>Closes the object <see cref="BeginObject"/> opened.</summary>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">No object is open.</exception>
@@ -406,6 +416,7 @@ public sealed partial class SdfProgramBuilder {
             throw new InvalidOperationException(message: "EndObject was called with no open object (unbalanced Begin/EndObject).");
         }
         m_objectInstances = -1;
+        m_objectKey = 0UL;
         return this;
     }
     // Closes the open instance's per-emission state: the instance's first instruction, its box and the flags only
