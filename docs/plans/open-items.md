@@ -641,8 +641,11 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
-**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign; it
-leads the list below until the owner changes it.
+**The current focus** (the owner's ruling, which overrides the order below until the owner changes it): the engine's
+flaws and performance, with the avatar's module work and the state system's solvers, which they are tied to. The visual
+pass waits; no pairing session runs on the RTX 4070 for now.
+
+**The owner's order for the next session.** The owner set it in the session that closed the foundation campaign.
 The owner sequenced it on the next session's start: item 4 runs on the RTX 4070 first, item 2 on the RTX 2060 beside it, then
 item 3 with the board games' performance and memory solved; item 1 starts only after that, and item 5 waits.
 
