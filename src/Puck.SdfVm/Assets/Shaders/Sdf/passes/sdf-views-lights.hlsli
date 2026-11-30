@@ -8,8 +8,11 @@
 // One workgroup decides a tile (sdfViewsTileLights): the unsplit views kernels hold the two cluster lists in the tile's
 // group memory (sdf-views-tile.hlsli), and for a binned view the filter pass allocates slices in the view's light-index pool in
 // sdfShadeTiles and writes the nine cluster header words at sdfShadeTileLightsWord; the binned views kernels read them
-// there (SDF_VIEWS_BINNED) with no barrier and no group state of their own. A tile the pool has no room for walks the view's
-// whole light table instead (SdfShadeTileUnpooled), and the host grows the pool to what the tiles asked for.
+// there (SDF_VIEWS_BINNED) with no barrier and no group state of their own. The pool holds a light both lists keep once: a
+// tile's run is the near list's other lights, the lights both keep, then the far list's other lights, each part ascending,
+// and the near header names the run's first nearCount words and the far header its last farCount. A tile the pool has no
+// room for walks the view's whole light table instead (SdfShadeTileUnpooled), and the host grows the pool to what the
+// tiles asked for.
 //
 // A tile also leaves out a traced ranged light (sdfLightTraces) that every answering probe slot blended by the tile's lit
 // pixels marks completely occluded: a slot's occluded-light list holds every reaching light whose share is zero at a
@@ -96,6 +99,10 @@ groupshared uint sdfViewsOccludedMask;
 groupshared uint sdfViewsOccludedIds[SdfViewsProbeListedLights];
 #if defined(SDF_VIEWS_FILTER_PASS)
 groupshared uint sdfViewsPoolOffset;
+// A bit an entry of each sorted cluster list the other list also holds (a light both clusters keep): the near list's
+// entries in the first SdfViewsListMaskWords words, the far list's in the next.
+static const uint SdfViewsListMaskWords = (SDF_MAX_CLUSTER_LIGHTS / 32u);
+groupshared uint sdfViewsSharedMasks[2u * SdfViewsListMaskWords];
 #endif
 
 void sdfViewsIntersectSlotZeroMask(uint slotRef) {
@@ -280,6 +287,35 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
 
     sdfShadeTilesRW[(first + SdfShadeTileShareHeaderWords) + ((cellIndex * (SDF_SHADE_TILE_SHARED_LIGHTS / 2u)) + pair)] = (bits.x | (bits.y << 16u));
 }
+
+// Whether the sorted list SDF_CLUSTER_LIGHTS_BUFFER[base .. base + count - 1] holds `entry`.
+bool sdfViewsListHolds(uint base, uint count, uint entry) {
+    uint low = 0u;
+    uint high = count;
+
+    [loop]
+    while (low < high) {
+        uint mid = ((low + high) >> 1u);
+
+        if (SDF_CLUSTER_LIGHTS_BUFFER[base + mid] < entry) {
+            low = (mid + 1u);
+        } else {
+            high = mid;
+        }
+    }
+    return ((low < count) && (SDF_CLUSTER_LIGHTS_BUFFER[base + low] == entry));
+}
+// The entries of a list before entry `index` that the other list also holds, from the list's mask words at `maskBase`.
+uint sdfViewsSharedBefore(uint maskBase, uint index) {
+    uint word = (index >> 5u);
+    uint before = countbits(sdfViewsSharedMasks[maskBase + word] & ((1u << (index & 31u)) - 1u));
+
+    [loop]
+    for (uint w = 0u; (w < word); w++) {
+        before += countbits(sdfViewsSharedMasks[maskBase + w]);
+    }
+    return before;
+}
 #endif
 
 // Decides the tile's near and far depth-clustered light lists and narrowed occluder mask. Every lane of the 8x8 group
@@ -304,6 +340,11 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         sdfViewsLightDepths[lane] = ((lane == 0u) ? 0xFFFFFFFFu : 0u);
         sdfViewsListCounts[lane] = 0u;
     }
+#if defined(SDF_VIEWS_FILTER_PASS)
+    if (lane < (2u * SdfViewsListMaskWords)) {
+        sdfViewsSharedMasks[lane] = 0u;
+    }
+#endif
     if (lane == 0u) {
         sdfViewsLightReceived = asuint(3.0e38);
         sdfViewsRefSlot = 0xFFFFFFFFu;
@@ -494,7 +535,32 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
 #if defined(SDF_VIEWS_FILTER_PASS)
     sdfViewsStoreTileShares(p, lane, nearBuffered, farBuffered);
 
-    uint totalBuffered = (nearBuffered + farBuffered);
+    // A light both lists keep (every directional light, and a ranged light reaching both boxes) is stored once. The tile's
+    // run holds the near list's other lights, then the lights both keep, then the far list's other lights, each in
+    // ascending order: the near list is the run's first nearBuffered words and the far list its last farBuffered.
+    [loop]
+    for (uint nearIndex = lane; (nearIndex < nearBuffered); nearIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+        if (sdfViewsListHolds(SDF_MAX_CLUSTER_LIGHTS, farBuffered, SDF_CLUSTER_LIGHTS_BUFFER[nearIndex])) {
+            InterlockedOr(sdfViewsSharedMasks[nearIndex >> 5u], (1u << (nearIndex & 31u)));
+        }
+    }
+    [loop]
+    for (uint farIndex = lane; (farIndex < farBuffered); farIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+        if (sdfViewsListHolds(0u, nearBuffered, SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farIndex])) {
+            InterlockedOr(sdfViewsSharedMasks[SdfViewsListMaskWords + (farIndex >> 5u)], (1u << (farIndex & 31u)));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint sharedCount = 0u;
+
+    [loop]
+    for (uint maskWord = 0u; (maskWord < ((nearBuffered + 31u) >> 5u)); maskWord++) {
+        sharedCount += countbits(sdfViewsSharedMasks[maskWord]);
+    }
+
+    uint nearOnlyCount = (nearBuffered - sharedCount);
+    uint totalBuffered = ((nearBuffered + farBuffered) - sharedCount);
 
     if (lane == 0u) {
         uint poolOffset = 0u;
@@ -518,16 +584,23 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     uint poolOffset = sdfViewsPoolOffset;
     bool pooled = ((poolOffset <= poolCap) && (totalBuffered <= (poolCap - poolOffset)));
     uint nearPoolWord = (sdfShadeLightPoolBase(p.viewIndex, poolCap) + poolOffset);
-    uint farPoolWord = (nearPoolWord + nearBuffered);
+    uint farPoolWord = (nearPoolWord + nearOnlyCount);
 
     if (pooled) {
         [loop]
         for (uint i = lane; (i < nearBuffered); i += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            sdfShadeTilesRW[nearPoolWord + i] = (SDF_CLUSTER_LIGHTS_BUFFER[i] >> 1u);
+            bool both = (((sdfViewsSharedMasks[i >> 5u] >> (i & 31u)) & 1u) != 0u);
+            uint before = sdfViewsSharedBefore(0u, i);
+
+            sdfShadeTilesRW[nearPoolWord + (both ? (nearOnlyCount + before) : (i - before))] = (SDF_CLUSTER_LIGHTS_BUFFER[i] >> 1u);
         }
         [loop]
         for (uint j = lane; (j < farBuffered); j += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            sdfShadeTilesRW[farPoolWord + j] = (SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + j] >> 1u);
+            if (((sdfViewsSharedMasks[SdfViewsListMaskWords + (j >> 5u)] >> (j & 31u)) & 1u) == 0u) {
+                uint before = sdfViewsSharedBefore(SdfViewsListMaskWords, j);
+
+                sdfShadeTilesRW[nearPoolWord + (nearBuffered + (j - before))] = (SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + j] >> 1u);
+            }
         }
     }
     if (lane == 0u) {

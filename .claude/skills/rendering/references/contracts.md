@@ -1168,7 +1168,11 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   corners (`sdfViewsProbesStoreSlot`), not a corner walk a light. A binned
   view's tile words hold two depth clusters' offsets, counts and occluder masks plus the mid-depth split (`SdfWorldPackage.ShadeTileClusterWords`,
   nine) and a shared pool of packed light indices (`sdfShadeLightPoolBase`) whose words the host fits to what
-  the filter pass's tiles last asked for (`SdfShadeLightPool`, read back from the pool's cursor). A tile stores both
+  the filter pass's tiles last asked for (`SdfShadeLightPool`, read back from the pool's cursor). A tile's run in the
+  pool holds a light both its lists keep once: the near list's other lights, the shared ones, then the far list's
+  other lights, so the near header names the run's first words and the far header its last, and each part ascends. The
+  filter's recorder clears only each view's header; every other word is written before it is read
+  (`SdfWorldPackage.ShadeTiles`). A tile stores both
   its lists or neither: one the pool has no room for marks its counts `SdfShadeTileUnpooled`, and its binned pixels
   walk the view's whole light table, so a pool too small for the frame slows tiles (the filter's `tiles-unpooled`
   row) and never drops their lights. The probes' half rests on one rule the light

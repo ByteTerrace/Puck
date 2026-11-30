@@ -2006,9 +2006,9 @@ before a change to those from after it, pass by pass.
 
 A rendered view exposes `SdfWorldPicker` through its `SdfWorldPasses`. A request
 uses normalized view coordinates and reads one visibility pixel asynchronously.
-The copy takes the record's first four words (16 bytes): the ray distance, the
-identity, the material and the triangle; an inspector's copy takes six (24
-bytes), through the normal. The identity supplies kind and source: the mesh draw
+The copy takes the record's first six words (24 bytes): the ray distance, the
+identity, the material and the triangle, then the draw's frame slot and the
+normal an inspector's request decodes. The identity supplies kind and source: the mesh draw
 ordinal, which the host's pick map resolves to its placement. Every in-extent
 record is the frame's own, so the answer needs no currency check. A queued
 coordinate captures the program and immutable host identity map when its pixel

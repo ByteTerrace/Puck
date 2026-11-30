@@ -16,7 +16,12 @@ public static partial class SdfWorldPackage {
     /// (<see cref="ShadeTileClusterWords"/> words a tile) and each tile's traced-light shares
     /// (<see cref="ShadeTileShareWords"/> words a tile); then each view's light-index pool, as many words as the host fits
     /// it to (<see cref="ShaderPipelineCountBasis.ShadeLightPool"/>; <c>sdf-views-filter.hlsli</c> owns the
-    /// layout).</summary>
+    /// layout). The filter pass's recorder clears only each view's header, whose counts and pool cursor groups add to;
+    /// every other word is written before it is read. The filter pass writes a tile's program mask whatever its view
+    /// shades; when the view shades finally (<c>worldFinalShadingMode</c>, uniform across the view), every group also
+    /// writes its tile's nine cluster words and all <see cref="ShadeTileShareWords"/> share words (each lane stores
+    /// one, <c>sdfViewsStoreTileShares</c>), and the binned views kernels read those only under the same condition; the
+    /// bins pass writes the tile list, and a pool word is read only through a range its tile's cluster words name.</summary>
     public const string ShadeTiles = "sdfShadeTiles";
     /// <summary>The shade bins as the filter pass (tile bins, counts and cluster light lists) and the bins pass (offsets
     /// and the tile list) write them.</summary>
@@ -61,16 +66,6 @@ public static partial class SdfWorldPackage {
     /// <summary>The words of one pixel's views filter record. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_VIEWS_FILTER_WORDS</c>.</summary>
     public const uint ViewsFilterWords = 4;
-
-    /// <summary>Returns the words of one view's block of the shade bins at a render extent: its header and every tile's
-    /// words, the light pools past every view's block aside. The pools are written before they are read (a tile reads only
-    /// the words its own cluster header names), so the filter pass's recorder clears the blocks alone. KEEP IN SYNC with
-    /// <c>sdfShadeViewWords</c> in <c>passes/sdf-views-filter.hlsli</c>.</summary>
-    /// <param name="width">The render width, in pixels.</param>
-    /// <param name="height">The render height, in pixels.</param>
-    /// <returns>The words.</returns>
-    public static ulong ShadeBinsViewWords(uint width, uint height) =>
-        (ShadeTileHeaderWords + (((2UL + ShadeTileClusterWords) + ShadeTileShareWords) * ShaderPipelineStorageCounts.Tiles(width: width, height: height)));
 
     /// <summary>Returns a fragment whose views pass shades in bins, for a view whose frame runs authored programs: the
     /// views filter's tile gather moves into <see cref="Parts.ViewsFilter"/>, which writes each pixel's filtered
