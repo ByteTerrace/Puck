@@ -178,8 +178,9 @@ query field (`IWorldStampSource.StaticField`). The renderer side is the
 rendering skill's form bands and motes.
 See [replay](references/replay.md#scoped-live-replays) for the control cells.
 
-A new test fixture is based on a gallery root or a lab while the gallery ruling
-stands. A fixture based on the debug world (held, not run) keeps
+While the gallery ruling stands, a new test fixture is never based on the debug
+world: it takes the smallest basis its subject needs (the bare `stage`, a lab,
+or a gallery root when it needs the gallery). A fixture based on the debug world (held, not run) keeps
 `documentId: "debug"` when it expects the debug world's same-world portals to
 remain in its boot instance: another identity can open a second `debug` instance
 through a return portal, whose machines the fixture's overrides do not stop.
@@ -1068,11 +1069,17 @@ check the flag: the owner may be holding the pad.
   flight, a tool's report) gets no scenario by default, and a brief asks for one
   only by naming its invariant (AGENTS.md lifts test requirements for the
   refactoring campaign); a feature is shown by
-  running it, and the debug world's sweep is its signal
-  ([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
+  running it, and the debug world's sweep is its signal once the gallery ruling
+  lifts ([decision](../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
   `puck sweep` and `puck benchmark` boot `worlds/debug` unless `--world` names
-  another, so while the gallery ruling stands they take `--world` with a gallery
-  root or a lab. `puck sweep` reads the tools, reports, budgets and counters on a headless
+  another, and `--world` alone is not enough while the ruling stands. The
+  default plan, `worlds/debug/sweep.json`, runs every `worlds/debug/*-tests.puck`
+  (debug-based fixtures among them) and tours `debug.go` stops that only the
+  debug world defines, so a sweep of a gallery root or a lab also takes a
+  `--plan` written for that world, or `--no-scenarios` with only the tools and
+  stops it defines. `puck benchmark` without `--route` plays the standing set
+  (the debug route, the moon trip), and no gallery root carries a route, so it
+  takes `--world` with a lab and `--route` naming one of the lab's routes. `puck sweep` reads the tools, reports, budgets and counters on a headless
   World (booted with `--paused` before its first tick and held between calls,
   so its ticks repeat), `--tour` (or `--attach <world>`) the rendered signals
   and the capture tour (each still pinned to a named tick, lockstep on,

@@ -33,7 +33,11 @@ end freezes the whole transform; a refused stamp rewinds the whole firing.
 
 ## Tick-exact debug capture
 
-**Start with `puck motion`.** It is this procedure as one command: it boots a
+While the gallery ruling stands, use the manual steps below, which run on any
+World: `puck motion` boots the debug world (`worlds/debug` by default, and its
+`motion` layout is `studio.puck`'s, which only `debug.puck` imports), so it waits
+with it. Once the ruling lifts, start with `puck motion`.
+It is this procedure as one command: it boots a
 World of its own, runs the scenarios of `worlds/debug/motion.scenarios.json`
 (walk, run, stops, turns, jumps, flight, suited and out of the suit) on exact
 ticks and writes the stills, labelled contact sheets and a manifest of tick,
@@ -50,8 +54,8 @@ cache is not writable. Both fresh Worlds share that derived cache while their
 state stays separate. `--timeout-seconds` budgets the whole pair, including cold
 baking and sheet generation, not each World; keep it inside the GPU lease's
 limit. A timeout has no reproduction verdict.
-Reach for the steps below only for a capture the scenario file cannot express,
-or against a World you are already running.
+With `puck motion` available, the steps below are for a capture the scenario
+file cannot express, or against a World you are already running.
 
 The way an agent captures motion, over MCP or stdin. Each MCP call is a round
 trip during which the World keeps stepping, so separate calls never land a
