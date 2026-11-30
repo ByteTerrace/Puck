@@ -1171,30 +1171,20 @@ operation already did is retracted outside that recovery.
 
 Under a `durable` declaration, a deploy that cannot carry its source's state
 resets it rather than refusing or migrating it, until the preservation rules for
-definition edits exist. The decision has one home, `WorldReleaseFixtureBuilder.BuildAsync`,
-which asks two questions in order. `WorldReleaseCoordinator.FindDefinitionResetAsync`
-compares the two releases' package definitions: a world whose definition changes
-anywhere but its metadata has no preservation rule yet, so its state resets, while a
-metadata-only change carries state through the metadata transition.
-`WorldReleaseCoordinator.FindStateReset` then decodes the source's export beside the
-asset layout the silo resolves relative paths against, as the silo does: a
-checkpoint this build cannot decode there resets too. Either answer makes the deploy build the
-new release's fresh fixture, qualify it alone as a first deployment, and claim
-the group with `BeginResetAsync`, which records a `reset:` entry and its reason
-in the operation's history. The source still drains and its protected roots
-still permit pre-commit recovery; at Activate,
-`WorldAuthorityBlobStore.PrepareReleaseResetAsync` replaces each drained root
-with the new release's definition, no gameplay and no rewind boundary, without
-reading the old state. State that decodes under a metadata-only change is carried, and a
-qualification that fails on it still refuses. A rollback asks neither question
-and refuses a definition change outside metadata. The reset lives in history rather than a member of its own
-because the draining source, an earlier build, reads the group record.
+definition edits exist: a world whose definition changes anywhere but its
+metadata, or a source checkpoint this build cannot decode, makes the deploy
+qualify the new release's fresh fixture alone and record a `reset:` entry and its
+reason in the operation's history. The source still drains and its protected
+roots still permit pre-commit recovery. State that decodes under a metadata-only
+change is carried, and a qualification that fails on it still refuses. A
+rollback refuses a definition change outside metadata. The
+[hosting and release reference](../../.claude/skills/puck-world/references/hosting-and-release.md#production-silo-verification)
+names the one decision (`WorldReleaseFixtureBuilder.BuildAsync`) and its laws.
 
 Release Azure prepares the package before deploying it. Under a `durable`
 declaration, deploy exports a coherent capture from the active source, preserving
-admission while all hosted rows are captured at one simulation boundary.
-Immutable fixture objects are uploaded before their inventory; the CLI
-materializes an isolated store with exact checkpoints and test signing keys.
+admission while all hosted rows are captured at one simulation boundary, and the
+CLI materializes an isolated store with exact checkpoints and test signing keys.
 Bootstrap uses a fixture built from the package: each world's definition
 published under an unowned root and no gameplay state. The source's uncapturable
 state refuses deployment.
@@ -1223,38 +1213,21 @@ manifest may carry. Keep the deployment outputs and retained artifact and
 configuration references available to the next operator. Do not delete the
 previous image or protected recovery objects while accepting a release.
 
-For a managed release group, `puck world release status` reads the group directly
-from the world owner's private store, using the existing deployment outputs and
-Azure credentials. The release verbs sign in through `AzureAmbientCredential`,
-which asks a person's or runner's own sign-in (an `az login` session included)
-before the machine's managed identity, so a workstation needs no credential
-setting. The group name is the configured world silo name. It reports release
-identities, admission, the pending phase, recovery scope, and the next operator
-action. `--json` includes the full record; an optional group-file argument allows
-offline inspection. A deployment without a managed group returns an explicit
-refusal; status does not adopt an unmanaged deployment.
-`puck world release resume` continues the pending operation with retained image,
-configuration and template versions. Deploy, rollback, resume and finalization
-hold a renewable controller lease. Guest mutations and bootstrap additionally
-take the same VM lock and recheck the operation before acting, rejecting delayed
-jobs from an obsolete phase or release. Azure operations already accepted by the
-service still require cloud recovery verification; local cancellation cannot
-retract them.
+The [CLI reference](../reference/cli.md#automation-commands) states what each
+`puck world release` verb reports and refuses. The release verbs sign in through
+`AzureAmbientCredential`, which asks a person's or runner's own sign-in (an
+`az login` session included) before the machine's managed identity, so a
+workstation needs no credential setting; the group name is the configured world
+silo name. Azure operations already accepted by the service still require cloud
+recovery verification; local cancellation cannot retract them.
 
-For an admitted deployment, `puck world release rollback` selects the retained
-previous release and qualifies it against a fresh export of current progress.
-The coordinator then drains and cuts over using that progress. It never selects
-an earlier gameplay save. The completed deployment's retained operation permits
-rollback directly; do not finalize it first. If an operation is unfinished, use
-`status` and `resume` to finish it first: rollback is an operator's action, never
-the pipeline's, so it does not supersede pending work the way a deploy does.
-`puck world release finalize` closes the rollback window once the current release
-is accepted; the next deploy closes it the same way, so finalizing is optional.
-Finalization preserves history and retained artifacts. A separate explicit
-restore command is still required for intentional progress rewind.
-Use a fresh `--operation` identifier for a new rollback. Reusing a pending or
-retained identifier refuses instead of toggling releases or reusing older recovery
-roots; inspect `status` and use `resume` for an unfinished transaction.
+Rollback is an operator's action, never the pipeline's, so it does not supersede
+pending work the way a deploy does: finish an unfinished operation with `status`
+and `resume` first. The completed deployment's retained operation permits
+rollback directly, so do not finalize it first. Use a fresh `--operation`
+identifier for a new rollback; reusing a pending or retained identifier refuses
+instead of toggling releases or reusing older recovery roots. Finalizing is
+optional, since the next deploy closes the rollback window the same way.
 
 The normal maintenance sequence is:
 
@@ -1296,8 +1269,9 @@ were never captured. Resume never selects an older point on its own.
 
 After a disconnect, cancellation, failed command or controller restart, start
 with `puck world release status`. A failed command or lost response does not tell
-you whether commit happened. A release-command failure returns 1 and cancellation
-returns 130; neither authorizes a manual storage change. Follow the reported next
+you whether commit happened, and no exit code
+([the CLI reference](../reference/cli.md#automation-commands) lists them)
+authorizes a manual storage change. Follow the reported next
 action with `puck world release resume`, or deploy the next release, which
 ends the pending operation of another release first (`WorldReleaseCoordinator.SupersedeAsync`):
 
