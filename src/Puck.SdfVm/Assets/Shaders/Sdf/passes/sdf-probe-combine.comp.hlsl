@@ -48,7 +48,8 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         // The quarter's estimate of the correction (its jittered light less its centre light, over its share of the
         // quadrature) blends into the probe's history at one over the samples it holds (SdfMeshProbeRelight.HistoryLimit);
         // a trace starts it from none. KEEP IN SYNC with SdfMeshIrradiance.Relight.
-        float share = 1.0 / float(max(history, 1u));
+        // A history of zero holds the correction and drew no quarter (SdfMeshIrradiance.ProbeData.SampledHistory).
+        float share = history == 0 ? 0 : 1.0 / float(history);
         float scale = SDF_PROBE_RELIGHT_RADIANCE_QUARTERS / total;
         correction = lerp(traced ? 0 : keptCorrection, correction * scale, share);
         skyCorrection = lerp(traced ? 0 : keptSkyCorrection, skyCorrection * scale, share);
@@ -82,9 +83,9 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     DeviceMemoryBarrierWithGroupSync();
     if (lane == 0) {
         // Convergence reads the cubes without their corrections, the light the fixed rays answer, so a correction's
-        // sampling never holds the bounce iteration open nor its blend closes it early; a correction history short of its
-        // limit keeps the probe relighting until it is full.
-        bool moved = traced || history < SDF_PROBE_RELIGHT_HISTORY_LIMIT;
+        // sampling never holds the bounce iteration open nor its blend closes it early. A young history is the host's
+        // background fill (SdfMeshIrradiance.Young), never a reason to keep the iteration going.
+        bool moved = traced;
         if (!moved) {
             for (uint axis = 0; axis < 18; axis++) {
                 uint skyWord = SDF_PROBE_RELIGHT_SKY_OUTPUT_WORD + axis;

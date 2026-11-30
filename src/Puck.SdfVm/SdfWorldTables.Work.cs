@@ -27,12 +27,12 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets the labels of an upload's passes, in submission order: <c>fillers</c>, the fillers' first transitions
     /// and clears, on the first upload alone; <c>upload</c>, the region copies; <c>environment</c>, the CPU projection
     /// deciding whether a procedural sky owes a device refresh; <c>pose</c>, the posed vertices
-    /// (<see cref="SdfMeshPosed"/>), one dispatch a pose set; and <c>shadows</c>, the world's shadow layers
+    /// (<see cref="SdfMeshPosed"/>), one dispatch a pose set, skipped while the slot's vertices stand for the inputs; and <c>shadows</c>, the world's shadow layers
     /// (<see cref="SdfWorldShadows"/>). An upload skips a pass it has no work for, which then reads skipped.</summary>
     public static ReadOnlySpan<string> PassLabels => PassLabelTable;
     /// <summary>Gets what two runs of each pass may be held to agree on, in <see cref="PassLabels"/> order:
-    /// <c>fillers</c>, <c>environment</c> and <c>pose</c>, whose dispatches follow the staged draws and the views'
-    /// overlays alone, are <see cref="WorkClass.Deterministic"/>; <c>upload</c> is
+    /// <c>fillers</c>, <c>environment</c> and <c>pose</c>, whose dispatches follow the staged draws, the views'
+    /// overlays and whether what the pose kernel reads moved (<see cref="SdfPoseStanding"/>), are <see cref="WorkClass.Deterministic"/>; <c>upload</c> is
     /// <see cref="WorkClass.PerBackendDeterministic"/>, because what it writes and copies follows the residency policy
     /// each device's memory profile selects; <c>shadows</c> is <see cref="WorkClass.PerBackendDeterministic"/> too, since
     /// the layers it draws follow the frames the residency packs on that device.</summary>
