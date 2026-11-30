@@ -623,6 +623,24 @@ instance of an item below, so each fix also closes that item:
   authoring pass over the whole shell takes these. The
   [gallery routes](benchmark.md#what-the-lead-runs) walk the building.
 
+**The owner's two new labs: a water feature and a dense forest** (the owner's
+request). Each one carries forward the work the debug world started, so that
+work continues without the quarantined debug world. Each is a focused lab in
+`worlds/debug/labs/` that imports the standard and only what its subject needs,
+and is reached through a portal in the gallery's lab wing:
+- **Water lab:** the debug world's water work (`worlds/debug/water*.puck`, the
+  standard's `water.puck`, and the [water](#water) packet's engine gaps 5, 6
+  and 9), ported in as one water feature: a body of water with flow, a fall
+  and a shore that meet the visual bar in motion, by day and by night.
+- **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
+  and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
+  dense enough to stress instancing, streaming, shadows, foliage and its
+  memory bar. It gets its own benchmark route, built on the gallery routes'
+  model.
+
+The debug world's documents are the source to port from and are never booted
+(AGENTS.md); what the labs need moves into the standard package or the lab.
+
 **Next after the owner's pair session: the side-on lab and the mouse hole** (the
 owner's request; the lead owns it). A side-scroller of a shipped stylised game's
 quality, built from Puck's own art with the Moth, as a lab in
