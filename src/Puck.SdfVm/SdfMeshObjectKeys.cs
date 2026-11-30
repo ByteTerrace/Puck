@@ -13,18 +13,21 @@ public static class SdfMeshObjectKeys {
     private const uint GroupObjectKeys = SdfMeshRecord.GroupObjectKeyBit;
 
     /// <summary>Returns the first instance of the object an instance belongs to: the instance itself unless it joins the
-    /// one before it (<see cref="SdfInstanceRange.JoinsPreviousObject"/>). An instance the program does not hold (a group
-    /// kept from another program) is its own head.</summary>
+    /// one before it (<see cref="SdfInstanceRange.JoinsPreviousObject"/>). When <paramref name="separateGroups"/> is set,
+    /// the walk also stops at an instance that bakes its own group (<see cref="SdfInstanceRange.BakesSeparately"/>), so
+    /// separately meshed parts of one object take distinct edge keys while keeping one field object key. An instance the
+    /// program does not hold (a group kept from another program) is its own head.</summary>
     /// <param name="instances">The program's instances.</param>
     /// <param name="instance">The instance.</param>
-    /// <returns>The object's first instance.</returns>
-    public static int HeadOf(IReadOnlyList<SdfInstanceRange> instances, int instance) {
+    /// <param name="separateGroups">Whether an instance with <see cref="SdfInstanceRange.BakesSeparately"/> heads its own group.</param>
+    /// <returns>The head instance.</returns>
+    public static int HeadOf(IReadOnlyList<SdfInstanceRange> instances, int instance, bool separateGroups = false) {
         ArgumentNullException.ThrowIfNull(argument: instances);
 
         if ((instance < 0) || (instance >= instances.Count)) {
             return instance;
         }
-        while ((instance > 0) && instances[instance].JoinsPreviousObject) {
+        while ((instance > 0) && instances[instance].JoinsPreviousObject && !(separateGroups && instances[instance].BakesSeparately)) {
             instance--;
         }
         return instance;

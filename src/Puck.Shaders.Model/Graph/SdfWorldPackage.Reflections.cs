@@ -52,9 +52,23 @@ public static partial class SdfWorldPackage {
     /// with atomics into words the recorder clears first: the level a group of 8 by 8 invocations of level one makes
     /// one texel of (<c>SdfReflectDepthGroupLevel</c>).</summary>
     public const uint ReflectionDepthGroupLevel = 4;
+    /// <summary>The words of one texel's plane in the reflection pyramid's levels one to
+    /// <see cref="ReflectionDepthGroupLevel"/>, which a group writes whole: the inverse forward depth at the texel's centre
+    /// and its change per render pixel along each axis where the texel's block lies on one plane, zero at the centre where
+    /// it does not. <c>SdfIsaHlsl</c> generates it as <c>SDF_REFLECTION_PLANE_WORDS</c>.</summary>
+    public const uint ReflectionPlaneWords = 3;
+    /// <summary>The words of one texel's plane in the reflection pyramid's levels above
+    /// <see cref="ReflectionDepthGroupLevel"/>, which the groups gather with atomics into words the recorder clears: which
+    /// kinds of child the texel holds, and the greatest and least of its planar children's centre and slopes, taken about
+    /// the texel's centre (<c>frame/sdf-reflection-depth.hlsli</c> owns the layout). <c>SdfIsaHlsl</c> generates it as
+    /// <c>SDF_REFLECTION_GATHERED_PLANE_WORDS</c>.</summary>
+    public const uint ReflectionGatheredPlaneWords = 7;
     // The words a tile of the render extent provides the pyramid: a level k texel spans 2^k pixels, so level one takes at
-    // most sixteen a tile's ceiling, level two four, and every level from three one.
-    private const uint ReflectionDepthWordsPerTile = (16 + 4 + (ReflectionDepthLevels - 2));
+    // most sixteen a tile's ceiling, level two four, and every level from three one; each level also holds a plane a
+    // texel, whole to the group's level and gathered above it.
+    private const uint ReflectionDepthWordsPerTile = ((16 + 4 + (ReflectionDepthLevels - 2))
+        + (ReflectionGatheredPlaneWords * (ReflectionDepthLevels - ReflectionDepthGroupLevel))
+        + (ReflectionPlaneWords * (16 + 4 + (ReflectionDepthGroupLevel - 2))));
 
     /// <summary>Returns the words of the reflection pyramid's levels below <paramref name="level"/>, from level one, for a
     /// render extent: the first word of that level, as <c>sdfReflectDepthBase</c> lays the levels out. The recorder clears
@@ -70,6 +84,19 @@ public static partial class SdfWorldPackage {
             words += (((ulong)width).CeilingDivide(divisor: (1UL << below)) * ((ulong)height).CeilingDivide(divisor: (1UL << below)));
         }
         return words;
+    }
+    /// <summary>Returns the range of the reflection pyramid's words the pyramid pass gathers with atomics, for a render
+    /// extent: the depths of the levels above <see cref="ReflectionDepthGroupLevel"/> and their planes, which lie after every
+    /// level's depth, as <c>sdfReflectGatheredPlaneWord</c> lays them out. The recorder clears it to zero before the
+    /// pass.</summary>
+    /// <param name="width">The render width, in pixels.</param>
+    /// <param name="height">The render height, in pixels.</param>
+    /// <returns>The first word of the range and the word past its end.</returns>
+    public static (ulong First, ulong End) ReflectionDepthGathered(uint width, uint height) {
+        var first = ReflectionDepthWordsBelow(width: width, height: height, level: (ReflectionDepthGroupLevel + 1));
+        var depths = ReflectionDepthWordsBelow(width: width, height: height, level: (ReflectionDepthLevels + 1));
+
+        return (first, (depths + (ReflectionGatheredPlaneWords * (depths - first))));
     }
     /// <summary>Returns the edge, in render pixels, of the cell one mirror ray serves in a fragment whose reflection records
     /// are <paramref name="records"/>, read from the words it holds a tile (<see cref="WithReflections"/>), the one place the
@@ -145,7 +172,7 @@ public static partial class SdfWorldPackage {
                 continue;
             }
             // The preceding frame's history surface names the receiver each history pixel shows, so a hit is read only
-            // where the history shows that surface, and holds the air the composite added to it.
+            // where the history shows that surface.
             passes.Add(item: new RenderGraphFragmentPass(
                 CountsKernelWork: true,
                 InputAccesses: [.. Enumerable.Repeat(count: 5, element: RenderGraphPortAccess.ComputeRead)],

@@ -1,0 +1,19 @@
+// The debug world's air, part of its day (day.puck imports it, so every root under that day breathes it): a clear day's
+// air (the standard's `clearDayAir` density), thinning with height as air does, so a ship climbing to the sky seam looks
+// down on the valley through less and less of it. The fog scatters the sun's light forward by a Henyey-Greenstein lobe of
+// 0.5: half its peak thirty degrees off the sun and a fifth sixty degrees off, so a view toward a low sun glows across the
+// valley floor, not only about the disc, and a view away from it takes almost none. A root on the stage basis that imports
+// it replaces the stage's studio fog, whose uniform density of 0.012 a metre would veil a hall's far end.
+
+render {
+  atmosphere {
+    fog {
+      density: 0.0006
+      anisotropy: 0.5
+      height {
+        base: 0
+        falloff: 900
+      }
+    }
+  }
+}

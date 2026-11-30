@@ -7,7 +7,8 @@
 // (sdfViewsScreenReflection). A glossy representative's mirror ray, about its record's normal, is projected onto the
 // screen, clipped to the screen and the near plane, and marched through the reflection pyramid
 // (frame/sdf-reflection-depth.hlsli): its inverse depth is linear along the projection, so a cell of any level the ray
-// crosses in front of the nearest surface it holds is skipped whole and the march climbs a level, and a cell it reaches
+// crosses in front of the nearest surface it holds, or in front of the one plane its block lies on, is skipped whole and
+// the march climbs a level, and a cell it reaches
 // is entered a level finer, down to the mesh target's own pixels, where the ray meets a pixel's surface only by crossing
 // its sample's tangent plane from the front inside the pixel, never a face turned from it (sdfReflectMarch). The hit is
 // that crossing (sdfReflectCrossing), below the pixel. What the ray reaches is read from the preceding frame's
@@ -16,8 +17,9 @@
 // rough surface's blur is the same every frame and adds no noise for the resolve to reject in motion; with it, the air's
 // in-scatter the composite added to that pixel and the history does not hold. A ray that passes in front of everything it
 // crosses and ends over a pixel no mesh covers answers the open sky, as far as its end stands from the screen's edge. A
-// hit's share fades toward the screen's edge, over the last steps of the budget and over the pixels a ray walked behind
-// an occluder before it, so where rays stop answering the volume takes over smoothly rather than at a line.
+// hit's share fades toward the screen's edge and over the pixels a ray walked behind an occluder before it, so where rays
+// stop answering the volume takes over smoothly rather than at a line. A hit is never faded by the reads it took: how many
+// a ray takes follows its alignment to the pyramid's blocks, so such a fade draws the blocks over the reflection.
 // Views blends the records over the irradiance volume's reflection, which still answers whatever leaves the screen, hides
 // behind a nearer face, or belongs to a rough surface.
 #define SDF_VIEWS_REFLECTIONS_PASS
@@ -49,8 +51,6 @@ static const float SdfReflectBehindPixels = 4.0;
 static const float SdfReflectNudge = 0.005;
 // The share of the screen's shorter side over which a hit fades toward the screen's edge.
 static const float SdfReflectEdge = 0.08;
-// The share of the step budget a hit may take at full confidence; past it a hit's share falls to none at the budget's end.
-static const float SdfReflectBudgetFade = 0.75;
 
 // Step zero's sums of the level-two texels the group's lanes hold and the history pixels each sum counts.
 groupshared float4 sdfReflectColorSums[64];
@@ -68,16 +68,15 @@ bool sdfReflectHistoryShows(float2 position, uint2 extent, uint identity, float 
         uint2 texel = (uint2)clamp((corner + int2((int)(tap & 1u), (int)(tap >> 1u))), int2(0, 0), (int2(extent) - 1));
         uint pixel = ((texel.y * extent.x) + texel.x);
 
-        shows = (shows || sdfHistoryReceiverMatches(identity, historySurface[sdfHistoryWord(pixel, 0u, extent)], previousT,
-            f16tof32(historySurface[sdfHistoryWord(pixel, 1u, extent)] & 0xFFFFu)));
+        shows = (shows || sdfHistoryReceiverMatches(identity, historySurface[sdfHistoryWord(pixel, SdfHistoryIdentityWord, extent)], previousT,
+            sdfHistoryDistanceOf(historySurface[sdfHistoryWord(pixel, SdfHistoryReceiverWord, extent)])));
     }
     return shows;
 }
-// The air's in-scatter the composite added to a history pixel and its colour does not hold (sdf-transport.hlsli), in nits,
-// premultiplied by the pixel's coverage as its colour is: its accumulated transport's weights (the history surface's
-// second and third words) times each kind's colour along the preceding camera's ray to it.
-float3 sdfReflectInScatter(uint pixel, uint2 extent, float3 direction) {
-    float4 transport = sdfUnpackTransport(uint2(historySurface[sdfHistoryWord(pixel, 2u, extent)], historySurface[sdfHistoryWord(pixel, 3u, extent)]));
+// The air's in-scatter the composite added to what the history shows of a hit and its colour does not hold
+// (sdf-transport.hlsli), in nits, premultiplied by the coverage the history shows there as its colour is: the transport
+// of that coverage along the preceding camera's ray to the hit (sdfSampleTransport) times each kind's colour along it.
+float3 sdfReflectInScatter(float4 transport, float3 direction) {
     float3 weights = (transport.xzw * (1.0 - saturate(passGroup.screenFidelity)));
 
     if (all(weights <= 0.0)) {
@@ -127,14 +126,63 @@ struct SdfReflectRay {
 float3 sdfReflectRayPoint(SdfReflectRay ray, float share) {
     return (ray.origin + (ray.direction * ((ray.travelScale * share) / (ray.startInverse + (ray.rate * share)))));
 }
+// Where a ray found behind a pixel's face crossed that face's plane, judged by the render pixel the crossing projects to:
+// 1 where that pixel's own surface lies on the plane at the crossing (the ray entered through the face, between the
+// pixels the march read), 0 where it shows nothing or a surface beyond the crossing (the ray passed behind the face
+// through a gap beside it, the opening over a sill), and -1 where it shows a surface nearer than the crossing, which
+// hides whether the ray entered. `surface` and `normal` are the face's sample and normal relative to the eye; `rows` the
+// view's rows (sdfCurrentViewRows). `at` is the crossing's position in render pixels, on the march's grid.
+int sdfReflectEnteredFace(float4 rows[6], ViewportData view, uint viewIndex, SdfReflectRay ray, float3 surface, float3 normal, out float2 at) {
+    float approach = dot(ray.direction, normal);
+
+    at = float2(0.0, 0.0);
+
+    if (approach >= -1.0e-4) {
+        return -1;
+    }
+
+    float3 crossing = (ray.origin + (ray.direction * (dot((surface - ray.origin), normal) / approach)));
+    float2 projected;
+
+    if (!sdfProjectView(rows, crossing, projected)) {
+        return -1;
+    }
+
+    at = (projected - passGroup.jitter);
+
+    int2 pixel = (int2)floor(at);
+
+    if (any(pixel < 0) || any(pixel >= int2(passGroup.imageExtent))) {
+        return -1;
+    }
+    if (sdfReflectDepthPixel(uint2(pixel)) <= 0.0) {
+        return 0;
+    }
+
+    uint record = worldVisibilityRecord(uint2(pixel), viewIndex);
+    float2 grid = float2(worldViewDims(view));
+    float3 rayAt = cameraRayDirection(view, ((float2(pixel) + 0.5) / grid));
+    float t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
+    float3 shown = (rayAt * t);
+    float3 shownNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
+    float reach = length(crossing);
+    // How far off the plane the crossing pixel's surface may lie and still be the face: a few of the pixel's footprints at
+    // its distance (the view's tangent of half its vertical field over half its rows), the slack of a sample against its
+    // neighbour's tangent plane.
+    float tolerance = max((4.0 * ((2.0 * rows[1].w) / max(grid.y, 1.0)) * reach), 1.0e-3);
+
+    if ((dot(shownNormal, normal) > 0.95) && (abs(dot((shown - surface), normal)) <= tolerance)) {
+        return 1;
+    }
+    return ((t > (reach + tolerance)) ? 0 : -1);
+}
 // Marches a ray's projected segment, from `start` along `delta` in render pixels, from where it leaves its own pixel,
 // for at most `budget` reads of the pyramid, and returns the share of the segment at which it meets a surface, or -1 for
-// none. `open` says whether the march passed in front of everything to the segment's end, `taken` how many reads it took,
-// and `walked` how many render pixels it walked behind occluders just before the surface it met. A cell of a coarse level
+// none. `open` says whether the march passed in front of everything to the segment's end, and `walked` how many render pixels it walked behind occluders just before the surface it met. A cell of a coarse level
 // the ray stays in front of is skipped whole; a render pixel's own surface is its sample's tangent plane (its visibility
 // record's distance along the pixel's ray and normal), which the ray meets where it crosses that plane from the front
 // inside the pixel. A face turned from the ray is never met: the ray passes in front of it, or behind it.
-float sdfReflectMarch(ViewportData view, uint viewIndex, float2 start, float2 delta, SdfReflectRay ray, uint budget, out bool open, out uint taken, out float walked) {
+float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 start, float2 delta, SdfReflectRay ray, uint budget, out bool open, out float walked) {
     uint2 dims = passGroup.imageExtent;
     float2 grid = float2(worldViewDims(view));
     SdfReflectDepthBases bases = sdfReflectDepthBases(dims);
@@ -149,7 +197,6 @@ float sdfReflectMarch(ViewportData view, uint viewIndex, float2 start, float2 de
     uint level = 0u;
 
     open = false;
-    taken = 0u;
     walked = 0.0;
 
     [loop]
@@ -164,7 +211,38 @@ float sdfReflectMarch(ViewportData view, uint viewIndex, float2 start, float2 de
         float leave = min(edges.x, edges.y);
 
         sdfWorkSteps++;
-        taken++;
+        if ((level > 0u) && (cellInverse > 0.0)) {
+            // A block on one plane the ray stays in front of from where it enters to where it leaves: its gap to the plane
+            // is linear across it, so it meets nothing there and leaves whole, though the block's nearest depth (a floor's
+            // near edge, under a ray rising off that floor) lies in front of it. The clearance holds the plane's own
+            // tolerance and its children's.
+            SdfReflectPlane plane = sdfReflectPlaneOf(dims, level, texel);
+
+            if (plane.centre > 0.0) {
+                float2 centre = sdfReflectTexelCentre(level, texel);
+                float exits = min(leave, 1.0);
+                float clearance = (3.0 * SdfReflectPlaneTolerance * plane.centre);
+                float enters = (rayInverse - sdfReflectPlaneAt(plane, centre, (start + (delta * share))));
+                float leaves = ((ray.startInverse + (ray.rate * exits)) - sdfReflectPlaneAt(plane, centre, (start + (delta * exits))));
+
+                if ((enters > clearance) && (leaves > clearance)) {
+                    behindFrom = -1.0;
+                    share = leave;
+                    level = min((level + 1u), SDF_REFLECTION_DEPTH_LEVELS);
+                    continue;
+                }
+                if ((level > 1u) && (enters > clearance)) {
+                    // The ray crosses the block's plane inside the block, where its linear gap reaches the clearance: the
+                    // only place in the block it can meet anything. The march steps to a pixel before that crossing and
+                    // reads it at level zero, rather than descending a level a read to find it.
+                    float crossing = (share + ((exits - share) * ((enters - clearance) / max((enters - leaves), 1.0e-12))));
+
+                    share = max(share, (crossing - (1.0 / max(span, 1.0))));
+                    level = 0u;
+                    continue;
+                }
+            }
+        }
         if ((level == 0u) && (cellInverse > 0.0)) {
             // A covered render pixel: the ray's side of its sample's tangent plane where it enters the pixel and where it
             // leaves it decides.
@@ -184,13 +262,24 @@ float sdfReflectMarch(ViewportData view, uint viewIndex, float2 start, float2 de
                 continue;
             }
 
-            // Behind the plane where it enters: a face toward the ray within the occluder's thickness is met at the
-            // pixel's edge, which the ray crossed it beyond; otherwise the ray passes behind it.
+            // Behind the plane where it enters: the ray met a face toward it where it crossed the face's plane onto the
+            // face itself, and passed behind it where that crossing lies over a gap beside the face (the opening over a
+            // sill), whatever its depth behind the plane. Only where a nearer surface hides the crossing does the
+            // occluder's thickness decide: a face within it is met at the pixel's edge, which the ray crossed it beyond.
             float surfaceDepth = (1.0 / cellInverse);
+            float2 crossedAt;
+            int entered = sdfReflectEnteredFace(rows, view, viewIndex, ray, surface, normal, crossedAt);
 
             behindFrom = ((behindFrom < 0.0) ? share : behindFrom);
             walked = ((share - behindFrom) * span);
-            if ((approach < 0.0) && (((1.0 / rayInverse) - surfaceDepth) <= (SdfReflectThickness + (SdfReflectThicknessShare * surfaceDepth)))) {
+            if (entered > 0) {
+                // The hit is the crossing itself, which lies on the segment before the pixel the march read: met there,
+                // the ray walked behind nothing.
+                walked = 0.0;
+                return clamp((dot((crossedAt - start), delta) / max(dot(delta, delta), 1.0e-12)), 0.0, share);
+            }
+            if (((entered < 0) && (approach < 0.0) &&
+                (((1.0 / rayInverse) - surfaceDepth) <= (SdfReflectThickness + (SdfReflectThicknessShare * surfaceDepth))))) {
                 return share;
             }
             if (walked >= SdfReflectBehindPixels) {
@@ -308,9 +397,8 @@ uint4 sdfReflectTrace(SdfPixel p) {
     }
 
     bool open;
-    uint taken;
     float walked;
-    float hitShare = sdfReflectMarch(p.view, p.viewIndex, start, delta, ray, passGroup.reflectionSteps, open, taken, walked);
+    float hitShare = sdfReflectMarch(rows, p.view, p.viewIndex, start, delta, ray, passGroup.reflectionSteps, open, walked);
 
     if (hitShare < 0.0) {
         // A ray that passed in front of everything it crossed and ended over open sky, away from the eye, sees the sky,
@@ -364,22 +452,20 @@ uint4 sdfReflectTrace(SdfPixel p) {
     float4 sum = sdfReflectColorFootprint(uv, historyDims, radius);
 
     // The air between the preceding camera and the hit, which the composite added after the history was written.
-    uint2 centre = min((uint2)(uv * float2(historyDims)), (historyDims - 1u));
+    float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
 
-    sum.rgb += (sdfReflectInScatter(((centre.y * historyDims.x) + centre.x), historyDims, (previousRay / max(previousT, 1.0e-6)))
+    sum.rgb += (sdfReflectInScatter(sdfSampleTransport(saturate(sum.a), previousT, passGroup.previousView[0].xyz, previousDirection), previousDirection)
         * sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
 
     // The history is premultiplied by coverage: what of the footprint no surface covered is the open sky beyond it.
     float2 edge = (min(at, (dims - at)) / (SdfReflectEdge * min(dims.x, dims.y)));
-    float budget = float(max(passGroup.reflectionSteps, 1u));
-    float late = smoothstep((SdfReflectBudgetFade * budget), budget, float(taken));
     // The farther a ray walked behind an occluder before what it met, the likelier the occluder is thicker than taken and
     // hides that surface: its share falls to none where the march gives such a ray up.
     float hidden = smoothstep(0.0, SdfReflectBehindPixels, walked);
     // After a cut the destination colour has only the sample phases its resolve has actually accumulated.
     // Give it those phases' share of the reflection, leaving the rest to the volume until a full period lands.
     float phases = saturate(float(passGroup.historyFrames) / float(SDF_TEMPORAL_PERIOD));
-    float confidence = (phases * glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - late) * (1.0 - hidden));
+    float confidence = (phases * glossy * smoothstep(0.0, 1.0, saturate(min(edge.x, edge.y))) * (1.0 - hidden));
     float coverage = saturate(sum.a);
 
     if (!all(isfinite(sum)) || (confidence <= 0.0)) {

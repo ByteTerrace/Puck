@@ -492,7 +492,7 @@ public static partial class SdfWorldPackage {
     /// frame.</summary>
     public static IReadOnlyList<ShaderInterfaceMember> BakeValues { get; } = [
         Value(name: InstanceMaskWordCount, type: ShaderValueType.Uint),
-        ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (MeshBakeBatch * MeshBakeLatticeRows), name: MeshBakeLattices, type: ShaderValueType.Float4),
+        ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (MeshBakeBatch * MeshBakeLatticeRows), name: MeshBakeLattices, type: ShaderValueType.Uint4),
         Value(name: MeshBakeCount, type: ShaderValueType.Uint),
         ShaderWorkCounters.RowMember,
         ShaderWorkCounters.DetailRowMember,

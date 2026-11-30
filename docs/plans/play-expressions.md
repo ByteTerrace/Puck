@@ -529,7 +529,7 @@ was read beside it. Nothing here was reproduced by running.
 | Liquids routed through channels | A flow lattice with reactions and a rule effect that paints its cells (`FieldLattice`, `WorldEffect.PaintField`) | The water plan's open gaps ([water](water.md)) |
 | A line with a length between two bodies | A tether that caps distance and keeps swing (`FixedTetherConstraint`) | One length between two points; no rope with segments. Whether the tether is drawn was not read |
 | A fact about what a surface blocks | Deterministic nearest-surface queries on the contact field (`FixedSurfaceQuery`) | The simulation never reads the renderer, so light and shadow as a rule's fact must be computed this way |
-| Many small lights | Lights are authored rows the frame shades | A frame holds 128 (`SdfLights.MaxLights`) |
+| Many small lights | Lights are authored rows (`SdfLights`) binned into depth-clustered lists (`SdfLightGrid`) | Up to `SdfMeshIrradianceProbe.TracedLights` nearest traced lights per probe cast indirect visibility; lights past that list go unoccluded there |
 | Transparent pieces, and pieces that glow | A glass material with its own pass; emission by lane on an opaque material ([rendering skill](../../.claude/skills/rendering/SKILL.md#which-dispatch-owns-the-code)) | The skill's glass contract: exact for up to three front faces along a ray, and absent from the irradiance trace |
 | Letters on a surface in the world | Embossed and engraved text runs in a creation (`TextRunDocument`) | The string is a literal that is baked, so text that changes is a new bake |
 | Text that changes on a surface in the world | Nothing yet | It is the last step of [the UI overhaul](ui.md), behind its text, tree and interaction steps |

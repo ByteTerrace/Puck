@@ -9,9 +9,8 @@ namespace Puck.Platform.Linux.Interop;
 /// libwayland-client and are resolved with <see cref="NativeLibrary"/> — so they are correct
 /// by construction. Only the xdg-shell tables (not part of libwayland) are hand-built here,
 /// limited to the version-1 messages this backend actually sends and receives. Requests are
-/// issued through the variadic <c>wl_proxy_marshal_flags</c>; the parent proxy's own
-/// interface drives argument serialization. This code only runs on Linux; the declarations
-/// compile everywhere. It is unverified off-device — expect on-device iteration.</remarks>
+/// issued through <c>wl_proxy_marshal_array_flags</c>; the parent proxy's own interface drives
+/// argument serialization. This code only runs on Linux; the declarations compile everywhere.</remarks>
 internal static unsafe partial class WaylandClient {
     public const uint WlMarshalFlagDestroy = 1;
 
@@ -67,27 +66,32 @@ internal static unsafe partial class WaylandClient {
     [LibraryImport("libwayland-client.so.0")]
     public static partial int wl_proxy_add_listener(nint proxy, nint implementation, nint data);
 
-    // Variadic constructor/request marshaller (libwayland >= 1.19.91). Declared once with
-    // __arglist; each wrapper passes the request's arguments in protocol order.
-    [DllImport("libwayland-client.so.0", CallingConvention = CallingConvention.Cdecl)]
-    private static extern nint wl_proxy_marshal_flags(
-        nint proxy,
-        uint opcode,
-        nint @interface,
-        uint version,
-        uint flags,
-        __arglist
-    );
+    // The array form of the request marshaller (libwayland >= 1.19.91). The variadic wl_proxy_marshal_flags only packs
+    // its arguments into this array and calls it (wayland src/wayland-client.c), and .NET supports variadic P/Invoke
+    // only on Windows, so every request goes through the array form.
+    [LibraryImport("libwayland-client.so.0")]
+    private static partial nint wl_proxy_marshal_array_flags(nint proxy, uint opcode, nint @interface, uint version, uint flags, nint* args);
+
+    // Sends one request with its arguments in protocol order. Each argument fills one union wl_argument
+    // (wayland-util.h), which is pointer-sized on the 64-bit targets Puck runs: a pointer (string, object) fills the
+    // slot, and a uint or new_id fills its low four bytes, which a zero-extended nint gives on a little-endian host.
+    private static nint Send(nint proxy, uint opcode, nint @interface, uint version, uint flags, params ReadOnlySpan<nint> arguments) {
+        var slots = stackalloc nint[Math.Max(val1: arguments.Length, val2: 1)];
+
+        arguments.CopyTo(destination: new Span<nint>(pointer: slots, length: arguments.Length));
+
+        return wl_proxy_marshal_array_flags(proxy: proxy, opcode: opcode, @interface: @interface, version: version, flags: flags, args: slots);
+    }
 
     // A request whose one argument is the new object it creates (get_registry, create_surface, get_toplevel,
     // get_touch): the new proxy, at its parent's version.
-    private static nint Create(nint parent, uint opcode, nint @interface) => wl_proxy_marshal_flags(
-        parent,
-        opcode,
-        @interface,
-        wl_proxy_get_version(proxy: parent),
-        0,
-        __arglist(((nint)0))
+    private static nint Create(nint parent, uint opcode, nint @interface) => Send(
+        proxy: parent,
+        opcode: opcode,
+        @interface: @interface,
+        version: wl_proxy_get_version(proxy: parent),
+        flags: 0,
+        0
     );
     public static nint GetRegistry(nint display) => Create(@interface: RegistryInterface, opcode: WlDisplayGetRegistryOpcode, parent: display);
     public static nint Bind(nint registry, uint name, nint interfacePointer, uint version) {
@@ -96,85 +100,46 @@ internal static unsafe partial class WaylandClient {
             ptr: interfacePointer
         );
 
-        return wl_proxy_marshal_flags(
-            registry,
-            WlRegistryBindOpcode,
-            interfacePointer,
-            version,
-            0,
-            __arglist(
-                name,
-                interfaceName,
-                version,
-                ((nint)0)
-            )
+        // wl_registry.bind's new_id has no fixed interface, so its signature (usun) carries the interface's name and
+        // version before the id.
+        return Send(
+            proxy: registry,
+            opcode: WlRegistryBindOpcode,
+            @interface: interfacePointer,
+            version: version,
+            flags: 0,
+            (nint)name,
+            interfaceName,
+            (nint)version,
+            0
         );
     }
     public static nint CreateSurface(nint compositor) => Create(@interface: SurfaceInterface, opcode: WlCompositorCreateSurfaceOpcode, parent: compositor);
-    public static nint GetXdgSurface(nint wmBase, nint surface) {
-        return wl_proxy_marshal_flags(
-            wmBase,
-            XdgWmBaseGetXdgSurfaceOpcode,
-            XdgSurfaceInterface,
-            wl_proxy_get_version(proxy: wmBase),
-            0,
-            __arglist(
-                ((nint)0),
-                surface
-            )
-        );
-    }
+    public static nint GetXdgSurface(nint wmBase, nint surface) => Send(
+        proxy: wmBase,
+        opcode: XdgWmBaseGetXdgSurfaceOpcode,
+        @interface: XdgSurfaceInterface,
+        version: wl_proxy_get_version(proxy: wmBase),
+        flags: 0,
+        0,
+        surface
+    );
     public static nint GetToplevel(nint xdgSurface) => Create(@interface: XdgToplevelInterface, opcode: XdgSurfaceGetToplevelOpcode, parent: xdgSurface);
-    public static void SetToplevelTitle(nint toplevel, nint titleUtf8) {
-        _ = wl_proxy_marshal_flags(
-            toplevel,
-            XdgToplevelSetTitleOpcode,
-            0,
-            wl_proxy_get_version(proxy: toplevel),
-            0,
-            __arglist(titleUtf8)
-        );
-    }
-    public static void SetToplevelAppId(nint toplevel, nint appIdUtf8) {
-        _ = wl_proxy_marshal_flags(
-            toplevel,
-            XdgToplevelSetAppIdOpcode,
-            0,
-            wl_proxy_get_version(proxy: toplevel),
-            0,
-            __arglist(appIdUtf8)
-        );
-    }
-    public static void AckConfigure(nint xdgSurface, uint serial) {
-        _ = wl_proxy_marshal_flags(
-            xdgSurface,
-            XdgSurfaceAckConfigureOpcode,
-            0,
-            wl_proxy_get_version(proxy: xdgSurface),
-            0,
-            __arglist(serial)
-        );
-    }
-    public static void Pong(nint wmBase, uint serial) {
-        _ = wl_proxy_marshal_flags(
-            wmBase,
-            XdgWmBasePongOpcode,
-            0,
-            wl_proxy_get_version(proxy: wmBase),
-            0,
-            __arglist(serial)
-        );
-    }
-    public static void Commit(nint surface) {
-        _ = wl_proxy_marshal_flags(
-            surface,
-            WlSurfaceCommitOpcode,
-            0,
-            wl_proxy_get_version(proxy: surface),
-            0,
-            __arglist()
-        );
-    }
+    public static void SetToplevelTitle(nint toplevel, nint titleUtf8) => Request(proxy: toplevel, opcode: XdgToplevelSetTitleOpcode, titleUtf8);
+    public static void SetToplevelAppId(nint toplevel, nint appIdUtf8) => Request(proxy: toplevel, opcode: XdgToplevelSetAppIdOpcode, appIdUtf8);
+    public static void AckConfigure(nint xdgSurface, uint serial) => Request(proxy: xdgSurface, opcode: XdgSurfaceAckConfigureOpcode, (nint)serial);
+    public static void Pong(nint wmBase, uint serial) => Request(proxy: wmBase, opcode: XdgWmBasePongOpcode, (nint)serial);
+    public static void Commit(nint surface) => Request(proxy: surface, opcode: WlSurfaceCommitOpcode);
+
+    // A request that creates no object, at the proxy's own version.
+    private static void Request(nint proxy, uint opcode, params ReadOnlySpan<nint> arguments) => _ = Send(
+        proxy: proxy,
+        opcode: opcode,
+        @interface: 0,
+        version: wl_proxy_get_version(proxy: proxy),
+        flags: 0,
+        arguments: arguments
+    );
     public static void DestroyToplevel(nint toplevel) {
         Destroy(
             opcode: XdgToplevelDestroyOpcode,
@@ -201,13 +166,12 @@ internal static unsafe partial class WaylandClient {
     }
 
     private static void Destroy(nint proxy, uint opcode) {
-        _ = wl_proxy_marshal_flags(
-            proxy,
-            opcode,
-            0,
-            wl_proxy_get_version(proxy: proxy),
-            WlMarshalFlagDestroy,
-            __arglist()
+        _ = Send(
+            proxy: proxy,
+            opcode: opcode,
+            @interface: 0,
+            version: wl_proxy_get_version(proxy: proxy),
+            flags: WlMarshalFlagDestroy
         );
     }
 

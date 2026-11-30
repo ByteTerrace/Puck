@@ -7,6 +7,18 @@
 // across the texel passes in front of every surface the block shows. Levels lie one after another from level one, each
 // row-major over its extent, the view's extent halved per level and rounded up. KEEP IN SYNC with
 // SdfWorldPackage.ReflectionDepthWordsBelow, by which the recorder clears the levels the pyramid pass gathers with atomics.
+//
+// Every texel also holds the plane its block's covered pixels lie on, if they lie on one: the plane's inverse forward depth
+// at the texel's centre and its change per render pixel along x and y (SdfReflectPlane), since a plane's inverse depth is
+// affine in screen position. A ray's inverse depth and its screen position are both linear in the share of its segment,
+// so its gap to a plane is too, and a ray in front of a texel's plane where it enters the texel and where it leaves passes
+// in front of the whole block: a march skips a floor or a wall it runs along, which the nearest depth alone, a floor's near
+// edge, never lets it pass. After every level's depth come the planes of the levels above the group's, which the pyramid
+// pass gathers with atomics into the range the recorder clears (SdfWorldPackage.ReflectionDepthGathered),
+// SDF_REFLECTION_GATHERED_PLANE_WORDS a texel: a word of the children seen (bit 0 one with covered pixels on no one plane,
+// bit 1 one on a plane), then the ordered keys of the greatest centre and slopes of its planar children taken about the
+// texel's centre, then the complements of the least ones' (sdfReflectOrderedKey). The planes of levels one to the group's
+// level follow, SDF_REFLECTION_PLANE_WORDS a texel, written whole: zero at the centre where the block holds no one plane.
 #ifndef FRAME_SDF_REFLECTION_DEPTH_HLSLI
 #define FRAME_SDF_REFLECTION_DEPTH_HLSLI
 #include "../field/sdf-component.hlsli"
@@ -40,10 +52,91 @@ uint sdfReflectDepthBase(uint2 dims, uint level) {
     }
     return base;
 }
-// Whether a buffer of `words` words holds every level: the pyramid pass of a fragment that does not reflect binds a
-// dummy, and writes no level.
+#if (SDF_REFLECTION_PLANE_WORDS != 3) || (SDF_REFLECTION_GATHERED_PLANE_WORDS != 7)
+#error A texel's plane is its centre's inverse depth and its two slopes (SdfReflectPlane); a gathered one their ranges and a word of the children seen.
+#endif
+
+// The first word of a gathered level's planes, from one past the group's level to one past the last level.
+uint sdfReflectGatheredPlaneBase(uint2 dims, uint level) {
+    uint depths = sdfReflectDepthBase(dims, (SDF_REFLECTION_DEPTH_LEVELS + 1u));
+
+    return (depths + (SDF_REFLECTION_GATHERED_PLANE_WORDS * (sdfReflectDepthBase(dims, level) - sdfReflectDepthBase(dims, (SDF_REFLECTION_DEPTH_GROUP_LEVEL + 1u)))));
+}
+// The first word of a whole level's planes, from level one to one past the group's level.
+uint sdfReflectPlaneBase(uint2 dims, uint level) {
+    return (sdfReflectGatheredPlaneBase(dims, (SDF_REFLECTION_DEPTH_LEVELS + 1u)) + (SDF_REFLECTION_PLANE_WORDS * sdfReflectDepthBase(dims, level)));
+}
+// Whether a buffer of `words` words holds every level and its planes: the pyramid pass of a fragment that does not reflect
+// binds a dummy, and writes no level.
 bool sdfReflectDepthHeld(uint2 dims, uint words) {
-    return (sdfReflectDepthBase(dims, (SDF_REFLECTION_DEPTH_LEVELS + 1u)) <= words);
+    return (sdfReflectPlaneBase(dims, (SDF_REFLECTION_DEPTH_GROUP_LEVEL + 1u)) <= words);
+}
+// The index of a level's texel in its level, row-major.
+uint sdfReflectTexelIndex(uint2 dims, uint level, uint2 texel) {
+    return ((texel.y * sdfMeshPyramidExtent(dims, level).x) + texel.x);
+}
+
+// A texel's plane: the inverse forward depth at the texel's centre and its change per render pixel along x and y. A
+// centre of zero holds no plane.
+struct SdfReflectPlane {
+    float centre;
+    float2 slope;
+};
+// How far a block's pixels may lie off the plane taken for it, as a share of the plane's inverse depth: the mesh target's
+// depth carries float rounding, which a plane's fit must not refuse, while a march takes no plane whose error passes it.
+static const float SdfReflectPlaneTolerance = 2.0e-4;
+
+// A texel's centre in render pixels, on the grid of the pixels' centres, where the march's positions lie.
+float2 sdfReflectTexelCentre(uint level, uint2 texel) {
+    return float2(texel << level) + (0.5 * float(1u << level));
+}
+// The plane's inverse depth at a render position.
+float sdfReflectPlaneAt(SdfReflectPlane plane, float2 centre, float2 position) {
+    return (plane.centre + dot(plane.slope, (position - centre)));
+}
+// A float's key whose unsigned order is the float's order, so an atomic maximum of keys is the maximum of the values.
+uint sdfReflectOrderedKey(float value) {
+    uint bits = asuint(value);
+
+    return (((bits & 0x80000000u) != 0u) ? ~bits : (bits | 0x80000000u));
+}
+float sdfReflectOrderedValue(uint key) {
+    return asfloat(((key & 0x80000000u) != 0u) ? (key & 0x7FFFFFFFu) : ~key);
+}
+// A gathered texel's plane from its words: the middle of its planar children's ranges, where every child it holds with
+// covered pixels lies on a plane and the ranges keep each point of the block within the tolerance of that middle; none
+// otherwise.
+SdfReflectPlane sdfReflectGatheredPlane(uint seen, uint3 greatest, uint3 least, uint level) {
+    float3 high = float3(sdfReflectOrderedValue(greatest.x), sdfReflectOrderedValue(greatest.y), sdfReflectOrderedValue(greatest.z));
+    float3 low = float3(sdfReflectOrderedValue(~least.x), sdfReflectOrderedValue(~least.y), sdfReflectOrderedValue(~least.z));
+    SdfReflectPlane plane;
+
+    plane.centre = (0.5 * (high.x + low.x));
+    plane.slope = (0.5 * (high.yz + low.yz));
+
+    float spread = (0.5 * ((high.x - low.x) + (((high.y - low.y) + (high.z - low.z)) * (0.5 * float(1u << level)))));
+
+    plane.centre = (((seen == 2u) && (plane.centre > 0.0) && (spread <= (SdfReflectPlaneTolerance * plane.centre))) ? plane.centre : 0.0);
+    return plane;
+}
+// A texel's plane as the march reads it, whole or gathered by its level.
+SdfReflectPlane sdfReflectPlaneOf(uint2 dims, uint level, uint2 texel) {
+    uint index = sdfReflectTexelIndex(dims, level, texel);
+
+    if (level > SDF_REFLECTION_DEPTH_GROUP_LEVEL) {
+        uint word = (sdfReflectGatheredPlaneBase(dims, level) + (SDF_REFLECTION_GATHERED_PLANE_WORDS * index));
+
+        return sdfReflectGatheredPlane(sdfReflectionDepth[word],
+            uint3(sdfReflectionDepth[word + 1u], sdfReflectionDepth[word + 2u], sdfReflectionDepth[word + 3u]),
+            uint3(sdfReflectionDepth[word + 4u], sdfReflectionDepth[word + 5u], sdfReflectionDepth[word + 6u]), level);
+    }
+
+    uint word = (sdfReflectPlaneBase(dims, level) + (SDF_REFLECTION_PLANE_WORDS * index));
+    SdfReflectPlane plane;
+
+    plane.centre = asfloat(sdfReflectionDepth[word]);
+    plane.slope = float2(asfloat(sdfReflectionDepth[word + 1u]), asfloat(sdfReflectionDepth[word + 2u]));
+    return plane;
 }
 // The bases of levels one to eight, in two vectors, from which a march reads a level's base at each step
 // (sdfReflectDepthBaseOf) rather than summing the levels below it.

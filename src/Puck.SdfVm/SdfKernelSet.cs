@@ -66,6 +66,11 @@ public sealed class SdfKernelSet {
         path3: "Shaders",
         path4: "Sdf"
     );
+    /// <summary>Returns the kernel tree a source checkout carries, whose build writes the bytecode in place beside the
+    /// sources.</summary>
+    /// <param name="checkout">The checkout's root directory.</param>
+    /// <returns>The checkout's <c>src/Puck.SdfVm/Assets/Shaders/Sdf</c>.</returns>
+    public static string SourceTree(string checkout) => Path.Combine(checkout, "src", "Puck.SdfVm", "Assets", "Shaders", "Sdf");
     /// <summary>The standard deploy location of the pass entry points' bytecode, the deployed tree's passes directory
     /// (<see cref="PassesDirectory(string)"/>) — <see cref="Load(ShaderTarget)"/>'s default directory, exposed for callers that
     /// load an individual stage directly (the mesh raster pass's stages, the shared <c>fullscreen.vert</c> vertex stage a

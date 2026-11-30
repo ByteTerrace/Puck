@@ -344,7 +344,7 @@ read again is refilled and republished whole.
   after the finer levels' in one table, each described by a
   `meshIrradianceLevels` row (first cell, packed dims, ten bits each) and a
   `meshIrradianceSpacings` row (xyz spacing, zero until the level first
-  publishes); `meshIrradianceVolume` is the enabled flag. Each level publishes
+  publishes). Each level publishes
   as soon as its first slots land. Slots carry all three signed world-cell coordinates. Every rule that sizes
   by spacing takes the vector: `Lattice`, `Beyond` and
   `sdfMeshIrradianceBeyond` divide per axis, `SurfaceReachOf` is 1.5 cell
@@ -732,7 +732,7 @@ read again is refilled and republished whole.
   `fresh` read answers only from a row asked after the view's cut revision.
   The device meters only once it holds the volume's scene, which uploads after the
   scene is built and shares the background upload budget with the mesh region's
-  landing (the debug world's scene is hundreds of megabytes), so it answers seconds
+  landing (a large world's scene is hundreds of megabytes), so it answers seconds
   into a boot. Until the device first answers, and for a view with no sample of its
   own, `TrySampleCamera` takes the CPU trace above on the built scene
   (`TryTraceCamera`), so a view's open sky is known from the build on. A view's air
@@ -913,7 +913,11 @@ retired renderer and are not live verification scenes.
 
 ## Debug-world corner and boundary checks
 
-Use a fixed camera for comparisons so chase collision cannot change the view.
+These read the debug world's test room and hall, which no agent boots while
+the gallery is the focus (AGENTS.md); they wait until the owner restores
+debug-world validation, and a lane asks for them only as a verification
+request. Use a fixed camera for comparisons so chase collision cannot change
+the view.
 Each row gives `body.pose` arguments, then `view.override camera look` arguments
 (eye and target). Capture settled `indirect` and `off` views at each location.
 
@@ -947,8 +951,8 @@ Read `gpu-rays`, `gpu-trace-nanoseconds`, `gpu-relight-nanoseconds`, selection
 and meter counters beside the main residency's done lines. Trace timestamps
 include upload and readback; the ray count includes placement trial rounds.
 Compare deltas over a matching workload, not startup totals from different
-camera histories. Repeat on a quiet machine; a reading beside other CPU work
-is not a backend speed comparison. GPU execution time alone does not establish
+camera histories. Timing is the lead's quiet-window reading; one beside other
+CPU work is not a backend speed comparison. GPU execution time alone does not establish
 the full trace/relight wall cost or the lockstep frame target.
 
 Read `world.exposure` in the hall. Double the outer-wall camera's distance,
@@ -962,8 +966,13 @@ roof admitted through the rays that graze past the roof's edge, which depth visi
 
 ## Lighting-switch convergence checks
 
+These poses stand in the debug world's caldera and auction, which no agent
+boots while the gallery is the focus (AGENTS.md); they wait until the owner
+restores debug-world validation, and a lane asks for them only as a
+verification request.
+
 How fast the main volume catches up with a lighting change is read from probe
-ages, not from stills. Boot `worlds/debug` windowed, and once
+ages, not from stills. In the debug world, windowed, once
 `world.wait bakes` settles hold the day at noon
 (`world.row.set state day advance {"perSecondNumerator":0,"perSecondDenominator":1}`,
 `world.state.cell.set day $value 0.5`) and pose body 0 at `0 0.02 -10`. Wait
@@ -986,7 +995,11 @@ builds in back-to-back runs with the same script.
 
 ## Gallery isolation checks
 
-Turn `gallery.lights.all on` and leave the blinds down. Additional fixed
+These run on `worlds/debug/gallery-root.puck`, which stands the gallery at the
+same `galleryFrame` as the debug world, so the poses below hold there; a lane
+asks for them as a verification request. Light every level
+(`gallery.lights <level> on` for levels 0 to 3; `gallery.lights.all` is a
+debug-world control) and leave the blinds down. Additional fixed
 `view.override camera look` poses are:
 
 | Exhibit | Body pose | Camera look |

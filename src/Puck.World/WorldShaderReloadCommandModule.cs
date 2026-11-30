@@ -16,8 +16,23 @@ namespace Puck.World;
 /// <param name="binder">The screen binder whose every residency a reload reaches, the world's own and each view's.</param>
 /// <param name="compiler">The World's shader compiler, whose toolchain a carried kernel source compiles with.</param>
 /// <param name="iterations">The edit-loop clock each reload begins a loop on.</param>
-internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProbe, WorldScreenBinder binder, ShaderCompiler compiler, WorldIterationClock iterations) : ICommandModule {
+/// <param name="source">The world's document origin, whose checkout (when it runs from one) holds the kernel tree a reload
+/// with no argument reads.</param>
+internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProbe, WorldScreenBinder binder, ShaderCompiler compiler, WorldIterationClock iterations, WorldDefinitionSource source) : ICommandModule {
     private static readonly CommandForms WorldShadersReloadForms = CommandForms.Of(verb: "world.shaders.reload", "[tree]");
+
+    // The kernel tree of the checkout the World's document lives in (the one the source watch reads), or null when the
+    // World runs from no checkout or the checkout carries no kernel tree, as a player's install does. A composition's
+    // document is staged outside the checkout, so its saved-document sidecar, which sits beside the source, names it too.
+    private string? CheckoutKernelTree() {
+        foreach (var path in (string?[])[source.SourcePath, source.CompositionOrigin?.SavedDocument]) {
+            if ((path is not null) && (WorldBuildCurrency.CheckoutOf(path: path) is { } checkout) && Directory.Exists(path: SdfKernelSet.SourceTree(checkout: checkout))) {
+                return SdfKernelSet.SourceTree(checkout: checkout);
+            }
+        }
+
+        return null;
+    }
 
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {
@@ -51,7 +66,7 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.shaders.reload",
-            description: $"Reloads SDF kernels on the next produced frame: {WorldShadersReloadForms.Spelling}. Reads the kernels the tree's passes directory carries and keeps the rest: a kernel's sdf-*.comp.hlsl source compiles to the running backend alone, through the per-user shader cache the build shares (an unchanged source is a cache hit), and a kernel carried only as bytecode loads as it stands. Defaults to the deployed Assets/Shaders/Sdf, which carries the build's bytecode and the sources it compiled (an unedited build's sources are cache hits); a source checkout names src/Puck.SdfVm/Assets/Shaders/Sdf, so editing a kernel and reloading is one step. Uses the current backend, and reaches every residency the presentation renders through (the world's own, each view's and each routed or infinity scene's), so a kernel edit shows in whichever world a view shows; residencies= counts them. Kernels install as they compile, quickest first, so a light kernel's change shows while a heavy kernel still compiles, and each installed batch prints '[shaders.reload: request=N installed pipelines=K]'. Replaces changed pipelines while retaining world state, GPU buffers and textures; a compile error (reported with its file and line), a failed load or pipeline build, or kernels that do not read this host's interface (compiled against another SDF instruction set, or binding what the host does not place there), keeps the kernels installed before it; DXIL kernels are checked through the dxcompiler beside dxc. The request completes off the frame thread and reports its outcome on stderr ('[shaders.reload: request=N applied|unchanged|failed ...]'); a text session's later lines wait for it, a session that settles its results (an operator attachment's call) answers with the outcome in world.shaders.status's form, and world.shaders.status reports it too. Binding/ABI changes require a host rebuild; child engines and overlay/postprocess shaders are outside this command.",
+            description: $"Reloads SDF kernels on the next produced frame: {WorldShadersReloadForms.Spelling}. Reads the kernels the tree's passes directory carries and keeps the rest: a kernel's sdf-*.comp.hlsl source compiles to the running backend alone, through the per-user shader cache the build shares (an unchanged source is a cache hit), and a kernel carried only as bytecode loads as it stands. With no argument it reads the kernel tree of the checkout the World's document lives in (src/Puck.SdfVm/Assets/Shaders/Sdf there), so editing a kernel and reloading is one step; a World with no such checkout (a player's install) reads the deployed Assets/Shaders/Sdf, which carries the build's bytecode and the sources it compiled (an unedited build's sources are cache hits). An argument names another tree. The answer's directory= names the passes directory it read. Uses the current backend, and reaches every residency the presentation renders through (the world's own, each view's and each routed or infinity scene's), so a kernel edit shows in whichever world a view shows; residencies= counts them. Kernels install as they compile, quickest first, so a light kernel's change shows while a heavy kernel still compiles, and each installed batch prints '[shaders.reload: request=N installed pipelines=K]'. Replaces changed pipelines while retaining world state, GPU buffers and textures; a compile error (reported with its file and line), a failed load or pipeline build, or kernels that do not read this host's interface (compiled against another SDF instruction set, or binding what the host does not place there), keeps the kernels installed before it; DXIL kernels are checked through the dxcompiler beside dxc. The request completes off the frame thread and reports its outcome on stderr ('[shaders.reload: request=N applied|unchanged|failed ...]'); a text session's later lines wait for it, a session that settles its results (an operator attachment's call) answers with the outcome in world.shaders.status's form, and world.shaders.status reports it too. Binding/ABI changes require a host rebuild; child engines and overlay/postprocess shaders are outside this command.",
             forms: WorldShadersReloadForms,
             handler: (context, args) => {
                 if (renderProbe.Residency is not { } node) {
@@ -62,7 +77,7 @@ internal sealed class WorldShaderReloadCommandModule(WorldRenderProbe renderProb
                         return CommandResult.Error(output: "[world.shaders.reload: another request is pending — world.shaders.status]");
                     }
                     var residencies = binder.RequestShaderReload(compiler: compiler, tree: ((args.Count == 0)
-                        ? null
+                        ? CheckoutKernelTree()
                         : args.Tail(start: 0)));
                     var status = node.ShaderReloadStatus;
                     var request = status.RequestId;

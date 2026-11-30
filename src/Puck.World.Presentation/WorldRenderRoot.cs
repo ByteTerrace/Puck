@@ -51,6 +51,7 @@ public static class WorldRenderRoot {
     /// <exception cref="InvalidOperationException">The document's instances do not form a set, or the runtime refused
     /// them.</exception>
     public static IRenderRoot Build(IServiceProvider sp, OverlayPackage? overlay) {
+        ProcessClock.Mark(name: "root-begin");
         var hostSettings = sp.GetRequiredService<WorldHostSettings>();
         var width = ((uint)hostSettings.Width);
         var height = ((uint)hostSettings.Height);
@@ -132,6 +133,7 @@ public static class WorldRenderRoot {
                 ScreenSources = binder,
             }
         );
+        ProcessClock.Mark(name: "residency");
         var packages = new RenderGraphPackageRecorders(regionCopy: sp.GetRequiredService<GpuRegionCopyPass>());
 
         // The world's views are sdf.world instances. A camera view renders its view of the world's frame, after the
@@ -225,6 +227,7 @@ public static class WorldRenderRoot {
             throw new InvalidOperationException(message: $"The document's render graph was refused: {refusal.Code}: {refusal.Message}");
         }
 
+        ProcessClock.Mark(name: "graph");
         binder.Runtime = runtime;
         // Only a settled capture pins the presented state to the completed tick; a presented one reads what the
         // display shows, interpolation included.
@@ -398,6 +401,7 @@ public static class WorldRenderRoot {
             root: () => runtime.NodeOf(instance: WorldViewGraphs.MainInstance)
         );
 
+        ProcessClock.Mark(name: "root");
         return new WorldPresentationRoot(root, client, () => frameSource.PinsPresentation, iterations, device, pipelines.RetiredBuilds, allowance);
     }
 

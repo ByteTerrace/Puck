@@ -18,13 +18,13 @@ the mechanism as it stands; this is the list a later step builds on.
   the refusal of an ink phase that reads no line input.
 - **One unit for width.** The pass block's `displayPixels` and the stamp's
   `surface.pixel`.
-- **The edge search.** Occlusion, crease, object and material distances and
-  the crease's cosine (`edge.depth`, `edge.crease`, `edge.object`,
-  `edge.material`, `edge.creaseCosine`), from seeds between neighbouring
-  pixels, in the views filter's group (`sdfViewsGatherFilter`,
-  `sdfViewsEdgesWord`); the object key on every draw
-  (`SdfMeshDraw.ObjectKey`); and the clip flag that keeps a portal's cut
-  unlined.
+- **The edge search.** Occlusion, crease, object and material distances,
+  the crease's cosine and the occlusion's clearance (`edge.depth`,
+  `edge.crease`, `edge.object`, `edge.material`, `edge.creaseCosine`,
+  `edge.depthGap`), from seeds between neighbouring pixels, in the views
+  filter's group (`sdfViewsGatherFilter`, `sdfViewsEdgesWord`); the edge key on
+  every draw (`SdfMeshDraw.EdgeKey`, `SdfMeshRecord.EdgeKeyWord`, carried in
+  `SdfVisibility`); and the clip flag that keeps a portal's cut unlined.
 - **The standard's ink.** `worlds/standard/ink.puck` (`ink`, `inkHatched`,
   `inked`, `hatched`, `standardInk`, `boldInk`), which `celMaterial` and
   `celHatched` lay over the band (`worlds/standard/styles.puck`). The gallery
@@ -37,8 +37,8 @@ the mechanism as it stands; this is the list a later step builds on.
 What authors still cannot do: ink the seam of a smooth blend or a part boundary
 inside one bake group; draw a level line at a true constant width on a form
 whose curvature differs along and across the view (the stamp holds the mean
-alone); taper a silhouette by the size of its depth step, or read a stroke's
-direction; ink glass or water; draw a line wider than the reach from a jump.
+alone); read a stroke's direction; ink glass or water; draw a line wider than
+the reach from a jump.
 
 The cel and toon vocabulary that remains in engine contracts
 (`ToonStyleDocument`, `PaletteToonSelectDocument`, `render.toon`, `SdfToon`,
@@ -102,10 +102,10 @@ program in the standard package.
 
 | The design said | Built | Why |
 |---|---|---|
-| The surface pass writes the object key, the part and the clip flag into a second new visibility-record word | The search reads the key and the clip flag from the hit's draw record (`SdfMeshRecord.ObjectKeyShift`, `ClipFlag`) as it gathers its tile, and the visibility record keeps its eight words | No part exists yet to write, and a draw's record is one cached read a tile entry. The word returns with the bake's part ([what the bake carries](#what-the-bake-carries)), since a part is per triangle |
-| Two more words in the filter record | One word: four distances in six bits each and the crease's cosine in eight (`sdfViewsEdgesPack`) | Nothing else is carried yet. A step that adds the depth gap or the direction widens it |
+| The surface pass writes the object key, the part and the clip flag into a second new visibility-record word | The surface pass packs the draw's edge key (`SdfMeshRecord.EdgeKeyWord`) and clip flag (`ClipFlag`) into spare bits of the visibility record's existing material and frame-slot words (`SdfVisibility`), while `SdfMeshRecord.ObjectKeyShift` keeps the whole object as one for field proximity | No part exists yet to write, and packing into the existing visibility words avoids reading draw records in the search. A per-triangle part returns with [what the bake carries](#what-the-bake-carries) |
+| Two more words in the filter record | One word: four distances in five bits each, the crease's cosine in six and the occlusion's clearance in six (`sdfViewsEdgesPack`) | Only `edge.direction` waits for a second word |
 | Each pixel finds its nearest seed by a search over the tile | Seeds are bit masks, one a class for each tile row and column, and a pixel's distance is a bit scan down its column and along each row it reaches | A fixed handful of scans a pixel in place of a compare with every neighbour, and the scan stops at an occlusion or an object boundary for free, which is what keeps each side's line on its own surface |
-| `edge.creaseAngle`, `edge.depthGap`, `edge.direction` | `edge.creaseCosine` alone | A program needed the crease's strength to choose and taper its folds, so the pass's own threshold is permissive (thirty degrees) and the look's is authored. The other two wait for a look that asks |
+| `edge.creaseAngle`, `edge.depthGap`, `edge.direction` | `edge.creaseCosine` and `edge.depthGap` | Programs needed both the fold's turn and the occlusion's clearance to taper shallow steps and creases smoothly without binary class pops; `edge.direction` waits for a look that asks |
 | On a rounded form `edge.depth` reports the nearer of the search's distance and the outline rule's | The search's alone | It needs `curvatureAlong` ([per-pixel scalars](#per-pixel-scalars)) |
 | An `edges` debug view | Not built | The check world's far row shows each class under the standard ink; the view is still wanted for a critic |
 | `world.shade phases` beside `world.toon` | Not built | It lands with the vocabulary's removal |
@@ -123,7 +123,7 @@ phase can know.
 | The world size of a display pixel | The unit of every width | The frame block, per view | `surface.pixel`, in metres | Built |
 | Curvature along a direction | Outline of a rounded form, terminator, ridges and valleys | The surface pass, from the hit triangle | The op `curvatureAlong(direction)` and `surface.curvatureSpread`, beside today's `surface.curvature` | To build |
 | The light's cosine and its line | Terminator, band edges, hatching in shade | The light phase | `light.cosine`, and the program's own `line` output | Built |
-| Occlusion | Silhouettes, one form in front of another | The neighbour pass | `edge.depth` | Built; `edge.depthGap` to build |
+| Occlusion | Silhouettes, one form in front of another | The neighbour pass | `edge.depth`, with `edge.depthGap` | Built |
 | Crease | A sharp fold in one surface | The neighbour pass | `edge.crease`, with `edge.creaseCosine` | Built |
 | Object boundary | Two creations, or two copies of one, touching | The neighbour pass, over the object key | `edge.object` | Built |
 | Part boundary | Two declared parts of one creation meeting at a hard seam | The bake places it on mesh edges, and the neighbour pass finds it | `edge.part` | To build |
@@ -200,10 +200,13 @@ describes. What a later step should know of its limits:
   ([the scallop question](#open-questions-and-who-owns-each)).
 - A feature thinner than a render pixel that no sample hits is absent. Within
   one class a weak edge nearer than a strong one is the one reported.
-- An occlusion is a point off the *nearer* surface's tangent plane by more than
-  a few pixel footprints. At a fold seen at a grazing angle the far face's
-  point can pass that test, and the fold then reads as an occlusion the nearer
-  face owns. A look that weighs the two classes very differently shows it.
+- An occlusion requires both rays' signed tangent-plane gaps to keep the farther
+  surface behind the nearer (`sdfViewsEdgeClearance`), with a convex rim's
+  ray-depth advance bounded by its silhouette (`cosine / curvature`). Across any
+  fold (convex or concave, at any grazing angle) the two planes cross within the
+  pixel step so the clearance is zero; shallow steps expose their clearance in
+  footprints (`edge.depthGap`) and retain contact classes below full clearance
+  so stroke width tapers without flipping across a pixel.
 - The reach is `SdfShadeOps.EdgeReach` render pixels, so a line from a jump is
   at most that wide on each side. A wider one needs the wide path below.
 

@@ -179,7 +179,6 @@ The queue, ranked by what limits the bars:
 4. **Constraint solvers follow-ups:** the knapsack counts its best choices and reads another back; what remains is the [assignment's alternative optimum and the compatibility plan's count](state-constraint-planner.md#counting-and-optimising-over-the-same-model), each with the check named there. The lab wing has no free bay left for another door: the assignment lab's stands on a pier between two bays, so another lab needs a second row or a wider wing.
 5. **Arithmetic in the right place,** from a review of current main: affine bounds in `RuleBounds` where repeated reads of one value correlate, and units of measure on live state slots and rule parameters, erased before the tick loop.
 6. **Tooling:** one observed case is the source watch: a World that watches its sources reloads an edit on its own, and an explicit `world.reload` after it answers "source unchanged", which is true but reads as a failure; the answer should name the loop (`world.iteration` #n) that already took the edit. `world.reload` reports "source unchanged" after some lab edits. A probe over the Moth lab's import closure (a numeric edit to each source, with the compile cache directory named as the World names it) found no edit that moved the composed document without moving the content pin `WorldReloadDoor` compares, so the cause is not in the compile or composition proofs (`CompileInputs`, `WorldCompileSession`, `WorldDefinitionFileSource.TryComposeChainBytes`). What it leaves: an edit to a file no compile reads (a comment, an unused `let`, a document the running World never started), a reload that reads another checkout's file than the one edited, or a file the loaded definition reads beside the document (machine content, voice sets) that the pin does not cover. The next occurrence should record the edited file and whether the importer's compile reads it.
-
 ### The gallery frame: where the next push starts
 
 The owner's direction for this push: no more incremental fixes; the next lead
@@ -222,9 +221,10 @@ off live (`gallery.module <name> off`) moves it by at most about 2 ms, so the
 cost is the pipeline's fixed per-pixel work, not content. The code sites, from
 reading the kernels: four passes re-read the full-resolution visibility buffer
 (surface writes it; views-filter loads a 16 by 16 tile per 8 by 8 group; views
-re-reads it per pixel; resolve loads a 13 by 13 tile); views walks the lights
+re-reads it per pixel; resolve loads a tile of 12 by 12); views walks the lights
 per pixel after a flat per-tile cull; resolve's 8-phase window and tile load
-dominate it, not its history taps (a 5-tap history measured no gain); glass
+dominated it, not its history taps (a 5-tap history measured no gain), and both
+are rebuilt ([reconstruction](frame-budget.md#reconstruction)), unread since; glass
 behind the nearest layer was the largest glass cost and is now shared with the
 nearest layer. The [frame budget](frame-budget.md) holds the design and steps
 this measures against. A fused views and filter pass measured slower (one heavy
@@ -248,7 +248,10 @@ form): no `[sdf.mesh-bake] start` line and no program build per swap
 count unchanged), `world.residency` `forms-handed` one more per swap, and frame
 times at the bar through the cycle. The cost to read beside it: the dormant
 forms' groups and bytes on `world.residency`'s forms line, and the rest pose
-the dormant forms write while the body moves.
+the dormant forms write while the body moves. To verify: a session that turns
+`world.render-scale auto` on keeps its view's storage at the native ceiling and
+prints no `[world.render] allocation-shrink` line unless the device pool is past
+its limit, with no GPU stall about 600 frames later.
 
 **Engine flaws seen this round, still open:** the gallery entrance's haze, the
 blocky reflection inside its doorway and a floating black blob seen through
@@ -301,7 +304,7 @@ Still open:
 
 ### The first lanes
 
-Subagents are not capped (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
+At most two Claude and two Antigravity lanes run at once on the lead machine (AGENTS.md, the owner's ruling). Four campaigns, started together in the first hour, one principal each, with
 the two milestones folded into them rather than queued behind them (the
 owner's ruling). How they run:
 
@@ -2323,6 +2326,43 @@ Next: fill the engine gaps first
    judge, which the tour's remaining reds and the Moth's shin groups share
    (below).
 
+- [high] **A hard-union crease between two curved shapes of one group contours
+  as a row of teeth, one a cell**, and this is what draws the Moth's pauldron
+  lips as a ragged, dashed seam. Her right pauldron's stored mesh (one group,
+  the three tiers in a plain union) has its worst audit clusters on the
+  cap/mid and mid/low creases (faces turned up to 173 degrees from the field,
+  13 folds, 13 flipped, 108 slivers), and the stretch of the cap's lip where
+  the lab's close capture draws its ink line in light dashes is the stretch
+  those clusters cover, with the line clean beside it. The teeth are at level
+  zero and grow with the collapse levels a close view draws (face normal p99
+  18.6 degrees at level 0, 41 at level 1, 53 at level 2). The cause is the
+  crease placement in `SdfDualContouring.Place`: a cell that sees both faces
+  puts its vertex on the crease only where every crossing's tangent plane
+  passes within `FeatureResidual` (a hundredth of a cell) of the point they
+  meet at, and a curved face's own planes miss it by the face's sag across
+  the cell (0.02 to 0.05 of a cell on the tiers, at 2 to 3.4 mm cells), so
+  the test passes in one cell and fails in the next; where it passes, the
+  meeting point can lie past `FeatureReach` (half a cell) and clamps; and a
+  concave crease is never handed to the cell that holds it (`ConvexCrease`).
+  A vertex left off the crease is then moved onto one face by the field
+  check, so the crease alternates between vertices on it and beside it.
+  Reproduce with two superellipsoids in one creation, `[0.238, 1.505, 0]`
+  turned 12 degrees about z, scale `[0.104, 0.064, 0.108]`, exponent 2.05,
+  and `[0.258, 1.452, 0]` turned 18 degrees, scale `[0.108, 0.054, 0.112]`,
+  exponent 2.15: `puck mesh preview --shading flat` along the crease shows the
+  teeth (CPU audit: 2 folds, 4 flipped, 117 slivers). Three placement changes
+  each failed over the Moth's 59 groups, CPU audit, against the base's 874
+  folds, 1057 flipped, 6042 slivers and 8164 faces over threshold: handing a
+  concave crease off as a convex one is (920, 1091, 5918, 8379); a residual of
+  a twentieth of a cell for every cell (999, 1113, 6719, 8183); the same only
+  for cells that see a crease (896, 1065, 5833, 7877). None clears the
+  reproduction's teeth, so the next rule is not a threshold: a crease vertex
+  placed from each face's planes as a curved patch (the point on both faces'
+  fitted surfaces, not their tangent planes' meeting point), or the union's
+  operands drawn as meshes of their own where they cross transversally, so the
+  depth test makes the crease exact. Check: the reproduction's flat preview and
+  its folds and flips, then `puck mesh audit --group pauldronCap-right` on a
+  device store (the CPU's crease normals differ from the device's, above).
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre
   axis requested at 0.1 mm. The cell count saturates to `int.MaxValue` and
   adding the final endpoint wraps. Check dimensions and their product before
@@ -2636,12 +2676,11 @@ check; this packet holds the defects beside it.
   memory at once on the RTX 2060 at the High tier. Stage the snapshot from the
   volume words under a hold of `m_blocks` instead of a copy, and size the
   staging by chunks.
-- [medium] The temporal resolve's window (`historyWindow`,
-  `SdfWorldPackage.HistoryWindowWords` words an output pixel, about 207 MB at
+- [low] The temporal resolve's window (`historyWindow`,
+  `SdfWorldPackage.HistoryWindowWords` words an output pixel, about 75 MB at
   1920 by 1080) follows the display and not the device's table, so the RTX
-  2060 holds what the RTX 4070 holds a pixel. A shorter period or narrower
-  words on that card is a reconstruction choice for its table, which the frame
-  budget owns.
+  2060 holds what the RTX 4070 holds a pixel. A shorter period on that card is
+  a reconstruction choice for its table, which the frame budget owns.
 - [low] A mesh region's staging is named for its own owner
   (`SdfResidencySelector.RegionStagingOwner`) and states no class, so a flush
   that stages more than the pool has room for is admitted past the limit and
@@ -3354,12 +3393,6 @@ and the standard's ink are built ([what is built](ink.md#what-is-built)).
   alone: a federated world a seat has crossed into (the city) keeps its
   kernels and its documents, so its look cannot be iterated without a
   restart. Found styling the city's ink.
-- [medium] A fold seen at a grazing angle can read as an occlusion
-  ([the neighbour pass](ink.md#the-neighbour-pass)): the two classes are told
-  apart by the nearer surface's tangent plane alone. A look that weighs
-  silhouettes and creases very differently shows a line that changes weight
-  along such a fold.
-
 - [low] The material cut now shares the contour's crease threshold. A chamfer
   whose faces meet between that threshold and the old one has not been looked
   at since; capture one material seam there.
@@ -3374,15 +3407,17 @@ item 1).
   Direct3D 12. Over 25 presented frames of a still part of the hall at 1280
   by 900, no pixel's luma ranged past two levels of 255 at render scale 1,
   and at render scale 0.75 at most 21 pixels a frame changed, by under one
-  level. The burst that showed it predates passes standing on their motion
-  scopes. A capture's changed-pixel counts include every moving body in
+  level. A capture's changed-pixel counts include every moving body in
   frame (the Moth's idle, the companion's hover, the grass), which reads as
-  a shimmer of half a percent of the frame: judge the still region alone. If
-  Vulkan or the bar's size shows it, the fix is the reconstruction's, not a
-  filter over it ([rendering P15](rendering.md#p15--temporal-reconstruction)):
-  a jitter period that follows the render scale, and history clipped by
-  variance where a min and max box rejects it on every phase. The press's
-  shaken words smear because moving glyphs are averaged by the history
+  a shimmer of half a percent of the frame: judge the still region alone. The
+  stationary window now keeps one colour word a phase with exact coverage, and
+  the feature memory, which cycled on the period, is gone
+  ([reconstruction](frame-budget.md#reconstruction)); a still pixel under
+  steady light shows the same bits every frame. What can still cycle is a pixel
+  that keeps restarting its window (a receiver the validation flips between
+  phases), which shows the clipped resolve; a burst of a still view on both
+  backends at 2,560 by 1,440 says whether any remain. The press's shaken words
+  smear because moving glyphs are averaged by the history
   ([the press](../game/press.md#what-it-does-not-do-yet)), which is its own
   item whatever the still view does.
 

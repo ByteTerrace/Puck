@@ -209,11 +209,10 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   one is (below), and the field correction moves no vertex along a gradient its
   own triangles face away from (below). The interpolated normal (`TryNormal`)
   still reads such gradients at a seam, which shades a cell-wide band beside a
-  concave crease where a layer thinner than the cell meets its neighbour (the
-  strips under `hall-floor-3`). Rewriting sub-cell gap samples as inside, or
-  leaving seam-pointing corners out of the interpolated normal, opens holes
-  (open edges) across the debug world's store-wide audit wherever it helps a
-  seam, so the contour does neither: a seam's residue is fixed in the shape
+  concave crease where a layer thinner than the cell meets its neighbour.
+  Rewriting sub-cell gap samples as inside, or leaving seam-pointing corners
+  out of the interpolated normal, opens holes (open edges) across a store-wide
+  audit wherever it helps a seam, so the contour does neither: a seam's residue is fixed in the shape
   language (sharp boxes) or the lattice, not patched in the contour.
   Refining every cell instead (5 mm across the Moth) bakes about 8 M triangles
   in 20 s. The fine-sample budget (`MaxFineSamples`) measures the cells the
@@ -282,7 +281,15 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   vertex moves onto it; clamped instead, a diagonal or curved crease loses its
   vertices in a row of notches. The cell that hands it over keeps its vertex on
   its crossings' side of the crease (`BesideCrease`), or the quads it shares
-  with the crease vertex fold. A feature takes its crossings' normals, each quad
+  with the crease vertex fold. Two cases stay unsolved and make a hard union of
+  two curved shapes contour its crease as teeth, one a cell (the Moth's
+  pauldron tiers): a concave crease is never handed off (`ConvexCrease`), and
+  a cell whose curved faces' planes miss their meeting point by more than
+  `FeatureResidual` (their sag across the cell does) is no feature, so the
+  crease alternates between vertices on it and beside it. Handing a concave
+  crease off as a convex one, and loosening the residual everywhere or for
+  crease cells only, each measured worse over the Moth's groups and left the
+  teeth ([open](../../../../docs/plans/open-items.md#bake-detail)). A feature takes its crossings' normals, each quad
   splits along the diagonal that faces out as its lattice edge says (next
   bullet) and, where both do, the one that turns least from its non-crease
   corners' normals, chosen again after the final field correction moves
@@ -445,13 +452,13 @@ laws exercise that boundary.
   whose shapes stand hundreds of metres out (a valley wall sector) then bakes
   empty on every backend and in `puck mesh audit --cpu` alike, and its entry in
   the done line's `empty=[...]` says `bound clamped to the far distance`. A
-  scratch world cut from the debug world keeps the debug world's
+  scratch world cut from a larger one keeps that world's
   `render.farDistance`, or its far terrain is no evidence about the bake.
 - **A static copy is one group.** Its shapes bake as their union
   (`SdfInstanceRange.BakesWithPrevious`) on a cubic lattice past the per-axis
   cap with per-shape refinement regions (`SdfMeshPathBake.UnionFinal`); its
-  serial contour of about a million samples is the bake's long pole on the
-  debug world, so the plan lists unions first, which decides only among groups
+  serial contour of about a million samples is the bake's long pole on a
+  large world, so the plan lists unions first, which decides only among groups
   the demand points rank alike.
 - **Work goes near-first** ([residency](../../../../docs/decisions/residency.md)).
   `SdfMeshDemand` holds the eye of every view of the residency's latest frame
@@ -483,7 +490,7 @@ laws exercise that boundary.
   queues every residency's work on one pool of a worker a processor: the
   lattice answers (decoding a readback and narrowing a group) first, in arrival
   order, then the stages by group priority. A pool per residency oversubscribes
-  the processors three times over on the debug world, and workers below normal
+  the processors several times over, and workers below normal
   priority lose them to the irradiance trace and the machines, more than doubling a
   cold bake. The workers are threads of the pool's own at normal priority, below
   the frame's and the ticks' fork workers (`JobPool.WorkerPriority`)
@@ -946,11 +953,10 @@ laws exercise that boundary.
 - **A tall union misses thin layers.** One static creation holding stacked
   floors bakes as one union whose lattice is sized by its height, so a 0.3 m
   slab between two samples never crosses and is dropped while it still
-  collides. Give each storey's floor its own prototype and placement
-  (`worlds/debug/gallery/gallery.puck`), so each is a flat group. Trim set into a large
-  union is the same case: the hall's walls bake at 15 cm, so the cassettes at
-  their window heads, set 2 cm and 5 cm back from the wall's faces, are a row
-  per level and face of their own (`hall-cassettes-*`), each baking at 5 cm.
+  collides. Give each storey's floor its own prototype and placement, so each
+  is a flat group. Trim set into a large union is the same case: trim set a
+  few centimetres back from a wall that bakes at a coarse cell is a row of its
+  own, baking at its own detail.
 - **Text bakes over its glyphs' box, without the coarse search.** An instance
   holding text alone is fitted (`SdfInstanceRange.Fitted`): the builder
   unions each glyph cell's box as `SdfProgramBuilder.Text` emits it and
@@ -1017,15 +1023,13 @@ laws exercise that boundary.
   lattice's alignment (the ground slab's lattice went from flat to cubic and
   its clean mesh to 1.3 M rippled triangles; a canvas or sign scored four times
   worse or better by where its faces fell), so a change here is measured by
-  `puck mesh audit --cpu` over the whole debug world against the previous
-  build's. The pair test is what keeps a 6 cm strip lying between sample rows
+  `puck mesh audit --cpu` over a whole gallery root
+  (`worlds/debug/gallery-root.puck`) against the previous build's. The pair test is what keeps a 6 cm strip lying between sample rows
   of a 1.8 m coarse cube in the box while its neighbour a row lands near is
   kept by the distance test (`SdfMeshPathBakeLawTests`, the plates law: four
   standalone 48 m strips); keeping samples within half a cell's diagonal
   instead fattens the converged box until the final lattice steps over the
-  plates and the group bakes nothing. `gallery/gallery.puck`'s strips ride each slab (`hallStrips`) as thin
-  trim of the solid they hang from, which also keeps a level's lit and dark
-  looks one geometry. The bake caps declared-detail refinement at eight cells
+  plates and the group bakes nothing. The bake caps declared-detail refinement at eight cells
   per coarse axis.
 - **A pooled blend group bakes as a union of its parts.** Its one instance
   declares a part a shape (`SdfInstanceRange.Parts`, `SdfInstancePart`): the
@@ -1141,10 +1145,10 @@ laws exercise that boundary.
   or renormals a vertex, or drops an outline vertex, changes pixels. What a
   retriangulated face does change is depth interpolation's rounding, so where it
   meets a separately baked mesh (a plinth's embossed label, a wall's window frame)
-  a pixel at the junction can take the other surface: five pixels in three
-  settled normals captures of the debug world. The merge leaves curved surfaces
-  alone (their vertex normals differ), so it removes about two fifths of the debug
-  world's triangles, and its polygons' triangles are long and thin where a face's
+  a pixel at the junction can take the other surface, a handful of pixels a
+  capture. The merge leaves curved surfaces alone (their vertex normals
+  differ), so it removes a large share of a built world's flat-faced
+  triangles, and its polygons' triangles are long and thin where a face's
   outline is dense: a consumer that bounds triangles by their boxes sees looser
   boxes than the lattice's quads gave, which the trace hierarchy answers by
   boxing such a triangle in pieces (below). The done line counts `merged=`
@@ -1248,7 +1252,7 @@ laws exercise that boundary.
   GPU-share budgets, each a rate of wall time and never a count a pump: a
   per-pump budget lands only as fast as frames come, and a window the
   compositor throttles to a few frames a second would take many times
-  longer to land the debug world's mesh region. Jobs take the meshes nearest the views first. A worker packs a job's
+  longer to land a large world's mesh region. Jobs take the meshes nearest the views first. A worker packs a job's
   words from the meshes' own arrays into a host-visible buffer of the landing's own before the job is taken
   (`SdfMeshRegionStore.TryTakePackedLanding`, one job packing while the one before it records), so the frame thread writes
   no mesh word; the job's recording gathers them into the region (`GpuRegion.TryOweGather`) in a landing slot of the
@@ -1436,7 +1440,7 @@ laws exercise that boundary.
   `((long)VertexWord) * sizeof(uint)`, `Contents` refuses past `int.MaxValue`
   bytes, and a piece of the host copy is read through `ContentsAt(offset,
   length)` (`SdfWorldTables.StageChangedDraws` reads only the draw records that way). Host writes
-  go to a buffer in pieces of at most 1 GiB. No run of the debug world reaches
+  go to a buffer in pieces of at most 1 GiB. No current world reaches
   2 GiB, so `GpuResidencyLawTests` holds a 3 GiB region written and flushed
   through buffers that record their writes, and `SdfWorldTablesUploadLawTests`
   holds the growth arithmetic past 2 GiB.
@@ -1444,16 +1448,16 @@ laws exercise that boundary.
   body adds one dynamic group a slot, so a body that starts wearing a large
   creation multiplies `groups=` and `dynamic=` in the `[sdf.mesh-bake] start`
   line. A `state.body` register selector whose case names the register's
-  initial value selects every body: the suit selector once dressed every chess
-  piece and the board cursor as the Moth, and the debug world planned 7,322
-  groups, 6,880 dynamic, in place of about 1,286 and 844. The validator refuses
+  initial value selects every body (a suit selector once dressed every chess
+  piece and the board cursor as the Moth, multiplying the planned groups
+  several times over). The validator refuses
   such a case (`WorldDefinitionValidator.ValidateRowSelector`); `body.rig <n>` names the creation a body wears.
 - **A group a later program drops before it lands is never stored,** so it bakes
   again on every boot. A boot whose second `[sdf.mesh-bake] start` line plans
   fewer groups than its first, and whose next boot's first start still reads
   `baking=` above zero, presented a document its first tick then changed. A
   placement's response mask is settled into the booting document
-  (`WorldStateSettlement.SettleResponses`), so the debug world's raised blinds
+  (`WorldStateSettlement.SettleResponses`), so a responding row's raised blinds
   never reach the first plan; look for another tick-one change (a rule, a deal)
   when the line comes back.
 - **The bake is background GPU work under a budget.** The residency's tables
@@ -1900,8 +1904,8 @@ laws exercise that boundary.
 - **Indirect light is the irradiance volume.** `SdfWorldResidency.IndirectTier`
   (the host lever, else the frame's tier) drives `SdfMeshIrradiance`, staged
   before the upload into the staged World table `sdfMeshIrradiance` and
-  described by the pass-block values `meshIrradianceVolume` and
-  `meshIrradianceLevels`. The probe layout, key, toroidal slot, normal bias and
+  described by the pass-block values `meshIrradianceLevels`,
+  `meshIrradianceSpacings` and `meshIrradianceGeometry`. The probe layout, key, toroidal slot, normal bias and
   probe weights are a sync pair between `SdfMeshIrradiance` (its CPU feedback
   read included) and `shade/sdf-mesh-irradiance.hlsli`, which only the views
   kernel compiles. The trace reads static mesh draws through
@@ -1915,9 +1919,8 @@ laws exercise that boundary.
   device, and `world.counters sdf.mesh-gi` counts builds. A triangle whose box's
   surface passes 64 times its area, a long thin one a merged polygon leaves,
   enters the hierarchy as up to 64 pieces each boxed tight, every piece naming
-  the one triangle: unsplit, the merged debug world's trace took 10.6 CPU seconds
-  a sweep where the unmerged took 6.9, and split it takes 7.3, with the same
-  hits. The
+  the one triangle: unsplit, the merged triangles made the trace slower than the
+  unmerged mesh's, and split they cost about what it did, with the same hits. The
   [handbook](../../../../docs/rendering/sdf/handbook/lighting-and-shading.md#the-mesh-paths-irradiance-volume)
   owns the technique and its limits.
 

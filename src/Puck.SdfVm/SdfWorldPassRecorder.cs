@@ -836,11 +836,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     };
 
                     if (m_writesReflectionDepth) {
-                        // The levels above a group's own start from zero, the nearest of nothing, before any group gathers
-                        // into them (sdf-mesh-pyramid.comp.hlsl).
+                        // The levels above a group's own and their planes start from zero, the nearest of nothing and no
+                        // child, before any group gathers into them (sdf-mesh-pyramid.comp.hlsl).
                         var depth = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ReflectionDepthWritten)].Buffer!;
-                        var first = SdfWorldPackage.ReflectionDepthWordsBelow(width: recording.Width, height: recording.Height, level: (SdfWorldPackage.ReflectionDepthGroupLevel + 1));
-                        var end = SdfWorldPackage.ReflectionDepthWordsBelow(width: recording.Width, height: recording.Height, level: (SdfWorldPackage.ReflectionDepthLevels + 1));
+                        var (first, end) = SdfWorldPackage.ReflectionDepthGathered(width: recording.Width, height: recording.Height);
 
                         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: depth.BufferHandle,
                             sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,

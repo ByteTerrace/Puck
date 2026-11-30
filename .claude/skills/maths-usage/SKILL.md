@@ -5,11 +5,6 @@ description: "Picks Puck.Maths primitives and determinism rules: FixedQ4816, Fix
 
 # Puck.Maths: choose, obey, verify
 
-During the refactoring campaign, AGENTS.md suspends this skill's blanket test,
-coverage and gate requirements. An explicit brief's verification still applies;
-exact rejection and continuation laws are useful where a running world cannot
-reliably reach the inputs.
-
 Puck.Maths is the deterministic numerics library for values a simulation
 advances, compares, hashes, snapshots or replays: the same inputs give the same
 bits on every machine, backend and run. Presentation-only floats, shaders,
@@ -167,29 +162,33 @@ interval exploration are out of scope (the owner's ruling,
 ## Verify
 
 Build the test project (`dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj
--c Release -nodeReuse:false`). Running the suite is optional while the campaign
-lifts test requirements; where a change needs the evidence, it takes about half a
-minute:
+-c Release -nodeReuse:false`). AGENTS.md lifts test requirements for the
+campaign, and only the lead runs a suite: a lane runs a filtered law when its
+brief names one and otherwise files the run as a verification request, and the
+lead runs the whole project and the opt-in tiers in its batch pass. A law run
+is the cheap way to see an exact rule hold where a running world cannot
+reliably reach the inputs:
 
 ```text
+dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build --explicit on --filter-display-name '<law-id>*'
 dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build
 ```
 
 Pass `-nodeReuse:false` to the build step only
-([verification](../verification/SKILL.md#build-before-you-test)). The run is
-the Default tier. A rounding change or a new value
-kernel can also use Deep (`--explicit on --filter-trait tier=Deep`). Exhaustive
-takes tens of minutes: run it only when the member's waiver or the coverage
-law declaration names it as the gate of record, and narrow it to one law with
-`--explicit on --filter-display-name '<law-id>*'`. No tier measures time;
-`puck bench` does. Report the exact commands you ran and where any failure came
-from.
+([verification](../verification/SKILL.md#build-before-you-test)). The first
+line runs one law; the plain run is the Default tier. A rounding change or a
+new value kernel can also ask for Deep (`--explicit on --filter-trait tier=Deep`).
+Exhaustive is long: ask for it only when the member's waiver or law declaration
+names it as the gate of record, narrowed to one law. No tier measures time;
+`puck bench` does, in the lead's quiet window. Report the exact commands run
+or requested and where any failure came from.
 
-A new public Maths member carries its classification (a law case or a
-precise waiver) in the same change; the 100% line-coverage target is suspended
-for the campaign. Authoring the case and waiver belongs to
-[`maths-laws`](../maths-laws/SKILL.md). The owner rules out recorded Maths
-registers and coverage ratchets; completeness is checked from the current declarations.
+A new public Maths member is classified (a law case or a precise waiver) when
+the change needs one, in that change; nothing checks the whole public surface
+yet, so this is a convention, not a landing check. Authoring the case and waiver belongs to
+[`maths-laws`](../maths-laws/SKILL.md). No recorded Maths register or coverage
+ratchet exists to update (AGENTS.md, no recorded ledgers); completeness is
+checked from the current declarations.
 
 ## Route adjacent work
 

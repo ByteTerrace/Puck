@@ -188,6 +188,8 @@ internal static class PuckWorldLoader {
             return false;
         }
 
+        // The boot's report times the source's compile (served from the compile cache when warm) apart from its load.
+        Puck.Abstractions.ProcessClock.Mark(name: "source");
         if (compileFailure is not null) {
             source = null!;
             failure = ($"[world] definition refused: '{path}' does not compile:\n" +

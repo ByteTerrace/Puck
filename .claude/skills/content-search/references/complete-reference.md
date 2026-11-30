@@ -13,9 +13,9 @@ Read the relevant section when `SKILL.md` routes here.
 - [Shell escaping](#shell-escaping)
 - [Known limits](#known-limits-verified-honest)
 
-Content searches go through the **`search` verb** whenever its clean-checkout
-bootstrap is available. A host search facility is a disclosed degraded fallback
-only when neither documented .NET command can run. The search verb is a
+Content searches go through the **`search` verb** whenever the CLI copy
+`SKILL.md` describes can run. A host search facility is a disclosed degraded
+fallback only when it cannot. The search verb is a
 ripgrep-shaped interface over a
 non-backtracking symbolic-derivatives regex engine (credit:
 RE# in the repository's `ACKNOWLEDGMENTS.md`, referred to below as "the engine"):
@@ -114,7 +114,8 @@ the two verbs paired on one question — a text sweep plus a declaration invento
 **Overlapping paths are searched once (verified):** `search X src src/Puck.Maths`
 and `search X . .` enumerate each file a single time, so `-c` counts, `-l`
 listings, line output and the `-M` budget all see one entry per file however many
-roots cover it. Paths differing only in case are the same file here (Windows).
+roots cover it. Paths differing only in case count as one file: the walk
+compares them case-insensitively on every host.
 
 **Globs (verified):** the syntax is ONLY `**` (any), `*` (any-but-`/`), `?`
 (one non-`/`). rg-style brace sets `{cs,md}` and classes `[abc]` are LITERAL

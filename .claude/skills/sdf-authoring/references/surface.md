@@ -139,7 +139,7 @@ in every pattern cell; use a few parented paints for sparse, placed scuffs
 instead of increasing that all-over pattern.
 
 A weathering that names no `lane` reads lane 0
-(`PaletteLayersDocument`'s weathering default), so a look whose lane 0 rises for
+(`PaletteWeatheringDocument`'s default), so a look whose lane 0 rises for
 anything else (a glow, a flap) wears every such material toward fully weathered,
 which shows as speckled chips. Give a glow its own lane, or name each
 weathering's lane.
@@ -239,8 +239,9 @@ frames make the same local inset correct.
 
 Surface detail that is colour rather than form (a stripe, a trim, a mouth line,
 a panel) is a paint, never a sculpted copy proud of its plate: relief under the
-bake's cell (5 mm refined, 15 mm on smooth parts) frays into jagged steps and
-speckled material. `palette[].paints` holds up to `SdfAppearance.MaxPaintsPerMaterial` paints, each drawn over
+bake's cell (15 mm on flat faces, refined toward each shape's declared detail
+down to `WorldShapeDetail.FinestDetail`) frays into jagged steps and speckled
+material. `palette[].paints` holds up to `SdfAppearance.MaxPaintsPerMaterial` paints, each drawn over
 the one before on every surface of the slot. A paint is one primitive of the
 shape vocabulary placed like a shape; the surface takes `color` inside it, or,
 with a `stroke`, within the stroke of its surface, the edge antialiased over the
@@ -572,8 +573,11 @@ few facts from it:
   without drawing in the sky. Unequal half-extents make strip highlights.
 - `render.environment` carries nonnegative `ambient` and `reflection` gains,
   each defaulting to one; zero turns that contribution off.
-- At most 8 lights. A point light falls off as
-  `weight / (1 + (distance/radius)²)` and casts no shadow; an `anchor` lets a
+- Lights (`SdfLights`) grow without a fixed table cap (`SdfLightGrid`). A point
+  or spot light falls off as a windowed inverse square that reaches exactly zero
+  at its range; a static one is occluded by the irradiance volume's visibility
+  (up to `SdfMeshIrradianceProbe.TracedLights` nearest traced lights per probe),
+  a moving one lights through walls (`SdfLightKind.Point`). An `anchor` lets a
   light ride a body or a placement.
 - `render.tone` is absent (no curve) or a `WorldToneCurve` (`filmicTone` in
   `worlds/standard/tones.puck`). A palette hex is a display colour: an albedo of

@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh-bake' (sha256/a7cd6539f948c9e4f7fec604b7be09bd41baf54468aac40143e39af592336803). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh-bake' (sha256/5b074963a144477112a580e1eb74eb8e6f7cc3187948746e92b2d0c9524b87d1). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 #define PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 
@@ -149,7 +149,7 @@ struct SdfMeshBakePass {
     [[vk::offset(0)]] uint2 extent;
     [[vk::offset(8)]] uint instanceMaskWordCount;
     [[vk::offset(12)]] uint meshBakeCount;
-    [[vk::offset(16)]] float4 meshBakeLattices[960];
+    [[vk::offset(16)]] uint4 meshBakeLattices[960];
     [[vk::offset(15376)]] uint workCounterRow;
     [[vk::offset(15380)]] uint workCounterRowDetail;
 };

@@ -16,7 +16,7 @@ void CSMain(uint threadIndex : SV_GroupIndex, uint3 group : SV_GroupID) {
     uint instanceCount = sdfInstanceCountClamped();
     uint instanceOffset = sdfInstanceDirectoryOffset();
     int selector = (active ? asint(passGroup.meshBakeLattices[(lattice * SDF_MESH_BAKE_LATTICE_ROWS) + 1u].w) : 0);
-    uint run = (active ? max((asuint(passGroup.meshBakeLattices[(lattice * SDF_MESH_BAKE_LATTICE_ROWS) + 2u].w) >> 16u), 1u) : 1u);
+    uint run = (active ? max((passGroup.meshBakeLattices[(lattice * SDF_MESH_BAKE_LATTICE_ROWS) + 2u].w >> 16u), 1u) : 1u);
 
     if (active) {
         [loop]

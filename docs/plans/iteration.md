@@ -147,12 +147,20 @@ What the readings show:
   boot evicted its own; and every product's code identity walked its closure
   in every process. Each is fixed: compiles are keyed by the code the compiler
   reaches, the bound holds several builds' sets, and every code identity is
-  remembered for its build ([the decision](../decisions/engine-design.md#a-derived-product-is-a-cache-never-the-truth)).
+  remembered across builds by the module versions of the assemblies its walk
+  read ([the decision](../decisions/engine-design.md#a-derived-product-is-a-cache-never-the-truth)).
+  The World artifact `puck_world_start` boots is a new directory for every
+  source state, so `CodeIdentity` keys a record by its roots alone, not the
+  directory, and keeps the few most recent builds' records: a build that
+  carries the same assemblies (deterministic builds give an unchanged one the
+  same module version) reads the record another build walked, and only a
+  closure whose code changed walks again.
   Counted on headless boots over a private cache: a warm boot compiles none,
   and a rebuild after an edit to `Puck.SdfVm` or `Puck.Hosting` compiles none.
-  What remains before the first frame is the authority's build, the screen
-  sessions' destination instances, opened one at a time, and the renderer's
-  composition; their quiet split is owed.
+  The boot's `world.iteration` line names the rest of the start by phase
+  (`phases=`): the extensions, the source's compile and load, the services,
+  the wiring, the render root and the presenter, whose Direct3D 12 device
+  now comes up beside the wiring and the root rather than after the window.
 - **The session windows a colour edit seemed to rebuild were the nesting
   depth.** `world.row.set views nestingDepth 0` releases every session window
   (`WorldScreenBinder.ReconcileNesting`, under the reason `source changed`), and
@@ -244,9 +252,16 @@ not reach.
    settled scene replaces a stale one at once; one GPU budget is shared across
    residencies by their share of the display, and fills one allowance a frame
    rather than one a round trip through the queue; probe jobs are priced at
-   their mean; and a seen volume's first light takes the allowance an arriving
-   bake takes
+   their mean; and a seen volume's arrival, from its first scene to its first
+   convergence, takes the allowance an arriving bake takes (the GPU the frame
+   leaves idle) for all its work, not only the cells at its views' cameras
    ([the settle research's fixes](illumination/research-settle-time.md#the-ranked-fixes)).
+   Once the bake owes no opaque static mesh, a scene build starts at once
+   rather than an interval after the last, and a trace batch takes as many
+   probes as a relight batch: each batch is one round trip through the probe
+   service, so the trace's rate is probes per round trip. The boot's
+   `world.iteration` line splits its wait for `lit` by the settling term that
+   held (`lit-waits`), which names what the next cut is.
    Left: light reused across boots, so a boot over an unchanged scene starts
    from the last settled light instead of no bounce (the volume's traced hits
    live on the device, so this needs a read-back of the hits and the relit

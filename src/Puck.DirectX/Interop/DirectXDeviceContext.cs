@@ -55,6 +55,13 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     private DirectXVideoMemory? m_videoMemory;
     private ulong m_readingSerial;
     private bool m_broughtUp;
+    // Whether the current device and every object its bring-up creates stand: set last by the bring-up, under
+    // m_createGate, and cleared with them (ReleaseDeviceObjects). Invariant: no member reads the device's objects before
+    // the bring-up that creates them finished, whichever thread began it (Open, or a first use). Enforced by
+    // EnsureCreated, the one door to the device: it returns only once this is set, and a bring-up runs only under the
+    // gate.
+    private volatile bool m_created;
+    private readonly Lock m_createGate = new();
 
     /// <summary>Initializes a new instance that creates its device on the first hardware adapter at feature level
     /// 11.0.</summary>
@@ -274,7 +281,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// not requested or could not load.</summary>
     public bool HasDebugLayer => (0 != m_infoQueue);
     /// <inheritdoc />
-    public bool IsInitialized => (!m_disposed && (m_device is not null));
+    public bool IsInitialized => (!m_disposed && m_created);
     /// <inheritdoc />
     public DirectXPipelineLibrary? PipelineLibrary { get; private set; }
     /// <inheritdoc />
@@ -301,16 +308,30 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             SurfaceTransferFactory = new DirectXGpuSurfaceTransferFactory(deviceContext: this),
         }
     );
+    /// <inheritdoc />
+    /// <remarks>Direct3D 12 needs no surface to create its device, so the host's start calls this on a thread of its own
+    /// while it composes its render root; the first use on the frame thread then finds the device standing, or waits for
+    /// the bring-up already under way.</remarks>
+    public void Open() => EnsureCreated();
     private void EnsureCreated() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
         );
 
-        if (m_device is not null) {
+        if (m_created) {
             return;
         }
-
+        lock (m_createGate) {
+            if (m_created) {
+                return;
+            }
+            BringUpOnce();
+            m_created = true;
+        }
+    }
+    // One bring-up, under m_createGate.
+    private void BringUpOnce() {
         // The debug layer and DRED are process-wide settings read at device creation, so they precede it. The layer is
         // opt-in: on some configurations (a Windows 11 build 26200 / RTX 4070 with a mismatched Graphics Tools layer)
         // enabling it poisons the process so the next D3D12CreateDevice fails with DXGI_ERROR_DEVICE_RESET
@@ -461,9 +482,16 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         _ = ((IUnknown*)debug)->Release();
     }
     // Turns on DRED's auto-breadcrumbs, their PIX-event contexts and page-fault reporting for every device created from
-    // here on. A runtime without DRED settings records nothing, and a removal then reports only its reason.
+    // here on. A runtime without DRED settings, or a host with no Direct3D 12 runtime at all, records nothing, and a
+    // removal then reports only its reason; the missing runtime itself is the bring-up's to report as unavailable.
     private static void EnableRemovalRecord() {
-        if (PInvoke.D3D12GetDebugInterface(ppvDebug: out ID3D12DeviceRemovedExtendedDataSettings1* dred).Failed) {
+        ID3D12DeviceRemovedExtendedDataSettings1* dred;
+
+        try {
+            if (PInvoke.D3D12GetDebugInterface(ppvDebug: out dred).Failed) {
+                return;
+            }
+        } catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException) {
             return;
         }
 
@@ -527,6 +555,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     // Releases the fence, its event, the queue, the info queue, the dispatch signature, the pipeline library, the
     // descriptor heaps, the budget reading and the device, without a GPU drain, leaving the context with no device.
     private void ReleaseDeviceObjects() {
+        m_created = false;
         ReleaseQueueObjects();
         ReleaseVideoMemory();
 
@@ -628,15 +657,16 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             instance: this
         );
 
-        // A device never created has run no work, so there is nothing to drain; draining must not create it.
-        if (m_device is null) {
+        // A device never created, or one whose bring-up has not finished, has run no work, so there is nothing to drain;
+        // draining must not create it.
+        if (!m_created || (m_device is not { } device)) {
             return;
         }
 
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Drain);
 
         DirectXCommandCalls.SignalAndWait(
-            calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device.Handle)),
+            calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)device.Handle)),
             fence: ((ID3D12Fence*)m_idleFence),
             fenceEvent: m_idleFenceEvent,
             fenceValue: ref m_idleFenceValue,

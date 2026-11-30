@@ -7,9 +7,7 @@ description: "Maps Puck's SDF renderer and GPU code: mapCore, mesh bake, HLSL ke
 
 A map of Puck's GPU presentation code: where each part lives, the contracts
 that bite when you change it, and how to see a change. [Rendering](../../../docs/rendering/README.md)
-and its handbook explain the renderer; package READMEs own the detail. When this
-file and the code disagree, the code wins and this file is corrected in the
-same change.
+and its handbook explain the renderer; package READMEs own the detail.
 
 Rendering is presentation: floats are legal, and nothing here may feed back
 into simulation state. The deterministic contract lives with the fixed-point
@@ -386,9 +384,10 @@ past the slots a screen shades as one with no source, never refused). Every
 per-screen table and kernel read goes through the slot (`SlotOfScreen` on the
 host, `sdfScreenSlot` in the kernels, which reads the identity-to-slot map in
 the mapping table's tail); never index a table by identity. Every set of
-resident screens (bound, emitting, sampled, a tile's lit screens) is one
+resident screens (bound, emitting, sampled) is one
 `UInt128` slot mask walked by its set bits through `BitWords`, and the kernels
-read it as a `uint4`, as they read the light mask: never loop over every slot,
+read it as a `uint4` (in the lighting path, a resident screen's or emitter face's
+light is a `SDF_LIGHT_FACE` index in `SdfLightList`): never loop over every slot,
 and never add a `uint` screen mask. A screen's glyph grid claims its run from
 the shared cell pool (`SdfWorldTables.MaxScreenDecalScreens`). `SDF_MAX_INSTANCES` bounds
 one bake program, not a per-world render budget.
@@ -457,7 +456,6 @@ delta by member slot offset in the group frame and audits against the posed fiel
 envelope extremes. A build cannot prove motion: request a 60-frame presented burst on both backends,
 with motion diagnostics on still parts, as the [moving-blends memo](../../../docs/plans/moving-blends.md) specifies.
 Opaque and glass shading share `sdfLayerFrame` for material coordinates and lanes.
-The striped-neck burst and quiet cost window remain lead readings.
 
 A retained separate bake group must still ride the newly planned `Slot`, even
 when its instance selector and local geometry stay unchanged. Rigid draw poses
@@ -480,7 +478,7 @@ templates, parented paints and volumes, text and authored meshes.
 machine memory, evicting oldest geometries rather than clearing the library.
 Measure draw/vertex
 counts, actual transform rows, program/material bytes, region residency and
-bakes; the lead measures frame times and edit-to-running on a quiet machine.
+bakes; frame times and edit-to-running are the lead's quiet-window readings.
 
 ## GPU residency
 
@@ -680,7 +678,7 @@ records the options weighed.
   can change, and the glass flags alone under a redrawn extinction. A new drawing into a pair that views read owes a
   reduction there, or the surface pass classifies by bounds of what the layers held before; a change to what a tap
   reads (the filter's radius `SdfKernelInterfaces.MeshShadowFilterTexels`, the slope or cone clearances, a new term
-  in `sdfMeshShadowGap`) changes `sdfMeshShadowClass`'s bounds in the same change. `SDF_SURFACE_OMIT_SHADOW_CLASSES`
+  in `sdfMeshShadowSearchGap`) changes `sdfMeshShadowClass`'s bounds in the same change. `SDF_SURFACE_OMIT_SHADOW_CLASSES`
   compiles the classes out for a reload, which must leave a paused still unchanged.
 - **Memory.** Every layer, block-bounds and extinction buffer is held under one fixed `MemoryAccount` reservation
   (`Hold`, `TryHold`), counted in `SdfWorldTables.TableBytes`. An anchor no view has read for `AnchorKeptUploads`
@@ -821,7 +819,7 @@ add the row you found.
 | Add a camera or another view of the world | the view types in `src/Puck.SdfVm/Views`, `WorldViewInstances` | [motion and views](../../../docs/rendering/sdf/handbook/motion-and-views.md) |
 | Run GPU work off the frame (a bake, a relight) | `SdfGpuWork` and its clients, `SdfMeshBakeGpuWork`. A client's per-slot buffers come from the recording (`SdfGpuWorkRecording.HostBuffer`, `DeviceBuffer`), never the buffer factory: that door reserves them (`SdfGpuWorkHold`). A client cuts each job to the allowance its take is handed (`SdfGpuWorkAllowance`: what the charged jobs in flight leave of `SdfGpuWorkBudget.FrameAllowanceSeconds`, the share the frame leaves free, which `WorldBackgroundAllowance` feeds from every node's timestamps) at its kind's `SdfGpuWorkRate`, and while work is queued takes no job priced past it, deciding before it takes anything; never a fixed share. A job past what is left holds the presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:`/`holding:` on `work-budget`): other services queue nothing new until it runs, and over the frame's period it waits for the share to pay its price, so a lattice past the allowance lands behind a busy queue or frames that stay over their period An arrival's bake work (a group drawing nothing yet, or the first detail over its floor) owes the frame and takes the GPU the frame leaves idle between frames, from a quarter of the period up to one period, under its own allowance (`ISdfGpuWorkClient.TryTakeOwed`, `SdfGpuWorkBudget.OwedAllowance`), outside the credit, while ordinary background work keeps the frame allowance; so do the landing of a mesh a staged draw waits for and a seen irradiance volume's first light (`SdfMeshIrradiance.OwesFirstLight`) and the relights a lighting jump owes the probes a view may read (`OwesSeenRelight`, `SdfMeshIrradiance.OwedAfterJump`, ordered first in the worker's list), each a client whose every job is then owed (`ISdfGpuWorkClient.OwesAll`). The residencies' services divide the budget by their display share, never by pump order: each holds a turn (`SdfGpuWorkBudget.Join`, weighed by `SdfGpuWork.Weigh` from `SdfFrame.DisplayShare`) that every budgeted step, owed or not, asks first (`SdfGpuWorkBudget.Takes`, `work-turns` and `turn-holds` on `world.residency`). The budget counts frames background work may have cost (`FramesMissedBehind`, `frames-behind` on `world.residency`) | `src/Puck.SdfVm`, `src/Puck.World.Presentation/WorldBackgroundAllowance.cs`; [the bake's dispatch](#which-dispatch-owns-the-code) |
 | Have the frame thread take work up while it waits between frames, or wake it for a GPU completion | `HostWaits.Serve` (a `WaitService`, served by `HostWaits.Pace`) and `IGpuSubmissionFence.SignalOnCompletion`; never a poll loop or a thread of your own that records. A wait inside the frame's open batch (a residency's staging, `SdfGpuWork.Drive`) hands its submissions off first (`IGpuSubmissionFence.HandOff`), or the completion it sleeps on never comes before the flush | `src/Puck.Abstractions/Waiting`, `src/Puck.Abstractions/Gpu/Device` |
-| Darken what stands about a creation, or shadow a lamp, a tube, a screen or an emitter face by it, wherever it is on screen | The analytic occluders: `SdfOccluder` records (a sphere, capsule or box: a body's kit collider where one solid stands for it, `WorldCreationOccluders.BodyLocalOf`, else `SdfOccluder.Fit` from a creation's rest box, which counts a warped or swept shape by its cull sphere; `WorldCreationOccluders` posing one for each placement and body showing a creation with an `occlusion`), the frame's `SdfOccluders` table, culled into each view's, tile's and glass wave's occluder mask beside the light list (`SdfLightSelection.SelectOccluders`, `sdfViewsTileLights`, `sdfWaveLightList`), read only by `sdfOccludersAmbient` and `sdfOccludersShadow`; `world.occluders` lists what the residency last packed and who cast each | `src/Puck.SignedDistance/SdfOccluder.cs`, `frame/sdf-occluders.hlsli`; [the handbook](../../../docs/rendering/sdf/handbook/lighting-and-shading.md#analytic-occlusion-proxy-spheres-capsules-and-boxes) |
+| Darken what stands about a creation, or shadow a lamp, a tube, a screen or an emitter face by it, wherever it is on screen | The analytic occluders: `SdfOccluder` records (a sphere, capsule or box: a body's kit collider where one solid stands for it, `WorldCreationOccluders.BodyLocalOf`, else `SdfOccluder.Fit` from a creation's rest box, which counts a warped or swept shape by its cull sphere; `WorldCreationOccluders` posing one for each placement and body showing a creation with an `occlusion`), the frame's `SdfOccluders` table, culled into each view's and 8×8 opaque or glass tile's occluder mask beside the light list (`SdfLightSelection.SelectOccluders`, `sdfViewsTileLights`, `sdfGlassTileLights`, `sdfClusterNarrowOccluders`), read only by `sdfOccludersAmbient` and `sdfOccludersShadow`; `world.occluders` lists what the residency last packed and who cast each | `src/Puck.SignedDistance/SdfOccluder.cs`, `frame/sdf-occluders.hlsli`; [the handbook](../../../docs/rendering/sdf/handbook/lighting-and-shading.md#analytic-occlusion-proxy-spheres-capsules-and-boxes) |
 | Compute irradiance, and check it on the CPU | `SdfMeshIrradiance`, whose CPU reference shares one probe lookup with the relight and the views shader | `src/Puck.SdfVm`; [mesh GI](references/mesh-gi.md) |
 | Meter a view's picture for its exposure (histogram, percentiles, dead band, cut snap) | the composite's histogram (`passes/sdf-composite.comp.hlsl`), read back by `SdfSkyRecorder`, reduced by `SdfExposure.Meter`, followed by `SdfViewExposures` | `src/Puck.SdfVm`, `src/Puck.SignedDistance`; [the decision](../../../docs/decisions/rendering.md#lights-screens-and-the-camera-are-photometric) |
 | Convert an image source's color or encode a display output | `ImageSourceConversion` and the display encode, each paired with its HLSL | `src/Puck.Abstractions/Sources`; [sync pairs](references/sync-pairs.md#image-sources) |
@@ -861,6 +859,7 @@ add the row you found.
 | Read a slot's pose the way the bake does (unset orientation is the identity), or carry a part's or group's box through one | `SdfMeshGeometryBuilder.PoseOf`, `SdfMeshBox.OfPart` (a part in its group's frame) and `SdfMeshBox.Carried` (a slot-frame box to world); never an inline `Orientation == default` test | `src/Puck.SdfVm` |
 | Pack or unpack an octahedral normal as signed-normalized N-bit fields | `SdfOctahedral.PackSigned`/`UnpackSigned`/`SignedScale`; in HLSL the 16:16 word's one decoder `sdfOctUnpackSigned16` (`field/sdf-octahedral.hlsli`), which the visibility record and a mesh vertex share | `src/Puck.SignedDistance/Illumination` |
 | Code or decode a mesh vertex (its position on its mesh's grid, its normal), or write a vertex section | `SdfMeshVertexGrid` (`SdfMesh.VertexGrid`, `Conform`, `WriteVertex`, `WriteHeader`); in HLSL `sdfMeshVertexPosition` and `sdfMeshVertexNormal` (`frame/sdf-mesh-words.hlsli`); never read a vertex's words by hand | `src/Puck.SdfVm.Model`, `src/Puck.SdfVm` |
+| Hold a colour of light in one word, or a non-negative value (a distance, an inverse distance) in a field narrower than a half float | `puckPackSharedExponent` (`Shared/shared-exponent.hlsli`), `puckHalfCode`/`puckHalfDecode` (`Shared/half-code.hlsli`, a half's top bits, order-preserving) | `src/Puck.Shaders/Assets/Shaders/Shared` |
 | Divide by a fixed divisor, mix or hash packed keys, or compare keys, inside bake or presentation code | not rendering: the `Puck.Maths` primitives, which `maths-usage`'s Choose table lists | [`maths-usage`](../maths-usage/SKILL.md#choose); `puck scan --only duplicates --against <base>` before landing |
 
 ## Which dispatch owns the code
@@ -920,7 +919,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   above zero under the 100 klx sun), and no debug view shows it, since
   `shadow` shows the visibility without its cosine. The average also leaves out neighbours whose normal
   turns away, so a crease's two lit faces keep their own shadows. A sunlit spot on a wall's top under a slab is the
-  filter's (`sdfMeshShadowGap`): a tap counts the light hidden only inside the
+  filter's (`sdfMeshShadowSearchGap`): a tap counts the light hidden only inside the
   light's cone over the point, and the penumbra is the nearest in-cone
   blocker's. The slope clearance that keeps a grazing receiver off its own surface grows as `1 / |n·l|`, so the
   depth a tap clears is capped (`sdfMeshShadowCleared`); thin lit or violet bands along every silhouette in
@@ -1034,7 +1033,16 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   relative depth tolerance stay unchanged. The reprojection device witness
   maps two samples at distances 64 and 32 onto the same receiver depth 128.
 - **Stationary reconstruction keeps a complete jitter window.** The resolve's
-  stationary window retains each phase's color, coverage, transport and weight.
+  stationary window retains each phase's color over its coverage (a
+  shared-exponent word in the window) and its coverage (a nibble of the history
+  surface's phases word, `frame/sdf-history-surface.hlsli`, which also says which
+  phases the window holds); phases weigh an eighth each, the mean's coverage is
+  the codes summed and its color the phases' coverage times color, so the two
+  agree exactly. Transport is not windowed: an output pixel's transport is its
+  shown coverage times the nearest-depth tap's air, or the window's held air
+  word where this phase hits nothing. The history color is what the pixel
+  shows, and the composite reads it as the lit image (`TemporalFragment` has no
+  output-extent `lit`), so a pixel the history color stores is the picture.
   It is one retained buffer the resolve updates in place (a mutable input of the
   fragment's own, `SdfWorldPackage.HistoryWindowWritten`), not two-copy history:
   every access to it goes through `sdfHistoryWindowWord`, which takes the
@@ -1051,13 +1059,12 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   bias and keeps samples the current neighborhood misses. A complete window is
   summed in full only once a period, on its 8 by 8 group's turn; on the other
   frames it keeps its mean and replaces the one phase's term in it (the
-  replacing branch of `sdfResolveTemporal`). That branch rests on three things
-  a change to the resolve must keep: a full stored mask means the frame before
-  stored the window's mean at this pixel (the history color, the transport
-  words); the window's first word holds the sum of the phases' packed weights
-  above the mask (`sdfWindowSampleWeight`, `sdfWindowWeight`); and the turn is
-  uniform over a group, since a turn chosen by pixel puts a summing lane in
-  nearly every wave and saves nothing. Moving and reactive
+  replacing branch of `sdfResolveTemporal`). That branch rests on two things
+  a change to the resolve must keep: a complete stored phases word means the
+  frame before stored the window's mean at this pixel (the history color, since
+  a complete window shows its mean and a picture that is not finite stores an
+  empty phases word); and the turn is uniform over a group, since a turn chosen
+  by pixel puts a summing lane in nearly every wave and saves nothing. Moving and reactive
   pixels use the clipped resolve while their window fills. A stationary window
   keeps its validated receiver while the footprint still sees it; choosing a
   new thin adjoining face each phase can reject the window on the next phase.
@@ -1073,18 +1080,19 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   keeps ordinary receiver rejection; a stationary current receiver alone does not
   prove no disocclusion.
   The package owns
-  `TemporalPeriod`, `HistorySurfaceWords` and `HistoryWindowWords`; the generator
-  carries them into HLSL. A layout change needs a host with the matching history
-  allocation before loading its kernels. Account for this output-sized history in
-  GPU memory: the surface and the color in two copies, the window in one.
-  Keep the surface and window planar, every access through `sdfHistoryWord`:
-  interleaved, a pixel's words put each lane of each access on its own sector and held
-  the resolve at L2 bandwidth. A complete window shows its own mean, so only an
-  incomplete one reads the reprojected Catmull-Rom history.
-  Preserve a constant coverage component exactly before half packing and after
-  averaging the phases: bound the convex mean by its samples. A rounded value
-  just below one becomes 0.9995 in half storage and invents a background share
-  on an opaque surface. The analytic resolve device witness checks full coverage.
+  `TemporalPeriod`, `HistorySurfaceWords`, `HistoryCoverageSteps` and
+  `HistoryWindowWords`; the generator carries them into HLSL. A layout change
+  needs a host with the matching history allocation before loading its kernels.
+  Account for this output-sized history in GPU memory: the surface and the color
+  in two copies, the window in one. Keep the surface and window planar, every
+  access through `sdfHistoryWord`: interleaved, a pixel's words put each lane of
+  each access on its own sector and held the resolve at L2 bandwidth. A complete
+  window shows its own mean, so only an incomplete one reads the reprojected
+  Catmull-Rom history. Coverage is exact by construction (an integer sum of
+  codes), so full coverage stays one; never move it into a half-float running
+  mean, where a rounded value just below one becomes 0.9995 and invents a
+  background share on an opaque surface. The analytic resolve device witness
+  checks full coverage.
 - **Coincident exposed faces cannot accumulate a stable receiver.** Check
   `world.debug-view material-id` when a static patch changes identity or never
   completes its phase window. Separate meshes sharing an exposed plane can
@@ -1267,7 +1275,10 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **Cel shading is a style per material, not a whole-image filter, and the
   banding is a program.** The standard's `cel` shade program
   (`worlds/standard/shading.puck`) is the one implementation of the band; no
-  kernel bands. A palette row's `toon` (`SdfMaterial.Toon`, material row 22) is
+  kernel bands. Its specular disc scales and softens with coat-adjusted
+  roughness, `softness` and per-pixel normal turn, and fades in cavities and
+  contour-thin bevels so matte materials and soft fillets take no false band.
+  A palette row's `toon` (`SdfMaterial.Toon`, material row 22) is
   the styled mark the engine keeps beside it, and nothing else.
   Every other material inherits the world's default (`render.toon`) through the
   pass block's `toonMode` (`SdfToon.Mode`), read by `sdfToonStyled` and
@@ -1288,15 +1299,21 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   seeds, `sdfViewsEdgesWord` measures): the filter pass of a binned view writes
   each pixel's edges as the filter record's third word, and an unsplit views
   kernel searches in its own group. Seeds lie between neighbouring pixels that
-  jump (occlusion by a tangent-plane test, crease, object key, material) and
-  live as bit masks a tile row and column in group memory; a pixel's distance
-  is a bit scan down its column and along each row it reaches, never across
-  an occlusion or an object boundary. Every bound in the search is the reach
-  (`SdfShadeOps.EdgeReach`, `SDF_EDGE_REACH`) and none is the tile's: a bound
-  that reads the tile's edge draws a seam every eight pixels. The comparison
-  reads the record's depth, normal and material and the draw record's object
-  key (`SdfMeshRecord.ObjectKeyShift`, set by `SdfMeshDresser`), never a draw
-  index, so a chunk seam has nothing to differ by. `sdfShadeInkPhase`
+  jump (occlusion by signed tangent-plane crossing clearance
+  `sdfViewsEdgeClearance` with convex silhouette cap `cosine / curvature`,
+  crease, edge key, material) and live as bit masks a tile row and column in
+  group memory; shallow overhangs carry their footprint clearance in
+  `edge.depthGap` (`sdfViewsEdgesPack`) and retain contact classes below full
+  clearance so width tapers smoothly. A pixel's distance is a bit scan down its
+  column and along each row it reaches, never across an occlusion or an object
+  boundary. Every bound in the search is the reach (`SdfShadeOps.EdgeReach`,
+  `SDF_EDGE_REACH`) and none is the tile's: a bound that reads the tile's edge
+  draws a seam every eight pixels. The comparison reads the visibility record's
+  depth, normal, curvature, material and edge key (`SdfMeshRecord.EdgeKeyWord`,
+  `SdfMeshDraw.EdgeKey`, set by `SdfMeshDresser` through
+  `SdfMeshObjectKeys.HeadOf(..., separateGroups: true)` while
+  `SdfMeshRecord.ObjectKeyShift` keeps the whole object as one for field
+  proximity), never a draw index, so a chunk seam has nothing to differ by. `sdfShadeInkPhase`
   (`SdfShadeHlsl`) is the one door the phase runs through, with the gate and
   the composition inside it. A view searches only while `inkEdges` is set
   (`SdfShadeReads.Edges` over the frame's programs), and the views rate widens
@@ -1472,14 +1489,25 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   which turns through a 2x2 cell's pixels frame by frame (`sdfViewsReflectionPhase`).
   The ray is marched through the reflection pyramid (`frame/sdf-reflection-depth.hlsli`:
   each texel the nearest surface's inverse forward depth over its block, linear along
-  a ray's projection, so a cell the ray passes in front of is skipped whole), which
+  a ray's projection, so a cell the ray passes in front of is skipped whole; and the plane
+  its block's covered pixels lie on, if one, since a plane's inverse depth is affine on
+  screen, so a ray in front of that plane where it enters and leaves a cell skips it too:
+  without it a ray rising off a floor sees the floor's near edge in every coarse cell and
+  crawls a pixel at a time until its budget runs out, in stripes by row; a ray that crosses
+  a planar cell's plane inside the cell steps to that crossing and reads it at level zero
+  rather than descending a level a read), which
   the pyramid pass writes beside the occlusion's pyramid in a reflecting fragment;
   level zero is the mesh target itself. Levels above a group's own are gathered with
   atomics into words the recorder clears (`SdfWorldPackage.ReflectionDepthWordsBelow`,
-  the C# twin of `sdfReflectDepthBase`). A ray walks at most `SdfReflectBehindPixels`
-  render pixels behind occluders before it gives up, and at most `passGroup.reflectionSteps`
-  reads; a hit's share fades over the budget's last quarter (`SdfReflectBudgetFade`), over
-  the pixels it walked behind an occluder before it and toward the screen's edge, and an
+  the C# twin of `sdfReflectDepthBase`). A ray the march finds behind a face met it only if
+  its crossing of the face's plane projects onto that face (`sdfReflectEnteredFace`), and
+  passed behind it where the crossing lies over a gap (the opening over a sill); an
+  occluder's assumed thickness decides only where a nearer surface hides the crossing, since
+  a fixed thickness thickened every reflected silhouette by pixel steps. A ray walks at most
+  `SdfReflectBehindPixels` render pixels behind occluders before it gives up, and at most `passGroup.reflectionSteps`
+  reads; a hit's share fades over the pixels it walked behind an occluder before it and
+  toward the screen's edge, never by the reads it took (how many a ray takes follows its
+  alignment to the pyramid's blocks, so a fade by reads draws the blocks), and an
   open-sky answer fades as the ray's end nears the edge, so where rays stop answering the
   volume takes over with no line. Every per-cell answer must stay continuous in the ray's
   direction: on a smooth mirror neighbouring cells trace nearly the same ray, and an answer
@@ -1499,7 +1527,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   rough floor's blur is the same every frame and adds no noise the resolve must reject in
   motion; never spread a wide footprint over a few history taps, which shows the hit as
   offset blocks that break up as the camera moves. With it comes the air's in-scatter the composite added there, which the history does not hold
-  (the history surface's transport words, `sdfAirFogColor`, `sdfAirHazeColor`). A
+  (`sdfSampleTransport` along the preceding camera's ray to the hit, times the history's coverage there, then `sdfAirFogColor`, `sdfAirHazeColor`). A
   record is one cell's: colour at the stored scale, the screen and open-sky shares,
   and the representative's normal and tangent plane; views weighs the 2x2 cells about its
   pixel by a tent of one cell about each representative and by how nearly that
@@ -1700,11 +1728,13 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **A live render-scale change moves the grid, not the graph.** A view's storage
   is allocated at the largest ceiling it asked since its fragment last changed
   (`SdfWorldPasses`' `Entry.Ceiling`, which the extent's revision and the temporal
-  epoch read), and falls to a lower ceiling only once that has stood
-  `AllocationShrinkFrames` frames; below it the ceiling and a pin move the grid as
-  dynamic resolution does. Only a ceiling raised past the allocation, or one that
-  moves a view that does not reconstruct over time across native (its fragment
-  changes), rebuilds. A grid change still costs every view's probe lookup its
+  epoch read), and falls to a lower ceiling only while the device's pool stands
+  past its limit (`SdfResidencySelector.Excess`, the signal parking reads, printed as
+  `[world.render] allocation-shrink … for device pressure`); below it the ceiling
+  and a pin move the grid as dynamic resolution does. Only a ceiling raised past the
+  allocation, one that moves a view that does not reconstruct over time across native
+  (its fragment changes), or a shrink under pressure rebuilds: a rebuild allocates
+  every storage again and restarts the view's history, a GPU stall of a frame or two. A grid change still costs every view's probe lookup its
   history (`sdfProbeHistoryReads` needs the preceding render's grid), so each cell
   gathers afresh that frame.
 - **A settled capture cannot show what changes between frames.** Flicker
@@ -1719,10 +1749,11 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   idle, the companion's hover, the lawn's grass), which reads as half a percent
   of the frame changing: frame a view that holds none
   (`view.override camera look`), or read the burst's files and take each
-  pixel's luma range over the still region. The debug world's day runs on the
-  engine's clock, a whole day in 24 minutes, so two captures minutes apart show
-  different sun, haze and exposure: compare captures taken within a minute, or
-  hold the day.
+  pixel's luma range over the still region. A world whose day runs on the
+  engine's clock shows different sun, haze and exposure in captures minutes
+  apart (the gallery roots' day, through `day-alone.puck`, lasts
+  `sharedDaySeconds` of `worlds/debug/moon-frame.puck`): compare captures taken
+  within a minute, or hold the day.
 - **A `views.graphs` pane is not an SDF image.** It is a render-graph instance
   with its own shader; it reloads with `pipeline.reload`, not
   `world.shaders.reload`.
@@ -1774,8 +1805,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   `sdfMeshWord`, and a vertex of a vertex section through `sdfMeshVertexPosition` and `sdfMeshVertexNormal`, the one
   decoder of `SdfMeshVertexGrid`'s layout, and then makes `sdfMeshRegion` an undeclared name, so a read around it does
   not compile.
-  Both reads use the one region binding. The retired slab-index prototype is recorded with its revision in
-  [step 7](../../../docs/plans/streaming-and-memory.md#the-prototype-as-built).
+  Both reads use the one region binding.
 - **Check screen eligibility before reading a screen table.** A material is
   not a screen index: `sdfScreenSurfaceShades` checks the sentinel, bounds and
   source before `material - SDF_SCREEN_MATERIAL - 1` names a screen. Temporal
@@ -1847,7 +1877,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
 - **Keep control flow uniform around barriers and groupshared gathers.**
   Inactive lanes still reach the barriers.
 - **Hot reload compiles kernel sources only.** With `Puck.World` running:
-  `world.shaders.reload src/Puck.SdfVm/Assets/Shaders/Sdf`, then
+  `world.shaders.reload` (a World run from a checkout reads that checkout's `src/Puck.SdfVm/Assets/Shaders/Sdf`), then
   `world.shaders.status` (`unchanged` means no shipped kernel compiles the code
   you edited). A host ABI, buffer-layout or C# ISA change needs a rebuild: the
   reload keeps the previous kernels when a tree's kernels do not match the
@@ -1977,6 +2007,14 @@ paired arithmetic. Carry author-facing parameters through
   bracketed upper bound) to trace a group whose step scale fails.
 - **Unbounded is a state, not a number** (`SdfBoundAlgebra.Unbounded`); bounds
   compose through the set operations in `SdfBoundAlgebra`.
+- **CPU cull certificates live in `SdfFieldEvaluator.Cull.cs`.** A scoped
+  instance's lowering candidates include its finite `FarDistance` seed after
+  slack and pop scaling, not just its shapes, and slack accumulation must fit
+  independently of the point carrier.
+  `SdfProgram.RequireSegmentsStartAtTheWorldPoint` rejects inherited moved
+  points across segment and instance boundaries; `ClosesAtScopeEdge` checks
+  reads within the segment. `SdfCullAdversarialLawTests` compares cull
+  certificates with the cull-off walk.
 - **An interval rule whose width compounds shrinks the whole evaluator.** The
   CPU evaluator's frame (`SdfFieldEvaluator.Frame`) is the widest cube its box
   walk keeps bounded, and every query outside it is refused, which a sphere
@@ -2223,7 +2261,12 @@ wrong. The contracts that bite most often:
   can reuse products before any boot.
 - **`puck mesh audit --world <file>` checks a bake without a GPU or a person
   looking**, against the CPU field; `--cpu` bakes offline so a contour or field
-  change shows with no boot. Run it before calling a bake change done.
+  change shows with no boot. Run it before calling a bake change done. A seam
+  where two parts meet is judged at the level a close view draws, not at level
+  zero: `puck mesh preview --level <n>` draws every group at that level, and
+  `mesh audit --level <n> --images <dir>` draws a group's worst clusters there.
+  A hard union of two curved shapes in one group contours its crease as teeth
+  ([mesh bake](references/mesh-bake.md#contouring)).
 
 ## Performance and cost
 
@@ -2277,35 +2320,39 @@ phase; an exact coplanar depth tie across phases can depend on prior visibility.
 Attribute shading cost by toggling the live levers (`world.shadows`, `world.ao`,
 `world.indirect`, `world.render-scale`) and isolate the raster with
 `world.debug-view depth`. Compare the whole frame, not one pass. `puck counters`
-boots a workload on both backends and `puck counters compare <before> <after>`
-holds two reports to each other; a deterministic count must agree on both
-backends. `world.debug-view` lists the diagnostic images.
+boots a workload offscreen on both backends and `puck counters compare <before>
+<after>` holds two reports to each other; a deterministic count must agree on
+both backends. Its default workload is `tests/Puck.Counters/debug.puck`, and
+`--world` and `--script` select another, such as the seated-avatar
+`avatar.puck`. Both are based on the debug world, which no agent runs while the
+gallery is the focus (AGENTS.md), and no gallery-based counters workload exists
+yet, so a counters reading waits for one. `world.debug-view` lists the
+diagnostic images.
 
-On the lead machine the frame bar is read at 2560 by 1440 on the RTX 4070, the
-device the work meets first (AGENTS.md, "Upper hardware enhances"), on the
-benchmark route in motion, and it must hold in both topologies; the RTX 2060
-and the Steam Deck have their own sizes and budgets. `puck benchmark` and `bench frames` open that
-size by default (`BenchmarkCommand`'s `--width` and `--height`); a reading at a
-smaller window says where time goes and is not a bar reading, and it can hide a
-defect that shows only at the bar's size. The route at that
-size runs once per integration batch, in the lead's quiet window, with the
-authority in process: the benchmark has no remote endpoint, so it says nothing
-about the remote topology, and a verdict names the device, size, backend and
-topology it read. A lane that claims frame time names the passes, counters and
-`host.frames` split it expects to move, with frozen builds from before and
-after its change, as a measurement request for that window; it takes the
-windowed before/after readings itself only when its brief grants a GPU leg
-for them.
+The frame bar, its devices, sizes and topologies are AGENTS.md's ("The bars").
+`puck benchmark` takes its world with `--world` (default `worlds/debug`) and a
+`--route` that world authors (a `routes` row, or a `.puck` source whose test
+blocks are the chapters); omitted, `--route` runs the standing set, whose legs
+play the debug world's `debug` route. It opens the device profile's bar size
+unless `--width` and `--height` name one. `bench frames` takes its world as a
+positional argument (default `worlds/debug`) and opens 2560 by 1440 unless
+given `--width` and `--height`. A reading at a smaller window says where time
+goes and is not a bar reading, and it can hide a defect that shows only at the
+bar's size. No gallery root authors a benchmark route yet: a gallery reading needs
+one written first, as a `.puck` route source passed with `--route`. The
+benchmark plays the authority in process unless `--remote` names one, and a
+verdict names the device, size, backend and topology it read. The route runs in
+the lead's quiet window: a lane that claims frame time names the passes,
+counters and `host.frames` split it expects to move, with frozen builds from
+before and after its change, as a measurement request for that window.
 
-A technique is judged first by what it gives the RTX 4070, and a target that
-lacks a capability never vetoes it. What the device can do is read at device
-creation (`GpuDeviceCapabilities`, printed on `world.counters gpu`'s
-`capabilities` line), and each device meets its bar by the path its authored
-quality table enables. A path that needs a capability is a second
-implementation: it reads the same data as the path it replaces, gives the same
-result within the still tolerance, is measured to pay on that hardware, and
-falls back automatically where the capability is missing, so every device keeps
-a working path. A device's table is its `render.devices` row's own `table`, or
+What the device can do is read at device creation (`GpuDeviceCapabilities`,
+printed on `world.counters gpu`'s `capabilities` line), and each device meets
+its bar by the path its authored quality table enables. A path that needs a
+capability is a second implementation, held to AGENTS.md's "Upper hardware
+enhances": it reads the same data, gives the same result within the still
+tolerance, is measured to pay, and falls back automatically where the
+capability is missing. A device's table is its `render.devices` row's own `table`, or
 its tier's preset (`WorldDeviceProfile.TableIn`); a windowed boot applies it once
 the device names its adapter, and the benchmark applies it again before its first
 chapter (`--profile`). A table sizes storage through the levers it sets: its
@@ -2331,8 +2378,15 @@ holds only because an upload's fence answers from a hand-over of its own
 signal makes the frame thread wait for the frame it just submitted, and the
 CPU and GPU take turns (`produce-fence` near the GPU's frame time, interval
 near CPU plus GPU). `host.frames` does not name the waiting site; a stack
-sample taken inside `GpuBatchedSubmissionFence`'s wait does. `begin` is the
-presenter's own wait for the previous frame. The `produce-work
+sample taken inside `GpuBatchedSubmissionFence`'s wait does. `begin` holds the
+process account's memory service (`DeviceMemoryReadings.Refresh`, printed beside
+it in the worst iterations as `memory read … reserve … owners … trim …`, the
+device reading, the device reservation, the sampled owners and a pressure trim)
+and the presenter's own wait for the previous frames: begin less the memory
+parts is that wait, GPU back-pressure. Direct3D 12's reservation
+(`SetVideoMemoryReservation`) is passed in whole granules
+(`DirectXVideoMemory.ReservationGranuleBytes`), so a draw-record growth moves
+nothing. The `produce-work
 parts` are `HostFrameWorkPart`s: `capture` is the residency's scene capture
 (`SdfWorldResidency.Capture`: the composition's pose and transform pack, the
 creations' drivers and effector surface probes, and the mesh dresser), never a
@@ -2556,22 +2610,23 @@ counts in `sdf.transforms`, never in `records.posed`.
   build or with `-p:PuckShaderSpirvEnabled=true`. A build of one suite under
   `tests/` builds SPIR-V (`tests/Directory.Build.rsp`). Shader outputs come
   from the per-user shader cache; never copy bytecode between trees.
-- Run it and look: start a World with `puck_world_start`
+- Run it and look: the lead starts a World with `puck_world_start`
   ([puck-world](../puck-world/SKILL.md#the-live-world-is-shared); `windowed: true`
-  only for a granted GPU leg), edit, `world.shaders.reload`, capture, and end it
-  with `puck_world_stop`. A claim about
-  how something renders rests on an inspected capture; say which backends you
-  looked at. A lane without a GPU leg builds, boots headless once and asks for
-  the windowed check as a verification request; the lead's batch pass boots the
-  debug world windowed on Vulkan as well whenever the batch changed rendering
-  or GPU code (AGENTS.md). A boot bakes the groups the mesh store does not hold; a reboot of
+  under a GPU lease), edits, runs `world.shaders.reload`, captures, and ends it
+  with `puck_world_stop`. A lane boots no World: it builds and asks for the run
+  as a verification request (AGENTS.md, "Code first, verification after"). A
+  claim about how something renders rests on an inspected capture of a settled
+  scene; say which backends were looked at. The lead's batch pass adds a
+  windowed Vulkan boot whenever the batch changed rendering or GPU code
+  (AGENTS.md, "The bars"), on a gallery root while the debug world is not
+  validated. A boot bakes the groups the mesh store does not hold; a reboot of
   an unchanged world loads its completed meshes, and an empty `--cache-dir`
-  bakes all of them. A cold debug-world bake can span thousands of rendered
+  bakes all of them. A cold bake of a large world can span thousands of rendered
   frames, while simulation advances many ticks per frame. Before capturing the
   finished scene, use `world.wait bakes <seconds>` and require its settled
   result, then check for `[sdf.mesh-gi] done` in the log. A tick wait or
   `world.wait ready` alone does not establish that all meshes are present.
-  The debug world's full probe convergence takes minutes after the bakes
+  A large world's full probe convergence takes minutes after the bakes
   settle, and before it a view shows the sky-only ambient: whites and shadowed
   faces read blue-grey where the converged lawn bounce reads warm green-yellow.
   A backend pair captured without lockstep at different convergence states
@@ -2600,17 +2655,20 @@ counts in `sdf.transforms`, never in `records.posed`.
   gradient taps lie `SdfMeshBakeRequest.TapSpacing` out, which the kernel reads from the lattice's record;
   the fixed-point evaluator widens only what it cannot resolve (`SdfMeshCpuField.TapSpacing`), and
   `mesh audit --cpu` counts those samples on a `cpu taps:` line. Cross-backend
-  parity (`puck parity --world <file>`) needs a parity world with its contract
-  beside it, and none exists while the debug world is the one live world; until
-  one does, compare the two backends' captures and counts yourself.
-- Capture fixtures in a sandbox without a desktop monitor must replace both
-  the debug desktop graph and its screen producer with `source.color`, and
-  remove that screen's `padPointer`. Offscreen hosting alone still tries to
-  open the authored capture source. Use a private copy of the whole package
-  with the same entry filenames: a renamed wrapper changes document identity,
-  so garden/night back-references can instantiate another debug world. Keep
-  device-machine screens intact and disclose the desktop substitution in the
-  capture report. After a suit change, allow its rule to run and check the
+  parity (`puck parity --world <file>`) needs a parity world with its
+  `<stem>.contract.json` and `<stem>.sdf.json` beside it, and the only ones
+  committed sit under `experimental/`, which is never run; until a live one
+  exists, compare the two backends' captures and counts.
+- A capture fixture in a sandbox without a desktop monitor replaces every
+  authored desktop capture source (a desktop graph and the screen it produces
+  for) with `source.color`, and removes that screen's `padPointer`. Offscreen
+  hosting alone still tries to open the authored capture source. Today only the
+  debug world authors one (`worlds/debug/desktop.puck`), and it waits until the
+  owner restores debug-world validation. Use a private copy of
+  the whole package with the same entry filenames: a renamed wrapper changes
+  document identity, so a back-reference into the package can instantiate a
+  second copy of the world. Keep device-machine screens intact and disclose the
+  desktop substitution in the capture report. After a suit change, allow its rule to run and check the
   residency's `[sdf.mesh-bake] done` log before capturing with
   `world.wait bakes <seconds>`: a tick wait alone can show the old form,
   which draws until every group of the new one has landed

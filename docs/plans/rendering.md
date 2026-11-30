@@ -119,9 +119,8 @@ The steps, each after the one it names:
 3. **The resolve.** After 1. It runs at the display's size whatever the render
    scale, since its history follows the display
    (`SdfWorldPackage.HistoryWindowWords`). Its window's memory traffic is not
-   what limits it: a still pixel moves about 168 bytes of window a frame,
-   about 0.35 GB a frame at 1920 by 1080, about 1 ms of the RTX 2060's
-   336 GB/s, where the old reading's resolve took ten times that. Its limiter
+   what limits it: a complete still pixel reads one window word a frame and
+   writes it only where the phase changed. Its limiter
    is unknown, so the step is a capture first (register spills of the luma
    window it gathers, and occupancy), and no change is made before it. A
    running sum over the window is not pursued unless the capture shows memory
@@ -968,11 +967,12 @@ instance map and per-geometry, per-level ranges, never `instanceCount` alone.
   of the debug world's route is most of the bar, so the regions' share of the
   elastic budget is small and the detail bias rises. The parts, largest first,
   each with the change that would shrink it:
-  - **The main view's histories.** The stationary window
-    (`SdfWorldPackage.HistoryWindowWords` words a pixel) is the largest single
-    buffer. Pack a phase's sample into two words (a shared-exponent colour and
-    one word for coverage, transport and weight), or keep the window only for
-    pixels the resolve classes stationary.
+  - **The main view's histories.** The stationary window holds a
+    shared-exponent colour word a phase and an air word
+    (`SdfWorldPackage.HistoryWindowWords` words a pixel), its phases' coverage
+    riding the history surface; keeping it only for pixels the resolve classes
+    stationary would pool it as the glass sums are to be
+    ([the frame budget](frame-budget.md#the-steps)).
   - **A world's shadows** (`SdfWorldShadows`). Every residency reserves the
     layers of its anchors, their glass extinction, the spare pairs and the
     rectangle selections at the device table's texel count, a small routed room
@@ -1104,10 +1104,12 @@ and each judged on presented frames in motion:
   the step that makes it pay). The 2060's row shades three quarters of the
   display each way, and its reading is still owed
   ([the RTX 2060's frame](#the-rtx-2060s-frame)).
-- **Ink is remembered as a feature.** The views pass writes an ink bit so the
-  resolve treats ink as a remembered sub-pixel feature, as FSR 2's lock does.
-  This joins [the ink plan](ink.md)'s resolve work. Check: a moving ink line
-  holds its width without crawl.
+- **Ink holds its width in motion.** A still view's stationary window keeps a
+  line thinner than a sample at the share a supersampled image gives it; a
+  moving one is clipped to each frame's neighbourhood. The views pass writes an
+  ink bit so the clip keeps the line's colour, as FSR 2's lock does. This joins
+  [the ink plan](ink.md)'s resolve work. Check: a moving ink line holds its
+  width without crawl.
 
 ### P18 — Sky and atmosphere
 

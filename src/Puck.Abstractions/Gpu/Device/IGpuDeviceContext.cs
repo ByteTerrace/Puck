@@ -54,7 +54,8 @@ public interface IGpuDeviceContext {
     /// segment group, clamped to what the last reading says may be reserved. It is a hint the memory manager weighs,
     /// never capacity an account counts on; the next reading's reservation figure says what stands. The host passes the
     /// figure once a frame on its frame thread, and a device makes the native call only when the clamped figure
-    /// changes. A device not brought up, and an API with no reservation (Vulkan), do nothing.</summary>
+    /// changes (Direct3D 12 in whole granules, <c>DirectXVideoMemory.ReservationGranuleBytes</c>, so a floor that moves
+    /// a little passes nothing). A device not brought up, and an API with no reservation (Vulkan), do nothing.</summary>
     /// <param name="bytes">The bytes the process cannot run without.</param>
     /// <returns>The bytes passed to the API, after clamping, or <see langword="null"/> where there is no reservation
     /// or the API refused the call.</returns>
@@ -62,4 +63,12 @@ public interface IGpuDeviceContext {
     /// <summary>Blocks until the device is idle — all queued work has completed. A device that was never brought up
     /// has run no work, so waiting on it returns at once and never attempts the bring-up; teardown relies on this.</summary>
     void WaitIdle();
+    /// <summary>Brings the device up now when it is not up yet, so a host can overlap the driver's device creation with
+    /// the rest of its start (building its render root, opening its window) rather than paying it at the first call
+    /// that needs the device. Safe to call from any thread, once or many times; a caller that needs the device while
+    /// the bring-up runs waits for it. A context whose device needs nothing brought up ahead (a test device, a backend
+    /// whose device waits for a surface) does nothing.</summary>
+    /// <exception cref="GpuDeviceUnavailableException">No device could be created; the next call that needs the device
+    /// tries again.</exception>
+    void Open() { }
 }

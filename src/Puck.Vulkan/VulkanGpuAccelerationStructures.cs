@@ -37,9 +37,6 @@ public sealed unsafe class VulkanGpuAccelerationStructures(IVulkanDeviceContext 
     private const uint BuildAllowCompaction = 0x2;
     private const uint BuildPreferFastTrace = 0x4;
     private const uint BuildTypeDevice = 1;
-    // VK_FORMAT_R16G16B16A16_SNORM, which every device with acceleration structures takes as a vertex format, its fourth
-    // component ignored.
-    private const uint FormatR16G16B16A16Snorm = 97;
     // A placeholder transform address for a size query, which reads no address but whether the transform is null.
     private const ulong SizedTransform = 16UL;
     private const uint IndexTypeUint32 = 1;
@@ -217,7 +214,9 @@ public sealed unsafe class VulkanGpuAccelerationStructures(IVulkanDeviceContext 
             SType = StructureTypeGeometry,
             TransformData = ((sourceAddress == 0UL) ? SizedTransform : (sourceAddress + inputs.TransformOffsetBytes)),
             VertexDataOrInstanceData = ((sourceAddress == 0UL) ? 0UL : (sourceAddress + inputs.VertexOffsetBytes)),
-            VertexFormatOrArrayOfPointers = FormatR16G16B16A16Snorm,
+            // One of the formats every device with acceleration structures takes as a vertex format, and the one the
+            // Direct3D 12 path reads, so both backends build the same triangles.
+            VertexFormatOrArrayOfPointers = VulkanFormat.R16G16B16A16Snorm,
             VertexStride = inputs.VertexStrideBytes,
         };
     }

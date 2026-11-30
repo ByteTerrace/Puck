@@ -35,12 +35,14 @@ public static class MeshPreviewCommand {
         var sizeOption = new Option<string>(name: "--size") { DefaultValueFactory = static _ => "480x480", Description = "Each view's width and height in pixels, WxH; a caption strip is added under it." };
         var shadingOption = new Option<string>(name: "--shading") { DefaultValueFactory = static _ => "smooth", Description = "smooth lights each pixel by the mesh's normals interpolated across the triangle; flat lights each triangle by its own face normal, which shows the tessellation." };
         var openOption = new Option<bool>(name: "--open-edges") { DefaultValueFactory = static _ => true, Description = "Tint red each triangle that holds an edge no other triangle shares; false leaves every triangle in its material's colour." };
+        var levelOption = CliOptions.Count(defaultValue: 0, description: "Draw each group at this level of its collapse chain, clamped to its last, as a view whose pixels allow that level's error draws it; zero draws the merged surface.", minimum: 0, name: "--level");
         var command = new Command(
             description: "Bakes a prototype's rest mesh on the CPU (the bake mesh audit --cpu measures), joins its groups in the creation's frame and draws it from standard views (front, back, both sides, four three-quarter views, top, below) and any named view as lit, palette-coloured PNGs and one contact sheet, with no device. Paints, insets and wear are omitted and each image says so; an animated creation is drawn at its pooled rest pose. Reports triangles, groups and open edges.",
             name: "preview"
-        ) { worldOption, prototypeOption, outputOption, viewsOption, sizeOption, shadingOption, openOption };
+        ) { worldOption, prototypeOption, outputOption, viewsOption, sizeOption, shadingOption, openOption, levelOption };
 
         command.SetAction(action: parseResult => Run(
+            level: parseResult.GetValue(option: levelOption),
             openEdges: parseResult.GetValue(option: openOption),
             output: parseResult.GetValue(option: outputOption)!,
             prototype: parseResult.GetValue(option: prototypeOption)!,
@@ -53,7 +55,7 @@ public static class MeshPreviewCommand {
         return command;
     }
 
-    private static int Run(string world, string prototype, string output, string[] views, string size, string shading, bool openEdges) {
+    private static int Run(string world, string prototype, string output, string[] views, string size, string shading, bool openEdges, int level) {
         var parts = size.Split(separator: ['x', 'X']);
 
         if ((parts.Length != 2) || !int.TryParse(provider: CultureInfo.InvariantCulture, result: out var width, s: parts[0], style: NumberStyles.None) || !int.TryParse(provider: CultureInfo.InvariantCulture, result: out var height, s: parts[1], style: NumberStyles.None) || (width < 64) || (height < 64) || (width > 4096) || (height > 4096)) {
@@ -88,7 +90,7 @@ public static class MeshPreviewCommand {
         var anchor = selected.FirstOrDefault(predicate: static group => group.Dynamic);
         var baked = MeshCpuBake.Bake(farDistance: farDistance, groups: selected, scene: scene);
         var bakeSeconds = clock.Elapsed.TotalSeconds;
-        var subject = Join(anchor: anchor, baked: baked, scene: scene, selected: selected, openEdges: openEdges, report: out var report);
+        var subject = Join(anchor: anchor, baked: baked, level: level, scene: scene, selected: selected, openEdges: openEdges, report: out var report);
 
         if (subject is null) {
             return CliExit.Empty(verb: Verb, selection: $"prototype '{prototype}'", why: $"baked no surface in {selected.Length} group(s) on the CPU ({report.Trim()})");
@@ -110,7 +112,7 @@ public static class MeshPreviewCommand {
             var window = MeshPreviewImage.Frame(aspect: (width / (float)height), mesh: subject.Mesh, view: view);
             var caption = new[] {
                 string.Create(provider: CultureInfo.InvariantCulture, handler: $"{prototype} {view.Name} az {view.Azimuth:0} el {view.Elevation:0} span {(2f * window.HalfWidth):0.00} m"),
-                $"cpu bake, {shading} lambert, palette albedo only",
+                string.Create(provider: CultureInfo.InvariantCulture, handler: $"cpu bake{((level > 0) ? $" level {level}" : string.Empty)}, {shading} lambert, palette albedo only"),
                 $"paints omitted; {(animated ? "pooled rest pose" : "static")}{(openEdges ? "; red = open edge" : string.Empty)}",
             };
             var rgba = MeshPreviewImage.Render(caption: caption, flat: flat, height: height, subject: subject, view: window, width: width);
@@ -144,8 +146,9 @@ public static class MeshPreviewCommand {
     // The instance a group belongs to: its body or its placement.
     private static string Instance(SdfMeshBakeGroup group, RestScene scene) =>
         string.Create(provider: CultureInfo.InvariantCulture, handler: $"{scene.Owner(group: group)?.BodyIndex}/{scene.Placement(group: group)}");
-    // The groups' meshes joined in the creation's frame, with a line per group and the palette colours' use; null when none baked.
-    private static MeshPreviewSubject? Join(RestScene scene, SdfMeshBakeGroup[] selected, SdfMeshBakeGroup? anchor, Dictionary<int, SdfMesh> baked, bool openEdges, out string report) {
+    // The groups' meshes at `level` of their collapse chains (SdfMeshAudit.Surface), joined in the creation's frame, with a
+    // line per group and the palette colours' use; null when none baked.
+    private static MeshPreviewSubject? Join(RestScene scene, SdfMeshBakeGroup[] selected, SdfMeshBakeGroup? anchor, Dictionary<int, SdfMesh> baked, int level, bool openEdges, out string report) {
         var positions = new List<Vector3>();
         var normals = new List<Vector3>();
         var indices = new List<uint>();
@@ -160,11 +163,12 @@ public static class MeshPreviewCommand {
         foreach (var group in selected) {
             var label = scene.Label(group: group, owner: scene.Owner(group: group));
 
-            if (!baked.TryGetValue(key: group.Selector, value: out var mesh)) {
+            if (!baked.TryGetValue(key: group.Selector, value: out var levelled)) {
                 text.Append(provider: CultureInfo.InvariantCulture, handler: $"  group {label}: baked no surface, or the field evaluator refuses it\n");
                 continue;
             }
 
+            var mesh = SdfMeshAudit.Surface(level: level, mesh: levelled);
             var map = ToCreation(anchor: anchor, group: group, scene: scene);
             var origin = map(Vector3.Zero);
             var edges = SdfMeshAudit.EdgeCounts(mesh: mesh);

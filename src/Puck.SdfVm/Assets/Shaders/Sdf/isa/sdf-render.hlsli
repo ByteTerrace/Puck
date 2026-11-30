@@ -128,37 +128,39 @@
 #define SDF_VISIBILITY_KIND_MESH       2u
 
 // The visibility record's identity fields and the record passes' workgroup edge (SdfVisibility).
-#define SDF_VISIBILITY_KIND_SHIFT        30u
-#define SDF_VISIBILITY_SOURCE_MASK       0x3FFFFFFFu
-#define SDF_VISIBILITY_GROUP_EDGE        8u
-#define SDF_SURFACE_TILE_EDGE            16u
-#define SDF_SHADE_BINS                   2u
-#define SDF_SHADE_TILE_HEADER_WORDS      7u
-#define SDF_SHADE_TILE_CLUSTER_WORDS     9u
-#define SDF_SHADE_TILE_LIGHT_POOL_WORDS  32u
-#define SDF_SHADE_TILE_SHARE_WORDS       68u
-#define SDF_SHADE_TILE_SHARED_LIGHTS     8u
-#define SDF_VIEWS_FILTER_WORDS           4u
-#define SDF_VIEWS_REFLECTION_WORDS       4u
-#define SDF_REFLECTION_DEPTH_LEVELS      8u
-#define SDF_REFLECTION_DEPTH_GROUP_LEVEL 4u
-#define SDF_REFLECTION_COLOR_LEVELS      5u
-#define SDF_EDGE_REACH                   4u
-#define SDF_VIEWS_PROBE_RATE             4u
-#define SDF_VIEWS_PROBE_WORDS            73u
-#define SDF_VIEWS_PROBE_RECORD_WORDS     29u
-#define SDF_VIEWS_PROBE_POOL_WORDS       28u
-#define SDF_VIEWS_PROBE_SLOT_WORDS       28u
-#define SDF_VIEWS_PROBE_HISTORY_WORDS    17u
-#define SDF_VISIBILITY_RECORD_WORDS      8u
-#define SDF_VISIBILITY_PIXEL_WORDS       9u
-#define SDF_SHADOW_TINT_BITS             10u
-#define SDF_SHADOW_BITS                  8u
-#define SDF_SHADOW_MASK                  0x000000FFu
-#define SDF_SHADOW_SLOTS                 4u
-#define SDF_SHADOW_ROLES                 2u
-#define SDF_MESH_SHADOW_ENTRIES          4u
-#define SDF_SHADOW_FADE_CAPACITY         2u
+#define SDF_VISIBILITY_KIND_SHIFT           30u
+#define SDF_VISIBILITY_SOURCE_MASK          0x3FFFFFFFu
+#define SDF_VISIBILITY_GROUP_EDGE           8u
+#define SDF_SURFACE_TILE_EDGE               16u
+#define SDF_SHADE_BINS                      2u
+#define SDF_SHADE_TILE_HEADER_WORDS         7u
+#define SDF_SHADE_TILE_CLUSTER_WORDS        9u
+#define SDF_SHADE_TILE_LIGHT_POOL_WORDS     32u
+#define SDF_SHADE_TILE_SHARE_WORDS          68u
+#define SDF_SHADE_TILE_SHARED_LIGHTS        8u
+#define SDF_VIEWS_FILTER_WORDS              4u
+#define SDF_VIEWS_REFLECTION_WORDS          4u
+#define SDF_REFLECTION_DEPTH_LEVELS         8u
+#define SDF_REFLECTION_DEPTH_GROUP_LEVEL    4u
+#define SDF_REFLECTION_PLANE_WORDS          3u
+#define SDF_REFLECTION_GATHERED_PLANE_WORDS 7u
+#define SDF_REFLECTION_COLOR_LEVELS         5u
+#define SDF_EDGE_REACH                      4u
+#define SDF_VIEWS_PROBE_RATE                4u
+#define SDF_VIEWS_PROBE_WORDS               73u
+#define SDF_VIEWS_PROBE_RECORD_WORDS        29u
+#define SDF_VIEWS_PROBE_POOL_WORDS          28u
+#define SDF_VIEWS_PROBE_SLOT_WORDS          28u
+#define SDF_VIEWS_PROBE_HISTORY_WORDS       17u
+#define SDF_VISIBILITY_RECORD_WORDS         8u
+#define SDF_VISIBILITY_PIXEL_WORDS          9u
+#define SDF_SHADOW_TINT_BITS                10u
+#define SDF_SHADOW_BITS                     8u
+#define SDF_SHADOW_MASK                     0x000000FFu
+#define SDF_SHADOW_SLOTS                    4u
+#define SDF_SHADOW_ROLES                    2u
+#define SDF_MESH_SHADOW_ENTRIES             4u
+#define SDF_SHADOW_FADE_CAPACITY            2u
 
 // The visibility record's normal word (SdfVisibility): its SNORM16 scale and the word of a record with no normal.
 #define SDF_VISIBILITY_NORMAL_SCALE 32767.0
@@ -169,7 +171,7 @@
 #define SDF_VISIBILITY_FRAME_SLOT_BITS 25u
 
 // The mesh region's draw record (SdfMeshRecord) and the level shift a mesh draw's pushed index carries (SdfKernelInterfaces.MeshLevelShift).
-#define SDF_MESH_DRAW_WORDS             58u
+#define SDF_MESH_DRAW_WORDS             59u
 #define SDF_MESH_POSE_WORDS             12u
 #define SDF_MESH_SCALE_WORD             0u
 #define SDF_MESH_MATERIAL_WORD          12u
@@ -214,6 +216,7 @@
 #define SDF_MESH_MOST_CLUSTERS          16u
 #define SDF_MESH_MOST_CLUSTER_LEVELS    4u
 #define SDF_MESH_BAND_WORD              51u
+#define SDF_MESH_EDGE_KEY_WORD          58u
 
 // The frame's sampled table (SdfFrameSampled): a handle with no entry, a displacement entry's header and its kinds, the reference height a height field's baked reference stands at, the table's header and a form band's words.
 #define SDF_FRAME_SAMPLED_NONE                 0xFFFFFFFFu
@@ -311,14 +314,12 @@
 #define SDF_MESH_IRRADIANCE_DEPTH_SHEET_COVERAGE_START  0.0
 #define SDF_MESH_IRRADIANCE_DEPTH_SHEET_COVERAGE_SCALE  8.0
 
-// The temporal resolve: the history surface's words an output pixel (SdfWorldPackage.HistorySurfaceWords), the stationary window's (SdfWorldPackage.HistoryWindowWords) and its first sample word after the phase mask, the jitter period in samples (SdfWorldPackage.TemporalPeriod), the weight a history saturates at, one period, and the weight one carrying a remembered sub-pixel feature saturates at (SdfTemporalSamples.FeaturePeriods periods).
-#define SDF_HISTORY_SURFACE_WORDS      6u
-#define SDF_HISTORY_WINDOW_WORDS       25u
-#define SDF_HISTORY_WINDOW_OFFSET      1u
-#define SDF_HISTORY_SAMPLE_WORDS       3u
-#define SDF_TEMPORAL_PERIOD            8u
-#define SDF_HISTORY_WEIGHT_CAP         8.0
-#define SDF_HISTORY_FEATURE_WEIGHT_CAP 32.0
+// The temporal resolve: the history surface's words an output pixel (SdfWorldPackage.HistorySurfaceWords), the steps a stationary phase's coverage is held at (SdfWorldPackage.HistoryCoverageSteps), the stationary window's words (SdfWorldPackage.HistoryWindowWords), the jitter period in samples (SdfWorldPackage.TemporalPeriod) and the weight a history saturates at, one period.
+#define SDF_HISTORY_SURFACE_WORDS  3u
+#define SDF_HISTORY_COVERAGE_STEPS 14u
+#define SDF_HISTORY_WINDOW_WORDS   9u
+#define SDF_TEMPORAL_PERIOD        8u
+#define SDF_HISTORY_WEIGHT_CAP     8.0
 
 // The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile and the tile's edge in pixels.
 #define SDF_FIELD_ENTRY_ROWS   4u
