@@ -46,7 +46,7 @@ uint4 sdfGlassReflectionTrace(uint2 pixel, uint slot, uint2 extent, inout uint r
     SdfMeshHit hit;
     float t;
 
-    if (!sdfGlassFrontAt(sdfGlassSumWord(slot, sdfGlassTilePlace(pixel)), view.position.xyz, rayDirection, opaque, hit, t) || (t >= opaque)) {
+    if (!sdfGlassFrontAt(sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel)), view.position.xyz, rayDirection, opaque, hit, t) || (t >= opaque)) {
         return none;
     }
 

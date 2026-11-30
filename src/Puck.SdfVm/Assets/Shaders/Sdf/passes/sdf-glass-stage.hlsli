@@ -24,6 +24,8 @@
 #define SDF_DYNAMIC_TRANSFORMS
 #define SDF_GLASS_SPATIAL_PROBES
 #define SDF_GLASS_TILES_WRITTEN
+// The probe records the glass lookup resolved are the glass pool's (passes/sdf-views-probes.hlsli).
+#define SDF_VIEWS_PROBES_POOLED
 #include "../isa/sdf-glass.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-visibility.hlsli"
@@ -318,7 +320,7 @@ float3 sdfGlassTransmission(SdfMaterialData material, float3 opticalDepth, float
 // Whether a pixel of a tile `slot` holds needs the glass image: a front face before its opaque hit (one its debug view
 // shows), or a ray that starts inside a solid; `gathers` where its near interface reads the probes.
 bool sdfGlassPixelNeeds(uint2 pixel, uint slot, out bool gathers) {
-    uint word = sdfGlassSumWord(slot, sdfGlassTilePlace(pixel));
+    uint word = sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel));
     uint draw;
     uint triangleIndex;
     bool shows = sdfGlassLayerAt(word, 0u, draw, triangleIndex);
@@ -332,7 +334,7 @@ bool sdfGlassPixelNeeds(uint2 pixel, uint slot, out bool gathers) {
 int sdfGlassProgramMaterial(uint2 pixel, uint slot) {
     int owner = -1;
     uint4 identityA = 0u, identityB = 0u;
-    uint word = sdfGlassSumWord(slot, sdfGlassTilePlace(pixel));
+    uint word = sdfGlassSumWord(sdfGlassSlots(), slot, sdfGlassTilePlace(pixel));
     [loop] for (uint layer = 0u; layer < SDF_GLASS_LAYERS; layer++) {
         uint draw;
         uint triangleIndex;
@@ -371,7 +373,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, out uint fa
     ViewportData view = worldView();
     SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
     float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
-    uint word = sdfGlassSumWord(slot, place);
+    uint word = sdfGlassSumWord(sdfGlassSlots(), slot, place);
     SdfMeshHit nearHit;
     bool seen = sdfGlassFrontHit(word, nearHit);
     bool final = sdfDebugComposesFinal(passGroup.debugMode);

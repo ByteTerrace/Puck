@@ -38,7 +38,9 @@
 //     past that many is rounded to the nearer of all and none and its agreement bits say which, so every light whose bit
 //     is in `any` and not in `all` is in the list.
 //
-// The buffer holds three regions, each sized by the cells. The records: a slot a cell, the representative's, each word in
+// The buffer holds three regions, each sized by the cells: every cell of the view, or for the glass lookup the cells of
+// the tiles the glass pool holds a slot for, a run of a tile's cells a slot (SDF_VIEWS_PROBES_POOLED,
+// sdfViewsProbeRecordAt). The records: a slot a cell, the representative's, each word in
 // a plane of its own (sdfViewsProbeWord): a plane holds one word of every cell, so the lanes of a wave, which take
 // neighbouring cells or pixels, read and write each word in one run of the buffer rather than one sector a lane. A
 // record's last word (SdfViewsProbeExtrasWord) names the first of the cell's extra slots in the pool. The pool follows the
@@ -51,6 +53,10 @@
 #include "../shade/sdf-mesh-irradiance.hlsli"
 #include "sdf-probe-reuse.hlsli"
 #include "Shared/shared-exponent.hlsli"
+// A kernel whose records are the glass pool's defines SDF_VIEWS_PROBES_POOLED and binds the glass sums and tiles.
+#if defined(SDF_VIEWS_PROBES_POOLED)
+#include "../frame/sdf-glass.hlsli"
+#endif
 
 #if defined(SDF_VIEWS_PROBES_PASS)
 #define sdfViewsProbeRecordBuffer sdfViewsProbeRecordsRW
@@ -97,12 +103,38 @@ static const uint SdfViewsProbeExtrasWord = SDF_VIEWS_PROBE_SLOT_WORDS;
 #error A cell's words are its record, its share of the pool and a mix a pixel.
 #endif
 
+#if defined(SDF_VIEWS_PROBES_POOLED)
+// The glass lookup's records are the glass pool's (SdfWorldPackage.Parts.GlassProbes): a run of its tile's cells for each
+// slot, so a cell's record is its tile's slot's run, then its place among the tile's cells, and a cell of a tile no slot
+// holds has none. The glass shades one view.
+static const uint SdfViewsProbeTileCellEdge = (SDF_GLASS_TILE_EDGE / SDF_VIEWS_PROBE_RATE);
+static const uint SdfViewsProbeTileCells = (SdfViewsProbeTileCellEdge * SdfViewsProbeTileCellEdge);
+
+// A cell's place among its tile's cells, row-major.
+uint sdfViewsProbeCellPlace(uint2 cell) {
+    return (((cell.y % SdfViewsProbeTileCellEdge) * SdfViewsProbeTileCellEdge) + (cell.x % SdfViewsProbeTileCellEdge));
+}
+// A cell's record, false for a cell outside the view or of a tile no slot holds.
+bool sdfViewsProbeRecordAt(uint2 cell, uint viewIndex, out uint record) {
+    uint slot = 0u;
+    bool held = (all(cell < sdfViewsProbeCells()) && sdfGlassPixelSlot((cell * SDF_VIEWS_PROBE_RATE), passGroup.imageExtent, slot));
+
+    record = (held ? ((slot * SdfViewsProbeTileCells) + sdfViewsProbeCellPlace(cell)) : 0u);
+    return held;
+}
+#else
 // A cell's record: its place among every view's cells, raster order within a view.
 uint sdfViewsProbeRecord(uint2 cell, uint viewIndex) {
     uint2 cells = sdfViewsProbeCells();
 
     return ((((viewIndex * cells.y) + cell.y) * cells.x) + cell.x);
 }
+// A cell's record, which every cell of the view holds.
+bool sdfViewsProbeRecordAt(uint2 cell, uint viewIndex, out uint record) {
+    record = sdfViewsProbeRecord(cell, viewIndex);
+    return true;
+}
+#endif
 // The cells the records hold: the length of one plane.
 uint sdfViewsProbePlane() {
     uint count;
@@ -124,6 +156,19 @@ uint sdfViewsProbePoolCapacity() {
 
     return ((words > 0u) ? ((words - 1u) / SDF_VIEWS_PROBE_SLOT_WORDS) : 0u);
 }
+#if defined(SDF_VIEWS_PROBES_POOLED)
+// The buffer index of a pixel's mix, false for a pixel whose cell holds no record: the mixes follow the pool, a cell's
+// pixels' mixes at its record, in raster order within the cell.
+bool sdfViewsProbeMixWordAt(uint2 pixel, uint viewIndex, out uint word) {
+    uint record;
+    bool held = sdfViewsProbeRecordAt((pixel / SDF_VIEWS_PROBE_RATE), viewIndex, record);
+    uint2 inCell = (pixel % SDF_VIEWS_PROBE_RATE);
+
+    word = ((((SDF_VIEWS_PROBE_RECORD_WORDS + SDF_VIEWS_PROBE_POOL_WORDS) * sdfViewsProbePlane()) + (record * (SDF_VIEWS_PROBE_RATE * SDF_VIEWS_PROBE_RATE)))
+        + ((inCell.y * SDF_VIEWS_PROBE_RATE) + inCell.x));
+    return held;
+}
+#else
 // The buffer index of a pixel's mix: the mixes follow the pool, every view's pixels in raster order over the extent the
 // cells cover.
 uint sdfViewsProbeMixWord(uint2 pixel, uint viewIndex) {
@@ -131,6 +176,12 @@ uint sdfViewsProbeMixWord(uint2 pixel, uint viewIndex) {
 
     return (((SDF_VIEWS_PROBE_RECORD_WORDS + SDF_VIEWS_PROBE_POOL_WORDS) * sdfViewsProbePlane()) + ((((viewIndex * extent.y) + pixel.y) * extent.x) + pixel.x));
 }
+// The buffer index of a pixel's mix, which every pixel of the view holds.
+bool sdfViewsProbeMixWordAt(uint2 pixel, uint viewIndex, out uint word) {
+    word = sdfViewsProbeMixWord(pixel, viewIndex);
+    return true;
+}
+#endif
 // The lower cell on each axis of the four a pixel blends, which is one before the first cell for the first pixels of an
 // axis, and in `fraction` the pixel's share of the cell after it: the bilinear shares of cells whose centres lie a cell
 // apart, each cell's representative taken as standing at its centre.
@@ -337,13 +388,22 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
     SdfMeshProbes probes = sdfMeshProbesNone();
 
 #if !defined(SDF_VIEWS_OMIT_PROBES)
-    uint mix = sdfViewsProbeRecordBuffer[sdfViewsProbeMixWord(p.pixel, p.viewIndex)];
+    uint mixWord;
+
+    if (!sdfViewsProbeMixWordAt(p.pixel, p.viewIndex, mixWord)) {
+        return probes;
+    }
+
+    uint mix = sdfViewsProbeRecordBuffer[mixWord];
 
     if ((mix & SdfViewsProbeMixServed) == 0u) {
         return probes;
     }
     if ((mix & SdfViewsProbeMixExtra) != 0u) {
-        uint record = sdfViewsProbeRecord((p.pixel / SDF_VIEWS_PROBE_RATE), p.viewIndex);
+        uint record;
+
+        // The pixel's own cell holds the record its mix was written beside (sdfViewsProbeMixWordAt).
+        sdfViewsProbeRecordAt((p.pixel / SDF_VIEWS_PROBE_RATE), p.viewIndex, record);
         uint state = sdfViewsProbeRecordBuffer[sdfViewsProbeWord(record, SdfViewsProbeStateWord)];
         SdfViewsProbeSlot slot = sdfViewsProbeRecordSlot(record);
 
@@ -372,13 +432,15 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
     int2 ring = ((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE)) - 1);
 
     // The lookup gives a share only to a cell inside the view that holds a representative. Each corner's state is read,
-    // a cell outside the view at the nearest one inside it, whose share is zero.
+    // a cell outside the view at the nearest one inside it, whose share is zero, and a cell with no record (of a tile the
+    // glass pool holds no slot for) at the first record, its share zero likewise.
     [unroll] for (uint corner = 0u; (corner < 4u); corner++) {
         int2 cell = (base + int2((corner & 1u), (corner >> 1u)));
-        uint record = sdfViewsProbeRecord(uint2(clamp(cell, int2(0, 0), last)), p.viewIndex);
+        uint record;
+        bool held = sdfViewsProbeRecordAt(uint2(clamp(cell, int2(0, 0), last)), p.viewIndex, record);
         uint2 inRing = uint2(clamp((cell - ring), int2(0, 0), int2(3, 3)));
 
-        if ((sdfViewsProbeRecordBuffer[sdfViewsProbeWord(record, SdfViewsProbeStateWord)] & 0xFFFFu) == 0u) {
+        if (!held || ((sdfViewsProbeRecordBuffer[sdfViewsProbeWord(record, SdfViewsProbeStateWord)] & 0xFFFFu) == 0u)) {
             weights[corner] = 0.0;
         }
         slots[corner] = (record + 1u);
@@ -491,11 +553,12 @@ uint4 sdfViewsSlotLightsSeen(uint first, uint stride) {
 // none for a cell outside the view or without a representative, since no pixel blends it, and every light for one whose
 // representative no probe answers, since a pixel left with no answering slot lights unoccluded (sdfMeshAnswers).
 uint4 sdfViewsCellLightsSeen(int2 cell, uint viewIndex) {
-    if (any(cell < 0) || any(cell >= int2(sdfViewsProbeCells()))) {
+    uint record;
+
+    if (any(cell < 0) || any(cell >= int2(sdfViewsProbeCells())) || !sdfViewsProbeRecordAt(uint2(cell), viewIndex, record)) {
         return uint4(0u, 0u, 0u, 0u);
     }
 
-    uint record = sdfViewsProbeRecord(uint2(cell), viewIndex);
     uint state = sdfViewsProbeRecordBuffer[sdfViewsProbeWord(record, SdfViewsProbeStateWord)];
 
     if ((state & SdfViewsProbePresent) == 0u) {
@@ -510,7 +573,8 @@ uint4 sdfViewsCellLightsSeen(int2 cell, uint viewIndex) {
 // pixel that reads no slot, which lights unoccluded; its extra's for a pixel that reads one; none for a pixel that blends
 // cells.
 uint4 sdfViewsPixelLightsSeen(SdfPixel p) {
-    uint mix = sdfViewsProbeRecordBuffer[sdfViewsProbeMixWord(p.pixel, p.viewIndex)];
+    uint mixWord;
+    uint mix = (sdfViewsProbeMixWordAt(p.pixel, p.viewIndex, mixWord) ? sdfViewsProbeRecordBuffer[mixWord] : 0u);
 
     if ((mix & SdfViewsProbeMixServed) == 0u) {
         return uint4(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);
@@ -543,11 +607,12 @@ float sdfViewsSlotLeastReceived(uint first, uint stride) {
 // answering slot reads the camera sample's light; and its slot's least received luminance otherwise. A pixel's slots'
 // shares sum to one, so it receives no less than the least of the cells it blends.
 float sdfViewsCellLeastReceived(int2 cell, uint viewIndex) {
-    if (any(cell < 0) || any(cell >= int2(sdfViewsProbeCells()))) {
+    uint record;
+
+    if (any(cell < 0) || any(cell >= int2(sdfViewsProbeCells())) || !sdfViewsProbeRecordAt(uint2(cell), viewIndex, record)) {
         return 3.0e38;
     }
 
-    uint record = sdfViewsProbeRecord(uint2(cell), viewIndex);
     uint state = sdfViewsProbeRecordBuffer[sdfViewsProbeWord(record, SdfViewsProbeStateWord)];
 
     if ((state & SdfViewsProbePresent) == 0u) {
@@ -559,7 +624,8 @@ float sdfViewsCellLeastReceived(int2 cell, uint viewIndex) {
 // rule (sdfViewsPixelLightsSeen): zero for a pixel that reads no slot, its extra's least for one that reads an extra, and
 // no bound for one that blends cells.
 float sdfViewsPixelLeastReceived(SdfPixel p) {
-    uint mix = sdfViewsProbeRecordBuffer[sdfViewsProbeMixWord(p.pixel, p.viewIndex)];
+    uint mixWord;
+    uint mix = (sdfViewsProbeMixWordAt(p.pixel, p.viewIndex, mixWord) ? sdfViewsProbeRecordBuffer[mixWord] : 0u);
 
     if ((mix & SdfViewsProbeMixServed) == 0u) {
         return 0.0;

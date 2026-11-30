@@ -534,7 +534,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         var width = recording.Width;
         var height = recording.Height;
 
-        if (IsGlass) {
+        // The opaque mesh pass records every frame the view renders, so the glass decision counts the grid the view renders
+        // now whether or not the frame sees glass.
+        if ((m_part == SdfWorldPackage.Parts.Mesh) || IsGlass) {
             m_owner.NoteGlassExtent(instance: m_context.Instance, width: width, height: height);
         }
         residency.RequestExtent(height: recording.FrameHeight, width: recording.FrameWidth);
@@ -879,6 +881,16 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                             destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
                     }
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                    if (m_part == SdfWorldPackage.Parts.GlassProbes) {
+                        // A group for each block of tiles the glass tiles pass listed, from the arguments' last record
+                        // (passes/sdf-glass-tiles.comp.hlsl).
+                        var arguments = (recording.Arguments ?? throw new InvalidOperationException(message: "The glass probe lookup records with no indirect arguments."));
+                        var records = (arguments.SizeBytes / ShaderPipelineDispatch.ArgumentBytes);
+
+                        recorder.DispatchIndirect(commandBufferHandle: commandBuffer, argumentBufferHandle: arguments.BufferHandle,
+                            argumentBufferOffset: ((records - SdfWorldPackage.GlassProbeArgumentsRecord) * ShaderPipelineDispatch.ArgumentBytes));
+                        return;
+                    }
                     recorder.Dispatch(
                         commandBufferHandle: commandBuffer,
                         groupCountX: x,

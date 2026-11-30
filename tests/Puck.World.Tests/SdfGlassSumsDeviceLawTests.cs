@@ -99,11 +99,12 @@ public sealed class SdfGlassSumsDeviceLawTests {
 
             for (var order = 0; (order < Orders); order++) {
                 var held = words[order];
-                // Each entry is its key inverted: the triangle in the low 24 bits, the draw in the 24 above.
+                // Each entry is its key inverted: the triangle in the low 20 bits, the draw in the 22 above
+                // (frame/sdf-glass.hlsli).
                 var entries = Enumerable.Range(start: 0, count: Layers)
                     .Select(selector: entry => ~(((ulong)held[(LayerWord + (2 * entry) + 1)] << 32) | held[(LayerWord + (2 * entry))]))
                     .Where(predicate: static key => (key != ulong.MaxValue))
-                    .Select(selector: static key => ((uint)((key >> 24) & 0xFFFFFFUL), (uint)(key & 0xFFFFFFUL))).ToArray();
+                    .Select(selector: static key => ((uint)((key >> 20) & 0x3FFFFFUL), (uint)(key & 0xFFFFFUL))).ToArray();
 
                 Assert.True(condition: words[0].AsSpan().SequenceEqual(other: held),
                     userMessage: $"{glassCase.Name}: order {order} left [{string.Join(separator: ' ', values: held)}], order 0 [{string.Join(separator: ' ', values: words[0])}].");
