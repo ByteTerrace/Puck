@@ -73,7 +73,8 @@ change.
   `queued-host-segment-parts` stage is the judge of a new core, or of a change
   to a core's run loop or frame timing (run or requested as step 4 says).
 
-Each is detailed in [references/hardware-and-oracles.md](references/hardware-and-oracles.md).
+The hardware facts behind the contracts below are in
+[references/hardware-and-oracles.md](references/hardware-and-oracles.md).
 
 - **STOP and EI are oracle conflicts, not bugs.** `ExecuteStop` (`Sm83.Decode.cs`)
   consumes STOP's pad byte (PC+2) only when no interrupt is pending (`IE & IF`,
@@ -92,9 +93,10 @@ Each is detailed in [references/hardware-and-oracles.md](references/hardware-and
   `lcdon_timing`, `lcdon_write_timing`.
 - **Timer before serial at equal timestamps**, and serial edges follow the free-running
   DIV counter, never the moment SC is written (`link-churn` and `boot_sclk_align`).
-- **A `--cosim` run under about 60 frames proves nothing** (the boot logo scroll
-  dominates it). Give a CPU-stream comparison at least 120 frames and check that the
-  record count differs per ROM before believing a clean result.
+- **A `--cosim` run under about 60 frames proves nothing**: the DMG boot ROM's
+  logo scroll fills them, so every ROM produces the same stream. Give a
+  CPU-stream comparison at least 120 frames and check that the record count
+  differs per ROM before believing a clean result.
 - **Know which AGB BIOS ran before blaming firmware.** Advanced Post
   diagnostics (`--render`, `--trace-crash` and the rest) boot the
   bundled Puck firmware unless `--bios` names another image, as a World does;
@@ -139,9 +141,10 @@ Each is detailed in [references/hardware-and-oracles.md](references/hardware-and
   does not derive the SD/SI bits from cable-partner presence, so a program that
   polls the ready lines to find a partner never sees one. No committed stage
   covers a partner-polling program; the Tier C `link-replay` and `link-churn`
-  micro-ROMs poll IF with IME off. Implementing the bits adds a stage for it:
-  derive them from the modeled `AgbLinkCable` partner, never from ambient state,
-  update the reference, and close the gap in
+  micro-ROMs poll IF with IME off. Verify `PackSioControl` before relying on
+  the gap. Implementing the bits adds a stage over a committed partner-polling
+  micro-ROM: derive them from the modeled `AgbLinkCable` partner, never from
+  ambient state, and close the gap here and in
   [open items](../../../docs/plans/machines-and-cartridges.md#open-items).
 - **Tests never depend on a commercial ROM or a retail BIOS** (AGENTS.md, test
   requirements). A stage, test or CI step runs on committed sources and the
@@ -248,8 +251,8 @@ so CPU suites cover the self-contained stages (and the cores they check).
 ## Load references selectively
 
 - Read [references/hardware-and-oracles.md](references/hardware-and-oracles.md)
-  for clock and event ordering, serial and timer edges, snapshots, GB PPU
-  timing, oracle conflicts, and the documented GBA ready-line gap.
+  for clock and event ordering, serial and timer edges, audio, snapshots, GB
+  PPU timing and trace normalization.
 - Read the
   [`Puck.Machines.Post` README](../../../src/Puck.Machines.Post/README.md)
   first when a change touches stage or verdict semantics rather than one

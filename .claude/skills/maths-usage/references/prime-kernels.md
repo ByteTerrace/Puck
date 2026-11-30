@@ -3,9 +3,8 @@
 Read [prime exploration](../../../../docs/reference/prime-exploration.md)
 before changing `IsPrime`, `NthPrime(uint)`, `PrimeKernels` or
 `ScaledResidueRing64`. That reference owns the retained algorithms and useful
-research conclusions. The owner's cleanup removes the wide counting and
-interval exploration engine; it does not remove the separate maths research,
-algebra or oracle wings.
+research conclusions. Wide counting and interval exploration are out of scope
+([the skill](../SKILL.md#prime-kernels) states the ruling).
 
 - Keep the fastest correct single-value decision. It runs on one core;
   threads and GPU work do not belong on this path.

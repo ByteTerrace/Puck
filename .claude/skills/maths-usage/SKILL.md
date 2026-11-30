@@ -145,10 +145,8 @@ maps each question to its wing and README section.
   Hygon's licensed Zen 1 run them in microcode at up to hundreds of cycles.
 - **Do not infer a contract from a name.** Read the member's XML documentation,
   its wing README section and the tests that pin it.
-- **A deliberate correction moves values.** A rounding or logic fix is expected
-  to change state hashes: make it, and re-record the persisted replay or
-  baseline it invalidates (`AGENTS.md` rule 4). Never keep a path that
-  reproduces the old wrong result.
+- **A deliberate correction moves values** (AGENTS.md rule 4): make it,
+  re-record what it invalidates, and keep no path to the old wrong result.
 
 ## Prime kernels
 
@@ -162,34 +160,20 @@ interval exploration are out of scope (the owner's ruling,
 
 ## Verify
 
-Build the test project (`dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj
--c Release -nodeReuse:false`). AGENTS.md lifts test requirements for the
-campaign, and only the lead runs a suite: a lane runs a filtered law when its
-brief names one and otherwise files the run as a verification request, and the
-lead runs the whole project and the opt-in tiers in its batch pass. A law run
-is the cheap way to see an exact rule hold where a running world cannot
-reliably reach the inputs:
+A law run is the cheap way to see an exact rule hold where a running world
+cannot reliably reach the inputs. AGENTS.md lifts test requirements for the
+campaign, so no change owes one. [`maths-laws`](../maths-laws/SKILL.md#run-a-tier)
+holds the commands and who runs which tier: a lane runs one law its brief names
+and otherwise files the run as a verification request. A rounding change or a
+new value kernel can also ask for Deep. Exhaustive is long: ask for it only
+when the member's waiver or law declaration names it as the gate of record,
+narrowed to one law. No tier measures time; `puck bench` does, in the lead's
+quiet window. Report the exact commands run or requested and where any failure
+came from.
 
-```text
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build --explicit on --filter-display-name '<law-id>*'
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build
-```
-
-Pass `-nodeReuse:false` to the build step only
-([verification](../verification/SKILL.md#build-before-you-test)). The first
-line runs one law; the plain run is the Default tier. A rounding change or a
-new value kernel can also ask for Deep (`--explicit on --filter-trait tier=Deep`).
-Exhaustive is long: ask for it only when the member's waiver or law declaration
-names it as the gate of record, narrowed to one law. No tier measures time;
-`puck bench` does, in the lead's quiet window. Report the exact commands run
-or requested and where any failure came from.
-
-A new public Maths member is classified (a law case or a precise waiver) when
-the change needs one, in that change; nothing checks the whole public surface
-yet, so this is a convention, not a landing check. Authoring the case and waiver belongs to
-[`maths-laws`](../maths-laws/SKILL.md). No recorded Maths register or coverage
-ratchet exists to update (AGENTS.md, no recorded ledgers); completeness is
-checked from the current declarations.
+A new public Maths member is classified by a law case or a precise waiver when
+the change needs one; [`maths-laws`](../maths-laws/SKILL.md) owns authoring
+both, and completeness is checked from the current declarations.
 
 ## Route adjacent work
 
