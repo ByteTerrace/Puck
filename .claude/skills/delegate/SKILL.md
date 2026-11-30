@@ -159,8 +159,14 @@ a defect at its named cause (rule 7 and "the proper fix").
   A duplicate you find while doing so is fixed before you hand back.
 - Before your final commit, run `puck docs links` from your CLI copy. Fix every failure your change
   introduced (a renamed symbol, a moved file, a closed plan item), in whichever file it shows up,
-  including pages you never edited. Only a failure that was already there before your change goes in
-  your hand-back.
+  including pages you never edited.
+- A defect is never dismissed as "pre-existing" (the owner's ruling). Who introduced it does not
+  change whether it is a defect, and a label that excuses it is how it stays one indefinitely. A
+  failing test, broken link, wrong result or refusal you meet in the area you are working is fixed
+  in your change when it is within reach. One that is not goes under **Found** as work, not as an
+  excuse: its `file:line`, the failing case, and what fixing it takes, so the lead can route it to a
+  lane the same session. "Fails at the parent commit too" is evidence for the diagnosis, never a
+  reason to stop.
 - A writing lane commits on its own branch: a lowercase `area: sentence` subject, what you ran to
   show it working in the body, and on the assignment's last commit only a final line
   `Brief: <id> done` or `Brief: <id> blocked: <question>`. Exactly one commit carries it: merges of

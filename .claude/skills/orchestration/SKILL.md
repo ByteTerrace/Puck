@@ -339,7 +339,8 @@ what the batch changed and looks into a red result. "What the merge touched" inc
 
 A merge is not finished until every line of the lane's **Found** section and every **Needs you** item
 is routed: filed in its owning packet, sent to a running lane, or dismissed with a reason in the
-merge report.
+merge report. "Pre-existing" is never that reason (AGENTS.md): a defect a lane reports as older
+than its change is routed exactly as a new one is.
 
 **Worktrees.** Keep a merged lane's worktree until its invariant review, if it has one, is back: most
 review highs go back to the lane that wrote the code, which resumes in place (`SendMessage`) with its
