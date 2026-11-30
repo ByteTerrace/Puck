@@ -461,9 +461,16 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         _ = ((IUnknown*)debug)->Release();
     }
     // Turns on DRED's auto-breadcrumbs, their PIX-event contexts and page-fault reporting for every device created from
-    // here on. A runtime without DRED settings records nothing, and a removal then reports only its reason.
+    // here on. A runtime without DRED settings, or a host with no Direct3D 12 runtime at all, records nothing, and a
+    // removal then reports only its reason; the missing runtime itself is the bring-up's to report as unavailable.
     private static void EnableRemovalRecord() {
-        if (PInvoke.D3D12GetDebugInterface(ppvDebug: out ID3D12DeviceRemovedExtendedDataSettings1* dred).Failed) {
+        ID3D12DeviceRemovedExtendedDataSettings1* dred;
+
+        try {
+            if (PInvoke.D3D12GetDebugInterface(ppvDebug: out dred).Failed) {
+                return;
+            }
+        } catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException) {
             return;
         }
 

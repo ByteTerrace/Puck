@@ -12,6 +12,8 @@ namespace Puck.DirectX.Tests;
 public sealed unsafe class DirectXSubmissionFenceLawTests {
     [Fact]
     public void ADrainedFenceRenewsBeforeTheDeviceLossSentinelAndNeverWrapsToZero() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "The fence waits on Win32 events."); }
+
         using var native = new NativeFences();
         using var fence = new DirectXGpuSubmissionFence((ID3D12Device*)native.Device);
         typeof(DirectXGpuSubmissionFence).GetField("m_nextValue", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -31,6 +33,8 @@ public sealed unsafe class DirectXSubmissionFenceLawTests {
     // and is left proven, never armed on a value nobody signals, so the next wait returns and the next arm signals.
     [Fact]
     public void ASignalRefusedWithoutARemovalDrainsTheQueueAndLeavesTheFenceProvenAndReusable() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "The fence waits on Win32 events."); }
+
         using var native = new NativeFences();
         using var fence = new DirectXGpuSubmissionFence((ID3D12Device*)native.Device);
         var drains = 0;

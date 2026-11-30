@@ -18,6 +18,8 @@ namespace Puck.DirectX.Tests;
 public sealed class DirectXSurfaceCompositorLawTests {
     [Fact]
     public void AReplacementAtTheSameResourceAddressRewritesTheSourceDescriptor() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Direct3D 12 exists only on Windows."); }
+
         var bindings = new FakeGpuDevice(countCalls: true);
         // The context never creates its device; a software API keeps even an accidental creation off the GPU.
         using var context = new DirectXDeviceContext(

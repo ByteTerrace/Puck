@@ -20,6 +20,8 @@ public sealed unsafe partial class MimallocThreadLifecycleLawTests {
 
     [Fact]
     public void AThreadOnTheFirstAllocatingThreadsTebAllocatesAfterThatThreadExits() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "The law reads a Windows thread environment block."); }
+
         if (GetModuleHandleW(moduleName: "mimalloc.dll") != 0) {
             Assert.Skip(reason: "mimalloc is already loaded in this test process, so its first load cannot be on this law's thread; run the law alone (--filter MimallocThreadLifecycleLawTests).");
         }
