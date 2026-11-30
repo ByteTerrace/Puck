@@ -168,9 +168,11 @@ public static class SdfMeshBakeReplay {
     /// <summary>Compares a run's samples with the CPU's over every lattice of the capture the CPU answered. A sample
     /// mismatches when it is not finite, when its distance misses by more than <paramref name="distanceTolerance"/>, when
     /// it is an error sample (a distance of exactly +0 with a zero gradient where the CPU's is not), or when its
-    /// gradient's direction misses the CPU's by more than <paramref name="gradientTolerance"/>. The kernel's gradient is
-    /// exact (forward mode) where the CPU's is a four-tap difference, so near a crease their directions part by the
-    /// taps' blend; the direction tolerance absorbs that, the distance and error-sample counts do not need to.</summary>
+    /// gradient's direction misses the CPU's by more than <paramref name="gradientTolerance"/> or, where it is larger, the
+    /// CPU answer's own resolution at the lattice's tap spacing (<see cref="SdfMeshCpuField.GradientDirectionBound"/>).
+    /// The kernel's gradient is exact (forward mode) where the CPU's is a four-tap difference of 2⁻¹⁶ m readings, so near a
+    /// crease their directions part by the taps' blend, and at a fine spacing by the CPU's rounding; the direction
+    /// tolerance absorbs both, the distance and error-sample counts do not need to.</summary>
     /// <param name="capture">The captured batch.</param>
     /// <param name="samples">The run's samples, in the capture's layout.</param>
     /// <param name="distanceTolerance">The largest distance miss that matches, in metres.</param>
@@ -206,11 +208,14 @@ public static class SdfMeshBakeReplay {
             var cpu = MemoryMarshal.Cast<byte, float>(span: oracle.AsSpan(start: offset, length: bytes));
             var deviceGradients = MemoryMarshal.Cast<float, Vector3>(span: device[count..]);
             var cpuGradients = MemoryMarshal.Cast<float, Vector3>(span: cpu[count..]);
+            var spacing = SdfMeshCpuField.TapSpacing(requested: SdfMeshBakeBlock.TapSpacingOf(block: capture[SdfMeshBakeCapture.PassBlock], lattice: (row / 20)));
             var missed = 0;
 
             for (var local = 0; (local < count); local++) {
                 var distanceMiss = MathF.Abs(x: (device[local] - cpu[local]));
                 var axisMiss = Vector3.Distance(value1: Direction(gradient: deviceGradients[local]), value2: Direction(gradient: cpuGradients[local]));
+                // The CPU's answer resolves a direction no finer than its own bound at this spacing.
+                var axisTolerance = MathF.Max(x: gradientTolerance, y: SdfMeshCpuField.GradientDirectionBound(magnitude: cpuGradients[local].Length(), spacing: spacing));
                 var finite = (float.IsFinite(f: device[local]) && float.IsFinite(f: deviceGradients[local].X) && float.IsFinite(f: deviceGradients[local].Y) && float.IsFinite(f: deviceGradients[local].Z));
                 var error = ((BitConverter.SingleToUInt32Bits(value: device[local]) == 0U) && (deviceGradients[local] == Vector3.Zero) && (cpuGradients[local] != Vector3.Zero));
 
@@ -218,8 +223,8 @@ public static class SdfMeshBakeReplay {
                 if (!finite) { nonFinite++; }
                 if (error) { errors++; }
                 if (!finite || !(distanceMiss <= distanceTolerance)) { distances++; }
-                if (!finite || !(axisMiss <= gradientTolerance)) { gradients++; }
-                if (!finite || error || !(distanceMiss <= distanceTolerance) || !(axisMiss <= gradientTolerance)) {
+                if (!finite || !(axisMiss <= axisTolerance)) { gradients++; }
+                if (!finite || error || !(distanceMiss <= distanceTolerance) || !(axisMiss <= axisTolerance)) {
                     mismatched++;
                     missed++;
                 }

@@ -18,6 +18,10 @@ public static class SdfMeshBakeBlock {
     /// <summary>Gets the bytes of the mesh bake's pass block (<see cref="Write"/>), a multiple of 16.</summary>
     public static int SizeBytes => ((int)Layout.SizeBytes);
 
+    // The tap spacing a written points lattice's record carries (WriteLattice): its second row's first word.
+    internal static float TapSpacingOf(ReadOnlySpan<byte> block, int lattice) =>
+        System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(source: block[(MeshBakeLatticesOffset + (lattice * LatticeBytes) + 16)..]);
+
     private static int Offset(string member) =>
         ((int)Layout.BlockOffsetOf(member: member));
 

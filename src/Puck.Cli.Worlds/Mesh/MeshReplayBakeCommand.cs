@@ -27,7 +27,7 @@ public static class MeshReplayBakeCommand {
         var kernelOption = new Option<string?>(name: "--kernel") { Description = "The gradient kernel's SPIR-V; absent reads this build's deployed sdf-mesh-bake-gradient.comp.spv." };
         var repeatOption = new Option<int>(name: "--repeat") { DefaultValueFactory = static _ => 1, Description = "Runs the dispatch this many times, reporting each, to tell a steady miscompile from a race." };
         var distanceOption = new Option<float>(name: "--distance-tolerance") { DefaultValueFactory = static _ => 1e-3f, Description = "The largest distance miss that matches, in metres." };
-        var gradientOption = new Option<float>(name: "--gradient-tolerance") { DefaultValueFactory = static _ => 0.05f, Description = "The largest distance between the device's and the CPU's unit gradient directions that matches." };
+        var gradientOption = new Option<float>(name: "--gradient-tolerance") { DefaultValueFactory = static _ => 0.05f, Description = "The largest distance between the device's and the CPU's unit gradient directions that matches, where the CPU's own resolution at the lattice's tap spacing is finer." };
         var validationOption = new Option<bool>(name: "--validation") { Description = "Runs the device under the Khronos validation layer, its messages on standard error." };
         var latticesOption = new Option<bool>(name: "--lattices") { Description = "Also prints each compared lattice's mismatches." };
         var samplesOption = new Option<string?>(name: "--samples-out") { Description = "Writes the last replay's samples to this file, raw, in the capture's layout, for comparing two runs of a module that no longer computes the captured field (a reduced one)." };

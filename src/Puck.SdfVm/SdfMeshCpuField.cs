@@ -18,6 +18,17 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField, IDisposable {
     /// <returns>The spacing, in metres.</returns>
     public static float TapSpacing(float requested) => MathF.Max(x: ResolutionSpacing, y: requested);
 
+    /// <summary>Returns how far a CPU answer's unit gradient direction can lie from the field's, from the evaluator's
+    /// resolution alone: each tap's position and value are rounded to 2⁻¹⁶ m, so with a slope of at most one a tap reads
+    /// (1 + √3)·2⁻¹⁷ off, and the four-tap combination (<see cref="SdfMeshBakeTaps.Gradient"/>) carries at most √3 times
+    /// that over the spacing into the gradient, a share of its magnitude. A device answer the CPU's differs from by less
+    /// than this is not shown wrong by it.</summary>
+    /// <param name="spacing">The CPU answer's tap spacing (<see cref="TapSpacing"/>), in metres.</param>
+    /// <param name="magnitude">The CPU gradient's magnitude.</param>
+    /// <returns>The bound, as a distance between unit directions; infinite for a vanishing gradient.</returns>
+    public static float GradientDirectionBound(float spacing, float magnitude) =>
+        ((magnitude > 0f) ? MathF.Min(x: 2f, y: ((MathF.Sqrt(x: 3f) * (1f + MathF.Sqrt(x: 3f)) * (1f / 131072f)) / (spacing * magnitude))) : 2f);
+
     /// <summary>Reads one value and material, with a positive far value outside the evaluation frame.</summary>
     public static float Sample(SdfFieldEvaluator field, Vector3 point, out int material) => (field.TryDistance(FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point)), out var distance, out material) ? (float)((double)distance) : 1000f);
     /// <summary>Pairs an evaluator with its distance reader once per worker.</summary>
