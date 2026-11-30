@@ -15,7 +15,9 @@ workflow below keeps any law a change does add structurally complete.
 
 - Write a law where running the change cannot show the behavior: an exact
   fixed-point result, a refusal or overflow boundary, a determinism property.
-  A new public member lands with its law or a precise waiver.
+  A new public member is classified by a law or a precise waiver when the
+  change needs one. Nothing checks the whole public surface yet, so this is a
+  convention, never a landing check, while AGENTS.md lifts test requirements.
 - Author at the `Default` tier. A Deep row that only draws more random
   operands from its Default sibling's domain adds no evidence and no line
   coverage; write one only for a domain Default cannot reach (the exhaustive
@@ -51,7 +53,9 @@ workflow below keeps any law a change does add structurally complete.
    `LawCompletenessTests` validates those references and waiver reasons without a
    baseline; declaration/binding parity lives in `LawDeclarationTests`.
 7. When it is in doubt whether a new law can fail, apply a plausible one-line
-   mutation in your own worktree and watch the law go red, or run
+   mutation in your own worktree and watch the law go red (a filtered run, which
+   a lane makes only when its brief names it, as [Run a tier](#run-a-tier)
+   says), or run
    `puck laws prove <law> --fix <commit>` (`--file-list` for an uncommitted
    fix), which works in its own clone. `puck laws prove` selects a test class
    or method, and most laws are rows of the one `LawTests.Law` theory, so prove
@@ -65,7 +69,10 @@ Every run uses the same deterministic operand window; no counter is persisted.
 
 ## Run a tier
 
-Build the test project with `-nodeReuse:false`, then run it:
+Only the lead runs a suite (AGENTS.md): a lane builds the test project, runs a
+filtered law when its brief names one, and otherwise files the run as a
+verification request. The whole Default run and the Deep and Exhaustive tiers
+are the lead's batch pass.
 
 ```text
 dotnet build tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release -nodeReuse:false
@@ -94,7 +101,7 @@ mutation procedure and deliberate-correction rules.
 
 | Skill | Use when |
 |---|---|
-| [`maths-usage`](../maths-usage/SKILL.md) | Selecting a Maths primitive, applying consumer determinism rules, or deciding which verification tier an implementation change owes. |
+| [`maths-usage`](../maths-usage/SKILL.md) | Selecting a Maths primitive, applying consumer determinism rules, or choosing which verification tier shows a change. |
 | [`content-search`](../content-search/SKILL.md) | Finding law ids, declarations, member names or textual patterns across the suite. |
 | [`symbol-analysis`](../symbol-analysis/SKILL.md) | Resolving semantic C# references, overloads, implementers or rename and deletion safety. |
 | [`gaming-bricks`](../gaming-bricks/SKILL.md) | Verifying a Maths change that reaches emulator code and its dedicated batteries. |

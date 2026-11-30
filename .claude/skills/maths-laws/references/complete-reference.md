@@ -172,8 +172,10 @@ explicit, so plain `dotnet test` runs the Default tier.
 | Deep | `--explicit on --filter-trait tier=Deep` | broader | a rounding change or a domain Default cannot reach |
 | Exhaustive | `--explicit on --filter-trait tier=Exhaustive` | long | full-carrier sweeps and explicitly selected expensive finite checks |
 
-Which tier a change runs is its own decision while the campaign suspends test
-requirements.
+No change owes a tier while the campaign suspends test requirements. A lane
+runs a filtered law when its brief names one; the whole Default run and the
+Deep and Exhaustive tiers are the lead's batch pass
+([Run a tier](../SKILL.md#run-a-tier)).
 
 Explicit cases never fire on a plain `dotnet test`, and without
 `--explicit on` a `tier=Exhaustive` filter selects no test. Select an opt-in
@@ -192,7 +194,8 @@ they do not claim a measured budget. `Exhaustive` is also the one tier whose cas
 a `Domain`: a domain hands out a sample by construction. Use `Laws.Claim` with its own complete
 basis there.
 
-No law measures time; performance measurements belong to `puck bench`.
+No law measures time; performance measurements belong to `puck bench`, in the
+lead's quiet window.
 
 **Tier placement.**
 
@@ -346,7 +349,11 @@ references and waiver reasons against the current public surface.
 `LawDeclarationTests` checks declaration/binding completeness. No check reads or
 writes a recorded artifact (AGENTS.md, no recorded ledgers). Nothing checks the
 whole public surface yet: that needs the uncovered API classified first. A new
-or renamed member lands with its law or a precise waiver in the same change.
+member is classified by a law or a precise waiver when the change needs one
+([what a law is for](../SKILL.md#what-a-law-is-for)). A rename updates every
+law `Members` entry and waiver that names the old member in the same change, since
+`EveryDeclaredMemberAndWaiverResolves` fails on a reference that resolves to
+no public member.
 
 Details that decide a declaration:
 
