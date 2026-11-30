@@ -29,10 +29,11 @@ owner authorized the design round.
   mesh-first trade more than the interpreter, and is recorded here because a
   better field pipeline may recover some of it.
 - **Some ops are still written twice.** The shared formulas cover shapes,
-  blends, the contact stream's point maps and field edits, scope pops,
-  material winners and the masked relief. The two warps and the render-only
-  ops are still one body in `SdfFieldEvaluator` and one in the kernels, and
-  the interval rules are hand-written beside the point rules
+  blends, the point maps and field edits (the warps and the sine relief
+  included), scope pops, material winners and the masked relief. The folds
+  that stride materials and the lane erosion are still one body in
+  `SdfFieldEvaluator` and one in the kernels, and the interval rules are
+  hand-written beside the point rules
   ([presentation field queries](field-queries.md#build-order), steps 5 and
   6).
 
@@ -212,9 +213,9 @@ the walk:
   slot shrinks from 32 bytes to 12 bytes and all eight `[4 x ...]` DXIL allocas
   disappear.
 - **Replace runtime `localPosition[axis]` indexing with component selects.**
-  Use the shared `Shared/component.hlsli` helpers to read and write the selected axis in `RotatePlane`,
-  `WallpaperFold`, `sdfAxialProfile`, and `sdfShear`, eliminating the last two
-  `[3 x float]` DXIL allocas.
+  Use the shared `Shared/component.hlsli` helpers to read and write the selected axis in `WallpaperFold` and
+  in the formulas' `Component` and `WithComponent` (the twist's, the flare's and the shear's), eliminating the
+  last two `[3 x float]` DXIL allocas.
 - **Replace indexed `SdfBakeTaps[tap - 1u]` and shorten wrapper live ranges.**
   Have `SdfMeshBakeTapsHlsl` (`src/Puck.SdfVm.Model/SdfMeshBakeTapsHlsl.cs`)
   generate a 4-way switch helper from `SdfMeshBakeTaps.Offsets` instead of a

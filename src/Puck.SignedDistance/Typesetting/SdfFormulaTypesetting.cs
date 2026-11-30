@@ -88,6 +88,8 @@ public static class SdfFormulaTypesetting {
     private static readonly Dictionary<string, string> Constants = new(comparer: StringComparer.Ordinal) {
         ["SqrtHalf"] = "\\frac{1}{\\sqrt{2}}",
         ["SmoothRadiusMin"] = "k_{min}",
+        ["Pi"] = "π",
+        ["FlareMinScale"] = "s_{min}",
     };
 
     private static readonly Lazy<IReadOnlyList<SdfTypesetFormula>> Catalogue = new(valueFactory: Build);
@@ -362,6 +364,16 @@ public static class SdfFormulaTypesetting {
                     return Function(name: "cells", arguments: Render(node: node.Inputs[0]).Text);
                 case SdfFormulaOp.SweepSearch:
                     return Function(name: "sweep", arguments: Arguments());
+                case SdfFormulaOp.Sin:
+                    return Function(name: "sin", arguments: Arguments());
+                case SdfFormulaOp.Cos:
+                    return Function(name: "cos", arguments: Arguments());
+                case SdfFormulaOp.Exp2:
+                    return ($"2^{{{Render(node: node.Inputs[0]).Text}}}", Power);
+                case SdfFormulaOp.Component:
+                    return ($"{At(0, Atom)}_{{{Render(node: node.Inputs[1]).Text}}}", Atom);
+                case SdfFormulaOp.WithComponent:
+                    return Function(name: "with", arguments: Arguments());
                 case SdfFormulaOp.Equal:
                     return ($"{At(0, (Comparison + 1))} = {At(1, (Comparison + 1))}", Comparison);
                 case SdfFormulaOp.Less:

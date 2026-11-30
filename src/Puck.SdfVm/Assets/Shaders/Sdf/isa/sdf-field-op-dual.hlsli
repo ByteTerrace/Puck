@@ -11,6 +11,15 @@ SdfDual3 sdfScalePoint(SdfDual3 p, float3 scale) {
     return sdfdDivideComponents(p, scale);
 }
 
+SdfDual3 sdfRotatePlanePoint(SdfDual3 p, uint u, uint v, float rate, uint driver, float offset) {
+    SdfDual angle = sdfdMultiply(rate, sdfdSubtract(sdfdComponent(p, driver), offset));
+    SdfDual c = sdfdCos(angle);
+    SdfDual s = sdfdSin(angle);
+    SdfDual pu = sdfdComponent(p, u);
+    SdfDual pv = sdfdComponent(p, v);
+    return sdfdWithComponent(sdfdWithComponent(p, u, sdfdAdd(sdfdMultiply(c, pu), sdfdMultiply(s, pv))), v, sdfdSubtract(sdfdMultiply(c, pv), sdfdMultiply(s, pu)));
+}
+
 SdfDual3 sdfElongatePoint(SdfDual3 p, float3 extents) {
     return sdfdSubtract(p, sdfdClamp(p, (-extents), extents));
 }
@@ -31,6 +40,14 @@ SdfDual sdfDilateField(SdfDual distance, float amount) {
     return sdfdSubtract(distance, amount);
 }
 
+SdfDual sdfDisplaceField(SdfDual distance, SdfDual3 p, float3 frequency, float amplitude) {
+    return sdfdAdd(distance, sdfdMultiply(amplitude, sdfdMultiply(sdfdMultiply(sdfdSin(sdfdMultiply(frequency.x, sdfdX(p))), sdfdSin(sdfdMultiply(frequency.y, sdfdY(p)))), sdfdSin(sdfdMultiply(frequency.z, sdfdZ(p))))));
+}
+
+SdfDual3 sdfDomainWarpPoint(SdfDual3 p, float3 frequency, float amplitude) {
+    return sdfdAdd(p, sdfdMultiply(sdfdVec3(sdfdSin(sdfdMultiply(frequency.x, sdfdY(p))), sdfdSin(sdfdMultiply(frequency.y, sdfdZ(p))), sdfdSin(sdfdMultiply(frequency.z, sdfdX(p)))), amplitude));
+}
+
 SdfDual3 sdfSymmetryPlanePoint(SdfDual3 p, float3 normal, float offset) {
     SdfDual side = sdfdAdd(sdfdDot(p, normal), offset);
     return sdfdSubtract(p, sdfdMultiply(normal, sdfdMultiply(sdfdMin(side, 0.0), 2.0)));
@@ -40,6 +57,23 @@ SdfDual sdfReliefField(SdfDual distance, SdfDual3 p, float weight, float frequen
     if ((weight == 0.0)) { return distance; }
     SdfDual relief = sdfdMultiply((amplitude * normalizer), sdfFbm3(sdfdMultiply(p, frequency), seed, octaves, gain, lacunarity));
     return sdfdAdd(distance, sdfdMultiply(relief, weight));
+}
+
+SdfDual3 sdfAxialProfilePoint(SdfDual3 p, uint axis, float top, float inverseSpan, float start, float amount, float bulge) {
+    SdfDual axial = sdfdComponent(p, axis);
+    SdfDual t = sdfdClamp(sdfdMultiply(sdfdSubtract(top, axial), inverseSpan), 0.0, 1.0);
+    SdfDual s = sdfdMax(sdfdAdd(sdfdAdd(start, sdfdMultiply(amount, t)), sdfdMultiply(bulge, sdfdSin(sdfdMultiply(SDF_PI, t)))), SDF_FLARE_MIN_SCALE);
+    return sdfdWithComponent(sdfdDivide(p, s), axis, axial);
+}
+
+SdfDual3 sdfShearPoint(SdfDual3 p, uint target, uint driver, float3 coefficients) {
+    SdfDual t = sdfdComponent(p, driver);
+    return sdfdWithComponent(p, target, sdfdAdd(sdfdComponent(p, target), sdfdMultiply(sdfdAdd(sdfdMultiply(sdfdAdd(sdfdMultiply(coefficients.z, t), coefficients.y), t), coefficients.x), t)));
+}
+
+SdfDual3 sdfGaussianPushPoint(SdfDual3 p, float3 centre, float3 radii, float3 push) {
+    SdfDual3 offset = sdfdDivideComponents(sdfdSubtract(p, centre), radii);
+    return sdfdSubtract(p, sdfdMultiply(push, sdfdExp2(sdfdNegate(sdfdMultiply(sdfdDot(offset, offset), 1.4426950408889634)))));
 }
 
 SdfDual sdfCellDisplaceField(SdfDual distance, SdfDual3 p, float frequency, float amplitude, float jitter, uint seed, uint mode) {

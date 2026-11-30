@@ -742,7 +742,8 @@ public sealed partial class SdfFieldEvaluator {
         SdfIntervalFieldEditAction.Unsupported => throw new InvalidOperationException(message: "The point walk selected an unsupported field edit."),
         _ => throw new InvalidOperationException(message: "Invalid IntervalFieldEdit action."),
     };
-    // The render reading's warps over a box (WarpPoint's inclusion rules). AxialProfile divides the two other axes by an s
+    // The flare's and the twist's point maps over a box, enclosing what their formulas (SdfFieldFormulas.AxialProfilePoint,
+    // RotatePlanePoint) answer at every point of it. AxialProfile divides the two other axes by an s
     // of at least FlareMinScale, so each lies between zero and its range over FlareMinScale. RotatePlane uses directed
     // interval trigonometry: the enclosure shrinks with the query box, so a contact solve can certify its surface.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1445,7 +1446,7 @@ public sealed partial class SdfFieldEvaluator {
         var centre = BezierBounds(a: curve.A, b: curve.B, c: curve.C, inexact: inexact, t: t);
         var radiusStart = TableValue(inexact: inexact, value: curve.RadiusStart);
         var taper = (radiusStart + ((TableValue(inexact: inexact, value: curve.RadiusEnd) - radiusStart) * t));
-        var swell = FixedInterval.Max(first: FixedInterval.Sin(angle: (Point(value: SweepPi) * t)), second: Point(value: FixedQ4816.Zero));
+        var swell = FixedInterval.Max(first: FixedInterval.Sin(angle: (Point(value: Pi) * t)), second: Point(value: FixedQ4816.Zero));
         var radius = (taper + (TableValue(inexact: inexact, value: curve.Bulge) * FixedInterval.Pow(exponent: Point(value: SweepBulgeExponent), value: swell)));
         // SinCos answers inside [−1, 1] for every angle, so the phase (which never sees the point) needs no enclosure.
         var spread = (((SweepFrameComponent * UnitRange) + (SweepFrameComponent * UnitRange)) * strandOffset);

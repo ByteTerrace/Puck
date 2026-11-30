@@ -336,11 +336,12 @@ remains, each step with the check that shows it worked:
 4. **A lattice fill.** The mesh audit and the CPU bake sample lattices a
    vector of points at a time through the wide reader. *Check:*
    `puck mesh audit --cpu` passes from the wide lattice.
-5. **The ops with no shared definition yet.** The two warps (`RotatePlane`,
-   `AxialProfile`) and the render-only ops are still one body in the
-   evaluator and one in the kernels, and a tape that holds one is refused by
-   the wide reader. *Check:* each has a formula, and the evaluator's
-   `WarpPoint` and render ops are generated.
+5. **The ops with no shared definition yet.** The folds that stride
+   materials (`RepeatPolar`, `WallpaperFold`, `LogSphere`, `CellJitter`) and
+   the lane erosion are still one body in the evaluator and one in the
+   kernels, and a tape that holds one is refused by the wide reader and the
+   fixed-point dual. *Check:* each has a formula, and the evaluator's
+   `RenderWarpPoint` and `LaneErodeAmount` are generated.
 6. **The interval rules as a lowering.** The box walk's rule for each op is
    hand-written beside the point rule. A fourth lowering, to outward-rounded
    intervals, would make the two one definition. *Check:*

@@ -33,9 +33,11 @@ namespace Puck.SignedDistance.Queries;
 //
 // THE RENDER READING (SdfFieldReading.Render) lifts the warp refusals for a consumer that measures what the renderer
 // draws rather than clearance (the baked-mesh audit, the CPU bake): a non-uniform Scale reads as mapCore's minimum-axis
-// lower bound, a Sweep takes every strand, and every op in RenderWarpOps is interpreted (WarpPoint and WarpBounds for
-// AxialProfile and RotatePlane, SdfFieldEvaluator.RenderOps.cs for the rest), so their mapCore cases are a sync pair
-// with this evaluator too. A LaneErode reads every lane as zero, the value a static placement's bake reads. A contact
+// lower bound, a Sweep takes every strand, and every op in RenderWarpOps is interpreted: the warps and the sine relief
+// through their shared formulas (the generated MapPoint, MapDistance and EditField, which the kernels' cases are
+// generated from too), the folds that stride materials and the lane erosion through SdfFieldEvaluator.RenderOps.cs,
+// whose mapCore cases are a sync pair with this evaluator; WarpBounds and RenderWarpBounds bound each over a box. A
+// LaneErode reads every lane as zero, the value a static placement's bake reads. A contact
 // reading admits RotatePlane through the same point and interval rules; the remaining RenderWarpOps stay render-only.
 // Its point walk reads each parameter as the nearest raw, as the contact reading does, but its box walk, certificates
 // and region drops read each as the enclosure of the float the kernels read (CompiledInstruction's THE PARAMETER
@@ -820,7 +822,8 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     public const int SweepRounds = 12;
 
     private static readonly FixedQ4816 SweepBulgeExponent = FixedQ4816.FromDouble(value: 0.65);
-    private static readonly FixedQ4816 SweepPi = FixedQ4816.FromDouble(value: Math.PI);
+    // π, which the field formulas read as the constant Pi (SDF_PI in the kernels).
+    private static readonly FixedQ4816 Pi = FixedQ4816.Pi;
     private static readonly FixedQ4816 SweepGoldenLow = FixedQ4816.FromDouble(value: 0.381966);
     private static readonly FixedQ4816 SweepGoldenHigh = FixedQ4816.FromDouble(value: 0.618034);
 
@@ -842,7 +845,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
         }
 
         var s = FixedQ4816.Max(
-            x: FixedQ4816.Sin(angle: (SweepPi * t)),
+            x: FixedQ4816.Sin(angle: (Pi * t)),
             y: FixedQ4816.Zero
         );
 

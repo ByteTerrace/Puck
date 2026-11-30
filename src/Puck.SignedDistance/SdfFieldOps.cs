@@ -339,31 +339,13 @@ public static partial class SdfFieldOps {
     /// Angle = Data0.x * (driver - Data0.y); inverse-domain rotation is (c*u+s*v, -s*u+c*v).</summary>
     [SdfFieldEntry(5)]
     private sealed class RotatePlane : Entry {
-        public override SdfShaderAction Shader => new(
-            Code: """
-                uint u = (SDF_INSTRUCTION_SHAPE(instructionHeader) == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X;
-                uint v = (SDF_INSTRUCTION_SHAPE(instructionHeader) == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z;
-                uint driver = SDF_INSTRUCTION_BLEND(instructionHeader);
-                if (driver >= 3u) { return sdfIsaErrorHit(); }
-                float angle = data0.x * (puckComponent(localPosition, driver) - data0.y);
-                float c = cos(angle), sn = sin(angle);
-                float pu = puckComponent(localPosition, u), pv = puckComponent(localPosition, v);
-                #ifdef SDF_FIELD_DUAL
-                float3 turn = (puckComponent(localJacobian, driver) * data0.x);
-                float3 rowU = puckComponent(localJacobian, u), rowV = puckComponent(localJacobian, v);
-                puckSetComponent(localJacobian, u, ((c * rowU) + (sn * rowV)) + (turn * ((-sn * pu) + (c * pv))));
-                puckSetComponent(localJacobian, v, ((-sn * rowU) + (c * rowV)) - (turn * ((c * pu) + (sn * pv))));
-                #endif
-                puckSetComponent(localPosition, u, c * pu + sn * pv);
-                puckSetComponent(localPosition, v, -sn * pu + c * pv);
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0
-        ) { Dual = true };
+        public override SdfFormula? Formula => SdfFieldFormulas.RotatePlanePoint;
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!))
+            .After("if (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.Warp;
+        public override SdfPointAction Point => SdfPointAction.Map;
         public override SdfIntervalAction Interval => SdfIntervalAction.Warp;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
@@ -404,7 +386,7 @@ public static partial class SdfFieldOps {
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.Fold;
+        public override SdfPointAction Point => SdfPointAction.Map;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Elongate;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
@@ -563,7 +545,7 @@ public static partial class SdfFieldOps {
         public override SdfShaderAction RigidShader => SdfShaderAction.Rigid(("p", Formula!));
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.Fold;
+        public override SdfPointAction Point => SdfPointAction.Map;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Repeat;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
@@ -602,7 +584,7 @@ public static partial class SdfFieldOps {
         public override SdfShaderAction RigidShader => SdfShaderAction.Rigid(("p", Formula!));
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.Fold;
+        public override SdfPointAction Point => SdfPointAction.Map;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.RepeatLimited;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
@@ -1103,26 +1085,12 @@ public static partial class SdfFieldOps {
     /// folded like the log-spherical product). amp = 0 is an exact identity (byte-identical).</summary>
     [SdfFieldEntry(16)]
     private sealed class Displace : Entry {
-        public override SdfShaderAction Shader => new(
-            Code: """
-                // Evaluate the same continuous field at every distance. Switching to f-|amplitude| outside
-                // a band introduces a jump that corrupts footprint hits and finite-difference curvature.
-                float3 df = (data0.xyz * localPosition);
-                result.distance += (data0.w * ((sin(df.x) * sin(df.y)) * sin(df.z)));
-                #ifdef SDF_FIELD_DUAL
-                float3 dfSin = sin(df);
-                float3 dfCos = cos(df);
-                float3 displaceSlope = ((data0.w * data0.xyz) * float3((dfCos.x * dfSin.y) * dfSin.z, (dfSin.x * dfCos.y) * dfSin.z, (dfSin.x * dfSin.y) * dfCos.z));
-                result.gradient += mul(displaceSlope, localJacobian);
-                #endif
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0
-        ) { Dual = true };
+        public override SdfFormula? Formula => SdfFieldFormulas.DisplaceField;
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("distance", Formula!));
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.RenderEditField;
+        public override SdfPointAction Point => SdfPointAction.EditField;
         public override SdfIntervalAction Interval => SdfIntervalAction.RenderEditField;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
@@ -1163,31 +1131,16 @@ public static partial class SdfFieldOps {
     /// travel (<c>amp·√3</c>) into a downstream twist/bend's reach. amp = 0 is an exact identity (byte-identical).</summary>
     [SdfFieldEntry(17)]
     private sealed class DomainWarp : Entry {
-        public override SdfShaderAction Shader => new(
-            Code: """
-                #ifdef SDF_FIELD_DUAL
-                float3x3 warp = float3x3(
-                    1.0, (data0.w * data0.x) * cos(data0.x * localPosition.y), 0.0,
-                    0.0, 1.0, (data0.w * data0.y) * cos(data0.y * localPosition.z),
-                    (data0.w * data0.z) * cos(data0.z * localPosition.x), 0.0, 1.0);
-                localJacobian = mul(warp, localJacobian);
-                #endif
-                localPosition += (data0.w * float3(
-                    sin(data0.x * localPosition.y),
-                    sin(data0.y * localPosition.z),
-                    sin(data0.z * localPosition.x)));
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0
-        ) { Dual = true };
+        public override SdfFormula? Formula => SdfFieldFormulas.DomainWarpPoint;
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!));
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.RenderWarp;
+        public override SdfPointAction Point => SdfPointAction.Map;
         public override SdfIntervalAction Interval => SdfIntervalAction.RenderWarp;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
-        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.DomainWarp;
+        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.DomainWarp;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
         public override SdfDeferredScopeAction DeferredScope => SdfDeferredScopeAction.Ignore;
@@ -1232,7 +1185,7 @@ public static partial class SdfFieldOps {
         public override SdfShaderAction RigidShader => SdfShaderAction.Rigid(("p", Formula!));
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.Fold;
+        public override SdfPointAction Point => SdfPointAction.Map;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.SymmetryPlane;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
@@ -1485,32 +1438,20 @@ public static partial class SdfFieldOps {
     /// The shader floors s at FlareMinScale; the host bounds the resulting Jacobian. Render-only.</summary>
     [SdfFieldEntry(22)]
     private sealed class AxialProfile : Entry {
-        public override SdfShaderAction Shader => new(
-            Code: """
-                uint axis = SDF_INSTRUCTION_SHAPE(instructionHeader);
-                if (axis >= 3u) { return sdfIsaErrorHit(); }
-                #ifdef SDF_FIELD_DUAL
-                distanceScale *= sdfAxialProfile(localPosition, localJacobian, axis, data0, data1);
-                #else
-                distanceScale *= sdfAxialProfile(localPosition, axis, data0, data1);
-                #endif
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0 | SdfShaderOperands.Data1
-        ) { Dual = true };
+        public override SdfFormula? Formula => SdfFieldFormulas.AxialProfilePoint;
+        public override SdfFormula? DistanceFormula => SdfFieldFormulas.AxialProfileDistance;
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!), ("distanceScale", DistanceFormula!))
+            .After("if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
-        public override SdfShaderAction PartShader => new(
-            Code: """
+        // The part reader holds the domain op's header as domain and only its first data vector.
+        public override SdfShaderAction PartShader => SdfShaderAction.Part(("p", Formula!), ("distanceScale", DistanceFormula!))
+            .After("""
                 float4 data1 = sdfFieldData(dataOffset, domainIndex, 1u);
-                uint axis = SDF_INSTRUCTION_SHAPE(domain);
-                if (axis >= 3u) { parent = sdfIsaErrorHit(); return; }
-                distanceScale *= sdfAxialProfile(localPosition, axis, data0, data1);
-                break;
-                """,
-            Operands: SdfShaderOperands.None
-        ) { Dual = true };
+                uint4 instructionHeader = domain;
+                if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { parent = sdfIsaErrorHit(); return; }
+                """);
         public override bool PartDomain => true;
-        public override SdfPointAction Point => SdfPointAction.Warp;
+        public override SdfPointAction Point => SdfPointAction.MapScaled;
         public override SdfIntervalAction Interval => SdfIntervalAction.Warp;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
@@ -1547,35 +1488,22 @@ public static partial class SdfFieldOps {
     /// The host bounds its derivative over the composed chain reach. Render-only.</summary>
     [SdfFieldEntry(23)]
     private sealed class Shear : Entry {
-        public override SdfShaderAction Shader => new(
-            Code: """
-                uint target = SDF_INSTRUCTION_SHAPE(instructionHeader), driver = SDF_INSTRUCTION_BLEND(instructionHeader);
-                if (target >= 3u || driver >= 3u) { return sdfIsaErrorHit(); }
-                #ifdef SDF_FIELD_DUAL
-                sdfShear(localPosition, localJacobian, target, driver, data0.xyz);
-                #else
-                sdfShear(localPosition, target, driver, data0.xyz);
-                #endif
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0
-        ) { Dual = true };
+        public override SdfFormula? Formula => SdfFieldFormulas.ShearPoint;
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!))
+            .After("if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { return sdfIsaErrorHit(); }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
-        public override SdfShaderAction PartShader => new(
-            Code: """
-                uint target = SDF_INSTRUCTION_SHAPE(domain), driver = SDF_INSTRUCTION_BLEND(domain);
-                if (target >= 3u || driver >= 3u) { parent = sdfIsaErrorHit(); return; }
-                sdfShear(localPosition, target, driver, data0.xyz);
-                break;
-                """,
-            Operands: SdfShaderOperands.None
-        ) { Dual = true };
+        // The part reader holds the domain op's header as domain.
+        public override SdfShaderAction PartShader => SdfShaderAction.Part(("p", Formula!))
+            .After("""
+                uint4 instructionHeader = domain;
+                if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { parent = sdfIsaErrorHit(); return; }
+                """);
         public override bool PartDomain => true;
-        public override SdfPointAction Point => SdfPointAction.RenderWarp;
+        public override SdfPointAction Point => SdfPointAction.Map;
         public override SdfIntervalAction Interval => SdfIntervalAction.RenderWarp;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
-        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Shear;
+        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Shear;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
         public override SdfDeferredScopeAction DeferredScope => SdfDeferredScopeAction.Ignore;
@@ -1608,28 +1536,16 @@ public static partial class SdfFieldOps {
     /// Its reach-independent Jacobian bound is 1 + |push| * sqrt(2/e) / min(radii). Render-only.</summary>
     [SdfFieldEntry(24)]
     private sealed class GaussianPush : Entry {
-        public override SdfShaderAction Shader => new(
-            Code: """
-                float3 gaussianPush = float3(data0.w, data1.w, asfloat(SDF_INSTRUCTION_SHAPE(instructionHeader)));
-                float3 gaussianOffset = ((localPosition - data0.xyz) / data1.xyz);
-                float gaussianWeight = exp(-dot(gaussianOffset, gaussianOffset));
-                #ifdef SDF_FIELD_DUAL
-                float3 gaussianSlope = ((-2.0 * gaussianWeight) * (gaussianOffset / data1.xyz));
-                localJacobian = mul(SDF_DUAL_IDENTITY - sdfdOuter(gaussianPush, gaussianSlope), localJacobian);
-                #endif
-                localPosition -= (gaussianPush * gaussianWeight);
-                break;
-                """,
-            Operands: SdfShaderOperands.Data0 | SdfShaderOperands.Data1
-        ) { Dual = true };
+        public override SdfFormula? Formula => SdfFieldFormulas.GaussianPushPoint;
+        public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!));
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
-        public override SdfPointAction Point => SdfPointAction.RenderWarp;
+        public override SdfPointAction Point => SdfPointAction.Map;
         public override SdfIntervalAction Interval => SdfIntervalAction.RenderWarp;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
-        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.GaussianPush;
+        public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.GaussianPush;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
         public override SdfDeferredScopeAction DeferredScope => SdfDeferredScopeAction.DisruptsScope;

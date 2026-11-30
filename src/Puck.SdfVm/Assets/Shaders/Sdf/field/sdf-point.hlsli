@@ -53,60 +53,13 @@ float3 sdfWorldPointInSlot(float3 world, uint slot, inout SdfDynamicRoot root) {
 }
 #endif
 
-// The point warps the general walk (mapCore) and the compiled part walk (sdfPartEvaluate) both apply, one arithmetic for
-// both; each caller validates the instruction's axes and propagates its own error first.
-
-// Radial flare warp (KEEP IN SYNC with SdfProgramBuilder.AxialProfile and SdfFieldEvaluator.WarpPoint): data0 = (amount,
-// bulge, top, 1/span), data1 = (the host-baked 1/max(s) size correction over t in [0, 1], the base scale). t folds toward
-// the far end of the span; s(t) is floored at SDF_FLARE_MIN_SCALE so a parameter combination that drives it non-positive
-// still warps finitely. Divides the point's cross-axis components by s(t) and returns the factor the caller's distance
-// scale takes, the size correction; the residual shear from the axis-varying scale is bounded separately by
-// SdfProgram.AnalyzeLipschitz's chain step clamp, not corrected per candidate. axis is below 3.
-// The flare's scale s at an axial coordinate, and its derivative along that coordinate (zero where t or s is clamped).
-float sdfAxialProfileScale(float axial, float4 data0, float4 data1, out float slope) {
-    float rawT = (data0.z - axial) * data0.w;
-    float t = saturate(rawT);
-    float rawS = data1.y + data0.x * t + data0.y * sin(SDF_PI * t);
-    slope = (((rawT > 0.0) && (rawT < 1.0) && (rawS > SDF_FLARE_MIN_SCALE)) ? (-data0.w * (data0.x + (data0.y * SDF_PI * cos(SDF_PI * t)))) : 0.0);
-    return max(rawS, SDF_FLARE_MIN_SCALE);
+// The two axes of the plane a RotatePlane's Shape lane names, which its formula (sdfRotatePlanePoint) turns: u is Y in
+// the YZ plane and X otherwise, v is Y in the XY plane and Z otherwise (SdfFieldEvaluator.PlaneAxes).
+uint sdfPlaneU(uint plane) {
+    return ((plane == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X);
 }
-float sdfAxialProfile(inout float3 localPosition, uint axis, float4 data0, float4 data1) {
-    float axial = puckComponent(localPosition, axis);
-    float slope;
-    float invScale = 1.0 / sdfAxialProfileScale(axial, data0, data1, slope);
-    localPosition *= invScale;
-    puckSetComponent(localPosition, axis, axial);
-    return data1.x;
-}
-// The same warp carrying the point's Jacobian: each cross row is d(p / s) = dp / s - (p / s^2) ds, ds the scale's slope
-// times the axial row; the axial row stands.
-float sdfAxialProfile(inout float3 localPosition, inout float3x3 jacobian, uint axis, float4 data0, float4 data1) {
-    float axial = puckComponent(localPosition, axis);
-    float slope;
-    float invScale = 1.0 / sdfAxialProfileScale(axial, data0, data1, slope);
-    float3 axialRow = puckComponent(jacobian, axis);
-    jacobian = float3x3(
-        (jacobian[0] * invScale) - (axialRow * ((localPosition.x * slope) * (invScale * invScale))),
-        (jacobian[1] * invScale) - (axialRow * ((localPosition.y * slope) * (invScale * invScale))),
-        (jacobian[2] * invScale) - (axialRow * ((localPosition.z * slope) * (invScale * invScale))));
-    puckSetComponent(jacobian, axis, axialRow);
-    localPosition *= invScale;
-    puckSetComponent(localPosition, axis, axial);
-    return data1.x;
-}
-// Polynomial shear (KEEP IN SYNC with SdfProgramBuilder.Shear): only the target axis moves, by an exact (not small-angle)
-// polynomial of the driver axis, coefficients = (linear, quadratic, cubic). Both axes are below 3.
-void sdfShear(inout float3 localPosition, uint target, uint driver, float3 coefficients) {
-    float t = puckComponent(localPosition, driver);
-    float offset = ((coefficients.z * t + coefficients.y) * t + coefficients.x) * t;
-    puckSetComponent(localPosition, target, puckComponent(localPosition, target) + offset);
-}
-// The same shear carrying the point's Jacobian: the target row gains the polynomial's slope times the driver row.
-void sdfShear(inout float3 localPosition, inout float3x3 jacobian, uint target, uint driver, float3 coefficients) {
-    float t = puckComponent(localPosition, driver);
-    float slope = ((((3.0 * coefficients.z) * t) + (2.0 * coefficients.y)) * t) + coefficients.x;
-    puckSetComponent(jacobian, target, puckComponent(jacobian, target) + (puckComponent(jacobian, driver) * slope));
-    sdfShear(localPosition, target, driver, coefficients);
+uint sdfPlaneV(uint plane) {
+    return ((plane == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z);
 }
 
 // GLSL-style FLOOR modulo. HLSL's fmod truncates toward zero, so it disagrees with GLSL's mod for negative

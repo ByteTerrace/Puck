@@ -1224,6 +1224,12 @@ internal static partial class LawRegistry {
             id: "dual.transcendental-lifts",
             width: 2
         ),
+        SweptCase(
+            claim: Subjects.GradientLifts,
+            domain: Dual,
+            id: "dual.gradient-lifts",
+            width: 2
+        ),
         Case(
             id: "dual.quaternion-mul-vs-oracle",
             run: () => Laws.VectorMatchesOracle(

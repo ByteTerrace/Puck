@@ -253,12 +253,13 @@ public sealed partial class SdfFieldEvaluator {
                         distanceScale = ScaleDistance(distanceScale: distanceScale, instruction: in instruction);
                         break;
                     }
-                case SdfPointAction.Fold: {
+                case SdfPointAction.Map: {
                         localPosition = MapPoint(instruction: in instruction, p: localPosition);
                         break;
                     }
-                case SdfPointAction.Warp: {
-                        localPosition = WarpPoint(distanceScale: ref distanceScale, instruction: in instruction, localPosition: localPosition);
+                case SdfPointAction.MapScaled: {
+                        localPosition = MapPoint(instruction: in instruction, p: localPosition);
+                        distanceScale = MapDistance(distanceScale: distanceScale, instruction: in instruction);
                         break;
                     }
                 case SdfPointAction.RenderWarp: {
@@ -282,10 +283,6 @@ public sealed partial class SdfFieldEvaluator {
                     }
                 case SdfPointAction.Identity: {
                         // Data for the following relief.
-                        break;
-                    }
-                case SdfPointAction.RenderEditField: {
-                        resultDistance = RenderEditField(instruction: in instruction, localPosition: localPosition, resultDistance: resultDistance);
                         break;
                     }
                 case SdfPointAction.PushField: {
@@ -370,43 +367,17 @@ public sealed partial class SdfFieldEvaluator {
 
         return (resultDistance, resultMaterial);
     }
-    // The render reading's warps (SdfFieldReading.Render), kept out of WalkPoints with the folds. KEEP IN SYNC with
-    // mapCore's SDF_OP_AXIAL_PROFILE and SDF_OP_ROTATE_PLANE (field/sdf-map.hlsli). AxialProfile: t = saturate((top - p_axis)
-    // / span) (Data0.z, Data0.w = 1/span), s = max(Data1.y + amount·t + bulge·sin(πt), FlareMinScale), the other two axes
-    // divided by s and the distance scale times the host-baked correction Data1.x. RotatePlane: the plane's (u, v) turned
-    // by rate·(p_driver - offset) (Data0.x, Data0.y), u and v as mapCore picks them from the plane.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static FixedVector3 WarpPoint(in CompiledInstruction instruction, FixedVector3 localPosition, ref FixedQ4816 distanceScale) {
-        if (instruction.Op == SdfOp.AxialProfile) {
-            var axis = ((int)instruction.Shape);
-            var t = FixedQ4816.Clamp(maximum: FixedQ4816.One, minimum: FixedQ4816.Zero, value: ((instruction.Data0Z - localPosition[axis]) * instruction.Data0W));
-            // sin(πt) is the sine of t half turns: t's raw Q48.16 bits shifted to a 2^64 fraction of a turn.
-            var (sine, _) = FixedQ4816.SinCosTurns(fractionalTurns: (((ulong)t.Value) << 47));
-            var scale = FixedQ4816.Max(x: ((instruction.Data1Y + (instruction.Data0X * t)) + (instruction.Data0Y * sine)), y: FlareMinScale);
-
-            distanceScale *= instruction.Data1X;
-
-            return new FixedVector3(
-                X: ((axis == 0) ? localPosition.X : (localPosition.X / scale)),
-                Y: ((axis == 1) ? localPosition.Y : (localPosition.Y / scale)),
-                Z: ((axis == 2) ? localPosition.Z : (localPosition.Z / scale))
-            );
-        }
-
-        var (u, v) = PlaneAxes(plane: instruction.Shape);
-        var (sin, cos) = FixedQ4816.SinCos(angle: (instruction.Data0X * (localPosition[((int)instruction.Blend)] - instruction.Data0Y)));
-        var pu = localPosition[u];
-        var pv = localPosition[v];
-
-        return localPosition.With(axis: u, value: ((cos * pu) + (sin * pv))).With(axis: v, value: ((cos * pv) - (sin * pu)));
-    }
-
-    // SDF_FLARE_MIN_SCALE in fixed point.
+    // SDF_FLARE_MIN_SCALE in fixed point: the least scale a flare's formula (SdfFieldFormulas.AxialProfilePoint) divides
+    // by, which its box rule (WarpBounds) bounds the division with.
     private static readonly FixedQ4816 FlareMinScale = FixedQ4816.FromDouble(value: SdfProgramBuilder.FlareMinScale);
 
-    // The axes a RotatePlane turns, as mapCore picks them: u is Y in the YZ plane and X otherwise, v is Y in the XY plane
-    // and Z otherwise.
+    // The axes a RotatePlane turns, as the kernels' sdfPlaneU and sdfPlaneV pick them: u is Y in the YZ plane and X
+    // otherwise, v is Y in the XY plane and Z otherwise. Its formula reads them as operands (PlaneU, PlaneV).
     private static (int U, int V) PlaneAxes(uint plane) => (((plane == ((uint)Puck.SignedDistance.SdfPlane.YZ)) ? 1 : 0), ((plane == ((uint)Puck.SignedDistance.SdfPlane.XY)) ? 1 : 2));
+    private static uint PlaneU(in CompiledInstruction instruction) => ((uint)PlaneAxes(plane: instruction.Shape).U);
+    private static uint PlaneV(in CompiledInstruction instruction) => ((uint)PlaneAxes(plane: instruction.Shape).V);
+    // A GaussianPush's displacement: Data0.w, Data1.w and the float its Shape lane's bits hold (Aux).
+    private static FixedVector3 GaussianPush(in CompiledInstruction instruction) => new(X: instruction.Data0W, Y: instruction.Data1W, Z: instruction.Aux);
     // A relief at its masks' weight (MaskProduct), one for an unmasked relief. The shared formula adds nothing, and
     // reads no noise, at a weight of exactly zero.
     [MethodImpl(MethodImplOptions.NoInlining)]

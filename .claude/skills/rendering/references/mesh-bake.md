@@ -1960,19 +1960,23 @@ definition carries prepared font assets. Keep this offline scene path aligned wi
   or `ring`). The class is the geometry's reading, not the bake's cause.
 - **`--cpu` measures a bake change with no GPU.** It drives `SdfMeshPathBake`
   with each lattice answered through the group's CPU field, so a contour,
-  refinement or field change shows in the audit without a boot. Every lattice
-  names where its gradient taps lie (`SdfMeshBakeRequest.TapSpacing`, a
-  sixty-fourth of its finest cell); the kernel reads that spacing from the
-  lattice's record and the CPU answers it too, so neither side decides it
-  alone. The fixed-point evaluator answers in 2⁻¹⁶ m steps and cannot place
-  taps closer than `SdfMeshCpuField.ResolutionSpacing`
-  (`SdfMeshCpuField.TapSpacing`): there its taps straddle creases the
-  kernel's do not, and the group's block prints a `cpu taps:` line counting
-  those samples. Only a group without that line, and whose field the two
-  interpreters compute alike, has a CPU mesh that should match a stored
-  bake triangle for triangle. Read the others' folds and flips beside a store
-  audit: blended crease normals can hide folds the device's one-sided normals
-  produce, and can add flips the device does not have.
+  refinement or field change shows in the audit without a boot. A CPU
+  gradient is the fixed-point walk's exact one, as the gradient kernel's is
+  its dual walk's, wherever the walk covers the sample
+  (`SdfMeshCpuField`, `SdfFieldEvaluator.TryExactGradient`): no spacing and
+  no 2⁻¹⁶ m resolution enter it. A sample whose walk meets an op without a
+  fixed-point dual (a fold that strides materials, a lane erosion, a masked
+  relief, a primitive whose reader is hand-written, the ellipse, the cell
+  noise, a bulged or stranded sweep) takes four taps where the lattice
+  places them (`SdfMeshBakeRequest.TapSpacing`, a sixty-fourth of its finest
+  cell), widened to `SdfMeshCpuField.ResolutionSpacing` where the evaluator
+  cannot resolve them; the group's block prints a `cpu taps:` line counting
+  the tapped samples and the widened ones. Only a group without that line,
+  and whose field the two interpreters compute alike, has a CPU mesh that
+  should match a stored bake triangle for triangle. Read the others' folds
+  and flips beside a store audit: blended crease normals can hide folds the
+  device's one-sided normals produce, and can add flips the device does not
+  have.
   A field the evaluator refuses (a regular polygon, a glyph, a sampled
   region) needs a World boot.
 - **The store is keyed by the bake identity of the build that booted.** From

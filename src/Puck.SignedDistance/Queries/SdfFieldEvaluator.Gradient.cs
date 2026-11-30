@@ -12,9 +12,9 @@ namespace Puck.SignedDistance.Queries;
 // point walk does, so a crease answers the face the point reads rather than a blend of the two faces a stencil straddles.
 // Every operation is integer arithmetic on raws: deterministic on every machine, like the point walk.
 //
-// A walk that meets an op or a formula node the reader has no dual of (a warp, a masked relief, a shape whose reader is
-// hand-written, a varying exponent, the ellipse's root, the cell noise) answers nothing, and TryFieldGradient takes its
-// six taps.
+// A walk that meets an op or a formula node the reader has no dual of (a fold that strides materials, a lane erosion, a
+// masked relief, a shape whose reader is hand-written, a varying exponent, the ellipse's root, the cell noise) answers
+// nothing, and TryFieldGradient takes its six taps.
 public sealed partial class SdfFieldEvaluator {
     // Set by the dispatch's fallback when the walk reached a formula without a fixed-point dual.
     [ThreadStatic]
@@ -93,13 +93,19 @@ public sealed partial class SdfFieldEvaluator {
                         }
                     case SdfPointAction.Translate:
                     case SdfPointAction.Rotate:
-                    case SdfPointAction.Fold: {
+                    case SdfPointAction.Map: {
                             local = MapPoint(instruction: in instruction, p: local);
                             break;
                         }
                     case SdfPointAction.Scale: {
                             local = MapPoint(instruction: in instruction, p: local);
                             distanceScale = ScaleDistance(distanceScale: distanceScale, instruction: in instruction);
+                            break;
+                        }
+                    case SdfPointAction.MapScaled: {
+                            // The distance factor reads no point: it scales the candidates' slopes as their values.
+                            local = MapPoint(instruction: in instruction, p: local);
+                            distanceScale = MapDistance(distanceScale: distanceScale, instruction: in instruction);
                             break;
                         }
                     case SdfPointAction.EditField: {

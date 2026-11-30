@@ -248,6 +248,9 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
                         static formula => formula.ResultType == SdfFormulaType.Vector3);
                     Switch("FixedQ4816 EditField(in CompiledInstruction instruction, FixedVector3 p, FixedQ4816 distance)", "instruction.Op", "Formula", unvalidated,
                         static formula => formula.ResultType == SdfFormulaType.Scalar && !formula.FixedState("weight").Any());
+                    // The factor an op's distance formula puts on the distances read through it (a MapScaled op's, after
+                    // its MapPoint); an op without one leaves the scale as it is.
+                    Switch("FixedQ4816 MapDistance(in CompiledInstruction instruction, FixedQ4816 distanceScale)", "instruction.Op", "DistanceFormula", "distanceScale");
                     break;
             }
             var lowered = held.Select(static item => item.Formula).ToArray();

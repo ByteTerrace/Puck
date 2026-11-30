@@ -441,6 +441,61 @@
     ]
   },
   {
+    "Id": "dual.gradient-lifts",
+    "Tier": "Default",
+    "Members": [
+      {
+        "Type": "Puck.Maths.FixedGradients",
+        "Name": "Sin"
+      },
+      {
+        "Type": "Puck.Maths.FixedGradients",
+        "Name": "Cos"
+      },
+      {
+        "Type": "Puck.Maths.FixedGradients",
+        "Name": "Exp2"
+      },
+      {
+        "Type": "Puck.Maths.FixedGradients",
+        "Name": "Component"
+      },
+      {
+        "Type": "Puck.Maths.FixedGradients",
+        "Name": "WithComponent"
+      }
+    ],
+    "Legs": [
+      {
+        "Kind": "SharedSubstrate",
+        "Flavor": "SharedUpstream",
+        "Subject": "each axis of the GRADIENT of FixedGradients.Sin, Cos and Exp2 \u2014 the operand's slope along it times cos, \u2212sin and Exp2(v)\u00b7ln 2",
+        "Against": "Oracles.RoundDyadic at shift 16 of the exact BigInteger product of the swept slope and the factor, the power's factor itself one Oracles.RoundDyadic of Exp2(v)\u00b745426 with ln 2 carried as the oracle's own literal round(ln 2\u00b72\u00b9\u2076)",
+        "Shared": "the sine, cosine and power values, which both sides take from the subject's own FixedQ4816.SinCos and FixedQ4816.Exp2 calls \u2014 this leg pins the LIFT (the chain rule's product and its one rounding per axis), never the transcendental",
+        "Citation": "",
+        "Absolute": ""
+      },
+      {
+        "Kind": "SharedSubstrate",
+        "Flavor": "DelegationTwin",
+        "Subject": "the VALUES of the three lifts",
+        "Against": "FixedQ4816.SinCos and FixedQ4816.Exp2",
+        "Shared": "the entire transcendental computation; the lift adds nothing to the value",
+        "Citation": "scalar.sincos-vs-series, which pins the sine and cosine against Oracles.EncloseSinCos",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "Component reads, and WithComponent replaces, exactly the named axis with its slope, leaving the other two as they were, and both refuse an axis past the third",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
     "Id": "dual.quaternion-mul-vs-oracle",
     "Tier": "Default",
     "Members": [

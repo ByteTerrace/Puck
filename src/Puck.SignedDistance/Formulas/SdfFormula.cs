@@ -26,7 +26,7 @@ internal enum SdfFormulaOp {
     Vector2, Vector3, Abs, Min, Max, Clamp, Lerp, Length, Dot, SegmentParameter, MinLength,
     ScaledRatio, Power, FiniteOr, Ellipse2D, Equal, Less, LessEqual, Greater, GreaterEqual, And, Select, Call,
     Round, Floor, MultiplyComponents, DivideComponents, RotateInverse, Smoothstep, Fbm3, CellDistance, Sqrt, Detach,
-    SweepSearch,
+    SweepSearch, Sin, Cos, Exp2, Component, WithComponent,
 }
 
 // An operand a catalogue formula reads from its instruction: the C# argument (a CompiledInstruction lane) and the
@@ -446,6 +446,12 @@ internal class SdfFormula {
             // The kernels take the search's gradient by its own taps (field/sdf-shapes.hlsli); the fixed-point gradient
             // walk meets it as uncovered at run time and takes the stencil there alone.
             SdfFormulaOp.SweepSearch => shader ? "sdfSweepSearch(" + Lifted(0) + Constants(1) + ")" : "DualUncovered()",
+            SdfFormulaOp.Sin => Function("sdfdSin", Lifted(0)),
+            SdfFormulaOp.Cos => Function("sdfdCos", Lifted(0)),
+            SdfFormulaOp.Exp2 => Function("sdfdExp2", Lifted(0)),
+            // The index is a header lane, never a dual.
+            SdfFormulaOp.Component => Function("sdfdComponent", Lifted(0), Value(1)),
+            SdfFormulaOp.WithComponent => Function("sdfdWithComponent", Lifted(0), Value(1), Lifted(2)),
             SdfFormulaOp.Call => DualCall(node, names, written, output, shader),
             _ => throw new InvalidOperationException($"Field formula operation {node.Op} has no dual lowering."),
         };
@@ -690,7 +696,10 @@ internal class SdfFormula {
             // Detaching drops a value's derivative, never its enclosure: the bounds reader carries the operand's form.
             SdfFormulaOp.Detach => Lifted(0),
             SdfFormulaOp.Sqrt => Function("Sqrt", Lifted(0)),
-            SdfFormulaOp.Ellipse2D or SdfFormulaOp.Fbm3 or SdfFormulaOp.CellDistance or SdfFormulaOp.SweepSearch => throw new AffineUncovered(node.Op),
+            // The warps' trigonometry, exponential and axis selection have no enclosure in the affine library; their ops
+            // keep the box walk's interval rules (SdfFieldEvaluator.WarpBounds, RenderWarpBounds).
+            SdfFormulaOp.Ellipse2D or SdfFormulaOp.Fbm3 or SdfFormulaOp.CellDistance or SdfFormulaOp.SweepSearch
+                or SdfFormulaOp.Sin or SdfFormulaOp.Cos or SdfFormulaOp.Exp2 or SdfFormulaOp.Component or SdfFormulaOp.WithComponent => throw new AffineUncovered(node.Op),
             SdfFormulaOp.Call => AffineCall(node, names, written, output),
             _ => throw new InvalidOperationException($"Field formula operation {node.Op} has no affine lowering."),
         };
@@ -805,6 +814,13 @@ internal class SdfFormula {
             // A swept strand's least gap is searched by a loop the expression language does not carry, so the search is
             // a primitive of each reader: SdfFieldEvaluator.SdfSweepSearch and sdfSweepSearch (field/sdf-shapes.hlsli).
             SdfFormulaOp.SweepSearch => shader ? $"sdfSweepSearch({Arguments()})" : $"SdfSweepSearch({Arguments()})",
+            SdfFormulaOp.Sin => Math("Sin"),
+            SdfFormulaOp.Cos => Math("Cos"),
+            SdfFormulaOp.Exp2 => Math("Exp2"),
+            // A vector's component at an index a header lane holds: the kernels select it by comparison
+            // (Shared/component.hlsli), the carriers index it.
+            SdfFormulaOp.Component => shader ? $"puckComponent({At(0)}, {At(1)})" : $"{At(0)}[(int){At(1)}]",
+            SdfFormulaOp.WithComponent => shader ? $"puckWithComponent({At(0)}, {At(1)}, {At(2)})" : $"{At(0)}.With((int){At(1)}, {At(2)})",
             SdfFormulaOp.Equal => Binary("=="),
             SdfFormulaOp.Less => Binary("<"),
             SdfFormulaOp.LessEqual => Binary("<="),
