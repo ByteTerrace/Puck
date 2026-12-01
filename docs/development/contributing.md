@@ -430,6 +430,14 @@ makes the SDK read the `.cs` file as a project file and fail (MSB4025), so node
 reuse is turned off through the environment instead, which the node-reuse hook
 accepts.
 
+A file-based probe that times Puck code runs as `dotnet run -c Release probe.cs`.
+`#:property Configuration=Release` in the file optimizes the probe alone: the
+projects its `#:project` directives name still build in Debug with the JIT
+optimizer off, and generic maths there runs tens of times slower (a `BitwisePair`
+call measured about 130 ns against 1 ns), so every reading of library code is
+wrong. `DebuggableAttribute.IsJITOptimizerDisabled` on the library's assembly
+says which build a probe loaded.
+
 Use `puck format --file-list files.json` from the repository root, with a JSON array
 of paths relative to the working directory, such as `["src/Puck.Azure.Resources/bootstrap.cs"]`. The CLI converts a
 standalone app to a disposable SDK project, preserves its references and linked
