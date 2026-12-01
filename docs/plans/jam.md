@@ -18,17 +18,15 @@ standard module the lab, the gallery and any author compose.
 | Shade edit loop | Lead machine, Codex lane | Reverting a shade edit compiles nothing, glass needs are derived per material, and both shading tiers agree |
 | Avatar modules and state solvers | Lead machine, after a lane frees | The module system the plan describes is built as engine machinery; the Moth's suit art waits for the owner's eye |
 
-## Owner calls queued overnight
+## Owner calls, answered
 
-- **The Codex subscription.** Codex hit its usage limit, so the non-Claude lanes on the lead machine run on
-  Antigravity until it resets. Swapping subscriptions is the owner's.
-- **Remote seats at the gallery's stations.** A seat joined from another machine can sit at the board-games lab's
-  tables, because the lab's visitor admission grants Control over its stations
-  (`visitorAdmissionRow(..., controls: gameStationControls(...))`). `gallery-root`'s admission grants visitors
-  Observe only, so remote seats can't sit at the gallery's twelve stations. Granting it is a gallery document
-  change, which waits for the owner to say how.
-- **The two parked lane branches,** `lane/restart-continuity` and `lane/pixel-shade`. Later work supersedes both, but
-  they hold unmerged work, so deleting them is the owner's.
+- **Remote play.** Remote players interact with every feature, against the CPU or another player, so the
+  gallery's visitor admission grants Control over its stations, tables, terminals and machines, as the
+  board-games lab's does (`visitorAdmissionRow(..., controls: gameStationControls(...))`).
+- **The debug world.** Its quarantine is never lifted: it is retired by strangling it slowly, so work reachable only
+  from a debug-world file (the single-seat tables among it) moves to a home that can be validated.
+- **Codex** returns when its quota does; the lanes wait for it rather than routing around it.
+- **The parked lane branches** `lane/restart-continuity` and `lane/pixel-shade` stay on origin.
 
 ## Landed
 
@@ -41,6 +39,24 @@ standard module the lab, the gallery and any author compose.
   `timers.puck` (a lapsing flag, which can hold a body's drive, and a repeating timer with a cue), which marks' ping
   now uses, and the rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped sweep, a fixpoint group,
   the timers and a drive hold. `puck test --reproduce` passes on the rules lab, board-games-stress and chess-tests.
+- **Avatar modules** (`jam-avatars`): an avatar module is engine machinery. A world exports its avatars
+  (`seatDefaults.avatars`, which the standard player module writes, so the walker and the Moth both export), an
+  identity claims one by content key (its identity section's `avatar`, carried in its projection), and a world admits a claimed module through its admit policy
+  (`seatDefaults.admit`: `Accept`, `Restyle`, `Substitute`; the standard's accepts up to 2.5 m and 8 m/s) through one
+  door, `WorldAvatarInstall`, reached by the authority-only `InstallAvatar` mutation: rows named under the module's
+  hash, deduplicated by a marker selector, kits clamped into the speed envelope, a module the validator refuses
+  substituted. Installed rows select only the bodies whose identity claims the module, and a body keeps only its own
+  avatar's forms resident. The player module compiles a kit several forms name once, the Moth's bell suit is the mech
+  suit's form with its own kit and look rather than a copy of its actions, and her jetpack rules read which forms grant
+  a jetpack (`formsGranting`) rather than listing suit values.
+- **Avatar modules** (`jam-avatars-2`): a seat's character claims an exported avatar with `identity.avatar` (the taped
+  `ClaimAvatar` command, which derives the install), and a committed arrival installs what its travellers claim,
+  resolved from the host's table of every admitted world's exports and every claimed module (`WorldAvatarModuleTable`).
+  The key is a `ContentPin`. The avatar lab (`worlds/debug/labs/avatars.puck` and its visit) carries a walker into the
+  Moth's set under a 3 m/s envelope. A rule's fold over a list an authored function computes now evaluates that list,
+  so `wearsJetpack` reads `formsGranting` directly, and a rule's `let` of a row name binds its value (the `let-expression`
+  pair holds again). Fetching a module from another host and the Moth's own portability remain
+  ([H10](hub-and-saves.md#build-order), [open item 16](open-items.md#next)).
 - **State solvers** (`jam-solvers`): a rule reading a row that only eases (a dynamics trait) is no longer judged every
   tick, since a rule reads the stored target; a rule reading an advancing clock stands until the clock's read value
   next moves (`StateAdvance.TryNextChange`), so the standard's `camera-on-wall`, `menu-read`, `boot-boost-off` and

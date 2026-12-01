@@ -1451,6 +1451,18 @@ public static partial class WorldDecompiler {
             )) {
                 continue;
             }
+            // A name in a `fromState` position is a row's; a rule's local reads as one only through an expression, which
+            // compiles back to the same local reference.
+            if ((k == "fromState") && (obj["fromKey"] is null) && (v is not null)) {
+                var source = (((v is JsonValue spelled) && spelled.TryGetValue<string>(value: out var spelling))
+                    ? StateChannelRef.Parse(spelling: spelling)
+                    : StateChannelRefJsonConverter.FromNode(node: v));
+
+                if (source.Call?.Channel == "local") {
+                    args.Add(item: $"expression: {source.Spelling}");
+                    continue;
+                }
+            }
             args.Add(item: $"{k}: {FormatArgument(
                 context: ((arm is null) ? null : WorldCallArguments.MemberType(member: k, owner: arm)),
                 form: ((arm is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: k, owner: arm)),

@@ -1,0 +1,73 @@
+// The avatar lab's visit (avatars.puck): the Moth's set on a bare floor, a door back to the home, and an admit policy
+// that takes a visiting character's claimed avatar as it is but holds its pace to 3 m/s. A visitor claiming the home's
+// walker arrives as the walker; one claiming nothing wears this world's own avatar, the Moth.
+
+schema: "puck.world.definition.v1"
+basis: "../stage"
+documentId: "lab-avatars-visit"
+
+import "../still-noon"
+import "lab-standard"
+import "../../standard/portal"
+import "lab-kit"
+
+metadata {
+  title: "Avatar lab: the visit"
+  description: "The Moth's set behind the avatar lab's door, admitting a visitor's claimed avatar under a 3 m/s envelope."
+}
+
+labFloor(halfX: 12, halfZ: 12)
+
+// The standard's admission (../../standard/character.puck), its pace held lower than the walker's own 4 m/s.
+seatDefaults {
+  admit {
+    speed {
+      min: 0.5
+      max: 3
+    }
+  }
+}
+
+// The door home, which a traveller from the home steps out of.
+let visitDoors = [
+  portalOf(
+    id: "door",
+    x: 0,
+    z: -4,
+    yaw: 180,
+    look: portalStanding(color: labFrameColor, roughness: 0.4, specular: 0.3, post: labFramePost),
+    to: portalEntry(destination: "home", document: "avatars", title: "HOME", arrival: "door/glass")
+  )
+]
+
+references: portalReferences(map(visitDoors, door => door.library[0]))
+destinations: portalDestinations(map(visitDoors, door => door.library[0]))
+
+spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 180 }], portalSpawns(visitDoors))
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the visit's places (hero on the floor, door before the door home) and returns the view to the play layout's chase camera."
+  )
+]
+
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}
+
+prototypes {
+  portalPrototypes(portals: visitDoors)
+}
+
+placements {
+  portalPlacements(portals: visitDoors)
+}
+
+state {
+  world {
+    portalState(portals: visitDoors)
+  }
+}

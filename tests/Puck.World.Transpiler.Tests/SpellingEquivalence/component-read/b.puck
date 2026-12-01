@@ -1,0 +1,32 @@
+// Component reads (`t.x`..`t.w`) and index reads (`t[0]`..`t[3]`) lower identically in documents and rules.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let wide = [0.25, 0.5, 0.75, 1.0, 1.25]
+let kit = {
+  wide [2, 4, 6, 8, 10]
+}
+let rows = [[0.1, 0.2, 0.3]]
+
+prototypes {
+  prototype "p" {
+    document {
+      schema: "puck.creation.v2"
+      shape Box "b" {
+        position [wide[0], wide[1], rows[0][2]]
+        scale [wide[3], kit.wide[1], 1]
+      }
+    }
+  }
+}
+
+state {
+  world {
+    slot count = 0
+  }
+}
+
+rule "check" {
+  when count == kit.wide[1]
+  count = kit.wide[2]
+}

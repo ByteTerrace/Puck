@@ -8,7 +8,6 @@ using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 using Puck.Text;
-using Puck.World.Authoring;
 
 namespace Puck.World.Client;
 
@@ -111,24 +110,29 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
     /// <summary>The scene's body presentation registrations, shared by routed rig reads and animation reseeding.</summary>
     public WorldCreationInstances BodyStamps => m_pool;
+    /// <summary>Gets the destination read as the world the scene's stamps are rooted on: its definition, each body's pose,
+    /// look and collider, and its presentation query field.</summary>
+    public IWorldStampSource Source => m_source;
 
     private readonly WorldSessionStampSource m_source;
 
     private SdfProgram? m_lastProgram;
-    // Retain the geometry's definition through emission and dressing: a later delivery must not change a held image's pick.
-    private WorldDefinition? m_emittedDefinition;
-    private WorldDefinition? m_dressedDefinition;
     // The WINDOW projection's per-produced-frame override — set by WorldScreenBinder.Publish (the one place with access
     // to both the local eye and the border pair's two face rows) before the render graph renders this view.
     // Null (the default, and every non-window session's steady state) leaves Dress on the ordinary camera path below.
     private Func<WorldWindowFit?>? m_windowFit;
     // The camera the last dressed frame renders from, which a hit on the session's image continues through.
     private CameraSnapshot? m_dressedCamera;
-    // The last dressed program's fixed-point field, built when a pick first asks for it, and the far distance a pick
-    // marches it to.
-    private WorldQueryField? m_dressedField;
-    private SdfProgram? m_dressedFieldProgram;
+    // The far distance a pick marches the query field to, from the last dressed frame.
     private float m_dressedFarDistance;
+    // The destination's presentation query field (QueryField), the definition revision and faces it was last followed
+    // to, and the gate its callers on the frame and pick threads share.
+    private readonly WorldPresentationField m_queryField;
+    private int m_queryFieldDefinition = -1;
+    private IReadOnlyList<WorldScreen>? m_queryFieldFaces;
+    private readonly Lock m_queryFieldGate = new();
+    // How long a pick waits for the destination's first query field before it answers nothing.
+    private static readonly TimeSpan FirstFieldWait = TimeSpan.FromSeconds(value: 5);
 
     // The mirrored world's environment, resolved each dressed frame. The track double-buffers its output, so the frame
     // the residency holds keeps its environment through the next dress, as the boot presentation's does.
@@ -172,7 +176,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         m_effectiveCameraName = effectiveCameraName;
         m_fieldOfViewRadians = fieldOfViewRadians;
         m_meshDraws = new WorldSceneMeshDraws(pool: m_pool);
-        m_source = new WorldSessionStampSource(mirror: mirror);
+        m_queryField = new WorldPresentationField(world: mirror.Definition.DocumentId);
+        m_source = new WorldSessionStampSource(mirror: mirror) { Field = () => m_queryField.Field };
         var initial = Scoped(mirror.Definition);
         m_faces = WorldPrototypeFacets.Seated(initial);
         m_screenSlots.Reconcile(initial.ScreenFrames, m_faces);
@@ -370,9 +375,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         );
 
         m_lastProgram = program;
-        if (programChanged) {
-            m_dressedDefinition = m_emittedDefinition;
-        }
         // The pool's replay cursors advance on this view's own produced-frame interval, latched for the next pack.
         m_pool.Tick(deltaSeconds: deltaSeconds);
 
@@ -441,48 +443,20 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 MeshDrawChanges = meshDraws.Changes,
                 MeshDrawChangesSerial = meshDraws.Serial,
             },
-            settings: new SdfFrameSettings {
-                // The mirrored world's own far plane (its render.farDistance), so the panel frames the same depth its
-                // authority renders.
+            // The mirrored world's own document under the presenting session's levers: a device's row (the rays, the shadow
+            // map, the reflections, the indirect budget) is the presenting device's, never the destination document's.
+            // Its tier is the destination's own: its views read its own irradiance volume, which also meters its
+            // exposure and occludes its fixtures, as a seat presented there would.
+            settings: WorldRenderSettings.FrameSettingsOf(definition: m_mirror.Definition, environment: in environment, levers: Session,
+                indirectTier: (m_mirror.Definition.Render.Indirect?.Tier ?? SdfIndirectTier.Medium),
+                shadeDefault: WorldRenderSettings.CompileShade(Session?.ShadeOverride ?? m_mirror.Definition.Render.Shade?.Definition)) with {
+                // The far plane the panel was dressed at, which its field surface queries end at too.
                 FarDistance = m_dressedFarDistance,
-                ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: m_mirror.Definition.Render),
-                AmbientObscurance = (m_mirror.Definition.Render.AmbientObscurance ?? default),
-                ScreenStandby = (m_mirror.Definition.Render.ScreenStandby?.Pack() ?? default),
-                // The destination's own authored tier: its views read its own irradiance volume, which also meters its
-                // exposure and occludes its fixtures, as a seat presented there would.
-                IndirectTier = (m_mirror.Definition.Render.Indirect?.Tier ?? SdfIndirectTier.Medium),
-                // Whether the volume's rays take the ray hardware changes what the trace costs on this device, not what
-                // it answers, so it is the presenting session's lever (render.rayQueries at its boot, then `world.rays`,
-                // a quality preset or a device profile), never the destination document's: a painting world authors no
-                // device's cost.
-                RayQueries = (Session?.RayQueries ?? m_mirror.Definition.Render.RayQueries),
-                AwaitedWorkShare = (m_mirror.Definition.Render.AwaitedWorkShare ?? 0f),
-                // The distant shadow map's reach, texels and tolerance are a device table's row, so the presenting
-                // session's lever too, as the rays are.
-                DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: ((Session is { } session) ? session.DistantShadows : m_mirror.Definition.Render.DistantShadows)),
-                FarShadows = WorldRenderFarDistance.ResolveFarShadows(authored: ((Session is { } presenting) ? presenting.FarShadows : m_mirror.Definition.Render.FarShadows)),
-                // What a cascade's layers hold is the presenting device's row, as the distant map's is, and so are the
-                // screen-space reflections its temporal views trace.
-                ShadowTexels = WorldRenderSettings.ResolveShadowTexels(row: Session?.ShadowTexels),
-                Reflections = ((Session is { } reflecting) ? reflecting.Reflections : m_mirror.Definition.Render.Reflections),
-                SurfaceQuality = ((Session is { } surfacing) ? surfacing.SurfaceQuality : m_mirror.Definition.Render.Surface),
-                IndirectSources = environment.Indirect.Gains.Sources,
-                IndirectGains = environment.Indirect.Gains,
-                IndirectBounces = environment.Indirect.Bounces,
-                // What a frame may spend on lighting is the presenting device's row, as the distant map's and the rays are.
-                IndirectBudget = WorldRenderSettings.ResolveIndirectBudget(authored: environment.Indirect.Budget, row: Session?.IndirectBudget),
                 // What the presenting session's nested-view table keeps of the volume at the glass's presented size, and
                 // the share of the display the glass covers, which weighs this world's background work against the
                 // others'.
                 IndirectLevels = (Session?.NestedIndirectLevels(view: ViewName) ?? 0),
                 DisplayShare = (Session?.NestedDisplayShare(view: ViewName) ?? 1f),
-                IndirectLightingGrid = environment.Indirect.LightingGrid,
-                IndirectApply = environment.Indirect.Apply,
-                Toon = ToonStyleDocument.ResolveDefault(toon: m_mirror.Definition.Render.Toon, shown: Session?.ToonOverride),
-                Tone = WorldRenderSettings.ToneOf(render: m_mirror.Definition.Render),
-                ShadePrograms = Session?.ShadePrograms ?? true,
-                ShadeDefault = WorldRenderSettings.CompileShade(Session?.ShadeOverride ?? m_mirror.Definition.Render.Shade?.Definition),
-                ShadeDeclared = WorldRenderSettings.DeclaredShades(definition: m_mirror.Definition),
             }
         );
 
@@ -531,7 +505,6 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
         var definition = Scoped(definition: m_mirror.Definition);
 
-        m_emittedDefinition = definition;
         m_picks.Clear();
         var colors = BakedColors();
 
@@ -670,40 +643,58 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         point = default;
         normal = Vector3.Zero;
 
-        if ((m_lastProgram is not { } program) || (m_dressedDefinition is not { } definition)) {
-            return false;
-        }
-
-        if (!ReferenceEquals(
-            objA: m_dressedFieldProgram,
-            objB: program
-        )) {
-            var builder = new SdfProgramBuilder();
-
-            WorldPlacementStamper.EmitStatic(
-                builder: builder,
-                creations: definition.Creations,
-                definition: definition,
-                placements: WorldPlacementStamper.Queryable(definition: definition, placements: definition.Placements)
-            );
-            m_dressedFieldProgram = program;
-
-            try {
-                m_dressedField = new WorldQueryField(fixedPart: WorldQueryField.PartOf(builder: builder));
-            } catch (ArgumentException) {
-                // A static placement the fixed-point evaluator does not interpret (a path, a non-uniform scale).
-                m_dressedField = null;
-            }
-        }
-
-        if (!WorldFieldSurface.TryMeet(farDistance: m_dressedFarDistance, field: m_dressedField, from: from, point: out var met, ray: ray)) {
+        if (
+            (m_lastProgram is null) ||
+            (QueryField(wait: true) is not { } field) ||
+            !WorldFieldSurface.TryMeet(farDistance: m_dressedFarDistance, field: field, from: from, point: out var met, ray: ray)
+        ) {
             return false;
         }
 
         point = (met - FixedPosition.Zero);
-        normal = WorldFieldSurface.NormalAt(field: m_dressedField!, point: met);
+        normal = WorldFieldSurface.NormalAt(field: field, point: met);
 
         return true;
+    }
+    /// <summary>Returns the destination's presentation query field (<see cref="WorldPresentationField"/>): its solid
+    /// placements and screens, the field a seat presented in this world clears its chase camera against and walks its
+    /// cut through, as a seat at home does against its own world's (<see cref="WorldClient.StaticField"/>). Asking follows
+    /// the mirror's latest delivered definition: a delivery that moved what the field read starts a rebuild on the thread
+    /// pool, and the field it replaces answers until a later ask adopts it. The stamp pool's limb probes read the field the
+    /// last ask adopted (<see cref="WorldSessionStampSource.StaticField"/>).</summary>
+    /// <param name="wait">Whether to wait for a running build while no field has been published yet, as a pick that must
+    /// answer from the first field does.</param>
+    /// <returns>The field, or <see langword="null"/> before the scene has dressed a frame, while the first build runs, or
+    /// after a build that left none.</returns>
+    public WorldQueryField? QueryField(bool wait = false) {
+        // The scene's first program read the placements' live bound values, which the destination's state delivers; until
+        // it has dressed one, a build would find them missing.
+        if (m_lastProgram is null) {
+            return null;
+        }
+
+        lock (m_queryFieldGate) {
+            m_queryField.Adopt();
+            // The revision first: the definition read after it is at least as new.
+            var revision = m_mirror.DefinitionRevision;
+            var faces = m_faces;
+
+            if ((revision != m_queryFieldDefinition) || !ReferenceEquals(objA: faces, objB: m_queryFieldFaces)) {
+                var definition = Scoped(definition: m_mirror.Definition);
+
+                if (!m_queryField.Stands(definition: definition, faces: faces)) {
+                    m_queryField.Rebuild(definition: definition, faces: faces);
+                }
+                m_queryFieldDefinition = revision;
+                m_queryFieldFaces = faces;
+            }
+
+            if (wait && (m_queryField.Field is null)) {
+                m_queryField.Adopt(wait: Puck.Abstractions.Waiting.WaitDeadline.In(budget: FirstFieldWait));
+            }
+
+            return m_queryField.Field;
+        }
     }
 
     private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_preparedFrames;

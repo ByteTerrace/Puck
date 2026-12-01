@@ -66,7 +66,7 @@ public sealed class WriteDoorFootprintLawTests {
     public void EveryMutationKindIsClassifiedByTheFootprintItReplaces() {
         var unclassified = new List<string>();
         foreach (var kind in typeof(WorldMutation).GetNestedTypes().Where(kind => typeof(WorldMutation).IsAssignableFrom(kind) && !kind.IsAbstract)) {
-            if (WriteDoorProbes.SectionOf(kind).IsProgram()) { continue; }
+            if (WriteDoorProbes.SectionOf(kind).IsProgram() || WorldRecipientMutations.AuthorityOnly.Contains(kind)) { continue; }
             var resolves = WorldRecipientMutations.ResolvesReplaced(kind);
             var elsewhere = WorldRecipientMutations.JudgedElsewhere.ContainsKey(kind);
             if (resolves == elsewhere) { unclassified.Add($"{kind.Name} ({(resolves ? "both" : "neither")})"); }

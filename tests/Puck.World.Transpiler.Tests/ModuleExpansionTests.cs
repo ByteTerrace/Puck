@@ -615,4 +615,98 @@ public sealed class ModuleExpansionTests {
 
         Assert.Equal(["lower$score", "upper$score"], rows.Select(selector: static row => row!["name"]!.ToString()));
     }
+    [Fact]
+    public void SelectiveLibraryImportsAndExplicitExportsHideInternalHelpersAndLowerEquivalently() {
+        using var directory = new TemporaryDirectory(prefix: "puck-module-exports-");
+
+        File.WriteAllText(
+            path: Path.Combine(path1: directory.RootPath, path2: "kit.puck"),
+            contents: """
+                let helper = 10
+                function publicSum(x) = (x + helper)
+                let unusedExtra = 99
+                export publicSum
+                """
+        );
+        var fullRoot = Path.Combine(path1: directory.RootPath, path2: "full.puck");
+        var selectiveRoot = Path.Combine(path1: directory.RootPath, path2: "selective.puck");
+
+        // Both importers may declare their own `helper` because kit's `helper` is private.
+        File.WriteAllText(
+            path: fullRoot,
+            contents: """
+                schema: "puck.world.definition.v1"
+                documentId: "pair"
+                import "kit"
+                let helper = 5
+                state {
+                  world {
+                    slot total = publicSum(helper)
+                  }
+                }
+                """
+        );
+        File.WriteAllText(
+            path: selectiveRoot,
+            contents: """
+                schema: "puck.world.definition.v1"
+                documentId: "pair"
+                import "kit" { publicSum }
+                let helper = 5
+                state {
+                  world {
+                    slot total = publicSum(helper)
+                  }
+                }
+                """
+        );
+
+        var fullComp = WorldCompileSession.Shared.CompileFile(path: fullRoot, cancellationToken: TestContext.Current.CancellationToken);
+        var selectiveComp = WorldCompileSession.Shared.CompileFile(path: selectiveRoot, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(condition: fullComp.Diagnostics.HasErrors, userMessage: fullComp.Diagnostics.FormatReport(filePath: fullRoot));
+        Assert.False(condition: selectiveComp.Diagnostics.HasErrors, userMessage: selectiveComp.Diagnostics.FormatReport(filePath: selectiveRoot));
+        Assert.Equal(expected: fullComp.RequireJson().ToJsonString(), actual: selectiveComp.RequireJson().ToJsonString());
+
+        var row = Assert.IsType<JsonObject>(@object: Assert.Single(collection: Assert.IsType<JsonArray>(@object: Assert.IsType<JsonObject>(@object: selectiveComp.RequireJson()["state"])["world"])));
+
+        Assert.Equal(expected: 15L, actual: row["value"]!.GetValue<long>());
+
+        // Requesting a private name refuses with PUCK016 naming the export fix; a typo suggests the nearest export.
+        var privateRoot = Path.Combine(path1: directory.RootPath, path2: "private.puck");
+
+        File.WriteAllText(
+            path: privateRoot,
+            contents: """
+                schema: "puck.world.definition.v1"
+                import "kit" { helper, publicSm }
+                """
+        );
+        var privateComp = WorldCompileSession.Shared.CompileFile(path: privateRoot, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(collection: privateComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportTargetMissing) && d.Message.Contains(value: "'helper' is private", comparisonType: StringComparison.Ordinal)));
+        Assert.Contains(collection: privateComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportTargetMissing) && d.Message.Contains(value: "Did you mean 'publicSum'?", comparisonType: StringComparison.Ordinal)));
+
+        // Exporting an undeclared name in a library refuses with PUCK017.
+        File.WriteAllText(
+            path: Path.Combine(path1: directory.RootPath, path2: "bad-export.puck"),
+            contents: """
+                let realName = 1
+                export realNme
+                """
+        );
+        var badExportRoot = Path.Combine(path1: directory.RootPath, path2: "bad-export-root.puck");
+
+        File.WriteAllText(path: badExportRoot, contents: "import \"bad-export\"\n");
+        var badExportComp = WorldCompileSession.Shared.CompileFile(path: badExportRoot, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(collection: badExportComp.Diagnostics, filter: static d => ((d.Code == PuckDiagnosticCodes.ImportGraph) && d.Message.Contains(value: "Did you mean 'realName'?", comparisonType: StringComparison.Ordinal)));
+
+        // Formatting round-trips selective imports and library exports.
+        const string SelectiveSource = "import \"kit\" { publicSum } as k\nexport publicSum\n";
+        var formatted = PuckFormat.Format(source: SelectiveSource);
+
+        Assert.Equal(expected: SelectiveSource, actual: formatted);
+        Assert.Equal(expected: formatted, actual: PuckFormat.Format(source: formatted));
+    }
 }

@@ -14,9 +14,11 @@ using Puck.World.Transpiler.Decompiler;
 namespace Puck.Cli.Bench;
 
 public static partial class BenchmarkCommand {
-    // The namespace the staged pair's authority and client share: the client names it as the authority it expects at the
-    // endpoint, and the authority's admission pins the pair's key under it.
+    // The namespace a staged pair's authority proves when its world authors none: the client names it as the authority it
+    // expects at the endpoint. The client signs under its own subject, the authority's namespace joined to this suffix, and
+    // the authority's admission pins the pair's key under that subject, so the two never share a namespace.
     private const string PairNamespace = "benchmark-pair";
+    private const string ClientSubjectSuffix = "-client";
     // The one account an issuing pair's authority lists and its client signs in as.
     private const string AccountSubject = "benchmark";
 
@@ -40,21 +42,26 @@ public static partial class BenchmarkCommand {
     }
 
     /// <summary>A world staged for a leg: a delta over the world's entry. For a remote authority and its client on one
-    /// machine it names the pair's namespace, admits one remote player for each seat and pins the pair's own federation
-    /// key, which both processes boot with one key file; the authority listens on a free loopback port. For a leg on
+    /// machine it names the pair's namespace, admits one remote player for each seat and pins the authority's and the
+    /// client's own federation keys under their own subjects, each process booting with its own key file; the authority
+    /// listens on a free loopback port. For a leg on
     /// several seats it seats that many local players at boot. The delta stands beside the entry, since a delta resolves
     /// the documents its basis references (adjacencies, references) beside itself, and disposal removes it.</summary>
     /// <param name="Document">The staged delta the leg's processes boot.</param>
-    /// <param name="KeyFile">The federation key both processes of a pair sign with, or empty for a leg with no
+    /// <param name="KeyFile">The federation key a pair's authority signs with, or empty for a leg with no pair.</param>
+    /// <param name="ClientKeyFile">The federation key a pair's client signs with, which the authority's admission pins
+    /// under <paramref name="ClientSubject"/>, or empty when the client signs in through an issuer or the leg has no
     /// pair.</param>
     /// <param name="Endpoint">The loopback endpoint a pair's authority listens on and its client connects to, or empty
     /// for a leg with no pair.</param>
     /// <param name="IssuerFile">The issuer configuration an issuing pair's authority runs, or empty when the client
-    /// shares the authority's key instead.</param>
+    /// signs with its own key instead.</param>
     /// <param name="AuthenticationFile">The sign-in configuration an issuing pair's client joins with, or empty.</param>
     /// <param name="Namespace">The authority namespace a pair's authority proves at its handshake, which its client
     /// names beside the endpoint, or empty for a leg with no pair.</param>
-    private sealed record RemotePair(string Document, string KeyFile, string Endpoint, string IssuerFile = "", string AuthenticationFile = "", string Namespace = "") : IDisposable {
+    /// <param name="ClientSubject">The subject a pair's client signs under, which the authority's admission names and
+    /// is never <paramref name="Namespace"/>, or empty for a leg with no pair.</param>
+    private sealed record RemotePair(string Document, string KeyFile, string Endpoint, string IssuerFile = "", string AuthenticationFile = "", string Namespace = "", string ClientSubject = "", string ClientKeyFile = "") : IDisposable {
         /// <summary>Removes the staged delta.</summary>
         public void Dispose() {
             if (!FileRemoval.TryDelete(failure: out var failure, path: Document)) {
@@ -69,8 +76,8 @@ public static partial class BenchmarkCommand {
         /// own.</param>
         /// <param name="pair">Whether the leg plays against a listening authority started on this machine.</param>
         /// <param name="issued">Whether the pair's client signs in through the authority's issuer, as a hosted world's
-        /// player does, rather than sharing the authority's key: the authority runs an issuer with the engine's account
-        /// sign-in, and the staged document pins no key, so only the issuer's vouching admits the client.</param>
+        /// player does, rather than signing with a key of its own: the authority runs an issuer with the engine's account
+        /// sign-in, and the staged document pins no client key, so only the issuer's vouching admits the client.</param>
         /// <param name="listen">The endpoint the pair's authority binds, such as <c>0.0.0.0:7825</c> for a pair across a
         /// network; null picks a free loopback port.</param>
         /// <returns>The staged world, whose disposal removes the delta it wrote beside the world's entry.</returns>
@@ -83,8 +90,10 @@ public static partial class BenchmarkCommand {
             }
 
             var identity = CanaryCommand.GenerateFederationIdentity();
+            var clientIdentity = CanaryCommand.GenerateFederationIdentity();
             var endpoint = (listen ?? string.Create(provider: CultureInfo.InvariantCulture, handler: $"127.0.0.1:{CanaryCommand.GetFreeLoopbackPort()}"));
             var key = Path.Combine(path1: directory, path2: "federation.key");
+            var clientKey = Path.Combine(path1: directory, path2: "client.key");
             var basis = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: full));
             var document = Path.Combine(path1: Path.GetDirectoryName(path: full)!, path2: $".benchmark-pair-{Guid.NewGuid():N}{WorldDocumentName.SourceSuffix}");
             var localSeats = Math.Max(val1: basisDefinition.Population.LocalSeats, val2: seats);
@@ -96,6 +105,7 @@ public static partial class BenchmarkCommand {
             var authoredNamespace = ((basisDefinition.Host.AuthorityNamespace is { Length: > 0 } declared) ? declared : null);
             // The namespace a pair's authority proves at its handshake: the world's own, or the pair's when it authors none.
             var proved = (pair ? (authoredNamespace ?? PairNamespace) : string.Empty);
+            var clientSubject = (pair ? (proved + ClientSubjectSuffix) : string.Empty);
 
             if (networkPlayers > basisDefinition.Population.NetworkPlayers) {
                 bodies["networkPlayers"] = networkPlayers;
@@ -157,13 +167,19 @@ public static partial class BenchmarkCommand {
                         Admits: WorldAdmissionArrival.Visitor));
                 }
                 if (!issued) {
-                    entries.Add(item: new WorldAdmissionEntry(
-                        Domain: identity.Domain,
-                        Mode: WorldAdmissionTrustMode.SignsDirectly,
-                        Grants: [],
-                        Subject: proved,
-                        Algorithm: "ecdsa-p256-sha256",
-                        PublicKey: identity.PublicKeyBase64));
+                    // The one document is read by both processes, each trusting the other's claim: the authority's key is
+                    // pinned under its namespace (the client verifies the authority) and the client's own key under the
+                    // client's subject (the authority verifies the client).
+                    foreach (var (signer, pinned) in new[] { (identity, proved), (clientIdentity, clientSubject) }) {
+                        entries.Add(item: new WorldAdmissionEntry(
+                            Domain: signer.Domain,
+                            Mode: WorldAdmissionTrustMode.SignsDirectly,
+                            Grants: [],
+                            Subject: pinned,
+                            Algorithm: "ecdsa-p256-sha256",
+                            PublicKey: signer.PublicKeyBase64));
+                    }
+                    File.WriteAllBytes(path: clientKey, bytes: clientIdentity.Pkcs8);
                 }
                 delta["admission"] = JsonSerializer.SerializeToNode(
                     value: (IReadOnlyList<WorldAdmissionEntry>)entries,
@@ -180,31 +196,34 @@ public static partial class BenchmarkCommand {
             if (pair && issued) {
                 var (issuerFile, authenticationFile) = StageIssuer(directory: directory, transportKey: identity.PublicKeyBase64);
 
-                return new RemotePair(Document: document, Endpoint: endpoint, KeyFile: key, IssuerFile: issuerFile, AuthenticationFile: authenticationFile, Namespace: proved);
+                return new RemotePair(Document: document, Endpoint: endpoint, KeyFile: key, IssuerFile: issuerFile, AuthenticationFile: authenticationFile, Namespace: proved, ClientSubject: clientSubject);
             }
-            return new RemotePair(Document: document, Endpoint: (pair ? endpoint : string.Empty), KeyFile: (pair ? key : string.Empty), Namespace: proved);
+            return new RemotePair(Document: document, Endpoint: (pair ? endpoint : string.Empty), KeyFile: (pair ? key : string.Empty), Namespace: proved, ClientSubject: clientSubject, ClientKeyFile: (pair ? clientKey : string.Empty));
         }
 
         /// <summary>Stages the client half of a pair an authority on another machine serves (`serve`): the
-        /// bundle's delta beside this machine's copy of the world, which it names as its basis, with the bundle's key.</summary>
+        /// bundle's delta beside this machine's copy of the world, which it names as its basis, with the client's own key
+        /// from the bundle.</summary>
         /// <param name="bundle">The directory `serve` wrote, copied to this machine.</param>
         /// <param name="world">This machine's copy of the world the authority serves.</param>
         /// <returns>The staged pair, with no endpoint: the caller names where the authority is reached.</returns>
         public static RemotePair Join(string bundle, string world) {
-            var key = Path.Combine(path1: bundle, path2: "federation.key");
+            var key = Path.Combine(path1: bundle, path2: BundleClientKey);
             var source = Path.Combine(path1: bundle, path2: BundleDelta);
             var manifest = Path.Combine(path1: bundle, path2: BundleManifest);
 
             if (!File.Exists(path: key) || !File.Exists(path: source) || !File.Exists(path: manifest)) {
-                throw new InvalidOperationException(message: $"{PuckPaths.Normalize(path: bundle)} is not a pair bundle: it needs {BundleManifest}, {BundleDelta} and federation.key, as `{Verb} serve` writes them");
+                throw new InvalidOperationException(message: $"{PuckPaths.Normalize(path: bundle)} is not a pair bundle: it needs {BundleManifest}, {BundleDelta} and {BundleClientKey}, as `{Verb} serve` writes them");
             }
 
-            var proved = ((JsonNode.Parse(json: File.ReadAllText(path: manifest)) as JsonObject)?["namespace"]?.GetValue<string>()) ?? throw new InvalidDataException(message: $"{PuckPaths.Normalize(path: manifest)} names no namespace");
+            var named = (JsonNode.Parse(json: File.ReadAllText(path: manifest)) as JsonObject);
+            var proved = (named?["namespace"]?.GetValue<string>()) ?? throw new InvalidDataException(message: $"{PuckPaths.Normalize(path: manifest)} names no namespace");
+            var clientSubject = (named!["client"]?.GetValue<string>()) ?? throw new InvalidDataException(message: $"{PuckPaths.Normalize(path: manifest)} names no client subject");
             var document = Path.Combine(path1: Path.GetDirectoryName(path: Path.GetFullPath(path: world))!, path2: $".benchmark-pair-{Guid.NewGuid():N}{WorldDocumentName.SourceSuffix}");
 
             File.Copy(sourceFileName: source, destFileName: document);
 
-            return new RemotePair(Document: document, Endpoint: string.Empty, KeyFile: key, Namespace: proved);
+            return new RemotePair(Document: document, Endpoint: string.Empty, KeyFile: string.Empty, Namespace: proved, ClientSubject: clientSubject, ClientKeyFile: key);
         }
 
         // Writes the issuing pair's two configurations: the authority's issuer (a fresh root and one account the engine's
@@ -238,9 +257,10 @@ public static partial class BenchmarkCommand {
 
     private const string BundleDelta = "pair.puck";
     private const string BundleManifest = "pair.json";
+    private const string BundleClientKey = "client.key";
 
     // Serves a pair's authority to another machine: stages the world as RemotePair.Stage does, binding the given address,
-    // writes the client's half into the bundle directory (its delta, its manifest and the shared key) and keeps the headless
+    // writes the client's half into the bundle directory (its delta, its manifest and its own key) and keeps the headless
     // authority up until the wait ends or the verb is interrupted.
     private static int Serve(Option<string> worldOption, Option<string> listenOption, Option<string> bundleOption, Option<int> seatsOption, Option<int> timeoutOption, ParseResult parse, CancellationToken token) {
         var root = RepositoryPaths.RequireRoot();
@@ -262,10 +282,13 @@ public static partial class BenchmarkCommand {
         }
 
         using var held = build;
-        using var pair = RemotePair.Stage(directory: bundle, world: world, seats: parse.GetValue(seatsOption), listen: listen);
+        using var pair = RemotePair.Stage(directory: directory, world: world, seats: parse.GetValue(seatsOption), listen: listen);
 
+        _ = Directory.CreateDirectory(path: bundle);
         File.Copy(sourceFileName: pair.Document, destFileName: Path.Combine(path1: bundle, path2: BundleDelta), overwrite: true);
-        CliFiles.WriteJson(path: Path.Combine(path1: bundle, path2: BundleManifest), value: new JsonObject { ["namespace"] = pair.Namespace, ["listen"] = listen });
+        // The bundle carries only the client's key: the authority's stays with the authority.
+        File.Copy(sourceFileName: pair.ClientKeyFile, destFileName: Path.Combine(path1: bundle, path2: BundleClientKey), overwrite: true);
+        CliFiles.WriteJson(path: Path.Combine(path1: bundle, path2: BundleManifest), value: new JsonObject { ["namespace"] = pair.Namespace, ["client"] = pair.ClientSubject, ["listen"] = listen });
 
         // The authority's calls keep the backstop's grace past the serve and are unlinked from an interrupt, because the closing
         // tick-window read runs after the serve has ended and a call under a passed budget is refused unread (SweepWorld.Run).

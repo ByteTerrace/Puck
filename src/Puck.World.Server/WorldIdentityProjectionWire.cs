@@ -12,13 +12,11 @@ namespace Puck.World.Server;
 /// </summary>
 public static class WorldIdentityProjectionWire {
     // A projection's records and facts are immutable values, and a profiled body's continuation folds its projection
-    // on every tick a replay records or a history captures. Each instance is validated, and its records serialized,
-    // the first time it is written; a later write of the same instance writes what that first write produced, so the
+    // on every tick a replay records or a history captures. Each instance's records are serialized the first time it is
+    // written (the validators check each instance once); a later write of the same instance writes what that first write produced, so the
     // steady fold allocates nothing and every leaf still writes the one encoding below. A write or an adoption that
     // changes a row or a pool builds a new instance, which misses here.
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateSection, byte[]> RecordBytes = new();
-    private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateRow, object> ValidatedFacts = new();
-    private static readonly object Validated = new();
     // A continuation carries its body's projection on every tick, the same records each time: a read of bytes already
     // read and validated takes the instance that read made, so the validation (a state arena built over the records)
     // runs once per distinct records, and a later write of that instance hits RecordBytes.
@@ -46,6 +44,7 @@ public static class WorldIdentityProjectionWire {
             facts: projection.Facts,
             writer: writer
         );
+        writer.WriteNullableString(value: projection.Avatar);
     }
     /// <summary>Reads a projection written by <see cref="Write"/>, failing the reader by name on a malformed one.</summary>
     /// <param name="reader">The reader.</param>
@@ -57,7 +56,8 @@ public static class WorldIdentityProjectionWire {
         MoveSpeed: reader.ReadNullableFixed(),
         TurnSpeed: reader.ReadNullableFixed(),
         Records: ReadRecords(reader: ref reader),
-        Facts: ReadFacts(reader: ref reader)
+        Facts: ReadFacts(reader: ref reader),
+        Avatar: reader.ReadNullableString(field: "identity avatar")
     );
     /// <summary>Writes a projection that may be absent.</summary>
     /// <param name="writer">The writer.</param>
@@ -165,10 +165,7 @@ public static class WorldIdentityProjectionWire {
         if (facts is null) {
             return;
         }
-        if (!ValidatedFacts.TryGetValue(key: facts, value: out _)) {
-            WorldIdentityFacts.Validate(row: facts);
-            ValidatedFacts.AddOrUpdate(key: facts, value: Validated);
-        }
+        WorldIdentityFacts.Validate(row: facts);
 
         var cells = (facts.Cells ?? []);
 

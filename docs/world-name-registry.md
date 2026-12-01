@@ -6639,6 +6639,14 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `seatDefaults.colorSequence.name` | `WorldSequence.Name` | a sequence name |
 | `seatDefaults.pickerNeutralColor` | `WorldPlayerDefaults.PickerNeutralColorRaw` | a color literal |
 | `seatDefaults.identityTemplate` | `WorldPlayerDefaults.IdentityTemplate` | a document path |
+| `seatDefaults.avatars[].name` | `WorldAvatarExport.Name` | an avatar name |
+| `seatDefaults.avatars[].kit` | `WorldAvatarExport.Kit` | a kit name |
+| `seatDefaults.avatars[].look` | `WorldAvatarExport.Look` | a look row name |
+| `seatDefaults.avatars[].kits` | `WorldAvatarExport.Kits` | a kit name |
+| `seatDefaults.avatars[].looks` | `WorldAvatarExport.Looks` | a look row name |
+| `seatDefaults.avatars[].registers` | `WorldAvatarExport.Registers` | a per-body slot name |
+| `seatDefaults.admit.restyle` | `WorldAvatarAdmission.Restyle` | a look row name |
+| `seatDefaults.admit.substitute` | `WorldAvatarAdmission.Substitute` | an avatar name |
 | `channels[].name` | `WorldChannel.Name` | an input channel name |
 | `channels[].relative.unit` | `WorldRelativeChannel.Unit` | a relative channel unit |
 | `inputModes.global` | `WorldInputModes.Global` | logical input channels |
@@ -8214,6 +8222,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.assignment.select[].name` | `WorldRowSelector.Name` | a row selector's name |
 | `kits.assignment.select[].bodyState` | `WorldRowSelector.BodyState` | a per-body slot name |
 | `kits.assignment.select[].cases[].row` | `WorldRowSelectorCase.Row` | a kit or look row name |
+| `kits.assignment.select[].avatar` | `WorldRowSelector.Avatar` | an avatar module's content key |
+| `kits.assignment.select[].otherwise` | `WorldRowSelector.Otherwise` | a kit or look row name |
 | `defaultSeatKit` | `WorldDefinition.DefaultSeatKitRaw` | a kit in the composed world |
 | `addons[].name` | `WorldAddonRow.Name` | an addon name |
 | `addons[].modulePath` | `WorldAddonRow.ModulePath` | a path or document locator |
@@ -8436,6 +8446,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `looks.assignment.select[].name` | `WorldRowSelector.Name` | a row selector's name |
 | `looks.assignment.select[].bodyState` | `WorldRowSelector.BodyState` | a per-body slot name |
 | `looks.assignment.select[].cases[].row` | `WorldRowSelectorCase.Row` | a kit or look row name |
+| `looks.assignment.select[].avatar` | `WorldRowSelector.Avatar` | an avatar module's content key |
+| `looks.assignment.select[].otherwise` | `WorldRowSelector.Otherwise` | a kit or look row name |
 | `hud.defaults.cursor.visible[state].text` | `OverlayPredicate.State.Text` | literal text |
 | `hud.defaults.cursor.visible[reading].name` | `OverlayPredicate.Reading.Name` | a presentation reading's source name, in the readings vocabulary |
 | `hud.defaults.visible[state].text` | `OverlayPredicate.State.Text` | literal text |
@@ -9968,6 +9980,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `identity.voice.sampleSet` | `WorldVoiceProfile.SampleSet` | a sample set id |
 | `identity.voice.hash` | `WorldVoiceProfile.Hash` | a content hash |
 | `identity.facts.state` | `WorldIdentityFacts.State` | an identity-lane row name |
+| `identity.avatar` | `WorldIdentityDefinition.Avatar` | an avatar module's content key |
 | `identity.homeScoped` | `WorldIdentityDefinition.HomeScoped` | a fact key or pool name on the identity's own document |
 | `groups.kinds[].name` | `WorldGroupKind.Name` | a group kind name |
 | `groups.kinds[].roles[].name` | `WorldGroupRole.Name` | a group role name |

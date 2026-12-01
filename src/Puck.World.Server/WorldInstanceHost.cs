@@ -120,6 +120,8 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     private readonly Action<WorldRemoteAuthority>? m_travelerRouteStarted;
 
     private readonly Dictionary<string, WorldInstance> m_instances = new(comparer: StringComparer.Ordinal);
+    // The avatar modules every row resolves a claim against: each admitted row's exports and every module a seat claims.
+    private readonly WorldAvatarModuleTable m_avatarModules = new();
     // Every document path a crossing resolved, by the path it named (TryResolveDocument).
     private readonly Dictionary<string, string> m_resolvedDocuments = new(comparer: StringComparer.Ordinal);
     // Whether the instance's own document came from a composed image this process already held when the instance
@@ -684,14 +686,17 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     // one the name joined to the lifetime's ordinal, past any identity a row admitted here already held. Incarnations
     // are addressed under it (WorldPopulation.ResolveIncarnation), so a traveller one lifetime minted is never mistaken
     // for a body a later lifetime seats in the same slot at the same generation.
-    private string LifetimeAuthority(string name) {
+    // A document that declares host.authorityNamespace answers under that namespace for its first lifetime, and a second
+    // instance of it (a portal back into its own world) takes the namespace joined to its lifetime like any other name.
+    private string LifetimeAuthority(string name, string? declaredNamespace) {
         var lifetime = m_startedLifetimes.GetValueOrDefault(key: name);
-        var authority = name;
+        var root = ((declaredNamespace is { Length: > 0 }) ? declaredNamespace : name);
+        var authority = root;
 
         while (m_issuedAuthorities.Contains(item: authority)) {
             lifetime++;
             authority = GeneratedName.AppendFile(
-                name: name,
+                name: root,
                 part: lifetime.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)
             );
         }
@@ -1258,7 +1263,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
                 envelope: new WorldRenderEnvelope(),
                 machines: machines,
                 instanceIdentity: name,
-                authorityIdentity: LifetimeAuthority(name: name),
+                authorityIdentity: LifetimeAuthority(name: name, declaredNamespace: definition!.Host.AuthorityNamespace),
                 drawKeys: keys,
                 // The receipt travels when it names this exact document and the catalog this host validates
                 // against; a loader that deferred provider admission to a different catalog leaves construction
@@ -1384,6 +1389,14 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         }
         reason = string.Empty;
         return true;
+    }
+    // The one door a custody peer enters m_custodyPeers by (Admit calls it for every row, boot, spawned or silo-activated).
+    // An identity another live instance answers to is refused by name, so a peer is never silently replaced: custody and
+    // entity addresses are keyed by this identity. Two instances of one document differ by LifetimeAuthority.
+    private void AssignCustodyPeer(string identity, IWorldCustodyPeer peer) {
+        if (!m_custodyPeers.TryAdd(key: identity, value: peer) && !ReferenceEquals(objA: m_custodyPeers[identity], objB: peer)) {
+            throw new InvalidOperationException(message: $"custody identity '{identity}' is already answered to by another live world in this federation; two worlds cannot share an authority identity");
+        }
     }
     // Removes a row from every host table and disposes it.
     private void Retire(WorldInstance instance) {
@@ -1569,11 +1582,13 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             );
         }
 
+        AssignCustodyPeer(identity: row.Server.AuthorityIdentity, peer: row.Server);
         row.Server.Boundary = m_linkBoundary;
         row.Server.TransferForwarder = this;
+        row.Server.AvatarModules = m_avatarModules;
+        m_avatarModules.AddExports(definition: row.Server.Definition);
         row.Server.CustodyPeers = ResolveCustodyPeer;
         m_instances[row.Name] = row;
-        m_custodyPeers[row.Server.AuthorityIdentity] = row.Server;
         _ = m_issuedAuthorities.Add(item: row.Server.AuthorityIdentity);
         if (
             row.Server.AuthorityIdentity.StartsWith(

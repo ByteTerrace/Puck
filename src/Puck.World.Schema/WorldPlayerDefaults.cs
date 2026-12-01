@@ -12,7 +12,10 @@ namespace Puck.World;
 /// path resolved beside the document that authors it, like every document path (<see cref="WorldDocumentPaths"/>). The
 /// template's own <c>identity</c> section is the account's first character when the account holds none and the world
 /// authors no <see cref="Identities"/>; its <c>state</c> is what every character starts with. A world naming no template
-/// seeds characters holding nothing but their identity section, so no host world's sections ever enter a character.</para></summary>
+/// seeds characters holding nothing but their identity section, so no host world's sections ever enter a character.</para>
+/// <para><see cref="Avatars"/> are the avatars the world exports as modules a character claims, and <see cref="Admit"/>
+/// how the world admits the module a visiting character claims (<see cref="WorldAvatarInstall"/>); a world authoring no
+/// admission gives every visitor its own avatar.</para></summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldPlayerDefaults(
     // ABSENT semantics below hold for every raw field: the document declares only what it wants to state; a raw
@@ -31,8 +34,14 @@ public sealed record WorldPlayerDefaults(
     float PickerNeutralBlend = 0f,
     [property: JsonPropertyName("seatCameraFeel"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSeatCameraFeel? SeatLookRaw = null,
     [property: DocumentText("a document path")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityTemplate = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityTemplate = null,
+    [property: JsonPropertyName("avatars"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldAvatarExport>? AvatarsRaw = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAvatarAdmission? Admit = null
 ) {
+    /// <summary>Gets the avatars this world exports as modules (<see cref="WorldAvatarModule.TryExport"/>): the ones a
+    /// character may claim here and carry to other worlds. ABSENT resolves to none.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<WorldAvatarExport> Avatars => (AvatarsRaw ?? []);
     /// <summary>The multiplicative identity (white) used for every color field an absent document leaves unauthored.</summary>
     private const string InertColor = "#FFFFFF";
 
@@ -84,6 +93,8 @@ public sealed record WorldIdentitySeed(
 /// <see cref="WorldIdentityTravel.Home"/>: it stays with the account and never enters a projection.</param>
 /// <param name="HomeScoped">The facts (by their full, namespaced key) and pools that only the identity's own owner
 /// writes, through the console's home doors: no world's rule writes one, whatever its package.</param>
+/// <param name="Avatar">The content key of the avatar module the identity claims (<see cref="WorldAvatarModule.Key"/>),
+/// or <see langword="null"/> for none: the world a body enters then seats it in its own avatar.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldIdentityDefinition(
     SafeName Id,
@@ -95,7 +106,9 @@ public sealed record WorldIdentityDefinition(
     WorldVoiceProfile? Voice = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldIdentityFacts? Facts = null,
     IReadOnlyList<WorldIdentityPool>? Travel = null,
-    IReadOnlyList<CellName>? HomeScoped = null
+    IReadOnlyList<CellName>? HomeScoped = null,
+    [property: DocumentText("an avatar module's content key")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Avatar = null
 ) {
     /// <summary>Gets the immutable travel classes of the identity's crossing pools.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

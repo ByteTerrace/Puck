@@ -201,6 +201,34 @@ internal sealed partial class PlayerCommandModule {
             handler: $"[body.fly: fwd={forward:0.##} strafe={strafe:0.##} up={up:0.##} yaw={yaw:0.##} pitch={pitch:0.##} roll={roll:0.##} for {seconds:0.##}s]"
         );
     }
+    private static readonly CommandForms IdentityAvatarForms = CommandForms.Of(verb: "identity.avatar", "<avatar|none> [body]");
+
+    private CommandResult AvatarHandler(CommandContext context, WireArgs args) {
+        if (args.Count is not (1 or 2)) {
+            return IdentityAvatarForms.Refuse();
+        }
+
+        var (_, index, error) = ResolveTarget(args: in args, requiredCount: 1, verb: "identity.avatar");
+
+        if (error is not null) {
+            return CommandResult.Error(output: error);
+        }
+        if (ReplayDriveError(verb: "identity.avatar") is { } driveError) {
+            return driveError;
+        }
+
+        var name = args[0].ToString();
+
+        m_link.SubmitCommand(command: new WorldCommand.ClaimAvatar(
+            Avatar: (string.Equals(a: name, b: "none", comparisonType: StringComparison.Ordinal) ? null : name),
+            EntityIndex: index,
+            Principal: context.Principal
+        ));
+
+        // The submit drains synchronously, so the claim the body's identity holds now is the command's outcome; a
+        // refusal was narrated by the authority.
+        return new CommandResult(Output: $"[identity.avatar: body:{index} claim={(Population.EntryBody(index: index)?.Profile?.Avatar ?? "none")}]");
+    }
     private CommandResult MotionHandler(CommandContext context, WireArgs args) {
         var program = ((args.Count >= 1)
             ? args[0].ToString()

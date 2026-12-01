@@ -32,7 +32,7 @@ public sealed partial class WorldCreationInstances {
     private int m_formRangesSlotBase = -1;
     // The forms each body's selectors can choose, kept between reconciles: the reconcile that admitted them already
     // resolved the looks and their creations, and every later one asks again only once the looks or the assignment move.
-    private Dictionary<string, (WorldLook Look, WorldPrototype? Creation)> m_switching = new(comparer: StringComparer.Ordinal);
+    private Dictionary<string, SwitchingLook> m_switching = new(comparer: StringComparer.Ordinal);
     private IReadOnlyList<WorldLook>? m_switchingLooks;
     private WorldRowAssignment? m_switchingAssignment;
     private IReadOnlyList<WorldPrototype>? m_switchingCreations;
@@ -234,52 +234,59 @@ public sealed partial class WorldCreationInstances {
     }
     private static bool SameCreation(Registration live, WorldPrototype creation) => SameHash(creation: live.Creation, other: creation);
 
-    // The looks an assignment's selectors switch between, by name (every row a case names and every row its sequence draws
-    // from by literal name), each with the creation it wears, or null where the pool would not draw it as a form (a
-    // catalog look, a rigid creation, which the rigid catalog copies, or a creation the document lacks). A body wearing one
-    // of them can be switched to any other. Kept until the looks, the assignment or the creations move.
-    private Dictionary<string, (WorldLook Look, WorldPrototype? Creation)> SwitchingLooks(IReadOnlyList<WorldLook> looks, IReadOnlyList<WorldPrototype> creations, WorldRowAssignment? assignment) {
+    // One look the selectors switch to: the look, the creation it wears (null where the pool would not draw it as a form),
+    // and the avatar module whose wearers alone the selectors naming it read (null for a look every body can switch to).
+    private readonly record struct SwitchingLook(WorldLook Look, WorldPrototype? Creation, string? Avatar);
+
+    // The looks an assignment's selectors switch between, by name (every row a case or an otherwise names and every row
+    // its sequence draws from by literal name), each with the creation it wears, or null where the pool would not draw it
+    // as a form (a catalog look, a rigid creation, which the rigid catalog copies, or a creation the document lacks), and
+    // the avatar its selector is guarded by. A body wearing one of them can be switched to any other of the same avatar.
+    // Kept until the looks, the assignment or the creations move.
+    private Dictionary<string, SwitchingLook> SwitchingLooks(IReadOnlyList<WorldLook> looks, IReadOnlyList<WorldPrototype> creations, WorldRowAssignment? assignment) {
         if (ReferenceEquals(objA: looks, objB: m_switchingLooks) && ReferenceEquals(objA: assignment, objB: m_switchingAssignment) && ReferenceEquals(objA: creations, objB: m_switchingCreations)) {
             return m_switching;
         }
 
-        var switching = new Dictionary<string, (WorldLook Look, WorldPrototype? Creation)>(comparer: StringComparer.Ordinal);
+        var switching = new Dictionary<string, SwitchingLook>(comparer: StringComparer.Ordinal);
 
         (m_switchingLooks, m_switchingAssignment, m_switchingCreations, m_switching) = (looks, assignment, creations, switching);
         if ((assignment is null) || (assignment.Selectors.Count == 0)) { return switching; }
 
-        var names = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var names = new Dictionary<string, string?>(comparer: StringComparer.Ordinal);
 
         foreach (var selector in assignment.Selectors) {
-            foreach (var choice in selector.Cases) { _ = names.Add(item: choice.Row); }
+            foreach (var choice in selector.Cases) { _ = names.TryAdd(key: choice.Row, value: selector.Avatar); }
+            if (selector.Otherwise is { } otherwise) { _ = names.TryAdd(key: otherwise, value: selector.Avatar); }
         }
         foreach (var row in assignment.Rows) {
-            if (row.Reference is null) { _ = names.Add(item: row.Value); }
+            if (row.Reference is null) { _ = names.TryAdd(key: row.Value, value: null); }
         }
         foreach (var look in looks) {
-            if ((look.Name.Reference is not null) || !names.Contains(item: look.Name.Value)) { continue; }
+            if ((look.Name.Reference is not null) || !names.TryGetValue(key: look.Name.Value, value: out var avatar)) { continue; }
 
             var creation = (((look.Source is WorldLookSource.Creation { PrototypeId.Reference: null } source) &&
                 (WorldDefinitionRows.FindCreation(creations: creations, id: source.PrototypeId.Value) is { } found) && !WorldRigidAssets.IsRigid(creation: found, look: look))
                 ? found
                 : null);
 
-            switching[look.Name.Value] = (look, creation);
+            switching[look.Name.Value] = new SwitchingLook(Avatar: avatar, Creation: creation, Look: look);
         }
         return switching;
     }
     // The forms a body's selectors can choose besides the one it wears, by creation hash, each as the stamp the body would
-    // wear it as: the look's scale in place of the worn look's, the body's live scale kept. Null for a body wearing a look
+    // wear it as: the look's scale in place of the worn look's, the body's live scale kept. Only the looks of the worn
+    // look's own avatar are choices, so a body keeps no visiting avatar's forms resident. Null for a body wearing a look
     // the selectors do not switch from.
-    private Dictionary<string, BodyStamp>? Choices(BodyStamp stamp, Dictionary<string, (WorldLook Look, WorldPrototype? Creation)> switching) {
-        if ((switching.Count == 0) || (stamp.Look.Name.Reference is not null) || !switching.ContainsKey(key: stamp.Look.Name.Value)) { return null; }
+    private Dictionary<string, BodyStamp>? Choices(BodyStamp stamp, Dictionary<string, SwitchingLook> switching) {
+        if ((switching.Count == 0) || (stamp.Look.Name.Reference is not null) || !switching.TryGetValue(key: stamp.Look.Name.Value, value: out var worn)) { return null; }
 
         var choices = m_reconcileChoices;
         var unscaled = ((stamp.Look.Scale != 0f) ? (stamp.Scale / stamp.Look.Scale) : stamp.Scale);
 
         choices.Clear();
-        foreach (var (look, creation) in switching.Values) {
-            if ((creation is null) || SameHash(creation: creation, other: stamp.Creation)) { continue; }
+        foreach (var (look, creation, avatar) in switching.Values) {
+            if ((creation is null) || SameHash(creation: creation, other: stamp.Creation) || !string.Equals(a: avatar, b: worn.Avatar, comparisonType: StringComparison.Ordinal)) { continue; }
             _ = choices.TryAdd(key: creation.Hash, value: new BodyStamp(BodyIndex: stamp.BodyIndex, Creation: creation, Look: look, Scale: (unscaled * look.Scale)));
         }
         return choices;

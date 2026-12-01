@@ -25,7 +25,7 @@ public sealed record WorldIdentityFacts([property: DocumentText("an identity-lan
     /// <param name="row">The facts row, or <see langword="null"/> for an identity carrying no fact.</param>
     /// <exception cref="InvalidOperationException"><paramref name="row"/> is not that shape.</exception>
     public static void Validate(WorldStateRow? row) {
-        if (row is null) {
+        if ((row is null) || Admitted.TryGetValue(key: row, value: out _)) {
             return;
         }
         if (
@@ -59,7 +59,11 @@ public sealed record WorldIdentityFacts([property: DocumentText("an identity-lan
                 throw new InvalidOperationException(message: $"identity facts row '{row.Name}' holds a fact that is not an integer under a distinct key");
             }
         }
+        Admitted.AddOrUpdate(key: row, value: AdmittedMark);
     }
+    // A row is an immutable value, so one of that shape keeps it: each instance is checked once.
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldStateRow, object> Admitted = new();
+    private static readonly object AdmittedMark = new();
 }
 /// <summary>The reserved body-scope lane a world declares when it reads facts: a keyed <see cref="CellKind.Int"/>
 /// row named <see cref="RowName"/> in <c>state.world</c>, one cell per (body, fact) keyed

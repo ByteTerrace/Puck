@@ -21,7 +21,7 @@ public sealed partial class WorldPopulation {
     public string PreviewKitName(int bodyIndex, WorldDefinition definition, Func<string, FixedQ4816?> counter) {
         var selectors = definition.Assignment.Selectors;
 
-        if (WorldRowSelector.Match(registers: new StagedRegisters(Counter: counter, Selectors: selectors), selectors: selectors) is { } selected) {
+        if (WorldRowSelector.Match(registers: new StagedRegisters(Claim: ClaimOf(bodyIndex: bodyIndex), Counter: counter, Selectors: selectors), selectors: selectors) is { } selected) {
             return selected;
         }
         if ((bodyIndex < definition.Population.LocalSeats) || ((((uint)bodyIndex) < ((uint)m_entries.Length)) && m_entries[bodyIndex].IsRemoteHuman)) { return definition.DefaultSeatKit; }
@@ -214,7 +214,7 @@ public sealed partial class WorldPopulation {
         if ((selectors.Count == 0) || !m_entries[bodyIndex].Active) {
             return -1;
         }
-        if (WorldRowSelector.Match(registers: new BodyRegisters(Body: bodyIndex, Lane: m_actionStateLane, Slots: slots), selectors: selectors) is not { } row) {
+        if (WorldRowSelector.Match(registers: new BodyRegisters(Body: bodyIndex, Claim: ClaimOf(bodyIndex: bodyIndex), Lane: m_actionStateLane, Slots: slots), selectors: selectors) is not { } row) {
             return -1;
         }
 
@@ -222,7 +222,7 @@ public sealed partial class WorldPopulation {
     }
 
     // A body's selector registers, read from the live action-state lane by the plan's slots.
-    private readonly record struct BodyRegisters(WorldActionStateLane Lane, int[] Slots, int Body) : WorldRowSelector.IRegisters {
+    private readonly record struct BodyRegisters(WorldActionStateLane Lane, int[] Slots, int Body, string? Claim) : WorldRowSelector.IRegisters {
         public bool TryRead(int selector, out long raw) {
             var slot = Slots[selector];
 
@@ -232,7 +232,7 @@ public sealed partial class WorldPopulation {
         }
     }
     // A replacement document's selector registers, read from the values a preview stages by name.
-    private readonly record struct StagedRegisters(Func<string, FixedQ4816?> Counter, IReadOnlyList<WorldRowSelector> Selectors) : WorldRowSelector.IRegisters {
+    private readonly record struct StagedRegisters(Func<string, FixedQ4816?> Counter, IReadOnlyList<WorldRowSelector> Selectors, string? Claim) : WorldRowSelector.IRegisters {
         public bool TryRead(int selector, out long raw) {
             var value = Counter(arg: Selectors[selector].BodyState);
 
@@ -241,4 +241,6 @@ public sealed partial class WorldPopulation {
             return value.HasValue;
         }
     }
+    // The avatar a body's seated identity claims, which an avatar-guarded selector reads (WorldAvatarInstall).
+    private string? ClaimOf(int bodyIndex) => ((((uint)bodyIndex) < ((uint)m_entries.Length)) ? m_entries[bodyIndex].Body?.Profile?.Avatar : null);
 }

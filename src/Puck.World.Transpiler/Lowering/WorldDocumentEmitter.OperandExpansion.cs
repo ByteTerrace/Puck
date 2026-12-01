@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Parsing;
 using Syntax = Puck.State.ExpressionSpelling;
 
 namespace Puck.World.Transpiler.Lowering;
@@ -274,15 +275,7 @@ public static partial class WorldDocumentEmitter {
         private InterpolatedStringNode AtomAt(int index, OperandExpressionNode operand) => ((index < operand.Atoms.Count)
             ? operand.Atoms[index].Value
             : m_inlinedAtoms[(index - operand.Atoms.Count)]);
-        private static Syntax.SyntaxNode Root(Syntax.SyntaxNode node) {
-            while (true) {
-                switch (node) {
-                    case Syntax.SourceAccess access: node = access.Target; break;
-                    case Syntax.SourceIndex index: node = index.Target; break;
-                    default: return node;
-                }
-            }
-        }
+        private static Syntax.SyntaxNode Root(Syntax.SyntaxNode node) => PuckParser.OperandRoot(node: node);
         // Whether an interpolated string's holes read the name.
         private static bool ReadsName(SyntaxNode expression, string name) => (((expression is IdentifierExpressionNode identifier) && (identifier.Name == name)) ||
             expression.Children().Any(predicate: child => ReadsName(expression: child, name: name)));

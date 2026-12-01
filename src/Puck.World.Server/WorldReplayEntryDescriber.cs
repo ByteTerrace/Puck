@@ -49,6 +49,7 @@ public static class WorldReplayEntryDescriber {
             : "")}"
         ),
             WorldCommand.SetBodyMotion motion => $"motion {entity} '{motion.BodyMotionProgram}'",
+            WorldCommand.ClaimAvatar claim => $"avatar {entity} '{(claim.Avatar ?? "none")}'",
             WorldCommand.SetControl control => $"control {entity} {control.Source.ToString().ToLowerInvariant()}",
             WorldCommand.Reconcile reconcile => string.Create(
             provider: CultureInfo.InvariantCulture,

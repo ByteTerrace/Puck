@@ -8,7 +8,6 @@ using Puck.SdfVm;
 using Puck.Shaders;
 using Puck.SdfVm.Views;
 using Puck.SignedDistance;
-using Puck.SignedDistance.Queries;
 using Puck.World.Server;
 
 namespace Puck.World.Client;
@@ -45,9 +44,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // moves every derivation together.
     private readonly WorldPerceptionAnchor m_anchor;
 
-    // The query field's static placements' palettes, reused across rebuilds (WorldPlacementStamper.EmitStatic). Only the
-    // one presentation field build in flight touches them, on its pool thread.
-    private readonly WorldStaticPalettes m_queryPalettes = new();
+    // The boot world's presentation query field, published as m_client.StaticField.
+    private readonly WorldPresentationField m_presentationField;
 
     private readonly WorldCreationInstances m_animator;
     // The audio director: its emitter derivation reconciles at the delivery boundary (AFTER the screen binder —
@@ -135,13 +133,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private IReadOnlyList<WorldScreen> m_deliveredFaces = [];
     // The delivered definition's creation facets, derived again only when a part they read moves.
     private readonly WorldDocumentProduct<WorldPrototypeFacets.DerivedFacets> m_facets = new();
-    // What the presentation field's latest completed build was built from: its document, the parts it read, and the
-    // faces it composed; a later delivery that moves none of them leaves the field standing.
-    private WorldDefinition? m_staticFieldDocument;
-    private WorldDocumentInputs m_staticFieldInputs = WorldDocumentInputs.All;
-    private IReadOnlyList<WorldScreen>? m_staticFieldFaces;
-
-    // The definition delivery and neighbour revision the presentation field was built from (RebuildStaticField).
+    // The definition delivery and neighbour revision the presentation field was built from.
     private int m_staticFieldDefinition = -1;
 
     private int m_staticFieldCode;
@@ -149,17 +141,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private int m_staticFieldNeighbours = -1;
     private int m_staticFieldResponses = -1;
     private int m_staticFieldHoldings = -1;
-
-    // The presentation field under construction off the frame thread, until a frame adopts it, and whether a rebuild
-    // came due while it ran: one build runs at a time, since each reuses m_queryPalettes, and the owed one starts once
-    // the frame adopts the build before it.
-    private Task<StaticFieldBuild>? m_staticFieldBuild;
-    private bool m_staticFieldOwed;
-    // Whether the owed rebuild includes the fixed part, rather than the responding part alone.
-    private bool m_staticFieldOwedFixed;
-
-    // Each placement exclusion the presentation field has narrated, so a rebuild repeats none of them.
-    private readonly HashSet<(string Placement, string Reason)> m_reportedFieldExclusions = [];
 
     // The no-local-seats fallback's own narration edge (see Dress's tail): true once the "presenting the world
     // camera" line has fired for the CURRENT empty stretch, cleared the instant a seat's view fills m_views again,
@@ -710,183 +691,17 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         return combined;
     }
-    // Build the presentation query field from the same static scene layers the composed frame renders, and park it on
-    // the client so the chase camera's clearance sweep and the stamp pool's limb probes share ONE evaluator. The live
-    // program cannot be queried directly because its avatar catalog carries TransformDynamic instructions;
-    // reconstructing only the static placements/screens/adjacency geometry also keeps a body from treating itself, or
-    // the avatar a camera follows, as an obstacle. Only the neighbours' strips are emitted on the frame thread, since
-    // they share the adjacency emitter's scratch with the composition's own emission; the delivered definition's
-    // placements and screens, which the frame thread never mutates, are stamped on the thread pool with the evaluator
-    // they compile to, while the field they replace stays published, and the first frame dressed after the build
-    // finishes publishes it (AdoptStaticField). Until then a tick-locked or converging frame answers waiting (Waiting),
-    // so a still of one tick reads the field that tick delivered.
-    //
-    // The field is two parts (WorldQueryField): the fixed part (the solid placements that do not respond, the screens and
-    // the neighbours' strips) and the responding part (the solid placements whose shown creation follows a response
-    // sweep). A response rebuilds the responding part alone (fixedToo false), so its cost is the rows it can swap, never
-    // the static world; anything else rebuilds both.
-    private void RebuildStaticField(bool fixedToo = true) {
-        if (m_staticFieldBuild is not null) {
-            m_staticFieldOwed = true;
-            m_staticFieldOwedFixed |= fixedToo;
-
-            return;
-        }
-
-        fixedToo |= m_staticFieldOwedFixed || (m_client.StaticField is null);
-        m_staticFieldOwed = false;
-        m_staticFieldOwedFixed = false;
-
-        var definition = m_client.Definition;
-        var faces = m_deliveredFaces;
-        var palettes = m_queryPalettes;
-        var held = (fixedToo ? null : m_client.StaticField?.Fixed);
-        SdfProgramBuilder? builder = null;
-
-        if (held is null) {
-            // One build runs at a time (m_staticFieldBuild), so the builders the last one used are free again.
-            builder = m_staticFieldBuilder;
-            builder.Clear();
-            try {
-                m_adjacencies.EmitCurrent(builder: builder, queryOnly: true);
-            } catch (ArgumentException exception) {
-                m_client.PublishStaticField(field: null);
-                ReportStaticFieldUnavailable(exception: exception);
-
-                return;
-            }
-        }
-
-        // The build records what it reads of the document on its own thread, which the next delivery is judged by.
-        var respondingBuilder = m_respondingFieldBuilder;
-
-        m_staticFieldBuild = Task.Run(function: () => WorldDocumentReads.Record(build: () => BuildStaticField(
-            builder: builder,
-            definition: definition,
-            faces: faces,
-            fixedPart: held,
-            palettes: palettes,
-            respondingBuilder: respondingBuilder
-        ), inputs: out var read) with { Document = definition, Faces = faces, Inputs = read, KeptFixed = (held is not null) });
-        AdoptStaticField();
-    }
-    // The presentation field's emission storage, reused by each build (RebuildStaticField runs one at a time).
-    private readonly SdfProgramBuilder m_staticFieldBuilder = new();
-    private readonly SdfProgramBuilder m_respondingFieldBuilder = new();
-    // The presentation field's pool half: the fixed part, unless one is held (the delivered definition's solid placements
-    // that do not respond and its screens, over the neighbours' strips the builder already holds), then the responding
-    // part, each a program and its evaluator. The query reads no material, so the placements bake the document's own
-    // colors rather than the live state mirror's, which the frame thread moves. A refusal is returned for the frame thread
-    // to report, with the placements the field excluded.
-    private static StaticFieldBuild BuildStaticField(SdfProgramBuilder? builder, SdfFieldEvaluator? fixedPart, WorldDefinition definition, IReadOnlyList<WorldScreen> faces, WorldStaticPalettes palettes, SdfProgramBuilder respondingBuilder) {
-        var excluded = new List<(WorldPlacement Placement, string Reason)>();
-
-        try {
-            // Only what every body touches: a solid placement no pass opens (WorldSolid.Passes), since one field serves
-            // every seat and a camera must not stop in front of a body that crossed. A presentation-only placement (the
-            // wallpaper-folded ground texture) has no fixed-point query twin and would refuse the whole field.
-            var allPlacements = definition.Placements;
-            var solid = new List<WorldPlacement>(capacity: allPlacements.Count);
-
-            for (var index = 0; (index < allPlacements.Count); index++) {
-                var placement = allPlacements[index];
-
-                if (placement.Solid is { Gated: false }) { solid.Add(item: placement); }
-            }
-            var queryable = WorldPlacementStamper.Queryable(
-                definition: definition,
-                placements: solid,
-                excluded: (placement, reason) => excluded.Add(item: (placement, reason))
-            );
-            var fixedPlacements = ((fixedPart is null) ? new List<WorldPlacement>(capacity: queryable.Count) : ((List<WorldPlacement>?)null));
-            List<WorldPlacement>? responding = null;
-
-            for (var index = 0; (index < queryable.Count); index++) {
-                var placement = queryable[index];
-
-                if (Responds(placement: placement)) {
-                    (responding ??= []).Add(item: placement);
-                } else {
-                    fixedPlacements?.Add(item: placement);
-                }
-            }
-
-            if (fixedPart is null) {
-                WorldPlacementStamper.EmitStatic(
-                    builder: builder!,
-                    definition: definition,
-                    creations: definition.Creations,
-                    placements: fixedPlacements!,
-                    palettes: palettes
-                );
-                // The faces the binder and the emitter reconciled this delivery against (ReconcileDelivery runs before
-                // every dress), so the field's screen slabs are the ones the frame composes.
-                WorldStaticSceneEmit.Emit(
-                    builder: builder!,
-                    derivedFaces: faces,
-                    screens: definition.ScreenFrames
-                );
-                // Regional: a probe or a sweep walks the chains near its samples, not the whole static world.
-                fixedPart = WorldQueryField.PartOf(builder: builder!);
-            }
-
-            SdfFieldEvaluator? respondingPart = null;
-
-            if (responding is { Count: > 0 }) {
-                respondingBuilder.Clear();
-                WorldPlacementStamper.EmitStatic(builder: respondingBuilder, definition: definition, creations: definition.Creations, placements: responding, palettes: palettes);
-                respondingPart = WorldQueryField.PartOf(builder: respondingBuilder);
-            }
-
-            return new StaticFieldBuild(Excluded: excluded, Field: new WorldQueryField(fixedPart: fixedPart, responding: respondingPart), Refusal: null);
-        } catch (ArgumentException exception) {
-            return new StaticFieldBuild(Excluded: excluded, Field: null, Refusal: exception);
-        }
-    }
-    // Whether a solid row's shown creation follows a response sweep, which puts it in the field's responding part.
-    private static bool Responds(WorldPlacement placement) => (placement.Respond is { Count: > 0 });
-    // A finished presentation field build: its field, or the refusal that left none, and the placements it excluded.
-    // A build that kept a held fixed part read only the responding part's inputs, which join the fixed part's.
-    private readonly record struct StaticFieldBuild(WorldQueryField? Field, ArgumentException? Refusal, List<(WorldPlacement Placement, string Reason)> Excluded) {
-        public WorldDefinition? Document { get; init; }
-        public IReadOnlyList<WorldScreen>? Faces { get; init; }
-        public WorldDocumentInputs Inputs { get; init; }
-        public bool KeptFixed { get; init; }
-    }
-    private void ReportFieldExclusion(WorldPlacement placement, string reason) {
-        if (m_reportedFieldExclusions.Add(item: (placement.Id, reason))) {
-            WorldClientDiagnostics.Report(channel: "world.presentation-field", text: $"excluded placement '{placement.Id}': {reason}");
-        }
-    }
-    // Publishes the presentation field's evaluator once its build has finished, then starts the rebuild that came due
-    // while it ran; a build still running is never waited for.
-    private void AdoptStaticField() {
-        StaticFieldBuild built;
-
-        if ((m_staticFieldBuild is { } build) && build.IsCompleted) {
-            m_staticFieldBuild = null;
-            built = build.GetAwaiter().GetResult();
-        } else {
-            return;
-        }
-
-        foreach (var (placement, reason) in built.Excluded) {
-            ReportFieldExclusion(placement: placement, reason: reason);
-        }
-
-        m_client.PublishStaticField(field: built.Field);
-        m_staticFieldInputs = ((built.KeptFixed && (m_staticFieldDocument is not null)) ? (m_staticFieldInputs | built.Inputs) : built.Inputs);
-        m_staticFieldDocument = ((built.Field is null) ? null : built.Document);
-        m_staticFieldFaces = built.Faces;
-
-        if (built.Refusal is { } refusal) {
-            ReportStaticFieldUnavailable(exception: refusal);
-        }
-
-        if (m_staticFieldOwed) {
-            RebuildStaticField();
-        }
-    }
+    // Rebuilds the boot world's presentation field (WorldPresentationField) from the delivered definition and faces, with
+    // the neighbours' strips emitted on the frame thread, since they share the adjacency emitter's scratch with the
+    // composition's own emission. The field it replaces stays published until a frame adopts the build; until then a
+    // tick-locked or converging frame answers waiting (Waiting), so a still of one tick reads the field that tick delivered.
+    private void RebuildStaticField(bool fixedToo) => m_presentationField.Rebuild(
+        definition: m_client.Definition,
+        emit: m_emitNeighbourStrips ??= builder => m_adjacencies.EmitCurrent(builder: builder, queryOnly: true),
+        faces: m_deliveredFaces,
+        fixedToo: fixedToo
+    );
+    private Action<SdfProgramBuilder>? m_emitNeighbourStrips;
     /// <summary>The <see cref="Waiting"/> reason of a tick-locked or converging frame dressed while the presentation query
     /// field its cameras and limb probes read is still building.</summary>
     public const string StaticFieldWaiting = "the presentation query field is building, and a tick-locked or converging frame shows only the field its content calls for";
@@ -899,9 +714,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // Whether the latest dressed frame read the field before the one its content calls for: latched as the dress ends, so
     // a build finishing after it cannot make that frame read as complete.
     private bool m_dressedBeforeField;
-    // Placement admission isolates unsupported props. A failure in the remaining combined scene still leaves no field;
-    // name it so missing surface targets cannot be mistaken for a probe or rig problem.
-    private static void ReportStaticFieldUnavailable(ArgumentException exception) => WorldClientDiagnostics.Report(channel: "world.presentation-field", text: $"unavailable; camera clearance and surface effectors have no query field: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
     // The delivery boundary: a definition delivery (scene/screen mutation, swap, or undo) landed since the last frame,
     // so the binder's runtime source machinery reconciles to the new definition BEFORE the host rebuilds the program
     // off the live geometry — cameras FIRST, so a same-delivery View source change resolves the new camera rows.
@@ -993,9 +805,13 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private CameraSnapshot ResolveCamera(int slot, NormalizedRect region, uint width, uint height, float deltaSeconds, float interpolationAlpha, out Vector3 eye, out Vector3 target, out CameraBloom bloom, out bool aimsByEye, out string source, WorldScreen? engaged = null, WorldHeldView? held = null, float share = 1f, Vector2 offset = default) {
         var route = m_continuum.Route(slot: slot);
         var views = route.Endpoint.Definition.Views;
-        // A seat presented elsewhere frames in the coordinates of the world it is presented in, where the boot world's
-        // static field is not.
-        var presentedHere = (m_continuum.PresentedElsewhere(slot: slot) is null);
+        // A seat presented elsewhere frames in the coordinates of the world it is presented in: its camera clears, and its
+        // cut walks, that world's own presentation field, and keeps out of the body it is framed through there.
+        var elsewhere = m_continuum.PresentedElsewhere(slot: slot);
+        var presentedHere = (elsewhere is null);
+        var presentedScene = ((elsewhere is null) ? null : SceneOf(endpoint: elsewhere));
+        var presentedSource = (presentedScene?.Source ?? m_client);
+        var presentedField = ((presentedScene is null) ? m_client.StaticField : presentedScene.QueryField());
 
         if (m_continuum.TryResolvePresentedSeatPose(
             interpolationAlpha: interpolationAlpha,
@@ -1198,9 +1014,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         // The eye keeps out of the framed body as well as the static field, which holds no body, on the seat's own
         // spring arm, eased on the chase rig's dynamics.
+        var subjectBody = (presentedHere ? perceivedBody : m_continuum.FramedBody(slot: slot));
         var subject = new WorldChaseBody(
-            collider: m_client.Collider(index: perceivedBody),
-            drawn: SubjectDrawn(body: perceivedBody),
+            collider: presentedSource.Collider(index: subjectBody),
+            drawn: SubjectDrawn(body: subjectBody, source: presentedSource),
             orientation: bodyOrientation,
             position: bodyPosition,
             scale: liveScale
@@ -1208,12 +1025,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var clearanceNear = view.Clear(
             deltaSeconds: deltaSeconds,
             dynamics: chase.Dynamics,
-            enabled: (presentedHere && ReferenceEquals(
+            enabled: ReferenceEquals(
                 objA: rig,
                 objB: chase
-            )),
+            ),
             eye: ref eye,
-            field: m_client.StaticField,
+            field: presentedField,
             subject: subject,
             target: ref target,
             up: seatUp,
@@ -1251,7 +1068,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         );
 
         fieldOfView = m_screenFraming[slot].FieldOfView;
-        // A seat sitting at a tabletop of the world it is presented in looks down on the board (the board view).
+        // A seat sitting at a tabletop of the world it is presented in looks down on the board (the board view): the
+        // anchor names the board in its routed world, from the context that world's authority derived
+        // (WorldSeatContextSync).
         var tabletopNear = m_tabletopFraming[slot].Apply(
             aspectRatio: (placed.X / placed.Y),
             definition: definition,
@@ -1259,9 +1078,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             dynamics: chase.Dynamics,
             eye: ref eye,
             fieldOfViewRadians: fieldOfView,
-            placementId: (presentedHere
-                ? m_anchor.EngagedTabletop(slot: slot)
-                : null),
+            placementId: m_anchor.EngagedTabletop(slot: slot),
             seatPosition: bodyPosition,
             target: ref target
         );
@@ -1306,11 +1123,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var framingCut = view.Framings.Cut;
 
         m_seatClip[slot] = view.Cut.Apply(
-            cut: (framingCut ?? (presentedHere ? rig.Cut : null)),
+            cut: (framingCut ?? rig.Cut),
             deltaSeconds: deltaSeconds,
             dynamics: ((framingCut is not null) ? view.Framings.Dynamics : rig.Dynamics),
             eye: eye,
-            field: (presentedHere ? m_client.StaticField : null),
+            field: presentedField,
             forward: (target - eye),
             weight: ((framingCut is not null) ? view.Framings.Weight : 1f)
         );
@@ -1366,7 +1183,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     }
     // The screen row the seat is captured on, where its picture is this frame (in its carrier's hands while a body
     // carries it), or null when it engages none or the row is gone. A carried screen whose carry authors a camera row
-    // names it in held, which is the view the engagement starts on (WorldPerceptionAnchor.ScreenFramed).
+    // names it in held, which is the view the engagement starts on (WorldPerceptionAnchor.ScreenFramed). The row is the
+    // world the seat is presented in: the boot world's, or a routed scene's, whose index the seat's routed authority
+    // published (WorldSeatContextSync).
     private WorldScreen? EngagedScreenRow(int slot, out WorldCamera? held) {
         var index = m_anchor.EngagedScreen(slot: slot);
 
@@ -1376,8 +1195,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             return null;
         }
 
+        var scene = ((m_continuum.PresentedElsewhere(slot: slot) is { } elsewhere) ? SceneOf(endpoint: elsewhere) : null);
+        var definition = (scene?.Definition ?? m_client.Definition);
+        var pool = (scene?.BodyStamps ?? m_animator);
+        var source = (scene?.Source ?? m_client);
         // Indexed, since the rows are an interface list and a foreach over one boxes its enumerator.
-        var screens = m_client.Definition.ScreenFrames;
+        var screens = definition.ScreenFrames;
 
         for (var row = 0; (row < screens.Count); row++) {
             var screen = screens[row];
@@ -1385,13 +1208,15 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             if (screen.Index != index) {
                 continue;
             }
-            if (m_animator.TryCarriedScreen(
+            if (pool.TryCarriedScreen(
                 carried: out var carried,
-                client: m_client,
+                client: source,
                 screen: screen
             )) {
-                if (screen.Carry?.Camera is { } name) {
-                    var cameras = m_client.Definition.Cameras;
+                // A held camera is resolved against the boot world's anchors (HeldView), so a routed world's carried
+                // screen frames its picture alone.
+                if ((scene is null) && (screen.Carry?.Camera is { } name)) {
+                    var cameras = definition.Cameras;
 
                     for (var at = 0; (at < cameras.Count); at++) {
                         if (string.Equals(a: cameras[at].Name, b: name, comparisonType: StringComparison.Ordinal)) {
@@ -1484,14 +1309,15 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         return ((((uint)kit) < ((uint)definition.Kits.Count)) ? definition.Kits[kit].Mount?.Camera : null);
     }
     // The bounding spheres of the shapes the body is drawn with (WorldChaseBody.DrawnVolumes), derived again only when the
-    // framed creation row or its stamp scale changes; empty for a body drawn as a catalog avatar.
-    private ReadOnlyMemory<Vector4> SubjectDrawn(int body) {
+    // framed creation row or its stamp scale changes; empty for a body drawn as a catalog avatar. The body is an index of
+    // the world the seat is presented in, read from that world's source.
+    private ReadOnlyMemory<Vector4> SubjectDrawn(int body, IWorldStampSource source) {
         if (!WorldBodyStampCensus.TryResolveCreation(
             creation: out var creation,
-            definition: m_client.Definition,
+            definition: (ReferenceEquals(objA: source, objB: m_client) ? m_client.Definition : source.Definition),
             index: body,
             scale: out var scale,
-            source: m_client
+            source: source
         )) {
             return ReadOnlyMemory<Vector4>.Empty;
         }
@@ -2071,7 +1897,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         ArgumentNullException.ThrowIfNull(argument: transforms);
 
         m_transforms = transforms;
-        AdoptStaticField();
+        m_presentationField.Adopt();
 
         // A rebuilt program is a NEW instance (the host hands back the previous one whenever the composed revision
         // held), so reference inequality IS the re-upload signal — and it covers the first frame, whose program has
@@ -2089,11 +1915,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // response its copies keep at hand without composing (WorldRigidAssets.PresentHoldings).
         // A delivery that moved none of the parts the field's latest build read, nor the faces it composed, leaves it
         // standing: a views row moves no solid placement or screen.
-        if ((m_client.DefinitionRevision != m_staticFieldDefinition) && (m_staticFieldBuild is null) &&
-            (m_staticFieldDocument is { } fieldDocument) && ReferenceEquals(objA: m_deliveredFaces, objB: m_staticFieldFaces) &&
-            !WorldDocumentInputs.Changed(after: m_client.Definition, before: fieldDocument).Overlaps(other: m_staticFieldInputs)) {
+        if ((m_client.DefinitionRevision != m_staticFieldDefinition) &&
+            m_presentationField.Stands(definition: m_client.Definition, faces: m_deliveredFaces)) {
             m_staticFieldDefinition = m_client.DefinitionRevision;
-            m_staticFieldDocument = m_client.Definition;
         }
         var fixedMoved = (
             (m_client.DefinitionRevision != m_staticFieldDefinition) ||
@@ -2278,11 +2102,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             // matte's part of its view: the picture already fills it, so the picture stays where it was and only what
             // lay around it turns to the matte's fill. A screen a body carries with a held camera starts on the view that
             // shows the body holding it, and a toggle (WorldPerceptionAnchor.ToggleFrame) switches between the two.
-            WorldCamera? holdCamera = null;
-
-            var carried = ((m_continuum.PresentedElsewhere(slot: slot) is null)
-                ? EngagedScreenRow(held: out holdCamera, slot: slot)
-                : null);
+            // A screen of a routed world frames by its row alone: the binder's mappings and the root's framed panes index
+            // the boot world's screens, so its source rows are unknown and its matte publishes no pane.
+            var screenHere = (m_continuum.PresentedElsewhere(slot: slot) is null);
+            var carried = EngagedScreenRow(held: out var holdCamera, slot: slot);
 
             var engaged = (m_anchor.ScreenFramed(slot: slot)
                 ? carried
@@ -2300,7 +2123,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                     displayHeight: height,
                     displayWidth: width,
                     screen: engaged,
-                    sourceRows: SourceRows(screen: engaged.Index),
+                    sourceRows: (screenHere ? SourceRows(screen: engaged.Index) : 0),
                     view: region
                 ));
             var share = (((engaged is not null) && (region.Height > 0f))
@@ -2331,7 +2154,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 width: width
             );
 
-            if (matted) {
+            if (matted && screenHere) {
                 m_engagedViews.Add(item: (engaged!, m_views.Count, matte));
             }
 
@@ -2659,7 +2482,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 // render.lanes at the presented tick, resolved with the sky through the state mirror.
                 WorldLanes = lighting.Lanes,
             },
-            settings: new SdfFrameSettings {
+            // Off the live definition: a world.row.set render lands on the next frame, like the lighting.
+            settings: WorldRenderSettings.FrameSettingsOf(definition: m_client.Definition, environment: in lighting, indirectTier: m_settings.IndirectTier, levers: m_settings,
+                shadeDefault: m_settings.ResolveShade(m_client.Definition.Render, program)) with {
                 // A frame whose render inputs match the previous one re-composites the retained image instead of
                 // re-marching it; any camera, program, pose, lever or twinkle change renders.
                 EnableCadenceGate = m_settings.CadenceGate,
@@ -2670,35 +2495,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 UpdateRates = RatesOf(rates: m_settings.UpdateRates, settles: SettlesCapture),
                 RateCounts = m_settings.RateCounts,
                 RateIntervals = m_settings.RateIntervals,
-                IndirectTier = m_settings.IndirectTier,
-                RayQueries = m_settings.RayQueries,
-                // Off the live definition, as the far distance below: a world.row.set render moves it on the next frame.
-                AwaitedWorkShare = (m_client.Definition.Render.AwaitedWorkShare ?? 0f),
-                IndirectSources = lighting.Indirect.Gains.Sources,
-                IndirectGains = lighting.Indirect.Gains,
-                IndirectBounces = lighting.Indirect.Bounces,
-                IndirectBudget = WorldRenderSettings.ResolveIndirectBudget(authored: lighting.Indirect.Budget, row: m_settings.IndirectBudget),
-                IndirectLightingGrid = lighting.Indirect.LightingGrid,
-                IndirectApply = lighting.Indirect.Apply,
-                // The far plane every march ends at: render.farDistance off the LIVE definition (a world.row.set render
-                // lands on the next frame, like the lighting), or the engine's pinned default when unauthored.
-                FarDistance = WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render),
-                ShadowCoverage = WorldRenderFarDistance.ResolveShadowCoverage(defaults: m_client.Definition.Render),
-                AmbientObscurance = (m_client.Definition.Render.AmbientObscurance ?? default),
-                ScreenStandby = (m_client.Definition.Render.ScreenStandby?.Pack() ?? default),
-                // The distant shadow map: render.distantShadows at boot, then the device table's row a quality preset
-                // applies.
-                DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: m_settings.DistantShadows),
                 ViewsRate = m_settings.ViewsRate,
-                Reflections = m_settings.Reflections,
-                SurfaceQuality = m_settings.SurfaceQuality,
-                FarShadows = WorldRenderFarDistance.ResolveFarShadows(authored: m_settings.FarShadows),
-                ShadowTexels = WorldRenderSettings.ResolveShadowTexels(row: m_settings.ShadowTexels),
-                Toon = m_settings.ResolveToon(render: m_client.Definition.Render),
-                Tone = WorldRenderSettings.ToneOf(render: m_client.Definition.Render),
-                ShadePrograms = m_settings.ShadePrograms,
-                ShadeDefault = m_settings.ResolveShade(m_client.Definition.Render, program),
-                ShadeDeclared = WorldRenderSettings.DeclaredShades(definition: m_client.Definition),
                 DiagnosticSource = m_diagnosticSource,
             }
         );
@@ -2706,7 +2503,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         FitSkyViews?.Invoke(m_frameViews, lighting.Sky, width, height);
         // The next pack holds no body a shadow of this frame's views and lights may show.
         m_animator.ShadowBy(frame: m_dressedFrame);
-        m_dressedBeforeField = ((m_staticFieldBuild is not null) || m_staticFieldOwed);
+        m_dressedBeforeField = m_presentationField.Pending;
 
         return m_dressedFrame;
     }
@@ -2804,6 +2601,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         binder.MachinesChanged += audio.InvalidateMachineBindings;
         m_frameRate = frameRate;
         m_client = client;
+        m_presentationField = new WorldPresentationField(publish: client.PublishStaticField);
         m_decals = new WorldScreenDecals(
             catalog: () => m_text.Catalog,
             colors: new WorldBakedColors(mirror: client.StateMirror),

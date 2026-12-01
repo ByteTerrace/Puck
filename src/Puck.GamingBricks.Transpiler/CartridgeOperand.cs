@@ -220,6 +220,7 @@ public static class CartridgeOperand {
             BinaryExpressionNode binary => (ReadsState(expression: binary.Left, scope: scope) || ReadsState(expression: binary.Right, scope: scope)),
             ConditionalExpressionNode conditional => (ReadsState(expression: conditional.Condition, scope: scope) || ReadsState(expression: conditional.WhenTrue, scope: scope) || ReadsState(expression: conditional.WhenFalse, scope: scope)),
             UnaryExpressionNode unary => ReadsState(expression: unary.Operand, scope: scope),
+            MemberAccessExpressionNode member => ReadsState(expression: member.Target, scope: scope),
             IndexExpressionNode index => (ReadsState(expression: index.Target, scope: scope) || ReadsState(expression: index.Index, scope: scope)),
             CallExpressionNode call => call.Arguments.Any(predicate: argument => ReadsState(expression: argument.Value, scope: scope)),
             _ => false,
@@ -287,6 +288,9 @@ public static class CartridgeOperand {
                 BinaryExpressionNode binary => $"({Spell(node: binary.Left)} {binary.Operator} {Spell(node: binary.Right)})",
                 ConditionalExpressionNode conditional => $"({Spell(node: conditional.Condition)} ? {Spell(node: conditional.WhenTrue)} : {Spell(node: conditional.WhenFalse)})",
                 UnaryExpressionNode unary => $"({unary.Operator}{Spell(node: unary.Operand)})",
+                MemberAccessExpressionNode member => (DocumentLowering.TryComponentIndex(member: member.Member, index: out var component)
+                    ? $"{Spell(node: member.Target)}[{component.ToString(provider: CultureInfo.InvariantCulture)}]"
+                    : $"{Spell(node: member.Target)}.{member.Member}"),
                 IndexExpressionNode index => $"{Spell(node: index.Target)}[{Spell(node: index.Index)}]",
                 CallExpressionNode call => $"{call.Name}({string.Join(
                 separator: ", ",
@@ -410,17 +414,18 @@ public static class CartridgeOperand {
             )
         );
 
-        // A call of a value function, or a member read from a compile-time record (`adaptation.gain`), needs the
-        // document's evaluation; a bare name the substitution in FromText resolves.
+        // A call of a value function, or a member/index read from a compile-time record or list (`adaptation.gain`,
+        // `v.x`, `v[0]`), needs the document's evaluation; a bare name the substitution in FromText resolves.
         bool CallsFunction(ExpressionSpelling.SyntaxNode node) => (node switch {
             ExpressionSpelling.SourceCall call when (scope.Constants.ContainsKey(key: call.Name) &&
                 DocumentLowering.IsCallable(new IdentifierExpressionNode(call.Name), scope)) => true,
             ExpressionSpelling.SourceLet let when DocumentLowering.IsCallable(PuckParser.OperandSource(operand, let.Value), scope) => true,
             ExpressionSpelling.SourceName { Quoted: false } name when name.Name.Contains(value: '.') => Bound(name: QualifiedName.Parse(text: name.Name).Head),
-            ExpressionSpelling.SourceAccess { Target: ExpressionSpelling.SourceName root } => Bound(name: root.Name),
+            ExpressionSpelling.SourceAccess or ExpressionSpelling.SourceIndex when (PuckParser.OperandRoot(node: node) is ExpressionSpelling.SourceName { Quoted: false } root) => BoundContainer(name: root.Name),
             _ => false,
         } || ExpressionSpelling.SourceChildren(node: node).Any(predicate: CallsFunction));
         bool Bound(string name) => (scope.Constants.ContainsKey(key: name) || scope.Locals.ContainsKey(key: name));
+        bool BoundContainer(string name) => (Bound(name: name) && scope.TryReadBinding(name: name, value: out var bound) && (bound is JsonObject or JsonArray));
     }
     /// <summary>Converts one operand's source text into an expression node.</summary>
     /// <param name="text">The text as written.</param>

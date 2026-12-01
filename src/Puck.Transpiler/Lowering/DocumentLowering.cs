@@ -244,26 +244,25 @@ public static partial class DocumentLowering {
                 )) {
                     return JsonValue.Create(value: "auto");
                 }
-                // A dotted name whose head is a binding holding an object reads down its members, as
-                // `binding["member"]` does; any other dotted name stays the name it spells.
+                // A dotted name whose head is a binding holding an object (or an array with a component suffix) reads
+                // down its members through the same index path as `binding["member"]` / `binding[0]`; any other dotted
+                // name stays the name it spells.
                 if ((QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 } path) &&
-                    scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out var head) && (head is JsonObject)) {
+                    scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out var head) &&
+                    ((head is JsonObject) || ((head is JsonArray) && TryComponentIndex(member: path.Segments[1], index: out _)))) {
                     var walked = head;
 
                     foreach (var segment in path.Segments.Skip(count: 1)) {
-                        walked = (((walked is JsonObject level) && level.TryGetPropertyValue(jsonNode: out var next, propertyName: segment)) ? next : null);
+                        if ((walked is JsonObject) || ((walked is JsonArray) && TryComponentIndex(member: segment, index: out _))) {
+                            walked = ReadIndex(index: JsonValue.Create(value: segment), scope: scope, span: ident.Span, target: walked);
+                        } else {
+                            walked = null;
+                            break;
+                        }
                     }
                     owned = false;
 
                     return walked;
-                }
-                // The same dotted name over a binding holding an array reads a component: `v.y` is `v[1]`.
-                if ((QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0, Segments.Count: 2 } twoPart) &&
-                    scope.TryEvaluateBinding(fieldKey: null, name: twoPart.Head, value: out var vectorHead) && (vectorHead is JsonArray vectorValue) &&
-                    TryComponent(member: twoPart.Segments[1], index: out var componentIndex)) {
-                    owned = false;
-
-                    return ReadComponent(vector: vectorValue, index: componentIndex, member: twoPart.Segments[1], span: ident.Span, scope: scope);
                 }
                 if (scope.TryQualify(qualified: out var instanceName, reference: ident.Name)) {
                     return JsonValue.Create(value: instanceName);
@@ -286,17 +285,12 @@ public static partial class DocumentLowering {
 
                     return qBound;
                 }
-                // A binding holding an object reads its member, as `binding["member"]` does.
-                if (scope.TryEvaluateBinding(fieldKey: null, name: targetId.Name, value: out var target) && (target is JsonObject members)) {
+                // A binding holding an object or array reads through the one index path (`t.x` is `t[0]`).
+                if (scope.TryEvaluateBinding(fieldKey: null, name: targetId.Name, value: out var target) &&
+                    ((target is JsonObject) || ((target is JsonArray) && TryComponentIndex(member: memberAccess.Member, index: out _)))) {
                     owned = false;
 
-                    return (members.TryGetPropertyValue(jsonNode: out var member, propertyName: memberAccess.Member) ? member : null);
-                }
-                // A binding holding an array reads a component, as `binding[0]` does: `.x` is its first element.
-                if ((target is JsonArray vector) && TryComponent(member: memberAccess.Member, index: out var component)) {
-                    owned = false;
-
-                    return ReadComponent(vector: vector, index: component, member: memberAccess.Member, span: memberAccess.Span, scope: scope);
+                    return ReadIndex(index: JsonValue.Create(value: memberAccess.Member), scope: scope, span: memberAccess.Span, target: target);
                 }
                 // A name a module instance of this scope declares: `alias.name`.
                 if (scope.TryQualify(qualified: out var instanceMember, reference: qualified)) {
@@ -309,18 +303,14 @@ public static partial class DocumentLowering {
                     if ((QualifiedName.From(expression: memberAccess) is { } dotted) && scope.TryQualify(qualified: out var nestedMember, reference: dotted.ToString())) {
                         return JsonValue.Create(value: nestedMember);
                     }
-                    // Any other object read at compile time, such as `legend[glyph].noun`, reads its member the same way.
+                    // Any other object or array read at compile time, such as `legend[glyph].noun` or `rows[0].y`, reads
+                    // through the one index path.
                     var read = EvaluateValue(expr: memberAccess.Target, scope: scope);
 
-                    if (read is JsonObject readObject) {
+                    if ((read is JsonObject) || ((read is JsonArray) && TryComponentIndex(member: memberAccess.Member, index: out _))) {
                         owned = false;
 
-                        return (readObject.TryGetPropertyValue(jsonNode: out var readMember, propertyName: memberAccess.Member) ? readMember : null);
-                    }
-                    if ((read is JsonArray readVector) && TryComponent(member: memberAccess.Member, index: out var readComponent)) {
-                        owned = false;
-
-                        return ReadComponent(vector: readVector, index: readComponent, member: memberAccess.Member, span: memberAccess.Span, scope: scope);
+                        return ReadIndex(index: JsonValue.Create(value: memberAccess.Member), scope: scope, span: memberAccess.Span, target: read);
                     }
                     scope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.IndexRefused,
@@ -630,6 +620,7 @@ public static partial class DocumentLowering {
     public const string MemberContextKey = "MemberContext";
 
     private const string CallingFunctionsKey = "CallingFunctions";
+    private const string MemberOriginsKey = "MemberOrigins";
 
     /// <summary>Returns the value function a name calls in this scope.</summary>
     /// <param name="name">The called name.</param>
@@ -1416,25 +1407,15 @@ public static partial class DocumentLowering {
             span: bin.Span
         );
     }
-    // `.x`, `.y`, `.z` and `.w` name an array's first four elements, as a shade program reads a vector's components. A
-    // rule operand's member read reaches here as an index by the member's name.
-    private static bool TryComponent(string member, out int index) {
+    /// <summary>Maps a vector component name (<c>x</c>, <c>y</c>, <c>z</c>, <c>w</c>) to its zero-based index, so
+    /// documents, shade programs and operands all read <c>t.x</c> through the same index path as <c>t[0]</c>.</summary>
+    /// <param name="member">The member name.</param>
+    /// <param name="index">The zero-based index when <paramref name="member"/> is a component name.</param>
+    /// <returns><see langword="true"/> when <paramref name="member"/> is <c>x</c>, <c>y</c>, <c>z</c> or <c>w</c>.</returns>
+    public static bool TryComponentIndex(string member, out int index) {
         index = ((member.Length == 1) ? "xyzw".IndexOf(value: member[0]) : -1);
 
         return (index >= 0);
-    }
-    private static JsonNode? ReadComponent(JsonArray vector, int index, string member, SourceSpan span, DocumentScope scope) {
-        if (index < vector.Count) { return vector[index]; }
-        scope.Diagnostics.ReportError(
-            code: PuckDiagnosticCodes.IndexRefused,
-            message: DiagnosticText.Compose(
-                fix: "Read a component the array holds: '.x' is its first element, '.y' its second, '.z' its third and '.w' its fourth",
-                problem: $"The component '.{member}' is read from an array that holds {vector.Count.ToString(provider: CultureInfo.InvariantCulture)} elements"
-            ),
-            span: span
-        );
-
-        return null;
     }
     private static JsonNode? EvaluateIndex(IndexExpressionNode indexed, DocumentScope scope, string? fieldKey) {
         var target = EvaluateValue(
@@ -1447,6 +1428,9 @@ public static partial class DocumentLowering {
             scope: scope
         );
 
+        return ReadIndex(index: index, scope: scope, span: indexed.Span, target: target);
+    }
+    private static JsonNode? ReadIndex(JsonNode? target, JsonNode? index, SourceSpan span, DocumentScope scope) {
         if (
             (target is JsonObject obj) &&
             (index is JsonValue key) &&
@@ -1458,9 +1442,6 @@ public static partial class DocumentLowering {
             );
             return member;
         }
-        if ((target is JsonArray vector) && (index is JsonValue component) && component.TryGetValue<string>(value: out var letter) && TryComponent(index: out var at, member: letter)) {
-            return ReadComponent(vector: vector, index: at, member: letter, span: indexed.Span, scope: scope);
-        }
 
         // A string indexes like the array of its UTF-16 code units, the unit length(value) counts, and yields the
         // one-unit string at that position.
@@ -1470,26 +1451,30 @@ public static partial class DocumentLowering {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.IndexRefused,
                 message: DiagnosticText.Compose(
-                fix: "Index a compile-time array, object or string",
-                problem: "The value being indexed is not an array, an object or a string known at compile time"
-            ),
-                span: indexed.Span
+                    fix: "Index a compile-time array, object or string",
+                    problem: "The value being indexed is not an array, an object or a string known at compile time"
+                ),
+                span: span
             );
 
             return null;
         }
 
-        if (!DocumentNumbers.TryInteger(
+        long ordinal;
+
+        if ((target is JsonArray) && (index is JsonValue component) && component.TryGetValue<string>(value: out var letter) && TryComponentIndex(index: out var at, member: letter)) {
+            ordinal = at;
+        } else if (!DocumentNumbers.TryInteger(
             node: index,
-            number: out var ordinal
+            number: out ordinal
         )) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.IndexRefused,
                 message: DiagnosticText.Compose(
-                fix: "Use a whole number the compiler can compute, such as a literal or a 'let' constant",
-                problem: $"The index into {((text is null) ? "an array" : "a string")} is not a whole number known at compile time"
-            ),
-                span: indexed.Span
+                    fix: "Use a whole number the compiler can compute, such as a literal or a 'let' constant",
+                    problem: $"The index into {((text is null) ? "an array" : "a string")} is not a whole number known at compile time"
+                ),
+                span: span
             );
 
             return null;
@@ -1504,10 +1489,12 @@ public static partial class DocumentLowering {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.IndexRefused,
                 message: DiagnosticText.Compose(
-                fix: $"Use an index from 0 to {(count - 1).ToString(provider: CultureInfo.InvariantCulture)}, counting from zero",
-                problem: $"Index {ordinal.ToString(provider: CultureInfo.InvariantCulture)} is outside the {((text is null) ? "array" : "string")}, which holds {count.ToString(provider: CultureInfo.InvariantCulture)} {((text is null) ? "elements" : "characters")}"
-            ),
-                span: indexed.Span
+                    fix: ((count > 0)
+                        ? $"Use an index from 0 to {(count - 1).ToString(provider: CultureInfo.InvariantCulture)}, counting from zero"
+                        : $"An empty {((text is null) ? "array" : "string")} has no valid index; guard the read before indexing"),
+                    problem: $"Index {ordinal.ToString(provider: CultureInfo.InvariantCulture)} is outside the {((text is null) ? "array" : "string")}, which holds {count.ToString(provider: CultureInfo.InvariantCulture)} {((text is null) ? "elements" : "characters")}"
+                ),
+                span: span
             );
 
             return null;
@@ -1809,18 +1796,34 @@ public static partial class DocumentLowering {
             key: key,
             path: key,
             scope: scope,
+            sourcePath: scope?.SourcePath,
             span: span,
             target: target,
             value: value
         );
 
-    private static void AssignMember(JsonObject target, string key, string path, JsonNode? value, DocumentScope scope, SourceSpan span) {
+    private static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) {
+        if (scope.Annotations.GetValueOrDefault(key: MemberOriginsKey) is not Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> table) {
+            table = new Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>(comparer: ReferenceEqualityComparer.Instance);
+            scope.Annotations[MemberOriginsKey] = table;
+        }
+        return table;
+    }
+
+    private static void AssignMember(JsonObject target, string key, string path, JsonNode? value, DocumentScope scope, SourceSpan span, string? sourcePath) {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(scope);
 
+        var origins = MemberOrigins(scope: scope);
+
         if (!target.ContainsKey(propertyName: key)) {
             target[key] = value;
+            if (!origins.TryGetValue(key: target, value: out var members)) {
+                members = new Dictionary<string, (string? SourcePath, SourceSpan Span)>(comparer: StringComparer.Ordinal);
+                origins[target] = members;
+            }
+            members[key] = (sourcePath, span);
 
             return;
         }
@@ -1835,32 +1838,53 @@ public static partial class DocumentLowering {
 
                 break;
 
-            case (JsonObject existingObject, JsonObject incoming):
-                foreach (var (name, member) in incoming.ToList()) {
-                    _ = incoming.Remove(propertyName: name);
-                    AssignMember(
-                        key: name,
-                        path: $"{path}.{name}",
-                        scope: scope,
-                        span: span,
-                        target: existingObject,
-                        value: member
-                    );
+            case (JsonObject existingObject, JsonObject incoming): {
+                    var incomingOrigins = origins.GetValueOrDefault(key: incoming);
+
+                    foreach (var (name, member) in incoming.ToList()) {
+                        _ = incoming.Remove(propertyName: name);
+                        var (memberSourcePath, memberSpan) = (((incomingOrigins is not null) && incomingOrigins.TryGetValue(key: name, value: out var recorded))
+                            ? recorded
+                            : (sourcePath, span));
+
+                        AssignMember(
+                            key: name,
+                            path: $"{path}.{name}",
+                            scope: scope,
+                            sourcePath: memberSourcePath,
+                            span: memberSpan,
+                            target: existingObject,
+                            value: member
+                        );
+                    }
+
+                    break;
                 }
 
-                break;
+            default: {
+                    DiagnosticRelated? earlierLink = null;
 
-            default:
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.RepeatedMember,
-                    message: DiagnosticText.Compose(
-                        fix: "Write each member once, or merge the two writings into one",
-                        problem: $"'{path}' is written more than once, and the later writing would silently replace the earlier one"
-                    ),
-                    span: span
-                );
+                    if (origins.TryGetValue(key: target, value: out var existingMembers) && existingMembers.TryGetValue(key: key, value: out var earlier) && (earlier.Span.Line > 0)) {
+                        earlierLink = new DiagnosticRelated(
+                            Message: $"'{path}' was first written here.",
+                            SourcePath: earlier.SourcePath,
+                            Span: earlier.Span
+                        );
+                    }
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
+                        code: PuckDiagnosticCodes.RepeatedMember,
+                        message: DiagnosticText.Compose(
+                            fix: "Write each member once, or merge the two writings into one",
+                            problem: $"'{path}' is written more than once, and the later writing would silently replace the earlier one"
+                        ),
+                        span: span
+                    ) with {
+                        Related = earlierLink,
+                        SourcePath = sourcePath,
+                    });
 
-                break;
+                    break;
+                }
         }
     }
 
@@ -1961,7 +1985,7 @@ public static partial class DocumentLowering {
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandForStatements(ForStatementNode loop, DocumentScope scope, bool bindLets = true) {
         ArgumentNullException.ThrowIfNull(loop);
         ArgumentNullException.ThrowIfNull(scope);
-        using var expansion = scope.Budget.Expand(span: loop.Span);
+        using var expansion = scope.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: scope.SourcePath, span: loop.Span);
 
         if (!ValidateForBody(
             loop: loop,
@@ -2017,7 +2041,7 @@ public static partial class DocumentLowering {
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandConditionalStatements(ConditionalStatementNode branch, DocumentScope scope, bool bindLets = true) {
         ArgumentNullException.ThrowIfNull(branch);
         ArgumentNullException.ThrowIfNull(scope);
-        using var expansion = scope.Budget.Expand(span: branch.Span);
+        using var expansion = scope.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: scope.SourcePath, span: branch.Span);
 
         var chosen = (IsTruthy(node: EvaluateValue(expr: branch.Condition, scope: scope)) ? branch.Then : branch.Else);
         var active = scope;
@@ -2109,7 +2133,7 @@ public static partial class DocumentLowering {
         }
     }
     private static void AppendForExpression(ForExpressionNode loop, JsonArray into, string? fieldKey, DocumentScope scope) {
-        using var expansion = scope.Budget.Expand(span: loop.Span);
+        using var expansion = scope.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: scope.SourcePath, span: loop.Span);
 
         foreach (var iteration in IterateForSequence(
             indexName: loop.Index,
@@ -2180,7 +2204,7 @@ public static partial class DocumentLowering {
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
         bool inRuleBody
     ) {
-        using var expansion = scope.Budget.Expand(span: call.Span);
+        using var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
 
         var templateName = call.Name;
 
@@ -2229,14 +2253,21 @@ public static partial class DocumentLowering {
             sourcePath: template.DefinitionPath
         );
         var consumed = new HashSet<int>();
+        var boundArgIndices = new int[template.Parameters.Count];
         var kind = (template.IsModule ? "Module" : "Template");
         var parameterNames = template.Parameters.Select(selector: static parameter => parameter.Name).ToArray();
         var parameterList = ((parameterNames.Length == 0) ? "none" : string.Join(separator: ", ", values: parameterNames));
+        var declarationLink = ((template.Span.Line > 0)
+            ? new DiagnosticRelated(Message: $"{kind} '{templateName}' declared here.", SourcePath: template.DefinitionPath, Span: template.Span)
+            : null);
         var argumentError = false;
+
+        Array.Fill(array: boundArgIndices, value: -1);
 
         for (var index = 0; (index < template.Parameters.Count); ++index) {
             var param = template.Parameters[index];
             ExpressionNode? boundValue = null;
+            var boundArgIndex = -1;
 
             for (var argumentIndex = 0; (argumentIndex < call.Arguments.Count); ++argumentIndex) {
                 var arg = call.Arguments[argumentIndex];
@@ -2247,19 +2278,25 @@ public static partial class DocumentLowering {
                     comparisonType: StringComparison.Ordinal
                 )) {
                     if (boundValue is not null) {
-                        scope.Diagnostics.ReportError(
+                        var earlierArg = ((boundArgIndex >= 0)
+                            ? new DiagnosticRelated(Message: $"Earlier argument for '{param.Name}' passed here.", SourcePath: scope.SourcePath, Span: call.Arguments[boundArgIndex].Span)
+                            : declarationLink);
+
+                        scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                             code: PuckDiagnosticCodes.TemplateArgument,
                             message: DiagnosticText.Compose(
                                 fix: $"Pass it once. The parameters are: {parameterList}",
                                 problem: $"{kind} '{templateName}' receives the argument '{param.Name}' more than once"
                             ),
                             span: arg.Span
-                        );
+                        ) with { Related = earlierArg });
                         consumed.Add(item: argumentIndex);
                         argumentError = true;
                         continue;
                     }
                     boundValue = arg.Value;
+                    boundArgIndex = argumentIndex;
+                    boundArgIndices[index] = argumentIndex;
                     consumed.Add(item: argumentIndex);
                 }
             }
@@ -2270,6 +2307,7 @@ public static partial class DocumentLowering {
                 (call.Arguments[index].Name is null)
             ) {
                 boundValue = call.Arguments[index].Value;
+                boundArgIndices[index] = index;
                 consumed.Add(item: index);
             }
 
@@ -2285,23 +2323,42 @@ public static partial class DocumentLowering {
                     if (!ValidateModuleArgument(parameter: param, scope: argScope, value: boundValue)) {
                         yield break;
                     }
+                    var boundArgument = boundValue;
+
+                    if (param.Unit is { } paramUnit) {
+                        var annotated = new UnitAnnotationNode(
+                            Column: boundValue.Column,
+                            Length: boundValue.Length,
+                            Line: boundValue.Line,
+                            Offset: boundValue.Offset,
+                            Unit: paramUnit,
+                            Value: boundValue
+                        );
+
+                        _ = DocumentDimensions.ReadsInUnit(annotation: annotated, scope: argScope);
+                        boundArgument = annotated;
+                    }
                     invocationScope.BindArgument(
                         param.Name,
-                        (bindArgument?.Invoke(param, boundValue, argScope) ?? boundValue),
+                        (bindArgument?.Invoke(param, boundArgument, argScope) ?? boundArgument),
                         argScope
                     );
                 } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
                     throw scope.Diagnostics.Attribute(error: error);
                 }
             } else {
-                scope.Diagnostics.ReportError(
+                var paramLink = ((param.Span.Line > 0)
+                    ? new DiagnosticRelated(Message: $"Parameter '{param.Name}' declared here.", SourcePath: template.DefinitionPath, Span: param.Span)
+                    : declarationLink);
+
+                scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                     code: PuckDiagnosticCodes.InvalidValue,
                     message: DiagnosticText.Compose(
                         fix: $"Pass it, or give the parameter a default ('{param.Name} = ...') in the declaration",
                         problem: $"{kind} '{templateName}' requires the argument '{param.Name}', and the call does not pass it"
                     ),
                     span: call.Span
-                );
+                ) with { Related = paramLink });
                 argumentError = true;
             }
         }
@@ -2319,29 +2376,34 @@ public static partial class DocumentLowering {
                         name: named
                     );
 
-                    scope.Diagnostics.ReportError(
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                         code: PuckDiagnosticCodes.TemplateArgument,
                         message: $"{DiagnosticText.Compose(problem: $"{kind} '{templateName}' has no parameter '{named}'")}{suggestion} {DiagnosticText.Compose(problem: $"Its parameters are: {parameterList}")}",
                         span: arg.Span
-                    );
+                    ) with { Related = declarationLink });
                 } else if (argumentIndex < template.Parameters.Count) {
-                    scope.Diagnostics.ReportError(
+                    var namedArgIndex = boundArgIndices[argumentIndex];
+                    var namedArgLink = ((namedArgIndex >= 0)
+                        ? new DiagnosticRelated(Message: $"Named argument for '{template.Parameters[argumentIndex].Name}' passed here.", SourcePath: scope.SourcePath, Span: call.Arguments[namedArgIndex].Span)
+                        : declarationLink);
+
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                         code: PuckDiagnosticCodes.TemplateArgument,
                         message: DiagnosticText.Compose(
                             fix: $"Pass it once, either by position or by name. The parameters are: {parameterList}",
                             problem: $"{kind} '{templateName}' receives the parameter '{template.Parameters[argumentIndex].Name}' both by position and by name"
                         ),
                         span: arg.Span
-                    );
+                    ) with { Related = namedArgLink });
                 } else {
-                    scope.Diagnostics.ReportError(
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
                         code: PuckDiagnosticCodes.TemplateArgument,
                         message: DiagnosticText.Compose(
                             fix: $"Remove the extra arguments. The parameters are: {parameterList}",
                             problem: $"{kind} '{templateName}' takes at most {template.Parameters.Count.ToString(provider: CultureInfo.InvariantCulture)} arguments, and the call passes more"
                         ),
                         span: arg.Span
-                    );
+                    ) with { Related = declarationLink });
                 }
             }
             argumentError = true;

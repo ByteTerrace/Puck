@@ -120,6 +120,7 @@ public sealed partial class WorldServer {
         WorldMutation.UpsertKit m => $"UpsertKit '{m.Kit.Name}'",
         WorldMutation.RemoveKit m => $"RemoveKit '{m.Name}'",
         WorldMutation.SetDefaultSeatKit m => $"SetDefaultSeatKit '{m.Name}'",
+        WorldMutation.InstallAvatar m => $"InstallAvatar {WorldAvatarModule.Key(module: m.Module)}",
         WorldMutation.SetKitAssignment m => $"SetKitAssignment '{m.Assignment.Sequence.Name}'",
         WorldMutation.UpsertScreen m => $"UpsertScreen {m.Screen.Index}",
         WorldMutation.RemoveScreen m => $"RemoveScreen {m.Index}",

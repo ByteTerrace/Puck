@@ -53,13 +53,14 @@ public static class WorldRecipientMutations {
     /// document, so a refusal names no declaration the submitter did not.</remarks>
     /// <param name="view">The recipient's capability.</param>
     /// <param name="mutation">The submitted mutation.</param>
-    /// <param name="row">The submitted name the refusal names, or the program section's document name; empty when admitted.</param>
+    /// <param name="row">The submitted name the refusal names, or the document name of the section a program or
+    /// <see cref="AuthorityOnly"/> kind targets; empty when admitted.</param>
     /// <returns><see langword="true"/> when the recipient may submit the mutation to grants and composition.</returns>
     public static bool Admits(this WorldRecipientView view, WorldMutation mutation, out string row) {
         row = string.Empty;
         if (view.IsAuthority) { return true; }
         var section = WorldMutationKindCatalog.SectionOf(mutation);
-        if (section.IsProgram()) {
+        if (section.IsProgram() || AuthorityOnly.Contains(mutation.GetType())) {
             row = SectionName(section);
             return false;
         }
@@ -78,6 +79,10 @@ public static class WorldRecipientMutations {
         }
         return true;
     }
+    /// <summary>The mutation kinds no recipient submits, refused by their kind alone before their footprint is read, as a
+    /// program section's are, so the refusal reads nothing of the document: an avatar module install, whose rows only the
+    /// authority's own admission decides (<see cref="WorldAvatarInstall"/>).</summary>
+    public static IReadOnlySet<Type> AuthorityOnly { get; } = new HashSet<Type> { typeof(WorldMutation.InstallAvatar) };
     /// <summary>Returns the name a refusal over a write's derived footprint carries, for every door that refuses a
     /// mutation by what its footprint reads rather than by a name it spells (this door's installed values and
     /// derived rows, and a state transaction's binding validation): the subject the submission spelled for the value
@@ -130,8 +135,8 @@ public static class WorldRecipientMutations {
     }
     /// <summary>The mutation kinds whose footprint is not an installed value the door resolves through
     /// <see cref="ResolvesReplaced"/>, each with where its footprint is judged instead. Every concrete kind outside a
-    /// program section either resolves its installed value or is listed here, so a new kind is classified when it is
-    /// written.</summary>
+    /// program section and <see cref="AuthorityOnly"/> either resolves its installed value or is listed here, so a new
+    /// kind is classified when it is written.</summary>
     public static IReadOnlyDictionary<Type, string> JudgedElsewhere { get; } = new Dictionary<Type, string> {
         [typeof(WorldMutation.UpsertStateRow)] = "a state row's own declaration is admitted with its name, its relations with it",
         [typeof(WorldMutation.RemoveStateRow)] = "a state row's own declaration is admitted with its name, its relations with it",
@@ -143,8 +148,7 @@ public static class WorldRecipientMutations {
         [typeof(WorldMutation.RemovePlacement)] = "a placement is admitted with its installed chain and the template its id spells",
         [typeof(WorldMutation.TransformState)] = "a transform is admitted with every row it resolves to",
         [typeof(WorldMutation.Batch)] = "each member and each guard is admitted on its own",
-        [typeof(WorldMutation.SetDefaultSeatKit)] = "it replaces a kit's name, which spells no state row",
-        [typeof(WorldMutation.UpsertGrant)] = "a grant change is the grants' own transition",
+        [typeof(WorldMutation.SetDefaultSeatKit)] = "it replaces a kit's name, which spells no state row",        [typeof(WorldMutation.UpsertGrant)] = "a grant change is the grants' own transition",
         [typeof(WorldMutation.RemoveGrant)] = "a grant change is the grants' own transition",
         [typeof(WorldMutation.UpsertGroupKind)] = "a group change is the grants' own transition",
         [typeof(WorldMutation.RemoveGroupKind)] = "a group change is the grants' own transition",
