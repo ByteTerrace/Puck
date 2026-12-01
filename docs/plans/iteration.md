@@ -482,8 +482,9 @@ rows, [the checks](#checks) below are owed.
   last save always applies, cut from the last revision the authority accepted.
   A queued reload says so on stderr. A reload that ends unchanged or refused
   made no edit, so its `world.iteration` loop withdraws and the loop it
-  superseded resumes with the stages it reached meanwhile
-  (`WorldIterationClock.End`).
+  superseded resumes with the stages it reached meanwhile, or, when a frame of
+  that loop's edit reached the withdrawn loop first, with the stages that frame
+  recorded (`WorldIterationLoops.End`).
 - **A refusal names a restart the build owes.** When a reload is refused and an
   engine source in the checkout was written after the running build compiled
   its assembly, the refusal carries a second line, `restart owed: ...`, naming
