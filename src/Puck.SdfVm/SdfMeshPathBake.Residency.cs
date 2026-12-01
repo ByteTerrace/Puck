@@ -157,9 +157,9 @@ public sealed partial class SdfMeshPathBake {
         // start at none, which leaves nothing to take out).
         private readonly long HeldAt(long now) => Math.Max(val1: 0L, val2: ((now - m_entered) - Math.Max(val1: 0L, val2: (m_owner.m_accounts.GateNestedTicks - m_nested))));
     }
-    // Adds the time since a timestamp to a stage's account; the report names a stage that held one group's worker for
+    // Adds a stage that began on this thread to its account; the report names a stage that held one group's worker for
     // seconds, so the bake's long poles can be found.
-    private void Account(BakeStage stage, long since, Group? group = null, SdfMeshBakeReport.Detail detail = default) {
+    private void Account(BakeStage stage, SdfMeshBakeReport.StageStart since, Group? group = null, SdfMeshBakeReport.Detail detail = default) {
         var ticks = m_accounts.Add(since: since, stage: stage);
 
         if (group is not null) {
