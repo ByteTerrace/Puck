@@ -892,12 +892,12 @@ measured.**
     ([the valley's terrain](#the-valleys-terrain)), the contour rule and the
     moving cutter ([bake detail](#bake-detail)). They compete for the same
     rendering lanes and run in the order written here (the lead's decision).
-24. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view
-    shimmers on an 8-frame cycle. The fix is the reconstruction's
-    ([rendering P15](rendering.md#p15--temporal-reconstruction)): a jitter
-    period that follows the render scale. History is already clipped by
-    variance (`sdfResolveVarianceBox`), which a still pixel's complete window
-    never reads.
+24. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view's
+    glass silhouettes still cycle with the jitter, because the glass pass marks
+    them reactive and a reactive pixel keeps no window. The jitter period that
+    follows the render scale
+    ([rendering P15](rendering.md#p15--temporal-reconstruction)) is a separate
+    step.
 25. [high] [Bake proportional to change](#bake-proportional-to-change): the
     bake samples a dense lattice in about twenty round trips a group. Its
     replacement is sampling in one round trip a stage from one root-search
@@ -3346,20 +3346,19 @@ item 1).
   the resolve's clamp at that column. Beside it at the same view, red and
   blue single-pixel dots along the output's bottom row (y about 1075 of
   1080), faint on the default build.
-- [high] The still shimmer on an 8-frame cycle reproduces on Vulkan on the
-  Steam Deck: gallery-root, `gallery.shot lifts`, 1280 by 900, day held,
-  temporal on, the lighting partly settled (`camera-sample` owed). About a
-  fifth of a still region changes each frame, by a mean of about 1 and up to
-  about 170 levels, repeating exactly every eight frames. It did not reproduce
-  on Direct3D 12 at 1280 by 900. The stationary window keeps one colour word a
-  phase with exact coverage ([reconstruction](frame-budget.md#reconstruction)),
-  so a still pixel under steady light shows the same bits every frame. What
-  can still cycle is a pixel that keeps restarting its window (a receiver the
-  validation flips between phases), which shows the clipped resolve; a burst
-  of a still view on both backends at 2560 by 1440 says whether any remain.
-  Judge the still region alone: a capture's changed-pixel counts include every
-  moving body in frame (the Moth's idle, the companion's hover, the grass).
-  The press's shaken words smear because the history averages moving glyphs
+- [medium] Glass silhouettes and stained-glass lead lines still cycle on the
+  8-frame jitter period in a still view. The glass window
+  ([glass](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)) holds every
+  still glass footprint, but the glass pass marks a refracting silhouette
+  reactive, and a reactive pixel keeps no window. The fix tells refraction's
+  reactivity (static in a still scene) from a screen's (which changes every
+  frame), so the first keeps its window. This is the same fix as the edge
+  shimmer item under [water](#water) (`sdfGlassLitAt`). Recipe: gallery-root,
+  `view.override camera look 52 10.65 18.4 59.7 8 27 74`, day held,
+  temporal on, simulation paused, a 17-frame burst, then the per-pixel range
+  over the frames. Judge the still region alone: a capture's changed-pixel
+  counts include every moving body in frame. The press's shaken words smear
+  because the history averages moving glyphs
   ([the press](../game/press.md#what-it-does-not-do-yet)), which is a separate
   item.
 - [medium] The off-mode sill burst once showed two paired flashes about 11
@@ -3642,6 +3641,16 @@ intent is in its guide.
   `SdfMesh.Influences` (kept through the store, restore, collapse levels, chunks and planar merge, which must keep
   blend-zone vertices), and the shading door reading both materials and lerping their appearance rows by the
   barycentric weight before any authored phase runs. Without the opt-in the weight is zero and nothing changes.
+- [low] A future art test, not to be built yet (the owner's call): a visor
+  view drawn as thin bright outlines on black, which the owner liked on
+  sight. It came from a diagnostic, not a feature: the per-pixel brightness
+  range over a still view's few frames, where the resolve's jitter changes
+  only pixels at depth, normal and material edges. The result is a clean wire
+  outline of every frame, mullion and window, with faint fill where glass
+  shows what is behind it (seen at `gallery.shot lifts`). When it is built,
+  it is an authored view treatment over the identity, depth and normal
+  discontinuities the view already holds, opted into by a worn item, not the
+  jitter trick that found it.
 
 - [medium] The game stations' memory growth (chess-tests and freecell-tests
   grew to several GB on the RTX 2060, and the chess opponent never moved) is

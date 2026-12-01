@@ -976,7 +976,17 @@ receiver together in history. Screen-space reflections read that same opaque
 history. Where the current output footprint includes glass, the resolve takes
 the glass image at the current jittered sample positions and filters the
 footprint for the composite. Each footprint can contain transmission,
-reflection and several interfaces with different motion. Captures, the capture gate
+reflection and several interfaces with different motion, so the opaque
+history cannot reproject it. A footprint that stands still keeps the glass
+window instead (`SdfWorldPackage.GlassWindowWritten`): the filtered glass
+image's eight phases, its colour in a shared-exponent word and its alpha as a
+half float, whose mean it shows once every phase is held. That is the same
+stationary window the opaque image keeps, under the same stillness and
+phase-change tests. The window is pooled by output tile, with as many slots
+as the glass pool. A tile claims a free or lapsed slot while any of its
+footprints shows glass. A tile the pool has no slot for shows the current glass,
+as a moving footprint does. A pixel the glass pass marks reactive (a
+refracting silhouette) is never still, so it keeps no window. Captures, the capture gate
 and its taint rules see glass as any surface: the glass passes read nothing
 external. A debug view's image passes through the glass pass unshaded, and the
 pick reads the visibility record, the opaque hit behind the glass.
