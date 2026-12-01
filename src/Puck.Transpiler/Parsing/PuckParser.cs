@@ -593,9 +593,26 @@ public static partial class PuckParser {
                 throw CreateException(context: context, message: "Expected string path after 'import'");
             }
 
+            var selectedNames = new List<string>();
             string? alias = null;
 
             SkipWhiteSpace(context: context);
+            if (TryConsume(c: '{', context: context)) {
+                SkipWhiteSpace(context: context);
+                while (!cursor.Eof && (cursor.Current != '}')) {
+                    if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var selected)) {
+                        throw CreateException(context: context, message: "Expected an exported declaration name inside 'import \"...\" { ... }'");
+                    }
+                    selectedNames.Add(item: selected);
+                    SkipWhiteSpace(context: context);
+                    if (!TryConsume(c: ',', context: context)) { break; }
+                    SkipWhiteSpace(context: context);
+                }
+                if (!TryConsume(c: '}', context: context)) {
+                    throw CreateException(context: context, message: "Expected '}' closing selective import list");
+                }
+                SkipWhiteSpace(context: context);
+            }
             if (TryMatchKeyword(context: context, keyword: "as")) {
                 SkipWhiteSpace(context: context);
                 if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out alias)) {
@@ -604,7 +621,7 @@ public static partial class PuckParser {
             }
 
             var len = (context.Scanner.Cursor.Offset - startOffset);
-            var import = new ImportNode(Alias: alias, Column: col, Length: len, Line: line, Offset: startOffset, Path: importPath);
+            var import = new ImportNode(Alias: alias, Column: col, Length: len, Line: line, Offset: startOffset, Path: importPath) { Names = selectedNames };
 
             if (import.NamesFile) {
                 diagnostics?.ReportError(

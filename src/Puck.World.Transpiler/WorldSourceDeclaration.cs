@@ -44,6 +44,8 @@ public sealed record WorldSourceDeclaration(bool EmitsDocument, IReadOnlyList<st
                 case ImportNode:
                     imports = true;
                     break;
+                case ExportNode { FacetExplicit: false }:
+                    break;
                 case LetNode or TemplateNode or TestDeclarationNode:
                     hands = true;
                     break;

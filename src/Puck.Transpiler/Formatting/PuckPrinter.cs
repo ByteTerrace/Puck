@@ -626,6 +626,9 @@ public static partial class PuckPrinter {
                     }
                 case ImportNode import: {
                         m_builder.Append(value: "import ").Append(value: Quote(text: import.Path));
+                        if (import.Names.Count > 0) {
+                            m_builder.Append(value: " { ").AppendJoin(separator: ", ", values: import.Names).Append(value: " }");
+                        }
                         if (import.Alias is not null) { m_builder.Append(value: " as ").Append(value: import.Alias); }
 
                         break;
