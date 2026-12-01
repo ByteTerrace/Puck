@@ -419,8 +419,7 @@ public sealed class MemoryAccount {
             }
             RefreshAvailable();
         }
-        SignalRoom();
-        if (lowered) { TrimCaches(); }
+        LimitChanged(lowered: lowered);
     }
     /// <summary>Sets whether authoring owners (<see cref="MemoryAllowance.Authoring"/>) count as play: a player's build
     /// sets it, since it never bakes and, if it ever did, its work must degrade under the play bar rather than draw on
@@ -450,10 +449,9 @@ public sealed class MemoryAccount {
 
             state.Bar = bytes;
             state.BudgetOverride = null;
-            lowered = ((LimitOf(pool: PhysicalMemory.Device) is { } after) && ((before is not { } was) || (after < was)));
+            lowered = Lowered(after: LimitOf(pool: PhysicalMemory.Device), before: before);
         }
-        SignalRoom();
-        if (lowered) { TrimCaches(); }
+        LimitChanged(lowered: lowered);
     }
     /// <summary>Lowers a pool's budget, or restores the value it derives. The budget is a cap, never a raise: the host
     /// pool's is at most <see cref="DefaultBudget"/>, and a discrete adapter's pool limit is the smaller of the value and
@@ -477,9 +475,16 @@ public sealed class MemoryAccount {
                 var before = LimitOf(pool: pool);
 
                 m_pools[((int)pool)].BudgetOverride = bytes;
-                lowered = ((LimitOf(pool: pool) is { } after) && ((before is not { } was) || (after < was)));
+                lowered = Lowered(after: LimitOf(pool: pool), before: before);
             }
         }
+        LimitChanged(lowered: lowered);
+    }
+    // Whether a pool's limit fell: a limit that appeared where none stood fell too.
+    private static bool Lowered(long? before, long? after) => ((after is { } now) && ((before is not { } was) || (now < was)));
+    // After a bar or budget moved, outside m_gate: a waiter refused before retries, and a lowered limit asks the caches to
+    // release their claims.
+    private void LimitChanged(bool lowered) {
         SignalRoom();
         if (lowered) { TrimCaches(); }
     }
