@@ -123,6 +123,46 @@ template pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, roll
   ]
 }
 
+// A look that plays no motion: `source` (a creation) shown at `scale`, under `name`.
+function stillLook(name, source, scale = 1) = {
+  motion { cues [], replayFrames: false, secondsPerFrame: 0 }
+  name: name
+  scale: scale
+  source: source
+}
+// The still looks of creations, one row per prototype name: each creation itself at `scale`, under its own name, as a
+// piece, a token or a cursor wears it.
+function stillLooks(names, scale = 1) = map(names, name => stillLook(name, creation(prototypeId: name), scale))
+
+// One piece standing in the world, inside a `placements` block: a placement `id` of `prototype` inhabited by a single body
+// under `kit` (a `pieceKit`), wearing `look`, spawning at `at` turned `yaw` degrees, in `parent`'s frame when one is
+// named. It falls from where it is placed and settles.
+template rigidPiece(id, prototype, kit, at, look = prototype, yaw = 0, parent = null) {
+  placement $"{id}" {
+    prototype: prototype
+    inhabit {
+      count: 1
+      distribution {
+        fill {
+          name: "additive"
+          offset: 0
+          step: 0.001
+        }
+        // One sample: the facet stands one body, so `placement:<id>` names it for a pose or a read.
+        region: disc(radius: 0.01, sampleCount: 1)
+      }
+      kit: kit
+      look: look
+      source: "Idle"
+    }
+    if parent != null {
+      parent: parent
+    }
+    position: at
+    yawDegrees: yaw
+  }
+}
+
 // A cursor: volumeless and overlapping, so it touches no piece, and posed by the rules every tick.
 template heldKit(name) {
   kits [

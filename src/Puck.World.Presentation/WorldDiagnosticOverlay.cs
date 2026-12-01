@@ -129,7 +129,7 @@ public sealed class WorldDiagnosticOverlay(WorldPresentationFeed feed, WorldSeat
         var protectedRegions = new List<Vector4>();
         var visibleFindings = new List<WorldDiagnosticFinding>();
 
-        foreach (var finding in report.Findings.Where(predicate: f => (!f.Resolved && ((f.Severity == "red") || (copy.Amber && (f.Severity == "amber")))))) {
+        foreach (var finding in report.Findings.Where(predicate: f => (!f.Resolved && (f.Severity == "red")))) {
             var anchor = Project((finding.PinAnchor ?? finding.Witness), out var offscreen);
             var low = anchor;
             var high = anchor;
@@ -159,7 +159,7 @@ public sealed class WorldDiagnosticOverlay(WorldPresentationFeed feed, WorldSeat
             Vector2? caliper = ((finding.SurfaceWitness is { } surface) ? Project(offscreen: out _, point: surface) : null);
             var normalDirection = ((copy.Mode == "contacts") ? (Project((finding.Witness + (finding.Normal * 0.2f)), out _) - Project(finding.Witness, out _)) : Vector2.Zero);
 
-            pins.Add(item: new(finding.Id, anchor, evidence, (finding.Severity == "amber"), depth.Hidden, offscreen, depth.Delta, caliper, normalDirection));
+            pins.Add(item: new(finding.Id, anchor, evidence, depth.Hidden, offscreen, depth.Delta, caliper, normalDirection));
             visibleFindings.Add(item: finding with {
                 Visibility = (offscreen ? "off-screen" : (depth.Hidden ? "occluded" : (m_depth.ContainsKey(key: finding.Id) ? "in-view" : "unknown"))),
                 Identity = finding.Identity with { Instance = instance },
@@ -176,8 +176,8 @@ public sealed class WorldDiagnosticOverlay(WorldPresentationFeed feed, WorldSeat
             m_request = m_sampler.Request(Math.Clamp(max: 0.999999f, min: 0, value: x), Math.Clamp(max: 0.999999f, min: 0, value: y), surface: true);
             m_requestedFinding = pin.Id;
         }
-        RetainedReport = report with { Findings = visibleFindings.Concat(second: report.Findings.Where(predicate: f => ((f.Severity == "unknown") || f.Resolved || ((f.Severity == "amber") && !copy.Amber)))).ToArray() };
-        Retained = new(pins.OrderBy(keySelector: p => p.Amber).ThenBy(keySelector: p => p.Offscreen).ToArray(), protectedRegions, viewport, report.Summary(), (copy.Presentation == "focus"), (copy.Presentation == "pins-only"));
+        RetainedReport = report with { Findings = visibleFindings.Concat(second: report.Findings.Where(predicate: f => ((f.Severity == "unknown") || f.Resolved))).ToArray() };
+        Retained = new(pins.OrderBy(keySelector: p => p.Offscreen).ToArray(), protectedRegions, viewport, report.Summary(), (copy.Presentation == "focus"), (copy.Presentation == "pins-only"));
         return Retained;
     }
 }

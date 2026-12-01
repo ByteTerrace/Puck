@@ -198,6 +198,7 @@ public enum WorldFederationRefusal : byte {
 /// bounded and Try-shaped and none of them throws on hostile bytes. Local colocation invokes the same server methods
 /// directly; this codec is only the transport underneath that contract.
 /// </summary>
+[Puck.WireIdentity(member: "WireKey", domain: "federation", Also = "Puck.World.Protocol.WorldProtocol.WireProtocolKey")]
 public static partial class WorldFederationCodec {
     /// <summary>The hard ceiling on any framed federation payload, applied before a frame body is allocated. The
     /// per-kind caps below refuse the rest by name.</summary>
@@ -209,9 +210,9 @@ public static partial class WorldFederationCodec {
     /// <summary>The protocol discriminator, distinct from the interactive peer wire key so one listener can route
     /// both dialects off the first eight bytes. A dialer opens every federation connection by writing it through
     /// <see cref="HandshakeWireFormat.WriteHelloAsync"/> — that is the only hello; the challenge/authenticate exchange
-    /// that follows rides ordinary frames. The key's trailing digits are the contract's version: raise it whenever
-    /// the federation wire contract changes.</summary>
-    public const ulong WireKey = 0x303145464B435550UL; // "PUCKFE10"
+    /// that follows rides ordinary frames. <c>WireKey</c> is written by <c>WireIdentityGenerator</c> from the source of
+    /// every file declaring this codec, folded with <see cref="WorldProtocol.WireProtocolKey"/> (whose types the codec
+    /// writes), so it moves whenever either contract does.</summary>
     /// <summary>The length of a document leaf's header, in bytes: the tier byte, then the document version's 16
     /// activation bytes and 8 sequence bytes, both little-endian. The document's payload starts here.</summary>
     public const int DocumentHeaderBytes = 25;

@@ -228,10 +228,12 @@ own branch (AGENTS.md, "Partner machines are peer leads"). The owner's intent is
 the lead's lanes build, the lanes fix what the partner's readings find, and whoever needs a shared
 tool (the CLI, the `puck` MCP server, the benchmark) to work better improves it.
 
-**A partner session stays free to talk** (the owner's ruling). A partner's own session doesn't build,
-boot or test itself unless the owner gives it a direct command. It stays free to answer the lead and
-the owner, and its lanes do the work. At most one of its lanes at a time builds or runs a World; every
-other lane does work that needs no build or test (research, documentation, reading code). The lead
+**A partner session runs Worlds itself** (the owner's ruling). As a peer lead it builds, boots, joins
+and measures on its own hardware without waiting for a lane or a direct command, as the lead does on
+its machine, and it stays responsive to the lead and the owner while its lanes work: a long run goes
+in the background. Its GPU legs take `puck lease gpu`, so its own run and a lane's never hold the GPU
+at once. Beside its own runs, the RTX 2060 partner runs one coding lane at a time and the Steam
+Machine partner two (the owner's ruling), plus any research and documentation lanes. The lead
 briefs a fresh partner session with the current state, the channel protocol and these limits, and
 launches no partner work until the owner has agreed it.
 
@@ -564,6 +566,14 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
   reading its telemetry device id. The launch goes in a reviewed script file that takes the lane,
   worktree, model and effort as arguments, because the worktree guard cannot read a
   `"$(cat <brief>)"` argument statically.
+- **Restore before launch.** The terminal sandbox can stay on despite that setting, and inside it
+  `dotnet` cannot read the user's NuGet.Config. A lane that then asks to leave the sandbox is refused
+  by a pre-tool hook whose text tells it to stop, and Antigravity obeys that text and ends the run
+  with its work uncommitted. So the lead runs `dotnet restore Puck.slnx` in the worktree before
+  launch, and every Antigravity brief says: commit as you go; build one project at a time with
+  `--no-restore`, inside the sandbox; never ask to leave it; and list any project that still won't
+  build under **Verification requests**. A brief that adds a project reference costs a
+  `--force-evaluate` restore of that project's lock file, which the lead runs before relaunching.
 - **The log.** `stream-json` writes one NDJSON line per step, so `puck lanes` sees progress through a
   long read phase. The final `result` event's `response` is the hand-back (in PowerShell,
   `Get-Content <log> | Where-Object { $_ -match '"event":"result"' } | ConvertFrom-Json |
@@ -755,6 +765,13 @@ family's brief, because a reused MSBuild node outlives the build and holds memor
 never takes it ([verification](../verification/SKILL.md#build-before-you-test)).
 
 ## Select models and route findings
+
+**Default to the cheapest model that does the job well** (the owner's ruling, after seeing Opus picked by
+default even for parsing). Reading, parsing, searching, tallying, fetching pages, reading logs and captures,
+mechanical edits and specified implementation go to Haiku (`scout`), Sonnet (`implementer`) or the web-fetch
+agent. A partner session follows the same rule. Opus is chosen only for a named reason: an unknown cause, an
+invariant, or a design call. A brief names that reason in its family line, and a lane that turns out simpler
+than its brief is finished on a cheaper model.
 
 **Cheap models first, strong ones for the hard parts, the other families liberally** (the owner's
 ruling): a cheap model (Sonnet `implementer`, Haiku `scout`, Antigravity's Hydrogen) does whatever it

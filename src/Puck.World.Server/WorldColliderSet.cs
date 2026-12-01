@@ -23,7 +23,7 @@ namespace Puck.World.Server;
 /// additive. Boxes retain the drawn fillet through <see cref="FixedStaticCollider.RoundedBox"/>; chamfered Boxes
 /// and Superellipsoids use their exact convex support maps, a round capsule is the rounded box around its segment, and a
 /// capsule scaled unlike in X and Z is the superellipsoid elongated along its segment. Spheres and plain circular cylinders
-/// use their closest-point geometry; rounded/chamfered circular rims use contained cores with computed error bounds.
+/// use their closest-point geometry, a rounded or chamfered rim included.
 /// A creation whose shapes carve, smooth or otherwise blend each other, or that carries relief, collides as its composed
 /// field (<see cref="CollidesAsField"/>); any other finite primitive uses its oriented bounding box
 /// (<see cref="FixedStaticCollider.Box"/>). A
@@ -503,9 +503,7 @@ public sealed partial class WorldColliderSet : IContactField {
     private static WorldDiagnosticCollider DiagnosticOf(in FixedStaticCollider collider, in FixedCreationStampPrimitiveCopy copy, WorldPlacement placement, WorldPrototype creation) =>
         new(collider, placement.Id.ToString(), creation.Id.ToString(),
             (copy.Shape.Name?.ToString() ?? copy.Shape.Id.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)),
-            $"{copy.Shape.Type}/{copy.Shape.Blend}", placement.Solid!.Margin, !creation.EngineDocument.IsGlassShape(shape: copy.Shape)) {
-            ConservativeInset = ((collider.Kind == FixedStaticColliderKind.Cylinder) ? (double)CylinderInset(copy: copy).Length : 0),
-        };
+            $"{copy.Shape.Type}/{copy.Shape.Blend}", placement.Solid!.Margin, !creation.EngineDocument.IsGlassShape(shape: copy.Shape));
     private static FixedStaticCollider PlacementFinite(in FixedCreationStampPrimitiveCopy copy, FixedQ4816 margin) {
         if (copy.Shape.Type == SdfSolidPrimitive.Box) {
             var stampScale = copy.StampScale;
@@ -546,10 +544,24 @@ public sealed partial class WorldColliderSet : IContactField {
             return FixedStaticCollider.Superellipsoid(copy.Center, copy.Rotation, copy.LocalHalfExtents, FixedQ4816.FromDouble(value: exponent)) with { Radius = margin };
         }
         if ((copy.Shape.Type == SdfSolidPrimitive.Cylinder) && (copy.LocalHalfExtents.X == copy.LocalHalfExtents.Z)) {
-            var inset = CylinderInset(copy: copy);
+            // The drawn cylinder exactly (SdfSolidGeometry's Cylinder arms): a chamfer cuts both rims of the outer
+            // cylinder (the revolved chamfered rectangle, which draws no rounding), and a rounding insets the core by
+            // its radius and offsets it back out; both are clamped to the lesser of radius and half-height, as the
+            // builder clamps them. The margin dilates either by a sphere.
+            var radius = copy.LocalHalfExtents.X;
+            var halfHeight = copy.LocalHalfExtents.Y;
+            var ceiling = FixedQ4816.Min(x: radius, y: halfHeight);
+            var chamfer = FixedQ4816.Min(x: (FixedQ4816.FromDouble(value: (copy.Shape.Chamfer ?? 0f)) * copy.StampScale), y: ceiling);
 
-            return FixedStaticCollider.Cylinder(center: copy.Center, radius: ((copy.LocalHalfExtents.X - inset.X) + margin),
-                halfHeight: ((copy.LocalHalfExtents.Y - inset.Y) + margin), rotation: copy.Rotation);
+            if (chamfer > FixedQ4816.Zero) {
+                return FixedStaticCollider.Cylinder(center: copy.Center, chamfer: chamfer, halfHeight: halfHeight, offset: margin, radius: radius,
+                    rotation: copy.Rotation);
+            }
+            var rounding = FixedQ4816.Clamp(value: (FixedQ4816.FromDouble(value: (copy.Shape.Rounding ?? 0f)) * copy.StampScale),
+                minimum: FixedQ4816.Zero, maximum: ceiling);
+
+            return FixedStaticCollider.Cylinder(center: copy.Center, halfHeight: (halfHeight - rounding), offset: (rounding + margin),
+                radius: (radius - rounding), rotation: copy.Rotation);
         }
         return FixedStaticCollider.Box(
             center: copy.Center,
@@ -561,40 +573,38 @@ public sealed partial class WorldColliderSet : IContactField {
             rotation: copy.Rotation
         );
     }
-    // A rim without an exact cylinder contact uses its contained core. The maximum missing distance follows
-    // from the two radial/height contractions and the authored enclosing cylinder, not a shape-name allowance.
-    private static FixedVector2 CylinderInset(in FixedCreationStampPrimitiveCopy copy) {
-        var scale = copy.StampScale;
-        var chamfer = (FixedQ4816.FromDouble(value: (copy.Shape.Chamfer ?? 0f)) * scale);
-        var rounding = (FixedQ4816.FromDouble(value: (copy.Shape.Rounding ?? 0f)) * scale);
-
-        return ((chamfer > FixedQ4816.Zero) ? new FixedVector2(X: chamfer, Y: FixedQ4816.Zero) : new FixedVector2(X: rounding, Y: rounding));
-    }
-    // The axis-aligned bounding box of a screen slab's oriented frame: the geometry center sits one HalfDepth behind the
-    // front-face Origin along the face normal, and each world-axis half-extent is the |projection| of the three oriented
-    // axes. Exact for the axis-aligned screens the built-in world ships; conservative (bounding) for a rotated slab.
-    // The authored Right/Up are used as the box axes directly, which is sound only because they are orthogonal: the
-    // validator refuses a skewed frame (WorldDefinitionValidator's screen basis rule), so this triple and the
-    // orthonormal rotation the client stamps the slab with are the same frame. Relaxing that rule would make this
-    // collider and the rendered slab different solids.
-    private static (FixedVector3 Center, FixedVector3 HalfExtents) ScreenBox(WorldScreen screen) {
-        var normal = FixedVector3.Cross(
-            left: FixedVector3.FromVector3(value: screen.Right),
-            right: FixedVector3.FromVector3(value: screen.Up)
-        ).Normalize();
+    // A solid screen's slab as drawn (WorldScreenStamper.Emit, and the field provider's WorldSolidField twin): a box of
+    // its half-width, half-height and half-depth along Right, Up and their cross product, centred one half-depth behind
+    // the front face's Origin, its edges rounded by Round, the whole dilated by the margin. A frame whose axes all lie on
+    // world axes keeps the axis-aligned box exactly; any other turns the box (FixedQuaternion.FromBasis). The authored
+    // Right and Up are the box's axes only because the validator refuses a skewed frame (WorldDefinitionValidator's
+    // screen basis rule), so this frame and the orthonormal one the client stamps are the same.
+    private static FixedStaticCollider ScreenCollider(WorldScreen screen, FixedQ4816 margin) {
         var right = FixedVector3.FromVector3(value: screen.Right).Normalize();
         var up = FixedVector3.FromVector3(value: screen.Up).Normalize();
-        var halfWidth = FixedQ4816.FromDouble(value: screen.HalfWidth);
-        var halfHeight = FixedQ4816.FromDouble(value: screen.HalfHeight);
+        var normal = FixedVector3.Cross(left: right, right: up).Normalize();
         var halfDepth = FixedQ4816.FromDouble(value: screen.HalfDepth);
+        var half = new FixedVector3(X: FixedQ4816.FromDouble(value: screen.HalfWidth), Y: FixedQ4816.FromDouble(value: screen.HalfHeight), Z: halfDepth);
         var center = (FixedVector3.FromVector3(value: screen.Origin) - (normal * halfDepth));
-        var half = new FixedVector3(
-            X: (((FixedQ4816.Abs(value: right.X) * halfWidth) + (FixedQ4816.Abs(value: up.X) * halfHeight)) + (FixedQ4816.Abs(value: normal.X) * halfDepth)),
-            Y: (((FixedQ4816.Abs(value: right.Y) * halfWidth) + (FixedQ4816.Abs(value: up.Y) * halfHeight)) + (FixedQ4816.Abs(value: normal.Y) * halfDepth)),
-            Z: (((FixedQ4816.Abs(value: right.Z) * halfWidth) + (FixedQ4816.Abs(value: up.Z) * halfHeight)) + (FixedQ4816.Abs(value: normal.Z) * halfDepth))
-        );
+        var round = FixedQ4816.Clamp(value: FixedQ4816.FromDouble(value: screen.Round), minimum: FixedQ4816.Zero,
+            maximum: FixedQ4816.Min(x: half.X, y: FixedQ4816.Min(x: half.Y, y: half.Z)));
+        // A sphere offset rounds the edges; an eroding margin past the rounding leaves a sharp box of the eroded extent.
+        var offset = FixedQ4816.Max(x: FixedQ4816.Zero, y: (round + margin));
+        var core = (half + new FixedVector3(X: (margin - offset), Y: (margin - offset), Z: (margin - offset)));
 
-        return (Center: center, HalfExtents: half);
+        if (FixedStaticCollider.IsWorldAxis(axis: right) && FixedStaticCollider.IsWorldAxis(axis: up)) {
+            var extent = FixedAabb.OrientedHalfExtent(axisX: right, axisY: up, axisZ: normal, halfExtent: core);
+
+            return ((offset == FixedQ4816.Zero)
+                ? FixedStaticCollider.AxisAlignedBox(center: center, halfExtents: extent)
+                : FixedStaticCollider.RoundedBox(center: center, innerHalfExtents: extent, radius: offset, rotation: FixedQuaternion.Identity));
+        }
+
+        var rotation = FixedQuaternion.FromBasis(right: right, up: up);
+
+        return ((offset == FixedQ4816.Zero)
+            ? FixedStaticCollider.Box(center: center, halfExtents: core, rotation: rotation)
+            : FixedStaticCollider.RoundedBox(center: center, innerHalfExtents: core, radius: offset, rotation: rotation));
     }
 
     /// <summary>Builds the analytic contact field from a definition.</summary>
@@ -635,15 +645,7 @@ public sealed partial class WorldColliderSet : IContactField {
 
             var rowMargin = FixedQ4816.FromDouble(value: solid.Margin);
 
-            var (center, halfExtents) = ScreenBox(screen: screen);
-            var screenCollider = FixedStaticCollider.AxisAlignedBox(
-                center: center,
-                halfExtents: (halfExtents + new FixedVector3(
-                    X: rowMargin,
-                    Y: rowMargin,
-                    Z: rowMargin
-                ))
-            );
+            var screenCollider = ScreenCollider(margin: rowMargin, screen: screen);
 
             var diagnostic = new WorldDiagnosticCollider(screenCollider, $"screen:{screen.Index}", "screen", "slab", "box", solid.Margin);
             if (screen.Parent is { } parent) {

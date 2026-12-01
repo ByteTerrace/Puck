@@ -1,0 +1,42 @@
+# The foundation jam
+
+The owner rested frame-rate work as a campaign and pointed the machines at areas that have had little focus. Each
+machine owns its areas outright, works them through to a definition of done, and reports what landed, what was measured
+and what's blocked here. Frame-rate defects that other work exposes (a hitch, a GC pause, a pattern in the frame graph)
+are fixed at their cause as they're found. Labs improve by extraction: what a lab writes by hand moves into a
+standard module the lab, the gallery and any author compose.
+
+## Areas and owners
+
+| Area | Owner | Done when |
+|---|---|---|
+| Client/server play | Steam Machine partner | A Steam Machine seat joined to a `gallery-root` authority on the 4070 plays as it does locally, with sane prediction and correction counters on the benchmark route with `--remote` |
+| Memory and streaming | RTX 2060 partner | A world is resident once however many views show it, far or unseen work streams, each device holds its host and device bars in play, and a player's bake degrades rather than fails |
+| Rules engine | Lead machine, Claude lane | The rules engine is measurably faster on the worlds that use it, its features are solid under a lab that stresses them, and the lab composes standard modules |
+| Physics and contact | Lead machine, Claude lane | Contact answers come from the field and agree with what's drawn, rigid bodies behave in their lab, and that lab composes standard modules |
+| The .puck language | Lead machine, Codex lane | The research reports' top items and the partners' traced findings land, each with its spelling-equivalence or diagnostic law |
+| Shade edit loop | Lead machine, Codex lane | Reverting a shade edit compiles nothing, glass needs are derived per material, and both shading tiers agree |
+| Avatar modules and state solvers | Lead machine, after a lane frees | The module system the plan describes is built as engine machinery; the Moth's suit art waits for the owner's eye |
+
+## Owner calls queued overnight
+
+- **The Codex subscription.** Codex hit its usage limit, so the non-Claude lanes on the lead machine run on
+  Antigravity until it resets. Swapping subscriptions is the owner's.
+- **The two parked lane branches,** `lane/restart-continuity` and `lane/pixel-shade`. Later work supersedes both, but
+  they hold unmerged work, so deleting them is the owner's.
+
+## Landed
+
+- **Physics and contact** (`jam-physics`): rounded and chamfered cylinders and turned solid screens collide as drawn
+  (`FixedCylinderContact`, `WorldColliderSet.ScreenCollider`, `FixedQuaternion.FromBasis`); an unproved field solve
+  tries three slabs before it gives up, so a body just clear of a slope is proved clear; the contact kernels' two
+  ternary searches are one golden-section `FixedLineSearch`; the standard gains `contact-course.puck`, `rigidPiece`
+  and `stillLooks`, and the physics lab (`worlds/debug/labs/physics.puck`) composes them. Headless, the Moth stands on
+  every low drum's top whatever its rim. In the same lab the rolled balls leave the floor and fall without bound, and a
+  4-high crate stack settles 2 cm, both briefed to the physics continuation.
+- **Client/server** (Steam Machine partner): `puck benchmark serve` stages a pair across a LAN and `--pair-bundle`
+  joins it; the stager adds only the arrival kinds a world lacks; the Steam Machine has a device profile (60 fps at
+  1920 by 1080, 6 GiB device and 8 GiB host); the wire key derives from the protocol's source. A Steam Machine seat
+  played the whole `gallery-quick` route against a `gallery-root` authority on the RTX 4070. Every correction lands in
+  the carriers, every restore is inexact and the authority's clock falls behind the seat's, which the partner's
+  prediction lane takes next.
