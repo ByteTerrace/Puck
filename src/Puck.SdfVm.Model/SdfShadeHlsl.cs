@@ -47,6 +47,10 @@ public static partial class SdfShadeHlsl {
         text.Append("#define SDF_SHADE_MAX_PHASE_WORK ").Append(SdfShadeProgram.MaxPhaseWork).Append("u\n");
         // The straight-line arms the include holds: zero for the interpreter, which shades every bound program.
         text.Append("#define SDF_SHADE_ARMS ").Append((programs?.Length ?? 0)).Append("u\n");
+        // How a shading walk repeats its body for each side of the light list (SdfLightSidesDirectional): unrolled, so each
+        // copy drops the other side's state, except around the interpreter, which a second copy would double for no
+        // registers it does not already spill.
+        text.Append(value: "#if defined(SDF_SHADE_EMPTY) || (SDF_SHADE_ARMS != 0u)\n#define SDF_SHADE_LIGHT_SIDES [unroll]\n#else\n#define SDF_SHADE_LIGHT_SIDES [loop]\n#endif\n");
         if (programs is { Length: > 0 }) {
             uint mask = 0;
             foreach (var program in programs) {

@@ -511,8 +511,15 @@ SdfLightWalk sdfLightWalkStart(SdfLightList list) {
 SdfLightWalk sdfLightWalkStart() {
     return sdfLightWalkStart(sdfViewLightList());
 }
-// The walk's next light in `light`, or false once every light in the list is visited.
-bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light) {
+// Which lights a walk visits (sdfLightNext): the directional lights, or every other kind. A shading walk visits its list
+// twice, its directional lights and then the rest, so the state only one side reads (a directional's cascade lanes and
+// transmission, a ranged light's analytic occluders) is not live while the other side's light is evaluated: in one walk
+// over every kind, both were live at once where the views and glass kernels' registers peak. The sums a walk adds into
+// do not depend on the order it visits its lights in.
+static const uint SdfLightSidesDirectional = 0u;
+static const uint SdfLightSidesRanged = 1u;
+// The walk's next light of `sides` in `light`, or false once every light in the list is visited.
+bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light, uint sides) {
     light = (SdfLightSource)0;
     light.index = -1;
 
@@ -529,7 +536,11 @@ bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light) {
 
         SdfLight record = sdfLights[index];
         bool face = (record.Kind == SDF_LIGHT_FACE);
+        bool directional = (record.Kind == SDF_LIGHT_DIRECTIONAL);
 
+        if ((sides == SdfLightSidesDirectional) != directional) {
+            continue;
+        }
         light.kind = record.Kind;
         // A face's colour is its mean luminance (sdfFaceLight); its facing is the record's unit axis.
         light.color = (face ? sdfFaceLight(record) : record.Color);
@@ -545,6 +556,17 @@ bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light) {
         return true;
     }
     return false;
+}
+// Whether `light`, which sdfLightNext gave for `sides`, is of that side; it always is. A walk tests it where it evaluates
+// the light, since the compiler drops the other side's branches only where it sees the test, not through the test
+// inside sdfLightNext's loop; a directional light's kind becomes the constant.
+bool sdfLightOnSide(inout SdfLightSource light, uint sides) {
+    bool directional = (light.kind == SDF_LIGHT_DIRECTIONAL);
+
+    if (sides == SdfLightSidesDirectional) {
+        light.kind = SDF_LIGHT_DIRECTIONAL;
+    }
+    return ((sides == SdfLightSidesDirectional) == directional);
 }
 // What `light` adds at `surface`:
 // - a directional or a point or spot light its wrapped Lambert term and its own GGX lobe, scaled by its reach (one for a

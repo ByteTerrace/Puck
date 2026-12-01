@@ -250,19 +250,25 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // The line the light phases raise, the largest over the walk, which the compose and ink phases read.
             float linework = 0.0;
 #if !defined(SDF_VIEWS_OMIT_LIGHTS)
-            SdfLightWalk walk = sdfLightWalkStart(lights);
             SdfLightSource light;
             SdfShadeCarry shadeCarry = sdfShadeLightPrologue(shadeBinding, shadeStamp);
 
-            [loop]
-            while (sdfLightNext(walk, light)) {
-                SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, shadeSurface);
+            // The directional lights, then the rest (SdfLightSidesDirectional).
+            SDF_SHADE_LIGHT_SIDES
+            for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
+                SdfLightWalk walk = sdfLightWalkStart(lights);
 
-                radiance += response.diffuse;
-                rim += response.rim;
-                specular += response.specular;
-                attenuation *= response.attenuation;
-                linework = max(linework, response.linework);
+                [loop]
+                while (sdfLightNext(walk, light, sides)) {
+                    if (!sdfLightOnSide(light, sides)) continue;
+                    SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, shadeSurface);
+
+                    radiance += response.diffuse;
+                    rim += response.rim;
+                    specular += response.specular;
+                    attenuation *= response.attenuation;
+                    linework = max(linework, response.linework);
+                }
             }
 #endif
 
