@@ -86,11 +86,13 @@ cinematicShot(name: "netShot", command: "gallery.netshot", keys: [
   { eye: netButtonAt + [0.425, 1.68, -0.182], target: netShotLook }
 ])
 
-// Seat 1 can set the gallery's existing sky clock for the quick route's night leg, and play the net-button shot.
+// Seat 1 can set the gallery's existing sky clock for the quick route's night leg, play the net-button shot and take the
+// full-size pass the shot's walk needs.
 grants [
   { capability: Edit, grantee: "seat1", subject: "state:day" }
   { capability: Edit, grantee: "seat1", subject: "state:netShotTime" }
   { capability: Edit, grantee: "seat1", subject: "state:netShotShown" }
+  { capability: Edit, grantee: "seat1", subject: "state:wonderpass" }
 ]
 
 routes [
@@ -210,13 +212,17 @@ routes [
       {
         name: "the net button"
         steps [
+          // The full-size pass keeps the walker its own size on the toybox floor, the size the shot's eye keys were
+          // measured at, so its feet cross the button where the eye does.
+          { $type: "line", text: "gallery.wonder pass on" }
           { $type: "pose", point: netShotStart, yawDegrees: 202 }
           firstPerson
           // Long enough for a net a previous take opened to close again.
           stand(3)
           { $type: "line", text: "gallery.netshot" }
-          // The body sets off 0.8 s into the move, so it reaches the button about when the eye does.
-          stand(1.8)
+          // The full-size walker reaches the button's edge about 0.55 s after setting off, and the eye passes over it
+          // about 1.17 s into the move, so the body sets off 0.6 s into the move and steps on as the eye arrives.
+          stand(1.6)
           goTo(netShotEnd, "walk", 0.15, true)
           // The seat's own look turns to where the shot ends, so handing the view back moves nothing.
           { $type: "rest", seconds: 4, lookAt: netShotLook }
