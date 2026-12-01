@@ -3631,6 +3631,16 @@ intent is in its guide.
   `SdfMesh.Influences` (kept through the store, restore, collapse levels, chunks and planar merge, which must keep
   blend-zone vertices), and the shading door reading both materials and lerping their appearance rows by the
   barycentric weight before any authored phase runs. Without the opt-in the weight is zero and nothing changes.
+- [low] A future art test, not to be built yet (the owner's call): a visor
+  view drawn as thin bright outlines on black, which the owner liked on
+  sight. It came from a diagnostic, not a feature: the per-pixel brightness
+  range over a still view's few frames, where the resolve's jitter changes
+  only pixels at depth, normal and material edges. The result is a clean wire
+  outline of every frame, mullion and window, with faint fill where glass
+  shows what is behind it (seen at `gallery.shot lifts`). When it is built,
+  it is an authored view treatment over the identity, depth and normal
+  discontinuities the view already holds, opted into by a worn item, not the
+  jitter trick that found it.
 
 - [medium] The game stations' memory growth (chess-tests and freecell-tests
   grew to several GB on the RTX 2060, and the chess opponent never moved) is
