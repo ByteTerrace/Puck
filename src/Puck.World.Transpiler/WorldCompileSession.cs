@@ -412,7 +412,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         } else if (TryReadPersisted(
             compiled: out var persisted,
             key: key
-        ) && CompileInputs.Stand(inputs: persisted!.Inputs)) {
+        )) {
             if (hold) {
                 m_state.Held.Set(key: key, value: persisted!);
             }
@@ -434,19 +434,12 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         )
         : null
     );
+    // The persisted compile of `key` whose file facts still hold, proved from the facts the entry begins with before its
+    // body is read (ReadPersisted's `stands`), and recorded as the facts the serve rests on (CompileInputs.Stand).
     private bool TryReadPersisted(string key, out WorldCompiledSource? compiled) {
         WaitForWrites();
-        compiled = ReadPersisted(key: key, read: static reader => {
-            var inputs = new CompileInput[reader.ReadInt32()];
-
-            for (var index = 0; (index < inputs.Length); index++) {
-                inputs[index] = new CompileInput(
-                    ContentHash: reader.ReadString(),
-                    Kind: ((CompileInputKind)reader.ReadByte()),
-                    Path: reader.ReadString()
-                );
-            }
-
+        compiled = ReadPersisted(key: key, stands: static reader => CompileInputs.Stand(inputs: ReadInputs(reader: reader)), read: static reader => {
+            var inputs = ReadInputs(reader: reader);
             var document = (reader.ReadBoolean()
                 ? reader.ReadBytes(count: reader.ReadInt32())
                 : null);
@@ -520,6 +513,19 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             writer.Write(value: WorldTestForeign.ToJson(expectations: test.Foreign));
         }
     });
+    // A compile entry's file facts, the first thing it holds after its identity and key (WriteCompile).
+    private static CompileInput[] ReadInputs(BinaryReader reader) {
+        var inputs = new CompileInput[Puck.Assets.BinaryCacheEntry.ReadCount(reader: reader)];
+
+        for (var index = 0; (index < inputs.Length); index++) {
+            inputs[index] = new CompileInput(
+                ContentHash: reader.ReadString(),
+                Kind: ((CompileInputKind)reader.ReadByte()),
+                Path: reader.ReadString()
+            );
+        }
+        return inputs;
+    }
     // The order every field is written in is the order it is read back in; a world is its entry flag, its name and
     // its length-prefixed document.
     private static WorldCompiledWorld[] ReadWorlds(BinaryReader reader) {
