@@ -1186,12 +1186,13 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         _ = locked.Stage(bakePending: true, frame: (frame with { ConvergesLighting = true }), tier: SdfIndirectTier.Medium, write: static _ => { });
         Assert.Null(@object: locked.DiagnosticScene(frame: frame));
     }
-    /// <summary>THE LAW: the image meter holds within its band and snaps after a cut. A view's first image reading sets its
-    /// exposure at once; a reading within the band leaves it; a reading past the band moves it toward the new target; and
-    /// after a cut a reading the view rendered before the cut is ignored until one rendered after it lands, which the
-    /// exposure snaps to.</summary>
+    /// <summary>THE LAW: the image meter holds within its band and adapts after a cut. A view's first image reading sets
+    /// its exposure at once; a reading within the band leaves it; a reading past the band moves it toward the new target;
+    /// and after a cut or view swap a reading the view rendered under the old generation is ignored until one rendered
+    /// under the new generation lands, which replaces the target (even inside the old dead band) and eases toward it at
+    /// the authored adaptation rate.</summary>
     [Fact]
-    public void TheImageMeterHoldsWithinItsBandAndSnapsAfterACut() {
+    public void TheImageMeterHoldsWithinItsBandAndAdaptsAfterACut() {
         var frame = Frame() with {
             Exposure = new SdfExposure(Adaptation: 0.75f, Compensation: 0f, Ev100: 15f, Local: 0f, Maximum: 20f, Minimum: -6f, Mode: SdfExposureMode.Auto, Band: 0.5f, Low: 0f, High: 1f, Center: 0f),
         };
@@ -1206,8 +1207,8 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         }
         float TargetOf(int bin) => frame.Exposure.Target(luminance: (MathF.Pow(x: 2f, y: (SdfExposure.MeterLowestStop + ((bin + 0.5f) / SdfExposure.MeterBinsPerStop))) / multiplier));
         float Ev100() => exposures.Ev100Of(view: 0);
-        void Step(SdfFrame staged) {
-            exposures.Stage(frame: staged, irradiance: Volume(), seconds: 0.1d);
+        void Step(SdfFrame staged, double seconds = 0.1d) {
+            exposures.Stage(frame: staged, irradiance: Volume(), seconds: seconds);
             _ = exposures.MultiplierOf(view: 0);
         }
 
@@ -1229,26 +1230,48 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         var cutFrame = frame with { Views = [frame.Views[0] with { CutRevision = 1 }] };
         var beforeCut = Ev100();
 
-        // A reading rendered before the cut holds the exposure; the first after it snaps.
+        // A reading rendered before the cut holds the exposure; the first after it replaces the target and adapts at
+        // the authored rate rather than snapping, with time spent waiting for the cut reading belonging to the old EV.
         exposures.Publish(generation: 0, local: 0f, multiplier: multiplier, reference: float.NaN, view: 0, words: Bins(bin: 40));
         Step(staged: cutFrame);
         Assert.Equal(expected: beforeCut, actual: Ev100());
         Assert.Contains(expectedSubstring: "source=cut", actualString: exposures.Describe()[0]);
         exposures.Publish(generation: 1, local: 0f, multiplier: multiplier, reference: float.NaN, view: 0, words: Bins(bin: 40));
         Step(staged: cutFrame);
+        Assert.Equal(expected: beforeCut, actual: Ev100(), precision: 4);
+        Assert.Contains(expectedSubstring: "source=image", actualString: exposures.Describe()[0]);
+        Assert.Contains(expectedSubstring: "band=following", actualString: exposures.Describe()[0]);
+        Step(staged: cutFrame);
+        Assert.Equal(expected: frame.Exposure.Adapt(current: beforeCut, seconds: 0.1f, target: TargetOf(bin: 40)), actual: Ev100(), precision: 4);
+        Step(staged: cutFrame, seconds: 10d);
         Assert.Equal(expected: TargetOf(bin: 40), actual: Ev100(), precision: 4);
+        Assert.Contains(expectedSubstring: "band=holding", actualString: exposures.Describe()[0]);
+        // A cut whose destination reads inside the old dead band (two bins = quarter stop) still takes the new target.
+        var nearCut = cutFrame with { Views = [cutFrame.Views[0] with { CutRevision = 2 }] };
+
+        Step(staged: nearCut);
+        exposures.Publish(generation: 2, local: 0f, multiplier: multiplier, reference: float.NaN, view: 0, words: Bins(bin: 42));
+        Step(staged: nearCut);
+        Assert.Contains(expectedSubstring: "band=following", actualString: exposures.Describe()[0]);
+        Step(staged: nearCut, seconds: 10d);
+        Assert.Equal(expected: TargetOf(bin: 42), actual: Ev100(), precision: 4);
         // Another view takes the slot at the same cut: a reading the slot's former view was recorded under lands on
-        // nothing, and the newcomer's first reading snaps.
-        var swapped = cutFrame with { Views = [cutFrame.Views[0] with { Source = new object() }] };
+        // nothing, and the newcomer's first reading replaces the target and adapts toward it.
+        var swapped = nearCut with { Views = [nearCut.Views[0] with { Source = new object() }] };
         var beforeSwap = Ev100();
 
         Step(staged: swapped);
-        Assert.Equal(expected: 2L, actual: exposures.GenerationOf(view: 0));
-        exposures.Publish(generation: 1, local: 0f, multiplier: multiplier, reference: float.NaN, view: 0, words: Bins(bin: 88));
-        Step(staged: swapped);
-        Assert.Equal(expected: beforeSwap, actual: Ev100());
+        Assert.Equal(expected: 3L, actual: exposures.GenerationOf(view: 0));
         exposures.Publish(generation: 2, local: 0f, multiplier: multiplier, reference: float.NaN, view: 0, words: Bins(bin: 88));
         Step(staged: swapped);
+        Assert.Equal(expected: beforeSwap, actual: Ev100());
+        exposures.Publish(generation: 3, local: 0f, multiplier: multiplier, reference: float.NaN, view: 0, words: Bins(bin: 88));
+        Step(staged: swapped);
+        Assert.Equal(expected: beforeSwap, actual: Ev100(), precision: 4);
+        Assert.Contains(expectedSubstring: "band=following", actualString: exposures.Describe()[0]);
+        Step(staged: swapped);
+        Assert.Equal(expected: frame.Exposure.Adapt(current: beforeSwap, seconds: 0.1f, target: TargetOf(bin: 88)), actual: Ev100(), precision: 4);
+        Step(staged: swapped, seconds: 10d);
         Assert.Equal(expected: TargetOf(bin: 88), actual: Ev100(), precision: 4);
     }
     /// <summary>THE LAW: the image meter averages between its percentiles. Pixels below the low percentile and above the

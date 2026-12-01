@@ -363,7 +363,8 @@ public sealed partial class SdfMeshIrradiance {
             var cell = candidate.Cell;
             origins[i] = new(new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * snapshot.Layout.SpacingOf(candidate.Level) + probe.Offset, snapshot.Layout.Reach);
             var row = input.AsSpan(i * SdfMeshProbeRelight.InputWords, SdfMeshProbeRelight.InputWords);
-            row[0] = (probe.Invalid ? 0u : 1u) | 8u | ((uint)probe.SampledHistory << SdfMeshProbeRelight.HistoryShift) | (probe.Draws << SdfMeshProbeRelight.DrawShift);
+            var clear = (batch.Pass == 0);
+            row[0] = (probe.Invalid ? 0u : 1u) | 8u | (clear ? SdfMeshProbeRelight.ClearCorrectionFlag : 0u) | ((uint)probe.SampledHistory << SdfMeshProbeRelight.HistoryShift) | (probe.Draws << SdfMeshProbeRelight.DrawShift);
             if (candidate.Trace) {
                 // The trace already wrote this probe's hits into its fresh device slot (PlaceBatch); the relight's cache
                 // pass stamps the slot with the new token before anything reads it.

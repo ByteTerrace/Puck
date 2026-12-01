@@ -41,6 +41,10 @@ public sealed class SdfLightingHold : IDisposable {
     public long TraceBytes { get; private set; }
     /// <summary>Gets the bytes the residency reserves in all.</summary>
     public long Bytes => checked((TableBytes + CacheBytes) + TraceBytes);
+    /// <summary>Gets whether the lighting reservation is standing on its floor rung
+    /// (<see cref="MemoryAccount.DeviceReservation.AtFloor"/>): the coarsest layout, whose convergence work is admitted
+    /// as part of the floor.</summary>
+    public bool AtFloor => (!m_disposed && m_device.AtFloor);
 
     /// <summary>Reserves the finest of the lighting's layouts the pool has room for, each its table and caches with the
     /// trace words every layout shares, and the coarsest the floor (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>).

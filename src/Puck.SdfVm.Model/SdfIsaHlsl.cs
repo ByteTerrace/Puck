@@ -319,10 +319,12 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PROBE_CACHE_WORDS", value: SdfMeshProbeRelight.CacheWords);
         declarations.Count(name: "SDF_PROBE_CACHE_RESULT_WORD", value: SdfMeshProbeRelight.CacheResultWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_MOVED_WORD", value: SdfMeshProbeRelight.MovedWord);
+        declarations.Bits(name: "SDF_PROBE_RELIGHT_CLEAR_CORRECTION_FLAG", value: SdfMeshProbeRelight.ClearCorrectionFlag);
         declarations.Count(name: "SDF_PROBE_RELIGHT_HISTORY_SHIFT", value: SdfMeshProbeRelight.HistoryShift);
         declarations.Count(name: "SDF_PROBE_RELIGHT_DRAW_SHIFT", value: SdfMeshProbeRelight.DrawShift);
         declarations.Count(name: "SDF_PROBE_RELIGHT_HISTORY_MASK", value: (1 << SdfMeshProbeRelight.HistoryBits) - 1);
         declarations.Count(name: "SDF_PROBE_RELIGHT_RADIANCE_QUARTERS", value: SdfMeshProbeRelight.RadianceQuarters);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_RADIANCE_STRIDE", value: SdfMeshProbeRelight.RadianceStride);
         declarations.Real(name: "SDF_PROBE_CONVERGED_SHARE", value: SdfMeshProbeRelight.ConvergedShare);
         declarations.Real(name: "SDF_PROBE_CONVERGED_FLOOR", value: SdfMeshProbeRelight.ConvergedFloor);
         declarations.Count(name: "SDF_PROBE_RELIGHT_RESULT_WORDS", value: SdfMeshProbeRelight.ResultWords);

@@ -30,10 +30,12 @@
 #define SDF_PROBE_CACHE_WORDS                        396u
 #define SDF_PROBE_CACHE_RESULT_WORD                  290u
 #define SDF_PROBE_RELIGHT_MOVED_WORD                 365u
-#define SDF_PROBE_RELIGHT_HISTORY_SHIFT              4u
-#define SDF_PROBE_RELIGHT_DRAW_SHIFT                 8u
+#define SDF_PROBE_RELIGHT_CLEAR_CORRECTION_FLAG      0x00000010u
+#define SDF_PROBE_RELIGHT_HISTORY_SHIFT              5u
+#define SDF_PROBE_RELIGHT_DRAW_SHIFT                 9u
 #define SDF_PROBE_RELIGHT_HISTORY_MASK               15u
 #define SDF_PROBE_RELIGHT_RADIANCE_QUARTERS          4u
+#define SDF_PROBE_RELIGHT_RADIANCE_STRIDE            3u
 #define SDF_PROBE_CONVERGED_SHARE                    0.02
 #define SDF_PROBE_CONVERGED_FLOOR                    0.001
 #define SDF_PROBE_RELIGHT_RESULT_WORDS               366u
