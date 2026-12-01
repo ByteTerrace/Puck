@@ -243,14 +243,20 @@ internal static class PuckSymbolResolver {
             );
         }
 
-        // 3. Top-level local declarations (`let`, `template`, `import` alias, `enum`, `record`, state rows, named blocks).
+        var scope = new DocumentSymbols(
+            document: document with { Statements = [.. imported.Select(selector: static item => item.Node), .. document.Statements] },
+            path: (sourcePath ?? uri),
+            vocabulary: vocabulary
+        );
+        var definition = scope.Definitions(name: (qualified ?? word!)).FirstOrDefault();
+        if (definition.Path == (sourcePath ?? uri)) {
+            return new DefinitionTarget(SourceText: source, Span: definition.Span, Uri: uri);
+        }
+
+        // 3. Other top-level local declarations (`import` alias, `enum`, `record`, state rows, named blocks).
         if (word is not null) {
             foreach (var statement in document.Statements) {
                 switch (statement) {
-                    case LetNode letNode when (letNode.Name == word):
-                        return new DefinitionTarget(SourceText: source, Span: letNode.Span, Uri: uri);
-                    case TemplateNode templateNode when (templateNode.Name == word):
-                        return new DefinitionTarget(SourceText: source, Span: templateNode.Span, Uri: uri);
                     case EnumDeclarationNode enumNode when (enumNode.Name == word):
                         return new DefinitionTarget(SourceText: source, Span: enumNode.Span, Uri: uri);
                     case RecordDeclarationNode recordNode when (recordNode.Name == word):
@@ -277,18 +283,8 @@ internal static class PuckSymbolResolver {
         }
 
         // 4. Imported library declarations (qualified `alias.name` or unaliased `name`).
-        var lookupName = (qualified ?? word);
-
-        if (lookupName is not null) {
-            var match = imported.FirstOrDefault(predicate: symbol => string.Equals(a: symbol.Name, b: lookupName, comparisonType: StringComparison.Ordinal));
-
-            if (match is not null) {
-                return new DefinitionTarget(
-                    SourceText: readSource(arg: match.SourcePath),
-                    Span: match.Node.Span,
-                    Uri: pathToUri(arg: match.SourcePath)
-                );
-            }
+        if (definition.Path is { } definingPath) {
+            return new DefinitionTarget(SourceText: readSource(arg: definingPath), Span: definition.Span, Uri: pathToUri(arg: definingPath));
         }
 
         return null;

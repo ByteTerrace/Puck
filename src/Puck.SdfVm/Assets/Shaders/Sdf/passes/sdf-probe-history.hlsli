@@ -101,22 +101,31 @@ bool sdfProbeHistoryPreviousAt(StructuredBuffer<uint> history, uint2 cell, uint 
     return (held && (entry < (count / SDF_VIEWS_PROBE_HISTORY_WORDS)));
 }
 #else
-// A cell's entry index: its place among every view's cells, raster order within a view.
-uint sdfProbeHistoryEntry(uint2 cell, uint viewIndex) {
-    uint2 cells = sdfViewsProbeCells();
-
+// A cell's entry index: its place among every view's cells of a render whose grid has `cells` cells, raster order within
+// a view. The layout follows the render grid, so the preceding render's entries are addressed by its own grid's cells
+// (sdfProbeHistoryPreviousCells), which a dynamic resolution moves inside one allocation.
+uint sdfProbeHistoryEntry(uint2 cell, uint viewIndex, uint2 cells) {
     return ((((viewIndex * cells.y) + cell.y) * cells.x) + cell.x);
 }
 // A cell's entry in this render's history and in the preceding one's, which every cell of the view holds.
 bool sdfProbeHistoryEntryAt(uint2 cell, uint viewIndex, out uint entry) {
-    entry = sdfProbeHistoryEntry(cell, viewIndex);
+    entry = sdfProbeHistoryEntry(cell, viewIndex, sdfViewsProbeCells());
     return true;
 }
 bool sdfProbeHistoryPreviousAt(StructuredBuffer<uint> history, uint2 cell, uint viewIndex, out uint entry) {
-    entry = sdfProbeHistoryEntry(cell, viewIndex);
+    entry = sdfProbeHistoryEntry(cell, viewIndex, sdfViewsProbeCellsOf(uint2(passGroup.previousView[4].xy)));
     return true;
 }
 #endif
+// The preceding render's cells along each axis, by which its cells are found: its own grid's for a view's history,
+// and this render's for the glass pool's, which reads only at an equal grid (sdfProbeHistoryReads).
+uint2 sdfProbeHistoryPreviousCells() {
+#if defined(SDF_VIEWS_PROBES_POOLED)
+    return sdfViewsProbeCells();
+#else
+    return sdfViewsProbeCellsOf(uint2(passGroup.previousView[4].xy));
+#endif
+}
 // Word `word` of a preceding render's entry `entry`, and of this render's.
 uint sdfProbeHistoryRead(StructuredBuffer<uint> history, uint entry, uint word) {
     uint count;
@@ -133,35 +142,38 @@ void sdfProbeHistoryWrite(RWStructuredBuffer<uint> written, uint entry, uint wor
     SDF_CHECKED(written, ((word * (count / SDF_VIEWS_PROBE_HISTORY_WORDS)) + entry), SdfGlassSiteHistoryWrite) = value;
 }
 
-// Whether a history buffer of `count` words holds an entry for every cell it numbers: for every cell of view `viewIndex`,
-// or for the glass pool's a slot's run at the least, which the fragment's history does and the dummy a pass with no
-// history port binds does not.
-bool sdfProbeHistoryCovers(uint count, uint viewIndex) {
+// Whether a history buffer of `count` words holds an entry for every cell it numbers: for every cell of view `viewIndex`
+// in a grid of `cells`, or for the glass pool's a slot's run at the least, which the fragment's history does and the
+// dummy a pass with no history port binds does not.
+bool sdfProbeHistoryCovers(uint count, uint viewIndex, uint2 cells) {
 #if defined(SDF_VIEWS_PROBES_POOLED)
     return ((count / SDF_VIEWS_PROBE_HISTORY_WORDS) >= SdfViewsProbeTileCells);
 #else
-    uint2 cells = sdfViewsProbeCells();
-
-    return ((count / SDF_VIEWS_PROBE_HISTORY_WORDS) > sdfProbeHistoryEntry((cells - 1u), viewIndex));
+    return ((count / SDF_VIEWS_PROBE_HISTORY_WORDS) > sdfProbeHistoryEntry((cells - 1u), viewIndex, cells));
 #endif
 }
 // Whether the view keeps a history in `written`, and whether this render may read the preceding one's from `history`:
-// the history it reads holds the view, the preceding render's camera is known and its render grid is this one's, so a
-// preceding cell is addressed as this render's.
+// the history it reads holds the view at the preceding render's grid and that render's camera is known. A view's
+// history reads across a change of the render grid, since its entries are found by their receivers and validate
+// themselves; the glass pool's tiles are numbered by this render's grid, so it reads only at an equal one.
 bool sdfProbeHistoryKeeps(RWStructuredBuffer<uint> written, uint viewIndex) {
     uint count;
     uint stride;
 
     written.GetDimensions(count, stride);
-    return sdfProbeHistoryCovers(count, viewIndex);
+    return sdfProbeHistoryCovers(count, viewIndex, sdfViewsProbeCells());
 }
 bool sdfProbeHistoryReads(StructuredBuffer<uint> history, bool keeps, uint2 dims, uint viewIndex) {
     uint count;
     uint stride;
 
     history.GetDimensions(count, stride);
-    return (keeps && sdfProbeHistoryCovers(count, viewIndex)
-        && (passGroup.previousView[0].w != 0.0) && all(uint2(passGroup.previousView[4].xy) == dims));
+    bool grid = true;
+#if defined(SDF_VIEWS_PROBES_POOLED)
+    grid = all(uint2(passGroup.previousView[4].xy) == dims);
+#endif
+    return (keeps && grid && (passGroup.previousView[0].w != 0.0)
+        && sdfProbeHistoryCovers(count, viewIndex, sdfProbeHistoryPreviousCells()));
 }
 
 // Whether the published windows hold a pushed receiver as a kept gather at level `chosen` needs them to: that level is
@@ -304,7 +316,7 @@ bool sdfProbeHistoryFind(StructuredBuffer<uint> history, uint viewIndex, float3 
         return false;
     }
 
-    uint2 cells = sdfViewsProbeCells();
+    uint2 cells = sdfProbeHistoryPreviousCells();
     float2 place = (pixel / float(SDF_VIEWS_PROBE_RATE));
     uint2 cell = (uint2)place;
     // Toward the nearer neighbour on each axis, never below the first cell.

@@ -521,7 +521,8 @@ public sealed partial class DocumentScope {
 
     /// <summary>Indexes document-level declarations before either vocabulary emits rows.</summary>
     /// <param name="statements">The statements in this lexical document scope.</param>
-    public void IndexDeclarations(IReadOnlyList<StatementNode> statements) {
+    /// <param name="bound">An optional observer of the constants and templates that entered the scope.</param>
+    public void IndexDeclarations(IReadOnlyList<StatementNode> statements, Action<StatementNode>? bound = null) {
         if (!Annotations.TryGetValue(key: "DeclaredRows", value: out var rowsValue)) {
             rowsValue = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
             Annotations["DeclaredRows"] = rowsValue;
@@ -555,6 +556,7 @@ public sealed partial class DocumentScope {
                         span: let.Span
                     );
                 } else {
+                    bound?.Invoke(let);
                     if (let.DefinitionPath is { } definitionPath) { ConstantSources.AddOrUpdate(key: let.Value, value: definitionPath); }
                     m_arguments[let.Name] = ((let.DefinitionPath is { Length: > 0 } letSource)
                         ? ConstantScopeBeside(definitionPath: letSource, scopes: (besideDefinitions ??= new(comparer: StringComparer.Ordinal)))
@@ -574,7 +576,10 @@ public sealed partial class DocumentScope {
                         ),
                         span: template.Span
                     );
-                } else { m_templateScopes[template.Name] = ForConstant(); }
+                } else {
+                    bound?.Invoke(template);
+                    m_templateScopes[template.Name] = ForConstant();
+                }
                 if (template.Parameters.Select(selector: parameter => parameter.Name).Distinct(comparer: StringComparer.Ordinal).Count() != template.Parameters.Count) {
                     Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.DuplicateName,

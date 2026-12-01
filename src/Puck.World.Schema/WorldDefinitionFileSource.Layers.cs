@@ -293,8 +293,8 @@ public static partial class WorldDefinitionFileSource {
         exports = null;
         reason = string.Empty;
         if ((alias is not null) && !((catalog is null)
-            ? WorldModuleNamespace.TryApply(alias: alias, module: tree, reason: out reason)
-            : WorldModuleNamespace.TryApply(alias: alias, catalog: catalog, module: tree, reason: out reason, sourceDocumentPath: path, targetDocumentPath: target))) {
+            ? WorldModuleNamespace.TryApply(alias: alias, module: tree, origins: origins, reason: out reason)
+            : WorldModuleNamespace.TryApply(alias: alias, catalog: catalog, module: tree, origins: origins, reason: out reason, sourceDocumentPath: path, targetDocumentPath: target))) {
             reason = $"{WorldDocumentLabel.Of(path: target)} imports {WorldDocumentLabel.Of(path: path)} as '{alias}': {reason}";
             return false;
         }

@@ -1,12 +1,13 @@
 using System.Runtime.InteropServices;
 
-namespace Puck.Cli.Host;
+namespace Puck.Abstractions.Jobs;
 
 /// <summary>
 /// Reads the calling thread's own processor work, for a measurement that must not depend on the machine's load: on
 /// Windows the cycles the thread has run (<c>QueryThreadCycleTime</c>), on Linux its CPU time in nanoseconds
 /// (<c>CLOCK_THREAD_CPUTIME_ID</c>). A thread waiting or descheduled adds nothing, so a delta over code the thread runs
-/// alone counts that code's work whatever else the machine does. Deltas are comparable only within one platform, which
+/// alone counts that code's work whatever else the machine does, and the wall time beside it less that work is the time
+/// the thread spent blocked or waiting for a processor. Deltas are comparable only within one platform, which
 /// <see cref="Unit"/> names.
 /// </summary>
 public static partial class ThreadCycles {
