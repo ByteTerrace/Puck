@@ -18032,6 +18032,22 @@
         "yawDegrees": {
           "description": "The chair\u0027s facing relative to the board, in the convention of a spawn point\u0027s and a body\u0027s yaw: 0 faces the board\u0027s -Z (the chair stands at its \u002BZ edge), 90 faces its -X, 180 its \u002BZ and 270 its \u002BX. The board turns with the placement that carries it, so a chair\u0027s world facing is this plus that placement\u0027s yaw, and a chair faces across one of the board\u0027s four edges: a whole number of quarter turns.",
           "type": "number"
+        },
+        "setback": {
+          "description": "How far beyond the board\u0027s footprint edge, in world units, the chair holds the body that sits in it: the authority poses the body there, facing across the board, every tick it sits, and leaves it to its own motion when it leaves. Absent, the chair still takes one occupant but leaves the body where it stood. Non-negative.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "height": {
+          "description": "The height above the topology\u0027s origin, in world units, of the seated body\u0027s origin. Absent, the body keeps the height it stands at.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [

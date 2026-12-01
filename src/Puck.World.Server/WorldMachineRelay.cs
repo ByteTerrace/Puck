@@ -321,6 +321,12 @@ public static class WorldMachineRelay {
 /// mutating call; a call added elsewhere is caught by the digest (<see cref="WorldMachineRelay.DigestInterval"/>), which
 /// the replica counts and answers with a new image. Every member runs on the authority's tick thread.
 /// </para>
+/// <para>
+/// An image is taken in two halves: the tick it is asked for orders its capture behind the machines' accepted work
+/// (<see cref="IWorldMachineHost.BeginCaptureReplica"/>), and a pool thread waits for the capture and encodes it, while
+/// the tick goes on and the tape keeps the step records after the image's tick. A stream that asked is sent the image and
+/// those records on the first tick after it is ready, so the image costs the tick only what the host holds itself.
+/// </para>
 /// </summary>
 public sealed class WorldMachineTape {
     // The ticks of records a held image may be followed by before a new recipient is sent a fresh image instead.
@@ -332,6 +338,8 @@ public sealed class WorldMachineTape {
     private ulong m_revision = ulong.MaxValue;
     private int m_watchers;
     private byte[]? m_image;
+    // The image of m_imageTick while a pool thread still captures and encodes it.
+    private Task<byte[]>? m_pending;
     private string? m_unavailable;
     private ulong m_imageTick;
     private (ulong Tick, byte[] Record)? m_sealed;
@@ -363,6 +371,7 @@ public sealed class WorldMachineTape {
         m_calls.Reset();
         m_since.Clear();
         m_image = null;
+        m_pending = null;
         m_unavailable = null;
         m_sealed = null;
     }
@@ -396,10 +405,10 @@ public sealed class WorldMachineTape {
 
         m_calls.Reset();
         m_sealed = (tick, record);
-        if (m_image is not null) {
+        if ((m_image is not null) || (m_pending is not null)) {
             m_since.Add(item: (tick, record));
             // A held image is shared only while its steps are few: past that the next stream to start is sent a fresh one.
-            if (m_since.Count > ShareTicks) {
+            if ((m_image is not null) && (m_since.Count > ShareTicks)) {
                 m_image = null;
                 m_since.Clear();
             }
@@ -429,33 +438,48 @@ public sealed class WorldMachineTape {
     }
     /// <summary>Gets the records a stream that starts at <paramref name="tick"/> is sent: an image of the machines and
     /// the step records since it, sharing a recent image with every stream that started since; or the record that says
-    /// why none can be taken. Call after <see cref="Seal"/> for the same tick.</summary>
+    /// why none can be taken; or nothing while that image is still being taken, for the stream to ask again on a later
+    /// tick. Call after <see cref="Seal"/> for the same tick.</summary>
     /// <param name="tick">The authoritative tick just completed.</param>
     /// <param name="machines">The authority's machine host.</param>
     /// <param name="records">Adds the records in order.</param>
-    public void Start(ulong tick, IWorldMachineHost machines, List<byte[]> records) {
-        if ((m_image is null) && (m_unavailable is null)) {
-            try {
-                var image = machines.CaptureReplica(withheld: m_withheld);
-                m_image = WorldMachineRelay.EncodeImage(epoch: m_epoch, image: image, tick: tick);
-                m_unavailable = null;
-                WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImageBytes, amount: m_image.Length);
-            } catch (InvalidOperationException exception) {
-                m_image = null;
-                m_unavailable = exception.Message;
-            }
+    /// <returns><see langword="true"/> when the records were added; <see langword="false"/> while the image is taken.</returns>
+    public bool Start(ulong tick, IWorldMachineHost machines, List<byte[]> records) {
+        if ((m_image is null) && (m_unavailable is null) && (m_pending is null)) {
             m_imageTick = tick;
             m_since.Clear();
+            try {
+                var capture = machines.BeginCaptureReplica(withheld: m_withheld);
+                var epoch = m_epoch;
+
+                m_pending = Task.Run(function: () => WorldMachineRelay.EncodeImage(epoch: epoch, image: capture(), tick: tick));
+            } catch (InvalidOperationException exception) {
+                m_unavailable = exception.Message;
+            }
+        }
+        if (m_pending is { } pending) {
+            if (!pending.IsCompleted) {
+                return false;
+            }
+            m_pending = null;
+            try {
+                m_image = pending.GetAwaiter().GetResult();
+                WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImageBytes, amount: m_image.Length);
+            } catch (InvalidOperationException exception) {
+                m_unavailable = exception.Message;
+                m_since.Clear();
+            }
         }
         if (m_image is null) {
             records.Add(item: WorldMachineRelay.EncodeUnavailable(epoch: m_epoch, reason: m_unavailable!, tick: tick));
-            return;
+            return true;
         }
         WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImages);
         records.Add(item: m_image);
         foreach (var (since, record) in m_since) {
             if (since > m_imageTick) { records.Add(item: record); }
         }
+        return true;
     }
 }
 
@@ -484,10 +508,6 @@ public sealed class WorldMachineReplica : IDisposable {
     // The worker's alone.
     private IWorldMachineHost? m_host;
     private ulong m_epoch;
-    private long m_steps;
-    private long m_images;
-    private long m_digests;
-    private long m_differences;
     private string? m_fault;
     private WorldMachinePresentation? m_presentation;
     private volatile bool m_disposed;
@@ -522,11 +542,6 @@ public sealed class WorldMachineReplica : IDisposable {
     public void Deliver(WorldMachineRelayRecord record) {
         if (!m_disposed) { m_replay.Enqueue(item: record); }
     }
-    /// <summary>Describes the replica in one line: its images, replayed steps, digests compared and differences, and
-    /// the records it has still to replay.</summary>
-    /// <returns>The description.</returns>
-    public string Describe() => $"images {Interlocked.Read(location: ref m_images)} steps {Interlocked.Read(location: ref m_steps)} digests {Interlocked.Read(location: ref m_digests)} differences {Interlocked.Read(location: ref m_differences)} behind {Behind}{((Fault is { } fault) ? $" fault {fault}" : "")}";
-
     // Replays one record on the worker and publishes the presentation it leaves. The null record is Dispose's: the
     // worker retires the host it owns.
     private void Replay(WorldMachineRelayRecord? record) {
@@ -553,7 +568,6 @@ public sealed class WorldMachineReplica : IDisposable {
                     Fail(reason: $"a step record did not replay ({failure})");
                     return;
                 }
-                _ = Interlocked.Add(location1: ref m_steps, value: steps);
                 WorldProjectionWork.Count(kind: WorldProjectionWork.MachineStepsReplayed, amount: steps);
                 if (record.Digests.Count > 0) {
                     Compare(digests: record.Digests, host: host);
@@ -575,7 +589,6 @@ public sealed class WorldMachineReplica : IDisposable {
             host.AdoptReplica(image: image);
             m_host = host;
             Volatile.Write(location: ref m_fault, value: null);
-            _ = Interlocked.Increment(location: ref m_images);
             WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImagesAdopted);
         } catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or ArgumentException or MachineContentException) {
             host?.Dispose();
@@ -589,10 +602,8 @@ public sealed class WorldMachineReplica : IDisposable {
         for (var index = 0; (!differs && (index < digests.Count)); index++) {
             differs = !string.Equals(a: held[index].Key, b: digests[index].Key, comparisonType: StringComparison.Ordinal) || (held[index].Value != digests[index].Value);
         }
-        _ = Interlocked.Increment(location: ref m_digests);
         if (differs) {
             // An engine defect (AGENTS.md rule 4), never smoothed over: counted, and the replica waits for a new image.
-            _ = Interlocked.Increment(location: ref m_differences);
             WorldProjectionWork.Count(kind: WorldProjectionWork.MachineDigestDifferences);
             Fail(reason: "its state differs from the authority's");
         }

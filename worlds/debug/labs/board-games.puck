@@ -32,6 +32,7 @@ import "lab-standard"
 import "../still-noon"
 import "../../standard/skies"
 import "../../standard/inputs"
+import "../../standard/visitors"
 import "../game-stations"
 import "lab-kit"
 
@@ -41,6 +42,11 @@ metadata {
 }
 
 gameStationRoom(stations: [rootStation])
+
+// A remote player sits at the station as a local seat does: its arriving visitors hold Control over the station's table.
+admission [
+  visitorAdmissionRow(domain: "*", controls: gameStationControls([rootStation]))
+]
 
 // The hook's arrival, beside the station's near chair and facing the glass.
 spawnPoints [

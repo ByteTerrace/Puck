@@ -1040,7 +1040,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var perceivedBody = m_anchor.PerceivedBody(slot: slot);
         var seatBodyReads = m_seatReads[slot];
 
-        seatBodyReads.Bind(bodyIndex: perceivedBody, mirror: state);
+        // The reads follow the body the seat is framed through in the world its state comes from, whose index in a
+        // world presented elsewhere is that authority's, never the boot world's perceived index.
+        seatBodyReads.Bind(bodyIndex: m_continuum.FramedBody(slot: slot), mirror: state);
         var releasedGaze = view.Framings.Select(
             definition: definition,
             enabled: (presentedHere && (modeProgram is null)),
@@ -1467,7 +1469,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private string? RiderCamera(int slot, WorldAuthorityRoute route, WorldDefinition definition) {
         int kit;
 
-        if (string.Equals(a: route.Endpoint.Authority, b: m_client.Authority, comparisonType: StringComparison.Ordinal)) {
+        if (m_client.Mirrors(endpoint: route.Endpoint)) {
             if (m_anchor.Possessed(slot: slot) is not (var possessed and >= 0)) {
                 return null;
             }
@@ -1976,7 +1978,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         FrameComposed?.Invoke();
     }
     // The frame values every graph instance presents this frame, at the frame's interpolation fraction, or one for an
-    // offscreen presentation.
+    // offscreen presentation. The state tick a capture of the frame names is the tick of the world the seat sees
+    // (PresentedTick), which is another authority's when the seat is presented elsewhere.
     private ShaderFrameValues PresentedFrame(in FrameContext context) {
         var frame = WorldViewGraphHost.PresentedFrame(
             fraction: (PinsPresentation
@@ -1984,7 +1987,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 : ((float)context.InterpolationAlpha)),
             mirror: m_client.StateMirror,
             previousSeconds: m_presentedSeconds
-        );
+        ) with { StateTick = PresentedTick };
 
         m_presentedSeconds = frame.Time;
 

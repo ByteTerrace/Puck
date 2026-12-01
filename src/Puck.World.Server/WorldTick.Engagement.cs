@@ -123,6 +123,12 @@ public sealed partial class WorldTick {
             return false;
         }
 
+        if (!Host.Engagement.TryFreeChair(bodyIndex: entityIndex, placementId: placementId, side: out _)) {
+            reason = (describe ? $"tabletop '{placementId}' has no free chair" : string.Empty);
+
+            return false;
+        }
+
         reason = string.Empty;
 
         return true;

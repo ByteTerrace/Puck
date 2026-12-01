@@ -17,7 +17,7 @@ namespace Puck.Launcher;
 /// <remarks><para>It has two ways to be driven, one per pacing rule. A host paced to the wall clock (a window's present
 /// cadence, or a headless waitable-timer loop) hands <see cref="Advance"/> the wall interval it sampled, and the pump
 /// turns it into every whole step now due, several after a slow host frame, for at most one step's period of wall
-/// time. A host whose time is its own iteration count
+/// time a call, owing the rest to the calls after it. A host whose time is its own iteration count
 /// (the offscreen host, one step per produced frame, and an unpaced headless run) calls <see cref="TryStep"/>, which runs
 /// at most one step whatever the interval was. Not thread-safe: driven from one pump thread per boot shape, same as the
 /// state it wraps.</para>
@@ -95,7 +95,7 @@ public sealed class FixedStepPump {
     /// <see cref="IFixedStepSimulation.HoldsClock"/>, and a step the simulation holds is withheld (see
     /// <see cref="Advance"/>). Windowed and offscreen hosts hold; a headless host does not.</param>
     /// <param name="wallClock">The wall clock, in engine ticks, a catch-up burst of <see cref="Advance"/> is bounded
-    /// by: once a burst has spent one step's period of wall time, the whole steps still due are discarded.
+    /// by: once a burst has spent one step's period of wall time, the call ends and the steps still due stay owed.
     /// <see langword="null"/> bounds a burst by simulated time alone.</param>
     /// <param name="timeline">The host's tick-cost and shed-step recorder, or null for an unobserved pump.</param>
     /// <exception cref="ArgumentNullException"><paramref name="simulation"/>, <paramref name="inputRouter"/> or
@@ -127,8 +127,8 @@ public sealed class FixedStepPump {
     /// that has not begun, which decides whether the next call begins one.</summary>
     public ulong UnbegunTicks => (m_accumulatorTicks - Math.Min(m_accumulatorTicks, m_pendingContext.StepTicks));
     /// <summary>The input clock's tick origin newly captured input is measured against — rebased by every host
-    /// interval the pump does not step (a runaway wall-clock delta <see cref="Advance"/> clamps, steps it discards,
-    /// withholds or sheds from a burst that spent its wall time, and whatever an interval handed to
+    /// interval the pump does not step (the steps <see cref="Advance"/> sheds past its bound, discards or withholds,
+    /// and whatever an interval handed to
     /// <see cref="TryStep"/> exceeds its one step by), so newly captured input stays due now rather than waiting out
     /// host time the simulation never steps.</summary>
     public ulong CaptureOriginTicks { get; private set; }
@@ -217,11 +217,13 @@ public sealed class FixedStepPump {
             timeline: timeline
         );
     }
-    /// <summary>Consumes one sampled wall-clock delta: clamps a runaway frame to <paramref name="maxFrameTicks"/>
-    /// (rebasing <see cref="CaptureOriginTicks"/> by the dropped remainder), accumulates it, and runs every whole
-    /// <paramref name="stepTicks"/>-sized step now due — drain, snapshot, apply, step, in that order, every time.</summary>
+    /// <summary>Consumes one sampled wall-clock delta: accumulates it, sheds the whole steps the time owed holds past
+    /// <paramref name="maxFrameTicks"/> (rebasing <see cref="CaptureOriginTicks"/> by them and counting them as shed),
+    /// and runs the whole <paramref name="stepTicks"/>-sized steps now due — drain, snapshot, apply, step, in that
+    /// order, every time.</summary>
     /// <param name="deltaTicks">The sampled wall-clock delta since the previous call, in engine ticks.</param>
-    /// <param name="maxFrameTicks">The runaway-frame clamp on simulated time, in engine ticks.</param>
+    /// <param name="maxFrameTicks">The most time the pump keeps owed to catch up, beyond the step in progress, in engine
+    /// ticks: the bound past which a runaway frame or a stall is shed rather than stepped.</param>
     /// <param name="stepTicks">The step size in engine ticks for steps run by THIS call. May differ from the value
     /// a previous call used (see remarks) — the pump's own bookkeeping stays correct either way.</param>
     /// <returns>The number of whole steps run.</returns>
@@ -240,29 +242,21 @@ public sealed class FixedStepPump {
     /// the drain and the <c>mayStep</c> gate. A held step ends the call and discards the whole steps still due, with
     /// the capture pin rebased, exactly as a gated one does: the time spent waiting for the frame is never stepped,
     /// so the simulation neither passes the tick the frame must show nor bursts once the frame is served.</para>
-    /// <para>A pump given a wall clock also bounds the burst by what its steps cost: once the steps of one call have
+    /// <para>A pump given a wall clock also bounds each call by what its steps cost: once the steps of one call have
     /// taken one step's period of wall time on this thread, or the steps of the burst have taken one step's period to
-    /// execute on the simulation's own thread (read from the timeline's tick lane), the whole steps still due are
-    /// discarded and the capture pin rebased by them, exactly as for a clamped frame. A burst runs until the time owed
-    /// falls below a step, across calls. A call always takes its first due step. So while a step costs less than its
-    /// period the World catches up after a slow frame, and once a step costs more, a burst takes one step: the World
-    /// runs slower than real time instead of running ever further behind. What a step computes from its state and its
-    /// snapshot is unchanged; only how much simulated time a slow frame catches up is.</para></remarks>
+    /// execute on the simulation's own thread (read from the timeline's tick lane), the call ends and the steps still
+    /// due stay owed, for the next call to go on with. A call always takes its first due step. So while a step costs
+    /// less than its period the World catches up a slow frame or a stall over the iterations after it and holds its
+    /// rate, each iteration spending at most a period on it; once a step costs more, the time owed grows to
+    /// <paramref name="maxFrameTicks"/> and what passes it is shed: the World runs slower than real time instead of
+    /// running ever further behind, and every step it never takes is counted. What a step computes from its state and
+    /// its snapshot is unchanged; only how much simulated time a slow frame catches up is.</para></remarks>
     public int Advance(ulong deltaTicks, ulong maxFrameTicks, ulong stepTicks) {
-        // The host time a clamp drops is never stepped, but a holding pump still withholds it: a capture's hold budget
-        // is spent in host time, so a slow frame charges its whole interval, never only the clamped part.
-        var dropped = 0UL;
-
-        if (deltaTicks > maxFrameTicks) {
-            // InputClock never clamps, while the simulation intentionally drops excess wall time. Rebase the
-            // capture-to-simulation pin by the dropped interval so newly captured input remains due now rather than
-            // waiting for simulation time the pump deliberately discarded.
-            dropped = (deltaTicks - maxFrameTicks);
-            CaptureOriginTicks += dropped;
-            deltaTicks = maxFrameTicks;
-        }
-
         m_accumulatorTicks += deltaTicks;
+
+        // The host time shed past the bound is never stepped, but a holding pump still withholds it: a capture's hold
+        // budget is spent in host time, so a slow frame charges its whole interval, never only the part kept.
+        var dropped = ShedPast(boundTicks: maxFrameTicks, stepTicks: stepTicks);
 
         var stepCount = 0;
         var ratePerSecond = m_simulation.RatePerSecond;
@@ -311,7 +305,7 @@ public sealed class FixedStepPump {
     /// frame instead of holding this one.</summary>
     /// <param name="stepTicks">The step size the iteration resolved, in engine ticks.</param>
     /// <returns>The number of whole steps collected.</returns>
-    public int ContinueBurst(ulong stepTicks) => (StepPending ? Advance(deltaTicks: 0UL, maxFrameTicks: stepTicks, stepTicks: stepTicks) : 0);
+    public int ContinueBurst(ulong stepTicks) => (StepPending ? Advance(deltaTicks: 0UL, maxFrameTicks: ulong.MaxValue, stepTicks: stepTicks) : 0);
     /// <summary>Runs at most one <paramref name="stepTicks"/>-sized step — drain, snapshot, apply, step — whatever host
     /// interval preceded the call: the pacing of a host whose time is its own iteration count, never the wall clock, so
     /// a slow host iteration (a first render, a rebuild, a hitch) is followed by one step, not a catch-up burst.
@@ -421,7 +415,7 @@ public sealed class FixedStepPump {
         // executes beside the next frame) always owes the next step when it collects one, so the time still owed cannot
         // tell a burst from a host keeping pace: a step completed a whole period of wall time after the one before it
         // was taken in pace, and begins no burst's cost. Without that, cheap steps taken in pace add up to a period and
-        // the World sheds a step it had all the time in the world to run.
+        // end a call that had all the time in the world to run the next.
         if (m_wallClock is { } clock) {
             var now = clock.NowTicks;
 
@@ -435,15 +429,29 @@ public sealed class FixedStepPump {
         if (m_simulation.AwaitsFrame) { return false; }
         if ((m_wallClock is null) || ((spent < stepTicks) && (m_burstCostTicks < stepTicks))) { return true; }
 
-        var shed = m_accumulatorTicks / stepTicks;
-        var shedTicks = shed * stepTicks;
+        // The burst has spent its period: the call ends and the steps still due stay owed, so the next iteration goes on
+        // catching up with a period of its own. Only time owed past the bound is ever shed (ShedPast), which is what
+        // keeps a World whose steps cost more than their period from running ever further behind.
+        m_burstCostTicks = 0UL;
+
+        return false;
+    }
+    // Sheds the whole steps the time owed holds past boundTicks, beyond the step in progress: what no catch-up will
+    // run, rebasing the capture pin by them so input captured meanwhile stays due now, and counting them on the timeline,
+    // so every step a host never takes is counted. The phase within a step is kept. Answers the host time shed.
+    private ulong ShedPast(ulong boundTicks, ulong stepTicks) {
+        var owed = UnbegunTicks;
+
+        if (owed <= boundTicks) { return 0UL; }
+
+        var shed = Math.Min(val1: (((owed - boundTicks) + (stepTicks - 1UL)) / stepTicks), val2: (owed / stepTicks));
+        var shedTicks = (shed * stepTicks);
 
         m_timeline?.NoteShed(steps: shed);
         CaptureOriginTicks += shedTicks;
         m_accumulatorTicks -= shedTicks;
-        m_burstCostTicks = 0UL;
 
-        return false;
+        return shedTicks;
     }
 
     /// <summary>Waits for the step in progress and completes it, as the host's run ends: a step left executing beside

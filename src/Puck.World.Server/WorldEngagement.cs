@@ -196,9 +196,17 @@ public sealed partial class WorldEngagement {
 
         m_staleScratch.Clear();
     }
+    // The identity a body's control set is kept under. A peer's carries its slot's generation, which a seat reaching the
+    // authority through a route (PlayerCommandModule.RouteControl) cannot know, so the authority names it by the slot; a
+    // local seat's is the one the caller named.
+    private Principal OwnerOf(int entityIndex, Principal named) => ((entityIndex >= m_population.LocalSeatCount) && (Body(index: entityIndex) is not null)
+        ? m_population.OccupantPrincipal(index: entityIndex)
+        : named);
     // The shared check-then-mutate decision Dissolve applies and PeekDissolve reports. Every dissolved target is
     // Control-checked against the actor — the identical pair composing it required — before anything is written.
     private ControlOutcome ResolveDissolve(int entityIndex, Principal actingPrincipal, Principal targetPrincipal, bool apply) {
+        targetPrincipal = OwnerOf(entityIndex: entityIndex, named: targetPrincipal);
+
         if (
             !OwnsABody(principal: targetPrincipal) ||
             (Body(index: entityIndex) is null)
@@ -403,6 +411,8 @@ public sealed partial class WorldEngagement {
         ComposeReplacing(entityIndex, target, exclusive, actingPrincipal, targetPrincipal, replace: null);
 
     internal bool ComposeReplacing(int entityIndex, GrantSubject target, bool exclusive, Principal actingPrincipal, Principal targetPrincipal, GrantSubject? replace) {
+        targetPrincipal = OwnerOf(entityIndex: entityIndex, named: targetPrincipal);
+
         if (replace is { } previous && previous != target && !CheckEngage(previous, actingPrincipal).IsAllowed) {
             return false;
         }
@@ -465,6 +475,16 @@ public sealed partial class WorldEngagement {
                     port: out seatedPort,
                     screenIndex: target.Value
                 );
+            }
+        } else if (target.Kind == GrantSubjectKind.Placement) {
+            // A tabletop with chairs seats one occupant in each: this application takes the free chair nearest the body,
+            // or is refused when every chair is held.
+            if (WorldTabletopFrame.SideOfPort(port: seatedPort) < 0) {
+                if (!TryFreeChair(bodyIndex: entityIndex, placementId: (target.Id ?? string.Empty), side: out var side)) {
+                    return false;
+                }
+
+                seatedPort = ((side >= 0) ? WorldTabletopFrame.PortOf(side: side) : null);
             }
         } else {
             seatedPort = null;

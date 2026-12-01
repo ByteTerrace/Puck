@@ -122,6 +122,14 @@ public static partial class WorldDefinitionValidator {
         for (var index = 0; (index < seats.Count); index++) {
             var yaw = seats[index].YawDegrees;
 
+            if (seats[index].Setback is { } setback && !(double.IsFinite(d: setback) && (setback >= 0d))) {
+                errors.Add(item: $"{path}.seats[{index}].setback must be a finite non-negative distance, not {setback.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}.");
+            }
+
+            if (seats[index].Height is { } height && !double.IsFinite(d: height)) {
+                errors.Add(item: $"{path}.seats[{index}].height must be finite, not {height.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}.");
+            }
+
             if (WorldTabletopFrame.TrySideOfYaw(yawDegrees: yaw, side: out var side)) {
                 if (taken[side]) {
                     errors.Add(item: $"{path}.seats[{index}] faces across the same edge as an earlier chair (yawDegrees {yaw.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}).");

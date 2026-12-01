@@ -15,6 +15,12 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
 
     /// <summary>Gets the latest simulation tick the boot client has received.</summary>
     public ulong Tick => m_client.Tick;
+    /// <summary>Returns the latest simulation tick delivered of the world a seat is presented in: the tick of the
+    /// authority it is presented in elsewhere (<see cref="PresentedElsewhere"/>), else the boot client's
+    /// <see cref="Tick"/>.</summary>
+    /// <param name="slot">The seat's slot.</param>
+    /// <returns>The tick of the world the seat sees.</returns>
+    public ulong PresentedTick(int slot) => ((PresentedElsewhere(slot: slot) is { } endpoint) ? endpoint.Mirror.Tick : m_client.Tick);
     private readonly WorldSeatAuthorityRouter m_routes = (routes ?? throw new ArgumentNullException(paramName: nameof(routes)));
     private readonly IWorldAdjacencySource m_adjacencies = (adjacencies ?? throw new ArgumentNullException(paramName: nameof(adjacencies)));
     private readonly WorldAuthorityRoute?[] m_selectedRoutes = new WorldAuthorityRoute?[WorldSeatBindings.SeatCount];
@@ -121,18 +127,16 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
 
         // A seat that rides a body of another authority is framed through that body, which the authority delivers
         // with the rider's own (EntitySnapshot.Mount); in the boot authority the perception anchor has already chosen.
-        if ((seatSlot is not null) && !string.Equals(a: authority, b: m_client.Authority, comparisonType: StringComparison.Ordinal) && route.Endpoint.TryMount(rider: in entity, mount: out var ridden)) {
+        var mirrored = m_client.Mirrors(endpoint: route.Endpoint);
+
+        if ((seatSlot is not null) && !mirrored && route.Endpoint.TryMount(rider: in entity, mount: out var ridden)) {
             entity = ridden;
         }
 
         var entityIndex = entity.Index;
 
         if (authority.Length > 0) {
-            if (string.Equals(
-                a: authority,
-                b: m_client.Authority,
-                comparisonType: StringComparison.Ordinal
-            )) {
+            if (mirrored) {
                 if (
                     WorldBodiesLimits.IsBodyIndex(index: entityIndex) &&
                     m_client.IsActive(index: entityIndex) &&
@@ -320,17 +324,19 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
     }
 
     /// <summary>The world a seat is presented in when it is not the boot presentation: its routed authority, when that
-    /// authority runs another document and no adjacency relates it to the boot world, so nothing maps the seat into the
-    /// boot frame. The seat's view then draws that authority's own scene, from its own delivered definition and state.
-    /// <see langword="null"/> while the seat is presented in the boot frame.</summary>
+    /// authority is not the one the boot presentation mirrors and no adjacency relates it to the boot world, so nothing
+    /// maps the seat into the boot frame. The seat's view then draws that authority's own scene, from its own delivered
+    /// definition and state, even when it runs the boot document: the boot frame draws the boot authority's bodies,
+    /// machines and state, never another authority's. <see langword="null"/> while the seat is presented in the boot
+    /// frame.</summary>
     /// <param name="slot">The seat's slot.</param>
     /// <returns>The routed endpoint the seat is presented in, or <see langword="null"/>.</returns>
     public WorldAuthorityEndpoint? PresentedElsewhere(int slot) => (m_inFrame
         ? m_frameElsewhere[slot]
         : ResolvePresentedElsewhere(route: m_routes.TryRoute(slot: slot)));
     /// <summary>Resolves how a seat's presentation frame relates to the frame of the world it is routed to, which is the
-    /// frame it edits in: the same frame for a seat presented in its own world (the boot world, another authority of the
-    /// boot document, or the scene of a world it is presented elsewhere in), or the path of the adjacency projection its
+    /// frame it edits in: the same frame for a seat presented in its own world (the boot world, or the scene of a world it
+    /// is presented elsewhere in), or the path of the adjacency projection its
     /// pose is presented through in the boot frame, whose isometry (<see cref="WorldAdjacencyPath"/>) carries a point from
     /// the frame the seat sees into its world's own.</summary>
     /// <param name="slot">The seat's slot.</param>
@@ -351,8 +357,7 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
 
         if (
             (authority.Length == 0) ||
-            string.Equals(a: authority, b: m_client.Authority, comparisonType: StringComparison.Ordinal) ||
-            string.Equals(a: endpoint.Definition.DocumentId, b: m_client.Definition.DocumentId, comparisonType: StringComparison.Ordinal)
+            m_client.Mirrors(endpoint: endpoint)
         ) {
             return true;
         }
@@ -383,16 +388,7 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
 
         if (
             (authority.Length == 0) ||
-            string.Equals(
-                a: authority,
-                b: m_client.Authority,
-                comparisonType: StringComparison.Ordinal
-            ) ||
-            string.Equals(
-                a: endpoint.Definition.DocumentId,
-                b: m_client.Definition.DocumentId,
-                comparisonType: StringComparison.Ordinal
-            ) ||
+            m_client.Mirrors(endpoint: endpoint) ||
             ProjectionExists(
                 authority: authority,
                 documentId: endpoint.Definition.DocumentId,
@@ -428,13 +424,7 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
             );
         }
 
-        var entity = Route(slot: slot).Entity;
-
-        // A rider is framed through the body it rides, as a seat in the boot world is framed through the body it
-        // possesses: the authority delivers the ridden body with the rider's own (EntitySnapshot.Mount).
-        if (endpoint.TryMount(rider: in entity, mount: out var mount)) {
-            entity = mount;
-        }
+        var entity = FramedEntity(endpoint: endpoint, slot: slot);
 
         // Interpolated as the world's own scene draws the body, so the seat's camera moves every frame, not at each
         // snapshot the world delivers.
@@ -454,6 +444,22 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
 
         return true;
     }
+    /// <summary>Returns the index of the body seat <paramref name="slot"/> is framed through, in the world it is
+    /// presented in: the body its route names in the world it is presented in elsewhere (or the body it rides there),
+    /// else the body its perception anchor perceives in the boot world. A read of the framed body's registers (its live
+    /// scale) binds this index against that world's state.</summary>
+    /// <param name="slot">The seat's slot.</param>
+    /// <returns>The framed body's 0-based index in the world the seat is presented in.</returns>
+    public int FramedBody(int slot) => ((PresentedElsewhere(slot: slot) is { } endpoint)
+        ? FramedEntity(endpoint: endpoint, slot: slot).Index
+        : (m_perception?.PerceivedBody(slot: slot) ?? slot));
+    // A rider is framed through the body it rides, as a seat in the boot world is framed through the body it possesses:
+    // the authority delivers the ridden body with the rider's own (EntitySnapshot.Mount).
+    private WorldEntityAddress FramedEntity(WorldAuthorityEndpoint endpoint, int slot) {
+        var entity = Route(slot: slot).Entity;
+
+        return (endpoint.TryMount(rider: in entity, mount: out var mount) ? mount : entity);
+    }
     // Possession means possession (WorldPerceptionAnchor): a seat whose control set omits its own body and names another
     // body (Free Cam's camera body, a driven body) perceives from that body. The anchor's indices are the boot authority's,
     // whose grant table it reads, so the swap holds while the seat is routed to the boot authority; the seat's own route
@@ -465,11 +471,7 @@ public sealed class WorldContinuum(WorldClient client, WorldSeatAuthorityRouter 
             (body < 0) ||
             !WorldBodiesLimits.IsBodyIndex(index: body) ||
             !m_client.IsActive(index: body) ||
-            !string.Equals(
-                a: Route(slot: slot).Endpoint.Authority,
-                b: m_client.Authority,
-                comparisonType: StringComparison.Ordinal
-            )
+            !m_client.Mirrors(endpoint: Route(slot: slot).Endpoint)
         ) {
             position = default;
             orientation = Quaternion.Identity;
