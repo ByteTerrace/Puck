@@ -90,6 +90,18 @@ public sealed partial class WorldColliderSet : IContactField {
     // swaps the two, so a row that stood still keeps its compiled bounds from two refreshes back.
     private FixedStaticColliderSet m_attachedSet = new();
     private FixedStaticColliderSet m_previousAttachedSet = new();
+    // The content each published set holds, as a generation of m_attachedColliders: a refresh that poses no row afresh
+    // and moves none keeps the generation, since every row then records the colliders it recorded the refresh before
+    // (m_posedRows' invariant), so a set already holding it is not compiled again. Zero is no known content.
+    private ulong m_attachedContent;
+    private ulong m_attachedContentCount;
+    private ulong m_attachedSetHolds;
+    private ulong m_previousAttachedSetHolds;
+    private ulong m_movingHoldableSetHolds;
+    // Whether the refresh in progress posed a row afresh rather than replaying its last posing.
+    private bool m_reposed;
+    // Whether each attached row moved at the latest refresh (AttachedRowMoved), read once a row.
+    private readonly bool[] m_attachedRowMoved;
     // The candidate list a ride's support search reads, one a thread: kit partitions search in parallel.
     [ThreadStatic]
     private static List<int>? RideScratch;
@@ -277,6 +289,7 @@ public sealed partial class WorldColliderSet : IContactField {
         m_previousAttachedRotations = new FixedQuaternion[attachedRows.Count];
         m_attachedResolved = new bool[attachedRows.Count];
         m_previousAttachedResolved = new bool[attachedRows.Count];
+        m_attachedRowMoved = new bool[attachedRows.Count];
         m_attachedNetRevisions = new int[attachedRows.Count];
         m_previousAttachedNetRevisions = new int[attachedRows.Count];
         m_solver = new FixedStaticContactSolver(
@@ -709,17 +722,11 @@ public sealed partial class WorldColliderSet : IContactField {
                 resolvedFrame = stamp.Frame;
             }
             var prior = holdingMove ? previousDefinition!.Placements[row] : placement;
-            var compiled = previous?.m_placements.GetValueOrDefault(prior);
-            if (compiled is not null && !ReferenceEquals(compiled.Creation, creation)) {
-                compiled = compiled.Shows?.GetValueOrDefault(creation);
-            }
-            if (
-                (compiled is null) ||
-                !ReferenceEquals(objA: compiled.Stamp, objB: stamp) ||
-                (compiled.Frame != resolvedFrame) ||
-                (compiled.WorldSeed != worldSeed) ||
-                (compiled.DefaultGrip != worldDefaultGrip)
-            ) {
+            var compiled = (Matching(compiled: previous?.m_placements.GetValueOrDefault(prior), creation: creation, defaultGrip: worldDefaultGrip, frame: resolvedFrame, stamp: stamp, worldSeed: worldSeed) ??
+                (CompiledPlacements.TryGetValue(key: placement, value: out var shared)
+                    ? Matching(compiled: shared, creation: creation, defaultGrip: worldDefaultGrip, frame: resolvedFrame, stamp: stamp, worldSeed: worldSeed)
+                    : null));
+            if (compiled is null) {
                 WorldBootWork.Count(kind: WorldBootWork.ColliderPlacementsCompiled);
                 compiled = CompilePlacement(
                     creation: creation,
@@ -738,6 +745,7 @@ public sealed partial class WorldColliderSet : IContactField {
                         shown: compiled
                     );
                 }
+                CompiledPlacements.AddOrUpdate(key: placement, value: compiled);
             } else {
                 WorldBootWork.Count(kind: WorldBootWork.ColliderPlacementsReused);
             }
@@ -935,6 +943,19 @@ public sealed partial class WorldColliderSet : IContactField {
         return false;
     }
 
+    // Every set's compiled placements, shared across the sets built in this process (the authority's, a navigation's, a
+    // prediction's): a placement's colliders are a function of the row, its creation, stamp, frame, world seed and
+    // default grip alone, and Matching checks every one of those before an entry is taken.
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldPlacement, PlacementColliders> CompiledPlacements = new();
+    // The compiled colliders, or the shown creation's among them, when they were compiled from these inputs.
+    private static PlacementColliders? Matching(PlacementColliders? compiled, WorldPrototype creation, CompiledPlacementStamp stamp, CompiledPlacementFrame frame, ulong worldSeed, bool defaultGrip) {
+        if ((compiled is not null) && !ReferenceEquals(objA: compiled.Creation, objB: creation)) {
+            compiled = compiled.Shows?.GetValueOrDefault(key: creation);
+        }
+        return ((compiled is not null) && ReferenceEquals(objA: compiled.Stamp, objB: stamp) && (compiled.Frame == frame) &&
+            (compiled.WorldSeed == worldSeed) && (compiled.DefaultGrip == defaultGrip)) ? compiled : null;
+    }
+
     private static PlacementColliders CompilePlacement(WorldPlacement placement, WorldPrototype creation, CompiledPlacementFrame frame, ulong worldSeed, bool defaultGrip, CompiledPlacementStamp stamp) {
         var solid = placement.Solid!;
         var margin = FixedQ4816.FromDouble(value: solid.Margin);
@@ -1040,23 +1061,41 @@ public sealed partial class WorldColliderSet : IContactField {
         (m_previousAttachedResolved, m_attachedResolved) = (m_attachedResolved, m_previousAttachedResolved);
         (m_previousAttachedNetRevisions, m_attachedNetRevisions) = (m_attachedNetRevisions, m_previousAttachedNetRevisions);
         (m_previousAttachedSet, m_attachedSet) = (m_attachedSet, m_previousAttachedSet);
+        (m_previousAttachedSetHolds, m_attachedSetHolds) = (m_attachedSetHolds, m_previousAttachedSetHolds);
         m_attachedColliders.Clear();
         m_attachedColliderRows.Clear();
         m_movingHoldable.Clear(); m_movingHoldableRows.Clear(); m_movingGripOverrides.Clear();
         Array.Clear(array: m_attachedResolved);
         Array.Clear(array: m_liveFields);
+        m_reposed = false;
         RefreshAttachedRows(definition: definition, engineTick: engineTick, population: population, tick: tick);
-        FoldAttachedMoves(colliders: m_previousAttachedColliders, rows: m_previousAttachedColliderRows);
-        FoldAttachedMoves(colliders: m_attachedColliders, rows: m_attachedColliderRows);
+
+        var moved = false;
+
+        for (var row = 0; (row < m_attachedRows.Count); row++) {
+            moved |= (m_attachedRowMoved[row] = AttachedRowMoved(row: row));
+        }
+        if (moved) {
+            FoldAttachedMoves(colliders: m_previousAttachedColliders, rows: m_previousAttachedColliderRows);
+            FoldAttachedMoves(colliders: m_attachedColliders, rows: m_attachedColliderRows);
+        }
+        if (moved || m_reposed || (m_attachedContent == 0UL)) { m_attachedContent = ++m_attachedContentCount; }
         PublishAttached();
         RefreshExcluded();
     }
-    // Publishes the attached colliders and their holdable subset, each grouped by row.
+    // Publishes the attached colliders and their holdable subset, each grouped by row, into each set that does not
+    // already hold them.
     private void PublishAttached() {
-        m_attachedSet.Refresh(colliders: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_attachedColliders),
-            groups: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_attachedColliderRows));
-        m_movingHoldableSet.Refresh(colliders: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_movingHoldable),
-            groups: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_movingHoldableRows));
+        if (m_attachedSetHolds != m_attachedContent) {
+            m_attachedSet.Refresh(colliders: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_attachedColliders),
+                groups: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_attachedColliderRows));
+            m_attachedSetHolds = m_attachedContent;
+        }
+        if (m_movingHoldableSetHolds != m_attachedContent) {
+            m_movingHoldableSet.Refresh(colliders: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_movingHoldable),
+                groups: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_movingHoldableRows));
+            m_movingHoldableSetHolds = m_attachedContent;
+        }
     }
 
     /// <summary>Collects the active bodies that carry an attached solid row (<see cref="WorldPlacementAttachment"/>),
@@ -1193,7 +1232,7 @@ public sealed partial class WorldColliderSet : IContactField {
     }
     private void FoldAttachedMoves(List<FixedStaticCollider> colliders, List<int> rows) {
         for (var index = 0; (index < colliders.Count); index++) {
-            if (AttachedRowMoved(row: rows[index])) { m_attachedMoves.Fold(collider: colliders[index]); }
+            if (m_attachedRowMoved[rows[index]]) { m_attachedMoves.Fold(collider: colliders[index]); }
         }
     }
 
