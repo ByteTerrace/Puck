@@ -27,6 +27,15 @@ standard module the lab, the gallery and any author compose.
 
 ## Landed
 
+- **Rules engine** (`jam-rules`): a binding's verdict cache names only its own family member's rows, so one station's move no longer
+  unseats every station's verdicts (board-games-stress: version-door skips 138194 to 868432 of 1663495 evaluations over
+  1801 ticks, state hash unchanged); a search judge's fresh latch mints no binding entries; per-tick allocations of the
+  rules and search parts cut (TickSearch 2798 to 1126 bytes a tick). The benchmark reads the rule, search and arena
+  counters, keeps the measured rule sheet per chapter and reports the bytes each frame-thread part allocates. One
+  next-member scan over bit words (`BitWords.NextMember`, `NextAbsent`) replaces four copies. The standard gains
+  `timers.puck` (a lapsing flag, which can hold a body's drive, and a repeating timer with a cue), which marks' ping
+  now uses, and the rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped sweep, a fixpoint group,
+  the timers and a drive hold. Its `puck test --reproduce` verdicts wait for the lead.
 - **Physics and contact** (`jam-physics`): rounded and chamfered cylinders and turned solid screens collide as drawn
   (`FixedCylinderContact`, `WorldColliderSet.ScreenCollider`, `FixedQuaternion.FromBasis`); an unproved field solve
   tries three slabs before it gives up, so a body just clear of a slope is proved clear; the contact kernels' two

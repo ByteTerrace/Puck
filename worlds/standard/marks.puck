@@ -24,6 +24,8 @@
 // left in this world. A seat playing under no identity has nowhere to keep a mark: the claim is refused for it by name,
 // and its pings still work.
 
+import "timers"
+
 // The parts every world with marks shares. `place` is the world's name a mark records, so a character's marks show only
 // in the world they were left in; `seats` the local seats, each with its own mirror rows; `slots` how many of a seat's
 // marks a world shows; `pingSeconds` how long a ping lasts. The standard binds no key to the `ping`, `mark` and
@@ -40,13 +42,6 @@ template playerMarks(place, seats = 4, members = null, audience = "group", capac
 
   state {
     world {
-      row {
-        name: "pingOn"
-        kind: "Int"
-        capacity: capacity
-        cells: map(group, m => { key: $"{m}", value: 0 })
-        visibility: markVisibility
-      }
       for axis in ["pingX", "pingY", "pingZ"] {
         row {
           name: axis
@@ -55,13 +50,6 @@ template playerMarks(place, seats = 4, members = null, audience = "group", capac
           cells: map(group, m => { key: $"{m}", value: 0 })
           visibility: markVisibility
         }
-      }
-      row {
-        name: "pingUntil"
-        kind: "Int"
-        capacity: capacity
-        cells: map(group, m => { key: $"{m}", value: 0 })
-        visibility: markVisibility
       }
       table pingGroup capacity(capacity) {
         for m in group {
@@ -109,12 +97,8 @@ template playerMarks(place, seats = 4, members = null, audience = "group", capac
     schedule pingUntil[$each] in pingSeconds
   }
 
-  rule "ping-lapse" {
-    when pingOn[$each] == 1 and $tick >= pingUntil[$each]
-    mode: Level
-    forEach: pingOn
-    pingOn[$each] = 0
-  }
+  // A ping is a lapsing flag (timers.puck): `pingOn` and `pingUntil`, keyed by body, and the rule `ping-lapse`.
+  lapsingFlag(name: "ping", keys: group, capacity: capacity, visibility: markVisibility)
 
   // A press of the mark key leaves a mark on the player's character where a ping would land, and pings it for the
   // group.
