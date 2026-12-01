@@ -5,16 +5,20 @@ namespace Puck.SdfVm.Tests;
 
 public sealed class SdfShadeEmissionTests {
     [Fact]
-    public void ScalarComponentsEmitTheScalarWithoutSubscriptingIt() {
+    public void ScalarAndVectorComponentsUseTheSharedHelperWithoutSubscripting() {
         var scalar = SdfShadeProgram.Compile(new("scalar", [], [new(SdfShadePhase.Surface, "roughness",
             new("component", [new("input", Name: "clock")], Name: "0"))]));
-        Assert.DoesNotContain("[0u]", SdfShadeHlsl.Emit(scalar, SdfShadePhase.Surface));
+        var scalarHlsl = SdfShadeHlsl.Emit(scalar, SdfShadePhase.Surface);
+        Assert.DoesNotContain("[0u]", scalarHlsl);
+        Assert.Contains("sdfShadeComponent(", scalarHlsl);
         var integer = new SdfShadeExpression("component", [new("input", Name: "light.kind")], Name: "0");
         var selected = SdfShadeProgram.Compile(new("integer", [], [new(SdfShadePhase.Light, "attenuation",
             new("==", [integer, new("constant", Type: SdfShadeType.UInt, Bits: [0])]))]));
-        Assert.DoesNotContain("[0u]", SdfShadeHlsl.Emit(selected, SdfShadePhase.Light));
+        var selectedHlsl = SdfShadeHlsl.Emit(selected, SdfShadePhase.Light);
+        Assert.DoesNotContain("[0u]", selectedHlsl);
+        Assert.Contains("sdfShadeRead(slice,", selectedHlsl);
         var vector = SdfShadeProgram.Compile(new("vector", [], [new(SdfShadePhase.Surface, "roughness",
             new("component", [new("input", Name: "surface.position")], Name: "1"))]));
-        Assert.Contains("[1u]", SdfShadeHlsl.Emit(vector, SdfShadePhase.Surface));
+        Assert.Contains("sdfShadeComponent(uint4(asuint(v0), 0u), 1u)", SdfShadeHlsl.Emit(vector, SdfShadePhase.Surface));
     }
 }
