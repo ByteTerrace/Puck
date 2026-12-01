@@ -20,7 +20,13 @@ standard module the lab, the gallery and any author compose.
 
 ## Owner calls queued overnight
 
-None yet.
+- **The Steam Machine's frame bar.** It isn't a Steam Deck (Vulkan reports an AMD Steam Machine, RADV NAVI33, with
+  8 GiB of video memory and 16 GB of host memory), so the Deck's 45 fps bar doesn't name it. Its profile carries
+  memory bars only until the owner sets one.
+- **The Codex subscription.** Codex hit its usage limit (it resets Dec 3), so the non-Claude lanes on the lead machine
+  run on Antigravity meanwhile. Swapping subscriptions is the owner's.
+- **The two parked lane branches,** `lane/restart-continuity` and `lane/pixel-shade`. Later work supersedes both, but
+  they hold unmerged work, so deleting them is the owner's.
 
 ## Landed
 
