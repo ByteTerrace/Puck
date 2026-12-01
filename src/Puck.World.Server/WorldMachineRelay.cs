@@ -48,9 +48,13 @@ public sealed record WorldMachineReplicaImage(IReadOnlyList<WorldMachineReplicaI
 /// <param name="Image">The image to start from, or <see langword="null"/> for a step record.</param>
 /// <param name="Unavailable">Why the authority sends no image, or <see langword="null"/>.</param>
 /// <param name="Calls">The encoded calls of the tick (<see cref="WorldMachineRelay.Replay"/>), empty for an image.</param>
-/// <param name="Digests">Each relayed machine's state digest after the tick, or empty between digests.</param>
+/// <param name="Digests">Each relayed machine's state digest after <paramref name="DigestTick"/>, or empty between
+/// digests.</param>
+/// <param name="DigestTick">The earlier tick of the same epoch whose state <paramref name="Digests"/> describe: the
+/// authority captures a digest at its tick and sends it on the first record after the capture completes. Zero when
+/// <paramref name="Digests"/> is empty.</param>
 public sealed record WorldMachineRelayRecord(ulong Epoch, ulong Tick, WorldMachineReplicaImage? Image, string? Unavailable, byte[] Calls,
-    IReadOnlyList<KeyValuePair<string, ulong>> Digests);
+    IReadOnlyList<KeyValuePair<string, ulong>> Digests, ulong DigestTick = 0UL);
 
 /// <summary>The wire form of a world's machine calls and images, shared by the authority's tape and the client's
 /// replica, so the one encoding is the one decoding.</summary>
@@ -223,14 +227,16 @@ public static class WorldMachineRelay {
 
         return writer.ToArray();
     }
-    /// <summary>Encodes one tick's step record: its calls and, every <see cref="DigestInterval"/> ticks, the digests.</summary>
-    public static byte[] EncodeStep(ulong epoch, ulong tick, ReadOnlySpan<byte> calls, IReadOnlyList<KeyValuePair<string, ulong>> digests) {
+    /// <summary>Encodes one tick's step record: its calls and, on the record after a digest's capture completes, the
+    /// digests of the earlier tick <paramref name="digestTick"/>.</summary>
+    public static byte[] EncodeStep(ulong epoch, ulong tick, ReadOnlySpan<byte> calls, IReadOnlyList<KeyValuePair<string, ulong>> digests, ulong digestTick) {
         var writer = new WireWriter(capacity: (calls.Length + 64));
 
         writer.WriteByte(value: StepRecord);
         writer.WriteUInt64(value: epoch);
         writer.WriteUInt64(value: tick);
         writer.WriteBlock(value: calls);
+        writer.WriteUInt64(value: digestTick);
         writer.WriteArray(items: digests, writeItem: static (w, pair) => { w.WriteString(value: pair.Key); w.WriteUInt64(value: pair.Value); });
 
         return writer.ToArray();
@@ -279,9 +285,10 @@ public static class WorldMachineRelay {
                     }
                 case StepRecord: {
                         var calls = reader.ReadBlock(field: "machine calls", maxBytes: WorldAuthorityCheckpointCodec.MaxSectionBytes);
+                        var digestTick = reader.ReadUInt64();
                         var digests = reader.ReadArray(field: "machine digests", maximum: MaxCount, readItem: static (ref WireReader r) => new KeyValuePair<string, ulong>(
                             r.ReadRequiredString(field: "machine digest name"), r.ReadUInt64()));
-                        record = new WorldMachineRelayRecord(Calls: calls, Digests: digests, Epoch: epoch, Image: null, Tick: tick, Unavailable: null);
+                        record = new WorldMachineRelayRecord(Calls: calls, Digests: digests, Epoch: epoch, Image: null, Tick: tick, Unavailable: null, DigestTick: digestTick);
                         break;
                     }
                 case UnavailableRecord:
@@ -327,6 +334,13 @@ public static class WorldMachineRelay {
 /// the tick goes on and the tape keeps the step records after the image's tick. A stream that asked is sent the image and
 /// those records on the first tick after it is ready, so the image costs the tick only what the host holds itself.
 /// </para>
+/// <para>
+/// A digest is taken the same way: the tick it is due at orders each runtime's capture behind the machines' accepted work
+/// (<see cref="IWorldMachineHost.BeginCaptureDigests"/>), a pool thread waits for the captures and hashes them, and the
+/// first record sealed after they complete carries them with the tick they describe, which the replica compares with its
+/// own digest of that tick. An epoch that ends drops a digest still pending, so a digest never describes another epoch's
+/// machines.
+/// </para>
 /// </summary>
 public sealed class WorldMachineTape {
     // The ticks of records a held image may be followed by before a new recipient is sent a fresh image instead.
@@ -342,6 +356,11 @@ public sealed class WorldMachineTape {
     private Task<byte[]>? m_pending;
     private string? m_unavailable;
     private ulong m_imageTick;
+    // Whether this epoch's machines were imaged for a stream, so a replica of them may be running and is owed digests.
+    private bool m_imaged;
+    // The digests of m_digestTick while a pool thread still captures and hashes them.
+    private Task<IReadOnlyList<KeyValuePair<string, ulong>>>? m_digests;
+    private ulong m_digestTick;
     private (ulong Tick, byte[] Record)? m_sealed;
     private HashSet<string> m_withheld = new(comparer: StringComparer.Ordinal);
     private HashSet<int> m_withheldScreens = [];
@@ -373,6 +392,8 @@ public sealed class WorldMachineTape {
         m_image = null;
         m_pending = null;
         m_unavailable = null;
+        m_imaged = false;
+        m_digests = null;
         m_sealed = null;
     }
     /// <summary>Records a gate call.</summary>
@@ -398,10 +419,26 @@ public sealed class WorldMachineTape {
         if (m_sealed is { } held && (held.Tick == tick)) { return held.Record; }
         Follow(definition: definition, machines: machines, tick: tick);
 
-        var digests = (((tick % WorldMachineRelay.DigestInterval) == 0UL) && (m_image is not null))
-            ? machines.CaptureDigests(withheld: m_withheld)
-            : [];
-        var record = WorldMachineRelay.EncodeStep(calls: m_calls.WrittenSpan, digests: digests, epoch: m_epoch, tick: tick);
+        if (m_imaged && (m_digests is null) && ((tick % WorldMachineRelay.DigestInterval) == 0UL)) {
+            var capture = machines.BeginCaptureDigests(withheld: m_withheld);
+
+            m_digestTick = tick;
+            m_digests = Task.Run(function: capture);
+        }
+        IReadOnlyList<KeyValuePair<string, ulong>> digests = [];
+        var digestTick = 0UL;
+
+        if (m_digests is { IsCompleted: true } done) {
+            m_digests = null;
+            // A capture that failed (a runtime faulted or closed) sends no digest; the next interval asks again.
+            if (done.IsCompletedSuccessfully) {
+                digests = done.Result;
+                digestTick = m_digestTick;
+            } else {
+                _ = done.Exception;
+            }
+        }
+        var record = WorldMachineRelay.EncodeStep(calls: m_calls.WrittenSpan, digestTick: digestTick, digests: digests, epoch: m_epoch, tick: tick);
 
         m_calls.Reset();
         m_sealed = (tick, record);
@@ -475,6 +512,7 @@ public sealed class WorldMachineTape {
             return true;
         }
         WorldProjectionWork.Count(kind: WorldProjectionWork.MachineImages);
+        m_imaged = true;
         records.Add(item: m_image);
         foreach (var (since, record) in m_since) {
             if (since > m_imageTick) { records.Add(item: record); }
@@ -508,6 +546,10 @@ public sealed class WorldMachineReplica : IDisposable {
     // The worker's alone.
     private IWorldMachineHost? m_host;
     private ulong m_epoch;
+    // This copy's own digests of the digest ticks it replayed, oldest first, until the authority's of the same tick
+    // arrive on a later record (WorldMachineTape); bounded, since an authority whose capture fails sends none.
+    private const int OwnedDigests = 4;
+    private readonly Queue<(ulong Tick, Func<IReadOnlyList<KeyValuePair<string, ulong>>> Digests)> m_owned = new();
     private string? m_fault;
     private WorldMachinePresentation? m_presentation;
     private volatile bool m_disposed;
@@ -569,8 +611,12 @@ public sealed class WorldMachineReplica : IDisposable {
                     return;
                 }
                 WorldProjectionWork.Count(kind: WorldProjectionWork.MachineStepsReplayed, amount: steps);
+                if ((record.Tick % WorldMachineRelay.DigestInterval) == 0UL) {
+                    if (m_owned.Count == OwnedDigests) { _ = m_owned.Dequeue(); }
+                    m_owned.Enqueue(item: (record.Tick, host.BeginCaptureDigests(withheld: null)));
+                }
                 if (record.Digests.Count > 0) {
-                    Compare(digests: record.Digests, host: host);
+                    Compare(digests: record.Digests, tick: record.DigestTick);
                 }
             }
             if (!m_disposed) { Volatile.Write(location: ref m_presentation, value: m_host?.CapturePresentation()); }
@@ -595,8 +641,12 @@ public sealed class WorldMachineReplica : IDisposable {
             Volatile.Write(location: ref m_fault, value: $"the image did not start ({exception.Message.ReplaceLineEndings(replacementText: " ")})");
         }
     }
-    private void Compare(IReadOnlyList<KeyValuePair<string, ulong>> digests, IWorldMachineHost host) {
-        var held = host.CaptureDigests(withheld: null);
+    // Compares the authority's digests of an earlier tick with this copy's own of the same tick. A tick this copy did
+    // not replay (its image came after it) has no digest of its own and compares nothing.
+    private void Compare(IReadOnlyList<KeyValuePair<string, ulong>> digests, ulong tick) {
+        while ((m_owned.Count > 0) && (m_owned.Peek().Tick < tick)) { _ = m_owned.Dequeue(); }
+        if ((m_owned.Count == 0) || (m_owned.Peek().Tick != tick)) { return; }
+        var held = m_owned.Dequeue().Digests();
         var differs = (held.Count != digests.Count);
 
         for (var index = 0; (!differs && (index < digests.Count)); index++) {
@@ -613,6 +663,7 @@ public sealed class WorldMachineReplica : IDisposable {
         Volatile.Write(location: ref m_fault, value: reason);
     }
     private void Retire() {
+        m_owned.Clear();
         m_host?.Dispose();
         m_host = null;
         Volatile.Write(location: ref m_presentation, value: null);

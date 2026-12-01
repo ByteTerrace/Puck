@@ -18,6 +18,7 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
     internal bool ReadsDocument => readsDocument?.Invoke() != false;
     internal StateArena Arena => arena();
     internal Principal? Recipient => recipient;
+    internal string Authority => authority;
     internal WorldDisclosureImages Images => images;
     internal ArenaTime Time => time();
     internal bool Unrestricted => (m_holds > 0) ? m_heldUnrestricted : (operates?.Invoke() == true);
