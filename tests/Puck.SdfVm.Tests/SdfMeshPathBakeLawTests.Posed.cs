@@ -64,10 +64,13 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.False(condition: bake.Pending);
         Assert.Equal(expected: 0L, actual: inputs.Read(kind: SdfMeshInputs.Operand));
 
-        var waiting = Assert.Single(collection: dresser.Dress(frame: PosedFrame(groups: 1, offset: 0.451f, program: program, time: 0.3f)).DressedDraws()).Mesh;
+        // A move past a step plans nothing until the operand has stood there its settle frames, the baked mesh drawing.
+        for (var frame = 0; (frame <= SdfMeshPathBake.OperandSettleFrames); frame++) {
+            var settling = Assert.Single(collection: dresser.Dress(frame: PosedFrame(groups: 1, offset: 0.451f, program: program, time: (0.3f + (0.01f * frame)))).DressedDraws()).Mesh;
 
-        Assert.True(condition: bake.Pending);
-        Assert.Same(actual: waiting, expected: baked);
+            Assert.Same(actual: settling, expected: baked);
+            Assert.Equal(expected: (frame == SdfMeshPathBake.OperandSettleFrames), actual: bake.Pending);
+        }
         Assert.Equal(expected: 1L, actual: inputs.Read(kind: SdfMeshInputs.Operand));
         DrivePosed(bake: bake, dresser: dresser, frame: PosedFrame(groups: 1, offset: 0.451f, program: program, time: 0.4f), index: ref index);
 

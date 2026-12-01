@@ -46,27 +46,43 @@ public sealed partial class SdfMeshIrradianceLawTests {
 
     /// <summary>A budget of a few traces a frame, spent, leaves the worker waiting for the next grant rather than listing
     /// the unfunded window again and again under either presentation clock; an explicit lighting-converged frame then
-    /// takes over what it had left and renders the window a fresh converged frame does.</summary>
+    /// takes over what it had left and renders the window a fresh converged frame does. The budget meters a volume that
+    /// has arrived: its first light is metered by the GPU time a frame leaves idle instead, so the law lets it arrive
+    /// and then turns the camera round, to the probes behind it, which no reader read before and so were never traced.</summary>
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
     public async Task ASpentTraceBudgetWaitsUnderEitherClockUntilLightingConverges(bool tickLocked) {
         const int PerFrame = 25;
-        var frame = Frame() with { TickLocked = tickLocked, IndirectBounces = 0, IndirectBudget = new SdfIndirectBudget(RelightPerFrame: 0, TracePerFrame: PerFrame, Age: 0f) };
+        var arrival = Frame() with { TickLocked = tickLocked, IndirectBounces = 0, IndirectBudget = new SdfIndirectBudget(RelightPerFrame: 0, TracePerFrame: PerFrame, Age: 0f) };
+        var view = arrival.Views[0];
+        var frame = arrival with {
+            Views = [view with {
+                Camera = CameraSnapshot.LookAt(fieldOfViewRadians: 1f, position: new Vector3(x: 0f, y: 2f, z: 0f), target: new Vector3(x: -1f, y: 2f, z: 0f), viewportHeight: 4u, viewportWidth: 4u),
+            }],
+        };
         var volume = Volume();
         const int Frames = 20;
         var staged = 0;
+
+        TestLiveness.Until(reason: volume.Describe, step: () => {
+            Step(volume: volume);
+            _ = volume.Stage(bakePending: false, frame: arrival, tier: SdfIndirectTier.Medium, write: _ => { });
+            return !volume.Settling;
+        });
+
+        var arrived = volume.Counters.Read(kind: SdfMeshIrradiance.Traced);
 
         // The scene builds and the worker traces on the thread pool and a frame installs and grants what they await, so
         // the law stages a frame at a time until the worker has spent its first grant, and at least Frames of them.
         TestLiveness.Until(reason: volume.Describe, step: () => {
             Step(volume: volume);
             _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.Medium, write: _ => { });
-            return ((++staged >= Frames) && (volume.Counters.Read(kind: SdfMeshIrradiance.Traced) >= 1L));
+            return ((++staged >= Frames) && (volume.Counters.Read(kind: SdfMeshIrradiance.Traced) > arrived));
         });
-        // Each staged frame funds one grant of the count, whatever the time between frames: no more traces than the frames
-        // granted.
-        Assert.InRange(actual: volume.Counters.Read(kind: SdfMeshIrradiance.Traced), low: 1L, high: ((long)PerFrame * staged));
+        // Each staged frame funds one grant of the count, whatever the time between frames, and the worker holds at most
+        // MostBankedFrames of it unspent from the frames before: no more traces than the frames granted and the bank.
+        Assert.InRange(actual: (volume.Counters.Read(kind: SdfMeshIrradiance.Traced) - arrived), low: 1L, high: ((long)PerFrame * (staged + SdfMeshIrradiance.MostBankedFrames)));
 
         var words = Array.Empty<uint>();
         var locked = Task.Run(() => volume.Stage(bakePending: false, frame: (frame with { ConvergesLighting = true }), tier: SdfIndirectTier.Medium, write: memory => words = memory.ToArray()), TestContext.Current.CancellationToken);
@@ -216,11 +232,11 @@ public sealed partial class SdfMeshIrradianceLawTests {
         var layout = layoutType.GetMethod("Of", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [SdfIndirectTier.Medium, 0, frame.FarDistance, frame.IndirectLevels]);
         var refresh = typeof(SdfMeshIrradiance).GetMethod("RefreshLighting", Private)!;
         var version = typeof(SdfMeshIrradiance).GetField("m_lightingVersion", Private)!;
-        refresh.Invoke(volume, [frame, layout]);
+        refresh.Invoke(volume, [frame, layout, frame.Lights]);
         var initialVersion = version.GetValue(volume);
         for (var tick = 1; tick <= 8; tick++) {
             sky.First<SdfSkyStars>().TwinklePhase = tick * 0.1f;
-            refresh.Invoke(volume, [frame, layout]);
+            refresh.Invoke(volume, [frame, layout, frame.Lights]);
         }
         Assert.Equal(1, volume.Counters.Read(SdfMeshIrradiance.SkyCaptures));
         Assert.Equal(initialVersion, version.GetValue(volume));

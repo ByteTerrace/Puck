@@ -587,23 +587,40 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
             parameters = volume.Stage(bakePending: false, frame: frame, tier: tier, write: memory => {
                 words = memory.ToArray();
             });
-            return !volume.Settling;
+            // At rest for measurement, not only unsettled: a lighting change relights without holding the volume settling,
+            // and the volume converges once its relight has closed a cycle under the new lighting.
+            return (volume.MeasurementPending() is null);
         }, building: () => volume.HostWorking, reason: volume.Describe);
 
         Assert.True(condition: (words.Length > 0), userMessage: volume.Describe());
 
-        // During refill a cell may still be missing. Once settled, every published slot belongs to its exact world cell.
+        // A listing measures only the probes a reader can read (the views' frusta about their surfaces), so a settled
+        // window may hold slots never written, or written for a cell its window has since left, which the views reject by
+        // the slot's full cell. Every written slot holds a cell that addresses that slot, and the cell at the first view's
+        // camera is written, as itself, at every level that holds it.
         var first = 0;
+        var eye = frame.Views[0].Camera.Position;
         for (var level = 0; level < SdfMeshIrradianceProbe.Levels; level++) {
             var window = parameters.Window(level);
+            if (window.Present) {
+                (int X, int Y, int Z) cell = ((int)MathF.Floor(x: (eye.X / window.Spacing.X)), (int)MathF.Floor(x: (eye.Y / window.Spacing.Y)), (int)MathF.Floor(x: (eye.Z / window.Spacing.Z)));
+                var inside = (cell.X >= window.Low.X) && (cell.X < window.Low.X + window.Dims.X) && (cell.Y >= window.Low.Y) && (cell.Y < window.Low.Y + window.Dims.Y) && (cell.Z >= window.Low.Z) && (cell.Z < window.Low.Z + window.Dims.Z);
+                if (inside) {
+                    var at = (first + SdfMeshIrradiance.SlotOf(cell.X, cell.Y, cell.Z, window.Dims)) * SdfMeshIrradianceProbe.ProbeWords;
+                    Assert.NotEqual(0u, words[at] & SdfMeshIrradianceProbe.WrittenFlag);
+                    Assert.Equal((uint)cell.X, words[at + SdfMeshIrradianceProbe.CellWord]);
+                    Assert.Equal((uint)cell.Y, words[at + SdfMeshIrradianceProbe.CellWord + 1]);
+                    Assert.Equal((uint)cell.Z, words[at + SdfMeshIrradianceProbe.CellWord + 2]);
+                }
+            }
             for (var z = window.Low.Z; window.Present && z < window.Low.Z + window.Dims.Z; z++) {
                 for (var y = window.Low.Y; y < window.Low.Y + window.Dims.Y; y++) {
                     for (var x = window.Low.X; x < window.Low.X + window.Dims.X; x++) {
-                        var at = (first + SdfMeshIrradiance.SlotOf(x, y, z, window.Dims)) * SdfMeshIrradianceProbe.ProbeWords;
-                        Assert.NotEqual(0u, words[at] & SdfMeshIrradianceProbe.WrittenFlag);
-                        Assert.Equal((uint)x, words[at + SdfMeshIrradianceProbe.CellWord]);
-                        Assert.Equal((uint)y, words[at + SdfMeshIrradianceProbe.CellWord + 1]);
-                        Assert.Equal((uint)z, words[at + SdfMeshIrradianceProbe.CellWord + 2]);
+                        var slot = SdfMeshIrradiance.SlotOf(x, y, z, window.Dims);
+                        var at = (first + slot) * SdfMeshIrradianceProbe.ProbeWords;
+                        if ((words[at] & SdfMeshIrradianceProbe.WrittenFlag) == 0u) { continue; }
+                        var held = ((int)words[at + SdfMeshIrradianceProbe.CellWord], (int)words[at + SdfMeshIrradianceProbe.CellWord + 1], (int)words[at + SdfMeshIrradianceProbe.CellWord + 2]);
+                        Assert.Equal(slot, SdfMeshIrradiance.SlotOf(held.Item1, held.Item2, held.Item3, window.Dims));
                     }
                 }
             }
@@ -675,15 +692,15 @@ public sealed partial class SdfMeshIrradianceLawTests : IDisposable {
         var layout = typeof(SdfMeshIrradiance).GetNestedType(name: "Layout", bindingAttr: BindingFlags.NonPublic)!.GetMethod(name: "Of", bindingAttr: (BindingFlags.Static | BindingFlags.Public))!.Invoke(obj: null, parameters: [tier, 0, 60f, Frame().IndirectLevels]);
         var windowLow = typeof(SdfMeshIrradiance).GetMethod(name: "WindowLow", bindingAttr: Private)!;
         var camera = typeof(SdfMeshIrradiance).GetField(name: "m_camera", bindingAttr: Private)!;
-        var view = Frame().Views[0];
+        var cameras = typeof(SdfMeshIrradiance).GetField(name: "m_viewCameras", bindingAttr: Private)!;
         var low = default((int X, int Y, int Z));
         var moves = 0;
 
         void Step(Vector3 position, Vector3 forward, bool resizing) {
             camera.SetValue(obj: volume, value: position);
+            cameras.SetValue(obj: volume, value: new[] { CameraSnapshot.LookAt(fieldOfViewRadians: 1f, position: position, target: (position + forward), viewportHeight: 4u, viewportWidth: 4u) });
 
-            var frame = Frame() with { Views = [view with { Camera = CameraSnapshot.LookAt(fieldOfViewRadians: 1f, position: position, target: (position + forward), viewportHeight: 4u, viewportWidth: 4u) }] };
-            var next = ((int X, int Y, int Z))windowLow.Invoke(obj: volume, parameters: [frame, 0, layout, low, resizing])!;
+            var next = ((int X, int Y, int Z))windowLow.Invoke(obj: volume, parameters: [0, layout, low, resizing])!;
 
             moves += ((next != low) ? 1 : 0);
             low = next;

@@ -34,11 +34,16 @@ float3 sdfOctUnpackSigned16(uint packed, float scale) {
 
 // The word two 16-bit signed octahedral coordinates name for a direction of any length, x in the low half, each its
 // coordinate times `scale` rounded (the inverse of sdfOctUnpackSigned16; SdfOctahedral.PackSigned with 16 bits): a zero or
-// non-finite direction codes as +z, as SdfMeshVertexGrid.NormalCode does.
+// non-finite direction codes as +z, as SdfMeshVertexGrid.NormalCode does. A point on the square's edge names its
+// non-negative mirror across the edge, as SdfOctahedral.PackSigned does, so a direction has one word.
 uint sdfOctPackSigned16(float3 direction, float scale) {
     float length2 = dot(direction, direction);
     float3 n = (((length2 > 0.0) && isfinite(length2)) ? (direction * rsqrt(length2)) : float3(0.0, 0.0, 1.0));
     int2 q = int2(round(sdfOctEncode(n) * scale));
+    int largest = (int)scale;
+
+    if (abs(q.y) == largest) { q.x = abs(q.x); }
+    if (abs(q.x) == largest) { q.y = abs(q.y); }
 
     return ((((uint)q.x) & 0xFFFFu) | ((((uint)q.y) & 0xFFFFu) << 16u));
 }

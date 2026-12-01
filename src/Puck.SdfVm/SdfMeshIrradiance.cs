@@ -1077,7 +1077,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 // The new tables hold no table and the new service no feedback.
                 ForgetPublication();
             }
-            if (m_viewCameras.Length == 0) { return default; }
+            // No view this residency displays (each renders elsewhere, or nothing shows it): the windows hold where they
+            // stood and the publication stands, so a view that comes back reads them at once.
+            if (m_viewCameras.Length == 0) { return m_published; }
         }
 
         // A lighting-converged frame's own work (its scene, its windows' refill, the background trace's yield and the
@@ -1097,21 +1099,18 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var layout = Layout.Of(tier: tier, bounces: frame.IndirectBounces, levels: levels, reach: MathF.Max(x: 1f, y: frame.FarDistance));
         bool drain;
 
+        // Its volume too: a replacement is prepared on the pool (TryReplaceVolume), which the frame waits for here.
+        if (converging && !AwaitVolume(deadline: deadline, layout: layout)) {
+            return Converging(stage: SdfMeshConvergenceStage.Refill);
+        }
+
         using (EnterStaging()) {
             m_wrote = false;
             m_geometryWrote = false;
             m_bakeSettled = !bakePending;
-            var resizing = (!m_windowValid || (layout.Levels != m_layout.Levels) || m_volume.Device != (GpuTrace is not null));
-            // Another finest level lays the volume out again, since only the measured levels hold slots. The levels both
-            // layouts measure keep their caches, which the refill writes into their new slots. A trace or a camera
-            // sample in flight reads the slots of the layout it was listed under, so the frame keeps that layout until
-            // they land.
-            var relaid = (!resizing && (layout.Finest != m_layout.Finest));
+            var (resizing, relaid, deferred) = VolumeChangeOf(layout: layout);
 
-            if (relaid && ((m_worker is { IsCompleted: false }) || (m_gpuCameraSampleTask is { IsCompleted: false }))) {
-                layout = (layout with { Finest = m_layout.Finest });
-                relaid = false;
-            }
+            if (deferred) { layout = (layout with { Finest = m_layout.Finest }); }
             if ((resizing || relaid) && !TryReplaceVolume(layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)) {
                 return Converging(stage: converging ? SdfMeshConvergenceStage.Refill : SdfMeshConvergenceStage.None);
             }
@@ -1295,6 +1294,40 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (m_volumeBuild is null or { IsCompleted: true }) { m_volumeBuild = Task.Run(action: PrepareVolume); }
         return false;
     }
+    // Under the gate: how a frame laid out as `layout` changes the volume. Another finest level count, windows not yet
+    // valid or the trace moving between host and device lay it out again (Resizing), since only the measured levels hold
+    // slots; another finest level relays it (Relaid), and the levels both layouts measure keep their caches, which the
+    // refill writes into their new slots. A trace or a camera sample in flight reads the slots of the layout it was
+    // listed under, so a relayout waits until they land (Deferred: the frame keeps the standing finest level).
+    private (bool Resizing, bool Relaid, bool Deferred) VolumeChangeOf(Layout layout) {
+        var resizing = (!m_windowValid || (layout.Levels != m_layout.Levels) || (m_volume.Device != (GpuTrace is not null)));
+        var relaid = (!resizing && (layout.Finest != m_layout.Finest));
+        var deferred = (relaid && ((m_worker is { IsCompleted: false }) || (m_gpuCameraSampleTask is { IsCompleted: false })));
+
+        return (resizing, (relaid && !deferred), deferred);
+    }
+    // Whether the volume a lighting-converged frame lays out stands or is prepared, waiting for its preparation on the
+    // pool (TryReplaceVolume) as the frame waits for its scene; the staging that follows installs it. False past the
+    // deadline, or while the account refuses the words and the retry has not come round, so the frame answers waiting
+    // until they land.
+    private bool AwaitVolume(Layout layout, WaitDeadline deadline) {
+        var words = (layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords);
+
+        while (true) {
+            Task build;
+
+            using (EnterStaging()) {
+                var (resizing, relaid, _) = VolumeChangeOf(layout: layout);
+
+                if ((!resizing && !relaid) || ((m_preparedVolume is { } ready) && (ready.Length == words) && (ready.Device == (GpuTrace is not null)))) { return true; }
+                // No prepared volume matches, so this only starts its preparation, or leaves a refused one to its retry.
+                _ = TryReplaceVolume(words: words);
+                if (m_volumeBuild is not { IsCompleted: false } running) { return false; }
+                build = running;
+            }
+            if (HostWaits.Wait(deadline: deadline, reason: in VolumeWait, task: build) == WaitOutcome.DeadlinePassed) { return false; }
+        }
+    }
     private void PrepareVolume() {
         int words;
         bool device;
@@ -1337,6 +1370,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     });
 
     private static readonly WaitReason SceneWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's trace scene");
+    private static readonly WaitReason VolumeWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's volume");
     private static readonly WaitReason RefillWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's window refill");
     private static readonly WaitReason YieldWait = new(Subsystem: SourceName, WaitsFor: "the background trace yielding to a converging frame");
     private static readonly WaitReason DrainWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's drain");
@@ -1936,10 +1970,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             foreach (var level in m_levels) { cached += level.Cache.Count; }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] spacing={SpacingText(spacing: m_layout.Spacing)} dims={m_layout.Dims.X}x{m_layout.Dims.Y}x{m_layout.Dims.Z} levels={string.Join(separator: ',', values: m_layout.Levels.Select(selector: static level => SpacingText(spacing: level.Spacing)))} measured-from={m_layout.Finest} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {DescribeLayout()} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
         }
     }
 
+    // The layout as key=value pairs, or none before the first frame lays the volume out; under the gate.
+    private string DescribeLayout() => ((m_layout.Levels is null) ? "layout=none" : string.Create(provider: CultureInfo.InvariantCulture,
+        handler: $"spacing={SpacingText(spacing: m_layout.Spacing)} dims={m_layout.Dims.X}x{m_layout.Dims.Y}x{m_layout.Dims.Z} levels={string.Join(separator: ',', values: m_layout.Levels.Select(selector: static level => SpacingText(spacing: level.Spacing)))} measured-from={m_layout.Finest}"));
     // The budget and the lighting's age, as key=value pairs; under the gate.
     private string DescribeAge() => string.Create(provider: CultureInfo.InvariantCulture,
         handler: $"budget-relight-per-frame={((m_budget.RelightPerFrame > 0) ? m_budget.RelightPerFrame.ToString(provider: CultureInfo.InvariantCulture) : "unbounded")} budget-trace-per-frame={((m_budget.TracePerFrame > 0) ? m_budget.TracePerFrame.ToString(provider: CultureInfo.InvariantCulture) : "unbounded")} age-target={((m_budget.Age > 0f) ? m_budget.Age.ToString(format: "0.##", provider: CultureInfo.InvariantCulture) : "none")} age-p50={m_ageMedian:0.##} age-max={m_ageMax:0.##} relit-per-second={m_cycleRate:0} {DescribeLevelAges()}");

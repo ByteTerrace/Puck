@@ -181,8 +181,12 @@ public sealed class SdfMeshStoreLawTests {
         Assert.False(condition: store.Write(geometry: Geometry, identity: Identity, materials: [], mesh: Mesh()));
         Assert.True(condition: Directory.Exists(path: path));
     }
+    // The store codes every position on its whole mesh's vertex grid (SdfMeshVertexGrid), whatever the mesh's bake cell:
+    // a decoded position lies within one step of the grid of the original, a step on each axis.
+    private static float GridStep(SdfMesh mesh) => (mesh.VertexGrid.Half.Length() / SdfMeshVertexGrid.CodeScale);
+
     [Fact]
-    public void CompactStreamsPreserveTopologySkinAndBakeErrorAcrossChunks() {
+    public void CompactStreamsPreserveTopologySkinAndPositionsWithinTheGridAcrossChunks() {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-store-");
         var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes"));
         var positions = Enumerable.Range(count: 300, start: 0).Select(selector: index => new Vector3(x: (index * 0.017123f), y: (MathF.Sin(x: index) * 0.43f), z: (MathF.Cos(x: index) * 0.37f))).ToArray();
@@ -202,8 +206,9 @@ public sealed class SdfMeshStoreLawTests {
             Assert.True(condition: store.Write(geometry: Geometry, identity: Identity, materials: [3, 7], mesh: source));
             Assert.True(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out var decoded, refusal: out _));
             Assert.NotNull(@object: decoded);
+            Assert.Equal(expected: cell, actual: decoded.BakeCell);
             for (var index = 0; (index < positions.Length); index++) {
-                Assert.InRange(Vector3.Distance(value1: positions[index], value2: decoded.Positions.Span[index]), 0f, (cell.Length() / 1024f));
+                Assert.InRange(Vector3.Distance(value1: positions[index], value2: decoded.Positions.Span[index]), 0f, GridStep(mesh: source));
                 Assert.InRange(Vector3.Distance(value1: normals[index], value2: decoded.Normals.Span[index]), 0f, 0.0001f);
             }
             Assert.Equal(indices, decoded.Indices.ToArray());
@@ -220,14 +225,15 @@ public sealed class SdfMeshStoreLawTests {
         Assert.True(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out var joined, refusal: out _));
         Assert.NotNull(@object: joined);
         Assert.Equal(2, joined.Chunks.Count);
-        Assert.Equal(authored.Normals.ToArray(), joined.Chunks[0].Normals.ToArray());
+        // A stored normal is its octahedral word: a unit direction, and +z for a zero normal.
+        Assert.Equal(authored.Normals.ToArray().Select(selector: SdfMeshVertexGrid.ConformNormal).ToArray(), joined.Chunks[0].Normals.ToArray());
         Assert.Equal(authored.TriangleMaterials.ToArray(), joined.Chunks[1].TriangleMaterials.ToArray());
     }
     [InlineData(0.1f)]
     [InlineData(0.0001f)]
     [InlineData(0f)]
     [Theory]
-    public void ChunkSeamsUseOneGridWithinEveryPiecesBudget(float secondCell) {
+    public void ChunkSeamsUseOneGridAndEveryPieceDecodesWithinItsStep(float secondCell) {
         using var scratch = new TemporaryDirectory(prefix: "puck-mesh-store-");
         var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes"));
         var shared = new Vector3(x: 0.371234f, y: -0.219876f, z: 0.517293f);
@@ -246,7 +252,7 @@ public sealed class SdfMeshStoreLawTests {
 
             Assert.Equal(original.Indices.ToArray(), read.Indices.ToArray());
             for (var vertex = 0; (vertex < original.Positions.Length); vertex++) {
-                Assert.InRange(Vector3.Distance(value1: original.Positions.Span[vertex], value2: read.Positions.Span[vertex]), 0f, (original.BakeCell.Length() / 1024f));
+                Assert.InRange(Vector3.Distance(value1: original.Positions.Span[vertex], value2: read.Positions.Span[vertex]), 0f, GridStep(mesh: source));
             }
         }
     }

@@ -153,23 +153,22 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.False(condition: bake.Pending);
     }
     // A program rebuilt without a palette registered ahead of a skinned group's (a body leaving the world) numbers the
-    // group's material another id while its member stands off the baked pose: the group keeps its mesh, renumbered place
-    // for place, and nothing bakes, where planning it afresh would key another geometry and bake it.
+    // group's material another id while its member stands off the baked pose: every place moved alike, so the group keeps
+    // its mesh as it stands, its draw's material word carrying the shift, and nothing bakes or lands, where planning it
+    // afresh would key another geometry and bake it.
     [Fact]
-    public void ARebuiltProgramWhoseEarlierPaletteLeftKeepsASkinnedGroupRenumbered() {
+    public void ARebuiltProgramWhoseEarlierPaletteLeftDrawsASkinnedGroupsMeshAtTheShift() {
         using var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { Library = new SdfMeshLibrary(), Residency = "renumber" });
         var bake = bakeRun.Bake;
         var dresser = bakeRun.Dresser;
         var index = 0L;
 
         DrivePosed(bake: bake, dresser: dresser, frame: PosedFrame(groups: 1, offset: 0.35f, program: PosedProgram(groups: 1, leadingMaterials: 1), time: 0f), index: ref index);
-        var baked = Assert.Single(collection: dresser.Dress(frame: PosedFrame(groups: 1, offset: 0.35f, program: bake.Program!, time: 0.1f)).DressedDraws()).Mesh;
-        var draws = dresser.Dress(frame: PosedFrame(groups: 1, offset: 0.353f, program: PosedProgram(groups: 1), time: 0.2f)).DressedDraws();
-        var renumbered = Assert.Single(collection: draws).Mesh;
+        var baked = Assert.Single(collection: dresser.Dress(frame: PosedFrame(groups: 1, offset: 0.35f, program: bake.Program!, time: 0.1f)).DressedDraws());
+        var shifted = Assert.Single(collection: dresser.Dress(frame: PosedFrame(groups: 1, offset: 0.353f, program: PosedProgram(groups: 1), time: 0.2f)).DressedDraws());
 
-        Assert.NotSame(actual: renumbered, expected: baked);
-        Assert.True(condition: baked.Positions.Span.SequenceEqual(other: renumbered.Positions.Span));
-        Assert.Equal(expected: baked.TriangleCount, actual: renumbered.TriangleCount);
+        Assert.Same(actual: shifted.Mesh, expected: baked.Mesh);
+        Assert.Equal(expected: (baked.Material - 1), actual: shifted.Material);
         Assert.False(condition: bake.Pending);
     }
     // A skinned group arriving in another residency that shares the library (a body crossing into another world) with
