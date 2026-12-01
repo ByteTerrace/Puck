@@ -9,7 +9,7 @@ namespace Puck.SdfVm;
 /// block, every buffer the gradient kernel reads (the program's words, the dynamic transforms, the sampled table, the
 /// point table and the instance masks the mask kernel wrote), the samples the device wrote, and the CPU's answer to each
 /// lattice that asks for gradients (<see cref="SdfMeshCpuField.Answer"/>) with which of its gradients are exact.
-/// <para>The file is the magic <c>PUCKBKC1</c>, then named sections: each a UTF-8 name prefixed by its byte length (one
+/// <para>The file is the magic <c>PUCKBKC2</c>, then named sections: each a UTF-8 name prefixed by its byte length (one
 /// byte), then its byte length (a little-endian 64-bit integer), then its bytes. Readers ignore sections they do not
 /// know.</para>
 /// </summary>
@@ -44,7 +44,7 @@ public sealed class SdfMeshBakeCapture {
     /// whether the glyph atlas the kernel samples was the filler.</summary>
     public const string Note = "note";
 
-    private static readonly byte[] Magic = "PUCKBKC1"u8.ToArray();
+    private static readonly byte[] Magic = "PUCKBKC2"u8.ToArray();
     private readonly Dictionary<string, byte[]> m_sections = new(comparer: StringComparer.Ordinal);
 
     /// <summary>Gets the sections by name.</summary>

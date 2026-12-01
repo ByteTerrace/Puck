@@ -46,9 +46,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
     private readonly SlotResources[] m_slots = new SlotResources[SdfGpuWork.SlotCount];
     private readonly byte[] m_block = new byte[SdfMeshBakeBlock.SizeBytes];
-    // The measured GPU time of one field evaluation, following the mean: a batch mixes several groups' lattices whose
-    // evaluations differ in cost, and a rate that rose to the costliest batch at once would shrink every batch after it.
-    private readonly SdfGpuWorkRate m_rate = new(priorSecondsPerUnit: (SdfMeshPathBake.NanosecondsPerTap * 1e-9), rise: SdfGpuWorkRate.Fall);
+    private readonly SdfGpuWorkRate m_rate = new(priorSecondsPerUnit: 4e-9 / SdfMeshPathBake.SampleSetupWork, rise: SdfGpuWorkRate.Fall);
 
     private bool m_disposed;
 
@@ -116,33 +114,45 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     }
 
     /// <inheritdoc/>
-    /// <remarks>Takes the bake's next batch for the tables' uploaded program, its field evaluations cut to the allowance
-    /// at the bake's measured rate (<see cref="SdfMeshPathBake.BatchTaps"/> for a held frame), and estimated at that rate.
-    /// With nothing queued the first lattice is taken whatever its evaluations, since a lattice is never split; while
-    /// work is queued a first lattice past what is left waits, priced so the service holds room for it.</remarks>
+    /// <remarks>Prices each lattice by its field work and dispatches consecutive sample windows when a whole
+    /// lattice would exceed the allowance.</remarks>
     public bool TryTake(SdfWorldTables tables, int uploadBytes, SdfGpuWorkAllowance allowance, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out object? job, out double estimatedSeconds) =>
         Take(allowance: allowance, estimatedSeconds: out estimatedSeconds, job: out job, owed: false, tables: tables);
     /// <inheritdoc/>
-    /// <remarks>Takes a batch of the lattices of groups that owe the frame alone
-    /// (<see cref="SdfMeshPathBake.TryTakeOwed"/>), cut and priced as <see cref="TryTake"/> cuts and prices one.</remarks>
+    /// <remarks>Takes the lattices of groups that owe the frame, priced as in <see cref="TryTake"/>.</remarks>
     public bool TryTakeOwed(SdfWorldTables tables, int uploadBytes, SdfGpuWorkAllowance allowance, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out object? job, out double estimatedSeconds) =>
         Take(allowance: allowance, estimatedSeconds: out estimatedSeconds, job: out job, owed: true, tables: tables);
 
     private bool Take(SdfWorldTables tables, SdfGpuWorkAllowance allowance, bool owed, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out object? job, out double estimatedSeconds) {
-        var mostTaps = allowance.UnitsWithin(most: SdfMeshPathBake.BatchTaps, rate: m_rate);
-        SdfMeshBakeBatch? batch;
-        long heldTaps;
-        var taken = (owed
-            ? m_bake.TryTakeOwed(batch: out batch, field: tables.BackgroundProgram, firstFits: allowance.Queued, heldTaps: out heldTaps, mostTaps: mostTaps)
-            : m_bake.TryTake(batch: out batch, field: tables.BackgroundProgram, firstFits: allowance.Queued, heldTaps: out heldTaps, mostTaps: mostTaps));
+        job = null;
+        estimatedSeconds = 0.0;
+        if (tables.BackgroundProgram is not { } field) { return false; }
 
-        if (!taken) {
-            job = null;
-            estimatedSeconds = m_rate.SecondsOf(units: heldTaps);
+        var mostWork = allowance.UnitsWithin(most: long.MaxValue, rate: m_rate);
+        var held = 0L;
+        if (TryResume(field, mostWork, allowance.Queued, owed, ref held) is { } window) {
+            job = window;
+            estimatedSeconds = m_rate.SecondsOf(window.Batch.GpuWork);
+            return true;
+        }
+        ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
+        if (pending is not null) {
+            estimatedSeconds = m_rate.SecondsOf(held);
             return false;
         }
-        job = batch!;
-        estimatedSeconds = m_rate.SecondsOf(units: batch!.Taps);
+        if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, out var heldWork)) {
+            estimatedSeconds = m_rate.SecondsOf(heldWork == 0 ? held : heldWork);
+            return false;
+        }
+        if (batch.SplitSampleWork == 0L) {
+            job = batch;
+            estimatedSeconds = m_rate.SecondsOf(batch.GpuWork);
+            return true;
+        }
+        pending = new Sampling(field, batch);
+        window = pending.Take(mostWork);
+        job = window;
+        estimatedSeconds = m_rate.SecondsOf(window.Batch.GpuWork);
         return true;
     }
     /// <inheritdoc/>
@@ -150,7 +160,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// the mask dispatch, one workgroup a lattice, then the bake dispatch, one invocation a sample, and the samples'
     /// copy back.</remarks>
     public void Record(object job, in SdfGpuWorkRecording recording) {
-        var batch = ((SdfMeshBakeBatch)job);
+        var batch = DispatchOf(job);
         var program = m_tables.BackgroundProgram!;
         var index = recording.Slot;
         var slot = m_slots[index];
@@ -223,7 +233,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             sourceAccessMask: GpuAccess.ShaderRead, sourceStageMask: GpuStage.ComputeShader,
             destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
         Bind(commandBuffer: commandBuffer, pass: slot.MaskSet, pipeline: mask, recorder: recorder, world: world);
-        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: SdfWorldPackage.MeshBakeBatch, groupCountY: 1, groupCountZ: 1);
+        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: (uint)batch.Lattices.Length, groupCountY: 1, groupCountZ: 1);
         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
             sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
             destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
@@ -247,56 +257,68 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// releases the slot as soon as they are copied, and decodes the batch there, each lattice's answer queued on the
     /// bake's pool ahead of its stages; a batch whose samples could not be read goes back to its groups.</remarks>
     public void Complete(object job, SdfGpuWorkReadback readback) {
-        var batch = ((SdfMeshBakeBatch)job);
-
-        if (readback.GpuSeconds is { } seconds) { m_rate.Observe(seconds: seconds, units: batch.Taps); }
-        Readers.Enqueue(item: () => Read(batch: batch, readback: readback));
+        if (readback.GpuSeconds is { } seconds) {
+            m_rate.Observe(DispatchOf(job).GpuWork, seconds, readback.EstimatedSeconds);
+        }
+        Readers.Enqueue(item: () => Read(job, readback));
     }
 
     // The readers that copy completed batches out of their slots, at most one a slot, on the host's pool: a slot frees as
     // soon as its fence signals and a reader copies it, while every bake worker is busy contouring.
     private static readonly BoundedWorkQueue<Action> Readers = new(concurrency: SdfGpuWork.SlotCount, run: static read => read());
 
-    private void Read(SdfMeshBakeBatch batch, SdfGpuWorkReadback readback) {
+    private void Read(object job, SdfGpuWorkReadback readback) {
+        var batch = DispatchOf(job);
+        var window = job as BakeWindow;
         SdfMeshPathBake.AnsweredSamples? samples = null;
-        var capture = TakeCapture(batch: batch);
 
         try {
-            if (capture is not null) {
-                var device = new byte[readback.Length];
-
-                readback.Read(destination: device);
-                FinishCapture(batch: batch, capture: capture, samples: device);
-                capture = null;
-            }
             // The copy is native storage from the bake's allocator inside the readback reservation the batch's take
             // granted it (SdfMeshPathBake.ReadbackBytes), so it never waits for room; its answers read it in place.
             try {
-                samples = m_bake.CopySamples(batch: batch, fill: static (destination, source) => source.Read(destination: destination), length: readback.Length, state: readback);
+                if (TakeCapture(batch: batch) is { } capture) {
+                    using (capture) {
+                        var device = new byte[readback.Length];
+                        readback.Read(destination: device);
+                        FinishCapture(batch: batch, capture: capture, samples: device);
+                    }
+                }
+                if (window is null) {
+                    samples = m_bake.CopySamples(batch: batch, fill: static (destination, source) => source.Read(destination: destination), length: readback.Length, state: readback);
+                } else {
+                    window.Owner.Answer(m_bake, batch.Lattices[0], readback);
+                }
+            } catch {
+                window?.Owner.Cancel(m_bake, sampled: true);
+                throw;
             } finally {
+                if (window is not null) { window.Owner.Busy = false; }
                 readback.Release();
             }
-            m_bake.Complete(batch: batch, samples: samples);
+            if (samples is not null) { m_bake.Complete(batch: batch, samples: samples); }
         } catch (Exception exception) {
-            // The batch's unanswered lattices go back to their groups, which dispatch them again.
-            m_bake.Abandon(batch: batch, sampled: true);
+            if (window is null) { m_bake.Abandon(batch: batch, sampled: true); }
             SdfMeshBakeReport.WorkFailed(exception: exception);
         } finally {
-            capture?.Dispose();
             samples?.Release();
             SdfMeshPathBake.Progressed();
         }
     }
     /// <inheritdoc/>
     public void Abandon(object job) {
-        AbandonCapture(batch: ((SdfMeshBakeBatch)job));
-        m_bake.Abandon(batch: ((SdfMeshBakeBatch)job));
+        var batch = DispatchOf(job);
+        AbandonCapture(batch: batch);
+        if (job is BakeWindow window) { window.Owner.Busy = false; }
+        else { m_bake.Abandon(batch: batch); }
     }
     /// <inheritdoc/>
     public GpuQueueCategory Category => GpuQueueCategory.Bake;
 
     /// <inheritdoc/>
-    public string Describe(object job) => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"bake-batch samples={((SdfMeshBakeBatch)job).Samples} input-rows={((SdfMeshBakeBatch)job).InputRows}");
+    public string Describe(object job) {
+        var batch = DispatchOf(job);
+        return FormattableString.Invariant($"bake-batch samples={batch.Samples} field-work={batch.GpuWork} input-rows={batch.InputRows}");
+    }
 
     /// <inheritdoc/>
     /// <remarks>Each slot's pass block and the frame block (host-visible) and the counters (device-local).</remarks>
@@ -314,6 +336,8 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     public void Dispose() {
         if (m_disposed) { return; }
         m_disposed = true;
+        m_owedSampling?.Cancel(m_bake, sampled: m_owedSampling.HasSamples);
+        m_backgroundSampling?.Cancel(m_bake, sampled: m_backgroundSampling.HasSamples);
         foreach (var slot in m_slots) { slot.Block.Dispose(); }
         m_counters.Dispose();
         m_frameBlock.Dispose();

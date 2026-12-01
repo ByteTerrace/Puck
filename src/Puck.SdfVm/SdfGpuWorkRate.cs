@@ -90,10 +90,15 @@ public sealed class SdfGpuWorkRate {
     /// <summary>Folds a completed job's measured GPU time into the rate.</summary>
     /// <param name="units">The job's units; a job of none measures nothing.</param>
     /// <param name="seconds">The job's measured GPU time, in seconds.</param>
-    public void Observe(long units, double seconds) {
+    /// <param name="estimate">The submitted estimate, or infinity to keep the normal decay. A job that took more
+    /// than twice both its submitted and current estimates restarts the fit at that reading.</param>
+    public void Observe(long units, double seconds, double estimate = double.PositiveInfinity) {
         if ((units <= 0) || !(seconds > 0.0) || !double.IsFinite(d: seconds)) { return; }
         lock (m_gate) {
             if (m_rise < 1.0) {
+                if (seconds > 2.0 * Math.Max(estimate, m_fixed + units * m_perUnit)) {
+                    m_fit = new(keep: m_fit.Keep);
+                }
                 Fit(units: units, seconds: seconds);
                 return;
             }

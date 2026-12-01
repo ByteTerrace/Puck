@@ -11,7 +11,7 @@ namespace Puck.SdfVm;
 /// <see cref="Seconds"/>. A client prices its job through <see cref="UnitsWithin"/> or <see cref="Admits"/> before it takes
 /// anything, since a job once taken cannot always be handed back unchanged (a probe query handed back is cancelled). With
 /// nothing queued and room in the frame the job is admitted whatever its price, cut to the allowance as far as its units
-/// allow, so a unit costlier than the whole allowance (a bake lattice, which is never split) still runs, alone; a frame
+/// allow, so a unit costlier than the whole allowance still runs alone. A frame
 /// over its period leaves no such room until the share has paid for the job (<see cref="SdfGpuWorkBudget.Hold"/>), which
 /// then runs alone as with room. The service counts a job
 /// that breaks the invariant (<see cref="SdfGpuWork.Describe"/>'s <c>over-deadline</c>).</para>

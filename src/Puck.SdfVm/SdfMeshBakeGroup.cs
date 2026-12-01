@@ -31,6 +31,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
 
     /// <summary>Gets whether the group is the program's segments no instance owns.</summary>
     public bool IsWorld => (Selector == WorldSelector);
+    internal int FieldInstructions { get; private set; }
 
     /// <summary>Gets the slot a dynamic group rides.</summary>
     public int Slot { get; private set; } = selector;
@@ -159,6 +160,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
 
         SampledSnapshots = planned.SampledSnapshots;
         Displacement = planned.Displacement;
+        FieldInstructions = planned.FieldInstructions;
     }
 
     /// <summary>Gets or sets the low corner of the group's box: its members' bounds when planned, then what the bake's
@@ -578,6 +580,14 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     // taken from the program it was planned from. The tier is asked of the planner here, with the box and members set,
     // and held to the rungs that change the mesh; every sealed geometry holds one.
     private void Seal(SdfProgram program, Func<SdfMeshBakeGroup, int>? tier, IReadOnlyList<DynamicTransform> transforms) {
+        FieldInstructions = IsWorld ? program.WorldInstructionCount : program.SlotInstructionCount(Selector);
+        if (!IsWorld && Selector < 0) {
+            foreach (var index in m_instances) {
+                var instance = program.Instances[index];
+                FieldInstructions += instance.End - instance.First;
+            }
+        }
+
         // Counted before AppendOperands keeps the operands' poses: an operand is never a skin member.
         var members = (Dynamic ? Geometry.Poses.Keys.Count(slot => (slot != Slot)) : 0);
 
