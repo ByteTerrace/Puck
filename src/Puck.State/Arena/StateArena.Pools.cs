@@ -591,23 +591,7 @@ public sealed partial class StateArena {
     }
 
     private bool PoolSlotOccupied(int poolOrdinal, int slot) => BitWords.Contains(index: slot, words: m_poolOccupancy[poolOrdinal]);
-    private int FirstFreePoolSlot(StatePoolDescriptor pool) {
-        var occupancy = m_poolOccupancy[pool.Ordinal];
-
-        for (var word = 0; (word < occupancy.Length); word++) {
-            var free = ~occupancy[word];
-
-            if (free == 0UL) {
-                continue;
-            }
-            var slot = ((word << 6) + System.Numerics.BitOperations.TrailingZeroCount(value: free));
-
-            if (slot < pool.Capacity) {
-                return slot;
-            }
-        }
-        return -1;
-    }
+    private int FirstFreePoolSlot(StatePoolDescriptor pool) => BitWords.NextAbsent(end: pool.Capacity, from: 0, words: m_poolOccupancy[pool.Ordinal]);
     // Fixed slot positions need no row reindex. Only the presence column changes the occupancy cache,
     // including when ordinary scopes or retained turns restore that column.
     private void InsertPoolCell(int rowOrdinal, int position, CellKey key, CellValue value) {
@@ -625,23 +609,5 @@ public sealed partial class StateArena {
         WriteNumber(column: ArenaColumn.MemberCount, index: rowOrdinal, value: (m_memberCounts[rowOrdinal] - 1));
         RecomputeMembership(rowOrdinal: rowOrdinal);
     }
-    private int NextOccupiedPoolSlot(int poolOrdinal, int start) {
-        var occupancy = m_poolOccupancy[poolOrdinal];
-        var word = (start >> 6);
-
-        if (word >= occupancy.Length) {
-            return -1;
-        }
-        var occupied = occupancy[word] & (ulong.MaxValue << (start & 63));
-
-        while (true) {
-            if (occupied != 0UL) {
-                return ((word << 6) + System.Numerics.BitOperations.TrailingZeroCount(value: occupied));
-            }
-            if (++word >= occupancy.Length) {
-                return -1;
-            }
-            occupied = occupancy[word];
-        }
-    }
+    private int NextOccupiedPoolSlot(int poolOrdinal, int start) => BitWords.NextMember(from: start, words: m_poolOccupancy[poolOrdinal]);
 }
