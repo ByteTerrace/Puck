@@ -34,7 +34,8 @@ function celPaint(base, style) = base with {
       combined: style.combined,
       restore: style.restore,
       bleed: style.bleed,
-      form: style.form
+      form: style.form,
+      bands: style.bands
     )
   ]
 }
@@ -53,6 +54,7 @@ let celStyle = {
   restore: 0.6
   bleed: 0.3
   form: 0.35
+  bands: 1
   ink: standardInk
 }
 
@@ -65,6 +67,7 @@ let celHardStyle = {
   restore: 0.5
   bleed: 0.2
   form: 0
+  bands: 1
   ink: boldInk
 }
 

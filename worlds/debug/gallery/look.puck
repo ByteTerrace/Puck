@@ -213,7 +213,6 @@ let lookTree = {
     }
   }
   soft: 0.85
-  twist: 0.2
 }
 // The level-1 branches' magic barrier (architecture.puck's filmArch): `colors`, its rainbow, outermost first (the
 // rentals' key takes its violet); `tints`, the nested sheets' glass, outermost first, each a pale hue so the sheets'

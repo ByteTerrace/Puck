@@ -69,6 +69,18 @@ function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight
   barkFurrow(furrow, age, p, flareHeight)
 )
 
+// The hollows between `count` flutes round the vertical axis of the draw's frame at point `p`: 1 midway between two
+// flutes, falling to 0 a third of the way to a crest. The first flute stands at `bearing` degrees (polarPoint's sense)
+// at `span[0]` metres up and turns `turn` degrees by `span[1]`; outside that span, and more than half a metre beyond
+// `reach` (the flutes' outer radius at each end of the span), nothing is a hollow, so a root or limb painted alike takes
+// none. Read from where the flutes run rather than from the mesh's curvature, which is constant across each triangle.
+// No flutes (`count` 0) is no hollow.
+function barkFlute(p, count, bearing, turn, span, reach) = smoothstep(
+  -0.65,
+  -1,
+  cos(count * (atan2(p.z, p.x) - (bearing + turn * saturate((p.y - span.x) / (span.y - span.x))) * 0.0174532925))
+) * (1 - smoothstep(0, 0.5, length([p.x, p.z]) - mix(reach.x, reach.y, saturate((p.y - span.x) / (span.y - span.x))))) *
+  shadeStep(p.y, span.x, 0.2) * (1 - shadeStep(p.y, span.y, 0.2))
 // The bark's colour, answering the form it grows on:
 // - ridges of the row's own colour in broad tones, split by furrows of `under`, deep and wide where the stem is old and
 //   opening over the flare, fading to smooth young bark on thin stems (barkAge);
@@ -76,9 +88,14 @@ function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight
 // - bleached toward `crest` on faces that look up, darkened by rain streaks running down the grain and on undersides;
 // - `lichen` in colonies on the ridges (`lichenCover`), `moss` in the furrows, on faces that look up and toward the foot
 //   (`mossHeight`), as much as `mossCover`.
+// Where the form itself carries the ridges as flutes round the draw's vertical axis (barkFlute), `under` paints their
+// hollows, and `splits` (0 to 1) is how dark the pattern's own furrows draw, so they can sit as faint splits on the
+// ridges' faces.
 // `toon` 1 draws it flat for an inked style: two tones, hard edges, and `ink` lines along every furrow's lip. Fine detail
 // fades to its mean as it shrinks under a few pixels, so the bark never shimmers far off.
-shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, ink = [
+shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, splits = 1, fluteCount = 0, fluteBearing = 0, fluteTurn = 0, fluteSpan = [
+  0, 1
+], fluteReach = [0, 0], ink = [
   0.08, 0.055, 0.045
 ], structural toon = 0) {
   surface {
@@ -91,7 +108,8 @@ shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 
     let ridges = min(barkRidges(q, seed, barkFurrow(furrow, age, p, flareHeight)), 1 - wrinkle)
     let ridge = mix(0.8, ridges, fade * mix(0.2, 1, age))
     let edge = max(0.06, 2 * surface.footprint / size.y)
-    let face = toon ? shadeStep(ridge, 0.42, edge) : smoothstep(0.08, 0.3, ridge)
+    let face = (toon ? shadeStep(ridge, 0.42, edge) : mix(1, smoothstep(0.08, 0.3, ridge), splits)) *
+      (1 - barkFlute(p, fluteCount, fluteBearing, fluteTurn, fluteSpan, fluteReach))
     let broad = lattice(q * [0.12, 0.3, 0.3] + 11, seed + uint(1))
     let tone = toon ? mix(0.9, 1.1, shadeStep(broad, 0.1, 0.05)) : mix(0.84, 1.16, 0.5 + 0.5 * broad)
     let up = max(surface.normal.y, 0)
@@ -116,8 +134,9 @@ shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 
 // A palette row of bark: colour `color`, its furrows `under`, its weathered crust `crest`, lichen and moss, the grain
 // running along `frame` (the turn whose local +X runs along the stem, twisting `twist` radians a metre) in ridges `size`
 // [along, across, across] metres, `depth` deep where the bark is old, its furrows `furrow` of a ridge's width. Its relief raises the ridges over their furrows in
-// the shading normal, from the same pattern barkFace colours; the rest of its parameters are barkFace's.
-function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth = 0.05, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, toon = 0, ink = [
+// the shading normal, from the same pattern barkFace colours. `flutes` is barkFlute's `count`, `bearing`, `turn`, `span`
+// and `reach` as one record (limbs.puck's braidFlutes); the rest of its parameters are barkFace's.
+function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth = 0.05, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, splits = 1, flutes = { count: 0, bearing: 0, turn: 0, span [0, 1], reach [0, 0] }, toon = 0, ink = [
   0.08, 0.055, 0.045
 ]) = {
   color: color
@@ -140,6 +159,12 @@ function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth
       youngCurvature: youngCurvature,
       ageHeight: ageHeight,
       flareHeight: flareHeight,
+      splits: splits,
+      fluteCount: flutes.count,
+      fluteBearing: flutes.bearing,
+      fluteTurn: flutes.turn,
+      fluteSpan: flutes.span,
+      fluteReach: flutes.reach,
       ink: ink,
       toon: toon
     ),
