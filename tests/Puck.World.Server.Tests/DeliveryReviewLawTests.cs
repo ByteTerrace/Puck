@@ -367,6 +367,44 @@ public sealed class DeliveryReviewLawTests {
         Assert.Null(hold.Projection!.Observations);
     }
 
+    // A first document composed off the tick from that tick's image is the document a composition on the tick sends,
+    // byte for byte, and the deltas after it rebuild what the authority holds, so the client cannot tell which it got.
+    [Fact]
+    public void AWholeComposedOffTheTickIsTheWholeComposedOnItAndItsDeltasFollow() {
+        using var fixture = Fixtures.FreshServer(Document(tier: WorldDisclosureTier.Presentation));
+        var onTick = new WorldProjectionFeed(Principal.Seat(1));
+        var offTick = new WorldProjectionFeed(Principal.Seat(1));
+        var onCursor = new WorldDeliveryCursor();
+        var offCursor = new WorldDeliveryCursor();
+        var onView = View(fixture, new WorldDisclosureImages(), WorldDisclosureTier.Presentation);
+        var offView = View(fixture, new WorldDisclosureImages(), WorldDisclosureTier.Presentation);
+        var hold = new WorldProjectionHold();
+
+        var pending = offTick.TryBeginWhole(offView, offCursor);
+        Assert.NotNull(pending);
+        Assert.True(offTick.Pending);
+        // The authority moves on while the pool thread composes: the pending document still describes its own tick.
+        var expected = onTick.Compose(onView, onCursor);
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "hand", "pub", 9, WorldDocumentWriteKind.Set));
+        fixture.Step();
+        Assert.True(SpinWait.SpinUntil(() => pending!.IsCompleted, TimeSpan.FromSeconds(10)));
+        var adopted = offTick.Adopt(pending!);
+        Assert.Equal(WorldProjectionDeliveryKind.Document, adopted.Kind);
+        Assert.Equal(expected.Payload.ToArray(), adopted.Payload.ToArray());
+        Assert.True(hold.TryHold(adopted.Payload, out _, out var reason), reason);
+        Assert.Equal(WorldProjectionParts.None, hold.Audit());
+        // What moved since the image's tick follows as a delta, and both feeds agree on it.
+        var catchUp = offTick.Compose(offView, offCursor);
+        var onCatchUp = onTick.Compose(onView, onCursor);
+        Assert.Equal(WorldProjectionDeliveryKind.Delta, catchUp.Kind);
+        Assert.Equal(onCatchUp.Payload.ToArray(), catchUp.Payload.ToArray());
+        Assert.True(hold.TryApply(catchUp.Payload, out _, out _, out _, out var refusal), refusal);
+        Assert.Equal(WorldProjectionParts.None, hold.Audit());
+        Assert.Null(offTick.Verify(offView));
+        Assert.Equal(WorldProjection.SerializeCompact(offTick.Held!), WorldProjection.SerializeCompact(hold.Projection!));
+        Assert.Equal(9L, Assert.Single(hold.Projection!.Observations!).Cells.Single(cell => cell.Key == "pub").Value);
+    }
+
     [Fact]
     public void ReclaimingAnObsoleteImageCannotTurnAHiddenOnlyInstallIntoAPresentationDelivery() {
         using var fixture = Fixtures.FreshServer(Document(tier: WorldDisclosureTier.Presentation));

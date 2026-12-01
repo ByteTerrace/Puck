@@ -116,15 +116,24 @@ public sealed partial class WorldMachineHost {
         }
     }
     /// <inheritdoc/>
-    public IReadOnlyList<KeyValuePair<string, ulong>> CaptureDigests(IReadOnlySet<string>? withheld) {
-        var digests = new List<KeyValuePair<string, ulong>>(capacity: m_instances.Count);
+    public Func<IReadOnlyList<KeyValuePair<string, ulong>>> BeginCaptureDigests(IReadOnlySet<string>? withheld) {
+        var captures = new List<(string Name, Func<byte[]> Capture)>(capacity: m_instances.Count);
 
         foreach (var (name, instance) in m_instances.OrderBy(keySelector: static pair => pair.Key, comparer: StringComparer.Ordinal)) {
             if ((withheld?.Contains(item: name) != true) && (instance.Lease is MachineLease.Running { Runtime: IMachineCheckpointRuntime runtime })) {
-                digests.Add(item: new(key: name, value: WorldMachineRelay.Digest(runtimeState: runtime.CaptureCheckpoint())));
+                captures.Add(item: (name, runtime.BeginCaptureCheckpoint()));
             }
         }
 
-        return digests;
+        // Each capture is ordered behind the work its runtime accepted before this call; waiting for them and hashing run
+        // on whichever thread asks.
+        return () => {
+            var digests = new KeyValuePair<string, ulong>[captures.Count];
+
+            for (var index = 0; (index < digests.Length); index++) {
+                digests[index] = new(key: captures[index].Name, value: WorldMachineRelay.Digest(runtimeState: captures[index].Capture()));
+            }
+            return digests;
+        };
     }
 }

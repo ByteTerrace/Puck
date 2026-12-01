@@ -9,13 +9,10 @@ public sealed partial class WorldPersistence {
         var time = new ArenaTime(Tick: server.LastCompletedTick, EngineTick: server.LastCompletedEngineTicks,
             TicksPerSecond: definition.SimulationRateHz, Dynamics: definition.Dynamics);
 
-        if (!StateArena.TryCreate(catalog: definition.StateCatalog, section: definition.StateRaw,
-            options: WorldSlotLanes.Options(definition: definition), time: in time, arena: out var candidate, reason: out var reason)) {
-            throw new InvalidOperationException(message: $"the checkpoint's arena cannot be constructed: {reason}");
-        }
-        candidate.RestoreSnapshot(snapshot: server.Arena);
+        var candidate = WorldStateReader.Restore(definition: definition, snapshot: server.Arena, time: in time);
+
         candidate.ConfigureUndo(plans: compilation.Groups.Where(predicate: group => (group.Undo is not null)).Select(selector: group => group.Undo!).ToArray());
-        if (!candidate.TryRestoreKeys(names: server.Arena.Keys, reason: out reason) ||
+        if (!candidate.TryRestoreKeys(names: server.Arena.Keys, reason: out var reason) ||
             !candidate.ValidateUndoSnapshot((server.Undo ?? new ArenaUndoSnapshot(Groups: [])), out reason)) {
             throw new InvalidOperationException(message: $"the checkpoint's retained turns do not validate: {reason}");
         }

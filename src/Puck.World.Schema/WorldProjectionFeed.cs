@@ -72,9 +72,11 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     private const string SpacesMember = "spaces";
 
     private readonly WorldClockAnchorLedger m_anchors = new(seeds: seeds);
-    private readonly WorldProjectionDigest m_digest = new();
+    // Replaced by the one a pending composition sealed with when it is adopted, so no two threads ever digest with one.
+    private WorldProjectionDigest m_digest = new();
 
     private WorldProjectionDocument? m_held;
+    private WorldProjectionPending? m_pending;
     private Puck.Abstractions.Sha256Digest? m_recipientIdentity;
     private ContentPin? m_recipientFrame;
     // What the last whole composition was composed under, which a value composition requires to stand: the arena, the
@@ -109,7 +111,10 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     /// <returns>The delivery owed.</returns>
     /// <exception cref="WorldDisclosureException">The projection refuses for this recipient
     /// (<see cref="WorldProjection.Compose"/>).</exception>
+    /// <exception cref="InvalidOperationException">A first delivery is pending (<see cref="TryBeginWhole"/>) and has not
+    /// been adopted.</exception>
     public WorldProjectionDelivery Compose(WorldRecipientView view, WorldDeliveryCursor cursor) {
+        if (m_pending is not null) { throw new InvalidOperationException(message: "a first delivery is still being composed; adopt it first"); }
         var walked = WorldDocumentWalker.MembersVisited;
         var allocated = GC.GetAllocatedBytesForCurrentThread();
 
@@ -138,13 +143,103 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         return ComposeWhole(view: view, cursor: cursor, identity: identity, frame: frame);
     }
 
+    /// <summary>Begins the recipient's first delivery, the whole projection, off the thread that steps its world. On that
+    /// thread it takes what the projection is composed from at this tick: an image of the arena
+    /// (<see cref="StateArena.CaptureSnapshot"/>), the document, the clocks, the recipient's pinned admission, the
+    /// anchors its timeline carries, and what a later value composition is checked against; it records the delivery on
+    /// the cursor. A pool thread then restores the image into a detached copy of the document
+    /// (<see cref="WorldStateReader.Detach"/>), composes the projection through it, records each row's digest and seals
+    /// and serializes it. The feed holds nothing until <see cref="Adopt"/> takes the result on the stepping thread; the
+    /// composition after that reads every row the journal names as moved since this tick, so what changed while the
+    /// projection was composed follows it as a delta.</summary>
+    /// <param name="view">The recipient's view.</param>
+    /// <param name="cursor">The recipient's delivery cursor.</param>
+    /// <returns>The pending composition, or <see langword="null"/> when this delivery is not a first one taken this way:
+    /// the feed holds a projection or a composition is pending, the view observes nothing, or a journal scope is open
+    /// (<see cref="Compose(WorldRecipientView, WorldDeliveryCursor)"/> composes it now).</returns>
+    public WorldProjectionPending? TryBeginWhole(WorldRecipientView view, WorldDeliveryCursor cursor) {
+        if ((m_held is not null) || (m_pending is not null)) { return null; }
+        using (view.Admit()) {
+            var arena = view.Arena;
+            if (!view.Observes || (arena.Journal.Scopes != 0)) { return null; }
+            var images = view.Images;
+            var identity = images.DefinitionIdentity(view);
+            var frame = images.FrameIdentity(view);
+            var source = view.Source;
+            var time = view.Time;
+            var recipientView = (Recipient: view.Recipient, view.Unrestricted, view.Ceiling, view.Authority);
+            WorldProjectionWork.Count(kind: WorldProjectionWork.WholeCompositions);
+            var snapshot = arena.CaptureSnapshot();
+            // The ledger is the stepping thread's: the timeline it carries is composed here, at the image's tick.
+            var timeline = WorldProjection.ComposeTimeline(definition: source, anchors: m_anchors, arena: arena, time: in time);
+            m_anchors.Retain(timeline?.Clocks ?? []);
+            m_recipientIdentity = identity;
+            _ = RecordBasis(view: view, frame: frame);
+            var revision = DeliveredWhole(view: view, cursor: cursor);
+            var ledger = WorldProjectionWork.Current;
+
+            return m_pending = new WorldProjectionPending(Task.Run(function: () => {
+                using var attributed = WorldProjectionWork.Attribute(work: ledger);
+                var walked = WorldDocumentWalker.MembersVisited;
+                var allocated = GC.GetAllocatedBytesForCurrentThread();
+
+                try {
+                    var (document, image) = WorldStateReader.Detach(definition: source, snapshot: snapshot, time: in time);
+                    var detached = new WorldRecipientView(() => document, () => image, recipientView.Recipient, recipientView.Ceiling,
+                        static () => true, new WorldDisclosureImages(), recipientView.Authority, () => time, () => recipientView.Unrestricted);
+                    var projection = detached.Project()!;
+                    var (digests, observedAt) = RecordRows(view: detached, observations: projection.Observations);
+                    var check = new WorldProjectionDigest();
+
+                    projection = Sealed(check, projection with { Provenance = projection.Provenance with { Revision = revision }, Timeline = timeline });
+                    return new WorldProjectionPending.Composed(projection, WorldProjection.SerializeCompact(projection), digests, observedAt, check);
+                } finally {
+                    WorldProjectionWork.Count(amount: (WorldDocumentWalker.MembersVisited - walked), kind: WorldProjectionWork.WalkedMembers);
+                    WorldProjectionWork.Count(amount: (GC.GetAllocatedBytesForCurrentThread() - allocated), kind: WorldProjectionWork.ComposedBytes);
+                }
+            }));
+        }
+    }
+    /// <summary>Takes a first delivery <see cref="TryBeginWhole"/> composed, once it is complete, on the thread that steps
+    /// the recipient's world: the feed holds it from here.</summary>
+    /// <param name="pending">The pending composition, which must be complete.</param>
+    /// <returns>The delivery owed: the whole projection.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="pending"/> is not this feed's pending composition
+    /// (<see cref="Release"/> forgot it), or it is not complete; or the composition failed as
+    /// <see cref="Compose(WorldRecipientView, WorldDeliveryCursor)"/> fails.</exception>
+    /// <exception cref="WorldDisclosureException">The projection refuses for this recipient.</exception>
+    public WorldProjectionDelivery Adopt(WorldProjectionPending pending) {
+        ArgumentNullException.ThrowIfNull(argument: pending);
+        if (!ReferenceEquals(objA: pending, objB: m_pending) || !pending.IsCompleted) {
+            throw new InvalidOperationException(message: "only this feed's completed pending composition is adopted");
+        }
+        m_pending = null;
+        var composed = pending.Result;
+
+        m_rowDigests = composed.Digests;
+        m_observedAt = composed.ObservedAt;
+        m_digest = composed.Check;
+        return Whole(composed.Projection, composed.Payload);
+    }
+    /// <summary>Gets whether a first delivery is being composed off the stepping thread (<see cref="TryBeginWhole"/>):
+    /// until it is adopted the feed holds nothing and composes nothing.</summary>
+    public bool Pending => (m_pending is not null);
+
     // Composes the recipient's whole projection from the whole document and diffs it against what the recipient holds:
     // its first delivery, and every one whose frame, audience, arena, layout or referenced rows moved.
     private WorldProjectionDelivery ComposeWhole(WorldRecipientView view, WorldDeliveryCursor cursor, Puck.Abstractions.Sha256Digest identity, ContentPin frame) {
         WorldProjectionWork.Count(kind: WorldProjectionWork.WholeCompositions);
         var projection = view.Project(m_anchors, m_held?.Provenance.Revision ?? 0)!;
         m_recipientIdentity = identity;
-        RecordBasis(view: view, frame: frame, observations: projection.Observations);
+        if (RecordBasis(view: view, frame: frame)) {
+            (m_rowDigests, m_observedAt) = RecordRows(view: view, observations: projection.Observations);
+        }
+        if (m_held is null) {
+            // Nothing held to diff against: the recipient is owed the whole projection.
+            var first = Sealed(projection with { Provenance = projection.Provenance with { Revision = DeliveredWhole(view: view, cursor: cursor) } });
+            m_anchors.Retain(first.Timeline?.Clocks ?? []);
+            return Whole(first, WorldProjection.SerializeCompact(first));
+        }
         var payload = WorldProjection.SerializeCompact(projection);
         var tree = WorldProjectionDelta.Tree(payload);
         tree.Remove(ObservationsMember, out var nextObservations);
@@ -166,10 +261,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
             m_cursorWhole = true;
             return WorldProjectionDelivery.Nothing;
         }
-        cursor.Delivered(view);
-        m_undelivered.Clear();
-        m_cursorWhole = false;
-        projection = Sealed(projection with { Provenance = projection.Provenance with { Revision = checked((int)cursor.Sequence) } });
+        projection = Sealed(projection with { Provenance = projection.Provenance with { Revision = DeliveredWhole(view: view, cursor: cursor) } });
         m_anchors.Retain(projection.Timeline?.Clocks ?? []);
         if (delta is null || (observationsChanged && stateDelta is null)) {
             return Whole(projection, WorldProjection.SerializeCompact(projection));
@@ -186,41 +278,58 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     // whole composition asks for it, so no tree is kept between deliveries.
     private static JsonObject HeldTree(WorldProjectionDocument held) => WorldProjectionDelta.Tree(WorldProjection.SerializeCompact(held));
 
-    // Records what a whole composition was composed under, so that a later value composition can tell it still stands,
-    // and every row's digest and observation index as the composition read them.
-    private void RecordBasis(WorldRecipientView view, ContentPin frame, IReadOnlyList<WorldObservedRow>? observations) {
+    // Records a whole delivery on the cursor and the feed, and answers the revision the delivered projection carries.
+    private int DeliveredWhole(WorldRecipientView view, WorldDeliveryCursor cursor) {
+        cursor.Delivered(view);
+        m_undelivered.Clear();
+        m_cursorWhole = false;
+        return checked((int)cursor.Sequence);
+    }
+
+    // Records what a whole composition was composed under, so that a later value composition can tell it still stands:
+    // false when a journal scope is open, which no value composition follows, so no row is recorded either.
+    private bool RecordBasis(WorldRecipientView view, ContentPin frame) {
         m_recipientFrame = frame;
         var arena = view.Arena;
         if (arena.Journal.Scopes != 0) {
             // A composition inside an open scope reads a store a rewind may take back: no value composition follows it.
             m_heldArena = null;
             m_heldAudienceKey = null;
-            return;
+            return false;
         }
         var source = view.Source;
-        var images = view.Images;
-        var audience = images.Audience(view);
         m_heldArena = arena;
         m_heldSource = source;
-        m_heldAudienceKey = audience.Text;
+        m_heldAudienceKey = view.Images.Audience(view).Text;
         m_heldDisclosureRevision = arena.DisclosureRevision;
         m_movesRead = arena.MoveSequence;
         RecordReferences(view: view, source: source);
+        return true;
+    }
+    // Every authored row's digest and observation index as a whole composition through the view read them. Reads the
+    // view alone, so a composition of a detached view (TryBeginWhole) records its rows off the thread that steps the
+    // world; a row image's digest is a digest of its content, the same through either view.
+    private static (Puck.Abstractions.Sha256Digest[] Digests, int[] ObservedAt) RecordRows(WorldRecipientView view, IReadOnlyList<WorldObservedRow>? observations) {
+        var source = view.Source;
+        var arena = view.Arena;
+        var images = view.Images;
+        var audience = images.Audience(view);
         var count = source.AuthoredState.Count;
-        m_rowDigests = new Puck.Abstractions.Sha256Digest[count];
-        m_observedAt = new int[count];
+        var digests = new Puck.Abstractions.Sha256Digest[count];
+        var observedAt = new int[count];
         var presented = images.Presented(source);
         var next = 0;
         for (var row = 0; row < count; row++) {
-            m_observedAt[row] = -1;
+            observedAt[row] = -1;
             if (!view.ObservesRow(row, presented)) { continue; }
-            m_rowDigests[row] = images.RowDigest(audience, row);
+            digests[row] = images.RowDigest(audience, row);
             // The composition's observations are in row order, each a row ObservesRow admits whose image observes.
             if ((observations is not null) && (next < observations.Count) &&
                 string.Equals(observations[next].Name, arena.Rows[row].Name.Value, StringComparison.Ordinal)) {
-                m_observedAt[row] = next++;
+                observedAt[row] = next++;
             }
         }
+        return (digests, observedAt);
     }
     private void RecordReferences(WorldRecipientView view, WorldDefinition source) {
         var arena = view.Arena;
@@ -748,6 +857,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     public void Release() {
         m_anchors.Release();
         m_held = null;
+        m_pending = null;
         m_recipientIdentity = null;
         m_recipientFrame = null;
         m_heldArena = null;
@@ -767,8 +877,9 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
 
     // The projection with the check of its own parts in its provenance: what every delivery's recipient compares what it
     // holds against once the delivery applies. Every projection the feed holds or delivers passes here.
-    private WorldProjectionDocument Sealed(WorldProjectionDocument projection) =>
-        projection with { Provenance = (projection.Provenance with { Check = m_digest.Of(projection) }) };
+    private WorldProjectionDocument Sealed(WorldProjectionDocument projection) => Sealed(m_digest, projection);
+    private static WorldProjectionDocument Sealed(WorldProjectionDigest digest, WorldProjectionDocument projection) =>
+        projection with { Provenance = (projection.Provenance with { Check = digest.Of(projection) }) };
 
     private WorldProjectionDelivery Partial(WorldProjectionDocument projection, JsonObject delta, bool valuesOnly) =>
         Partial(projection: projection, payload: CanonicalJsonDocument.SerializeCompact(node: delta), valuesOnly: valuesOnly, timelineOnly: WorldProjectionDelta.IsTimelineOnly(delta: delta));
@@ -802,4 +913,24 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
             ValuesOnly: false
         );
     }
+}
+/// <summary>A recipient's first delivery while a pool thread composes it from an image of the tick it was asked at
+/// (<see cref="WorldProjectionFeed.TryBeginWhole"/>); <see cref="WorldProjectionFeed.Adopt"/> takes it once
+/// <see cref="IsCompleted"/>.</summary>
+public sealed class WorldProjectionPending {
+    internal sealed record Composed(WorldProjectionDocument Projection, byte[] Payload, Puck.Abstractions.Sha256Digest[] Digests, int[] ObservedAt,
+        WorldProjectionDigest Check);
+
+    private readonly Task<Composed> m_task;
+
+    internal WorldProjectionPending(Task<Composed> task) {
+        m_task = task;
+        // A composition its feed released is never adopted: its failure is observed here instead.
+        _ = task.ContinueWith(continuationAction: static done => _ = done.Exception, continuationOptions: (TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously));
+    }
+
+    /// <summary>Gets whether the composition has finished, composed or failed.</summary>
+    public bool IsCompleted => m_task.IsCompleted;
+    // The composition, or the exception it failed with, unwrapped.
+    internal Composed Result => m_task.GetAwaiter().GetResult();
 }
