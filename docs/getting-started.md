@@ -39,10 +39,12 @@ names the failed dependency or tool.
 ## Run a world
 
 ```powershell
-dotnet run --project src/Puck.World -c Release --no-build -- --world worlds/debug --exit-after-seconds 10 --state-dir artifacts/getting-started/state
+dotnet run --project src/Puck.World -c Release --no-build -- --world worlds/debug/gallery-root.puck --exit-after-seconds 10 --state-dir artifacts/getting-started/state
 ```
 
-World reports the document it loaded and opens a window. This command closes
+World reports the document it loaded and opens a window on the gallery, the
+building whose exhibits test the engine's systems
+([the gallery guide](../worlds/debug/gallery.md)). This command closes
 the application after ten seconds and keeps session files in an explicit
 scratch directory. Omit `--exit-after-seconds 10` when you want to explore
 until closing the window yourself. The backend can be selected at launch with
@@ -54,7 +56,7 @@ Headless mode runs the World host without GPU presentation. It is useful for
 checking documents and simulation; it does not test rendering.
 
 ```powershell
-'world.status' | dotnet run --project src/Puck.World -c Release --no-build -- --world worlds/debug --devices none --headless --exit-after-seconds 3 --state-dir artifacts/getting-started/headless
+'world.status' | dotnet run --project src/Puck.World -c Release --no-build -- --world worlds/debug/gallery-root.puck --devices none --headless --exit-after-seconds 3 --state-dir artifacts/getting-started/headless
 ```
 
 Look for the loaded-world information and the status response. If startup fails,
