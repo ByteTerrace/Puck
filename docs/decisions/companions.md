@@ -192,7 +192,8 @@ camera) is an ordinary placement attached to its placement, so it rides the body
 wherever the driver flies it and the driver never learns of it. A gadget that
 needs the companion to behave differently says so through the body's own
 registers: the torch turns the companion to face ahead of its owner through the
-walk program's facing counters, and its flight goes on unchanged. A filming
+walk program's facing counters, which outrank the driver's own facing along its
+flight, and its flight goes on unchanged. A filming
 companion is the standard's riding camera (`ridingCamera`) mounted on it, never a
 camera mechanism of its own. The [companion lab](../../worlds/debug/labs/README.md#companion)
 proves each of these.

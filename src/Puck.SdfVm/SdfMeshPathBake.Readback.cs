@@ -99,6 +99,8 @@ public sealed partial class SdfMeshPathBake {
         _ = Interlocked.Increment(location: ref m_accounts.Windows);
         _ = Interlocked.Add(location1: ref m_accounts.WindowSamples, value: samples);
     }
+    // Counts a window whose slot held its lattice's instance mask already (Accounts.MasksReused); on the recording thread.
+    internal void NoteMaskReused() => _ = Interlocked.Increment(location: ref m_accounts.MasksReused);
     // Gives back the output bytes a batch or probe was granted, once their storage is freed or was never made.
     internal void ReleaseReadback(long bytes) {
         if (bytes == 0L) { return; }

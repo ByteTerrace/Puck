@@ -905,6 +905,16 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   runs the probe lookup (`sdfViewsProbesWanted`) and the occlusion filter, since the probes' answer it shows reads
   both; a view mode that reads the probes without asking for the lookup reads another frame's slots. Judge a lit wall
   only by grey: a wall's own room face reads visible through the exit layer whenever the sun is behind it.
+- **A shadow edge is never sharper than the reconstruction of a texel.** A penumbra the map
+  cannot hold (the sun's softness under the near entry's texel, about 1.8 cm at the default
+  16 m reach and 2048 texels) is filtered by the texel-limited spline
+  (`sdfMeshShadowSplineTap`: the cubic B-spline, `puckCubicBSplineWeights`, over the 4x4 texels
+  about the receiver, four gathers), which `sdfMeshShadowFilter` blends into the rotated
+  spiral of bilinear taps between one and two texels of radius. A bilinear read of binary
+  texel tests, at a filter of a texel or less, draws the lattice as a staircase along every
+  sharp edge. A Filter-class receiver whose search met no blocker is filtered at the contact
+  width, never answered lit: a sparse search proves no edge absent, and a lit answer
+  narrower than the filter cuts its ramp off on the texel lattice.
 - **A cascade has two layers.** Each cascade pass draws its depth (every face,
   `SdfMeshRasterPass.ShadowDescription`) and its exit layer (faces toward the
   light culled, `SdfMeshRasterPass.ShadowExitKey`) into its two outputs. A triangle the

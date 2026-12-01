@@ -10,6 +10,7 @@
 #define FRAME_SDF_REFLECTION_COLOR_HLSLI
 #include "sdf-reflection-depth.hlsli"
 #include "Shared/half-code.hlsli"
+#include "Shared/reconstruction.hlsli"
 
 #if SDF_REFLECTION_COLOR_LEVELS > 5
 #error One group of the prefilter, 8x8 invocations of level two, reduces a 32 by 32 block to every level.
@@ -31,14 +32,6 @@ float4 sdfReflectColorTexel(uint base, uint2 dims, uint level, uint2 texel) {
 
     return puckUnpackHalf4(uint2(SDF_CHECKED(sdfReflectionColorBuffer, word, SdfGlassSiteReflectionColor), SDF_CHECKED(sdfReflectionColorBuffer, (word + 1u), SdfGlassSiteReflectionColor)));
 }
-// The uniform cubic B-spline's four weights at a fraction `f` past the second of four texels, which sum to one.
-float4 sdfReflectSplineWeights(float f) {
-    float f2 = (f * f);
-    float f3 = (f2 * f);
-    float g = (1.0 - f);
-
-    return (float4((g * g * g), (((3.0 * f3) - (6.0 * f2)) + 4.0), ((((-3.0 * f3) + (3.0 * f2)) + (3.0 * f)) + 1.0), f3) / 6.0);
-}
 // One level's sample at `uv` over the history's extent `dims`, a level from one: reconstructed by the cubic B-spline
 // over its 4 by 4 texels about the position, each clamped into the level's extent. A level's texel is a box mean of many
 // history pixels, and a bilinear read of box means shows their lattice wherever what they hold changes (a reflected
@@ -49,8 +42,8 @@ float4 sdfReflectColorLevel(SdfReflectDepthBases bases, float2 uv, uint2 dims, u
     int2 last = (int2(sdfMeshPyramidExtent(dims, level)) - 1);
     float2 position = (((uv * float2(dims)) / float(1u << level)) - 0.5);
     float2 corner = floor(position);
-    float4 wx = sdfReflectSplineWeights(position.x - corner.x);
-    float4 wy = sdfReflectSplineWeights(position.y - corner.y);
+    float4 wx = puckCubicBSplineWeights(position.x - corner.x);
+    float4 wy = puckCubicBSplineWeights(position.y - corner.y);
     float4 color = float4(0.0, 0.0, 0.0, 0.0);
 
     [unroll]

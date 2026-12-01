@@ -51,8 +51,8 @@ public static partial class SdfWorldPackage {
     /// <summary>The stationary sample window the resolve updates in place: one allocation, never two, that only the
     /// invocation of its own output pixel reads or writes (<c>sdfHistoryWindowWord</c> in
     /// <c>passes/sdf-resolve.comp.hlsl</c>). <see cref="HistoryWindowWords"/> words an output pixel, in planes as the
-    /// history surface's are: one jitter phase's color over its coverage, a shared-exponent word, per phase, then the air of
-    /// the nearest surface the pixel's footprint last saw. Which phases the window holds, and their coverage, ride the
+    /// history surface's are: one jitter phase's color over its coverage, a shared-exponent word, per phase, then one
+    /// sample's air in two words, which every phase composites the window's coverage with. Which phases the window holds, and their coverage, ride the
     /// history surface's phases word, so a zeroed surface holds an empty window. A pixel reads its window only while its
     /// history comes from its own position, so no invocation reads a word another invocation of the same dispatch writes;
     /// a pixel whose history comes from anywhere else restarts its window at this frame's phase.</summary>
@@ -64,9 +64,9 @@ public static partial class SdfWorldPackage {
     /// nothing on screen (the reflection pass reads the preceding frame's history colour); the render a period later
     /// takes its phase. A view stands, and a capture that restarts a history converges, only after this many.</summary>
     public const uint ConvergedRenders = (TemporalPeriod + 1);
-    /// <summary>The words one output pixel holds in the stationary window: a word a jitter phase and the air word.
+    /// <summary>The words one output pixel holds in the stationary window: a word a jitter phase and the air's two words.
     /// SdfIsaHlsl generates it into the kernels as <c>SDF_HISTORY_WINDOW_WORDS</c>.</summary>
-    public const uint HistoryWindowWords = (TemporalPeriod + 1);
+    public const uint HistoryWindowWords = (TemporalPeriod + 2);
     /// <summary>The stationary window of a footprint that shows glass, which the opaque window cannot hold since the
     /// opaque history must stay the opaque image for reprojection and reflections: a temporal resolve with glass keeps one
     /// in place, pooled by output tile (<see cref="ShaderPipelineStorageCounts.TileEdge"/> pixels a side). The buffer

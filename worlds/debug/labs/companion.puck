@@ -20,7 +20,7 @@
 //
 // The route `companion-run` (`world.benchmark run companion-run`) plays all of it in one go, everything moving at once,
 // and ends in the guided flight: two laps of the lab in the air, seat 1's companion leading her and the window showing
-// `companion-chase`, a camera over her shoulder that chases the companion. The README's companion entry holds the
+// `companion-chase`, a camera that rides behind the companion as it flies. The README's companion entry holds the
 // readings that judge each part.
 
 schema: "puck.world.definition.v1"
@@ -37,7 +37,7 @@ import "../../standard/flashlight"
 import "../../standard/lockon"
 import "../../standard/marks"
 import "../../standard/quests"
-import "../../standard/ship"
+import "../../standard/seat-programs"
 import "lab-kit"
 import "companion-plan"
 import "companion-guides"
@@ -88,7 +88,7 @@ companionDesign(population: companionLabCapacity, interests: companionLabInteres
 companionGadgets()
 cameraOperatorResponse()
 
-// Seat 1's companion leads 5 m ahead of her, so the flight's chase camera over her shoulder keeps it in the frame.
+// Seat 1's companion leads 5 m ahead of her, so the flight's chase camera behind it keeps clear of her.
 companion(owner: 0, slot: companionLabBodies[0], position: [-1.2, 1.52, 11], lead: 5, roster: true)
 companion(owner: 1, slot: companionLabBodies[1], position: [9.2, 1.52, 3], roster: true)
 
@@ -101,11 +101,12 @@ for (slot, owner) in companionLabBodies {
 companionCamera(owner: 0, slot: companionLabBodies[0])
 
 cameras [
-  // Over seat 1's right shoulder and behind her, framing her companion ahead: the flight's chase.
+  // The flight's chase: behind seat 1's companion and a little above it, in its own frame, which its driver turns along
+  // its flight, framing it.
   ridingCamera(
     name: "companion-chase",
-    rides: entity(index: 0),
-    eyeOffset: [0.7, 2.3, 4.2],
+    rides: entity(index: companionLabBodies[0]),
+    eyeOffset: [0, 0.7, 2.8],
     frames: entity(index: companionLabBodies[0]),
     aim: [0, 0.1, 0],
     fov: 1.05,
@@ -113,9 +114,9 @@ cameras [
   )
 ]
 
-// The route's seat program: the standard pilot's hands (../../standard/ship.puck), which walk on foot and fly a jetpack
-// through its rise controls, the boost pace held on Left Shift.
-shipPilot(band: 1.5)
+// The route's seat program: the standard's walk-and-fly hands (../../standard/seat-programs.puck), which walk on foot
+// and fly a jetpack through its rise controls, the boost pace held on Left Shift.
+flightSeatProgram(band: 1.5)
 
 state {
   world [
@@ -143,16 +144,51 @@ rule "lab-swing" {
   companionThreat.active = 1
 }
 
-// The bell rings every eight seconds, a sound at its mouth for 0.4 s (companion.puck's `companionSound`).
+// The bell rings every eight seconds: its `lab.bell` cue sounds from where it hangs, and the companions sense the same
+// sound at its mouth for 0.4 s (companion.puck's `companionSound`), so what is heard and what is sensed are one ring.
 rule "lab-bell" {
   when $tick >= labBellAt
   mode: Level
+  emitCue(name: "lab.bell")
   companionSound.x = companionLabBell[0]
   companionSound.y = 2.1
   companionSound.z = companionLabBell[2]
   companionSound.level = 1
   schedule companionSoundUntil in 0.4s
   schedule labBellAt in 8s
+}
+
+// The bell's voice: a struck high C that rings out over about a second, from a speaker at its mouth that plays only
+// the cue.
+patches [
+  {
+    name: "companion-lab-bell"
+    source: "../patches/companion-lab-bell.patch.json"
+    hash: auto
+  }
+]
+speakers [
+  {
+    $type: "fixed"
+    name: "companion-lab-bell"
+    position [(companionLabBell[0] + 0.45), 2.3, companionLabBell[2]]
+    feed {
+      source { $type: "none" }
+      channel: "mix"
+      gain: 0
+    }
+    attenuation { radius: 40 }
+  }
+]
+audio {
+  masterGain: 0.65
+  defaultSpeakerRadius: 8
+  defaultCurve: "linear"
+  defaultBedFadeSeconds: 0.1
+  listener: "focus"
+  cues [
+    { event: "lab.bell", patchId: "companion-lab-bell", placement: "emitter:companion-lab-bell", gainThousandths: 700 }
+  ]
 }
 
 commands [
@@ -512,7 +548,7 @@ function weave(pace) = map(companionLabWeave, point => { $type: "go", point: poi
 routes [
   {
     name: "companion-run"
-    program: "pilot"
+    program: "flier"
     chapters [
       {
         name: "it follows through the turns"
@@ -551,13 +587,14 @@ routes [
         steps [
           { $type: "line", text: "body.press flight" }
           { $type: "rest", seconds: 1 }
-          { $type: "fly", point [0, (companionLabTower.deck + 3), (companionLabTower.z + 6.5)], pace: "", within: 1.5 }
+          { $type: "fly", point [0, (companionLabTower.deck + 3), (companionLabTower.z + 6.5)], pace: "", within: 2.5 }
+          { $type: "fly", point [0, (companionLabTower.deck + 3), companionLabTower.z], pace: "", within: 2.5 }
           { $type: "fly", point [0, companionLabTower.deck, companionLabTower.z], pace: "", lands: true }
           { $type: "line", text: "body.press flight" }
           { $type: "rest", seconds: 3 }
           { $type: "line", text: "body.press flight" }
           { $type: "rest", seconds: 1 }
-          { $type: "fly", point [0, (companionLabTower.deck + 3), (companionLabTower.z + 7)], pace: "", within: 1.5 }
+          { $type: "fly", point [0, (companionLabTower.deck + 3), (companionLabTower.z + 7)], pace: "", within: 2.5 }
           { $type: "fly", point [0, 0, (companionLabTower.z + 7)], pace: "", lands: true }
           { $type: "line", text: "body.press flight" }
           { $type: "rest", seconds: 1 }

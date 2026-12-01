@@ -5,7 +5,11 @@ debug world. `world.benchmark overlay on|off|auto` shows it on demand, hides
 it, or shows it during a run, and `route.play <route> quiet` plays a route with
 it hidden for that run, for a recording. It authors the interval/work plots,
 budget reference, chapter, tick and current figures over generic presentation
-readings; importing worlds can override its `benchmark` panel by id.
+readings; importing worlds can override its `benchmark` panel by id. It also
+holds `walker`, the seat program a route plays on foot.
+[seat-programs.puck](seat-programs.puck) holds `flightSeatProgram`, the
+walk-and-fly seat program a route plays through a jetpack's or a ship's climb
+and sink controls.
 
 [cinematic.puck](cinematic.puck) is a camera move for a recording or a cutscene:
 `cinematicShot(name, command, keys, hold, move, settle)` takes eye and

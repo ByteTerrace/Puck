@@ -130,7 +130,8 @@ public abstract record WorldSeatProgramOp {
     /// A program authors one for each direction it has a button for.</summary>
     /// <param name="Source">The button source.</param>
     /// <param name="Toward">Which way the button carries the body.</param>
-    /// <param name="Band">The height, in metres, inside which the button is let go.</param>
+    /// <param name="Band">The height, in metres, inside which the button is let go. A landing
+    /// (<see cref="WorldRouteStep.Fly.Lands"/>) has none: its point is the ground, and the body comes down onto it.</param>
     /// <param name="Brake">The deceleration, in metres per second squared, the body is taken to coast at once the
     /// button is let go: the button is let go early enough to stop at the band's edge from the speed the body was
     /// delivered at.</param>
