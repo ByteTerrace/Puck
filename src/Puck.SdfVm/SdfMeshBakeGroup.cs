@@ -447,7 +447,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                     }
                     group.Members.Add(item: (instance.Center, radius, instance.Detail, low, high));
                 }
-                if (TryFlatBox(program: program, instance: instance, out var flatBox)) { group.Boxes.Add(item: flatBox); }
+                AddFlatBoxes(boxes: group.Boxes, instance: instance, program: program);
                 if (instance.Glyphs is { } glyphs) { group.Glyphs = ((group.Glyphs is { } held) ? held.Join(other: glyphs) : glyphs); }
             }
             if (instance.Detail > 0f) {
@@ -479,36 +479,101 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         return groups;
     }
 
-    // A straight box chain has an exact slab between each pair of offset faces. Keep only chains whose terminal
-    // instruction hard-unions the primitive, with at most the rigid pose that the builder emits before it.
-    private static bool TryFlatBox(SdfProgram program, SdfInstanceRange instance, out (Vector3 Center, Vector3 Half, Quaternion Rotation, float Round) box) {
-        box = default;
-        if ((instance.Box is null) || (instance.Parts.Count != 0) || (instance.End <= instance.First)) { return false; }
-
+    // A straight box chain has an exact slab between each pair of offset faces. Appends the instance's boxes that stay
+    // whole in the union the bake contours, each in world axes. A box is a Box shape that hard-unions into its scope after
+    // a pose of translations, rotations and uniform scales alone (the builder's stamp prefix and the shape's own pose), so
+    // one instance holds many: a creation emitted as one scoped instance draws each shape on a segment of its own
+    // (ResetPoint). Anything else that moves the point before a shape, or edits the field its scope has accumulated, leaves
+    // the faces unproved, so the boxes it reaches are not kept. A scope that pops by other than Union cuts or blends its
+    // boxes into the scope around it, so its boxes go with it.
+    // The invariant is that a kept box's faces are the shape's faces in world axes; this one pass over the stream is the
+    // only door a box enters the group by.
+    private static void AddFlatBoxes(List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> boxes, SdfInstanceRange instance, SdfProgram program) {
         var instructions = program.Instructions;
-        var shape = instructions[instance.End - 1];
-        if ((shape.Op != SdfOp.ShapeBlend) || (shape.Shape != (uint)SdfShapeType.Box) ||
-            (shape.Blend != (uint)SdfBlendOp.Union)) { return false; }
-
-        var at = instance.First;
+        var scopes = default(List<int>);
+        var floor = boxes.Count;
         var center = Vector3.Zero;
         var rotation = Quaternion.Identity;
-        if (instructions[at].Op == SdfOp.ResetPoint) { at++; }
-        if (instructions[at].Op == SdfOp.Translate) {
-            var offset = instructions[at++].Data0;
-            center = new Vector3(offset.X, offset.Y, offset.Z);
-        }
-        if (instructions[at].Op == SdfOp.Rotate) {
-            var turn = instructions[at++].Data0;
-            rotation = Quaternion.Normalize(new Quaternion(turn.X, turn.Y, turn.Z, turn.W));
-        }
-        if (at != instance.End - 1) { return false; }
+        var scale = 1f;
+        var rigid = true;
+        var shaped = false;
+        // Whether the chain since its last shape (or reset) holds an op that is no pose and drew no shape yet: it warps
+        // the shape that follows, or else it edits the field, which the next structural op shows.
+        var edited = false;
 
-        var half = new Vector3(shape.Data0.X, shape.Data0.Y, shape.Data0.Z);
-        if (shape.Data0.W >= float.Min(half.X, float.Min(half.Y, half.Z))) { return false; }
+        for (var at = instance.First; (at < instance.End); at++) {
+            var instruction = instructions[at];
 
-        box = (center, half, rotation, shape.Data0.W);
-        return true;
+            switch (instruction.Op) {
+                case SdfOp.ResetPoint: {
+                        Settle();
+                        (center, rotation, scale, rigid, shaped) = (Vector3.Zero, Quaternion.Identity, 1f, true, false);
+                        break;
+                    }
+                case SdfOp.Translate: {
+                        center += Vector3.Transform(value: (scale * new Vector3(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z)), rotation: rotation);
+                        break;
+                    }
+                case SdfOp.Rotate: {
+                        rotation = Quaternion.Normalize(value: (rotation * Quaternion.Normalize(value: new Quaternion(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z, instruction.Data0.W))));
+                        break;
+                    }
+                case SdfOp.Scale: {
+                        var factor = instruction.Data0;
+
+                        if ((factor.X > 0f) && (factor.X == factor.Y) && (factor.Y == factor.Z)) { scale *= factor.X; } else { rigid = false; }
+
+                        break;
+                    }
+                case SdfOp.PushField: {
+                        Settle();
+                        (scopes ??= []).Add(item: boxes.Count);
+                        break;
+                    }
+                case SdfOp.PopField: {
+                        Settle();
+                        if (scopes is not { Count: > 0 }) { break; }
+
+                        var start = scopes[^1];
+
+                        scopes.RemoveAt(index: (scopes.Count - 1));
+                        if (instruction.Blend != (uint)SdfBlendOp.Union) { boxes.RemoveRange(index: start, count: (boxes.Count - start)); }
+
+                        break;
+                    }
+                case SdfOp.ShapeBlend: {
+                        edited = false;
+                        shaped = true;
+                        if (!rigid || instruction.Detail || (instruction.Shape != (uint)SdfShapeType.Box) || (instruction.Blend != (uint)SdfBlendOp.Union)) { break; }
+
+                        var half = (scale * new Vector3(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z));
+                        var round = (scale * instruction.Data0.W);
+
+                        if (round < float.Min(half.X, float.Min(half.Y, half.Z))) { boxes.Add(item: (center, half, rotation, round)); }
+
+                        break;
+                    }
+                default: {
+                        rigid = false;
+                        if (shaped) { Drop(); } else { edited = true; }
+
+                        break;
+                    }
+            }
+        }
+        Settle();
+
+        // A chain whose non-pose ops drew no shape edited the field its scope holds.
+        void Settle() {
+            if (edited) { Drop(); }
+            edited = false;
+        }
+        // Forgets the boxes the open scope holds, which an edit of its field has moved.
+        void Drop() {
+            var start = ((scopes is { Count: > 0 }) ? scopes[^1] : floor);
+
+            boxes.RemoveRange(index: start, count: (boxes.Count - start));
+        }
     }
     // Gives a group whose every instance is fitted to its surface (SdfInstanceRange.Fitted) the box its members' boxes
     // span, in place of its bounds' cube. A group clamped to the reach, or with no member, keeps the cube.
