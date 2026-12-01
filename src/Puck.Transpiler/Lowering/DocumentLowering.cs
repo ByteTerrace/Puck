@@ -224,26 +224,25 @@ public static partial class DocumentLowering {
                 )) {
                     return JsonValue.Create(value: "auto");
                 }
-                // A dotted name whose head is a binding holding an object reads down its members, as
-                // `binding["member"]` does; any other dotted name stays the name it spells.
+                // A dotted name whose head is a binding holding an object (or an array with a component suffix) reads
+                // down its members through the same index path as `binding["member"]` / `binding[0]`; any other dotted
+                // name stays the name it spells.
                 if ((QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 } path) &&
-                    scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out var head) && (head is JsonObject)) {
+                    scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out var head) &&
+                    ((head is JsonObject) || ((head is JsonArray) && TryComponentIndex(member: path.Segments[1], index: out _)))) {
                     var walked = head;
 
                     foreach (var segment in path.Segments.Skip(count: 1)) {
-                        walked = (((walked is JsonObject level) && level.TryGetPropertyValue(jsonNode: out var next, propertyName: segment)) ? next : null);
+                        if ((walked is JsonObject) || ((walked is JsonArray) && TryComponentIndex(member: segment, index: out _))) {
+                            walked = ReadIndex(index: JsonValue.Create(value: segment), scope: scope, span: ident.Span, target: walked);
+                        } else {
+                            walked = null;
+                            break;
+                        }
                     }
                     owned = false;
 
                     return walked;
-                }
-                // The same dotted name over a binding holding an array reads a component: `v.y` is `v[1]`.
-                if ((QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0, Segments.Count: 2 } twoPart) &&
-                    scope.TryEvaluateBinding(fieldKey: null, name: twoPart.Head, value: out var vectorHead) && (vectorHead is JsonArray vectorValue) &&
-                    TryComponent(member: twoPart.Segments[1], index: out var componentIndex)) {
-                    owned = false;
-
-                    return ReadComponent(vector: vectorValue, index: componentIndex, member: twoPart.Segments[1], span: ident.Span, scope: scope);
                 }
                 if (scope.TryQualify(qualified: out var instanceName, reference: ident.Name)) {
                     return JsonValue.Create(value: instanceName);
@@ -266,17 +265,12 @@ public static partial class DocumentLowering {
 
                     return qBound;
                 }
-                // A binding holding an object reads its member, as `binding["member"]` does.
-                if (scope.TryEvaluateBinding(fieldKey: null, name: targetId.Name, value: out var target) && (target is JsonObject members)) {
+                // A binding holding an object or array reads through the one index path (`t.x` is `t[0]`).
+                if (scope.TryEvaluateBinding(fieldKey: null, name: targetId.Name, value: out var target) &&
+                    ((target is JsonObject) || ((target is JsonArray) && TryComponentIndex(member: memberAccess.Member, index: out _)))) {
                     owned = false;
 
-                    return (members.TryGetPropertyValue(jsonNode: out var member, propertyName: memberAccess.Member) ? member : null);
-                }
-                // A binding holding an array reads a component, as `binding[0]` does: `.x` is its first element.
-                if ((target is JsonArray vector) && TryComponent(member: memberAccess.Member, index: out var component)) {
-                    owned = false;
-
-                    return ReadComponent(vector: vector, index: component, member: memberAccess.Member, span: memberAccess.Span, scope: scope);
+                    return ReadIndex(index: JsonValue.Create(value: memberAccess.Member), scope: scope, span: memberAccess.Span, target: target);
                 }
                 // A name a module instance of this scope declares: `alias.name`.
                 if (scope.TryQualify(qualified: out var instanceMember, reference: qualified)) {
@@ -289,18 +283,14 @@ public static partial class DocumentLowering {
                     if ((QualifiedName.From(expression: memberAccess) is { } dotted) && scope.TryQualify(qualified: out var nestedMember, reference: dotted.ToString())) {
                         return JsonValue.Create(value: nestedMember);
                     }
-                    // Any other object read at compile time, such as `legend[glyph].noun`, reads its member the same way.
+                    // Any other object or array read at compile time, such as `legend[glyph].noun` or `rows[0].y`, reads
+                    // through the one index path.
                     var read = EvaluateValue(expr: memberAccess.Target, scope: scope);
 
-                    if (read is JsonObject readObject) {
+                    if ((read is JsonObject) || ((read is JsonArray) && TryComponentIndex(member: memberAccess.Member, index: out _))) {
                         owned = false;
 
-                        return (readObject.TryGetPropertyValue(jsonNode: out var readMember, propertyName: memberAccess.Member) ? readMember : null);
-                    }
-                    if ((read is JsonArray readVector) && TryComponent(member: memberAccess.Member, index: out var readComponent)) {
-                        owned = false;
-
-                        return ReadComponent(vector: readVector, index: readComponent, member: memberAccess.Member, span: memberAccess.Span, scope: scope);
+                        return ReadIndex(index: JsonValue.Create(value: memberAccess.Member), scope: scope, span: memberAccess.Span, target: read);
                     }
                     scope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.IndexRefused,
@@ -1369,25 +1359,15 @@ public static partial class DocumentLowering {
             span: bin.Span
         );
     }
-    // `.x`, `.y`, `.z` and `.w` name an array's first four elements, as a shade program reads a vector's components. A
-    // rule operand's member read reaches here as an index by the member's name.
-    private static bool TryComponent(string member, out int index) {
+    /// <summary>Maps a vector component name (<c>x</c>, <c>y</c>, <c>z</c>, <c>w</c>) to its zero-based index, so
+    /// documents, shade programs and operands all read <c>t.x</c> through the same index path as <c>t[0]</c>.</summary>
+    /// <param name="member">The member name.</param>
+    /// <param name="index">The zero-based index when <paramref name="member"/> is a component name.</param>
+    /// <returns><see langword="true"/> when <paramref name="member"/> is <c>x</c>, <c>y</c>, <c>z</c> or <c>w</c>.</returns>
+    public static bool TryComponentIndex(string member, out int index) {
         index = ((member.Length == 1) ? "xyzw".IndexOf(value: member[0]) : -1);
 
         return (index >= 0);
-    }
-    private static JsonNode? ReadComponent(JsonArray vector, int index, string member, SourceSpan span, DocumentScope scope) {
-        if (index < vector.Count) { return vector[index]; }
-        scope.Diagnostics.ReportError(
-            code: PuckDiagnosticCodes.IndexRefused,
-            message: DiagnosticText.Compose(
-                fix: "Read a component the array holds: '.x' is its first element, '.y' its second, '.z' its third and '.w' its fourth",
-                problem: $"The component '.{member}' is read from an array that holds {vector.Count.ToString(provider: CultureInfo.InvariantCulture)} elements"
-            ),
-            span: span
-        );
-
-        return null;
     }
     private static JsonNode? EvaluateIndex(IndexExpressionNode indexed, DocumentScope scope, string? fieldKey) {
         var target = EvaluateValue(
@@ -1400,6 +1380,9 @@ public static partial class DocumentLowering {
             scope: scope
         );
 
+        return ReadIndex(index: index, scope: scope, span: indexed.Span, target: target);
+    }
+    private static JsonNode? ReadIndex(JsonNode? target, JsonNode? index, SourceSpan span, DocumentScope scope) {
         if (
             (target is JsonObject obj) &&
             (index is JsonValue key) &&
@@ -1411,9 +1394,6 @@ public static partial class DocumentLowering {
             );
             return member;
         }
-        if ((target is JsonArray vector) && (index is JsonValue component) && component.TryGetValue<string>(value: out var letter) && TryComponent(index: out var at, member: letter)) {
-            return ReadComponent(vector: vector, index: at, member: letter, span: indexed.Span, scope: scope);
-        }
 
         // A string indexes like the array of its UTF-16 code units, the unit length(value) counts, and yields the
         // one-unit string at that position.
@@ -1423,26 +1403,30 @@ public static partial class DocumentLowering {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.IndexRefused,
                 message: DiagnosticText.Compose(
-                fix: "Index a compile-time array, object or string",
-                problem: "The value being indexed is not an array, an object or a string known at compile time"
-            ),
-                span: indexed.Span
+                    fix: "Index a compile-time array, object or string",
+                    problem: "The value being indexed is not an array, an object or a string known at compile time"
+                ),
+                span: span
             );
 
             return null;
         }
 
-        if (!DocumentNumbers.TryInteger(
+        long ordinal;
+
+        if ((target is JsonArray) && (index is JsonValue component) && component.TryGetValue<string>(value: out var letter) && TryComponentIndex(index: out var at, member: letter)) {
+            ordinal = at;
+        } else if (!DocumentNumbers.TryInteger(
             node: index,
-            number: out var ordinal
+            number: out ordinal
         )) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.IndexRefused,
                 message: DiagnosticText.Compose(
-                fix: "Use a whole number the compiler can compute, such as a literal or a 'let' constant",
-                problem: $"The index into {((text is null) ? "an array" : "a string")} is not a whole number known at compile time"
-            ),
-                span: indexed.Span
+                    fix: "Use a whole number the compiler can compute, such as a literal or a 'let' constant",
+                    problem: $"The index into {((text is null) ? "an array" : "a string")} is not a whole number known at compile time"
+                ),
+                span: span
             );
 
             return null;
@@ -1457,10 +1441,12 @@ public static partial class DocumentLowering {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.IndexRefused,
                 message: DiagnosticText.Compose(
-                fix: $"Use an index from 0 to {(count - 1).ToString(provider: CultureInfo.InvariantCulture)}, counting from zero",
-                problem: $"Index {ordinal.ToString(provider: CultureInfo.InvariantCulture)} is outside the {((text is null) ? "array" : "string")}, which holds {count.ToString(provider: CultureInfo.InvariantCulture)} {((text is null) ? "elements" : "characters")}"
-            ),
-                span: indexed.Span
+                    fix: ((count > 0)
+                        ? $"Use an index from 0 to {(count - 1).ToString(provider: CultureInfo.InvariantCulture)}, counting from zero"
+                        : $"An empty {((text is null) ? "array" : "string")} has no valid index; guard the read before indexing"),
+                    problem: $"Index {ordinal.ToString(provider: CultureInfo.InvariantCulture)} is outside the {((text is null) ? "array" : "string")}, which holds {count.ToString(provider: CultureInfo.InvariantCulture)} {((text is null) ? "elements" : "characters")}"
+                ),
+                span: span
             );
 
             return null;
