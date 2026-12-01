@@ -497,6 +497,11 @@ public sealed class SdfResidencySelectorLawTests {
         Frames(frameSeconds: 0.002);
         Assert.False(condition: budget.FrameOver);
         Assert.True(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
+        // Work an author awaits may take its share of the time the frame's own work leaves idle, short of the headroom,
+        // past the ordinary owed allowance where that is less.
+        var idle = (((1.0 - SdfGpuWorkBudget.HeadroomShare) * Period) - 0.002);
+
+        Assert.Equal(expected: Math.Max(val1: budget.OwedAllowance(turn: holder).Seconds, val2: (0.5 * idle)), actual: budget.OwedAllowance(turn: holder, awaitedShare: 0.5).Seconds, precision: 9);
         // A frame whose own work fills the period leaves the frame no room: the job must fit the allowance, nothing queued.
         Frames(frameSeconds: (25.0 / 1000.0));
         Assert.True(condition: budget.FrameOver);
@@ -507,11 +512,11 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: Period, actual: budget.DeadlineRetrySeconds, precision: 12);
         // The work the frame owes is the frame's own: with nothing queued and no hold it is admitted whatever its price.
         Assert.False(condition: budget.OwedAllowance(turn: holder).Queued);
-        // Work an author awaits may take the awaited share of the frame's own GPU time, past the ordinary owed allowance.
+        // A frame over its period leaves no idle time, so awaited work takes nothing past the ordinary owed allowance and
+        // never stretches the frame further.
         var ordinary = budget.OwedAllowance(turn: holder).Seconds;
-        var awaited = budget.OwedAllowance(turn: holder, awaitedShare: 0.5).Seconds;
 
-        Assert.True(condition: ((awaited > ordinary) && (awaited >= (0.4 * (25.0 / 1000.0)))), userMessage: $"awaited {awaited}s against ordinary {ordinary}s");
+        Assert.Equal(expected: ordinary, actual: budget.OwedAllowance(turn: holder, awaitedShare: 0.5).Seconds);
         Assert.Equal(expected: ordinary, actual: budget.OwedAllowance(turn: holder, awaitedShare: 0.0).Seconds);
 
         // The job past the allowance holds the budget: every other service's job waits, and the credit banks its price

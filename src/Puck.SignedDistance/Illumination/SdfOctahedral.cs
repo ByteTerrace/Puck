@@ -40,16 +40,26 @@ public static class SdfOctahedral {
     /// <returns>The scale, <c>2^(bits - 1) - 1</c>.</returns>
     public static float SignedScale(int bits) => ((1 << (bits - 1)) - 1);
     /// <summary>Packs a unit direction as two signed-normalized octahedral coordinates, each its coordinate times
-    /// <see cref="SignedScale"/> rounded, the first in the low <paramref name="bits"/> bits and the second above it.</summary>
+    /// <see cref="SignedScale"/> rounded, the first in the low <paramref name="bits"/> bits and the second above it. A
+    /// direction has one word: the square's edges are the lower hemisphere's seams, each point on one identified with its
+    /// mirror across the edge's middle (<c>(x, ±1)</c> with <c>(-x, ±1)</c>, <c>(±1, y)</c> with <c>(±1, -y)</c>, the four
+    /// corners with each other), and the pack names the one with non-negative coordinates, so a direction whose x or y is
+    /// zero below the horizon codes alike whatever the sign of that zero, and packing a word's direction gives the word.</summary>
     /// <param name="direction">The unit direction.</param>
     /// <param name="bits">The width of each coordinate, 2 to 16.</param>
     /// <returns>The word, whose bits above twice <paramref name="bits"/> are zero.</returns>
     public static uint PackSigned(Double3 direction, int bits) {
         var (x, y) = Encode(direction: direction);
-        var scale = ((double)SignedScale(bits: bits));
+        var largest = ((1 << (bits - 1)) - 1);
+        var scale = ((double)largest);
         var mask = ((1u << bits) - 1u);
+        var codeX = ((int)Math.Round(a: (x * scale)));
+        var codeY = ((int)Math.Round(a: (y * scale)));
 
-        return unchecked(((((uint)((int)Math.Round(a: (x * scale)))) & mask) | ((((uint)((int)Math.Round(a: (y * scale)))) & mask) << bits)));
+        if (Math.Abs(value: codeY) == largest) { codeX = Math.Abs(value: codeX); }
+        if (Math.Abs(value: codeX) == largest) { codeY = Math.Abs(value: codeY); }
+
+        return unchecked(((((uint)codeX) & mask) | ((((uint)codeY) & mask) << bits)));
     }
     /// <summary>Unpacks a word <see cref="PackSigned"/> wrote.</summary>
     /// <param name="word">The word; bits above twice <paramref name="bits"/> are ignored.</param>

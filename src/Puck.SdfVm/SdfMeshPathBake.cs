@@ -1172,10 +1172,8 @@ public sealed partial class SdfMeshPathBake {
     }
 
     private bool TryTake(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork) {
-        batch = null;
-        heldWork = 0L;
         // Room the account gave back since a worker last ran the refinement queue's door (a residency's tables let go, the
-        // caches trimmed) starts its head here, off the gate, and so does a forced allowance the take passed on.
+        // caches trimmed) starts its head here, off the gate, and so does a forced allowance a take passed on.
         Refinement.Start();
 
         var forcedPassed = false;
@@ -1186,11 +1184,14 @@ public sealed partial class SdfMeshPathBake {
             if (forcedPassed) { Refinement.Start(); }
         }
     }
-    // The take under the bake's gate; `forcedPassed` says whether it passed the forced allowance on.
+    // The take under the bake's gate; `forcedPassed` says whether it passed the forced allowance on. However the take
+    // ends, what it promised of the readback window and did not grant is promised no longer once it leaves, still under
+    // the gate (EndReadbackTake).
     private bool TakeUnderGate(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork, ref bool forcedPassed) {
         batch = null;
         heldWork = 0L;
-        using (EnterFrameGate(site: BakeGate.Take)) {
+        using var gate = EnterFrameGate(site: BakeGate.Take);
+        try {
             if ((field is null) || !ReferenceEquals(objA: field, objB: m_program)) { return false; }
             // Work that finishes from here on offers the next take.
             Volatile.Write(location: ref m_offered, value: 0);
@@ -1263,9 +1264,6 @@ public sealed partial class SdfMeshPathBake {
             // answers in flight give back goes to the groups that finish, never to a group starting, so no lattice of a
             // group not admitted is taken after it.
             var startersWait = false;
-            // Whether the account refused the readback of an admitted group's lattice: the refinement queue then forces
-            // no head (Refinement.NoteReadback), since that readback finishes a group and a forced head only adds one.
-            var finisherStarved = false;
 
             // A take that ended in a throw left its heap filled; nothing of it stands for this take.
             heap.Clear();
@@ -1322,7 +1320,6 @@ public sealed partial class SdfMeshPathBake {
 
                 if (!answers || !PromiseReadback(taking: (readback + next.OutputBytes))) {
                     startersWait |= (finisher && TakeOrder.Urgent(rank: rank));
-                    finisherStarved |= (finisher && answers);
                     stop = 4;
                     continue;
                 }
@@ -1357,10 +1354,11 @@ public sealed partial class SdfMeshPathBake {
                             admissionWaits = true;
                             continue;
                         }
-                        // The admission holds all its slabs need, so the allowance passes on at once: a group sampling
-                        // its slabs never keeps a refinement, which finishes an admitted group, from being forced. The
-                        // refinement queue's door runs once the take leaves the gate (forcedPassed).
-                        group.Memory.PassForced();
+                        // The admission holds all its slabs need, so the allowance passes on at once, whatever the passed
+                        // total holds: a group sampling its slabs never keeps a refinement, which finishes an admitted
+                        // group, from being forced, and the bake holds one such admission at a time (admitted is zero).
+                        // The refinement queue's door runs once the take leaves the gate (forcedPassed).
+                        group.Memory.PassForced(finishes: true);
                         forcedPassed = true;
                         if (!group.DeferredReported) { SdfMeshBakeReport.AdmittedAlone(account: HostAccount, peak: peak, residency: Residency, selector: group.Selector); }
                     }
@@ -1391,10 +1389,6 @@ public sealed partial class SdfMeshPathBake {
             }
             // The heap holds no group between takes, so none outlives the list that held it.
             heap.Clear();
-            // An owed take offers only the groups the frame owes, so it can mark the bake but says nothing of the rest.
-            if (finisherStarved || !owedOnly) { Refinement.NoteReadback(bake: this, starved: finisherStarved); }
-            if (lattices.Count > 0) { GrantReadback(bytes: readback); }
-            EndReadbackTake();
             if (pending) {
                 if (lattices.Count == 0) { m_accounts.IdleTakes++; }
                 switch (stop) {
@@ -1431,7 +1425,11 @@ public sealed partial class SdfMeshPathBake {
                 m_accounts.Samples += lattice.Samples;
                 m_accounts.Taps += lattice.Taps;
             }
+            // Granted once the batch that gives the bytes back stands (Abandon, AnsweredSamples.Release).
+            GrantReadback(bytes: readback);
             return true;
+        } finally {
+            EndReadbackTake();
         }
     }
 
@@ -2768,8 +2766,9 @@ public sealed partial class SdfMeshPathBake {
         return checked(((((long)final.Lattice.Samples) + fine) * WorkspaceBytesPerSample) + gapSlots);
     }
     // The room a group's admission must leave beside it: its refinement's peak with no fine sample past what the admission
-    // holds, the least its refinement asks of the door, and one readback window for the answers of the groups in flight.
-    private static long FinishSpareOf(FinalLattice final) => (Math.Max(val1: 0L, val2: (PeakOf(final: final, fineSamples: 0L) - AdmissionPeakOf(final: final))) + ReadbackBytes);
+    // holds, the least its refinement asks of the door. Its answers' room is the readback window, which the take holds
+    // before it admits any group (PromiseReadback), so the account counts it already.
+    private static long FinishSpareOf(FinalLattice final) => Math.Max(val1: 0L, val2: (PeakOf(final: final, fineSamples: 0L) - AdmissionPeakOf(final: final)));
     // What a group's admission reserves for its final lattice: the lattice's values and materials while its slabs are
     // sampled (SampledPeakOf), and the sampled lattice and its plan's masks (SdfSampledLattice.PlanBytes), since the
     // refinement is planned as the last slab lands, before the queue's door reserves the refinement's peak.
@@ -3593,7 +3592,7 @@ public sealed partial class SdfMeshPathBake {
         public int TallyOf() {
             var next = Next;
 
-            return GroupTally.Of(admitted: Admitted, awaiting: AwaitsStage, contouring: m_contouring, done: m_done, firstSlab: (next is { Slab: 0 }), hasNext: (next is not null), inFlight: m_inFlight, listed: m_listed);
+            return GroupTally.Of(admitted: Admitted, awaiting: AwaitsStage, contouring: m_contouring, done: m_done, firstSlab: (next is { Slab: 0 }), hasNext: (next is not null), inFlight: m_inFlight, listed: m_listed, parked: m_parked, retired: Retired);
         }
         // Moves the group's contribution to its bake's counts to what its state now is; a group no bake owns yet adds none.
         private void Settle() => Owner?.m_tally.Settle(group: this);
@@ -3885,10 +3884,14 @@ public sealed partial class SdfMeshPathBake {
         public SdfMeshBakeRequest? Deferred { get; set; }
         // Whether the mesh came from the library or its store rather than a bake of this group.
         public bool Stored { get; set; }
-        // Whether the group has reserved its final lattice and result peak.
-        public bool Admitted { get => m_admitted; set { m_admitted = value; Settle(); } }
+        // Whether the group has reserved its final lattice and result peak. An admission, given or taken back, ends a park.
+        public bool Admitted { get => m_admitted; set { m_admitted = value; m_parked = false; Settle(); } }
+        // Whether the group's copy into the library waits parked or ran from a park (Park): its answers are behind it, so
+        // its admission no longer holds the bake's readback window (GroupTally), which gives way to the copy's room.
+        public bool Parked { get => m_parked; set { m_parked = value; Settle(); } }
 
         private bool m_admitted;
+        private bool m_parked;
         // When the group was admitted (a Stopwatch timestamp), until its first stage is queued: its lead, which the
         // pool's backlog measures, and the mark of a group still on its way to the workers. Zero otherwise.
         private long m_admittedAt;
@@ -3916,7 +3919,7 @@ public sealed partial class SdfMeshPathBake {
         // pool drops its queued work. Written under the bake's gate, read under the pool's.
         public bool Retired {
             get => Volatile.Read(location: ref m_retired);
-            set { Volatile.Write(location: ref m_retired, value: value); if (value) { EndRefinement(); Memory.Classify(category: MemoryCategory.Retirement); EndShare(); } TryRelease(); }
+            set { Volatile.Write(location: ref m_retired, value: value); Settle(); if (value) { EndRefinement(); Memory.Classify(category: MemoryCategory.Retirement); EndShare(); } TryRelease(); }
         }
         // Whether the group holds the refinement reservation the queue's door gave it (RefinementsHeld counts them), from
         // that door until it is done, retired or readmitted.

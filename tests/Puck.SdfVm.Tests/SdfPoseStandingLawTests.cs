@@ -50,6 +50,32 @@ public sealed class SdfPoseStandingLawTests {
         }
     }
 
+    // A direction has one word, so a normal coded, decoded and coded again (a published mesh conformed to its codes, then
+    // stored) keeps its word: the square's edges, where the lower hemisphere's seams fold, name each direction once, and a
+    // direction below the horizon whose x or y is a zero of either sign, or noise about zero, codes alike.
+    [Fact]
+    public void EveryDirectionHasOneWordAndAWordsDirectionPacksBackToIt() {
+        const int Bits = 16;
+        const int Largest = 32767;
+
+        for (var along = -Largest; (along <= Largest); along++) {
+            foreach (var (x, y) in new (int X, int Y)[] { (along, Largest), (along, -Largest), (Largest, along), (-Largest, along) }) {
+                var word = SdfOctahedral.PackSigned(bits: Bits, direction: SdfOctahedral.UnpackSigned(bits: Bits, word: (((uint)x & 0xFFFFu) | (((uint)y & 0xFFFFu) << Bits))));
+
+                Assert.Equal(expected: word, actual: SdfOctahedral.PackSigned(bits: Bits, direction: SdfOctahedral.UnpackSigned(bits: Bits, word: word)));
+            }
+        }
+
+        var down = SdfOctahedral.PackSigned(bits: Bits, direction: new Double3(X: 0d, Y: 0d, Z: -1d));
+
+        Assert.Equal(expected: down, actual: SdfOctahedral.PackSigned(bits: Bits, direction: new Double3(X: -0d, Y: -0d, Z: -1d)));
+        Assert.Equal(expected: down, actual: SdfOctahedral.PackSigned(bits: Bits, direction: new Double3(X: -1e-12, Y: 1e-12, Z: -1d)));
+        Assert.Equal(
+            expected: SdfOctahedral.PackSigned(bits: Bits, direction: new Double3(X: 1e-12, Y: 0.6d, Z: -0.8d).Normalize()),
+            actual: SdfOctahedral.PackSigned(bits: Bits, direction: new Double3(X: -1e-12, Y: 0.6d, Z: -0.8d).Normalize())
+        );
+    }
+
     [Fact]
     public void ADispatchNamesTheInputsThatMovedItAsTheCadenceLedgerDoes() {
         var gpu = new FakeGpuDevice(holdFences: false);

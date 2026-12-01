@@ -575,7 +575,10 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
   Without it every build falls to a sandbox-bypass request that the CLI's safety monitor allows or
   refuses unpredictably, and a refusal's text tells the lane to stop with its work uncommitted. So
   every Antigravity coding brief says to run builds and tests with `BypassSandbox: true`, and to
-  commit as it goes.
+  commit as it goes. An Antigravity lane may boot a World when its work needs one (the owner's
+  ruling): the workspace plugin gives it the `puck_operator` tools (`puck_world_start` with its
+  worktree as `checkout`, `puck_exec`, `puck_world_stop`), headless unless the brief grants a GPU
+  leg, and a probe lane booted and stopped the rules lab that way with no refusal.
 - **The log.** `stream-json` writes one NDJSON line per step, so `puck lanes` sees progress through a
   long read phase. The final `result` event's `response` is the hand-back (in PowerShell,
   `Get-Content <log> | Where-Object { $_ -match '"event":"result"' } | ConvertFrom-Json |
