@@ -41,6 +41,15 @@ public static class CollectorWatch {
         lock (Gate) { Watching ??= new Listener(); }
     }
 
+    // Hands each allocation the runtime samples (its OS thread, type name and size) to a subscriber until the returned
+    // subscription is disposed, starting the watch. The process keeps one listener on the runtime's events for every
+    // reader of them (AllocationWindow's diagnosis among them), since a second listener's enabling or disposal changes
+    // what the runtime delivers to the first.
+    internal static IDisposable Subscribe(Action<long, string, long> sample) {
+        Start();
+        return Watching!.Subscribe(sample: sample);
+    }
+
     /// <summary>Reads the totals since the listener started, or a zero reading before it has.</summary>
     /// <returns>The reading.</returns>
     public static CollectorReading Read() => (Volatile.Read(location: ref Watching)?.Read() ?? default);
@@ -82,6 +91,20 @@ public static class CollectorWatch {
         private readonly long[] m_suspends = new long[PauseRing];
         private readonly long[] m_works = new long[PauseRing];
         private const int PauseRing = 4096;
+
+        // The subscribers each allocation sample is handed to, replaced whole on each change so delivery reads one array
+        // without the gate.
+        private Action<long, string, long>[] m_subscribers = [];
+
+        public IDisposable Subscribe(Action<long, string, long> sample) {
+            lock (m_gate) { m_subscribers = [.. m_subscribers, sample]; }
+            return new Subscription(listener: this, sample: sample);
+        }
+        private sealed class Subscription(Listener listener, Action<long, string, long> sample) : IDisposable {
+            public void Dispose() {
+                lock (listener.m_gate) { listener.m_subscribers = [.. listener.m_subscribers.Where(predicate: other => !ReferenceEquals(objA: other, objB: sample))]; }
+            }
+        }
 
         // The longest suspension and work among pauses numbered [first, end), as far back as the ring holds.
         public (long Suspend, long Work) MostBetween(long first, long end) {
@@ -169,6 +192,16 @@ public static class CollectorWatch {
                         break;
                 }
             }
+            if (eventData.EventId != RuntimeEvents.AllocationSampledEventId) { return; }
+
+            var subscribers = Volatile.Read(location: ref m_subscribers);
+
+            if (subscribers.Length == 0) { return; }
+
+            var sampled = ((RuntimeEvents.Field(eventData: eventData, name: "TypeName") as string) ?? "?");
+            var bytes = (long)Field(eventData: eventData, name: "ObjectSize");
+
+            foreach (var subscriber in subscribers) { subscriber(arg1: eventData.OSThreadId, arg2: sampled, arg3: bytes); }
         }
         // A numeric payload field, zero where the event carries none.
         private static ulong Field(EventWrittenEventArgs eventData, string name) =>
