@@ -369,23 +369,27 @@ still in flight on the queue, whichever residency's service submitted them
 queued a client takes no job priced past it, deciding before it takes
 anything. A client whose job waits for room keeps its turn in its service, so
 the bake's batches, cut to whatever is left, do not starve the irradiance
-volume's queries, which the coordinator cuts to the whole allowance. A job with
-nothing queued ahead of it runs whatever its price, so a
-bake lattice larger than the allowance (a lattice is never split) still runs,
-alone. The first service whose job does not fit what is left holds the
+volume's queries, which the coordinator cuts to the whole allowance. A bake
+job prices each lattice's samples by the compiled instruction spans selected
+for its field. When the first lattice costs more than the allowance, the
+bake submits a sample window and sizes each remaining window to the allowance
+at its next take. Contouring reads the reassembled lattice. If even one
+sample costs more than the allowance, it can run alone on an empty queue.
+The first service whose indivisible work does not fit what is left holds the
 presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:` and `holding:` on
 the `work-budget` line): every other budgeted job waits, so the queue drains
 for it, and while the frame is over its period (`over-period:yes`) the credit
-also banks the job's price at the share's rate before it runs. Another
-residency's busy queue or frames that stay over their period so delay a large
-lattice, never strand it, and the bakes settle. Jobs are cut at their kind's measured rate (`SdfGpuWorkRate`): the
-irradiance volume's traces and relights, and the bake's batches, whose rate
-follows the mean because a batch mixes groups whose evaluations differ in
-cost. The `work-budget` line prints what is queued (`queued:`), and the
+also banks the job's price at the share's rate before it runs. Each client
+cuts jobs at its measured rate (`SdfGpuWorkRate`). The bake fits dispatch
+overhead and time per unit of field work, and restarts the fit when a measured
+job takes more than twice both its submitted and current estimates. The
+`work-budget` line prints what is queued (`queued:`), and the
 `gpu-work` line counts the steps the spent allowance held (`deadline-holds`),
 the budgeted jobs measured past what they were taken to fit (`over-allowance`),
 the jobs a client handed over past what was left while work was queued
-(`over-deadline`, a client defect), and names the longest (`most-job`). The
+(`over-deadline`, a client defect), and names the longest (`most-job`).
+`estimate-error` gives each client's measured job count, underestimate count,
+mean absolute error, and highest actual-to-estimated ratio. The
 `frames-behind` field counts the claim that background work never costs a
 frame: from each job's span and each frame's on the queue's timestamp clock, the
 frames background work ran directly ahead of or between the submissions of
@@ -1211,14 +1215,14 @@ fence and refilled once its job completed and its samples were copied off, and
 takes the background budget's live share of the GPU's time
 (`SdfGpuWorkBudget.Share`, at most `SdfGpuWork.GpuShare`) by each job's own
 timestamps, so a cold bake samples as fast as its groups ask for lattices
-rather than one batch a rendered frame. A batch in play is cut to one frame's
-allowance at the bake's measured rate; a held frame's batch takes up to
-`SdfMeshPathBake.BatchTaps`, since no frame queues behind it. The work is stepped at the frame's
+rather than one batch a rendered frame. In play, a batch fits the live
+allowance at the bake's measured rate. A held frame has no time allowance
+because it queues no frame behind the work. The work is stepped at the frame's
 pumps and inside the host's wait between frames (`HostWaits.Pace`), which a
 job's fence, a readied lattice and the budget's next credit end early, so a
-slow present does not pace it either. Every lattice is chunked to
-`SdfMeshPathBake.LatticeTaps` field evaluations (a gradient sample counting
-five), so the meshes depend on neither the chunking nor the frame rate. A take
+slow present does not pace it either. Sampling windows retain the original
+lattice's positions and output order, so contouring receives the complete
+lattice whatever the frame allowance. A take
 takes its lattices in the groups' order, not round robin, so the groups finish in
 order and each lands in the shared mesh library (`SdfMeshLibrary`) as it finishes: a
 body that crosses into another world mid-bake leaves the groups it finished there,

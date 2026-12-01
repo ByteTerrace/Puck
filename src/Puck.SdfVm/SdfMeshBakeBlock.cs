@@ -28,9 +28,10 @@ public static class SdfMeshBakeBlock {
     /// and sampler read beside the extent the node writes: the live program's instance-mask width, the pass's rows of the
     /// work counters, and the lattices one bake dispatch samples and the instances each selects,
     /// <see cref="SdfWorldPackage.MeshBakeLatticeRows"/> rows a lattice (<see cref="SdfWorldPackage.MeshBakeLattices"/>),
-    /// the lattices' samples back to back; the fourth names the point table entry its group's poses start at, their first
+    /// the lattices' samples back to back. The third row carries the grid width, height, and dispatch sample count.
+    /// The fourth names the point table entry its group's poses start at, their first
     /// slot and how many slots they cover (<see cref="SdfMeshBakeBatch.Poses"/>), and the fifth its glyphs' thickening
-    /// (<see cref="SdfMeshBakeRequest.Glyphs"/>).</summary>
+    /// (<see cref="SdfMeshBakeRequest.Glyphs"/>), the grid window offset and the output layout.</summary>
     /// <param name="block">The bake's pass block, at least <see cref="SizeBytes"/> bytes.</param>
     /// <param name="batch">The batch.</param>
     /// <param name="instanceMaskWordCount">The live program's instance-mask width, in words
@@ -74,7 +75,7 @@ public static class SdfMeshBakeBlock {
         WriteUInt32(block: block, offset: 28, value: unchecked((uint)lattice.Selector));
         WriteUInt32(block: block, offset: 32, value: ((uint)lattice.Dims.X));
         WriteUInt32(block: block, offset: 36, value: ((uint)lattice.Dims.Y));
-        WriteUInt32(block: block, offset: 40, value: ((uint)lattice.Dims.Z));
+        WriteUInt32(block: block, offset: 40, value: (uint)lattice.Samples);
         // The lattice's mode in the low two bits (three samples the point table with gradients, two without, one a block
         // slab, zero a grid), above them a slab's first plane of its final lattice or a block slab's block depth, and, in
         // the high half, the run of instances a static selector names.
@@ -91,7 +92,8 @@ public static class SdfMeshBakeBlock {
         WriteUInt32(block: block, offset: 56, value: ((uint)(poseRowCount / 3)));
         WriteUInt32(block: block, offset: 60, value: unchecked((uint)lattice.FrameSlot));
         // The lettering stroke rule's cell and stroke (sdfGlyph), the group's for every lattice of it.
-        WriteVector4(block: block, offset: 64, value: new Vector4(x: lattice.Glyphs.Cell, y: lattice.Glyphs.Stroke, z: (lattice.LivePoses ? 1f : 0f), w: 0f));
+        WriteVector4(block: block, offset: 64, value: new Vector4(x: lattice.Glyphs.Cell, y: lattice.Glyphs.Stroke, z: 0f, w: 0f));
+        WriteUInt32(block, offset: 72, value: ((uint)lattice.Window.First << 1) | (lattice.LivePoses ? 1u : 0u));
         WriteUInt32(block, offset: 76, value: (outputWord << 2) | lattice.OutputMode);
     }
 }

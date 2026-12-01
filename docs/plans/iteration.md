@@ -315,13 +315,10 @@ ahead of further cuts to its CPU stages.
    should rebake from sampling. The
    [derived-product decision](../decisions/engine-design.md#a-derived-product-is-a-cache-never-the-truth)
    describes where the cache resumes.
-2. **Read the cold bake under the live frame allowance.** Budgeted batches
-   are cut to the allowance at a mean-following rate (`SdfMeshBakeGpuWork`),
-   an arrival's lattices take their own allowance
-   (`SdfGpuWorkBudget.OwedAllowance`), and held frames keep
-   `SdfMeshPathBake.BatchTaps`. Read the cold bake held and free-running, and
-   a cold arrival in play, on a quiet machine; split a lattice only if
-   `over-allowance` shows the unsplit first lattice matters.
+2. **Read the cold bake under the live frame allowance.** Read a cold bake
+   held and free-running, and a cold arrival in play, on a quiet machine.
+   Compare the [budget and estimate counters](../rendering/sdf/handbook/frame-rendering.md#what-each-pass-costs)
+   over matching windows.
 3. **The candidates.** A quiet cold bake recording worker activity, GPU wait
    per request, GPU timestamps and total time ranks what is left on the
    critical path. The first candidate changes the bake's shape and goes

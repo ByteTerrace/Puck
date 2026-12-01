@@ -492,9 +492,9 @@ should fill whole waves.
   [`GpuRegion`](../../../../src/Puck.Abstractions/Gpu/Residency/GpuRegion.cs)).
 - The SDF compute kernels' groups are 64 threads (8×8 for the pixel passes,
   `SDF_VISIBILITY_GROUP_EDGE`), a whole number of waves on both vendors.
-- The bake dispatches batches of at most `SdfMeshPathBake.BatchTaps` evaluations
-  as background GPU work (`SdfGpuWork`): a cold debug-world bake is about a
-  thousand jobs of a few milliseconds each ([cold bake](../../../../docs/plans/open-items.md#bake-proportional-to-change)).
+- The bake dispatches at most `SdfWorldPackage.MeshBakeMaxSamples` samples in
+  a job. The [background allowance](../../../../docs/rendering/sdf/handbook/frame-rendering.md#what-each-pass-costs)
+  can cut it further according to the selected field's price.
 
 Sources: [MS-DISPATCH] (65,535 groups a dimension) and [VK-LIMITS]
 (`maxComputeWorkGroupCount`, per device); [AMD-RDNA] (group sizes a multiple of

@@ -118,28 +118,38 @@ public readonly struct SdfGpuWorkReadback {
     private readonly SdfGpuWork.SlotReadback? m_slot;
     private readonly long m_generation;
 
-    internal SdfGpuWorkReadback(SdfGpuWork.SlotReadback slot, long generation, int length, double? gpuSeconds) {
+    internal SdfGpuWorkReadback(SdfGpuWork.SlotReadback slot, long generation, int length, double? gpuSeconds, double estimate, bool measured) {
         m_slot = slot;
         m_generation = generation;
         Length = length;
         GpuSeconds = gpuSeconds;
+        Measured = measured;
+        EstimatedSeconds = estimate;
     }
 
     /// <summary>Gets the slot the job ran in, from zero to <see cref="SdfGpuWork.SlotCount"/>.</summary>
     public int Slot => (m_slot?.Index ?? 0);
     /// <summary>Gets the bytes the job copied back.</summary>
     public int Length { get; }
-    /// <summary>The submission's GPU timestamp duration in seconds, held to the wall time the job was in flight
-    /// (<see cref="SdfGpuWorkBudget.MeasuredWithin"/>), or null on a queue without timestamps.</summary>
+    /// <summary>The GPU timestamp duration, held to the time in flight (<see cref="SdfGpuWorkBudget.MeasuredWithin"/>),
+    /// or null on a queue without timestamps.</summary>
     public double? GpuSeconds { get; }
+    internal double EstimatedSeconds { get; }
+    internal bool Measured { get; }
 
     /// <summary>Copies the bytes the job copied back into <paramref name="destination"/>; valid until
     /// <see cref="Release"/>.</summary>
     /// <param name="destination">The bytes to fill, at least <see cref="Length"/> long.</param>
     /// <exception cref="InvalidOperationException">The readback was released.</exception>
     public void Read(Span<byte> destination) {
+        ReadRange(destination[..Length], 0);
+    }
+
+    internal void ReadRange(Span<byte> destination, int sourceOffset) {
         if (m_slot is null) { throw new InvalidOperationException(message: "A released readback is no longer the client's to read."); }
-        m_slot.Read(destination: destination, generation: m_generation, length: Length);
+        ArgumentOutOfRangeException.ThrowIfNegative(sourceOffset);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(sourceOffset, Length - destination.Length);
+        m_slot.Read(destination, m_generation, sourceOffset);
     }
     /// <summary>Gives the slot back to the service, once its client has read what it needs.</summary>
     /// <exception cref="InvalidOperationException">The readback was released already.</exception>
@@ -785,7 +795,8 @@ public sealed class SdfGpuWork : IDisposable {
     public string Describe() {
         var busy = ((m_busyTicks + ((m_inFlight > 0) ? (m_time.GetTimestamp() - m_busySince) : 0L)) / ((double)m_time.TimestampFrequency));
 
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $" gpu-work=[jobs:{m_submitted},answered:{m_answered},gpu:{(m_gpuSeconds * 1000.0):0}ms,busy:{busy:0.0}s,occupancy:{((busy > 0.0) ? (m_gpuSeconds / busy) : 0.0):0.00},most-in-flight:{m_mostInFlight},pumps:{m_pumps},pumps-spared:{m_pumpsSpared},services:{m_services},service-jobs:{m_serviceJobs},drives:{m_drives},drive-fence:{Seconds(ticks: m_driveFenceTicks):0.0}s,drive-idle:{Seconds(ticks: m_driveIdleTicks):0.0}s,drive-step:{Seconds(ticks: m_driveStepTicks):0.0}s,unbound:{m_unbound},budget-holds:{m_budgetHolds},deadline-holds:{m_deadlineHolds},turn-holds:{m_turnHolds},owed-jobs:{m_owedJobs},deferred:{m_deferrals},lease-waits:{m_leaseWaits},over-allowance:{m_overAllowance},over-deadline:{m_overDeadline},timestamps:{((m_timestamps is not null) ? "measured" : "estimated")}] most-job=[{(m_mostJobSeconds * 1000.0):0.00}ms {m_mostJob}]");
+        var errors = string.Join("; ", m_units.Select(static unit => unit.DescribeEstimateError()));
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $" gpu-work=[jobs:{m_submitted},answered:{m_answered},gpu:{(m_gpuSeconds * 1000.0):0}ms,busy:{busy:0.0}s,occupancy:{((busy > 0.0) ? (m_gpuSeconds / busy) : 0.0):0.00},most-in-flight:{m_mostInFlight},pumps:{m_pumps},pumps-spared:{m_pumpsSpared},services:{m_services},service-jobs:{m_serviceJobs},drives:{m_drives},drive-fence:{Seconds(ticks: m_driveFenceTicks):0.0}s,drive-idle:{Seconds(ticks: m_driveIdleTicks):0.0}s,drive-step:{Seconds(ticks: m_driveStepTicks):0.0}s,unbound:{m_unbound},budget-holds:{m_budgetHolds},deadline-holds:{m_deadlineHolds},turn-holds:{m_turnHolds},owed-jobs:{m_owedJobs},deferred:{m_deferrals},lease-waits:{m_leaseWaits},over-allowance:{m_overAllowance},over-deadline:{m_overDeadline},timestamps:{((m_timestamps is not null) ? "measured" : "estimated")}] most-job=[{(m_mostJobSeconds * 1000.0):0.00}ms {m_mostJob}] estimate-error=[{errors}]");
     }
 
     private static double Seconds(long ticks) => (ticks / ((double)Stopwatch.Frequency));
@@ -903,9 +914,9 @@ public sealed class SdfGpuWork : IDisposable {
 
             var client = slot.Client!;
 
-            var seconds = Settle(slot: slot);
-
-            if (m_timestamps is not null) {
+            var seconds = Settle(slot, out var measured);
+            if (measured) {
+                units.NoteEstimate(seconds, slot.Estimate);
                 if (slot.Charged && (seconds > slot.Allowance)) { m_overAllowance++; }
                 if (seconds > m_mostJobSeconds) {
                     m_mostJobSeconds = seconds;
@@ -915,7 +926,8 @@ public sealed class SdfGpuWork : IDisposable {
                     Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] slow {m_name} slot={index} {client.Category} {client.Describe(job: job)} gpu={(seconds * 1000.0):0.0}ms estimate={(slot.Estimate * 1000.0):0.0}ms"));
                 }
             }
-            var readback = slot.Lease.Issue(buffer: slot.Readback, gpuSeconds: ((m_timestamps is null) ? null : seconds), length: ((int)slot.ReadbackBytes));
+            var readback = slot.Lease.Issue(buffer: slot.Readback, gpuSeconds: m_timestamps is null ? null : seconds,
+                length: (int)slot.ReadbackBytes, estimate: slot.Estimate, measured: measured);
 
             slot.Reader = client;
             Vacate(slot: slot);
@@ -946,6 +958,21 @@ public sealed class SdfGpuWork : IDisposable {
         // The submit label of each job kind the client names (ISdfGpuWorkClient.KindOf), made the first time a kind is
         // seen. Read and written on the recording thread.
         private readonly Dictionary<string, string> m_submitLabels = new(comparer: StringComparer.Ordinal);
+        private long m_estimates;
+        private long m_underestimates;
+        private double m_absoluteError;
+        private double m_maxRatio;
+
+        public void NoteEstimate(double measured, double estimate) {
+            if (!(estimate > 0.0) || !double.IsFinite(estimate)) { return; }
+            m_estimates++;
+            if (measured > estimate) { m_underestimates++; }
+            m_absoluteError += Math.Abs(measured - estimate);
+            m_maxRatio = Math.Max(m_maxRatio, measured / estimate);
+        }
+
+        public string DescribeEstimateError() => FormattableString.Invariant(
+            $"{Client.Category} measured:{m_estimates},underestimated:{m_underestimates},mean-abs:{(1000.0 * m_absoluteError / Math.Max(1L, m_estimates)):0.00}ms,max-actual/estimate:{m_maxRatio:0.00}x");
 
         public string SubmitLabelOf(object job) {
             if (Client.KindOf(job: job) is not { } kind) { return m_submitLabel; }
@@ -992,8 +1019,9 @@ public sealed class SdfGpuWork : IDisposable {
     // its two timestamps, which the budget holds to the wall time the job was in flight (a pair read end before start
     // wraps to nearly the counter's range). The job's span on the queue's clock goes to the budget, which judges the
     // frames behind it, held or budgeted alike, since both occupied the queue.
-    private double Settle(Slot slot) {
+    private double Settle(Slot slot, out bool validMeasurement) {
         var seconds = slot.Estimate;
+        validMeasurement = false;
 
         if (m_timestamps is { } timestamps) {
             Span<byte> times = stackalloc byte[(2 * sizeof(ulong))];
@@ -1006,9 +1034,11 @@ public sealed class SdfGpuWork : IDisposable {
             var measured = ((ticks * timestamps.NanosecondsPerTick) * 1e-9);
             var inFlight = m_time.GetElapsedTime(startingTimestamp: slot.SubmittedAt).TotalSeconds;
 
-            seconds = (slot.Charged
-                ? m_budget.SettleGpu(charge: slot.Charge, estimate: slot.Estimate, inFlight: inFlight, measured: measured)
-                : SdfGpuWorkBudget.MeasuredWithin(clamped: out _, estimate: slot.Estimate, inFlight: inFlight, measured: measured));
+            bool clamped;
+            seconds = slot.Charged
+                ? m_budget.SettleGpuTimestamp(slot.Charge, slot.Estimate, measured, inFlight, out clamped)
+                : SdfGpuWorkBudget.MeasuredWithin(clamped: out clamped, estimate: slot.Estimate, inFlight: inFlight, measured: measured);
+            validMeasurement = !clamped && measured > 0.0;
             // The span's start reads the clock as the frame's timings do (ShaderPipelineRenderNode's latest span), and its
             // end follows from the held measurement, so a pair read end before start never spans the counter's range.
             var begun = ((start * timestamps.NanosecondsPerTick) * 1e-9);
@@ -1446,20 +1476,20 @@ public sealed class SdfGpuWork : IDisposable {
         public int Index { get; } = index;
         public bool Released { get { lock (m_gate) { return m_released; } } }
 
-        public SdfGpuWorkReadback Issue(IGpuReadbackBuffer? buffer, int length, double? gpuSeconds) {
+        public SdfGpuWorkReadback Issue(IGpuReadbackBuffer? buffer, int length, double? gpuSeconds, double estimate, bool measured) {
             long generation;
             lock (m_gate) {
                 generation = ++m_generation;
                 m_buffer = buffer;
                 m_released = false;
             }
-            return new SdfGpuWorkReadback(slot: this, generation: generation, length: length, gpuSeconds: gpuSeconds);
+            return new SdfGpuWorkReadback(slot: this, generation: generation, length: length, gpuSeconds: gpuSeconds, estimate: estimate, measured: measured);
         }
 
-        public void Read(long generation, int length, Span<byte> destination) {
+        public void Read(Span<byte> destination, long generation, int sourceOffset) {
             lock (m_gate) {
                 if (m_released || (generation != m_generation)) { throw new InvalidOperationException(message: "A released readback is no longer the client's to read."); }
-                if (length > 0) { m_buffer!.Read(destination: destination[..length]); }
+                if (!destination.IsEmpty) { m_buffer!.Read(destination, (ulong)sourceOffset); }
             }
         }
 
