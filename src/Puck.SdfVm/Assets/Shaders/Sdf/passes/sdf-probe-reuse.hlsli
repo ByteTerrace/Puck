@@ -52,10 +52,13 @@ bool sdfViewsProbesCompatible(float3 offset, float3 representativeNormal, float3
 }
 // The cells a view's records cover along each axis: the view's 8x8 tiles at SDF_VISIBILITY_GROUP_EDGE /
 // SDF_VIEWS_PROBE_RATE cells a side, as SdfWorldPackage allocates them per tile of the extent.
-uint2 sdfViewsProbeCells() {
-    uint2 tiles = ((passGroup.imageExtent + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE);
+uint2 sdfViewsProbeCellsOf(uint2 extent) {
+    uint2 tiles = ((extent + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE);
 
     return (tiles * (SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE));
+}
+uint2 sdfViewsProbeCells() {
+    return sdfViewsProbeCellsOf(passGroup.imageExtent);
 }
 // A gather's share and measured flags, as the state word and an extra slot's last word hold them.
 uint sdfViewsProbesFlags(SdfMeshProbes probes) {
