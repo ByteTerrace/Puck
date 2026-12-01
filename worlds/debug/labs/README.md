@@ -221,6 +221,98 @@ menu. Each subject is judged by `world.view.camera` while it moves: the eye move
 with what it rides, never standing at the world origin or the thing's resting
 place. Places: `camera-operator`.
 
+### Companion
+
+[companion.puck](companion.puck): the standard companion
+([companion.puck](../../standard/companion.puck)) as the subject, one for each
+of two seats, on a studio floor under the held midday
+([companion-plan.puck](companion-plan.puck) holds where everything stands).
+Seat 1 (body 0) starts at the south end of a course that runs north: a slalom
+of four posts, a stair onto a deck 2 m up and off its far edge, a spot to hop
+on, a 0.9 m ledge, and a tower whose deck stands 12 m up for the jetpack. West
+of the course stand a bell that rings every eight seconds and three things worth
+a look (a lantern, a lit sign and an exhibit); east of it, two plinths and a far
+post for the guide. Seat 2 (body 1) stands east of the start. Seat 1's companion
+is body 11 and seat 2's body 10; each wears its owner's active roster kind.
+
+What each part uses, all of it the standard's:
+
+- movement: the companion's driver ([addons/companion.wat](../../standard/addons/companion.wat));
+  `lab.swing` swings a hand at body 11 (`companionThreat`);
+- senses: the lab's interests (`companionDesign(interests:)`) and the bell's
+  sound (`companionSound`), read into `companionSense0` and `companionSense1`;
+- guiding: `companion.guide`, lock-on ([lockon.puck](../../standard/lockon.puck)'s
+  `companionLock`), pings ([marks.puck](../../standard/marks.puck)'s
+  `companionMarks`) and the `labFlight` quest, a lap of the lab in the air flown
+  twice, whose steps are places ([quests.puck](../../standard/quests.puck)'s
+  `questWaypoints` and `companionQuest`), all in
+  [companion-guides.puck](companion-guides.puck); `lab.flight` starts it;
+- gadgets: each companion carries the hand torch (`companionTorch`,
+  `companion.torch <owner> 1`), and body 11 carries a camera (`companionCamera`,
+  `companion0-camera`) shown by a HUD frame in the window's corner and by the
+  left wrist glass of seat 1's worn screen while her menu is open;
+  `companion-chase` rides over seat 1's shoulder and frames body 11.
+
+The route `companion-run` (`world.benchmark run companion-run`, or
+`puck benchmark --headless --world worlds/debug/labs/companion.puck --route companion-run`)
+plays every part in turn through seat 1's controls, the bell, seat 2's
+companion and the camera feed running throughout, and ends in the guided
+flight with the window on `companion-chase`. Places: `hero`, `second`,
+`course`, `tower`, `bell` and `guides`; `debug.go <place>` poses a body there.
+The headless readings are exact state; look and motion are judged in a windowed
+World once the bake's done line has printed, in presented bursts, never stills.
+
+The lead's readings, by chapter of `companion-run`:
+
+- **Following.** Through the turns, the stair, the hops, the ledge and the
+  jetpack, `body.where 11` stays within about 3 m of `body.where 0` across the
+  plane and within about 2 m of her head's height, rising past 12 m while she
+  stands on the tower's deck. Windowed: no pop, no stall against a stair or the
+  deck, and `world.debug-view report contacts --json` names no contact between
+  bodies 0 and 11 (the sweep's companion overlap, open-items "Sweep and visual
+  checks").
+- **Idling.** At the bell, body 11 moves about within 2 m of her while she
+  stands; it never stands still for the whole ten seconds.
+- **Evading.** Each `lab.swing` reads `companionThreat.active` 1, and within
+  0.5 s body 11 has moved at least 0.5 m away from the swing's line, never
+  through her.
+- **Senses.** At each of the three stops `companionSense0.kind` reads 3, 2 and
+  1 (lantern, sign, exhibit), and `ix`/`iz` the interest's point. Every eight
+  seconds `companionSound.level` reads 1 for 0.4 s and the bell glows; while she
+  stands at the bell, `companionSense0.sound` follows it.
+- **Guiding.** After each guide line `companionGuiding0.mode` reads 1, 2 and 3:
+  body 11 hovers about 0.45 m over the plinth's top, then over the second while
+  `companionGlow0.level` swings wider, then flies about 5 m ahead of her toward
+  the far post, and returns once the guide is cleared. Locked onto seat 2,
+  `lockTarget["0"]` reads 1, `companionGuiding0.body` 1 and body 11 hovers about
+  2.1 m over body 1's root; after her ping `companionGuiding0.ping` and
+  `companionGuiding1.ping` read 1, so both companions fly to it, and lapse 6 s
+  later.
+- **The quest's guide.** After `lab.flight`, `companionQuesting0labFlight` reads
+  1, `companionGuiding0.mode` 3, and `companionGuide0` steps through
+  `labFlightWayX`/`Y`/`Z` key by key as she comes within 4 m of each point; past
+  the last point the quest is done and `companionGuiding0.mode` returns to 0.
+  `lab.flight` starts the quest on seat 2 too, which stays at its first step
+  since seat 2 does not fly: `companionGuiding1.mode` reads 3 and body 10 leads
+  toward the first point from beside seat 2, giving way to a ping while it
+  lasts.
+- **Two players.** Throughout, `body.where 10` stays near `body.where 1`, and
+  seat 2's companion follows only its own owner's locks and the group's pings.
+  The menu chapter reads `bodyState(body, 11, companionKind)` 2, then 1, and the
+  companion changes what it wears on the next tick; body 10's kind follows seat
+  2's own `companionActive`.
+- **The torch.** In the night chapter `bodyState(body, 11, faceAt)` reads 1 and
+  `faceAtX`/`faceAtZ` a point about 4 m ahead of her; windowed, a lit cone
+  falls on the floor ahead of her as she weaves, and the beam goes out when the
+  torch is switched off.
+- **The camera.** The HUD frame shows seat 1 from body 11 throughout, its eye
+  moving with the companion and easing on `camera-operator`, never standing at
+  the world origin; with her menu open the wrist glass shows the same.
+- **The guided flight.** Windowed on `companion-chase`, both laps play in one
+  unbroken shot: body 11 stays ahead of her in the frame, turning toward each
+  point as she nears the last, through the tower's pylons and back over the
+  start, with the benchmark's frame statistics for the chapter.
+
 ### Surface
 
 [surface.puck](surface.puck): the standard's patterns (fractal noise, ridged

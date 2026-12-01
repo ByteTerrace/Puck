@@ -684,6 +684,18 @@ and is reached through a portal on level 3 of the gallery:
     operator), so a filming companion is that operator, never a second one.
   - **Proof:** a running route keeps everything moving at once, including a long, continuous guided flight with the
     camera chasing the companion: the lab's own version of the gallery fly-through below.
+
+  The lab stands, with its route `companion-run` ([the lab book](../../worlds/debug/labs/README.md#companion)), on
+  the standard's companion and its new pieces: the carried torch and camera (`companionGadgets`, `companionTorch`,
+  `companionCamera` in `worlds/standard/companion.puck`) and the quest's guide (`questWaypoints`, `companionQuest` in
+  `worlds/standard/quests.puck`). What remains is the done list above judged in the lab, by the readings its book
+  lists, and two gaps it names:
+  - The bell is sensed but not heard: a rule's edge can write `companionSound`, but no authored cue plays a sound at a
+    point on a state edge (`audio.cues` answer engine events only), so a world's sound and what its companion hears
+    are kept in step by hand.
+  - A companion faces nowhere of its own: its kit submits world axes with `facingSnap: false`, so its heading stays
+    where it spawned unless a rule turns it (`faceAt`, as the torch does). A camera riding it frames along a fixed
+    axis, which is why the lab's chase rides seat 1 and frames the companion instead.
 - **Diegetic benchmark walkthroughs in the gallery** (the owner's request, the gallery integration the owner described):
   the walkthroughs the benchmark relies on become things the world does, not a camera an instrument drives. There are
   two routes, each played and measured as a benchmark route is today:

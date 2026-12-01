@@ -1,0 +1,70 @@
+// The companion lab's plan (companion.puck): where its course, its stations and its flight stand, shared by the lab and
+// its guide fragment (companion-guides.puck). Every place is a body's root in metres, on a floor whose top is y 0, with
+// north -Z. A module library: it hands its importers lets and emits no document.
+
+// The population: two seats (bodies 0 and 1) and a companion for each, numbered from the top down in the order the lab
+// expands them, so seat 1's companion inhabits slot 11 and seat 2's slot 10.
+let companionLabCapacity = 12
+let companionLabBodies = [11, 10]
+
+// Where each seat stands at boot: seat 1 at the course's south end facing north along it, seat 2 east of it facing seat 1's
+// lock-on mark.
+let companionLabHero = [0, 0, 10]
+let companionLabSecond = [8, 0, 4]
+// Where seat 1 stands to lock onto seat 2: 6 m south of it, facing it.
+let companionLabLockMark = [8, 0, 10]
+
+// The course north from the hero spawn: a slalom of four posts, a stair of eight 0.25 m risers onto a deck 2 m up whose
+// north edge drops back to the floor, a spot to hop on, a 0.9 m ledge the run mantles, and a tower whose deck stands 12 m
+// up between four pylons, for the jetpack.
+let companionLabPosts = [[1.2, 4], [-1.2, 0], [1.2, -4], [-1.2, -8]]
+let companionLabWeave = [[-1.5, 0, 4], [1.5, 0, 0], [-1.5, 0, -4], [1.5, 0, -8], [0, 0, -12]]
+let companionLabStairFoot = -14
+let companionLabRiser = 0.25
+let companionLabTread = 0.4
+let companionLabTreads = 8
+let companionLabDeckHeight = (companionLabRiser * companionLabTreads)
+let companionLabDeckFrom = (companionLabStairFoot - (companionLabTread * companionLabTreads))
+let companionLabDeckDepth = 6
+let companionLabDeckTo = (companionLabDeckFrom - companionLabDeckDepth)
+let companionLabHop = [0, 0, -27]
+let companionLabLedge = { z: -30, height: 0.9, depth: 2 }
+let companionLabTower = { z: -41, pylonX: 3, pylonZ: 3, height: 16, deck: 12, deckHalf [2.5, 2] }
+
+// The stations beside the course. West: the bell the companion hears, and three interests it notices (a lantern, a lit
+// sign and an exhibit on a plinth). East: the guide's stations, a plinth to hover over, a plinth to pulse over and a far
+// post to lead toward.
+let companionLabBell = [-7, 0, 9]
+let companionLabIdle = [-4.5, 0, 9]
+let companionLabLantern = [-8, 0, 2]
+let companionLabSign = [-8, 0, -4]
+let companionLabExhibit = [-8, 0, -10]
+let companionLabHover = [12, 0, 2]
+let companionLabPulse = [12, 0, -6]
+let companionLabLead = [22, 0, -24]
+
+// What the companion finds worth a look (companion.puck's interests): kind 1 an exhibit, 2 a screen or sign, 3 a light.
+let companionLabInterests = [
+  { x: companionLabLantern[0], y: 2.3, z: companionLabLantern[2], kind: 3 }
+  { x: companionLabSign[0], y: 1.5, z: companionLabSign[2], kind: 2 }
+  { x: companionLabExhibit[0], y: 1.3, z: companionLabExhibit[2], kind: 1 }
+]
+
+// The guided flight: one lap of the lab in the air, out east past the guide stations, north to the tower, through its
+// pylons under the deck, round the west side past the bell and back over the start, flown twice. Each point is a step of
+// the `labFlight` quest (the standard's `questWaypoints`), reached within `companionLabArrive` metres.
+let companionLabLap = [
+  [10, 6, 6]
+  [20, 10, -10]
+  [14, 14, -30]
+  [0, 8, -32]
+  [0, 6, -41]
+  [0, 7, -50]
+  [-14, 10, -52]
+  [-24, 14, -30]
+  [-18, 9, -10]
+  [-8, 5, 4]
+  [0, 4, 14]
+]
+let companionLabFlight = concat(companionLabLap, companionLabLap)
+let companionLabArrive = 4

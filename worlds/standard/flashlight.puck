@@ -21,6 +21,11 @@ channels [
   { composition: true, name: "flashlight", shape: Binary }
 ]
 
+// The torch's two looks, which another carrier puts on (companion.puck's `companionTorch`), and the switch row.
+exports {
+  reads [`flashlight-none`, `flashlight-lit`, flashlight]
+}
+
 state {
   world {
     // Each body's torch: 1 while it is switched on.
