@@ -1,3 +1,5 @@
+using Puck.Maths;
+
 namespace Puck.Abstractions.Waiting;
 
 /// <summary>
@@ -12,13 +14,11 @@ public sealed class WaitServiceUnit(TimeSpan prior = default) {
     /// <summary>The units the estimate looks back over.</summary>
     public const int Window = 256;
 
-    private readonly TimeSpan[] m_recent = new TimeSpan[Window];
-    private int m_count;
-    private TimeSpan m_most;
-    private int m_next;
+    // Each unit's time in ticks.
+    private readonly SlidingAggregate<MaxMonoid<long>, long, long> m_recent = new(capacity: Window);
 
     /// <summary>Gets the estimate: the longest recent unit, or the prior before any unit has run.</summary>
-    public TimeSpan Estimate => ((m_count == 0) ? prior : m_most);
+    public TimeSpan Estimate => ((m_recent.Count == 0) ? prior : TimeSpan.FromTicks(value: m_recent.Aggregate));
 
     /// <summary>Returns whether the time left holds one unit.</summary>
     /// <param name="remaining">The time left before the deadline the service was handed.</param>
@@ -26,19 +26,5 @@ public sealed class WaitServiceUnit(TimeSpan prior = default) {
     public bool Fits(TimeSpan remaining) => (remaining >= Estimate);
     /// <summary>Folds in how long a unit took.</summary>
     /// <param name="took">The unit's time on the serving thread.</param>
-    public void Note(TimeSpan took) {
-        var replaced = m_recent[m_next];
-
-        m_recent[m_next] = took;
-        m_next = ((m_next + 1) % Window);
-        if (m_count < Window) { m_count++; }
-        if (took >= m_most) {
-            m_most = took;
-        } else if (replaced == m_most) {
-            m_most = TimeSpan.Zero;
-            for (var index = 0; (index < m_count); index++) {
-                if (m_recent[index] > m_most) { m_most = m_recent[index]; }
-            }
-        }
-    }
+    public void Note(TimeSpan took) => m_recent.Push(value: took.Ticks);
 }

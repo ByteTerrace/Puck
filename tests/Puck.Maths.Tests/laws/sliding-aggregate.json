@@ -1,0 +1,95 @@
+[
+  {
+    "Id": "sliding-aggregate.window-vs-naive",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": ".ctor" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "Aggregate" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "Capacity" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "Clear" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "Count" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "Push" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "TryPop" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "TryPush" },
+      { "Type": "Puck.Maths.MinMonoid`1", "Name": "Combine" },
+      { "Type": "Puck.Maths.MinMonoid`1", "Name": "Empty" },
+      { "Type": "Puck.Maths.MinMonoid`1", "Name": "Unit" },
+      { "Type": "Puck.Maths.MaxMonoid`1", "Name": "Combine" },
+      { "Type": "Puck.Maths.MaxMonoid`1", "Name": "Empty" },
+      { "Type": "Puck.Maths.MaxMonoid`1", "Name": "Unit" },
+      { "Type": "Puck.Maths.MinMaxMonoid`1", "Name": "Combine" },
+      { "Type": "Puck.Maths.MinMaxMonoid`1", "Name": "Empty" },
+      { "Type": "Puck.Maths.MinMaxMonoid`1", "Name": "Unit" },
+      { "Type": "Puck.Maths.MinMax`1", "Name": ".ctor" },
+      { "Type": "Puck.Maths.MinMax`1", "Name": "Empty" },
+      { "Type": "Puck.Maths.MinMax`1", "Name": "Maximum" },
+      { "Type": "Puck.Maths.MinMax`1", "Name": "Minimum" },
+      { "Type": "Puck.Maths.SumMonoid`1", "Name": "Combine" },
+      { "Type": "Puck.Maths.SumMonoid`1", "Name": "Empty" },
+      { "Type": "Puck.Maths.SumMonoid`1", "Name": "Unit" },
+      { "Type": "Puck.Maths.SampleSummaryMonoid", "Name": "Combine" },
+      { "Type": "Puck.Maths.SampleSummaryMonoid", "Name": "Empty" },
+      { "Type": "Puck.Maths.SampleSummaryMonoid", "Name": "Unit" },
+      { "Type": "Puck.Maths.SampleSummary", "Name": ".ctor" },
+      { "Type": "Puck.Maths.SampleSummary", "Name": "Count" },
+      { "Type": "Puck.Maths.SampleSummary", "Name": "Maximum" },
+      { "Type": "Puck.Maths.SampleSummary", "Name": "Mean" },
+      { "Type": "Puck.Maths.SampleSummary", "Name": "Minimum" },
+      { "Type": "Puck.Maths.SampleSummary", "Name": "Sum" },
+      { "Type": "Puck.Maths.IAggregateMonoid`2", "Name": "Combine" },
+      { "Type": "Puck.Maths.IAggregateMonoid`2", "Name": "Empty" },
+      { "Type": "Puck.Maths.IAggregateMonoid`2", "Name": "Unit" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "SlidingAggregate under 60 seeded trials of 400 operations each (capacities 1 and 1..40): Push (evicting when full), TryPush, TryPop and one mid-run Clear, in push-heavy and pop-heavy stretches, for the minimum, maximum, minimum-and-maximum and sum monoids over longs, the maximum over ints, and the sample summary over whole-number doubles; after every operation the Aggregate, Count and each TryPush and TryPop answer, from a window that is empty, partly full and full; and the refusal of a capacity below one.",
+        "Against": "A plain list of the values the window should hold, oldest first, folded with LINQ Min, Max and Sum (and a loop for the sample summary), which calls no SlidingAggregate or monoid member.",
+        "Shared": "",
+        "Citation": "The two-stack sliding-window aggregation of https://orlp.net/blog/two-stack-sliding-window-aggregation/.",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "sliding-aggregate.non-commutative-keeps-order",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "Aggregate" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "Push" },
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "TryPop" },
+      { "Type": "Puck.Maths.IAggregateMonoid`2", "Name": "Combine" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "SlidingAggregate over two associative monoids whose operands do not commute (string concatenation of each value, and composition of affine maps modulo 1000003, the earlier map applied first), under 60 seeded trials of 400 operations: the summary after every push, eviction and pop equals the fold of the held values oldest first, so the front stack's top and the back stack's running summary are always joined earlier operand on the left.",
+        "Against": "The held values written out in age order: their concatenated text, and the composed map read off by applying each map in turn to the points 0 and 1; neither calls a monoid or window member.",
+        "Shared": "",
+        "Citation": "The two-stack sliding-window aggregation of https://orlp.net/blog/two-stack-sliding-window-aggregation/, whose query keeps the operand order.",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "sliding-aggregate.swapped-operands-differ",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.SlidingAggregate`3", "Name": "Aggregate" },
+      { "Type": "Puck.Maths.IAggregateMonoid`2", "Name": "Combine" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "The order check of the law before it, run over a concatenation whose Combine appends the earlier run after the later, in 60 windows of capacity 3..32: every one of them must differ from the age-ordered fold, so the order check cannot pass a window that joins its stacks the wrong way round.",
+        "Against": "The held values written out in age order as concatenated text, which calls no window or monoid member.",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  }
+]
