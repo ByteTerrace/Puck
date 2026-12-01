@@ -4,6 +4,7 @@ using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
+using Puck.Maths;
 using Puck.Shaders;
 
 namespace Puck.SdfVm;
@@ -768,12 +769,10 @@ internal sealed class SdfWorldShadows : IDisposable {
     private readonly IGpuTimestampPool? m_timestamps;
     private readonly IGpuReadbackBuffer[] m_times;
     private readonly bool[] m_timed;
-    private double m_gpuSum;
-    private double m_gpuMost;
-    private long m_gpuSamples;
+    private SampleSummary m_gpuAll = SampleSummaryMonoid.Empty;
     // The last RecentSamples measured uploads, so the report tells a world's steady cost from its arrival.
     private const int RecentSamples = 600;
-    private readonly double[] m_gpuRecent = new double[RecentSamples];
+    private readonly SlidingAggregate<SampleSummaryMonoid, double, SampleSummary> m_gpuRecent = new(capacity: RecentSamples);
     /// <summary>Commits the decided work once the upload that records it is submitted: the cameras and revisions each
     /// entry drew, the rectangles it drew, the layers a completed redraw replaced, and the next share of a redraw in
     /// progress.</summary>
@@ -806,10 +805,8 @@ internal sealed class SdfWorldShadows : IDisposable {
             var ticks = ((BitConverter.ToUInt64(value: times[sizeof(ulong)..]) - BitConverter.ToUInt64(value: times)) & mask);
             var milliseconds = ((ticks * timestamps.NanosecondsPerTick) * 1e-6);
 
-            m_gpuSum += milliseconds;
-            m_gpuMost = Math.Max(m_gpuMost, milliseconds);
-            m_gpuRecent[(int)(m_gpuSamples % RecentSamples)] = milliseconds;
-            m_gpuSamples++;
+            m_gpuAll = SampleSummaryMonoid.Combine(left: m_gpuAll, right: SampleSummaryMonoid.Unit(value: milliseconds));
+            m_gpuRecent.Push(value: milliseconds);
             m_timed[slot] = false;
         }
     }
@@ -818,23 +815,9 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// each serves, and each entry's camera, texels, holds, redraw, owed rectangles and measured triangles.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"uploads={m_uploads} gpu={((m_gpuSamples > 0) ? (m_gpuSum / m_gpuSamples) : 0d):0.000}ms/{m_gpuSamples}timed/most{m_gpuMost:0.000}ms recent={RecentMean():0.000}ms/most{RecentMost():0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent unseen-releases={m_unseenReleases} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
+        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent unseen-releases={m_unseenReleases} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
 
-    // The mean and the most of the recent measured uploads.
-    private double RecentMean() {
-        var count = (int)Math.Min(val1: m_gpuSamples, val2: RecentSamples);
-        var sum = 0d;
-
-        for (var at = 0; (at < count); at++) { sum += m_gpuRecent[at]; }
-        return ((count > 0) ? (sum / count) : 0d);
-    }
-    private double RecentMost() {
-        var count = (int)Math.Min(val1: m_gpuSamples, val2: RecentSamples);
-        var most = 0d;
-
-        for (var at = 0; (at < count); at++) { most = Math.Max(val1: most, val2: m_gpuRecent[at]); }
-        return most;
-    }
+    private static double Most(SampleSummary summary) => ((summary.Count > 0L) ? summary.Maximum : 0d);
 
     /// <inheritdoc/>
     public void Dispose() {

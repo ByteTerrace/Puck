@@ -330,6 +330,7 @@ surface, including parameters, return values, and exceptions.
 | `BinaryIntegerFunctions` / `UnsignedNumberFunctions` / `PrimeExtensions` | Supply generic bit and decimal-digit operations, integer roots and pairing, an add, a multiply and a power that report overflow (`TryAdd`, `TryMultiply`, `TryExponentiate`), a narrowing that refuses an out-of-range value (`TryNarrow`), exact 64-bit primality and 32-bit factorization, and [32-bit prime counting and rank selection](prime-exploration.md#selecting-one-prime). |
 | `SignedByteVectorFunctions` | Quantized signed 8-bit vector arithmetic normalized on radius 127: unit sphere admission, dot product, Q48.16 cosine similarity, unit normalization, and weighted combination. |
 | `ShiftAutomaton` | A finite automaton of up to 64 states packed so a transition is one table load and one shift; see [shift automata](#shift-automata). |
+| `IAggregateMonoid<TValue, TAggregate>` / `SlidingAggregate<TMonoid, TValue, TAggregate>` | Keep a summary (a minimum, a sum, a pair of extremes, any associative operation) over the most recent values of a window or a queue in amortised constant time per push and pop and constant time per read; see [sliding aggregates](#sliding-aggregates). |
 
 The chooser above is the quickest way into these types. The API reference is
 the place to check a particular overload or failure condition.
@@ -438,6 +439,33 @@ small state machines of one world's entities. With AVX2 and 32-bit words it
 gathers and shifts eight lanes per instruction. The packing is a function of
 the table alone, so it is a derived cache: compute it from the table, never
 store it as truth.
+
+### Sliding aggregates
+
+`SlidingAggregate<TMonoid, TValue, TAggregate>` answers "the least, the sum or
+the worst of the last N values" without rescanning the window and without
+subtracting what leaves it. The summary is an `IAggregateMonoid`: an `Empty`, a
+`Unit` that summarizes one value, and an associative `Combine` that takes the
+earlier run on the left. It needs no inverse (a minimum has none) and no
+commutativity (a concatenation or a composition of transforms keeps its
+order). The monoid is a struct type argument, so a push calls it directly, with
+no delegate or virtual call.
+
+Two stacks share one array: new values' summaries pile up at its high end under
+a running summary, and when the older stack at the low end runs out the newer
+one is turned into it in a single in-place pass, each slot holding the summary
+of itself and everything newer than it in that stack. A read joins the older
+stack's top with the newer one's running summary. Every value takes part in one
+turn, so a push and a pop cost constant time on average, a read costs one
+`Combine`, and nothing is allocated after construction. `Push` evicts the
+oldest value once the window is full (the fixed window); `TryPush` and `TryPop`
+make it a first-in first-out queue of bounded length.
+
+`MinMonoid<T>`, `MaxMonoid<T>`, `MinMaxMonoid<T>` and `SumMonoid<T>` serve any
+numeric `T` (a minimum starts from `T.MaxValue`, so a run holding nothing reads
+as that); `SampleSummaryMonoid` carries a `double` run's count, sum, extremes
+and `Mean` in one pass. A window's sum is the sum of exactly the values it
+holds, so a floating-point sum never carries error from values that left.
 
 ### Combination and permutation ranks
 
