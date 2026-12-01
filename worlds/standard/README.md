@@ -50,6 +50,14 @@ progress record that travels between devices (`places.puck`). Each is a library
 of `let`s and functions; a cartridge imports it by relative path. The
 [Field Notes design](../../docs/game/edutainment/README.md) holds the contract.
 
+[timers.puck](timers.puck) is state that runs out or comes round on its own:
+`lapsingFlag(name, keys)` is a flag per key a rule starts with `<name>On[k] = 1`
+and `schedule <name>Until[k] in <time>`, which its own rule clears on that tick
+(`gatesDrive: true` makes it a drive hold that refuses a body's drive while it
+stands), and `repeatingTimer(name, period, cue)` strikes every period, counting
+its strikes and emitting its cue. A ping (marks.puck) is a lapsing flag, and the
+rules lab (`../debug/labs/rules.puck`) holds a body with one.
+
 [agreement.puck](agreement.puck) is an agreement between two worlds, each owning
 its half: `agreementOffers` in the offering world (the offer and its lease, whom
 it admits, the partner's grant it follows, and whether the agreement stands),
