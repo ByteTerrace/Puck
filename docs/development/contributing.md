@@ -435,13 +435,14 @@ makes the SDK read the `.cs` file as a project file and fail (MSB4025), so node
 reuse is turned off through the environment instead, which the node-reuse hook
 accepts.
 
-A file-based probe that times Puck code runs as `dotnet run -c Release probe.cs`.
-`#:property Configuration=Release` in the file optimizes the probe alone: the
-projects its `#:project` directives name still build in Debug with the JIT
-optimizer off, and generic maths there runs tens of times slower (a `BitwisePair`
-call measured about 130 ns against 1 ns), so every reading of library code is
-wrong. `DebuggableAttribute.IsJITOptimizerDisabled` on the library's assembly
-says which build a probe loaded.
+A build that names no configuration is Release: `Directory.Build.props` sets
+the default before the SDK would pick Debug. That covers the projects a
+file-based probe's `#:project` directives name, which take no configuration
+from the probe, so library code a probe times is optimized however the probe
+was started. The probe file itself sits outside the tree and still defaults to
+Debug; run it as `dotnet run -c Release probe.cs` when its own loops are being
+timed. Debug is one `-c Debug` away, and `DebuggableAttribute.IsJITOptimizerDisabled`
+on an assembly says which build was loaded.
 
 Use `puck format --file-list files.json` from the repository root, with a JSON array
 of paths relative to the working directory, such as `["src/Puck.Azure.Resources/bootstrap.cs"]`. The CLI converts a
