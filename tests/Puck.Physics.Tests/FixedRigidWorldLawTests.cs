@@ -157,7 +157,8 @@ public sealed class FixedRigidWorldLawTests {
             var manifold = new FixedRigidManifold { BodyA = floor, BodyB = body, RollingResistance = FixedQ4816.FromDouble(value: patch) };
             var world = new FixedRigidWorld(options: new FixedRigidSolverOptions());
             var point = new FixedTwoBodyContact(AnchorA: FixedVector3.Zero, AnchorB: At(x: 0d, y: -0.1d, z: 0d),
-                BodyIdA: FloorId, BodyIdB: 0, FeatureId: 0, Normal: Up, Separation: FixedQ4816.Zero, SourceId: 0);
+                BodyIdA: FloorId, BodyIdB: 0, FeatureId: 0, Normal: Up, Separation: FixedQ4816.Zero, SourceId: 0,
+                RadiusA: FixedQ4816.Zero, RadiusB: FixedQ4816.FromDouble(value: 0.1d));
 
             for (var step = 0; (step < 120); step++) {
                 manifold.Associate(candidates: [point]);

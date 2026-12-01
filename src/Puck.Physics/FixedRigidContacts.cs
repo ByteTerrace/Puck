@@ -50,6 +50,7 @@ public static class FixedRigidContacts {
             anchors: anchors[..count],
             normal: normal
         );
+        var radius = FixedRigidWitness.CoreRadius(volume: body.Volume);
 
         for (var point = 0; (point < count); point++) {
             candidates.Add(item: new FixedTwoBodyContact(
@@ -60,7 +61,9 @@ public static class FixedRigidContacts {
                 FeatureId: features[point],
                 Normal: normal,
                 Separation: (separation + (FixedVector3.Dot(left: anchors[point], right: normal) - deepest)),
-                SourceId: sourceId
+                SourceId: sourceId,
+                RadiusA: FixedQ4816.Zero,
+                RadiusB: radius
             ));
         }
 
@@ -121,7 +124,9 @@ public static class FixedRigidContacts {
                     FeatureId: features[index],
                     Normal: normal,
                     Separation: (-depth + (FixedVector3.Dot(left: anchors[index], right: normal) - deepest)),
-                    SourceId: sourceId
+                    SourceId: sourceId,
+                    RadiusA: FixedQ4816.Zero,
+                    RadiusB: FixedQ4816.Zero
                 ));
             }
 
@@ -139,7 +144,8 @@ public static class FixedRigidContacts {
             : WitnessPoint(b: in b, normal: normal)
         );
 
-        AddWitness(aCenter: centerA, aId: a.Id, b: in b, candidates: candidates, depth: depth, normal: normal, sourceId: sourceId, witness: witness);
+        AddWitness(aCenter: centerA, aId: a.Id, b: in b, candidates: candidates, depth: depth, normal: normal, sourceId: sourceId, witness: witness,
+            radiusA: FixedRigidWitness.CoreRadius(volume: a.Volume));
 
         return 1;
     }
@@ -158,12 +164,14 @@ public static class FixedRigidContacts {
     public static int AppendWitness(List<FixedTwoBodyContact> candidates, int sourceId, int aId, FixedVector3 aCenter, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth) {
         ArgumentNullException.ThrowIfNull(argument: candidates);
         AddWitness(aCenter: aCenter, aId: aId, b: in b, candidates: candidates, depth: depth, normal: normal, sourceId: sourceId,
-            witness: WitnessPoint(b: in b, normal: normal));
+            witness: WitnessPoint(b: in b, normal: normal), radiusA: FixedQ4816.Zero);
 
         return 1;
     }
 
-    private static void AddWitness(List<FixedTwoBodyContact> candidates, int sourceId, int aId, FixedVector3 aCenter, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth, FixedVector3 witness) =>
+    // Both anchors stand on the witness; each side's core radius is its own volume's, so a round side is followed by its
+    // core however the witness was chosen.
+    private static void AddWitness(List<FixedTwoBodyContact> candidates, int sourceId, int aId, FixedVector3 aCenter, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth, FixedVector3 witness, FixedQ4816 radiusA) =>
         candidates.Add(item: new FixedTwoBodyContact(
             AnchorA: (witness - aCenter),
             AnchorB: (witness - b.Center),
@@ -172,7 +180,9 @@ public static class FixedRigidContacts {
             FeatureId: PairWitnessFeature,
             Normal: normal,
             Separation: -depth,
-            SourceId: sourceId
+            SourceId: sourceId,
+            RadiusA: radiusA,
+            RadiusB: FixedRigidWitness.CoreRadius(volume: b.Volume)
         ));
     private static FixedVector3 WitnessPoint(in FixedRigidContactShape b, FixedVector3 normal) =>
         (b.Center + FixedRigidWitness.Anchor(

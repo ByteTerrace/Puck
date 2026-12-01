@@ -127,7 +127,7 @@ public sealed partial class WorldBody {
             return false;
         }
 
-        var volumes = ScaledColliderVolumes();
+        var volumes = StaticContactVolumes();
         var probePosition = m_position;
         var probeVelocity = FixedVector3.Zero;
 
@@ -207,7 +207,7 @@ public sealed partial class WorldBody {
             (m_contactField is { } field) &&
             (m_collider is { } collider)
         ) {
-            var volumes = ScaledColliderVolumes();
+            var volumes = StaticContactVolumes();
             var sweptPosition = desiredPosition;
             var sweptVelocity = (desiredPosition - previousPosition);
 

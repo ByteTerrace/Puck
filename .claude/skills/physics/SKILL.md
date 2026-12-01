@@ -233,6 +233,23 @@ witness after `kinematics:`. `worlds/debug/tree-walk-tests.puck` plays the
   static with its carrier's velocity. Its owned pair manifolds still join the
   solve; it never joins the integration roster. Carry's positional pair split
   handles only locomotion neighbours.
+- **A rigid body meets static surfaces with its skin-inset volume.** Every static
+  query keeps `collision.contactSkin` between a volume and a surface, so a rigid
+  body asks with `WorldBody.RigidStaticVolume` (its volume through
+  `FixedBodyColliderVolume.Inset`), and its drawn surface, not a shell a skin
+  out, rests on the floor. The probe (`ProbeRigidSurface`, both its per-surface
+  query and its sweep) and the guard sweep (`CommitRigidStep`) ask with it; a new
+  static query for a rigid body asks with it too, or that body reads a skin into
+  its floor. Surface anchors and body pairs keep the full volume
+  (`RigidContactShape`). A part thinner than two skins insets by half its
+  thickness and still stands the rest off.
+- **A round side is followed by its core.** Every candidate names each side's core
+  radius (`FixedTwoBodyContact.RadiusA`/`RadiusB`, from
+  `FixedRigidWitness.CoreRadius`), and the solve re-derives separation from the
+  core's centre (`FixedPairManifoldSlot.TrackedA`/`TrackedB`). A new generator
+  that writes a sphere or capsule point with a zero radius lets a rolling body sink
+  a step's turn into its floor and shed its load (and its friction) mid-step. An
+  ellipsoid writes zero: its curvature differs by direction.
 - **Contact softness is authored.** `collision.bodyContacts` supplies
   `contactHertz`, `contactDampingRatio` and `contactSpeed`; the standard package
   chooses their values. `RigidContactPolicy` compiles them once, and a retune

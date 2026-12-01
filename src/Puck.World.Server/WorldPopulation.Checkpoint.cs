@@ -566,7 +566,7 @@ public sealed partial class WorldPopulation {
         body.SetContactConfiguration(
             field: m_contactField,
             upPolicy: m_bodyUpPolicy,
-            walkableThreshold: m_walkableThreshold
+            walkableThreshold: m_walkableThreshold, contactSkin: m_contactSkin
         );
         body.SetGravityField(field: m_gravityField);
         // Reconstruct live geometry before restoring latches. The next register catch-up must be a no-op

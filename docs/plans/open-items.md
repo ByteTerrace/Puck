@@ -3571,9 +3571,6 @@ collider, then the lifecycle lows as one pass.
   and never becomes a second solver. Check: a two-body hinge and a chain of
   eight hold their anchor error under a bound across ticks, the replay hash
   holds across two runs, and a chain at rest parks as one island.
-- [low] A stack's base under more than about two bodies' load can settle below
-  the rest band. Build three-high and four-high stack scenes, read the base's
-  penetration and fix the solver's load sharing.
 - [low] A non-rigid sleeper still wakes on every `ContactFieldVersion` move
   (`WorldBody.TryDeferSleepingAdvance`); only parked rigid islands take the
   local wake. No live world enables non-rigid sleep yet.
