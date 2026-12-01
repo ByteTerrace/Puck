@@ -291,6 +291,17 @@ serves instead. A deploy recovers from whatever its predecessor left
 5. [Delivery](#delivery-launcher-and-ci) holds what to check on the deployed
    worker afterwards.
 
+### Failing tests to route
+
+- `climbing-wall-tests.puck`: `climbTopped`, `climbLanded` and `climbFell` fail, so the climber falls instead of
+  topping the wall.
+- `time-field-tests.puck`: `timeProbe.tilesUnlocked`, `tilesTitle` and `fieldedAtTease` fail.
+- `tests/Puck.World.Transpiler.Tests`: about 150 tests fail, among them the construct-table, generated-name,
+  clock-spelling, LSP basis, constant-fold and projection laws.
+
+All three already fail at the head before the foundation jam's merges. Each needs its cause found; delete a test only
+when the behaviour it pins is gone.
+
 ### Verification debts
 
 Windowed checks lanes asked for and nobody has run. Run them in one bulk
