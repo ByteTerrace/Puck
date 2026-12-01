@@ -134,6 +134,8 @@ public sealed class VulkanHeadlessDevice : IVulkanDeviceContext, IGpuDeviceConte
     }
     /// <inheritdoc/>
     public void RefreshMemoryReading() { }
+    /// <inheritdoc/>
+    public void PrioritizeMemory(string owner, GpuResidencyPriority priority) => LogicalDevice.Commands.Memory?.Priorities.Prefer(owner: owner, priority: priority);
     /// <summary>Waits until the device is idle.</summary>
     public void WaitIdle() => LogicalDevice.WaitIdle();
 

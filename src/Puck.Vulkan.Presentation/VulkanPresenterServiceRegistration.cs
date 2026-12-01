@@ -279,6 +279,7 @@ public static class VulkanPresenterServiceRegistration {
             frameSynchronizationFactory: sp.GetRequiredService<IVulkanFrameSynchronizationFactory>(),
             instanceFactory: sp.GetRequiredService<IVulkanInstanceFactory>(),
             logicalDeviceFactory: sp.GetRequiredService<IVulkanLogicalDeviceFactory>(),
+            memory: sp.GetKeyedService<GpuDeviceMemoryWork>(serviceKey: PipelineCacheBackend),
             options: sp.GetRequiredService<VulkanRendererOptions>(),
             physicalDeviceApi: sp.GetRequiredService<IVulkanPhysicalDeviceApi>(),
             physicalDeviceSelector: sp.GetRequiredService<IVulkanPhysicalDeviceSelector>(),

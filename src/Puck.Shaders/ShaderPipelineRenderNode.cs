@@ -272,6 +272,8 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
         );
         m_images = images;
         m_device = deviceContext;
+        // Everything the node creates is read every frame, so a full device demotes the rest of its memory first.
+        deviceContext.PrioritizeMemory(owner: MemoryOwner, priority: GpuResidencyPriority.High);
         m_pipelines = pipelines;
         m_directX = hostsOnDirectX;
         m_inFlight = inFlightFrames;

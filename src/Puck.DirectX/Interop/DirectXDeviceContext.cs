@@ -203,6 +203,11 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// <inheritdoc />
     /// <remarks>Passed to the adapter the device was created on (<see cref="DirectXVideoMemory.Reserve"/>).</remarks>
     public ulong? ReserveMemory(ulong bytes) => (m_created ? m_videoMemory?.Reserve(bytes: bytes) : null);
+    /// <inheritdoc />
+    /// <remarks>Recorded in the device's memory counts (<see cref="GpuDeviceMemoryWork.Priorities"/>), which the heap arena
+    /// reads as it makes each heap, so the call may precede the device's bring-up; a device without
+    /// <see cref="GpuBackingSupport.MemoryPriority"/> never sets a heap's priority.</remarks>
+    public void PrioritizeMemory(string owner, GpuResidencyPriority priority) => Memory?.Priorities.Prefer(owner: owner, priority: priority);
 
     // The ledger's device refusals as the last refresh read them; a count that moved makes the reading stale.
     private long m_seenRefusals;
@@ -668,7 +673,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
 
     /// <summary>Gets the heaps this device places its buffers and images in (<see cref="DirectXHeapArena"/>), released with
     /// the device.</summary>
-    public DirectXHeapArena HeapArena => (m_heapArena ??= new DirectXHeapArena(calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)Device.Handle)), device: Device.Handle, memory: Memory));
+    public DirectXHeapArena HeapArena => (m_heapArena ??= new DirectXHeapArena(calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)Device.Handle)), device: Device.Handle, memory: Memory, prioritized: (m_capabilities?.HasBacking(required: GpuBackingSupport.MemoryPriority) ?? false)));
 
     /// <inheritdoc/>
     public void WaitIdle() {
