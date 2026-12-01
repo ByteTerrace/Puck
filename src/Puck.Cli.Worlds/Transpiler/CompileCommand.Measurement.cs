@@ -16,10 +16,13 @@ public static partial class CompileCommand {
         private static readonly Lock Gate = new();
         // The compile session's counted work: sources compiled and held compiles served, the .puck files parsed (a root
         // and every library the session's parses did not hold), documents a composition read, merges and the ones a
-        // held image answered, the root members merged, and whole-document validations.
+        // held image answered, the root members merged, whole-document validations, and the kept evaluations served
+        // with the evaluation work they stood for (part of each source's evaluation-work, counted but not done).
         private static readonly WorkKind[] SessionWork = [
             WorldBootWork.Compiles,
             WorldBootWork.PuckCacheHits,
+            WorldBootWork.KeptServed,
+            WorldBootWork.KeptWork,
             WorldBootWork.PuckParses,
             WorldBootWork.DocumentsRead,
             WorldBootWork.Compositions,

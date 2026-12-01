@@ -190,12 +190,20 @@ public static partial class DocumentLowering {
     // too. Null after a refusal, which is reported at the call.
     private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope,
         Func<string, string?>? builtinName = null, Func<ExpressionNode, DocumentScope, ExpressionNode>? bind = null) {
-        if (BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) {
+        if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
+            (BindArguments(bind: bind, bound: bound, builtinName: builtinName, call: call, callee: callee, functions: out var functions, scope: scope) is not { } values)) {
             return null;
         }
-        var locals = (callee.Captures ? callee.Scope.Locals.Derive() : new DocumentBindings<JsonNode?>());
-        DocumentScope? lexical = null;
+        return BodyOf(bind: bind, bound: bound, call: call, callee: callee, functions: functions, scope: scope, values: values);
+    }
+    // One call's arguments in parameter order: each value evaluated where it was written (the call, or the callee for a
+    // default) and carrying its dimension into the body, and which parameters bind a function instead, which every one
+    // does when `bind` lowers them lazily. Null after a refusal, which is reported at the call.
+    private static JsonNode?[]? BindArguments(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, int[] bound,
+        Func<string, string?>? builtinName, Func<ExpressionNode, DocumentScope, ExpressionNode>? bind, out bool[]? functions) {
+        var values = new JsonNode?[bound.Length];
 
+        functions = null;
         for (var at = 0; (at < bound.Length); at++) {
             var parameter = callee.Parameters[at].Name;
             var argument = ((bound[at] >= 0) ? call.Arguments[bound[at]].Value : callee.Parameters[at].DefaultValue!);
@@ -205,7 +213,7 @@ public static partial class DocumentLowering {
                 var value = EvaluateValue(expr: argument, fieldKey: DocumentDimensions.ArgumentPosition, scope: written);
 
                 DocumentDimensions.Carry(argument: argument, scope: written, value: value);
-                locals[parameter] = value;
+                values[at] = value;
                 continue;
             }
             if (callee.Captures && callee.Scope.Locals.ContainsKey(key: parameter)) {
@@ -215,6 +223,27 @@ public static partial class DocumentLowering {
                 ), span: call.Span);
                 return null;
             }
+            (functions ??= new bool[bound.Length])[at] = true;
+        }
+        return values;
+    }
+    // The body scope of bound arguments (BindArguments): the values as locals, each function as a constant evaluated in
+    // the scope that wrote it.
+    private static DocumentScope BodyOf(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, int[] bound, JsonNode?[] values, bool[]? functions,
+        Func<ExpressionNode, DocumentScope, ExpressionNode>? bind) {
+        var locals = (callee.Captures ? callee.Scope.Locals.Derive() : new DocumentBindings<JsonNode?>());
+        DocumentScope? lexical = null;
+
+        for (var at = 0; (at < bound.Length); at++) {
+            var parameter = callee.Parameters[at].Name;
+
+            if ((functions is null) || !functions[at]) {
+                locals[parameter] = values[at];
+                continue;
+            }
+            var argument = ((bound[at] >= 0) ? call.Arguments[bound[at]].Value : callee.Parameters[at].DefaultValue!);
+            var written = ((bound[at] >= 0) ? scope : callee.Scope);
+
             lexical ??= callee.Scope.WithConstants(invocationConstants: callee.Scope.Constants.Derive());
             lexical.BindArgument(caller: written, expression: (bind?.Invoke(argument, written) ?? argument), name: parameter);
         }

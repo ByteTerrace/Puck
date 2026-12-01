@@ -151,6 +151,10 @@ public static class DocumentDimensions {
             Carried.AddOrUpdate(key: value, value: inferred.Dimension);
         }
     }
+    // The dimension a value carried into a body (Carry), or null: one of the records a kept evaluation's value keeps.
+    internal static object? CarriedBy(JsonNode? value) => (((value is not null) && Carried.TryGetValue(key: value, value: out var dimension)) ? dimension : null);
+    // Records a dimension on a kept evaluation's value as it is served, as Carry recorded it on the value evaluated.
+    internal static void SetCarried(JsonNode value, object dimension) => Carried.AddOrUpdate(key: value, value: dimension);
     /// <summary>Returns whether a <c>let</c>'s annotated value is read in its unit: a free value is (<c>let reach: cm
     /// = 50</c> is half a metre), and a value of the unit's dimension stands as it is. A value of another dimension, or
     /// a unit no suffix spells, is reported.</summary>
