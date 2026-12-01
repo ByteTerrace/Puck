@@ -688,14 +688,10 @@ and is reached through a portal on level 3 of the gallery:
   The lab stands, with its route `companion-run` ([the lab book](../../worlds/debug/labs/README.md#companion)), on
   the standard's companion and its new pieces: the carried torch and camera (`companionGadgets`, `companionTorch`,
   `companionCamera` in `worlds/standard/companion.puck`) and the quest's guide (`questWaypoints`, `companionQuest` in
-  `worlds/standard/quests.puck`). What remains is the done list above judged in the lab, by the readings its book
-  lists, and two gaps it names:
-  - The bell is sensed but not heard: a rule's edge can write `companionSound`, but no authored cue plays a sound at a
-    point on a state edge (`audio.cues` answer engine events only), so a world's sound and what its companion hears
-    are kept in step by hand.
-  - A companion faces nowhere of its own: its kit submits world axes with `facingSnap: false`, so its heading stays
-    where it spawned unless a rule turns it (`faceAt`, as the torch does). A camera riding it frames along a fixed
-    axis, which is why the lab's chase rides seat 1 and frames the companion instead.
+  `worlds/standard/quests.puck`). The companion's driver faces it along its flight (the `faceX`/`faceZ` channels), so
+  the lab's chase camera rides the companion itself, and the bell is heard through the rule's own cue (`emitCue` with
+  an `audio.cues` row sounding from a speaker). What remains is the done list above judged in the lab, by the readings
+  its book lists.
 - **Diegetic benchmark walkthroughs in the gallery** (the owner's request, the gallery integration the owner described):
   the walkthroughs the benchmark relies on become things the world does, not a camera an instrument drives. There are
   two routes, each played and measured as a benchmark route is today:

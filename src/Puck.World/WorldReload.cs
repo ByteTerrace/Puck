@@ -98,7 +98,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
                 // An answer reached before submission is news no authority verdict reports: the editor's diagnostic
                 // follows it, and a refusal counts as the line's own.
                 if (reload.Pending.Unsubmitted is { } unsubmitted) {
-                    sourceWatch.NoteResult(result: unsubmitted);
+                    sourceWatch.NoteUnsubmitted(label: LabelOf(row: reload.Row), result: unsubmitted);
                     if (unsubmitted.IsError) { context.Registry?.NoteDeferredRejection(); }
                 }
                 if (Interlocked.Decrement(location: ref remaining) != 0) { return; }
@@ -133,6 +133,8 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
         foreach (var door in m_doors.Values) { door.Poll(); }
     }
 
+    // A row's tag in a narrated line: nothing for the boot row, a leading space and its instance token for another.
+    private static string LabelOf(WorldInstance row) => (WorldDefinitionLoader.IsBootInstance(name: row.Name) ? string.Empty : $" instance:{row.Name}");
     // Drops the doors of rows that have retired, so a later row under the same name gets a door of its own.
     private void Prune() {
         foreach (var row in m_doors.Keys) {
@@ -198,7 +200,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
         var documents = server.RebuildDocuments;
         var instanceIdentity = server.InstanceIdentity;
         var phases = new Phases();
-        var label = (WorldDefinitionLoader.IsBootInstance(name: row.Name) ? string.Empty : $" instance:{row.Name}");
+        var label = LabelOf(row: row);
         var pending = door.Begin(
             origin: new WorldRebuildOrigin.File(Path: path),
             principal: context.Principal,

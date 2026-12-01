@@ -164,6 +164,8 @@ internal static class SdfMeshBakeReport {
         // thread (NoteWindow).
         public long Windows;
         public long WindowSamples;
+        // The windows that dispatched no instance mask, their slot holding their lattice's already.
+        public long MasksReused;
         public long FlyingGroups;
         public long FrameGateWaitMax;
         public long FrameGateWaitsSlow;
@@ -221,7 +223,7 @@ internal static class SdfMeshBakeReport {
             ReadbackWaits = RefinementWaits = CopyWaits = Readmissions = 0;
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
-            Dispatches = Windows = WindowSamples = Samples = Taps = Discarded = Returned = RefinedCells = CutEdges = Softened = Merged = Loaded = 0;
+            Dispatches = Windows = WindowSamples = MasksReused = Samples = Taps = Discarded = Returned = RefinedCells = CutEdges = Softened = Merged = Loaded = 0;
             Joined = JoinedLanded = JoinedAbandoned = JoinedStalled = SamplesSaved = 0;
             BoundLattices = BoundRefused = BoundWalks = BoundAffineWalks = BoundAffineSettled = BoundSkipped = MaterialsDecided = MaterialWalks = 0;
             Array.Clear(array: GateEntries);
@@ -440,7 +442,7 @@ internal static class SdfMeshBakeReport {
         // The groups that finished with no mesh, each with why: a group the bake drops renders nothing.
         var empty = string.Join(separator: "; ", values: groups.Where(predicate: static group => (group.Mesh is null)).Select(selector: static group => $"{group.Selector}: {group.Outcome}"));
 
-        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples} discarded={accounts.Discarded} returned={accounts.Returned} taps={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty)));
+        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} discarded={accounts.Discarded} returned={accounts.Returned} taps={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty)));
     }
     /// <summary>Writes the line for a stage that held one group's worker past <see cref="SlowStageSeconds"/>, so the
     /// bake's long poles can be found; a faster stage writes nothing.</summary>

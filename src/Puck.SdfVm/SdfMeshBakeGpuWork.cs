@@ -167,6 +167,13 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         var masks = recording.DeviceBuffer(bytes: Math.Max(val1: maskBytes, val2: sizeof(uint)), part: MasksPart, usage: GpuBufferUsage.Storage);
         var samplesBuffer = recording.DeviceBuffer(bytes: Math.Max(val1: sampleBytes, val2: sizeof(uint)), part: SamplesPart, usage: GpuBufferUsage.Storage);
 
+        // A split lattice's windows share one instance mask (a function of the lattice's selector and the program's
+        // instance directory alone, never of its sample window), so a window this slot's mask buffer already holds the
+        // mask for, written by an earlier window of the same lattice under the same program, dispatches no mask: the
+        // earlier window's fence signaled before this slot was handed out again, so its writes stand.
+        var window = job as BakeWindow;
+        var masked = ((window is not null) && ReferenceEquals(objA: slot.MaskOwner, objB: window.Owner) && ReferenceEquals(objA: slot.MaskProgram, objB: program) && ReferenceEquals(objA: slot.PassMasks, objB: masks));
+
         // The pass sets name the buffers they were written with, so a replaced one is written again.
         if (!ReferenceEquals(objA: slot.PassMasks, objB: masks) || !ReferenceEquals(objA: slot.PassSamples, objB: samplesBuffer)) {
             WritePassSets(masks: masks, samples: samplesBuffer, slot: slot);
@@ -219,14 +226,16 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             if (lattice.WithGradient) { gradients = true; } else { values = true; }
         }
 
-        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
-            sourceAccessMask: GpuAccess.ShaderRead, sourceStageMask: GpuStage.ComputeShader,
-            destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-        Bind(commandBuffer: commandBuffer, pass: slot.MaskSet, pipeline: mask, recorder: recorder, world: world);
-        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: (uint)batch.Lattices.Length, groupCountY: 1, groupCountZ: 1);
-        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
-            sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-            destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
+        if (!masked) {
+            recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
+                sourceAccessMask: GpuAccess.ShaderRead, sourceStageMask: GpuStage.ComputeShader,
+                destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+            Bind(commandBuffer: commandBuffer, pass: slot.MaskSet, pipeline: mask, recorder: recorder, world: world);
+            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: (uint)batch.Lattices.Length, groupCountY: 1, groupCountZ: 1);
+            recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
+                sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
+        }
         recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: samplesBuffer.BufferHandle,
             sourceAccessMask: GpuAccess.TransferRead, sourceStageMask: GpuStage.Transfer,
             destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
@@ -241,6 +250,11 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             RecordCapture(batch: batch, groups: ((uint)samples.CeilingDivide(divisor: 64)), masks: masks, program: program, recording: in recording);
         }
         recording.CopyToReadback(bytes: sampleBytes, source: samplesBuffer);
+        // Recorded whole: the slot's mask buffer holds this job's lattice's mask once it runs. A job handed back before
+        // here never ran, and the buffer keeps the mask it held.
+        slot.MaskOwner = window?.Owner;
+        slot.MaskProgram = program;
+        if (masked) { m_bake.NoteMaskReused(); }
     }
     /// <inheritdoc/>
     /// <remarks>Reads the samples on a reader of their own (<see cref="Readers"/>), never behind the bake's pool,
@@ -387,6 +401,10 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
         public uint[] Directory { get; set; } = [];
         public IGpuBuffer? PassMasks { get; set; }
+        // The split lattice and program whose instance mask the slot's mask buffer holds, from its last job (Record):
+        // none after a whole batch, whose masks are its own lattices'.
+        public object? MaskOwner { get; set; }
+        public Puck.SignedDistance.SdfProgram? MaskProgram { get; set; }
         public IGpuBuffer? PassSamples { get; set; }
         public IGpuBuffer? SampledTable { get; set; }
         // The batch snapshots and handle count the sampled table was last written with.

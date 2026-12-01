@@ -16220,7 +16220,7 @@ export type WorldSeatProgramOpRise = {
    */
   toward: WorldSeatRiseDirection;
   /**
-   * The height, in metres, inside which the button is let go.
+   * The height, in metres, inside which the button is let go. A landing (Lands) has none: its point is the ground, and the body comes down onto it.
    */
   band: number;
   /**

@@ -4,8 +4,8 @@
 // the companion (`companionLock`, `companionMarks`, `companionQuest`); this fragment holds the rows those read, written as
 // declarations, apart from the companion's own array-form rows.
 //
-// `lab.flight` starts the flight on every seat playing a character, from its first step, whether or not the seat flew
-// it before.
+// `lab.flight` starts the flight on seat 1, when it plays a character, from its first step, whether or not it flew it
+// before.
 import "../../standard/lockon"
 import "../../standard/marks"
 import "../../standard/quests"
@@ -25,8 +25,9 @@ state {
 rule "lab-flight-start" {
   forEach: $players
   local held = recordFind(each, quests, quest, labFlight)
-  // A seat playing under no character has no quests pool to keep the flight in.
-  when labFlightStart == 1 and recordFree(each, quests) >= 0
+  // Seat 1 alone flies it, so seat 2's companion stays free. A seat playing under no character has no quests pool to
+  // keep the flight in.
+  when labFlightStart == 1 and bodyIndex(each) == 0 and recordFree(each, quests) >= 0
   mode: Edge
   if held >= 0 {
     setIdentityRecord(key: $each, pool: "quests", slot: held, fields: [
@@ -41,7 +42,7 @@ rule "lab-flight-start" {
 commands [
   {
     name: "lab.flight"
-    help: "Starts the guided flight (the labFlight quest) on every seat from its first step: each seat's companion leads it toward the next point of the lap."
+    help: "Starts the guided flight (the labFlight quest) on seat 1 from its first step: its companion leads it toward the next point of the lap."
     lines [
       "world.state.cell.set labFlightStart $value 0"
       "world.state.cell.set labFlightStart $value 1"

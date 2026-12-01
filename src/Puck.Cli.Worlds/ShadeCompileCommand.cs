@@ -45,7 +45,7 @@ public static class ShadeCompileCommand {
             if (!unrelatedStable || !specializedChanges) { return CliExit.Failed; }
             Console.WriteLine($"programs={programs.Length} generated-bytes={Encoding.UTF8.GetByteCount(generated)} counter-updates={generated.Split("sdfWorkShadeOperations", StringSplitOptions.None).Length - 1}");
             foreach (var program in programs) {
-                Console.WriteLine($"program={program.Name} identity={program.Identity} values={program.Straight.Phases.Sum(p => p.Count)}");
+                Console.WriteLine($"program={program.Name} identity={program.Identity} values={program.Straight.Phases.Sum(p => p.Count)} light-carried={SdfShadeHlsl.CarriedValues(program)}");
             }
             for (var index = 0; index < plans.Count; index++) {
                 var (kernel, plan) = plans[index];

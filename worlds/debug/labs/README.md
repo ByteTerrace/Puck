@@ -251,7 +251,8 @@ What each part uses, all of it the standard's:
   `companion.torch <owner> 1`), and body 11 carries a camera (`companionCamera`,
   `companion0-camera`) shown by a HUD frame in the window's corner and by the
   left wrist glass of seat 1's worn screen while her menu is open;
-  `companion-chase` rides over seat 1's shoulder and frames body 11.
+  `companion-chase` rides 2.8 m behind body 11, in the frame its driver turns
+  along its flight, and frames it.
 
 The route `companion-run` (`world.benchmark run companion-run`, or
 `puck benchmark --headless --world worlds/debug/labs/companion.puck --route companion-run`)
@@ -275,11 +276,12 @@ The lead's readings, by chapter of `companion-run`:
   stands; it never stands still for the whole ten seconds.
 - **Evading.** Each `lab.swing` reads `companionThreat.active` 1, and within
   0.5 s body 11 has moved at least 0.5 m away from the swing's line, never
-  through her.
+  through her; its driver logs `[addon.log] companion0: evade` on stderr.
 - **Senses.** At each of the three stops `companionSense0.kind` reads 3, 2 and
   1 (lantern, sign, exhibit), and `ix`/`iz` the interest's point. Every eight
-  seconds `companionSound.level` reads 1 for 0.4 s and the bell glows; while she
-  stands at the bell, `companionSense0.sound` follows it.
+  seconds `companionSound.level` reads 1 for 0.4 s, the bell glows and is heard
+  from where it hangs (the rule's `lab.bell` cue, `[world.cue: lab.bell …]` on
+  stderr); while she stands at the bell, `companionSense0.sound` follows it.
 - **Guiding.** After each guide line `companionGuiding0.mode` reads 1, 2 and 3:
   body 11 hovers about 0.45 m over the plinth's top, then over the second while
   `companionGlow0.level` swings wider, then flies about 5 m ahead of her toward
@@ -292,10 +294,8 @@ The lead's readings, by chapter of `companion-run`:
   1, `companionGuiding0.mode` 3, and `companionGuide0` steps through
   `labFlightWayX`/`Y`/`Z` key by key as she comes within 4 m of each point; past
   the last point the quest is done and `companionGuiding0.mode` returns to 0.
-  `lab.flight` starts the quest on seat 2 too, which stays at its first step
-  since seat 2 does not fly: `companionGuiding1.mode` reads 3 and body 10 leads
-  toward the first point from beside seat 2, giving way to a ping while it
-  lasts.
+  `lab.flight` starts the quest on seat 1 alone, so `companionGuiding1.mode`
+  stays 0 and body 10 keeps to seat 2.
 - **Two players.** Throughout, `body.where 10` stays near `body.where 1`, and
   seat 2's companion follows only its own owner's locks and the group's pings.
   The menu chapter reads `bodyState(body, 11, companionKind)` 2, then 1, and the
@@ -308,10 +308,15 @@ The lead's readings, by chapter of `companion-run`:
 - **The camera.** The HUD frame shows seat 1 from body 11 throughout, its eye
   moving with the companion and easing on `camera-operator`, never standing at
   the world origin; with her menu open the wrist glass shows the same.
+- **Facing.** While body 11 flies faster than about 0.8 m/s across the plane,
+  `world.view.pick` or a presented burst shows it facing its travel, turning
+  through a heading change over a few tenths of a second, never snapping; while
+  it hovers it keeps the heading it last flew on.
 - **The guided flight.** Windowed on `companion-chase`, both laps play in one
-  unbroken shot: body 11 stays ahead of her in the frame, turning toward each
-  point as she nears the last, through the tower's pylons and back over the
-  start, with the benchmark's frame statistics for the chapter.
+  unbroken shot from behind body 11 as it leads her, turning toward each point
+  as she nears the last, through the tower's pylons and back over the start,
+  with the benchmark's frame statistics for the chapter. Headless, every chapter
+  of `companion-run` arrives.
 
 ### Surface
 
