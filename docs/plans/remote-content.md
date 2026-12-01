@@ -708,6 +708,66 @@ step and still drains its administrative work, so a late settlement is not
 stranded. It closes that world's sessions and resumes when a seat returns. A
 host that listens keeps stepping, since others may join it.
 
+### A remote seat presents its own prediction
+
+A seat's own body and its camera are drawn where the seat predicts them, so a
+player's input moves what they see at once, whoever runs the authority.
+
+**What is presented.** Every frame, the client asks the prediction
+(`WorldSeatPrediction`, through `IWorldSeatPrediction`) for each joined seat
+routed to an authority in another process, and draws that seat's body at the
+prediction, interpolated between its last two ticks as a delivered body is
+between its two poses (`WorldClient.PresentPredictedSeats`). Everything that
+follows the body reads the render pose, so the chase camera, the rig and the
+anchors follow the prediction with no second path. The prediction is cached
+per seat-clock tick, so the frame and the route driver read one answer. A seat
+whose body is not predicted (no continuation yet, a crossing in its steps, a
+body riding another) draws the delivered pose.
+
+**How a correction is reconciled.** A prediction's path stands while the
+authority's continuation agrees with it, so an agreed path never moves. A
+replaced path is a correction the player sees only where it holds another pose
+for the tick the seat last presented. The prediction hands that difference to
+the frame (`WorldPredictionCorrection`), and the frame eases it out with the
+render-error easer the delivered bodies use, added onto any offset still
+easing, over the seat's lead: the time the divergence took to be answered. A
+correction wider than the world's `motion.maxSmoothError` snaps. A switch
+between the predicted and the delivered pose eases the same way. A correction
+of a part the pose does not show (a carrier's clock, a register) is counted as
+a state correction and moves nothing on screen.
+
+**What a player sees is counted.** `world.prediction` and each benchmark
+chapter's `prediction` reading name the presented corrections, how many
+snapped, their mean and largest distance, and the distances by which the
+authority's continuation missed the pose the seat presented for its tick. They
+belong to the counter family the prediction already reports.
+
+**Timing is measured, not mapped.** A batch carries the seat-clock tick it was
+sent at, and the lead is the least of the recent answers' authority tick less
+that sent tick: the clocks' offset and the link's delay in one measured figure.
+A mapping of one clock onto the other is anchored at deliveries, so after the
+authority falls behind it times a send past the tick that answers it. An input
+sent now never lands at or before a tick the authority has already delivered.
+The answer names only a batch carrying events, so the event-less batches after
+it are taken as the lead schedules them, up to the next batch with events.
+
+**The invariant.** The presented body is the prediction's path at the
+presented tick plus an easing offset that only decays; the path moves only
+through a restore that names its cause, and every restore that moves the
+presented pose is counted. **What enforces it:** the render pose of a predicted
+seat is written in one place (`PresentPredictedSeats`), from the prediction and
+the seat's easer alone, and a correction reaches it only as a numbered
+`WorldPredictionCorrection`, which it eases once.
+
+**Where it stops.** A lift's car moves by a rule's write (`poseCell` along the
+lift's topology), which only the authority's rule host evaluates. The
+continuation carries the car's body exactly, its registers included, but the
+car's later motion is not the body step's, so a seat standing on a moving car
+is corrected by the car's travel over the lead and eases it out. Predicting it
+exactly needs the rules that move the car run on the client over the state they
+read, which the client is not disclosed. A seat riding another body is not
+predicted.
+
 ## Decision 6: the lease after a lost connection
 
 [The withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) closes a

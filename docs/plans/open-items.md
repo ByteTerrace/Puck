@@ -4055,23 +4055,21 @@ Federation and transfers:
   re-enters an emitter from silence when its identity changes, and no plan
   owns continuity; the [audio reference](../reference/audio.md) is the
   mixer's contract.
-- [medium] A remote seat's own-body prediction steers its route driver only.
-  [The multi-seat memo's decision 9](multi-seat-client.md#decision-9-a-remote-seat-predicts-its-own-body)
-  built the exact continuation (`WorldOwnBody`) and the predictor
-  (`WorldSeatPrediction`). Open: the predictor builds from the client's own
+- [medium] A remote seat's own-body prediction is presented
+  ([remote content](remote-content.md#a-remote-seat-presents-its-own-prediction)).
+  Open: the predictor builds from the client's own
   copy of a document (`WorldPackageDocuments`: the boot document and those its
   references rows name, by document id), since a presentation-tier document
   withholds the step's code; a world the boot document does not reference, or
   a copy that differs from what the authority runs, needs the document resolved
-  from the client's package by pin, as creations are (`WorldProjectionContent`). The
-  presented body and the seat camera still
-  draw the delivered pose, so a player's own body does not yet move at once;
-  presenting the prediction, with a correction eased by the client's existing
-  render-error easer, is the next step. The continuation is sent whole every
+  from the client's package by pin, as creations are (`WorldProjectionContent`).
+  The continuation is sent whole every
   delivery; the digest-first form of
   [replication's decision 7](replication.md#decision-7-the-seats-own-body)
   cuts it to eight bytes while the client's digest matches. Other bodies and a
-  moving solid's motion after the continuation's tick are not predicted.
+  moving solid's motion after the continuation's tick (a lift's car, moved by
+  a rule) are not predicted, so a seat on a moving car is corrected by the
+  car's travel over the lead.
   [Readable interaction](readable-interaction.md)'s step 5 builds on it.
 - [medium] A route's party is decided and not built
   ([decision 10](multi-seat-client.md#decision-10-a-route-authors-its-party)):

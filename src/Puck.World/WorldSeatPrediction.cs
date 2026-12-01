@@ -41,11 +41,16 @@ namespace Puck.World;
 /// correction at the next delivery, named by the part that differed. A seat riding another body is not predicted, and neither is
 /// one whose predicted steps pass through a portal's glass (<see cref="WorldFaceRegion.Sweep"/>): the crossing is the
 /// authority's, so the seat steers from what was delivered until the crossing is delivered.</para>
-/// <para>Timing is on the authority's clock alone: each sent batch carries the authority tick it was sent at, as the
-/// seat's clock maps it from the deliveries seen (<see cref="WorldAuthorityClock"/>), and the lead from that tick to the
-/// tick that took it is a difference of two authority ticks, the link's delay. A prediction reaches as far as the sent
-/// history holds the batch its continuation holds: a correction costs one replay across the round trip, and no step
-/// count switches prediction off.</para>
+/// <para>Timing is measured, never mapped: each sent batch carries the seat clock tick it was sent at, and the lead is
+/// the least of the recent answers' authority ticks less their batches' sent seat ticks, which carries the two clocks'
+/// offset and the link's delay in one figure. A batch is taken at its sent seat tick plus the lead, and an input sent now
+/// lands at the seat clock plus the lead, but never at or before a tick the authority has delivered. A prediction
+/// reaches as far as the sent history holds the batch its continuation holds: a correction costs one replay across the
+/// round trip, and no step count switches prediction off.</para>
+/// <para>What a presentation shows of a correction: a replaced path that holds another pose for the tick the seat last
+/// presented is handed over as a <see cref="WorldPredictionCorrection"/>, which the client eases out over the lead with
+/// its render-error easer, or snaps past the world's smoothing bound; both are counted, with the distances by which the
+/// authority's continuation missed the presented body.</para>
 /// <para>Nothing a prediction does reaches an authority or the delivered mirror: its population and arena are its own.
 /// Every member runs on the host pump.</para>
 /// </remarks>
@@ -102,10 +107,12 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         public readonly (ulong Tick, FixedVector3 Position)[] Trail = new (ulong Tick, FixedVector3 Position)[64];
         public ulong ConfirmedAt = ulong.MaxValue;
         public FixedQ4816? Error;
-        // The ticks from the authority tick a batch is sent at to the one that takes it, each answered batch's answer
-        // tick less its send tick (WorldSeatSentInput.Sent.Tick): the least of the recent ones, since a batch held up in a
-        // burst lands later than the link's own delay, and predicting that far ahead would carry the body past where the
-        // authority takes the next input. Both ticks are the authority's, so the lead is the link's delay alone.
+        // The authority tick a batch lands at less the seat clock tick it was sent at, each answered batch's answer tick
+        // less its sent clock tick (WorldSeatSentInput.Sent.ClientTick): the least of the recent ones, since a batch held
+        // up in a burst lands later than the link's own delay, and predicting that far ahead would carry the body past
+        // where the authority takes the next input. The lead carries the clocks' offset and the link's delay in one
+        // measured figure, so no mapping of one clock onto the other enters a prediction: a mapping anchored before
+        // the authority dropped steps would time a send past the tick that answers it.
         public readonly WindowedExtremes Leads = new(length: 16);
         public uint LeadSequence;
         public ulong LeadEpoch;
@@ -136,6 +143,9 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         // The tick whose step carried the body through a door's glass, which is the path's tip, and what it reached.
         public ulong? CrossedAt;
         public string? CrossedReason;
+        // The latest correction the seat's presentation was handed, and how many it has been.
+        public WorldPredictionCorrection Correction;
+        public long CorrectionSerial;
     }
 
     private readonly Seat[] m_seats = [.. Enumerable.Range(start: 0, count: PlayerRoster.MaxSlots).Select(selector: static _ => new Seat())];
@@ -143,7 +153,23 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     // The state corrections each part took part in (WorldPopulation.PredictedBodyPartName), then those whose engine tick
     // differed; and the parts a replay check holds the path's tip in while it replays.
     private readonly long[] m_partCorrections = new long[WorldPopulation.PredictedBodyPartCount + 1];
+    // The restores whose restored body digested otherwise than its continuation, by each part that differed.
+    private readonly long[] m_inexactParts = new long[WorldPopulation.PredictedBodyPartCount];
+    // The carriers of those restores whose restored entry digested otherwise, by each entry part that differed, then
+    // those not restored at all.
+    private readonly long[] m_inexactCarrierParts = new long[WorldPopulation.PredictedEntryPartCount + 1];
     private readonly long[] m_inputCauses = new long[Enum.GetValues<InputCause>().Length];
+    // The corrections a presentation of the predictions showed, by the distance each moved the presented body; and the
+    // distances by which the authority's continuation missed what the seat had presented for its tick.
+    private DistanceTally m_presented;
+    private DistanceTally m_missed;
+
+    /// <summary>Gets the presented corrections since boot wider than the world's smoothing bound
+    /// (<see cref="WorldMotionDefaults.MaxSmoothError"/>), which a presentation snaps rather than eases.</summary>
+    public long PresentedSnaps { get; private set; }
+    /// <summary>Gets the corrections since boot that moved what a seat presents: a replaced path that held another pose
+    /// for the tick the seat last presented, or a lead that presents an earlier tick.</summary>
+    public long PresentedCorrections => m_presented.Count;
     private readonly ulong[] m_checkParts = new ulong[WorldPopulation.PredictedBodyPartCount];
 
     /// <summary>Gets the predictions made since boot.</summary>
@@ -196,8 +222,10 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         var clock = client.SeatClockSeconds;
 
         if (seat.PredictedAt != clock) {
+            var shown = (seat.Predicted ? seat.Body : (WorldPredictedBody?)null);
+
             seat.PredictedAt = clock;
-            seat.Reason = (Predict(body: out seat.Body, seat: seat, slot: slot) ?? string.Empty);
+            seat.Reason = (Predict(body: out seat.Body, seat: seat, shown: shown, slot: slot) ?? string.Empty);
             seat.Predicted = (seat.Reason.Length == 0);
         }
 
@@ -208,7 +236,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     /// <inheritdoc/>
     public string Describe(int slot) {
         var seat = m_seats[slot];
-        var counts = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{Predictions} prediction(s), {StepsTaken} step(s), {Restores} restore(s), {(StateCorrections + InputCorrections)} correction(s) ({StateCorrections} of state{DescribeParts()}, {InputCorrections} of input; batches differed: answered batch {m_inputCauses[(int)InputCause.AnsweredBatch]}, lead {m_inputCauses[(int)InputCause.Lead]}, schedule {m_inputCauses[(int)InputCause.Schedule]}), {InexactRestores} inexact restore(s), {PopulationsBuilt} population(s)");
+        var counts = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{Predictions} prediction(s), {StepsTaken} step(s), {Restores} restore(s), {(StateCorrections + InputCorrections)} correction(s) ({StateCorrections} of state{DescribeParts(counts: m_partCorrections, named: WorldPopulation.PredictedBodyPartCount)},{InputCorrections} of input; batches differed: answered batch {m_inputCauses[(int)InputCause.AnsweredBatch]}, lead {m_inputCauses[(int)InputCause.Lead]}, schedule {m_inputCauses[(int)InputCause.Schedule]}), {InexactRestores} inexact restore(s){DescribeParts(counts: m_inexactParts, named: WorldPopulation.PredictedBodyPartCount)}{DescribeParts(counts: m_inexactCarrierParts, last: "not restored", named: WorldPopulation.PredictedEntryPartCount, prefix: "; carriers' ")}, {PopulationsBuilt} population(s); presented {m_presented.Count} correction(s), {PresentedSnaps} snapped, {m_presented.Describe()}; the authority missed the presented body {m_missed.Count} time(s), {m_missed.Describe()}");
 
         if (CheckReplays || (ReplayChecks != 0L)) {
             counts = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{counts}; {ReplayChecks} replay check(s), {ReplayMismatches} mismatch(es){(CheckReplays ? string.Empty : ", checks off")}");
@@ -220,25 +248,42 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"last missed by {(double)error:0.###} m")
             : "no prediction answered yet");
 
-        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicted {seat.Body.Steps} tick(s) past tick {seat.Body.ContinuationTick}, {missed}; lead {seat.Leads.Minimum} tick(s), the authority's clock moved {client.SeatSentInput(slot: slot).Clock.Moved} tick(s) against the seat's; {counts}");
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicted {seat.Body.Steps} tick(s) past tick {seat.Body.ContinuationTick}, {missed}; an input sent now lands {((long)seat.Body.Tick - (long)client.SeatClockTicks(rateHz: seat.Body.Endpoint.Definition.SimulationRateHz))} tick(s) past the seat's clock, the authority's clock moved {client.SeatSentInput(slot: slot).Clock.Moved} tick(s) against the seat's; {counts}");
     }
-    // Names the parts the state corrections differed in, with how many each: empty while none has.
-    private string DescribeParts() {
-        var named = new System.Text.StringBuilder();
+    // Names the parts counted, with how many each: empty while none has. A count past the named parts is named last.
+    private static string DescribeParts(long[] counts, int named, string last = "engine tick", string prefix = ": ") {
+        var text = new System.Text.StringBuilder();
 
-        for (var part = 0; (part < m_partCorrections.Length); part++) {
-            if (m_partCorrections[part] == 0L) {
+        for (var part = 0; (part < counts.Length); part++) {
+            if (counts[part] == 0L) {
                 continue;
             }
-            var name = ((part < WorldPopulation.PredictedBodyPartCount) ? WorldPopulation.PredictedBodyPartName(part: part) : "engine tick");
+            var name = ((part < Math.Min(val1: counts.Length, val2: named)) ? WorldPopulation.PredictedBodyPartName(part: part) : last);
 
-            _ = named.Append(value: ((named.Length == 0) ? ": " : ", ")).Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{name} {m_partCorrections[part]}");
+            _ = text.Append(value: ((text.Length == 0) ? prefix : ", ")).Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{name} {counts[part]}");
         }
 
-        return named.ToString();
+        return text.ToString();
     }
-    // Predicts one seat's body, answering null, or why it predicted nothing.
-    private string? Predict(Seat seat, int slot, out WorldPredictedBody body) {
+    // The count, mean and largest of a run of distances.
+    private struct DistanceTally {
+        private double m_sum;
+        private FixedQ4816 m_largest;
+
+        public long Count { get; private set; }
+
+        public void Add(FixedQ4816 distance) {
+            Count++;
+            m_sum += (double)distance;
+            m_largest = FixedQ4816.Max(x: m_largest, y: distance);
+        }
+        public readonly string Describe() => ((Count == 0L)
+            ? "none"
+            : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"mean {(m_sum / Count):0.###} m, largest {(double)m_largest:0.###} m"));
+    }
+    // Predicts one seat's body, answering null, or why it predicted nothing. shown is the prediction the seat presented
+    // last, which a replaced path is a correction of.
+    private string? Predict(Seat seat, int slot, WorldPredictedBody? shown, out WorldPredictedBody body) {
         body = default;
         if (!client.TrySeatInputOwner(owner: out var owner, route: out var route, slot: slot)) {
             return "the seat's input is not admitted at its authority";
@@ -296,7 +341,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             answeredBatch = answeredPosition;
         }
         if ((answeredBatch >= 0) && ((answer.Sequence != seat.LeadSequence) || (answer.Epoch != seat.LeadEpoch))) {
-            seat.Leads.Add(value: ((long)answer.Tick - sent.At(position: answeredBatch).Tick));
+            seat.Leads.Add(value: ((long)answer.Tick - (long)sent.At(position: answeredBatch).ClientTick));
             seat.LeadSequence = answer.Sequence;
             seat.LeadEpoch = answer.Epoch;
         }
@@ -304,18 +349,15 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             return "no answered input is timed yet";
         }
 
-        var lead = seat.Leads.Minimum;
         var now = client.SeatClockTicks(rateHz: definition.SimulationRateHz);
+        var delivered = Math.Max(val1: mirror.Tick, val2: own.Tick);
+        // An input sent now lands after the latest tick the authority has delivered, whatever the recent answers timed:
+        // an authority that ran ahead of the seat's clock (the seat dropped steps) raises the lead at once.
+        var lead = Math.Max(val1: seat.Leads.Minimum, val2: (((long)delivered + 1L) - (long)now));
 
-        // A delivery that arrived since the last batch was sent (an authority catching up runs several ticks at once)
-        // anchors the clock too, so the tick an input sent now lands at is never behind the continuation.
-        sent.Clock.Observe(clientTick: now, deliveredTick: Math.Max(val1: mirror.Tick, val2: own.Tick));
+        sent.Clock.Observe(clientTick: now, deliveredTick: delivered);
 
-        var steps = ((sent.Clock.TickAt(clientTick: now) + lead) - (long)own.Tick);
-
-        if (steps < 0L) {
-            return $"the continuation is {steps} tick(s) from the tick an input sent now lands at, {lead} tick(s) after it is sent";
-        }
+        var steps = (((long)now + lead) - (long)own.Tick);
         var target = (own.Tick + ((ulong)steps));
         // The step's code (kits, motion programs, field programs) is content the client ships: the client's own copy of a document
         // the authority runs is whole, where the delivered one is what the authority disclosed.
@@ -336,6 +378,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         if ((reached.Tick == own.Tick) && (own.Tick != seat.ConfirmedAt)) {
             seat.ConfirmedAt = own.Tick;
             seat.Error = (reached.Position - seat.Entry.Body.Pose.Position).Length;
+            m_missed.Add(distance: seat.Error.Value);
         }
 
         // The last batch the body has taken, by its position in the sent history: the authority takes a held batch again
@@ -343,15 +386,25 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         // answer names the batch it last took and the tick it took it in, so a continuation at or after that tick holds
         // that batch and none sent after it that carries events: a batch a stalled link still holds is replayed from the
         // continuation (on the first step, where its sent tick and the lead are already past, as the burst that delivers
-        // it is taken at once) rather than counted as taken because the least lead has passed. Without an answer for the
+        // it is taken at once) rather than counted as taken because the least lead has passed. The answer names only a
+        // batch that carries events, so the batches after it that carry none are taken as the lead schedules them, up to
+        // the first that carries events, which the answer would have named had it been taken. Without an answer for the
         // continuation's tick, the lead decides.
         var applied = -1;
 
         if ((answeredBatch >= 0) && (answer.Tick <= own.Tick)) {
             applied = answeredBatch;
+            for (var held = (answeredBatch + 1); (held < sent.Count); held++) {
+                ref readonly var next = ref sent.At(position: held);
+
+                if ((next.Sequence != 0U) || (((long)next.ClientTick + lead) > ((long)own.Tick))) {
+                    break;
+                }
+                applied = held;
+            }
         } else {
             for (var held = 0; (held < sent.Count); held++) {
-                if ((sent.At(position: held).Tick + lead) > ((long)own.Tick)) {
+                if (((long)sent.At(position: held).ClientTick + lead) > ((long)own.Tick)) {
                     break;
                 }
                 applied = held;
@@ -394,25 +447,59 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         }
 
         var tip = seat.Path[PathIndex(tick: target)];
+        var previous = ((steps > 0L) ? seat.Path[PathIndex(tick: (target - 1UL))] : tip);
         var rate = FixedQ4816.FromInteger(value: definition.SimulationRateHz);
-        var velocity = ((steps > 0L) ? ((tip.Position - seat.Path[PathIndex(tick: (target - 1UL))].Position) * rate) : default);
+        var velocity = ((steps > 0L) ? ((tip.Position - previous.Position) * rate) : default);
 
         if (steps > 0L) {
             seat.Trail[(int)(target % ((ulong)seat.Trail.Length))] = (target, tip.Position);
+        }
+        // A replaced path moves what the seat presents only where the new path holds another pose for the tick the seat
+        // last presented: a correction of a part the body's pose does not show (a carrier's clock, a register) is none.
+        // A lead that shrank presents an earlier tick than the seat last did, which it eases as a correction too.
+        if (((cause != PathCause.Agrees) || (target < (shown?.Tick ?? 0UL))) && (shown is { } old) && ReferenceEquals(objA: old.Endpoint, objB: endpoint) && (old.Index == route.EntityIndex)) {
+            NotePresentedCorrection(lead: lead, maxSmoothError: definition.Motion.MaxSmoothError, now: seat.Path[PathIndex(tick: Math.Clamp(value: old.Tick, min: seat.BaseTick, max: target))], old: in old, rateHz: definition.SimulationRateHz, seat: seat);
         }
 
         Predictions++;
         body = new WorldPredictedBody(
             ContinuationTick: own.Tick,
+            Correction: seat.Correction,
             Endpoint: endpoint,
+            Error: seat.Error,
             Index: route.EntityIndex,
             Orientation: tip.Orientation,
             Position: tip.Position,
+            PreviousOrientation: previous.Orientation,
+            PreviousPosition: previous.Position,
             Tick: target,
-            Velocity: velocity,
-            Error: seat.Error
+            Velocity: velocity
         );
         return null;
+    }
+    // Counts a correction the seat's presentation shows, and arms it for the presentation to ease out (or snap, over the
+    // world's smoothing bound) over the seat's lead, the time the divergence took to be answered.
+    private void NotePresentedCorrection(Seat seat, in WorldPredictedBody old, in PathTick now, long lead, float maxSmoothError, int rateHz) {
+        var moved = (old.Position - now.Position);
+
+        if ((moved == default) && (old.Orientation == now.Orientation)) {
+            return;
+        }
+
+        var distance = moved.Length;
+        var snaps = ((double)distance > maxSmoothError);
+
+        m_presented.Add(distance: distance);
+        if (snaps) {
+            PresentedSnaps++;
+        }
+        seat.Correction = new WorldPredictionCorrection(
+            Orientation: (old.Orientation * now.Orientation.Conjugate()),
+            Position: moved,
+            Seconds: ((float)Math.Max(val1: lead, val2: 1L) / rateHz),
+            Serial: ++seat.CorrectionSerial,
+            Snaps: snaps
+        );
     }
     // Whether a batch serial names a batch the history still holds, or names none while no batch has been dropped: the
     // next batch to take, and the one taken again while none newer arrives, are then both held.
@@ -423,7 +510,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     // tick and the lead have reached the tick, in order. The one rule a step takes input by and a path is checked by.
     private static long Schedule(WorldSeatSentInput sent, long applied, long lead, ulong tick) {
         for (var next = ((applied == NoBatch) ? sent.ForgottenSerial : (applied + 1L)); ((next - sent.FirstSerial) < sent.Count); next++) {
-            if ((sent.At(position: (int)(next - sent.FirstSerial)).Tick + lead) > ((long)tick)) {
+            if (((long)sent.At(position: (int)(next - sent.FirstSerial)).ClientTick + lead) > ((long)tick)) {
                 break;
             }
             applied = next;
@@ -504,6 +591,23 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
 
         return null;
     }
+    // Counts, against each part of a carrying body's entry, the carriers whose restored entry digests otherwise than
+    // the continuation's.
+    private void CountCarrierParts(Seat seat, WorldPopulation population) {
+        Span<ulong> captured = stackalloc ulong[WorldPopulation.PredictedEntryPartCount];
+        Span<ulong> restored = stackalloc ulong[WorldPopulation.PredictedEntryPartCount];
+
+        foreach (var carrier in seat.Carriers) {
+            population.PredictedEntryParts(captured: in carrier, parts: captured);
+            if (!population.PredictedEntryParts(index: carrier.Index, parts: restored)) {
+                m_inexactCarrierParts[^1]++;
+                continue;
+            }
+            for (var part = 0; (part < captured.Length); part++) {
+                if (captured[part] != restored[part]) { m_inexactCarrierParts[part]++; }
+            }
+        }
+    }
     // Starts the seat's path afresh from the continuation, answering null, or why it does not restore. The path's first
     // tick holds the continuation's own parts, which are the restored body's by construction; a restore whose body
     // digests otherwise is counted.
@@ -531,6 +635,12 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             population.PredictedBodyParts(carriers: seat.PathCarriers, index: seat.Entry.Index, parts: parts);
             if (!expected.SequenceEqual(other: parts)) {
                 InexactRestores++;
+                for (var part = 0; (part < expected.Length); part++) {
+                    if (expected[part] != parts[part]) { m_inexactParts[part]++; }
+                }
+                if (expected[^1] != parts[^1]) {
+                    CountCarrierParts(population: population, seat: seat);
+                }
             }
         }
         expected.CopyTo(destination: parts);
@@ -674,7 +784,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             var population = new WorldPopulation(definition: definition, fields: false);
 
             population.BindActionStateLane(
-                arena: new StateArena(catalog: definition.StateCatalog, section: definition.StateRaw, time: ArenaTime.Origin),
+                arena: WorldSlotLanes.Seeded(definition: definition),
                 definition: definition
             );
             seat.Population = population;

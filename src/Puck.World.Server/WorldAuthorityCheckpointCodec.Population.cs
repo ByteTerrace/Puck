@@ -244,8 +244,9 @@ public static partial class WorldAuthorityCheckpointCodec {
         carriers.Add(value: ((uint)entry.Index));
         foreach (var part in parts) { carriers.Add(value: part); }
     }
+    internal static int PredictedEntryPartCount => EntryPartCount;
     // An entry's parts: a digest per section by kind, then its contact observation, profile and registers.
-    private static void EntryParts(WireWriter writer, ref WorldPopulationEntryCheckpoint entry, Span<ulong> parts) {
+    internal static void EntryParts(WireWriter writer, ref WorldPopulationEntryCheckpoint entry, Span<ulong> parts) {
         var sections = new SectionPartDigester(parts: parts[..SectionKindCount], writer: writer);
 
         WorldPopulationEntryCheckpoint.VisitSections(entry: ref entry, visitor: ref sections);

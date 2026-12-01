@@ -272,9 +272,42 @@ public static partial class BenchmarkCommand {
 
         Console.WriteLine(value: $"{Verb} serve: the authority for {PuckPaths.Normalize(path: world)} listens on {endpoint} for {seconds} s; its logs are in {PuckPaths.Normalize(path: directory)}");
         Console.WriteLine(value: $"{Verb} serve: copy {PuckPaths.Normalize(path: bundle)} to the client machine, then there run: puck {Verb} --world <its copy of the world> --remote <this machine's address>:{endpoint.Port} --pair-bundle <the copy> --route <route>");
+
+        var windowed = BeginAuthorityWindow(authority: authority);
+
         _ = budget.Token.WaitHandle.WaitOne();
+        WriteServedWindow(authority: (windowed ? authority : null), directory: directory);
 
         return CliExit.Success;
+    }
+    // Writes the served authority's own tick window, from its boot to the end of the serve, beside its logs: the ticks
+    // it ran, the steps it shed, a tick's cost, and its clock against wall time (the ticks the window's wall seconds owe
+    // at the world's rate, less those it ran). Says so when the authority answers no window.
+    private static void WriteServedWindow(SweepWorld? authority, string directory) {
+        void Print(string line) => Console.Write(value: line);
+
+        if (EndAuthorityWindow(authority: authority, name: "the serve", print: Print) is not { } window) {
+            Console.WriteLine(value: $"{Verb} serve: the authority answered no tick window, so its shed steps are unread");
+            return;
+        }
+
+        var rate = ((authority!.Run("world.rate", 10) is { Ok: true } answer) && (System.Text.RegularExpressions.Regex.Match(input: answer.Output, pattern: @"rateHz (\d+)") is { Success: true } match))
+            ? int.Parse(s: match.Groups[1].Value, provider: CultureInfo.InvariantCulture)
+            : 0;
+
+        if (rate > 0) {
+            var owed = (BenchmarkSummary.Number(window["seconds"]) * rate);
+
+            window["rateHz"] = rate;
+            window["wallTicks"] = owed;
+            window["behindWallTicks"] = (owed - BenchmarkSummary.Number(window["ticks"]));
+            Console.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Verb} serve: at {rate} Hz the window's wall time owed {owed:0} ticks; the authority ran {(owed - BenchmarkSummary.Number(window["behindWallTicks"])):0}, {BenchmarkSummary.Number(window["behindWallTicks"]):0} behind"));
+        }
+
+        var path = Path.Combine(path1: directory, path2: "authority-window.json");
+
+        CliFiles.WriteJson(path: path, value: window);
+        Console.WriteLine(value: $"{Verb} serve: the authority's tick window is in {PuckPaths.Normalize(path: path)}");
     }
 
     // Boots the pair's authority, headless and listening, and waits until it has bound its endpoint. It outlives the
