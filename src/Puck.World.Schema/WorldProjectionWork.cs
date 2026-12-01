@@ -86,6 +86,17 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
     /// <summary>Gets the kind counting the digests on which a client's machines differed from the authority's: an engine
     /// defect, never expected.</summary>
     public static WorkKind MachineDigestDifferences { get; } = Registry.Declare(name: "world.projection.machine-digest-differences", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the session tables an authority relayed on a stream (<c>Server.WorldSessionRelay</c>):
+    /// one each time what the world's screens observe, or which of them the stream's own picture shows, moved.</summary>
+    public static WorkKind SessionTables { get; } = Registry.Declare(name: "world.projection.session-tables", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting, in each session table relayed, the sessions whose picture is the stream's own: the
+    /// session is disclosed what the stream is, so its window draws from the scene the recipient already presents.</summary>
+    public static WorkKind SessionsShared { get; } = Registry.Declare(name: "world.projection.sessions-shared", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting, in each session table relayed, the sessions withheld from the recipient's
+    /// picture: disclosed otherwise than the stream, or observing another world, whose relay is not built.</summary>
+    public static WorkKind SessionsWithheld { get; } = Registry.Declare(name: "world.projection.sessions-withheld", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the session tables a client adopted from another authority's stream.</summary>
+    public static WorkKind SessionTablesAdopted { get; } = Registry.Declare(name: "world.projection.session-tables-adopted", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting replica documents sent as manifests (<see cref="WorldDocumentManifest"/>).</summary>
     public static WorkKind Manifests { get; } = Registry.Declare(name: "world.projection.manifests", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the bytes of every manifest sent, the members it carries inline included.</summary>

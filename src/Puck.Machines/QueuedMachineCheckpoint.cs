@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using Puck.Abstractions.Machines;
@@ -42,7 +41,7 @@ internal sealed record QueuedMachineCheckpoint(string Identity, byte[] CoreState
         var inputs = MachinePads.Neutral;
 
         for (var seat = 0; (seat < seats); ++seat) {
-            inputs[seat] = ReadPad(reader: reader);
+            inputs[seat] = MachinePadState.Decode(source: reader.ReadBytes(count: MachinePadState.EncodedBytes));
         }
         var count = reader.ReadInt32();
 
@@ -94,11 +93,10 @@ internal sealed record QueuedMachineCheckpoint(string Identity, byte[] CoreState
             writer.Write(value: FastForwardFactor);
             writer.Write(value: RunaheadFrames);
             writer.Write(value: seats);
+            Span<byte> pad = stackalloc byte[MachinePadState.EncodedBytes];
             for (var seat = 0; (seat < seats); ++seat) {
-                WritePad(
-                    pad: inputs[seat],
-                    writer: writer
-                );
+                inputs[seat].Encode(destination: pad);
+                writer.Write(buffer: pad);
             }
             writer.Write(value: CoreState.Length);
             writer.Write(buffer: CoreState);
@@ -111,59 +109,5 @@ internal sealed record QueuedMachineCheckpoint(string Identity, byte[] CoreState
 
         buffer.Write(buffer: hash);
         return buffer.ToArray();
-    }
-
-    private static MachinePadState ReadPad(BinaryReader reader) {
-        var buttons = ((MachineButtons)reader.ReadUInt32());
-        var left = new Vector2(
-            x: reader.ReadSingle(),
-            y: reader.ReadSingle()
-        );
-        var right = new Vector2(
-            x: reader.ReadSingle(),
-            y: reader.ReadSingle()
-        );
-        var leftTrigger = reader.ReadSingle(); var rightTrigger = reader.ReadSingle();
-        var tilt = new Vector2(
-            x: reader.ReadSingle(),
-            y: reader.ReadSingle()
-        );
-        var light = reader.ReadByte();
-        var onScreen = reader.ReadBoolean();
-        var pointerX = reader.ReadUInt16();
-        var pointerY = reader.ReadUInt16();
-
-        if (
-            !onScreen &&
-            ((pointerX != 0) || (pointerY != 0))
-        ) {
-            throw new InvalidDataException(message: "machine checkpoint carries an off-screen pointer with a position");
-        }
-
-        return new MachinePadState(
-            Buttons: buttons,
-            LeftStick: left,
-            LeftTrigger: leftTrigger,
-            LightLevel: light,
-            Pointer: (onScreen
-                ? new MachinePointer(
-                    x: pointerX,
-                    y: pointerY
-                )
-                : MachinePointer.Off
-            ),
-            RightStick: right,
-            RightTrigger: rightTrigger,
-            Tilt: tilt
-        );
-    }
-    private static void WritePad(in MachinePadState pad, BinaryWriter writer) {
-        writer.Write(value: ((uint)pad.Buttons));
-        writer.Write(value: pad.LeftStick.X); writer.Write(value: pad.LeftStick.Y);
-        writer.Write(value: pad.RightStick.X); writer.Write(value: pad.RightStick.Y);
-        writer.Write(value: pad.LeftTrigger); writer.Write(value: pad.RightTrigger);
-        writer.Write(value: pad.Tilt.X); writer.Write(value: pad.Tilt.Y);
-        writer.Write(value: pad.LightLevel);
-        writer.Write(value: pad.Pointer.OnScreen); writer.Write(value: pad.Pointer.X); writer.Write(value: pad.Pointer.Y);
     }
 }

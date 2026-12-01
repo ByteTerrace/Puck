@@ -72,6 +72,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     private const string SpacesMember = "spaces";
 
     private readonly WorldClockAnchorLedger m_anchors = new(seeds: seeds);
+    private readonly WorldProjectionDigest m_digest = new();
 
     private WorldProjectionDocument? m_held;
     private Puck.Abstractions.Sha256Digest? m_recipientIdentity;
@@ -168,7 +169,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         cursor.Delivered(view);
         m_undelivered.Clear();
         m_cursorWhole = false;
-        projection = projection with { Provenance = projection.Provenance with { Revision = checked((int)cursor.Sequence) } };
+        projection = Sealed(projection with { Provenance = projection.Provenance with { Revision = checked((int)cursor.Sequence) } });
         m_anchors.Retain(projection.Timeline?.Clocks ?? []);
         if (delta is null || (observationsChanged && stateDelta is null)) {
             return Whole(projection, WorldProjection.SerializeCompact(projection));
@@ -342,7 +343,8 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         }
 
         DeliverRows(view: view, cursor: cursor);
-        var provenance = held.Provenance with { Revision = checked((int)cursor.Sequence) };
+        var nextProjection = Sealed(held with { Provenance = (held.Provenance with { Revision = checked((int)cursor.Sequence) }), Observations = nextObservations, Timeline = timeline });
+        var provenance = nextProjection.Provenance;
         var valuesOnly = true;
         m_delta.ResetWrittenCount();
         m_delta.Write("{"u8);
@@ -363,7 +365,6 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         }
         m_delta.Write("}"u8);
 
-        var nextProjection = held with { Provenance = provenance, Observations = nextObservations, Timeline = timeline };
         m_anchors.Retain(nextProjection.Timeline?.Clocks ?? []);
         m_recipientIdentity = identity;
         m_held = nextProjection;
@@ -417,9 +418,8 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         }
 
         DeliverRows(view: view, cursor: cursor);
-        var provenance = held.Provenance with { Revision = checked((int)cursor.Sequence) };
-        delta[ProvenanceMember] = WorldProjectionDelta.Tree(provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>());
-        var nextProjection = held with { Provenance = provenance, Observations = observations, Spaces = spaces, Timeline = timeline };
+        var nextProjection = Sealed(held with { Provenance = (held.Provenance with { Revision = checked((int)cursor.Sequence) }), Observations = observations, Spaces = spaces, Timeline = timeline });
+        delta[ProvenanceMember] = WorldProjectionDelta.Tree(nextProjection.Provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>());
         m_anchors.Retain(nextProjection.Timeline?.Clocks ?? []);
         m_recipientIdentity = identity;
         m_held = nextProjection;
@@ -601,9 +601,8 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         if (delta.Count == 0) { return WorldProjectionDelivery.Nothing; }
 
         cursor.Delivered();
-        var provenance = held.Provenance with { Revision = checked((int)cursor.Sequence) };
-        delta[ProvenanceMember] = JsonSerializer.SerializeToNode(provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>());
-        m_held = held with { Creations = references, Provenance = provenance, Shades = view.Source.ShadesRaw };
+        m_held = Sealed(held with { Creations = references, Provenance = (held.Provenance with { Revision = checked((int)cursor.Sequence) }), Shades = view.Source.ShadesRaw });
+        delta[ProvenanceMember] = JsonSerializer.SerializeToNode(m_held.Provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>());
         return Partial(m_held, delta, valuesOnly: false) with {
             Appearance = new([.. replacements], rows.Shades, HasCreations: true, rows.HasShades)
         };
@@ -624,12 +623,12 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     // numbered it.
     private WorldProjectionDelivery StepDelta(WorldTimelineSection timeline, WorldProjectionProvenance? provenance) {
         var previous = m_held!.Timeline;
-        m_held = m_held with { Provenance = provenance ?? m_held.Provenance, Timeline = timeline };
+        m_held = Sealed(m_held with { Provenance = provenance ?? m_held.Provenance, Timeline = timeline });
         m_delta.ResetWrittenCount();
         m_delta.Write("{"u8);
         if (provenance is not null) {
             m_delta.Write("\"provenance\":"u8);
-            m_delta.Write(CanonicalJsonDocument.SerializeCompact(provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>()));
+            m_delta.Write(CanonicalJsonDocument.SerializeCompact(m_held.Provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>()));
             m_delta.Write(","u8);
         }
         m_delta.Write("\"timeline\":"u8);
@@ -667,6 +666,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
             time: in time
         )!;
 
+        projection = Sealed(projection);
         m_anchors.Retain(clocks: (projection.Timeline?.Clocks ?? []));
         var payload = WorldProjection.SerializeCompact(projection: projection);
 
@@ -764,6 +764,11 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         m_cursorWhole = true;
         m_reshapedRows?.Clear();
     }
+
+    // The projection with the check of its own parts in its provenance: what every delivery's recipient compares what it
+    // holds against once the delivery applies. Every projection the feed holds or delivers passes here.
+    private WorldProjectionDocument Sealed(WorldProjectionDocument projection) =>
+        projection with { Provenance = (projection.Provenance with { Check = m_digest.Of(projection) }) };
 
     private WorldProjectionDelivery Partial(WorldProjectionDocument projection, JsonObject delta, bool valuesOnly) =>
         Partial(projection: projection, payload: CanonicalJsonDocument.SerializeCompact(node: delta), valuesOnly: valuesOnly, timelineOnly: WorldProjectionDelta.IsTimelineOnly(delta: delta));

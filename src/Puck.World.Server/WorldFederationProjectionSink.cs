@@ -27,17 +27,25 @@ namespace Puck.World.Server;
 /// <param name="hasMoved">Reads, once <paramref name="isCurrent"/> has answered that the route no longer holds, whether
 /// that is because the recipient's traveler moved to another authority, where its stream goes on; or
 /// <see langword="null"/> for a projection that follows no traveler.</param>
-/// <param name="relaysMachines">Whether the stream relays the world's machines to its recipient, which runs them from
-/// their inputs (<see cref="WorldMachineTape"/>): every authoritative tick's calls, sampled or not, behind an image.</param>
+/// <param name="presents">Whether the stream's recipient presents the world, so the stream relays what a presentation
+/// of it draws beside the projection: the world's machines, which the recipient runs from their inputs
+/// (<see cref="WorldMachineTape"/>, every authoritative tick's calls, sampled or not, behind an image), and what each of
+/// its screens observes (<see cref="WorldSessionRelay"/>).</param>
 public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     Func<WorldSinkDisclosure> disclosure, Func<bool>? isCurrent = null, Principal? recipient = null, WorldServer? server = null,
-    WorldRecipientView? view = null, WorldStreamLineage? lineage = null, Func<bool>? hasMoved = null, bool relaysMachines = false) : IWorldDetachableSink, IWorldInterestSink, IWorldWatchingSink {
-    private readonly IDisposable? m_machineHold = ((relaysMachines && (server is not null) && (tier != WorldDisclosureTier.Frames)) ? server.MachineTape.Watch() : null);
+    WorldRecipientView? view = null, WorldStreamLineage? lineage = null, Func<bool>? hasMoved = null, bool presents = false) : IWorldDetachableSink, IWorldInterestSink, IWorldWatchingSink {
+    private readonly IDisposable? m_machineHold = ((presents && (server is not null) && (tier != WorldDisclosureTier.Frames)) ? server.MachineTape.Watch() : null);
     private readonly List<byte[]> m_machineRecords = [];
     // The tape epoch the recipient's copy of the machines holds, zero for none, and the tick it was last relayed: a tick
     // the stream did not relay (it fell behind, or owed a cut) leaves a gap no record fills, so the copy starts again.
     private ulong m_machineEpoch;
     private ulong m_machineTick;
+    // The session table last relayed and the one this tick composes, swapped when they differ; owed whole again after a
+    // tick the stream did not relay, as the machines are.
+    private List<WorldRelayedSession> m_sessionsSent = [];
+    private List<WorldRelayedSession> m_sessionsNow = [];
+    private bool m_sessionsOwed = true;
+    private ulong m_sessionTick;
     /// <summary>The maximum encoded records one projection subscriber retains while its wire consumer is behind.</summary>
     public const int PendingDeliveryLimit = 256;
     /// <summary>The retained records at or below which a subscriber that fell behind is caught up: half the queue, so
@@ -46,6 +54,10 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     /// <summary>The deliveries a subscriber may miss while its wire consumer drains a full queue. One whose consumer
     /// has not drained to <see cref="ResumeDeliveryLimit"/> by then is not slow but stalled, and is detached.</summary>
     public const int StalledDeliveryLimit = (4 * PendingDeliveryLimit);
+    /// <summary>How often a stream's snapshot is sealed with the digest of its whole image: the digest encodes the whole
+    /// tick image once on each end, so it is taken on a record in this many, which still checks every body's rebuilt state
+    /// a few times a second.</summary>
+    public const long SnapshotCheckEvery = 8L;
     /// <summary>The named reason for detaching an observer whose wire queue filled and whose consumer then stalled.</summary>
     public const string BackpressureDetachReason = "world.observation.backpressure";
     /// <summary>The named reason for detaching a projection whose authority route is no longer current.</summary>
@@ -455,6 +467,28 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             WriteSnapshot(projected, frame);
         }
         RelayMachines(tick: snapshot.Tick);
+        RelaySessions(tick: snapshot.Tick);
+    }
+    // Queues what each of the world's screens observes, when the table moved since the stream last sent it or the
+    // stream missed a tick since.
+    private void RelaySessions(ulong tick) {
+        if (!presents || (server is null) || (m_view is null) || (tier == WorldDisclosureTier.Frames) || m_invalidated || m_cursor.CutOwed) {
+            return;
+        }
+        m_sessionsOwed |= (tick != (m_sessionTick + 1UL));
+        m_sessionTick = tick;
+        WorldSessionRelay.Compose(into: m_sessionsNow, server: server, stream: m_view);
+        if (!m_sessionsOwed && System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_sessionsNow).SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_sessionsSent))) {
+            return;
+        }
+        (m_sessionsSent, m_sessionsNow) = (m_sessionsNow, m_sessionsSent);
+        m_sessionsOwed = false;
+        WriteRecord(WorldFederationResponse.Sessions, WorldSessionRelay.Encode(sessions: m_sessionsSent));
+        WorldProjectionWork.Count(kind: WorldProjectionWork.SessionTables);
+        foreach (var session in m_sessionsSent) {
+            WorldProjectionWork.Count(kind: ((session.Withheld is null) ? WorldProjectionWork.SessionsShared : WorldProjectionWork.SessionsWithheld));
+        }
+        m_sessionsOwed = m_behind;
     }
     // Queues what the recipient's copy of the world's machines owes after this tick: the tick's calls, or an image and
     // the calls since it when the copy starts, starts again after a gap, or the machines were replaced.
@@ -500,6 +534,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         }
         projected = projected with { Revision = checked((int)m_cursor.Sequence) };
         var stamp = StampRecord(kind: WorldFederationResponse.Snapshot);
+        // One snapshot in SnapshotCheckEvery is sealed with the digest of its whole image, which the receiver compares
+        // with the image it rebuilt from the changes; the others carry no digest.
+        if ((stamp.Ordinal % SnapshotCheckEvery) == 0L) { projected = projected with { Check = WorldFederationCodec.SnapshotDigest(snapshot: in projected) }; }
         var (ordinal, baseline) = m_history.Baseline(stamp);
         var image = frame.Capture(projected.Entries);
         var changes = frame.Changes(image, baseline);

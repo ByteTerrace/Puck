@@ -156,11 +156,13 @@ public sealed partial class HostProbe(string checkoutRoot) {
     }
     /// <summary>Reads when a process started.</summary>
     /// <param name="process">The process.</param>
-    /// <returns>The local start time, or <see cref="DateTime.MinValue"/> when the platform will not say.</returns>
+    /// <returns>The start as a UTC instant whose ticks are <see cref="ProcessInspection.StartTicks"/>, the identity every lease holder
+    /// and mark records (on Linux a count since boot, so only for ordering and identity), or <see cref="DateTime.MinValue"/> when
+    /// the platform will not say.</returns>
     public static DateTime StartOf(Process process) {
         try {
-            return process.StartTime;
-        } catch (Exception exception) when ((exception is Win32Exception or InvalidOperationException or NotSupportedException)) {
+            return new DateTime(ticks: ProcessInspection.StartTicks(processId: process.Id), kind: DateTimeKind.Utc);
+        } catch (Exception exception) when ((exception is Win32Exception or InvalidOperationException or NotSupportedException or ArgumentException)) {
             return DateTime.MinValue;
         }
     }

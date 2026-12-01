@@ -471,12 +471,11 @@ public sealed class CliLease : IDisposable {
     /// <summary>The metadata a holder file and a ticket share: holder, UTC time, process id and process start ticks, then the lane
     /// only when it is not the holder's first word.</summary>
     private static string[] Metadata(string holder, string lane, TimeProvider clock) {
-        using var process = Process.GetCurrentProcess();
         string[] lines = [
             holder,
             clock.GetUtcNow().ToString(format: "O", formatProvider: CultureInfo.InvariantCulture),
             Environment.ProcessId.ToString(provider: CultureInfo.InvariantCulture),
-            process.StartTime.ToUniversalTime().Ticks.ToString(provider: CultureInfo.InvariantCulture),
+            ProcessInspection.StartTicks(processId: Environment.ProcessId).ToString(provider: CultureInfo.InvariantCulture),
         ];
 
         return ((lane == DefaultLane(holder: holder)) ? lines : [.. lines, lane]);
@@ -725,9 +724,7 @@ public sealed class CliLease : IDisposable {
     private static bool? ProcessGone(string[] lines, DateTimeOffset now) {
         if (Identity(lines: lines) is not { } identity) { return null; }
         try {
-            using var process = Process.GetProcessById(processId: identity.Pid);
-
-            return (process.HasExited || (process.StartTime.ToUniversalTime().Ticks != identity.Ticks));
+            return (ProcessInspection.StartTicks(processId: identity.Pid) != identity.Ticks);
         } catch (ArgumentException) { return true; } catch (InvalidOperationException) { return true; } catch (System.ComponentModel.Win32Exception) {
             // If the OS cannot inspect this queued process, fall back to the ticket's age.
             return (DateTimeOffset.TryParse(input: lines[1], formatProvider: CultureInfo.InvariantCulture, styles: DateTimeStyles.RoundtripKind, result: out var acquired) && ((now - acquired) > TimeSpan.FromHours(hours: 1)));

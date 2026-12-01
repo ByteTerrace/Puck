@@ -3982,9 +3982,6 @@ Federation and transfers:
   ([MMO scale](#the-debug-world-at-mmo-scale)). The snapshot cap is the frame
   budget, so a validator should refuse at author time a population whose
   bodies times register slots cannot fit one frame.
-- [low] A peer's mirror is never checked equal to the authority's after a
-  frame move completes it from headers alone; add that check through
-  `WorldRemoteAuthority`, beside the session's.
 
 - [high, before any remote table check] A network peer cannot enter a spawned
   place. A live socket connection addresses only the boot instance

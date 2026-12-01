@@ -234,6 +234,9 @@ public sealed class WorldNetworkCommandModule(IWorldConsoleAuthority authority, 
         return $"presentation: {bytes.Length} bytes, {WorldProjectionDocument.SchemaVersion} carrying {string.Join(
             separator: ",",
             values: ProjectionSections(projection: projection)
+        )}; observes {(projection.Observations?.Count ?? 0)} state rows: {string.Join(
+            separator: ",",
+            values: (projection.Observations ?? []).Select(selector: static row => row.Name)
         )}";
     }
     // The section inventory a reader compares against the world document's own to see what the tier withheld.

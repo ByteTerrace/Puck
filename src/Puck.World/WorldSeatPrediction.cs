@@ -248,7 +248,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"last missed by {(double)error:0.###} m")
             : "no prediction answered yet");
 
-        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicted {seat.Body.Steps} tick(s) past tick {seat.Body.ContinuationTick}, {missed}; an input sent now lands {((long)seat.Body.Tick - (long)client.SeatClockTicks(rateHz: seat.Body.Endpoint.Definition.SimulationRateHz))} tick(s) past the seat's clock, the authority's clock moved {client.SeatSentInput(slot: slot).Clock.Moved} tick(s) against the seat's; {counts}");
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicted {seat.Body.Steps} tick(s) past tick {seat.Body.ContinuationTick}, {missed}; an input sent lands {seat.Leads.Minimum} tick(s) past the seat's clock (the least of the last {seat.Leads.Count} answered batches' answer tick less sent seat-clock tick), the authority's clock moved {client.SeatSentInput(slot: slot).Clock.Moved} tick(s) against the seat's; {counts}");
     }
     // Names the parts counted, with how many each: empty while none has. A count past the named parts is named last.
     private static string DescribeParts(long[] counts, int named, string last = "engine tick", string prefix = ": ") {

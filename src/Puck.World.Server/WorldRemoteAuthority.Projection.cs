@@ -100,6 +100,7 @@ public sealed partial class WorldRemoteAuthority {
                 case WorldFederationResponse.Snapshot:
                 case WorldFederationResponse.SnapshotDelta:
                 case WorldFederationResponse.Machines:
+                case WorldFederationResponse.Sessions:
                 case WorldFederationResponse.Cut:
                     // Every record of the segment opens with its stamp, a cut included.
                     if (

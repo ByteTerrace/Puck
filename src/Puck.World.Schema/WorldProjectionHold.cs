@@ -40,6 +40,21 @@ public sealed class WorldProjectionHold(ContentAddressedStore? content = null, F
     /// <summary>Gets the projection held, or <see langword="null"/> before the first whole projection.</summary>
     public WorldProjectionDocument? Projection => m_projection;
 
+    private readonly WorldProjectionDigest m_digest = new();
+
+    /// <summary>The parts of a projection <see cref="Audit"/> compares.</summary>
+    public const WorldProjectionParts Compared = (WorldProjectionParts.Document | WorldProjectionParts.Observations | WorldProjectionParts.Spaces | WorldProjectionParts.Timeline);
+
+    /// <summary>Compares what the hold holds with what the authority sealed its latest delivery with
+    /// (<see cref="WorldProjectionProvenance.Check"/>): the authority's feed digests the projection it composed for the
+    /// recipient, and the hold digests the projection it assembled from the deliveries, so the two differ exactly where
+    /// an application, a merge or a decode lost or invented a member.</summary>
+    /// <returns>The parts that differ, <see cref="WorldProjectionParts.None"/> when the hold holds what the authority
+    /// composed, or <see langword="null"/> when nothing is held or the latest delivery was not sealed.</returns>
+    public WorldProjectionParts? Audit() => ((m_projection is { Provenance.Check: { } sealedCheck } held)
+        ? sealedCheck.DiffersFrom(held: m_digest.Of(projection: held))
+        : null);
+
     /// <summary>Holds a whole projection and hydrates it.</summary>
     /// <param name="utf8Json">The projection's bytes.</param>
     /// <param name="definition">The hydrated definition on success.</param>
