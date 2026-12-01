@@ -122,7 +122,8 @@ internal sealed partial class SdfMeshBakeGpuWork {
                 // A group whose field the CPU evaluator cannot interpret (a glyph) is left unanswered.
                 if (lattice.WithGradient && (batch.Tickets[index] is SdfMeshBakeGroup group)) {
                     try {
-                        _ = SdfMeshCpuField.Answer(field: SdfMeshAudit.Field(program: capture.Program, group: group), lattice: lattice, output: oracle, offset: offset, tapped: taps.AsMemory(start: first, length: lattice.Samples));
+                        var sampler = new SdfMeshCpuField(SdfMeshAudit.Field(program: capture.Program, group: group));
+                        _ = sampler.Answer(lattice: lattice, output: oracle, offset: offset, tapped: taps.AsMemory(start: first, length: lattice.Samples));
                         answers = true;
                         answered++;
                     } catch (Exception exception) when ((exception is ArgumentException) || (exception is AggregateException { InnerException: ArgumentException })) {

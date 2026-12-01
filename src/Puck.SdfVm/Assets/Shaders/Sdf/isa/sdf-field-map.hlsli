@@ -512,9 +512,9 @@ case SDF_OP_NOISE_DISPLACE:
     float weight = ((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
 #endif
 #ifdef SDF_FIELD_DUAL
-    { SdfDual sdfDualEdited = sdfReliefField(sdfdMake(result.distance, result.gradient), sdfdMake(localPosition, localJacobian), weight, data0.x, data0.y, data0.z, data0.w, data1.x, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader)); result.distance = sdfDualEdited.v; result.gradient = sdfDualEdited.d; }
+    { SdfDual sdfDualEdited = sdfReliefField(sdfdMake(result.distance, result.gradient), sdfdMake(localPosition, localJacobian), weight, data0.x, data1.y, data1.z, data0.y, data0.z, data0.w, data1.x, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader)); result.distance = sdfDualEdited.v; result.gradient = sdfDualEdited.d; }
 #else
-    result.distance = sdfReliefField(result.distance, localPosition, weight, data0.x, data0.y, data0.z, data0.w, data1.x, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader));
+    result.distance = sdfReliefField(result.distance, localPosition, weight, data0.x, data1.y, data1.z, data0.y, data0.z, data0.w, data1.x, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader));
 #endif
     break;
 }

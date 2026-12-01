@@ -80,7 +80,7 @@ public enum SdfDocumentOpKind {
     Torus,
     /// <summary><see cref="SdfProgramBuilder.Plane"/>.</summary>
     Plane,
-    /// <summary><see cref="SdfProgramBuilder.NoiseDisplace"/> — <see cref="SdfDocumentOp.Scalar0"/> is the frequency,
+    /// <summary><see cref="SdfOp.NoiseDisplace"/> — <see cref="SdfDocumentOp.Scalar0"/> is the frequency,
     /// <see cref="SdfDocumentOp.Scalar1"/> the amplitude, <see cref="SdfDocumentOp.Vector0"/>.X/.Y the gain/lacunarity,
     /// <see cref="SdfDocumentOp.Integer0"/> the octave count, <see cref="SdfDocumentOp.Seed"/> the hash seed. A field
     /// op over the running accumulator, so the decoder refuses it outside a push/pop pair — unscoped it would displace

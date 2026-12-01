@@ -536,7 +536,7 @@ public static partial class CreationStampEmitter {
         }
     }
     /// <summary>Emits a creation's noise-relief facet against the field accumulated so far — one
-    /// <see cref="SdfProgramBuilder.NoiseDisplace"/> sampled in the creation's own frame, so every stamped copy
+    /// <see cref="SdfOp.NoiseDisplace"/> sampled in the creation's own frame, so every stamped copy
     /// carries identical relief and the pattern rides the stamp's rotation and scale.</summary>
     /// <param name="builder">The target program builder, inside the stamp's open field scope.</param>
     /// <param name="noise">The creation's normalized noise facet.</param>
@@ -1098,8 +1098,8 @@ public static partial class CreationStampEmitter {
     }
 
     /// <summary>Returns whether a creation's stamp needs its own field scope: a blend outside the union family
-    /// (whose accumulator compose is order-local — see the accumulator rule), an engraving text run, or a noise
-    /// facet. A scope-free creation's shapes may each ride their own tight instance
+    /// (whose accumulator compose is order-local — see the accumulator rule), an engraving text run, or noise
+    /// relief that needs to compose with the rest of the creation. A scope-free creation's shapes may each ride their own tight instance
     /// (<see cref="EmitShapeStamp"/>) — a masked-out union-family member is bit-identical to skipping it, and
     /// <c>SdfProgram.PackInstances</c> inflates each bound by its smooth radius.</summary>
     /// <param name="document">The creation document.</param>
@@ -1113,11 +1113,15 @@ public static partial class CreationStampEmitter {
 
         // Indexed rather than foreach over the lists' interface, which would box an enumerator on every stamp.
         var shapes = (document.Shapes ?? []);
+        var shapeNoise = false;
+        var smoothUnion = false;
 
         for (var index = 0; (index < shapes.Count); index++) {
             var blend = SdfFieldBlends.SmoothFamilyOf(value: (shapes[index].Blend ?? SdfBlendOp.Union));
+            shapeNoise |= (shapes[index].Displace is { Noise: true });
+            smoothUnion |= (blend == SdfBlendOp.SmoothUnion);
 
-            if (blend is not (SdfBlendOp.Union or SdfBlendOp.SmoothUnion)) {
+            if ((blend is not (SdfBlendOp.Union or SdfBlendOp.SmoothUnion)) || (shapeNoise && smoothUnion)) {
                 return true;
             }
         }

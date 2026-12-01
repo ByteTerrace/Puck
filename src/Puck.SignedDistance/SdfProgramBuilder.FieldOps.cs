@@ -76,12 +76,19 @@ public sealed partial class SdfProgramBuilder {
     /// <exception cref="ArgumentException"><paramref name="octaves"/> is outside 1..<see cref="MaxNoiseOctaves"/>, or
     /// <paramref name="masks"/> holds more than <see cref="SdfReliefMask.MaxMasks"/> masks or
     /// <see cref="SdfReliefMask.MaxRegions"/> regions.</exception>
-    public SdfProgramBuilder NoiseDisplace(float frequency, float amplitude, int octaves = 4, float gain = 0.5f, float lacunarity = 2.0f, uint seed = 0u, IReadOnlyList<SdfReliefMask>? masks = null) {
-        RequireFinite(
-            value: frequency,
-            paramName: nameof(frequency),
-            subject: "A noise frequency"
-        );
+    public SdfProgramBuilder NoiseDisplace(float frequency, float amplitude, int octaves = 4, float gain = 0.5f, float lacunarity = 2.0f, uint seed = 0u, IReadOnlyList<SdfReliefMask>? masks = null) =>
+        NoiseDisplace(new Vector3(frequency), amplitude, octaves, gain, lacunarity, seed, masks);
+
+    /// <summary>Adds fBm in the current point frame, with independent frequencies along its three axes.</summary>
+    /// <param name="frequency">The base lattice frequencies, in cells per unit along each local axis.</param>
+    /// <param name="amplitude">Maximum displacement in field units.</param>
+    /// <param name="octaves">Number of noise octaves.</param>
+    /// <param name="gain">Per-octave amplitude multiplier.</param>
+    /// <param name="lacunarity">Per-octave frequency multiplier.</param>
+    /// <param name="seed">Hash seed.</param>
+    /// <param name="masks">Optional regions weighting the relief.</param>
+    /// <returns>The program builder.</returns>
+    public SdfProgramBuilder NoiseDisplace(Vector3 frequency, float amplitude, int octaves = 4, float gain = 0.5f, float lacunarity = 2.0f, uint seed = 0u, IReadOnlyList<SdfReliefMask>? masks = null) {
         RequireFinite(
             value: amplitude,
             paramName: nameof(amplitude),

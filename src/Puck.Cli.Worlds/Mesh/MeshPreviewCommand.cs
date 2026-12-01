@@ -88,7 +88,7 @@ public static class MeshPreviewCommand {
         var first = Instance(group: named[0], scene: scene);
         var selected = named.Where(predicate: group => (Instance(group: group, scene: scene) == first)).ToArray();
         var anchor = selected.FirstOrDefault(predicate: static group => group.Dynamic);
-        var baked = MeshCpuBake.Bake(farDistance: farDistance, groups: selected, scene: scene);
+        var baked = MeshCpuBake.Bake(farDistance: farDistance, groups: selected, scene: scene, surfaceOnly: level == 0);
         var bakeSeconds = clock.Elapsed.TotalSeconds;
         var subject = Join(anchor: anchor, baked: baked, level: level, scene: scene, selected: selected, openEdges: openEdges, report: out var report);
 

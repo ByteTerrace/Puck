@@ -57,9 +57,9 @@ precise float3 sdfSymmetryPlanePoint(float3 p, float3 normal, float offset) {
     return (p - (normal * (min(side, 0.0) * 2.0)));
 }
 
-precise float sdfReliefField(float distance, float3 p, float weight, float frequency, float amplitude, float gain, float lacunarity, float normalizer, uint seed, uint octaves) {
+precise float sdfReliefField(float distance, float3 p, float weight, float frequencyX, float frequencyY, float frequencyZ, float amplitude, float gain, float lacunarity, float normalizer, uint seed, uint octaves) {
     if ((weight == 0.0)) { return distance; }
-    precise float relief = ((amplitude * normalizer) * sdfFbm3((p * frequency), seed, octaves, gain, lacunarity));
+    precise float relief = ((amplitude * normalizer) * sdfFbm3((p * float3(frequencyX, frequencyY, frequencyZ)), seed, octaves, gain, lacunarity));
     return (distance + (relief * weight));
 }
 

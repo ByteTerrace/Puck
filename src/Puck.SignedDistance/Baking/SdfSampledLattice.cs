@@ -673,7 +673,10 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
 /// past half its atlas's distance range (a constant band, then its cell's box): samples that hold such a field flat say
 /// nothing of a feature between them, so every cell the surface can enter refines at the box's factor, not only the
 /// cells whose samples show the surface turning.</param>
-public readonly record struct SdfLatticeRegion(Vector3 Low, Vector3 High, int Factor = 0, bool Bound = false);
+public readonly record struct SdfLatticeRegion(Vector3 Low, Vector3 High, int Factor = 0, bool Bound = false) {
+    /// <summary>The oriented support of a gap whose opposing faces can cross a cell with equal corner signs.</summary>
+    public (Vector3 Center, Vector3 Half, Quaternion Rotation)? Gap { get; init; }
+}
 /// <summary>
 /// A field sampled on a lattice whose spacing may differ per axis, as a GPU bake reads it back: each sample's value and
 /// the material the field reported there, then the gradients the contour reads. <see cref="Contour"/> extracts its
@@ -746,6 +749,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private int m_planFactor;
     private int m_planOrdinary;
     private long m_planFine;
+    private int m_gapRequests;
+    private int m_gapPlans;
     // Division by the fine lattice's row length, its rows per slab and m_factor (FineCoordinates, FineCell), set with
     // m_factor: the fine-sample scans divide every key they read.
     private ReciprocalDivisor32 m_byFineRow;
@@ -941,7 +946,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         origin: m_origin,
         refined: ((m_factor > 1) ? m_refined.GetSpan().ToArray() : []),
         thin: ((m_factor > 1) ? m_thin.GetSpan().ToArray() : [])
-    );
+    ) {
+        GapRequests = m_gapRequests,
+        GapPlans = m_gapPlans,
+    };
 
     /// <summary>
     /// Chooses the cells the samples cannot resolve and returns the fine samples that resolve them, <paramref name="factor"/>
@@ -1195,6 +1203,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 var region = regions[r];
                 var cellsOf = new List<int>();
                 var asked = ((region.Factor > 0) ? Math.Clamp(value: region.Factor, min: 2, max: factor) : factor);
+                var gap = region.Gap;
+                var inverse = gap is { } oriented ? Quaternion.Conjugate(oriented.Rotation) : Quaternion.Identity;
+                var gapReach = gap is { } support ? support.Half + VectorFunctions.OrientedHalfExtent(
+                    axisX: Vector3.Transform(Vector3.UnitX, inverse),
+                    axisY: Vector3.Transform(Vector3.UnitY, inverse),
+                    axisZ: Vector3.Transform(Vector3.UnitZ, inverse),
+                    halfExtent: m_cell * 0.5f) : Vector3.Zero;
                 var from = ((region.Low - m_origin) / m_cell);
                 var to = ((region.High - m_origin) / m_cell);
 
@@ -1214,6 +1229,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                                 continue;
                             }
 
+                            if (gap is { } g) {
+                                var offset = Vector3.Abs(Vector3.Transform(low + (m_cell * 0.5f) - g.Center, inverse));
+                                if ((offset.X > gapReach.X) || (offset.Y > gapReach.Y) || (offset.Z > gapReach.Z)) { continue; }
+                            }
+
                             var nearest = float.PositiveInfinity;
 
                             for (var offset = 0; (offset < 8); offset++) {
@@ -1223,7 +1243,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
                             // A cell whose surface the samples already hold flat refines nothing: its contour is exact. A
                             // bound's flat samples prove no such thing (SdfLatticeRegion.Bound).
-                            var need = (region.Bound ? asked : Math.Min(val1: asked, val2: CurvedSplit(x: x, y: y, z: z)));
+                            var need = ((region.Bound || gap.HasValue) ? asked : Math.Min(val1: asked, val2: CurvedSplit(x: x, y: y, z: z)));
 
                             if (need < 2) { continue; }
 
@@ -1235,6 +1255,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     }
                 }
                 regionCells[r] = cellsOf;
+                if (gap.HasValue && (cellsOf.Count > 0)) { m_gapRequests++; }
                 any |= (cellsOf.Count > 0);
             }
         }
@@ -1332,11 +1353,14 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // coarse cell is caught by any refinement and lost by the coarse contour.
         var essential = measured;
         var order = new List<int>();
+        var gaps = new bool[regions.Length];
 
         for (var r = 0; (r < regionCells.Length); r++) {
             if (regionCells[r] is { Count: > 0 }) { order.Add(item: r); }
+            gaps[r] = regions[r].Gap.HasValue;
         }
-        order.Sort(comparison: (a, b) => ((regionCells[a].Count != regionCells[b].Count) ? regionCells[a].Count.CompareTo(value: regionCells[b].Count) : a.CompareTo(value: b)));
+        order.Sort(comparison: (a, b) => (gaps[a] != gaps[b]) ? gaps[b].CompareTo(gaps[a]) :
+            ((regionCells[a].Count != regionCells[b].Count) ? regionCells[a].Count.CompareTo(value: regionCells[b].Count) : a.CompareTo(value: b)));
 
         // The mask each split tries and the best one so far: two native masks that trade places when a split serves more
         // regions, so no split's mask is a copy of its own.
@@ -1347,6 +1371,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var hasChosen = false;
         var chosenSplit = 0;
         var chosenServed = -1;
+        var chosenGaps = -1;
         var chosenCounted = 0L;
         // The cells whose fine samples the count holds, the samples each added that no cell counted before it held, and
         // their sum: the distinct fine samples of the counted cells.
@@ -1402,6 +1427,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             if (!fits) { continue; }
 
             var served = 0;
+            var resolvedGaps = 0;
 
             foreach (var r in order) {
                 addedCells.Clear();
@@ -1419,6 +1445,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 }
                 if (within) {
                     served++;
+                    if (gaps[r] && (split >= regions[r].Factor)) { resolvedGaps++; }
                     continue;
                 }
                 foreach (var cell in addedCells) {
@@ -1428,9 +1455,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     counted -= cellSamples[cell];
                 }
             }
-            if (served > chosenServed) {
+            if ((resolvedGaps > chosenGaps) || ((resolvedGaps == chosenGaps) && (served > chosenServed))) {
                 (trial, chosen) = (chosen, trial);
                 (hasChosen, chosenSplit, chosenServed, chosenCounted) = (true, split, served, counted);
+                chosenGaps = resolvedGaps;
             }
             if (served == order.Count) { break; }
         }
@@ -1498,6 +1526,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_planFactor = chosenSplit;
         m_planOrdinary = ordinary;
         m_planFine = chosenCounted;
+        m_gapPlans = Math.Max(0, chosenGaps);
 
         return chosenCounted;
     }

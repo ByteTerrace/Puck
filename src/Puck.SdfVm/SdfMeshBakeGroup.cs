@@ -81,6 +81,9 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// member bakes on a union's final lattice, static or dynamic alike.</summary>
     public List<(Vector3 Center, float Radius, float Detail, Vector3 Low, Vector3 High)> Members { get; } = [];
 
+    // Derived from the same instructions the group's geometry keys. Replanning a tier keeps the separation geometry.
+    internal List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> Boxes { get; } = [];
+
     /// <summary>Gets the finest feature, in world units, any of the group's instances declares
     /// (<see cref="SdfInstanceRange.Detail"/>); zero for none.</summary>
     public float Detail { get; private set; }
@@ -349,6 +352,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         replanned.DetailHigh = group.DetailHigh;
         replanned.Glyphs = group.Glyphs;
         replanned.Members.AddRange(collection: group.Members);
+        replanned.Boxes.AddRange(collection: group.Boxes);
 
         foreach (var index in group.m_instances) {
             replanned.m_instances.Add(item: index);
@@ -443,6 +447,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                     }
                     group.Members.Add(item: (instance.Center, radius, instance.Detail, low, high));
                 }
+                if (TryFlatBox(program: program, instance: instance, out var flatBox)) { group.Boxes.Add(item: flatBox); }
                 if (instance.Glyphs is { } glyphs) { group.Glyphs = ((group.Glyphs is { } held) ? held.Join(other: glyphs) : glyphs); }
             }
             if (instance.Detail > 0f) {
@@ -472,6 +477,38 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         }
 
         return groups;
+    }
+
+    // A straight box chain has an exact slab between each pair of offset faces. Keep only chains whose terminal
+    // instruction hard-unions the primitive, with at most the rigid pose that the builder emits before it.
+    private static bool TryFlatBox(SdfProgram program, SdfInstanceRange instance, out (Vector3 Center, Vector3 Half, Quaternion Rotation, float Round) box) {
+        box = default;
+        if ((instance.Box is null) || (instance.Parts.Count != 0) || (instance.End <= instance.First)) { return false; }
+
+        var instructions = program.Instructions;
+        var shape = instructions[instance.End - 1];
+        if ((shape.Op != SdfOp.ShapeBlend) || (shape.Shape != (uint)SdfShapeType.Box) ||
+            (shape.Blend != (uint)SdfBlendOp.Union)) { return false; }
+
+        var at = instance.First;
+        var center = Vector3.Zero;
+        var rotation = Quaternion.Identity;
+        if (instructions[at].Op == SdfOp.ResetPoint) { at++; }
+        if (instructions[at].Op == SdfOp.Translate) {
+            var offset = instructions[at++].Data0;
+            center = new Vector3(offset.X, offset.Y, offset.Z);
+        }
+        if (instructions[at].Op == SdfOp.Rotate) {
+            var turn = instructions[at++].Data0;
+            rotation = Quaternion.Normalize(new Quaternion(turn.X, turn.Y, turn.Z, turn.W));
+        }
+        if (at != instance.End - 1) { return false; }
+
+        var half = new Vector3(shape.Data0.X, shape.Data0.Y, shape.Data0.Z);
+        if (shape.Data0.W >= float.Min(half.X, float.Min(half.Y, half.Z))) { return false; }
+
+        box = (center, half, rotation, shape.Data0.W);
+        return true;
     }
     // Gives a group whose every instance is fitted to its surface (SdfInstanceRange.Fitted) the box its members' boxes
     // span, in place of its bounds' cube. A group clamped to the reach, or with no member, keeps the cube.

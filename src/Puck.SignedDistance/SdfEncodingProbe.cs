@@ -96,7 +96,7 @@ public static class SdfEncodingProbe {
         Call(name: "onion", inputs: [0.08f], emit: static (b, m, v) => Shape(b: b.ResetPoint(), material: m).Onion(thickness: v[0]));
         Call(name: "dilate", inputs: [0.06f], emit: static (b, m, v) => Shape(b: b.ResetPoint(), material: m).Dilate(radius: v[0]));
         Call(name: "displace", inputs: [0.51f, 0.53f, 0.57f, 0.04f], emit: static (b, m, v) => Shape(b: b.ResetPoint(), material: m).Displace(amplitude: v[3], frequency: new Vector3(x: v[0], y: v[1], z: v[2])));
-        Call(name: "noise-displace", inputs: [0.9f, 0.03f, 3f, 0.45f, 2.25f, 13f], emit: static (b, m, v) => Shape(b: b.ResetPoint(), material: m).NoiseDisplace(amplitude: v[1], frequency: v[0], gain: v[3], lacunarity: v[4], octaves: ((int)v[2]), seed: ((uint)v[5])));
+        Call(name: "noise-displace", inputs: [0.9f, 0.03f, 3f, 0.45f, 2.25f, 13f, 0.21f, 1.4f], emit: static (b, m, v) => Shape(b: b.ResetPoint(), material: m).NoiseDisplace(amplitude: v[1], frequency: new Vector3(v[0], v[6], v[7]), gain: v[3], lacunarity: v[4], octaves: ((int)v[2]), seed: ((uint)v[5])));
         // A masked relief: its band and one region of each listed type as the rows before it (every row kind), all inside
         // the scope that holds the shape it relieves, as CreationStampEmitter.EmitNoise emits it. The inputs are the band
         // (start, width, inside, outside), the region's origin and turn, then the primitive's own.

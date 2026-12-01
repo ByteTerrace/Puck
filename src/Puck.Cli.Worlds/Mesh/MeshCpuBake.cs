@@ -48,10 +48,11 @@ public static class MeshCpuBake {
     /// bakes each at its finest, the geometry's own detail.</param>
     /// <param name="refinements">Receives each group's refinement map by its selector, or <see langword="null"/> to keep
     /// none.</param>
+    /// <param name="surfaceOnly">Whether the caller needs the merged surface without coarser levels.</param>
     /// <returns>Each baked group's mesh by its selector; a group with no surface is absent.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="scene"/> or <paramref name="groups"/> is
     /// <see langword="null"/>.</exception>
-    public static Dictionary<int, SdfMesh> Bake(RestScene scene, float farDistance, IEnumerable<SdfMeshBakeGroup> groups, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null) {
+    public static Dictionary<int, SdfMesh> Bake(RestScene scene, float farDistance, IEnumerable<SdfMeshBakeGroup> groups, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false) {
         ArgumentNullException.ThrowIfNull(argument: scene);
         ArgumentNullException.ThrowIfNull(argument: groups);
 
@@ -63,6 +64,7 @@ public static class MeshCpuBake {
                 .ToDictionary(keySelector: static entry => entry.Group.Selector, elementSelector: static entry => entry.Field),
             frame: new SdfFrame(Program: scene.Program, ProgramChanged: true, Time: 0f, Views: []) { DynamicTransforms = scene.Transforms, FarDistance = farDistance },
             refinements: refinements,
+            surfaceOnly: surfaceOnly,
             taps: taps,
             tier: tier
         );
@@ -78,14 +80,15 @@ public static class MeshCpuBake {
     /// <param name="refinements">Receives the map of which cells each group's final lattice flagged for finer sampling
     /// (<see cref="SdfRefinementMap"/>) by its selector, or <see langword="null"/> to keep none. A group taking another
     /// selected group's mesh (shared geometry) has none.</param>
+    /// <param name="surfaceOnly">Whether the caller needs the merged surface without coarser levels.</param>
     /// <returns>Each selected group's mesh by its selector; a group whose bake found no surface is absent.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> or <paramref name="fields"/> is
     /// <see langword="null"/>.</exception>
-    public static Dictionary<int, SdfMesh> Bake(SdfFrame frame, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null) {
+    public static Dictionary<int, SdfMesh> Bake(SdfFrame frame, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false) {
         ArgumentNullException.ThrowIfNull(argument: frame);
         ArgumentNullException.ThrowIfNull(argument: fields);
 
-        using var library = new SdfMeshLibrary();
+        using var library = new SdfMeshLibrary(surfaceOnly: surfaceOnly);
         // With no view the bake would plan every group at its coarsest tier; offline it bakes the tier asked, else the finest.
         var bake = new SdfMeshPathBake {
             Library = library,
@@ -95,6 +98,7 @@ public static class MeshCpuBake {
             Selection = fields.Keys.ToHashSet(),
         };
         using var dresser = new SdfMeshDresser(bake: bake);
+        var readers = new Dictionary<int, SdfMeshCpuField>();
 
         try {
             while (true) {
@@ -103,7 +107,7 @@ public static class MeshCpuBake {
 
                 _ = dresser.Dress(frame: frame);
                 if (bake.TryTake(batch: out var batch, field: bake.Program)) {
-                    bake.Complete(batch: batch, samples: Answer(batch: batch, evaluations: evaluations, fields: fields, taps: taps));
+                    bake.Complete(batch: batch, samples: Answer(batch: batch, evaluations: evaluations, fields: fields, readers: readers, taps: taps));
                     continue;
                 }
                 if (!bake.Pending) { break; }
@@ -130,7 +134,7 @@ public static class MeshCpuBake {
     }
 
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points.
-    private static byte[] Answer(SdfMeshBakeBatch batch, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, long>? evaluations, Dictionary<int, MeshCpuTaps>? taps) {
+    private static byte[] Answer(SdfMeshBakeBatch batch, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, SdfMeshCpuField> readers, Dictionary<int, long>? evaluations, Dictionary<int, MeshCpuTaps>? taps) {
         var bytes = new byte[batch.OutputBytes];
         var first = 0;
 
@@ -146,7 +150,11 @@ public static class MeshCpuBake {
             }
             if (evaluations is not null) { evaluations[lattice.Selector] = (evaluations.GetValueOrDefault(key: lattice.Selector) + lattice.Taps); }
 
-            var tapped = SdfMeshCpuField.Answer(field: program, lattice: lattice, output: bytes, offset: start);
+            if (!readers.TryGetValue(key: lattice.Selector, value: out var reader)) {
+                reader = new SdfMeshCpuField(program: program);
+                readers.Add(key: lattice.Selector, value: reader);
+            }
+            var tapped = reader.Answer(lattice: lattice, output: bytes, offset: start);
 
             if ((taps is not null) && lattice.Gradients) {
                 var tally = taps.GetValueOrDefault(key: lattice.Selector, defaultValue: MeshCpuTaps.None);

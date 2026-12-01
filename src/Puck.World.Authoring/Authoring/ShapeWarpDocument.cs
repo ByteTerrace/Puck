@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Serialization;
 using Puck.Assets.Documents;
 using Puck.SignedDistance;
 
@@ -37,16 +38,19 @@ public sealed record ShapeWarpDocument(DocumentVector3 Frequency, float Amplitud
         return ((bend > 0f) ? (1f / bend) : float.PositiveInfinity);
     }
 }
-/// <summary>The authored form of <see cref="SdfProgramBuilder.Displace"/>: a bounded separable sine relief added to
+/// <summary>A bounded sine or noise relief added to
 /// the shape's own field inside its own scope, the SDF-native height map (the relief is real geometry, so it shadows
 /// and self-occludes). Admitted on every closed primitive (<see cref="ShapeDocument.Displace"/>), evaluated at the
 /// shape's rigid frame like <see cref="ShapeDocument.Cells"/>. Render-only: contact rides the undisplaced
 /// primitive.</summary>
-/// <param name="Frequency">The per-axis angular frequency, radians per creation unit (each clamped to
+/// <param name="Frequency">The per-axis frequency, in radians for sine or lattice cells for noise, per creation unit (each clamped to
 /// [-<see cref="MaxFrequency"/>, <see cref="MaxFrequency"/>]).</param>
 /// <param name="Amplitude">The relief's height either way, creation units (clamped to
 /// [-<see cref="MaxAmplitude"/>, <see cref="MaxAmplitude"/>]).</param>
-public sealed record ShapeDisplaceDocument(DocumentVector3 Frequency, float Amplitude) {
+/// <param name="Noise">Use fractal value noise in the shape's local axes. Lower frequencies stretch the relief along
+/// their axes. The default uses a product of sines.</param>
+public sealed record ShapeDisplaceDocument(DocumentVector3 Frequency, float Amplitude,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Noise = false) {
     /// <summary>The largest authored <see cref="Amplitude"/> magnitude.</summary>
     public const float MaxAmplitude = 0.2f;
     /// <summary>The largest authored frequency magnitude per axis.</summary>
@@ -54,4 +58,11 @@ public sealed record ShapeDisplaceDocument(DocumentVector3 Frequency, float Ampl
 
     /// <summary>The farthest the relief carries the surface outward.</summary>
     public float Reach => MathF.Abs(x: Amplitude);
+
+    /// <summary>Returns the spacing to resolve the finest visible octave of this shape's noise.</summary>
+    /// <returns>The spacing in creation units.</returns>
+    public float NoiseDetailSpacing() {
+        var axes = Vector3.Abs(Frequency.Value);
+        return CreationNoiseDocument.DetailSpacing(float.Max(axes.X, float.Max(axes.Y, axes.Z)), 4, 0.5f, 2f);
+    }
 }

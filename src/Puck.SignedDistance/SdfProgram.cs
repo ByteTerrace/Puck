@@ -813,7 +813,7 @@ public sealed partial class SdfProgram {
     /// relief (<see cref="SdfReliefMask.SlopeOf"/>); zero for an unmasked relief.</param>
     /// <returns>The multiplicative step factor (≥ 1 for non-negative inputs).</returns>
     public static float NoiseDisplaceStepFactor(float frequency, float amplitude, int octaves, float gain, float lacunarity, float maskSlope = 0f) =>
-        (1.0f + new SdfNoiseDisplacement(Amplitude: amplitude, Frequency: frequency, Gain: gain, Lacunarity: lacunarity, Octaves: octaves, Seed: 0u).MaskedSlope(maskSlope: maskSlope));
+        (1.0f + new SdfNoiseDisplacement(Amplitude: amplitude, Frequency: new Vector3(frequency), Gain: gain, Lacunarity: lacunarity, Octaves: octaves, Seed: 0u).MaskedSlope(maskSlope: maskSlope));
 
     private static float DisplaceWarpLipschitz(SdfInstruction instruction) => (1.0f + DisplaceSlope(instruction: instruction));
     // The product of a chain's CellJitter boundary step factors, folded at chain-close against the chain's FINAL max

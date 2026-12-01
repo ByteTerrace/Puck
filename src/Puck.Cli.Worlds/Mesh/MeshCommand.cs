@@ -365,6 +365,9 @@ public static class MeshCommand {
         }
         if (refinement is not null) {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  refinement: lattice cell {Millimetres(metres: MathF.Max(x: refinement.Cell.X, y: MathF.Max(x: refinement.Cell.Y, y: refinement.Cell.Z)))} mm, scan asked {refinement.Asked}, split {refinement.Factor}, {refinement.Measured} cells measured, {refinement.Refined} contoured fine, {refinement.Thin} thin\n");
+            if (refinement.GapRequests > 0) {
+                output.Append(CultureInfo.InvariantCulture, $"  gap regions admitted at requested spacing: {refinement.GapPlans}/{refinement.GapRequests}\n");
+            }
         }
         // A sample whose exact walk met an op without a dual took taps, which straddle a crease where the kernel's walk
         // reads one face, and those the evaluator could not place where the kernel does straddle more; the crease normals
@@ -373,7 +376,11 @@ public static class MeshCommand {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  cpu taps: {taps.Tapped} of {taps.Samples} gradient samples took four taps where the exact walk met an op it has no dual of, {taps.Widened} of them {(SdfMeshCpuField.ResolutionSpacing * 1.0e6f):0} um out where the lattice's lie as close as {(taps.Narrowest * 1.0e6f):0} um; crease normals near them are not the device's\n");
         }
         if (outcome.Operands.Length > 0) { output.Append(value: outcome.Operands).Append(value: '\n'); }
-        if (outcome.Mesh is { } levelled) { output.Append(value: MeshAuditLines.LevelsLine(mesh: levelled)).Append(value: '\n'); }
+        if (outcome.Mesh is { } levelled) {
+            var bakeCell = levelled.BakeCell;
+            output.Append(provider: CultureInfo.InvariantCulture, handler: $"  contour grid (mm): {Millimetres(bakeCell.X)} × {Millimetres(bakeCell.Y)} × {Millimetres(bakeCell.Z)}\n");
+            output.Append(value: MeshAuditLines.LevelsLine(mesh: levelled)).Append(value: '\n');
+        }
         if (outcome.Mesh is { } skin) {
             var influences = SdfMeshSkin.Audit(mesh: skin);
 
