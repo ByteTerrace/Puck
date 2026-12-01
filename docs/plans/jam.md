@@ -30,12 +30,21 @@ standard module the lab, the gallery and any author compose.
 
 ## Next session, in order
 
-1. **Make `main` green, then merge.** The Azure validation run on `lead/next` failed at "Compile and package .NET
-   payloads", and every later job was skipped. The one compile error: `tests/Puck.World.Presentation.Tests/SessionLeverLawTests.cs`
-   still calls a toon resolver on `WorldRenderSettings` that the bake change giving a world's frame settings one builder
-   removed.
-   Fix it, triage the local suite's failures, re-run `gh workflow run azure.yml --ref lead/next -f deploy=false`, and
-   merge once it and a bulk window are green.
+1. **Make `main` green.** `main` now equals `lead/next` (the owner's call) and its release fails at "Compile and
+   package .NET payloads": `tests/Puck.World.Presentation.Tests/SessionLeverLawTests.cs` still calls a toon resolver on
+   `WorldRenderSettings` that the bake change giving a world's frame settings one builder removed. Fix it, then triage
+   the local suite.
+   - **Projects that failed in a per-project Release run:**
+     - `Puck.Abstractions.Tests` and `Puck.Azure.Tests` (run errors)
+     - `Puck.Analyzers.Tests`: `DoorAnalyzerTests.TheCompilerRefusesAReference…`
+     - `Puck.Cli.Bench.Tests`
+     - `Puck.Cli.Core.Tests`: the GPU lease starts a missing `agents-slim` executable
+     - `Puck.Cli.Format.Tests`: MSBuild cannot evaluate a scratch file
+     - `Puck.Cli.Gate.Tests`
+     - `Puck.Cli.Laws.Tests`
+   - **The run stalled** at `Puck.Cli.Laws.Tests` and was stopped, so the projects after it are unrun.
+
+   Push `main` once a bulk window and the release are green.
 2. **The AGB firmware becomes wholly ByteTerrace's.** `src/Puck.AdvancedGamingBrick/Firmware/entrypoint.s` adapts
    its exception and IRQ structure from Cult-of-GBA/BIOS, and `math.c` takes its ArcTan coefficients from that
    project's documentation. Rewrite the entry point from GBATEK's documented contract, and derive the coefficients
@@ -66,12 +75,15 @@ standard module the lab, the gallery and any author compose.
 5. **Gallery frame time.** The gallery is GPU-bound far over the bar: about 63 ms on the RTX 2060 and 51–61 ms on the
    Steam Machine. Probes, glass and views lead the Steam Machine's timing. The Steam Machine also draws stair-stepped
    sun-shadow edges in the light lab at the default budget.
-6. **State exposure for the table work.** `agy-odds` builds exact outcome odds and a proven-bound multiset fingerprint
-   in `worlds/debug/labs/odds.puck`. When it hands back, a second lane exposes windowed aggregates (`SlidingAggregate`),
-   evenly spread draws (`StratifiedShuffle`, `LowDiscrepancy`, `DigitalNetSampler`) and display fractions
-   (`SimplestRational`) in a companion lab. Constraint solving (`BooleanSatisfiability`) is designed with the first
-   puzzle-style table; event-stream patterns and set sketches (`BottomKSketch`) wait for a consumer.
-7. **The README** is finalized with the owner; its three shots are on `lead/next`.
+6. **State exposure for the table work: review and merge two Antigravity lanes.** Both handed back unreviewed and
+   unmerged, and wait on origin.
+   - `lane/agy-odds` builds exact outcome odds (generating functions over the number-theoretic transform), a
+     proven-bound multiset fingerprint, closed-form chance folding in the search, `worlds/standard/chance-tables.puck`
+     and `worlds/debug/labs/odds.puck`.
+   - `lane/agy-state-windows` is stacked on it. It adds windowed aggregate rows over `SlidingAggregate`, evenly spread
+     draws and a spread shuffle, `simplestFraction`/`simplestRatio`, and a chance lab. The two merge together.
+   - Constraint solving (`BooleanSatisfiability`) is designed with the first puzzle-style table. Event-stream patterns
+     and set sketches (`BottomKSketch`) wait for a consumer.
 
 ## Landed
 
