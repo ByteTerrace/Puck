@@ -35,7 +35,12 @@ standard module the lab, the gallery and any author compose.
   next-member scan over bit words (`BitWords.NextMember`, `NextAbsent`) replaces four copies. The standard gains
   `timers.puck` (a lapsing flag, which can hold a body's drive, and a repeating timer with a cue), which marks' ping
   now uses, and the rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped sweep, a fixpoint group,
-  the timers and a drive hold. Its `puck test --reproduce` verdicts wait for the lead.
+  the timers and a drive hold. Its `puck test --reproduce` verdicts pass (the lead's run).
+- **State solvers** (`jam-solvers`): a rule reading a row that only eases (a dynamics trait) is no longer judged every
+  tick, since a rule reads the stored target; a rule reading an advancing clock stands until the clock's read value
+  next moves (`StateAdvance.TryNextChange`), so the standard's `camera-on-wall`, `menu-read`, `boot-boost-off` and
+  `lab-sky-hold` rest between changes. The search's move reach is word bitsets over `BitWords` instead of
+  `BitArray`. The verification runs wait for the lead.
 - **Physics and contact** (`jam-physics`): rounded and chamfered cylinders and turned solid screens collide as drawn
   (`FixedCylinderContact`, `WorldColliderSet.ScreenCollider`, `FixedQuaternion.FromBasis`); an unproved field solve
   tries three slabs before it gives up, so a body just clear of a slope is proved clear; the contact kernels' two
