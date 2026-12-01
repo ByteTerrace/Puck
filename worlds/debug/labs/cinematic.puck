@@ -31,12 +31,12 @@ let labDollyEnd = [0.389, 0, 0.042]
 let labDollyHeading = 202
 
 cinematicShot(name: "labDolly", command: "lab.dolly", keys: [
-  { eye: [-2.4, 1.72, 0.1], target: [-2.025, 1.72, 1.027] }
-  { eye: [-2.15, 1.72, 0.12], target: null }
-  { eye: [-1.6, 1.73, -0.09], target: [-1.36, 1.7, 0.88] }
-  { eye: [-1.0, 1.71, -0.04], target: null }
-  { eye: [-0.55, 1.72, -0.11], target: [-0.39, 1.69, 0.87] }
-  { eye: [0.4, 1.72, -0.18], target: [0.353, 1.7, 0.819] }
+  { eye [-2.4, 1.72, 0.1], target [-2.025, 1.72, 1.027] }
+  { eye [-2.15, 1.72, 0.12], target: null }
+  { eye [-1.6, 1.73, -0.09], target [-1.36, 1.7, 0.88] }
+  { eye [-1.0, 1.71, -0.04], target: null }
+  { eye [-0.55, 1.72, -0.11], target [-0.39, 1.69, 0.87] }
+  { eye [0.4, 1.72, -0.18], target [0.353, 1.7, 0.819] }
 ])
 
 spawnPoints [
@@ -65,7 +65,7 @@ routes [
           { $type: "rest", seconds: 1.8 }
           { $type: "go", point: labDollyEnd, pace: "walk", direct: true, within: 0.15 }
           // The seat's own look turns to where the shot ends, so handing the view back moves nothing.
-          { $type: "rest", seconds: 3, lookAt: [0.353, 1.7, 0.819] }
+          { $type: "rest", seconds: 3, lookAt [0.353, 1.7, 0.819] }
           { $type: "line", text: "lab.dolly.stop" }
           { $type: "rest", seconds: 1 }
         ]

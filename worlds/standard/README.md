@@ -11,7 +11,8 @@ readings; importing worlds can override its `benchmark` panel by id.
 `cinematicShot(name, command, keys, hold, move, settle)` takes eye and
 look-target keys in world coordinates, holds the first and last exactly, and
 fits one cubic Bézier to the eyes and one to the targets of the keys between by
-least squares (`shotCurve`, its `stiffness` pulling toward the straight line),
+least squares ([paths.puck](paths.puck)'s `cubicFit`, its `stiffness` pulling
+toward the straight line),
 so a rough of the move shapes it without its stutter. The shot holds the first
 key `hold` seconds, moves both curves over `move` seconds eased in and out, and
 holds the last key, on a state clock it declares (`<name>Time`). It is a seat
