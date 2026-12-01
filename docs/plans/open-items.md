@@ -211,17 +211,6 @@ redrawn for the changed body. Its windowed check is in the
 **Engine flaws seen in the gallery, still open:**
 - the entrance's haze, the blocky reflection inside its doorway and a floating
   black blob seen through it;
-- a shimmer around both glass lifts (`gallery.shot lifts`). It is neither the
-  resolve nor the glass: it holds with `world.temporal off`, and it is the key
-  light's cascade answer flipping between fully lit and fully shadowed at small
-  creases (the lift frame's joints, window sills, railing posts), a few pixels
-  each, at irregular frames, as `world.debug-view shadow` shows. It holds with
-  the simulation paused, the day held and temporal off, while the shadow layers
-  are not redrawn (`world.residency`'s `uploads` stands) and the
-  `visibility` and `material-id` views stand still, so an unchanged input reads
-  two answers. Next: Vulkan synchronization validation over the surface and
-  filter passes, then the record's shadow word read frame to frame at one
-  flipping pixel;
 - views reading the irradiance volume's relights before they finish
   ([illumination](illumination.md#after-the-gpu-trace) owes the published
   table);
@@ -3330,8 +3319,12 @@ item 1).
   the resolve's clamp at that column. Beside it at the same view, red and
   blue single-pixel dots along the output's bottom row (y about 1075 of
   1080), faint on the default build.
-- [medium] The still shimmer on an 8-frame cycle does not reproduce on
-  Direct3D 12 at 1280 by 900. The stationary window keeps one colour word a
+- [high] The still shimmer on an 8-frame cycle reproduces on Vulkan on the
+  Steam Deck: gallery-root, `gallery.shot lifts`, 1280 by 900, day held,
+  temporal on, the lighting partly settled (`camera-sample` owed). About a
+  fifth of a still region changes each frame, by a mean of about 1 and up to
+  about 170 levels, repeating exactly every eight frames. It did not reproduce
+  on Direct3D 12 at 1280 by 900. The stationary window keeps one colour word a
   phase with exact coverage ([reconstruction](frame-budget.md#reconstruction)),
   so a still pixel under steady light shows the same bits every frame. What
   can still cycle is a pixel that keeps restarting its window (a receiver the

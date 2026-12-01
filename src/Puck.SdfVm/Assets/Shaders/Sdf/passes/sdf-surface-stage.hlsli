@@ -782,6 +782,10 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                 continue;
             }
 
+            // A group spans several waves, and another wave may still read the cell values, the queue or the flag (the
+            // occlusion's blend above, a preceding role's penumbra) when this one resets them: without this barrier a
+            // pixel's penumbra read a reset cell at random and its shadow flipped between frames on unchanged inputs.
+            GroupMemoryBarrierWithGroupSync();
             if (lane == 0u) {
                 sdfSurfaceFilterFlag = 0u;
                 sdfSurfaceQueueCount = 0u;
