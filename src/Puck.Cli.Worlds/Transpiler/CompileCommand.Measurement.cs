@@ -38,7 +38,7 @@ public static partial class CompileCommand {
         private readonly List<(string Path, long Work)> m_work = [];
         // Every distinct fact the invocation's compiles read, so the measure says what they rest on by kind.
         private readonly CompileInputLog m_facts = new();
-        private readonly CompileInputs.Scope m_recording;
+        private readonly Puck.Abstractions.AmbientScope<Puck.Abstractions.AmbientStack<CompileInputLog>.Frame?> m_recording;
 
         public CompilationMeasurement() {
             lock (Gate) { Active = this; }

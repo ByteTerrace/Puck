@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using Puck.Abstractions;
 
 namespace Puck.Assets;
 
@@ -138,7 +139,8 @@ public static class CompileInputs {
     public const int MaxRememberedPaths = 65536;
 
     internal static readonly FileSystemAssetSource Assets = new();
-    private static readonly AsyncLocal<Frame?> Recording = new();
+    // The logs the calling flow records into, innermost first (Record).
+    private static readonly AmbientStack<CompileInputLog> Recording = new();
     // The last answer read for each file ("F" + full path) or directory listing ("D" + full path), under the stamp the
     // path had when it was read.
     private static readonly ConcurrentDictionary<string, Known> Remembered = new(comparer: Puck.Abstractions.PuckPaths.Comparer);
@@ -153,7 +155,7 @@ public static class CompileInputs {
     // The pass the calling flow runs in, when one is open (Pass).
     private static readonly AsyncLocal<PassMemo?> Passing = new();
     // The meters the calling flow is measured into, innermost first (Measure).
-    private static readonly AsyncLocal<Metering?> Metered = new();
+    private static readonly AmbientStack<CompileReadMeter> Metered = new();
     private static long RecordedCount;
 
     /// <summary>Gets the meter of every read the door has made in this process, on any flow.</summary>
@@ -166,13 +168,12 @@ public static class CompileInputs {
     // Every read is counted here, once: in the process's meter and in each meter the reading flow is measured into.
     private static void CountStamp() {
         Process.CountStamp();
-        for (var metering = Metered.Value; (metering is not null); metering = metering.Parent) { metering.Meter.CountStamp(); }
+        for (var metering = Metered.Top; (metering is not null); metering = metering.Parent) { metering.Value.CountStamp(); }
     }
     private static void CountContent() {
         Process.CountContent();
-        for (var metering = Metered.Value; (metering is not null); metering = metering.Parent) { metering.Meter.CountContent(); }
+        for (var metering = Metered.Top; (metering is not null); metering = metering.Parent) { metering.Value.CountContent(); }
     }
-    internal sealed record Metering(CompileReadMeter Meter, Metering? Parent);
     /// <summary>Gets the number of distinct files and directories whose last answer the door remembers: about the
     /// number of files and directories the process has read, up to <see cref="MaxRememberedPaths"/>.</summary>
     public static int RememberedPaths => Remembered.Count;
@@ -194,8 +195,8 @@ public static class CompileInputs {
     }
 
     private static void Add(CompileInput input) {
-        for (var frame = Recording.Value; (frame is not null); frame = frame.Parent) {
-            frame.Log.Add(input: input);
+        for (var frame = Recording.Top; (frame is not null); frame = frame.Parent) {
+            frame.Value.Add(input: input);
         }
     }
     // One stat: a file's length, or zero for a directory, and the entry's last write and creation.
@@ -595,14 +596,9 @@ public static class CompileInputs {
     // Runs a read on the calling flow with no recording, so the facts it reads are not facts of the compile.
     private static T Unrecorded<T>(Func<T> read) => Unrecorded(read: static read => read(), state: read);
     private static T Unrecorded<TState, T>(TState state, Func<TState, T> read) {
-        var recording = Recording.Value;
+        using var unrecorded = Recording.Clear();
 
-        Recording.Value = null;
-        try {
-            return read(arg: state);
-        } finally {
-            Recording.Value = recording;
-        }
+        return read(arg: state);
     }
     /// <summary>Reads what the file at <paramref name="path"/> declares through <paramref name="learn"/>, recording
     /// the declaration (<see cref="CompileInputKind.Declaration"/>) under the registered declarer named
@@ -642,7 +638,7 @@ public static class CompileInputs {
             var value = learn(arg1: digest, arg2: reader.Read);
 
             // Only a recording keeps the fact: a source-watch poll proves the declaration again with nothing to record.
-            if (Recording.Value is not null) {
+            if (Recording.Top is not null) {
                 Add(input: new CompileInput(ContentHash: DeclaredHash(declare: declare.Declare, declarer: declarer, digest: digest, read: reader.Read), Kind: CompileInputKind.Declaration, Path: path));
             }
 
@@ -724,7 +720,7 @@ public static class CompileInputs {
     /// <param name="path">The path the bytes came from.</param>
     /// <param name="content">The bytes read, whole.</param>
     public static void Note(string path, ReadOnlySpan<byte> content) {
-        if (Recording.Value is null) {
+        if (Recording.Top is null) {
             return;
         }
 
@@ -757,7 +753,7 @@ public static class CompileInputs {
                 return false;
             }
         }
-        if (Recording.Value is not null) {
+        if (Recording.Top is not null) {
             foreach (var input in inputs) {
                 Add(input: input);
             }
@@ -778,26 +774,7 @@ public static class CompileInputs {
     /// <param name="meter">The meter to count into.</param>
     /// <returns>The scope that ends the measurement.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="meter"/> is <see langword="null"/>.</exception>
-    public static MeterScope Measure(CompileReadMeter meter) {
-        ArgumentNullException.ThrowIfNull(argument: meter);
-
-        var previous = Metered.Value;
-
-        Metered.Value = new Metering(Meter: meter, Parent: previous);
-        return new MeterScope(previous: previous);
-    }
-
-    /// <summary>Ends a <see cref="Measure"/> scope when disposed.</summary>
-    public readonly struct MeterScope : IDisposable {
-        private readonly Metering? m_previous;
-
-        internal MeterScope(Metering? previous) {
-            m_previous = previous;
-        }
-
-        /// <summary>Restores the measurement that was active before the scope began.</summary>
-        public void Dispose() => Metered.Value = m_previous;
-    }
+    public static AmbientScope<AmbientStack<CompileReadMeter>.Frame?> Measure(CompileReadMeter meter) => Metered.Push(value: meter);
     /// <summary>Reads the whole file at <paramref name="path"/>, recording its bytes, or its absence when there is
     /// no file to read.</summary>
     /// <param name="path">The file to read.</param>
@@ -859,18 +836,7 @@ public static class CompileInputs {
     /// <param name="log">The log to record into.</param>
     /// <returns>The scope that ends the recording.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="log"/> is <see langword="null"/>.</exception>
-    public static Scope Record(CompileInputLog log) {
-        ArgumentNullException.ThrowIfNull(argument: log);
-
-        var previous = Recording.Value;
-
-        Recording.Value = new Frame(
-            Log: log,
-            Parent: previous
-        );
-
-        return new Scope(previous: previous);
-    }
+    public static AmbientScope<AmbientStack<CompileInputLog>.Frame?> Record(CompileInputLog log) => Recording.Push(value: log);
 
     /// <summary>Opens a pass on the calling flow, and every flow it starts, until the returned scope is disposed: within
     /// it each file's existence and digest and each directory's listing is read from the file system at most once, the
@@ -904,20 +870,5 @@ public static class CompileInputs {
                 Passing.Value = null;
             }
         }
-    }
-
-    internal sealed record Frame(CompileInputLog Log, Frame? Parent);
-
-    /// <summary>Ends a <see cref="Record"/> scope when disposed.</summary>
-    public readonly struct Scope : IDisposable {
-        private readonly Frame? m_previous;
-
-        internal Scope(Frame? previous) {
-            m_previous = previous;
-        }
-
-        /// <summary>Restores the recording that was active before the scope began.</summary>
-        public void Dispose() =>
-            Recording.Value = m_previous;
     }
 }
