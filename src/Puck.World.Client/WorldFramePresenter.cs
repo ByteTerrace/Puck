@@ -234,17 +234,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private WorldPrototype? m_subjectDrawnCreation;
     private float m_subjectDrawnScale;
 
-    // ResolveNamedCamera's compiled-rig cache, keyed by camera row name (several named cameras may resolve in one
-    // frame — a camera-bearing layout slot).
-    private readonly Dictionary<string, WorldCameraRigCompiler.Cache> m_namedCameraRigCache = new(comparer: StringComparer.Ordinal);
-    // The pose each named camera's anchor last resolved to, which a frame it resolves nothing in (a carrier gone, a
-    // stamp not yet packed) holds, keyed by camera row name.
-    private readonly Dictionary<string, SdfAnchor> m_namedCameraAnchors = new(comparer: StringComparer.Ordinal);
-    // The boom each named camera's program dynamics ease (SdfCameraBoomFollower), keyed by camera row name.
-    private readonly Dictionary<string, SdfCameraBoomFollower> m_namedCameraBooms = new(comparer: StringComparer.Ordinal);
+    private readonly Dictionary<string, WorldCameraRigCompiler.Cache> m_heldCameraRigs = new(comparer: StringComparer.Ordinal);
     // Each seat's camera-subject resolver (NewAnchorResolvers), made on first use.
     private WorldAnchorResolver[]? m_anchorResolvers;
-    private readonly WorldGroupAnchors m_groupAnchors = new();
     private readonly List<SdfViewSnapshot> m_views = new(capacity: PlayerRoster.MaxSlots);
     // The extent the root reads each of m_views at, retained until the transition chain settles (WorldViewOutputRegions).
     private readonly List<NormalizedRect> m_viewEnvelopes = new(capacity: PlayerRoster.MaxSlots);
@@ -1044,6 +1036,17 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // While the seat rides or drives a body whose kit authors a rider camera, that program stands in the seat rig's
         // place for every read below and for the seat's own look input.
         views = view.Ride(views: views, camera: RiderCamera(definition: definition, route: route, slot: slot));
+        var modeProgram = WorldCameraPrograms.Named(views, m_seatBindings.ModeCamera(slot));
+        var perceivedBody = m_anchor.PerceivedBody(slot: slot);
+        var seatBodyReads = m_seatReads[slot];
+
+        seatBodyReads.Bind(bodyIndex: perceivedBody, mirror: state);
+        var releasedGaze = view.Framings.Select(
+            definition: definition,
+            enabled: (presentedHere && (modeProgram is null)),
+            reads: seatBodyReads
+        );
+
         // The seat's look advances on the same fixed ticks as the body it steers, so the frame presents it at the
         // fraction the body above was interpolated at.
         var chase = view.ResolveChase(
@@ -1060,7 +1063,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             Orientation: bodyOrientation,
             Position: bodyPosition
         );
-        var modeProgram = WorldCameraPrograms.Named(views, m_seatBindings.ModeCamera(slot));
         var program = modeProgram ?? views.SeatRig;
 
         bloom = m_settings.ResolveBloom(definition.Render, ((held is { } heldCamera) ? heldCamera.Bloom : program.Bloom), m_settings.BloomScale(seat: slot));
@@ -1097,19 +1099,22 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // The seat's rig frames the seat's perceived body, so an operand keyed $body (a chase framing's blend weight,
         // such as a body's wall or worn-screen focus) reads that body's cell; without these reads it reads its
         // fallback.
-        var perceivedBody = m_anchor.PerceivedBody(slot: slot);
-        var seatBodyReads = m_seatReads[slot];
-
-        seatBodyReads.Bind(
-            bodyIndex: perceivedBody,
-            mirror: state
-        );
         rig.Reads = seatBodyReads;
 
         (eye, target, fieldOfView) = rig.Resolve(
             anchor: in anchor,
             clock: in clock
         );
+
+        if ((releasedGaze is { } gaze) && view.AdoptFramingLook(
+            bodyOrientation: bodyOrientation,
+            chase: chase,
+            chaseDirection: (target - eye),
+            direction: gaze,
+            views: views
+        )) {
+            (eye, target, fieldOfView) = chase.Resolve(anchor: in anchor, clock: in clock);
+        }
 
         // The chase rig's authored orbit distance and look-at height are full-scale measurements — a shrunk body
         // needs the SAME proportional framing, not a fixed-world-unit boom aimed at a point far above its (now tiny)
@@ -1260,10 +1265,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         );
 
         // A seat whose state holds one of its world's framing rows (views.framings) eases onto that row's camera program.
-        var seatReads = m_seatReads[slot];
-
-        seatReads.Bind(bodyIndex: perceivedBody, mirror: state);
-
         var framingNear = view.Framings.Apply(
             anchor: in anchor,
             anchors: AnchorResolver(slot: slot),
@@ -1272,7 +1273,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             definition: definition,
             deltaSeconds: deltaSeconds,
             domains: m_domains,
-            enabled: (presentedHere && ReferenceEquals(objA: rig, objB: chase)),
             eye: ref eye,
             fieldOfView: ref fieldOfView,
             // A framing the player aims looks from level, as the player's own eyes do: the chase rig's authored pitch is
@@ -1284,7 +1284,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 views: views
             ),
             mirror: state,
-            reads: seatReads,
+            reads: seatBodyReads,
             target: ref target
         );
 
@@ -1417,7 +1417,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             vector1: right,
             vector2: up
         ));
-        var rig = ResolveNamedCameraRig(
+        var rig = ResolveHeldCameraRig(
             definition: m_client.Definition,
             name: camera.Name,
             program: camera.Rig
@@ -1517,39 +1517,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         x: ((region.Width == 0f) ? 1f : (region.Width * width)),
         y: ((region.Height == 0f) ? 1f : (region.Height * height))
     );
-    // A named camera's anchor pose through the one resolver (WorldAnchorPoses), which lights, speakers and filmed views
-    // read too. A ranked list selects its winner every frame for the slot the view is resolved for; a camera-bearing
-    // layout slot has no seat and resolves as seat 1. Only a group differs: this camera smooths its centroid and
-    // widens for its spread, a per-camera state keyed by the row. An anchor that resolves nothing this frame holds the
-    // pose it last resolved, as a filmed view holds its last camera, and the world frame before it has resolved one.
-    private (Vector3 Position, Quaternion Orientation, float Spread) ResolveCameraAnchorPose(WorldCamera row, float deltaSeconds) {
-        var anchor = WorldSeatAnchors.SelectAnchor(
-            camera: row,
-            candidateIndex: out _,
-            evaluator: m_overlayFacts,
-            slot: 0
-        );
-
-        if (anchor is WorldAnchor.Group group) {
-            var (centroid, spread) = m_groupAnchors.Resolve(
-                key: row.Name,
-                group: group,
-                client: m_client,
-                maxPopulation: m_client.Definition.Population.Capacity,
-                deltaSeconds: deltaSeconds
-            );
-
-            return (centroid, Quaternion.Identity, spread);
-        }
-
-        if (WorldAnchorPoses.TryResolve(anchor: anchor, pose: out var pose, scope: AnchorScope())) {
-            m_namedCameraAnchors[row.Name] = pose;
-        } else if (!m_namedCameraAnchors.TryGetValue(key: row.Name, value: out pose)) {
-            pose = new SdfAnchor(Position: Vector3.Zero, Orientation: Quaternion.Identity);
-        }
-
-        return (pose.Position, pose.Orientation, 0f);
-    }
     // What this presentation's anchors resolve against this frame: the client's render poses, the stamp pool's last
     // pack and the frame's packed transforms, for a 0-based seat (seat 1 for a view no seat owns).
     private WorldAnchorScope AnchorScope(int slot = 0) => new(
@@ -1664,53 +1631,29 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         bloom = m_settings.ResolveBloom(m_client.Definition.Render, cameraRow.Rig.Bloom);
 
-        var (basePosition, baseOrientation, spread) = ResolveCameraAnchorPose(
-            deltaSeconds: deltaSeconds,
-            row: cameraRow
-        );
-        var rig = ResolveNamedCameraRig(
+        var clock = new SdfCameraClock(PresentationSeconds: m_elapsedSeconds, AuthoritativeTick: m_client.Tick);
+        var pose = m_client.NamedCameraFramer(name: name, slot: 0).Resolve(
+            anchors: AnchorResolver(),
+            camera: cameraRow,
+            client: m_client,
+            clock: in clock,
             definition: m_client.Definition,
-            name: name,
-            program: cameraRow.Rig
+            domains: m_domains,
+            facts: m_overlayFacts,
+            mirror: m_client.StateMirror,
+            slot: 0
         );
-
-        rig.Spread = spread;
-
-        var anchor = new SdfAnchor(
-            Orientation: baseOrientation,
-            Position: basePosition
-        );
-        var clock = new SdfCameraClock(
-            PresentationSeconds: m_elapsedSeconds,
-            AuthoritativeTick: m_client.Tick
-        );
-
-        var (eye, aim, fieldOfView) = rig.Resolve(
-            anchor: in anchor,
-            clock: in clock
-        );
-        target = aim;
-
-        // The program's dynamics ease the eye's boom from its target, as a seat's camera and a filmed view ease theirs.
-        if (!m_namedCameraBooms.TryGetValue(key: name, value: out var boom)) {
-            m_namedCameraBooms[name] = boom = new SdfCameraBoomFollower();
-        }
-        boom.Apply(deltaSeconds: deltaSeconds, dynamics: rig.Dynamics, eye: ref eye, target: ref target);
-
-        var placed = PlacedExtent(height: height, region: region, width: width);
 
         if (!m_namedCameraCuts.TryGetValue(key: name, value: out var cut)) {
             m_namedCameraCuts[name] = cut = new WorldViewCut();
         }
+
+        var placed = PlacedExtent(height: height, region: region, width: width);
+
+        target = pose.Target;
         program = cameraRow.Rig;
-        clip = cut.Apply(cut: rig.Cut, deltaSeconds: deltaSeconds, dynamics: rig.Dynamics, eye: eye, field: m_client.StaticField, forward: (target - eye), weight: 1f);
-        camera = CameraSnapshot.LookAt(
-            fieldOfViewRadians: fieldOfView,
-            position: eye,
-            target: target,
-            viewportHeight: placed.Y,
-            viewportWidth: placed.X
-        );
+        clip = cut.Apply(cut: pose.Cut, deltaSeconds: deltaSeconds, dynamics: pose.Dynamics, eye: pose.Eye, field: m_client.StaticField, forward: (target - pose.Eye), weight: 1f);
+        camera = pose.Project(width: placed.X, height: placed.Y);
 
         return true;
     }
@@ -1748,17 +1691,17 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             var row = cameras[index];
 
             try {
-                _ = ResolveNamedCameraRig(definition: definition, name: row.Name, program: row.Rig);
+                m_client.NamedCameraFramer(name: row.Name, slot: 0).Prepare(anchors: AnchorResolver(), camera: row, definition: definition, domains: m_domains, mirror: m_client.StateMirror);
             } catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or KeyNotFoundException) { }
         }
     }
-    private IWorldCameraProgramRig ResolveNamedCameraRig(WorldDefinition definition, string name, WorldCameraProgram program) {
-        if (!m_namedCameraRigCache.TryGetValue(
+    private IWorldCameraProgramRig ResolveHeldCameraRig(WorldDefinition definition, string name, WorldCameraProgram program) {
+        if (!m_heldCameraRigs.TryGetValue(
             key: name,
             value: out var cache
         )) {
             cache = new WorldCameraRigCompiler.Cache();
-            m_namedCameraRigCache[name] = cache;
+            m_heldCameraRigs[name] = cache;
         }
 
         return cache.Resolve(
@@ -2295,12 +2238,13 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                     target: out var namedTarget,
                     width: width
                 )) {
+                    var framer = m_client.NamedCameraFramer(name: cameraName, slot: 0);
                     var namedView = WorldCameraLook.Dress(program: namedProgram, view: new SdfViewSnapshot(
                         Camera: namedCamera,
                         Region: region
                     ) {
-                        CutRevision = ViewCut(index: m_views.Count, source: m_namedCameraRigCache[cameraName], revision: m_namedCameraRigCache[cameraName].Revision),
-                        Source = m_namedCameraRigCache[cameraName],
+                        CutRevision = ViewCut(index: m_views.Count, source: framer, revision: framer.Revision),
+                        Source = framer,
                         Bloom = namedBloom,
                         BloomQuality = m_settings.BloomQuality,
                         Clip = namedClip,

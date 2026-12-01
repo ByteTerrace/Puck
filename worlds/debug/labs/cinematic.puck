@@ -64,8 +64,7 @@ routes [
           // when the eye does, never far ahead of it.
           { $type: "rest", seconds: 1.8 }
           { $type: "go", point: labDollyEnd, pace: "walk", direct: true, within: 0.15 }
-          // The seat's own look turns to where the shot ends, so handing the view back moves nothing.
-          { $type: "rest", seconds: 3, lookAt [0.353, 1.7, 0.819] }
+          { $type: "rest", seconds: 3 }
           { $type: "line", text: "lab.dolly.stop" }
           { $type: "rest", seconds: 1 }
         ]

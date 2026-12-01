@@ -2,7 +2,6 @@ using Puck.Abstractions.Cameras;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.SdfVm;
-using Puck.SdfVm.Views;
 using Puck.Shaders;
 using Puck.World.Client;
 
@@ -26,17 +25,10 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
     private readonly List<WorldNestedScreens<SessionFeed>?> m_hostLevels = [];
     private readonly object m_homeFilms = new();
 
-    // A same-kind pose/aim/FOV/rig/anchor/extent edit re-wires the live registration in place (a freshly compiled rig plus
-    // its anchor sources); its instance and every wired slot survive untouched. The registration's row snapshot advances
-    // so the next reconcile diffs against what the view now embodies.
-    private void ApplyCameraPose(CameraRegistration registration, WorldCamera camera) {
-        ConfigureCameraView(
-            camera: camera,
-            registration: registration,
-            seat: registration.Seat
-        );
-
+    // A camera edit keeps its registration and view, but cuts temporal history.
+    private static void ApplyCameraPose(CameraRegistration registration, WorldCamera camera) {
         registration.Row = camera;
+        registration.CutRevision++;
     }
     // The reconcile-side View bind: a failed bind (unknown camera, unconfigured views) still releases the PRIOR view —
     // the declared source no longer names it — and records the fault so screen.state reads honestly.
@@ -53,39 +45,6 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
 
         return outcome;
     }
-    // Compiles the camera axes and wires their reference-frame source. Every anchored camera, bare or ranked, resolves
-    // its anchor every frame through RankedAnchorSource for the registration's seat, so a filmed view and the main
-    // window read one anchor's pose alike.
-    private void ConfigureCameraView(CameraRegistration registration, WorldCamera camera, int seat) {
-        registration.CutRevision++;
-        registration.AnchorSource = (((camera.Anchor is null) && (camera.Anchors is null))
-            ? null
-            : new RankedAnchorSource(
-                owner: this,
-                camera: camera,
-                slot: PlayerRoster.SlotFromDisplay(number: seat)
-            ));
-        CompileCameraRig(
-            camera: camera,
-            registration: registration,
-            slot: PlayerRoster.SlotFromDisplay(number: seat)
-        );
-    }
-    // A camera program's state bindings and blend names resolve against the live document, which only the client anchor
-    // source carries, and its subjects through the same anchor resolve the camera's own anchor takes, for the
-    // registration's seat. Without a client there is no document to compile against and the view frames the world
-    // origin.
-    private void CompileCameraRig(CameraRegistration registration, WorldCamera camera, int slot) {
-        if (m_anchors is WorldClient client) {
-            registration.Rig = WorldCameraRigCompiler.Compile(
-                anchors: (WorldAnchor anchor, out SdfAnchor pose) => TryResolveAnchor(anchor: out pose, selected: anchor, slot: slot),
-                definition: client.Definition,
-                domains: m_domains,
-                mirror: client.StateMirror,
-                program: camera.Rig
-            );
-        }
-    }
     // Registers (or finds, idempotent per name) one camera view: fixed cameras carry their own world-space look-at;
     // anchored cameras resolve their WorldAnchor each frame and pose their rig at the resolved anchor. The render graph
     // runs it as an instance of the registration's name from its next reconciliation. A camera FILMS an already-lit
@@ -97,14 +56,18 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
         );
 
         if (!m_cameraViews.ContainsKey(key: name)) {
-            var registration = new CameraRegistration { Row = camera, Seat = seat };
+            var slot = PlayerRoster.SlotFromDisplay(number: seat);
 
-            ConfigureCameraView(
-                camera: camera,
-                registration: registration,
-                seat: seat
-            );
-            m_cameraViews[name] = registration;
+            m_cameraViews[name] = new CameraRegistration {
+                Anchors = (WorldAnchor anchor, out SdfAnchor pose) => WorldAnchorPoses.TryResolve(
+                    anchor: anchor,
+                    pose: out pose,
+                    scope: new WorldAnchorScope(Perception: m_perception, Slot: slot, Source: m_client, Speech: m_speech, Stamps: m_stamps, Transforms: m_viewTransforms)
+                ),
+                Framer = m_client.NamedCameraFramer(name: camera.Name, slot: slot),
+                Row = camera,
+                Seat = seat
+            };
         }
 
         // A parked view keeps its instance and its last image but is demanded by nothing: a hidden HUD frame or a
@@ -454,15 +417,12 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
 
     // One camera view's registration: the WorldCamera row it embodies (advanced by edits in place) — the diff baseline
     // ReconcileCameras works against — the 1-based seat a seat-relative registration resolves for (1 for a shared
-    // registration), the rig and anchor that pose it, the boom its program's dynamics ease and the presentation time it
-    // last eased at, and the probe export its view's node renders into.
+    // registration), its framer and the probe export its view's node renders into.
     private sealed class CameraRegistration {
-        public ISdfAnchorSource? AnchorSource { get; set; }
-        public SdfCameraBoomFollower Boom { get; } = new();
-        public float? BoomSeconds { get; set; }
+        public required WorldAnchorResolver Anchors { get; init; }
+        public required WorldNamedCameraFramer Framer { get; init; }
         public long CutRevision { get; set; }
         public IShaderPipelineOutputExport? Export { get; set; }
-        public IWorldCameraProgramRig? Rig { get; set; }
         public required WorldCamera Row { get; set; }
         public required int Seat { get; init; }
     }

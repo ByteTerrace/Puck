@@ -9,7 +9,7 @@ namespace Puck.World.Client;
 /// the last framing it held. The board view, a seat framing row and any other framing that replaces the chase camera
 /// for a while blend through this one step. Presentation only.
 /// </summary>
-public sealed class WorldEasedFraming {
+public sealed class WorldEasedFraming(bool preserveLookOnRelease = false) {
     private readonly WorldFramingEase m_ease = new();
     private SdfCameraDynamics m_dynamics;
     private Vector3 m_eye;
@@ -20,6 +20,7 @@ public sealed class WorldEasedFraming {
 
     /// <summary>Gets how far the camera stands toward the framing: 0 is the seat's ordinary camera, 1 the framing.</summary>
     public float Weight => m_ease.Weight;
+    internal Vector3? HeldDirection { get; private set; }
 
     /// <summary>Advances the ease one frame and blends the camera toward the framing by it.</summary>
     /// <param name="framing">The framing to hold this frame (its eye and target in world units, its near-plane
@@ -55,12 +56,22 @@ public sealed class WorldEasedFraming {
 
         if (weight <= 0f) {
             m_held = false;
+            HeldDirection = null;
 
             return 0f;
         }
 
+        var gaze = (target - eye);
+
         eye = Vector3.Lerp(value1: eye, value2: m_eye, amount: weight);
-        target = Vector3.Lerp(value1: target, value2: m_target, amount: weight);
+        if (preserveLookOnRelease && (framing is null)) {
+            target = (eye + gaze);
+        } else {
+            target = Vector3.Lerp(value1: target, value2: m_target, amount: weight);
+            if (preserveLookOnRelease) {
+                HeldDirection = (target - eye);
+            }
+        }
         if (m_fieldOfView > 0f) {
             fieldOfView = float.Lerp(value1: fieldOfView, value2: m_fieldOfView, amount: weight);
         }

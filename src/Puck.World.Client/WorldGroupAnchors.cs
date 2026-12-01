@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Puck.SdfVm.Views;
 
 namespace Puck.World.Client;
@@ -13,7 +12,9 @@ namespace Puck.World.Client;
 /// Presentation-only, client-side, no simulation feedback.
 /// </summary>
 public sealed class WorldGroupAnchors {
-    private readonly Dictionary<string, State> m_states = new(comparer: StringComparer.Ordinal);
+    private Vector3 m_centroid;
+    private float m_spread;
+    private bool m_seeded;
 
     /// <summary>The un-smoothed centroid + spread of a group's active members (empty set → origin, zero spread) — the
     /// one-shot resolve a binder-filmed group camera seeds from.</summary>
@@ -77,53 +78,31 @@ public sealed class WorldGroupAnchors {
 
         return (centroid, (spread / count));
     }
-    /// <summary>Resolves a group anchor's smoothed pose, keyed by <paramref name="key"/> (the consuming camera's name, so
-    /// each camera smooths its own state). The first resolve for a key seeds from the raw value.</summary>
-    /// <param name="key">The smoothing-state key (the consuming camera name).</param>
+    /// <summary>Resolves one camera's group anchor with smoothing. Its first resolve seeds from the raw pose.</summary>
     /// <param name="group">The group anchor.</param>
     /// <param name="client">The pose source (entity positions + active mask).</param>
     /// <param name="maxPopulation">The entity-table ceiling.</param>
     /// <param name="deltaSeconds">The presentation delta since the last resolve.</param>
     /// <returns>The smoothed centroid and spread.</returns>
-    public (Vector3 Centroid, float Spread) Resolve(string key, WorldAnchor.Group group, WorldClient client, int maxPopulation, float deltaSeconds) {
+    public (Vector3 Centroid, float Spread) Resolve(WorldAnchor.Group group, WorldClient client, int maxPopulation, float deltaSeconds) {
         var (rawCentroid, rawSpread) = ComputeRaw(
             client: client,
             group: group,
             maxPopulation: maxPopulation
         );
 
-        ref var state = ref CollectionsMarshal.GetValueRefOrAddDefault(
-            dictionary: m_states,
-            exists: out _,
-            key: key
-        );
-
-        if (!state.Seeded) {
-            state.Centroid = rawCentroid;
-            state.Spread = rawSpread;
-            state.Seeded = true;
-
-            return (state.Centroid, state.Spread);
-        }
-
-        var alpha = FirstOrderLag.Alpha(
+        var alpha = (!m_seeded ? 1f : FirstOrderLag.Alpha(
             rate: group.SmoothRate,
             deltaSeconds: deltaSeconds
-        );
+        ));
 
-        state.Centroid = Vector3.Lerp(
+        m_centroid = Vector3.Lerp(
             amount: alpha,
-            value1: state.Centroid,
+            value1: m_centroid,
             value2: rawCentroid
         );
-        state.Spread += ((rawSpread - state.Spread) * alpha);
-
-        return (state.Centroid, state.Spread);
-    }
-
-    private struct State {
-        public Vector3 Centroid;
-        public float Spread;
-        public bool Seeded;
+        m_spread += ((rawSpread - m_spread) * alpha);
+        m_seeded = true;
+        return (m_centroid, m_spread);
     }
 }

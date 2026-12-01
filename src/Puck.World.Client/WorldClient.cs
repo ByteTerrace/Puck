@@ -297,6 +297,17 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private ulong m_engineTick;
 
     private readonly WorldStateMirror m_stateMirror;
+    private readonly Dictionary<(string Name, int Slot), WorldNamedCameraFramer> m_namedCameras = new();
+
+    /// <summary>Gets the named camera's presentation history for a seat. The window and filmed views share it.</summary>
+    public WorldNamedCameraFramer NamedCameraFramer(string name, int slot) {
+        var key = (name, slot);
+        if (!m_namedCameras.TryGetValue(key, out var framer)) {
+            m_namedCameras[key] = framer = new WorldNamedCameraFramer();
+        }
+
+        return framer;
+    }
     private readonly WorldDocumentStateView m_stateView;
 
     private bool m_pendingStateInstall;
