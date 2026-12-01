@@ -71,6 +71,13 @@ public interface ISdfGpuWorkClient : IDisposable {
     /// bakes, until they land. The service then sizes and admits its owed takes under the awaited share of the frame
     /// (<see cref="SdfGpuWork.AwaitedShare"/>). False by default.</summary>
     bool Awaited => false;
+    /// <summary>Returns whether a taken job is convergence work of a holder standing on its floor rung (such as probe
+    /// lighting whose <see cref="SdfLightingHold"/> stepped to its floor): a floor's own convergence work is part of the
+    /// floor, so the service admits its slot buffers past the pool's limit through the floor door instead of deferring
+    /// them behind an in-flight sibling. False by default.</summary>
+    /// <param name="job">The taken job.</param>
+    /// <returns><see langword="true"/> when the job belongs to a floor and its workspace is admitted as floor.</returns>
+    bool IsFloorWork(object job) => false;
     /// <summary>The host payload bytes staged by a taken job, at most the <c>uploadBytes</c> its take allowed; zero for
     /// jobs without uploads.</summary>
     /// <param name="job">The taken job.</param>
@@ -455,8 +462,10 @@ public sealed class SdfGpuWork : IDisposable {
     }
     // The client an owed take offers first: the one whose owed job waits for room, else the first in the service's order.
     private int m_owedFirst;
-    // The client whose job is being recorded, for which the slot door reserves what it creates.
+    // The client whose job is being recorded, and whether that job is a floor's own convergence work, for which the
+    // slot door reserves what it creates.
     private ISdfGpuWorkClient? m_recording;
+    private bool m_recordingFloor;
     private bool m_disposed;
     private bool m_faulted;
     // The clients whose job was handed back for want of room and has not been submitted since.
@@ -1301,6 +1310,7 @@ public sealed class SdfGpuWork : IDisposable {
             m_timestamps?.Write(command: commandBuffer, index: first);
             try {
                 m_recording = client;
+                m_recordingFloor = client.IsFloorWork(job: job);
                 client.Record(job: job, recording: new SdfGpuWorkRecording(client: client, commandBuffer: commandBuffer, owner: this, recorder: recorder, slot: index));
             } catch (Exception refusal) when ((refusal is SdfGpuWorkDeferredException or GpuMemoryRefusedException) && !slot.Consumed) {
                 // Closed and never submitted: the slot's next job begins the command buffer again. Only a job that consumed
@@ -1316,6 +1326,9 @@ public sealed class SdfGpuWork : IDisposable {
                 waiting.At = now;
                 waiting.Busy = BusySlots();
                 return false;
+            } finally {
+                m_recording = null;
+                m_recordingFloor = false;
             }
             if (m_timestamps is { } timestamps) {
                 timestamps.Write(command: commandBuffer, index: (first + 1));
@@ -1416,18 +1429,25 @@ public sealed class SdfGpuWork : IDisposable {
             held.RemoveAt(index: at);
         }
 
-        if ((m_hold is { } hold) && !hold.TryRaise(bytes: ((long)size), forced: false, hostVisible: hostVisible)) {
-            // With no room, what the other free slots still hold for jobs to come goes first. Past that a client with
-            // no slot in use, neither a job in flight nor a readback it still holds, reserves its job as the floor, so
-            // its work always progresses; one whose reader is slow waits for the slot, but not past its patience. Any
-            // other hands the job back.
-            ReleaseFree(except: slot);
+        if (m_hold is { } hold) {
+            if (m_recordingFloor) {
+                // A floor's own convergence work is part of the floor: shed unused free-slot buffers when the pool is
+                // short, then reserve through the floor door so it is admitted past the limit without recording a refusal.
+                if (hold.Room(hostVisible: hostVisible) < (long)size) { ReleaseFree(except: slot); }
+                _ = hold.TryRaise(bytes: ((long)size), forced: true, hostVisible: hostVisible);
+            } else if (!hold.TryRaise(bytes: ((long)size), forced: false, hostVisible: hostVisible)) {
+                // With no room, what the other free slots still hold for jobs to come goes first. Past that a client with
+                // no slot in use, neither a job in flight nor a readback it still holds, reserves its job as the floor, so
+                // its work always progresses; one whose reader is slow waits for the slot, but not past its patience. Any
+                // other hands the job back.
+                ReleaseFree(except: slot);
 
-            var (flying, reading) = InUseBy(client: m_recording!);
-            var forced = ((flying == 0) && ((reading == 0) || ((WaitingOf(client: m_recording!) is { } waiting) && (m_time.GetElapsedTime(startingTimestamp: waiting.Since) >= ForcedPatience))));
+                var (flying, reading) = InUseBy(client: m_recording!);
+                var forced = ((flying == 0) && ((reading == 0) || ((WaitingOf(client: m_recording!) is { } waiting) && (m_time.GetElapsedTime(startingTimestamp: waiting.Since) >= ForcedPatience))));
 
-            if (!hold.TryRaise(bytes: ((long)size), forced: forced, hostVisible: hostVisible)) {
-                throw new SdfGpuWorkDeferredException(bytes: ((long)size), part: part);
+                if (!hold.TryRaise(bytes: ((long)size), forced: forced, hostVisible: hostVisible)) {
+                    throw new SdfGpuWorkDeferredException(bytes: ((long)size), part: part);
+                }
             }
         }
 

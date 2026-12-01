@@ -181,6 +181,79 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         client.Answers[1].Release();
     }
     [Fact]
+    public void AFloorHoldersConvergenceWorkIsAdmittedPastTheLimitWithoutRefusal() {
+        using var rig = new Rig(holdFences: true);
+
+        rig.Render();
+
+        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30));
+        var segments = GpuMemorySegments.FromDirectX(profile: default);
+        var ledger = new GpuDeviceMemoryWork(backend: "law", owners: account.DeviceOwners(backend: "law"));
+
+        ledger.BeginDevice(device: 0x1, segments: segments);
+
+        account.Record(reading: GpuMemoryReading.Read(
+            estimated: false,
+            readings: [
+                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(4L << 30)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXLocal], Usage: null),
+                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(64L << 30)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXNonLocal], Usage: null),
+            ],
+            segments: segments,
+            serial: 1UL
+        ));
+        // Lower the device budget below fixed owners' total so lighting steps to its floor rung and the pool is over limit.
+        using var fixedOwner = account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: "law.fixed", pool: PhysicalMemory.Device);
+        var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device);
+        using var lighting = selector.ReserveLighting();
+
+        Assert.True(condition: fixedOwner.TryReserve(floor: (128L * Mebibyte), peak: (128L * Mebibyte)));
+        account.SetBudget(bytes: (64L * Mebibyte), pool: PhysicalMemory.Device);
+
+        ReadOnlySpan<(long Table, long Cache)> layouts = [((200L * Mebibyte), (80L * Mebibyte)), ((100L * Mebibyte), (40L * Mebibyte)), ((32L * Mebibyte), (16L * Mebibyte))];
+
+        Assert.Equal(expected: 2, actual: lighting.Reserve(layouts: layouts, traceBytes: (8L * Mebibyte)));
+        Assert.True(condition: lighting.AtFloor);
+
+        var scratch = (16L * Mebibyte);
+        var floorClient = new HoldingClient(scratchBytes: ((ulong)scratch), floorWork: () => lighting.AtFloor) { Remaining = 3 };
+        var work = new SdfGpuWork(device: rig.Gpu, name: "law", selector: selector);
+
+        work.Add(client: floorClient);
+        work.Pump(tables: rig.Engine);
+        // Every concurrent job of the floor's convergence batch is admitted past the limit with zero refusals.
+        Assert.Equal((3, 0, 0), (work.InFlight, floorClient.Abandoned, floorClient.Remaining));
+        Assert.Contains("deferred:0,", work.Describe());
+        Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: PhysicalMemory.Device).Refusals);
+        // The physical allocation under sdf.gpu-work is admitted within the raised floor too, never refused.
+        Assert.True(condition: ledger.TryAdmit(bytes: (3L * scratch), device: 0x1, family: $"{SdfResidencySelector.WorkOwner}/scratch", grant: out var grant,
+            payer: SdfResidencySelector.WorkOwner, payerBytes: (3L * scratch), role: GpuMemoryRole.DeviceLocal, segment: GpuMemorySegments.DirectXLocal));
+        ledger.CountAllocated(allocation: 0x100, grant: grant);
+        Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: PhysicalMemory.Device).Refusals);
+
+        // Non-floor work on the same over-limit pool still gives way once one job of its own is in flight.
+        foreach (var fence in rig.Gpu.SubmittedFences) { fence.Completed = true; }
+        work.Pump(tables: rig.Engine);
+        foreach (var answer in floorClient.Answers) { answer.Release(); }
+        Assert.True(condition: ledger.CountReleased(allocation: 0x100, device: 0x1));
+
+        var regularClient = new HoldingClient(scratchBytes: ((ulong)scratch)) { Remaining = 2 };
+
+        work.Add(client: regularClient);
+        work.Pump(tables: rig.Engine);
+        Assert.Equal((1, 1, 1), (work.InFlight, regularClient.Abandoned, regularClient.Remaining));
+
+        foreach (var fence in rig.Gpu.SubmittedFences) { fence.Completed = true; }
+        work.Pump(tables: rig.Engine);
+        foreach (var answer in regularClient.Answers) { answer.Release(); }
+
+        // Stepping back off the floor clears AtFloor once room returns.
+        account.SetBudget(bytes: (2L << 30), pool: PhysicalMemory.Device);
+        Assert.Equal(expected: 0, actual: lighting.Reserve(layouts: layouts, traceBytes: (8L * Mebibyte)));
+        Assert.False(condition: lighting.AtFloor);
+
+        work.Dispose();
+    }
+    [Fact]
     public void ATimestampPairReadEndBeforeStartChargesTheJobsEstimateAndIsCounted() {
         using var rig = new Rig(holdFences: true);
 
@@ -317,12 +390,13 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     }
     // A client whose every job holds one device-local buffer of the slot and copies four bytes of it back; a job handed
     // back is offered again.
-    private sealed class HoldingClient(ulong scratchBytes) : ISdfGpuWorkClient {
+    private sealed class HoldingClient(ulong scratchBytes, Func<bool>? floorWork = null) : ISdfGpuWorkClient {
         public int Abandoned { get; private set; }
         public List<SdfGpuWorkReadback> Answers { get; } = [];
         public GpuQueueCategory Category => GpuQueueCategory.Bake;
         public GpuMemoryBytes OwnedBytes => default;
         public int Remaining { get; set; }
+        public bool IsFloorWork(object job) => (floorWork?.Invoke() ?? false);
 
         public bool TryTake(SdfWorldTables tables, int uploadBytes, SdfGpuWorkAllowance allowance, [NotNullWhen(true)] out object? job, out double estimatedSeconds) {
             estimatedSeconds = 0.0;

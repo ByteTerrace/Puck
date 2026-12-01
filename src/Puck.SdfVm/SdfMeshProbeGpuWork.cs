@@ -1002,6 +1002,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         Land(serial: query.Serial);
     }
     public GpuQueueCategory Category => GpuQueueCategory.Probe;
+    // A floor's own convergence work is part of the floor: once the lighting reservation stands on its floor rung,
+    // probe jobs reserve their slot workspace through the floor door so multi-job batches converge instead of
+    // deferring and cancelling; optional ray-query structure builds still give way and fall back to the software walk.
+    public bool IsFloorWork(object job) => ((job is not StructureJob) && m_tables.Lighting.AtFloor);
     // Counts an answered job in its volume's counters (SdfMeshIrradiance.GpuJobs, GpuJobUnits, GpuJobWaitNanoseconds), so
     // a reader sees whether the volume's work is bound by its jobs' count and round trips or by their GPU time; and the
     // round trip's two parts, in wall time and in the frames the presentation passed: from the worker's submission to the

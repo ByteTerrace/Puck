@@ -183,7 +183,15 @@ demand and priority rather than creating executors.
   next reserves, and the floors alone pass the limit. The irradiance volume is
   the first such owner (`SdfMeshIrradiance.Reserve`): the views' tier and
   levels, then the coarse volume, then one level fewer at a time down to its
-  coarsest level, its floor. A render graph's replacement and a shadow anchor
+  coarsest level, its floor. A floor's own convergence work is part of the
+  floor, so once a laddered reservation stands on its floor rung
+  (`MemoryAccount.DeviceReservation.AtFloor`, `SdfLightingHold.AtFloor`), its
+  background GPU work (`ISdfGpuWorkClient.IsFloorWork`, `SdfMeshProbeGpuWork`)
+  reserves its slot workspace through the same floor door
+  (`SdfGpuWorkHold.TryRaise` with `forced: true`, shedding free slots first
+  when room is short) and is admitted past the limit without refusing or
+  cancelling its batches, while optional acceleration-structure builds still
+  give way. A render graph's replacement and a shadow anchor
   past the first are refused while their standing storage keeps drawing, so
   only the installed graph and the first anchor are floors. Each change of
   rung prints a `[memory.step]` line naming the owner, the rung and the room,

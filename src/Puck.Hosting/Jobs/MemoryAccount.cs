@@ -1945,9 +1945,11 @@ public sealed class MemoryAccount {
             return true;
         }
 
-        // The rung of its ladder the reservation holds, 0 (the finest) until ReserveRung first runs, and the key that names
-        // it (ReserveRung's keys), null while no ladder is held. Under the account's lock.
+        // The rung of its ladder the reservation holds, 0 (the finest) until ReserveRung first runs, whether that rung
+        // is the ladder's floor, and the key that names it (ReserveRung's keys), null while no ladder is held. Under the
+        // account's lock.
         private int m_rung;
+        private bool m_atFloor;
         private long? m_rungKey;
         // The bytes a step down gave back that the owner's resources still hold, which the ladder's next rung counts as
         // room until the resources release them (ReserveRung). Under the account's lock.
@@ -1958,6 +1960,14 @@ public sealed class MemoryAccount {
         public int Rung {
             get {
                 lock (m_account.m_gate) { return m_rung; }
+            }
+        }
+        /// <summary>Gets whether the reservation is standing on the floor rung of its ladder (<see cref="ReserveRung"/>):
+        /// the last rung, admitted past the pool's limit when nothing coarser is left. False when no ladder is held or
+        /// the reservation is disposed.</summary>
+        public bool AtFloor {
+            get {
+                lock (m_account.m_gate) { return m_atFloor; }
             }
         }
 
@@ -2026,7 +2036,7 @@ public sealed class MemoryAccount {
                 }
                 // A smaller peak gives back what the resources hold past it, until they release it.
                 if (m_peak < before) { m_givenBack = Math.Min(val1: (m_givenBack + (before - m_peak)), val2: Math.Max(val1: 0L, val2: (m_entry.Held - m_entry.Peak))); }
-                SetRung(key: (keys.IsEmpty ? peaks[rung] : keys[rung]), rung: rung);
+                SetRung(atFloor: (rung == (peaks.Length - 1)), key: (keys.IsEmpty ? peaks[rung] : keys[rung]), rung: rung);
             }
             if (rung != from) {
                 Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[memory.step] owner={Owner} pool={((m_entry.Pool == PhysicalMemory.Device) ? "device" : "host")} rung={rung}/{(peaks.Length - 1)} from={from} peak={peaks[rung]} floor={peaks[^1]} room={(room?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "none")}"));
@@ -2049,9 +2059,10 @@ public sealed class MemoryAccount {
             return (peaks.Length - 1);
         }
         // Under the account's lock: moves the rung held, keeping the owner's count of reservations below their finest.
-        private void SetRung(int rung, long? key) {
+        private void SetRung(int rung, long? key, bool atFloor = false) {
             m_entry.Stepped += (((rung > 0) ? 1 : 0) - ((m_rung > 0) ? 1 : 0));
             m_rung = rung;
+            m_atFloor = atFloor;
             m_rungKey = key;
         }
         /// <summary>States how many of the bytes the holder's resources hold belong to objects it has replaced and

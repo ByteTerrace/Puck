@@ -431,9 +431,15 @@ public sealed class MemoryAdmissionLawTests {
         // The ladder gains its finest rung back with room for it once but not twice: the held layout stands.
         account.SetBudget(bytes: Mebibytes(count: 600), pool: PhysicalMemory.Device);
         Assert.Equal(expected: 1, actual: lighting.ReserveRung(keys: keys, peaks: [Mebibytes(count: 520), Mebibytes(count: 270), Mebibytes(count: 80)]));
-        // A plain reservation leaves the ladder: no rung is held below the finest.
+        Assert.False(condition: lighting.AtFloor);
+        // Below the floor's peak the ladder steps onto its floor rung and marks AtFloor until room returns or it leaves the ladder.
+        account.SetBudget(bytes: Mebibytes(count: 40), pool: PhysicalMemory.Device);
+        Assert.Equal(expected: 2, actual: lighting.ReserveRung(keys: keys, peaks: [Mebibytes(count: 520), Mebibytes(count: 270), Mebibytes(count: 80)]));
+        Assert.True(condition: lighting.AtFloor);
+        // A plain reservation leaves the ladder: no rung is held below the finest, and AtFloor clears.
+        account.SetBudget(bytes: Mebibytes(count: 600), pool: PhysicalMemory.Device);
         Assert.True(condition: lighting.TryReserve(peak: Mebibytes(count: 270)));
-        Assert.Equal(expected: (0, 0), actual: (lighting.Rung, Owner().Stepped));
+        Assert.Equal(expected: (0, 0, false), actual: (lighting.Rung, Owner().Stepped, lighting.AtFloor));
     }
     [Fact]
     public void OneForcedJobIsAdmittedAtATimeAcrossEveryOwner() {

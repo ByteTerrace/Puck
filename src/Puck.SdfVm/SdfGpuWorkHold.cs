@@ -29,12 +29,17 @@ public sealed class SdfGpuWorkHold : IDisposable {
     public long DeviceBytes { get; private set; }
     /// <summary>Gets the bytes reserved for the service's host-visible buffers, its readbacks among them.</summary>
     public long HostBytes { get; private set; }
+    /// <summary>Returns the bytes the pool of the service's buffers has room for now
+    /// (<see cref="MemoryAccount.DeviceReservation.Room"/>).</summary>
+    /// <param name="hostVisible">Whether to read the host-visible pool's room; otherwise the device-local pool's.</param>
+    /// <returns>The room, in bytes; zero when the pool is full.</returns>
+    public long Room(bool hostVisible) => (hostVisible ? m_host : m_device).Room;
 
     /// <summary>Reserves a buffer's bytes before it is allocated.</summary>
     /// <param name="hostVisible">Whether the buffer is host-visible; otherwise device-local.</param>
     /// <param name="bytes">The buffer's bytes.</param>
-    /// <param name="forced">Whether the service has no other job in flight, so the reservation is its floor and is
-    /// never refused.</param>
+    /// <param name="forced">Whether the reservation is part of the floor — either the service has no other job in
+    /// flight, or the job is convergence work of a holder standing on its floor rung — and is never refused.</param>
     /// <returns><see langword="false"/> when the pool has no room and the raise was not forced; nothing changed.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="bytes"/> is negative.</exception>
     public bool TryRaise(bool hostVisible, long bytes, bool forced) {
