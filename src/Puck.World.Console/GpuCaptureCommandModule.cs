@@ -37,6 +37,11 @@ public sealed class GpuCaptureCommandModule(GpuFrameCapture capture) : ICommandM
 
         var path = Path.GetFullPath(path: args[0].ToString());
 
+        // The capture tools refuse a path whose folder is missing (PIX: 0x80070003), so the folder is made here.
+        if (Path.GetDirectoryName(path: path) is { Length: > 0 } folder) {
+            _ = Directory.CreateDirectory(path: folder);
+        }
+
         return (capture.TryArm(
             frames: frames,
             path: path,
