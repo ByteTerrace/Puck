@@ -210,11 +210,7 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
     /// <param name="orientation">The presented orientation, when this returns <see langword="true"/>.</param>
     /// <returns><see langword="true"/> when the entity is the active occupant of its slot.</returns>
     public bool TryPresentedEntityPose(in WorldEntityAddress entity, out Vector3 position, out Quaternion orientation) {
-        if (
-            (((uint)entity.Index) < WorldBodiesLimits.IndexLimit) &&
-            m_mirror.IsActive(index: entity.Index) &&
-            (m_mirror.Address(index: entity.Index) == entity)
-        ) {
+        if (Occupies(entity: in entity)) {
             position = m_mirror.PresentedPosition(index: entity.Index);
             orientation = m_mirror.PresentedOrientation(index: entity.Index);
             return true;
@@ -234,9 +230,7 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
         mount = default;
 
         if (
-            (((uint)rider.Index) >= WorldBodiesLimits.IndexLimit) ||
-            !m_mirror.IsActive(index: rider.Index) ||
-            (m_mirror.Address(index: rider.Index) != rider) ||
+            !Occupies(entity: in rider) ||
             (m_mirror.Mount(index: rider.Index) is not (var ridden and >= 0)) ||
             !m_mirror.IsActive(index: ridden)
         ) {
@@ -253,18 +247,17 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
     public int EntityKit(int index) => m_mirror.Kit(index: index);
     /// <summary>Reads a pose only when the complete generation-addressed identity is still the active occupant.</summary>
     public bool TryEntityPose(in WorldEntityAddress entity, out Vector3 position, out Quaternion orientation) {
-        if (
-            (((uint)entity.Index) < WorldBodiesLimits.IndexLimit) &&
-            m_mirror.IsActive(index: entity.Index) &&
-            (m_mirror.Address(index: entity.Index) == entity)
-        ) {
-            position = m_mirror.CurrentPosition(index: entity.Index);
-            orientation = m_mirror.CurrentOrientation(index: entity.Index);
-            return true;
+        if (Occupies(entity: in entity)) {
+            return TryEntityPose(index: entity.Index, orientation: out orientation, position: out position);
         }
 
         position = default;
         orientation = Quaternion.Identity;
         return false;
     }
+    // Whether the complete generation-addressed identity is the active occupant of its slot in the latest snapshot.
+    private bool Occupies(in WorldEntityAddress entity) =>
+        (((uint)entity.Index) < WorldBodiesLimits.IndexLimit) &&
+        m_mirror.IsActive(index: entity.Index) &&
+        (m_mirror.Address(index: entity.Index) == entity);
 }
