@@ -62,12 +62,12 @@ public static partial class WorldDocumentEmitter {
             (name.Name.StartsWith(value: '$') || ((Syntax.CurrentLocals?.Contains(item: name.Name) == true) && !scope.RuleBinders.Contains(item: name.Name)) || IsLocalParameter(name: name.Name, scope: scope))) ||
         Syntax.SourceChildren(node: node).Any(predicate: child => ReadsLocal(node: child, scope: scope)));
     // An argument is written in the scope that calls the template, so the walk climbs one call per step and ends at
-    // the rule; the scope's evaluation budget refuses an expansion that refers to itself.
+    // the rule, so it climbs no further than the template expansions that bound it (DocumentEvaluationBudget.Expand).
     private static bool IsLocalParameter(string name, DocumentScope scope) {
         if (ArgumentOf(name: name, scope: scope) is not var (argument, lexical)) {
             return false;
         }
-        using var step = scope.Budget.Enter(span: argument.Span);
+        scope.Budget.Step(span: argument.Span);
 
         return ReadsLocal(node: argument.Syntax!, scope: lexical);
     }
@@ -98,7 +98,10 @@ public static partial class WorldDocumentEmitter {
                 ? Expand(call: call, function: function)
                 : Syntax.MapSourceChildren(map: Splice, node: current));
             Syntax.SyntaxNode Expand(Syntax.SourceCall call, FunctionExpressionNode function) {
-                if (DocumentLowering.BindFunctionArguments(argumentNames: [.. call.Arguments.Select(selector: static argument => argument.Name)], function: function, name: call.Name, scope: scope, span: operand.Span) is not { } bound) {
+                if (DocumentLowering.BindFunctionArguments(argumentNames: [.. call.Arguments.Select(selector: static argument => argument.Name)], name: call.Name, parameters: function.Parameters, scope: scope, span: operand.Span) is not { } bound) {
+                    return new Syntax.Literal(Value: 0m);
+                }
+                if (DocumentLowering.RefuseSplicingPassedFunction(function: function, name: call.Name, scope: scope, span: operand.Span)) {
                     return new Syntax.Literal(Value: 0m);
                 }
                 return DocumentLowering.ExpandFunction(
@@ -112,6 +115,7 @@ public static partial class WorldDocumentEmitter {
                         }
                         return Splice(current: Substitute(arguments: arguments, node: Convert(expression: function.Body)));
                     },
+                    function: function,
                     name: call.Name,
                     refused: ((Syntax.SyntaxNode)new Syntax.Literal(Value: 0m)),
                     scope: scope,
@@ -322,7 +326,7 @@ public static partial class WorldDocumentEmitter {
         private void Refuse(string message, SourceSpan span) => scope.Diagnostics.ReportError(
             code: PuckDiagnosticCodes.OperandParse, message: message, span: span);
         private void WriteOperand(OperandExpressionNode operand) {
-            using var evaluation = scope.Budget.Enter(span: operand.Span);
+            scope.Budget.Step(span: operand.Span);
 
             if (operand.Syntax is not { } syntax) {
                 if (!operand.SyntaxErrorReported) {

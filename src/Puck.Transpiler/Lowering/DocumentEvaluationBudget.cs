@@ -8,9 +8,11 @@ namespace Puck.Transpiler.Lowering;
 public sealed class DocumentEvaluationBudget {
     /// <summary>The maximum elements in one compile-time collection.</summary>
     public const int CollectionLimit = 1_000_000;
-    /// <summary>The maximum simultaneously active evaluations or template expansions within one binding's evaluation
-    /// (<see cref="Detach"/>): what stops a runaway recursive template or function. The thread's stack, which every
-    /// evaluation shares, is guarded apart from it (<see cref="Enter"/>).</summary>
+    /// <summary>The maximum simultaneously active template expansions within one binding's evaluation
+    /// (<see cref="Detach"/>): what stops a template that expands itself, the one construct that may recur. A function,
+    /// a lambda and a binding never recur (each refuses a reach of itself by name), so evaluating them spends none of
+    /// it, however deep their inlined bodies nest; the thread's stack, which every evaluation shares, is guarded apart
+    /// from it (<see cref="Step"/>).</summary>
     public const int DepthLimit = 64;
     /// <summary>The maximum source or generated string length in characters.</summary>
     public const int TextLimit = 4_000_000;
@@ -213,34 +215,42 @@ public sealed class DocumentEvaluationBudget {
         }
     }
 
-    /// <summary>Enters one recursive evaluation, charging work and depth. It refuses past <see cref="DepthLimit"/>
-    /// levels within the binding being evaluated, and wherever the thread's stack runs short, so a deep document is
-    /// refused by name and never overflows the stack of the process compiling it.</summary>
+    /// <summary>Charges one evaluation step (an expression, a statement, a loop or a syntax walk's node), refusing
+    /// wherever the thread's stack runs short, so a deep document is refused by name and never overflows the stack of
+    /// the process compiling it. A step spends no <see cref="DepthLimit"/>: what it evaluates nests no deeper than its
+    /// source and the non-recursive bodies inlined into it.</summary>
     /// <param name="span">The evaluated source.</param>
-    /// <returns>A scope that releases depth when disposed.</returns>
-    public Evaluation Enter(SourceSpan span) {
+    public void Step(SourceSpan span) {
         Spend(
             count: 1,
             span: span
         );
-        if (m_depth >= DepthLimit) {
-            throw new DocumentEvaluationException(
-                $"Evaluation nests at most {DepthLimit} levels; check for recursive bindings or templates.",
-                span
-            );
-        }
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()) {
             throw new DocumentEvaluationException(
                 "Evaluation nests deeper than the compiling thread's stack holds; check for recursive bindings or templates.",
                 span
             );
         }
+    }
+    /// <summary>Enters one template expansion: a <see cref="Step"/> that also spends one level of
+    /// <see cref="DepthLimit"/>, refusing past it within the binding being evaluated, so a template that expands itself
+    /// is refused by name.</summary>
+    /// <param name="span">The expanding call.</param>
+    /// <returns>A scope that releases the level when disposed.</returns>
+    public Expansion Expand(SourceSpan span) {
+        Step(span: span);
+        if (m_depth >= DepthLimit) {
+            throw new DocumentEvaluationException(
+                $"Templates nest at most {DepthLimit} expansions deep; check for a template that expands itself.",
+                span
+            );
+        }
         ++m_depth;
-        return new Evaluation(budget: this);
+        return new Expansion(budget: this);
     }
     /// <summary>Starts a binding's evaluation at depth zero, restoring the reader's depth when disposed. A binding is
     /// evaluated once, wherever it is first read, so its value and whether it compiles must not depend on how deep that
-    /// read sits; a binding that reads itself is refused by name, and the stack by <see cref="Enter"/>.</summary>
+    /// read sits; a binding that reads itself is refused by name, and the stack by <see cref="Step"/>.</summary>
     /// <returns>The reader's depth, restored on dispose.</returns>
     public Detached Detach() {
         var outer = m_depth;
@@ -266,13 +276,13 @@ public sealed class DocumentEvaluationBudget {
         m_work += ((int)count);
     }
 
-    /// <summary>One active evaluation depth.</summary>
-    public readonly struct Evaluation : IDisposable {
+    /// <summary>One active template expansion (<see cref="Expand"/>).</summary>
+    public readonly struct Expansion : IDisposable {
         private readonly DocumentEvaluationBudget m_budget;
 
-        internal Evaluation(DocumentEvaluationBudget budget) => m_budget = budget;
+        internal Expansion(DocumentEvaluationBudget budget) => m_budget = budget;
 
-        /// <summary>Leaves the evaluation.</summary>
+        /// <summary>Leaves the expansion.</summary>
         public void Dispose() => --m_budget.m_depth;
     }
     /// <summary>A binding's evaluation begun by <see cref="Detach"/>.</summary>

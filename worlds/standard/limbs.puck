@@ -372,17 +372,18 @@ function braidPoint(k, count, t, foot, top, out, turn, wander = 0) = polarPoint(
   ((foot * (1 - t)) + (top * t))
 )
 function braidThickness(k, vary) = (1 + (vary * sine(((2.399 * k) + 1))))
-// A braidedTrunk's strands as a bark's flutes (wood.puck's barkSurface), so its furrows are painted in the hollows
-// between them from where the strands run, in the creation's frame where the braid's sweeps stand turned a half turn
-// about up. The parameters are the braid's own.
-function braidFlutes(count, foot, top, out, radius, turn, wander = 0) = {
-  count: count
-  bearing: 180
-  turn: turn
-  wander: wander
-  span [foot, top]
-  reach [(out[0] + radius[0]), (out[1] + radius[1])]
-}
+// The hollows between a braidedTrunk's strands, as a bark's `hollows` (wood.puck's barkSurface and barkFlute), so its
+// furrows are painted there from where the strands run, in the creation's frame where the braid's sweeps stand turned a
+// half turn about up. The parameters are the braid's own.
+function braidFlutes(count, foot, top, out, radius, turn, wander = 0) = p => barkFlute(
+  p,
+  count,
+  180,
+  turn,
+  [foot, top],
+  [(out[0] + radius[0]), (out[1] + radius[1])],
+  wander
+)
 template braidedTrunk(label, count, foot, top, out, radius, material, turn = 150, segments = 3, bow = 0.25, smooth = 0.35, wander = 0, vary = 0) {
   for k in range(0, count) {
     for s in range(0, segments) {

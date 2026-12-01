@@ -32,7 +32,7 @@ public static class CartridgeOperand {
         return null;
     }
     private static List<Instruction>? Resolve(IReadOnlyList<Instruction> tokens, DocumentScope scope, out string? reason) {
-        using var evaluation = scope.Budget.Enter(span: default);
+        scope.Budget.Step(span: default);
 
         reason = null;
 
@@ -212,7 +212,7 @@ public static class CartridgeOperand {
     public static bool ReadsState(ExpressionNode expression, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(scope);
-        using var checking = scope.Budget.Enter(span: expression.Span);
+        scope.Budget.Step(span: expression.Span);
 
         return expression switch {
             // A dotted name (`drill.left`) reads a member of its head, so the head decides.
@@ -232,7 +232,7 @@ public static class CartridgeOperand {
     /// <returns>The canonical runtime operand.</returns>
     public static JsonNode? FromExpression(ExpressionNode expression, DocumentScope scope, out string? reason) {
         ArgumentNullException.ThrowIfNull(scope);
-        using var evaluation = scope.Budget.Enter(span: expression.Span);
+        scope.Budget.Step(span: expression.Span);
 
         // A value function is the expression it stands for: its body is spelled where it is called, and whatever part
         // of it compile-time bindings decide is evaluated as any other compile-time value is.
@@ -258,7 +258,7 @@ public static class CartridgeOperand {
 
         bool Runtime(ExpressionNode node) => ReadsState(expression: node, scope: scope);
         string Spell(ExpressionNode node) {
-            using var spelling = scope.Budget.Enter(span: node.Span);
+            scope.Budget.Step(span: node.Span);
 
             if (!Runtime(node: node)) {
                 var lowered = FromLoweredValue(

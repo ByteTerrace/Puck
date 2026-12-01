@@ -85,7 +85,7 @@ public static partial class DocumentLowering {
         Evaluate(expr: expression, fieldKey: null, owned: out _, requireBinding: true, scope: scope);
 
     private static JsonNode? EvaluateInField(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding) {
-        using var evaluation = scope.Budget.Enter(span: expr.Span);
+        scope.Budget.Step(span: expr.Span);
 
         owned = false;
         if (scope.Vocabulary.TryLowerValue(
@@ -401,10 +401,10 @@ public static partial class DocumentLowering {
                     scope: scope.WithLocal(name: let.Name, value: EvaluateValue(expr: let.Value, scope: scope, fieldKey: fieldKey))
                 );
 
-            case CallExpressionNode call when (FunctionNamed(name: call.Name, scope: scope) is { } function): {
+            case CallExpressionNode call when (CallableNamed(name: call.Name, scope: scope) is { } callee): {
                     owned = false;
 
-                    return CallFunction(call: call, fieldKey: fieldKey, function: function, scope: scope);
+                    return CallFunction(call: call, callee: callee, fieldKey: fieldKey, scope: scope);
                 }
 
             case FunctionExpressionNode function:
@@ -541,13 +541,13 @@ public static partial class DocumentLowering {
 
             case LambdaExpressionNode lambda:
                 scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.LambdaOutsideBuiltin,
+                    code: PuckDiagnosticCodes.LambdaAsValue,
                     message: DiagnosticText.Compose(
-                        fix: $"Pass the lambda as an argument to one of {string.Join(
+                        fix: $"Call it ('f(x)'), pass it to a function or template that calls it, or to one of {string.Join(
                             separator: ", ",
                             values: DocumentBuiltins.LambdaTakers
-                        )}, or remove the '=>'. Other functions, such as 'sine', take only values",
-                        problem: "A lambda ('x => ...') is written where no collection function takes one"
+                        )}. A function is inlined where it is called and is never a value a document holds, so it cannot be stored, compared or printed",
+                        problem: "A lambda ('x => ...') is read as a value"
                     ),
                     span: lambda.Span
                 );
@@ -577,44 +577,44 @@ public static partial class DocumentLowering {
     /// name, and a parameter no argument supplies takes its default. A missing argument, a name no parameter has, a
     /// parameter supplied twice and too many arguments are refused at the call.</summary>
     /// <param name="name">The function's name, for the refusal.</param>
-    /// <param name="function">The function.</param>
+    /// <param name="parameters">The function's parameters (<see cref="DocumentCallable.Parameters"/>).</param>
     /// <param name="argumentNames">Each argument's name, or <see langword="null"/> for a positional one.</param>
     /// <param name="span">The call's span.</param>
     /// <param name="scope">The lowering scope, whose diagnostics take a refusal.</param>
     /// <returns>For each parameter, the index of its argument, or -1 for its default; <see langword="null"/> after a
     /// refusal.</returns>
-    public static int[]? BindFunctionArguments(string name, FunctionExpressionNode function, IReadOnlyList<string?> argumentNames, SourceSpan span, DocumentScope scope) {
-        ArgumentNullException.ThrowIfNull(argument: function);
+    public static int[]? BindFunctionArguments(string name, IReadOnlyList<TemplateParameterNode> parameters, IReadOnlyList<string?> argumentNames, SourceSpan span, DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(argument: parameters);
         ArgumentNullException.ThrowIfNull(argument: argumentNames);
         ArgumentNullException.ThrowIfNull(argument: scope);
-        var bound = Enumerable.Repeat(element: -1, count: function.Parameters.Count).ToArray();
+        var bound = Enumerable.Repeat(element: -1, count: parameters.Count).ToArray();
         string? refusal = null;
 
         for (var index = 0; ((index < argumentNames.Count) && (refusal is null)); index++) {
             var at = index;
             if (argumentNames[index] is { } named) {
                 at = 0;
-                while ((at < function.Parameters.Count) && (function.Parameters[at].Name != named)) { at++; }
+                while ((at < parameters.Count) && (parameters[at].Name != named)) { at++; }
             }
 
             refusal = ((at >= bound.Length)
                 ? ((argumentNames[index] is { } unknown)
-                    ? $"{DiagnosticText.Compose(problem: $"The function '{name}' has no parameter '{unknown}'")}{DocumentNearestNames.Suggestion(candidates: function.Parameters.Select(selector: static parameter => parameter.Name), name: unknown)}"
+                    ? $"{DiagnosticText.Compose(problem: $"The function '{name}' has no parameter '{unknown}'")}{DocumentNearestNames.Suggestion(candidates: parameters.Select(selector: static parameter => parameter.Name), name: unknown)}"
                     : DiagnosticText.Compose(
-                        fix: $"Pass at most {bound.Length.ToString(provider: CultureInfo.InvariantCulture)}: {string.Join(separator: ", ", values: function.Parameters.Select(selector: static parameter => parameter.Name))}",
+                        fix: $"Pass at most {bound.Length.ToString(provider: CultureInfo.InvariantCulture)}: {string.Join(separator: ", ", values: parameters.Select(selector: static parameter => parameter.Name))}",
                         problem: $"The function '{name}' is called with more arguments than it takes"))
                 : ((bound[at] >= 0)
                     ? DiagnosticText.Compose(
                         fix: "Pass it once, by position or by name",
-                        problem: $"The function '{name}' is given its parameter '{function.Parameters[at].Name}' twice")
+                        problem: $"The function '{name}' is given its parameter '{parameters[at].Name}' twice")
                     : null));
             if (refusal is null) { bound[at] = index; }
         }
         for (var at = 0; ((at < bound.Length) && (refusal is null)); at++) {
-            if ((bound[at] < 0) && (function.Parameters[at].DefaultValue is null)) {
+            if ((bound[at] < 0) && (parameters[at].DefaultValue is null)) {
                 refusal = DiagnosticText.Compose(
-                    fix: $"Pass it, or give the parameter a default in the function's declaration ('{function.Parameters[at].Name} = ...')",
-                    problem: $"The function '{name}' needs its argument '{function.Parameters[at].Name}'"
+                    fix: $"Pass it, or give the parameter a default in the function's declaration ('{parameters[at].Name} = ...')",
+                    problem: $"The function '{name}' needs its argument '{parameters[at].Name}'"
                 );
             }
         }
@@ -627,20 +627,23 @@ public static partial class DocumentLowering {
     /// <summary>Runs <paramref name="expand"/> as the expansion of one call of a function, refusing a call the
     /// function makes of itself, directly or through another: a function is inlined, so it cannot recur.</summary>
     /// <typeparam name="T">What the expansion returns.</typeparam>
-    /// <param name="name">The function's name.</param>
+    /// <param name="function">The node that declares what is expanded (a <see cref="DocumentCallable.Declaration"/>, or
+    /// a template): its identity, so a lambda handed on under another name is still the same function.</param>
+    /// <param name="name">The name the call wrote, for the refusal.</param>
     /// <param name="span">The call's span.</param>
     /// <param name="scope">The lowering scope.</param>
     /// <param name="expand">The expansion.</param>
     /// <param name="refused">What the call stands for when it is refused.</param>
     /// <returns>The expansion's result, or <paramref name="refused"/>.</returns>
-    public static T ExpandFunction<T>(string name, SourceSpan span, DocumentScope scope, Func<T> expand, T refused) {
+    public static T ExpandFunction<T>(SyntaxNode function, string name, SourceSpan span, DocumentScope scope, Func<T> expand, T refused) {
+        ArgumentNullException.ThrowIfNull(argument: function);
         ArgumentNullException.ThrowIfNull(argument: scope);
         ArgumentNullException.ThrowIfNull(argument: expand);
-        if (scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is not HashSet<string> calling) {
-            calling = new HashSet<string>(comparer: StringComparer.Ordinal);
+        if (scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is not HashSet<SyntaxNode> calling) {
+            calling = new HashSet<SyntaxNode>(comparer: ReferenceEqualityComparer.Instance);
             scope.Annotations[CallingFunctionsKey] = calling;
         }
-        if (!calling.Add(item: name)) {
+        if (!calling.Add(item: function)) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: DiagnosticText.Compose(
                 fix: "Express the repetition with a compile-time 'for' or a collection function such as 'map' or 'reduce'",
                 problem: $"The function '{name}' calls itself, directly or through another function, and a function is inlined where it is called, so it cannot recur"
@@ -650,17 +653,17 @@ public static partial class DocumentLowering {
         try {
             return expand();
         } finally {
-            calling.Remove(item: name);
+            calling.Remove(item: function);
         }
     }
 
     /// <summary>The functions being expanded where <paramref name="scope"/> is read now: what a lazily lowered argument
     /// records when it is bound, so <see cref="ExpandAsBound"/> can lower it later as if at its call site.</summary>
     /// <param name="scope">The scope whose expansion stack is read.</param>
-    /// <returns>A copy of the names being expanded.</returns>
-    public static string[] ExpandingFunctions(DocumentScope scope) {
+    /// <returns>A copy of the declarations being expanded (<see cref="ExpandFunction"/>).</returns>
+    public static SyntaxNode[] ExpandingFunctions(DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(argument: scope);
-        return ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is HashSet<string> calling) ? [.. calling] : []);
+        return ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is HashSet<SyntaxNode> calling) ? [.. calling] : []);
     }
     /// <summary>Lowers a lazily bound argument as if at its call site: the functions expanded since it was bound (the
     /// callee reading it, and anything the callee called) are set aside for the duration, so `f(f(x))` is two calls,
@@ -670,12 +673,12 @@ public static partial class DocumentLowering {
     /// <param name="expand">The lowering of the argument.</param>
     /// <typeparam name="T">The lowering's result.</typeparam>
     /// <returns>What <paramref name="expand"/> returned.</returns>
-    public static T ExpandAsBound<T>(DocumentScope scope, IReadOnlyCollection<string> atBinding, Func<T> expand) {
+    public static T ExpandAsBound<T>(DocumentScope scope, IReadOnlyCollection<SyntaxNode> atBinding, Func<T> expand) {
         ArgumentNullException.ThrowIfNull(argument: scope);
         ArgumentNullException.ThrowIfNull(argument: atBinding);
         ArgumentNullException.ThrowIfNull(argument: expand);
-        if ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is not HashSet<string> calling) || (calling.Count == atBinding.Count)) { return expand(); }
-        var since = calling.Where(predicate: name => !atBinding.Contains(value: name)).ToArray();
+        if ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is not HashSet<SyntaxNode> calling) || (calling.Count == atBinding.Count)) { return expand(); }
+        var since = calling.Where(predicate: name => !atBinding.Contains(value: name, comparer: ReferenceEqualityComparer.Instance)).ToArray();
 
         foreach (var name in since) { calling.Remove(item: name); }
         try {
@@ -685,23 +688,13 @@ public static partial class DocumentLowering {
         }
     }
 
-    // A call of a value function at compile time: the body evaluated with each parameter bound to its argument's value
-    // (or its default's), as locals the body reads and nothing else does.
-    private static JsonNode? CallFunction(CallExpressionNode call, FunctionExpressionNode function, string? fieldKey, DocumentScope scope) {
-        if (BindFunctionArguments(argumentNames: [.. call.Arguments.Select(selector: static argument => argument.Name)], function: function, name: call.Name, scope: scope, span: call.Span) is not { } bound) {
+    // A call of a function at compile time: the body evaluated in its scope with each parameter bound to its argument
+    // (BodyScope).
+    private static JsonNode? CallFunction(CallExpressionNode call, DocumentCallable callee, string? fieldKey, DocumentScope scope) {
+        if (BodyScope(call: call, callee: callee, scope: scope) is not { } body) {
             return null;
         }
-        // The body reads its parameters and nothing the caller binds.
-        var locals = new DocumentBindings<JsonNode?>();
-
-        for (var at = 0; (at < bound.Length); at++) {
-            var argument = ((bound[at] >= 0) ? call.Arguments[bound[at]].Value : function.Parameters[at].DefaultValue!);
-            var value = EvaluateValue(expr: argument, fieldKey: DocumentDimensions.ArgumentPosition, scope: scope);
-
-            DocumentDimensions.Carry(argument: argument, scope: scope, value: value);
-            locals[function.Parameters[at].Name] = value;
-        }
-        var functionSource = DocumentScope.DefinitionPathOf(value: function);
+        var functionSource = DocumentScope.DefinitionPathOf(value: callee.Declaration);
         var useSite = ((functionSource is not null)
             ? new DiagnosticRelated(Message: $"Called '{call.Name}' here.", SourcePath: scope.SourcePath, Span: call.Span)
             : null);
@@ -710,11 +703,12 @@ public static partial class DocumentLowering {
             expand: () => {
                 using var sourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: functionSource);
                 try {
-                    return EvaluateValue(expr: function.Body, fieldKey: fieldKey, scope: scope.WithLocals(lambdaLocals: locals));
+                    return EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body);
                 } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
                     throw error.WithSource(related: useSite, sourcePath: functionSource);
                 }
             },
+            function: callee.Declaration,
             name: call.Name,
             refused: ((JsonNode?)null),
             scope: scope,
@@ -1834,7 +1828,7 @@ public static partial class DocumentLowering {
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandForStatements(ForStatementNode loop, DocumentScope scope, bool bindLets = true) {
         ArgumentNullException.ThrowIfNull(loop);
         ArgumentNullException.ThrowIfNull(scope);
-        using var expansion = scope.Budget.Enter(span: loop.Span);
+        scope.Budget.Step(span: loop.Span);
 
         if (!ValidateForBody(
             loop: loop,
@@ -1890,7 +1884,7 @@ public static partial class DocumentLowering {
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandConditionalStatements(ConditionalStatementNode branch, DocumentScope scope, bool bindLets = true) {
         ArgumentNullException.ThrowIfNull(branch);
         ArgumentNullException.ThrowIfNull(scope);
-        using var expansion = scope.Budget.Enter(span: branch.Span);
+        scope.Budget.Step(span: branch.Span);
 
         var chosen = (IsTruthy(node: EvaluateValue(expr: branch.Condition, scope: scope)) ? branch.Then : branch.Else);
         var active = scope;
@@ -1979,7 +1973,7 @@ public static partial class DocumentLowering {
         }
     }
     private static void AppendForExpression(ForExpressionNode loop, JsonArray into, string? fieldKey, DocumentScope scope) {
-        using var expansion = scope.Budget.Enter(span: loop.Span);
+        scope.Budget.Step(span: loop.Span);
 
         foreach (var iteration in IterateForSequence(
             indexName: loop.Index,
@@ -2032,7 +2026,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(sink);
-        using var expansion = scope.Budget.Enter(span: call.Span);
+        using var expansion = scope.Budget.Expand(span: call.Span);
 
         var templateName = call.Name;
 
@@ -2285,7 +2279,8 @@ public static partial class DocumentLowering {
 
             if (memo.TryGetValue(key: key, value: out var cached)) { return cached; }
             if (!visiting.Add(item: key)) { return false; }
-            using var traversal = scope.Budget.Enter(span: candidate.Span);
+            // The walk follows the module expansions a use would make, so it spends their depth.
+            using var traversal = scope.Budget.Expand(span: candidate.Span);
 
             scope.Budget.Spend(count: 1, span: candidate.Span);
 

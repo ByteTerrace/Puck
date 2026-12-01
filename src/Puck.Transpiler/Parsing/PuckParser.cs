@@ -510,12 +510,15 @@ public static partial class PuckParser {
             }
 
             SkipWhiteSpace(context: context);
-            if (!TryConsume(c: '=', context: context) && !TryConsume(c: ':', context: context)) {
+            var colon = false;
+
+            if (!TryConsume(c: '=', context: context) && !(colon = TryConsume(c: ':', context: context))) {
                 throw CreateException(context: context, message: $"Expected '=' or ':' after variable name '{varName}'");
             }
 
-            // `let reach: m = 3` annotates the value's unit; `let reach: 3` is the colon spelling of `=`.
-            var unit = TryReadUnitAnnotation(context: context);
+            // `let reach: m = 3` annotates the value's unit; `let reach: 3` is the colon spelling of `=`. Only a colon
+            // takes an annotation, so `let twice = x => x * 2` is a lambda, never a unit `x`.
+            var unit = (colon ? TryReadUnitAnnotation(context: context) : null);
             var valueStart = context.Scanner.Cursor.Offset;
             var (valueLine, valueColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: valueStart);
             var val = ParseExpression(context: context);
@@ -1591,7 +1594,7 @@ public static partial class PuckParser {
         if (ScanUnit(context: context) is { } unit) {
             SkipWhiteSpace(context: context);
 
-            if (!cursor.Eof && (cursor.Current == '=') && (cursor.PeekNext() != '=')) {
+            if (!cursor.Eof && (cursor.Current == '=') && (cursor.PeekNext() is not ('=' or '>'))) {
                 cursor.Advance();
                 SkipWhiteSpace(context: context);
 

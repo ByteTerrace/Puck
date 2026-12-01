@@ -33,7 +33,10 @@ public static partial class DocumentLowering {
 
             var refused = new LiteralExpressionNode(Value: 0m, Offset: call.Offset, Length: call.Length, Line: call.Line, Column: call.Column);
 
-            if (BindFunctionArguments(argumentNames: [.. call.Arguments.Select(selector: static argument => argument.Name)], function: function, name: call.Name, scope: scope, span: call.Span) is not { } bound) {
+            if (
+                (BindFunctionArguments(argumentNames: [.. call.Arguments.Select(selector: static argument => argument.Name)], name: call.Name, parameters: function.Parameters, scope: scope, span: call.Span) is not { } bound) ||
+                RefuseSplicingPassedFunction(function: function, name: call.Name, scope: scope, span: call.Span)
+            ) {
                 return refused;
             }
 
@@ -49,6 +52,7 @@ public static partial class DocumentLowering {
 
                     return RewriteExpression(expression: new ParameterSubstitution(arguments: arguments).Apply(expression: function.Body));
                 },
+                function: function,
                 name: call.Name,
                 refused: (ExpressionNode)refused,
                 scope: scope,

@@ -270,7 +270,7 @@ let treeLight = celStyle with {
   form: 0.15
   bands: 4
 }
-function treeBarkRow(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5, ageHeight = 0, flareHeight = 0, youngCurvature = 4, flutes = { count: 0, bearing: 0, turn: 0, wander: 0, span [0, 1], reach [0, 0] }) = barkSurface(
+function treeBarkRow(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5, ageHeight = 0, flareHeight = 0, youngCurvature = 4, hollows = p => 0) = barkSurface(
   color,
   under,
   lookTree.barkCrest,
@@ -289,7 +289,7 @@ function treeBarkRow(color, under, seed, frame, plates, twist = 0, mossHeight = 
   youngCurvature: youngCurvature,
   flareHeight: flareHeight,
   splits: treeBarkStyle.splits,
-  flutes: flutes,
+  hollows: hollows,
   toon: treeBarkStyle.toon
 )
 function treeBarkSurface(color, under, seed, frame, plates, mossHeight = 2.5) = celPaint(
@@ -308,7 +308,7 @@ let treeTrunkBark = celPaint(
     ageHeight: 14,
     flareHeight: 2.2,
     youngCurvature: treeTrunkYoung,
-    flutes: braidFlutes(treeRidges.count, treeRidges.foot, treeTrunk.top, treeRidges.out, treeRidges.radius, treeStems.turn, treeRidges.wander)
+    hollows: braidFlutes(treeRidges.count, treeRidges.foot, treeTrunk.top, treeRidges.out, treeRidges.radius, treeStems.turn, treeRidges.wander)
   ),
   treeLight
 )

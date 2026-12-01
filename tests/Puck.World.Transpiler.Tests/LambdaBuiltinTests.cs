@@ -10,11 +10,11 @@ public class LambdaBuiltinTests {
         Assert.IsType<JsonArray>(@object: node).Select(selector: item => item!.GetValue<long>()).ToArray();
 
     [Fact]
-    public void TestALambdaOutsideABuiltinIsRefused() {
+    public void TestALambdaReadAsAValueIsRefused() {
         Assert.Contains(
             collection: WorldSources.Diagnose(body: "thing: i => i * 2"),
             filter: diagnostic =>
-            (diagnostic.Code == PuckDiagnosticCodes.LambdaOutsideBuiltin)
+            (diagnostic.Code == PuckDiagnosticCodes.LambdaAsValue)
         );
     }
     [Fact]

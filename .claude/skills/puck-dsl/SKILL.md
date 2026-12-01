@@ -136,10 +136,27 @@ A document's `schema:` field selects its vocabulary, never the filename.
   `flatMap`, `filter`, `reduce`, `distinct`, `sort`, `groupBy`) take lambdas
   (`i => 0`); a flatten is `flatMap(rows, r => [..])`, never a `reduce` over `concat`. An array of n zeros is `map(range(0, n), i => 0)` or `[for i in range(0, n) { 0 }]`; it runs once
   at compile time, the compiled JSON still holds every value, and play-time
-  behavior is unchanged. A lambda anywhere else is **PUCK042**; an unevaluable
+  behavior is unchanged. A lambda read as a value is **PUCK042**; an unevaluable
   call **PUCK041**; a `for` over something not known at compile time
   **PUCK044**.
   `range(start, end)` stops before its end: `range(1, 4)` is 1, 2 and 3, and `range(0, n)` holds n values.
+- **A function or template parameter may take a function**, which its body
+  calls as `f(x)`: a lambda, a declared `function` named bare, a name holding
+  one, or a call of a function whose body is a lambda (a closure over that
+  call's arguments: limbs.puck's `braidFlutes` makes wood.puck's `barkFace`
+  `hollows`). One walk resolves them, `DocumentLowering.CallableNamed`/
+  `CallableOf` (`IsCallable` evaluates nothing), and each call inlines the
+  body, in document values (`BodyScope`) and shade programs alike; a vocabulary's
+  lazily bound argument derives from `DocumentBoundExpression` so the walk sees
+  through it. `ExpandFunction` keys its recursion refusal by the declaration
+  node, so a function handed on under another name is still refused. A rule
+  operand calls declared functions only
+  ([dsl reference](../../../docs/reference/dsl.md#passing-a-function)).
+- **Evaluation depth counts template expansions only.** `DocumentEvaluationBudget.Step`
+  charges an expression, statement or loop (work and the stack guard);
+  `Expand` (a template expansion, the module-export walk) also spends one of
+  `DepthLimit`'s levels. Inlined helpers spend none, so splitting maths into
+  functions never meets PUCK047.
   Every `for` body binds its own `let`s (a shade program's loop excepted, whose `let`s are runtime values).
 - **A fold over a compile-time list unrolls, in a value or a rule.** `sum`, `count`, `any`, `all`, `minimum`,
   `maximum` (`name(list, x => term)`) and `first` (`first(list, x => cond, otherwise)`,

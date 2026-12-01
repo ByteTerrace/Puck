@@ -18,12 +18,9 @@ internal sealed class WorldShadeLowering {
     // Both stand in a tree as leaves: a bound source is lowered under the scope it carries, never where it stands.
     // A value lowered lazily where it is read, as if at the place it was bound: `Expanding` holds the functions being
     // expanded at that place (DocumentLowering.ExpandAsBound).
-    private sealed record Bound(ExpressionNode Source, DocumentScope Scope) : ExpressionNode {
+    private sealed record Bound(ExpressionNode Source, DocumentScope Scope) : DocumentBoundExpression(Source, Scope) {
         public Dictionary<SdfShadeType, SdfShadeExpression> Values { get; } = [];
-        public string[] Expanding { get; } = DocumentLowering.ExpandingFunctions(scope: Scope);
-
-        public override IReadOnlyList<SyntaxNode> Children() => [];
-        public override SyntaxNode MapChildren(ISyntaxMap map) => this;
+        public SyntaxNode[] Expanding { get; } = DocumentLowering.ExpandingFunctions(scope: Scope);
     }
     private sealed record Runtime(string Parameter) : ExpressionNode {
         public override IReadOnlyList<SyntaxNode> Children() => [];
@@ -135,7 +132,7 @@ internal sealed class WorldShadeLowering {
                     text.Append(value: 'T').Append(value: ordinal).Append(value: '(');
                     foreach (var argument in call.Arguments) {
                         // A function argument (a relief's height) is code, not a value: such a call lowers on its own.
-                        if (Function(expression: argument.Value, scope: scope) is not null) { return false; }
+                        if (DocumentLowering.IsCallable(expression: argument.Value, scope: scope)) { return false; }
                         text.Append(value: argument.Name).Append(value: '=')
                             .Append(value: (DocumentLowering.EvaluateValue(expr: argument.Value, scope: scope)?.ToJsonString() ?? "null")).Append(value: ';');
                     }
@@ -170,7 +167,7 @@ internal sealed class WorldShadeLowering {
         }
         if ((expression is CallExpressionNode call) && scope.Templates.TryGetValue(key: call.Name, value: out var template) && template.IsShade) {
             m_names.Add(item: call.Name);
-            DocumentLowering.ExpandFunction(call.Name, call.Span, scope, () => {
+            DocumentLowering.ExpandFunction(template, call.Name, call.Span, scope, () => {
                 DocumentLowering.ExpandTemplate(call, new JsonObject(), scope, (statement, _, invocation) => Phase(scope: invocation, statement: statement),
                     bindArgument: BindParameter);
                 return true;
@@ -216,7 +213,7 @@ internal sealed class WorldShadeLowering {
     private SdfShadeExpression? ReadComposed(string name, SdfShadePhase? phase) => SdfShadeComposition.Inherited(inherited: m_inherited, name: name, phase: phase);
     private ExpressionNode BindParameter(TemplateParameterNode parameter, ExpressionNode value, DocumentScope caller) {
         // A function passed to a template (the height a relief differentiates) is bound as written, in the caller's scope.
-        if (Function(expression: value, scope: caller) is not null) { return new Bound(value, caller); }
+        if (DocumentLowering.IsCallable(expression: value, scope: caller)) { return new Bound(value, caller); }
         value = RequireStructural(expression: value, scope: caller);
         if (parameter.IsStructural) {
             // A structural argument read out of a record or a list (`pen.uneven`, `rows[2]`) enters as its value: inside
@@ -256,7 +253,7 @@ internal sealed class WorldShadeLowering {
                 foreach (var (item, iteration) in DocumentLowering.ExpandForStatements(bindLets: false, loop: loop, scope: scope)) { Statement(phase: phase, scope: iteration, statement: item); }
                 break;
             case ExpressionStatementNode { Expression: CallExpressionNode call }:
-                DocumentLowering.ExpandFunction(call.Name, call.Span, scope, () => {
+                DocumentLowering.ExpandFunction(((SyntaxNode?)scope.Templates.GetValueOrDefault(key: call.Name) ?? call), call.Name, call.Span, scope, () => {
                     DocumentLowering.ExpandTemplate(call, new JsonObject(), scope, (item, _, invocation) => Statement(phase: phase, scope: invocation, statement: item));
                     return true;
                 }, false);
@@ -271,7 +268,7 @@ internal sealed class WorldShadeLowering {
         scope.Constants[let.Name] = bound;
     }
     private SdfShadeExpression Expression(ExpressionNode expression, DocumentScope scope, SdfShadeType? expected = null) {
-        using var budget = scope.Budget.Enter(span: expression.Span);
+        scope.Budget.Step(span: expression.Span);
 
         switch (expression) {
             case Bound bound:
@@ -341,17 +338,19 @@ internal sealed class WorldShadeLowering {
                 return new("negate", [Expression(unary.Operand, scope)]);
             case ConditionalExpressionNode conditional:
                 return new("select", [Expression(conditional.Condition, scope), Expression(conditional.WhenTrue, scope, expected), Expression(conditional.WhenFalse, scope, expected)]);
-            case CallExpressionNode call when (DocumentLowering.FunctionNamed(name: call.Name, scope: scope) is { } function):
-                var indices = DocumentLowering.BindFunctionArguments(call.Name, function, call.Arguments.Select(selector: a => a.Name).ToArray(), call.Span, scope);
+            // A declared function, or a function a template or function was given (`hollows(p)`): its body inlined with each
+            // parameter bound to its argument, lowered lazily where it is read.
+            case CallExpressionNode call when (DocumentLowering.CallableNamed(name: call.Name, scope: scope) is { } callee):
+                var indices = DocumentLowering.BindFunctionArguments(call.Name, callee.Parameters, call.Arguments.Select(selector: a => a.Name).ToArray(), call.Span, scope);
                 if (indices is null) { return Literal(JsonValue.Create(0)); }
-                var bindings = scope.Constants.Derive();
+                var bindings = callee.Scope.Constants.Derive();
                 for (var i = 0; (i < indices.Length); i++) {
-                    var argument = ((indices[i] >= 0) ? call.Arguments[indices[i]].Value : function.Parameters[i].DefaultValue!);
+                    var argument = ((indices[i] >= 0) ? call.Arguments[indices[i]].Value : callee.Parameters[i].DefaultValue!);
 
-                    bindings[function.Parameters[i].Name] = new Bound(argument, scope);
+                    bindings[callee.Parameters[i].Name] = new Bound(argument, scope);
                 }
-                return DocumentLowering.ExpandFunction(call.Name, call.Span, scope,
-                    () => Expression(function.Body, scope.WithConstants(bindings), expected), Literal(JsonValue.Create(0)));
+                return DocumentLowering.ExpandFunction(callee.Declaration, call.Name, call.Span, scope,
+                    () => Expression(callee.Body, Within(callee: callee, constants: bindings), expected), Literal(JsonValue.Create(0)));
             // The document language's `fraction` and `clamp`, which the table has no op for, lower to the ops that make them
             // (`x - floor(x)`, `min(max(x, lo), hi)`), so a function an author wrote by hand and the name are one program.
             case CallExpressionNode fraction when ((DocumentBuiltins.Canonical(name: fraction.Name) == "fraction") && (fraction.Arguments.Count == 1)):
@@ -382,39 +381,26 @@ internal sealed class WorldShadeLowering {
     // differentiates (SdfShadeProgram's Differentiation). The function's parameter reads as the point it is
     // differentiated along; everything else it reads is held at its value there.
     private SdfShadeExpression Gradient(ExpressionNode point, ExpressionNode height, DocumentScope scope) {
-        var (function, lexical) = (Function(expression: height, scope: scope)
+        var callee = (DocumentLowering.CallableOf(expression: height, scope: scope)
             ?? throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(example: "'gradient(surface.position, q => shadeFbm(q * 4, uint(7)))'", fix: "Pass the height as a function of one point", problem: "A gradient's height is not a function of the point")));
 
-        if (function.Parameters.Count != 1) {
-            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(example: "'q => shadeFbm(q, seed)'", fix: "Write the height as a function of one point", problem: $"A gradient's height function takes {function.Parameters.Count} parameters"));
+        if (callee.Parameters.Count != 1) {
+            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(example: "'q => shadeFbm(q, seed)'", fix: "Write the height as a function of one point", problem: $"A gradient's height function takes {callee.Parameters.Count} parameters"));
         }
-        var constants = lexical.Constants.With(name: function.Parameters[0], value: new Variable());
+        var constants = callee.Scope.Constants.With(name: callee.Parameters[0].Name, value: new Variable());
 
-        return new("gradient", [Expression(point, scope), Expression(function.Body, Capturing(lexical: lexical, constants: constants, parameters: function.Parameters), SdfShadeType.Float)]);
+        return new("gradient", [Expression(point, scope), Expression(callee.Body, Within(callee: callee, constants: constants), SdfShadeType.Float)]);
     }
-    // The scope a lambda's body lowers in: its lexical scope with its parameters bound as `constants`, keeping the locals
-    // it captured (the parameters of the document function that wrote it), which a scope of new constants alone would
-    // drop. A local reads ahead of a constant, so a parameter that shares a captured local's name is refused rather than
-    // silently reading the local.
-    private static DocumentScope Capturing(DocumentScope lexical, DocumentBindings<ExpressionNode> constants, IReadOnlyList<string> parameters) {
-        if (parameters.FirstOrDefault(predicate: lexical.Locals.ContainsKey) is { } shadowed) {
-            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(fix: $"Rename the parameter '{shadowed}'", problem: $"A shade function's parameter '{shadowed}' has the name of a value it captures"));
+    // The scope a function's body lowers in: its own scope with its parameters bound as `constants`. A lambda's keeps the
+    // locals it captured (the parameters of the document function that wrote it), which a scope of new constants alone
+    // would drop; a local reads ahead of a constant, so a parameter that shares a captured local's name is refused rather
+    // than silently reading the local.
+    private static DocumentScope Within(DocumentCallable callee, DocumentBindings<ExpressionNode> constants) {
+        if (!callee.Captures) { return callee.Scope.WithConstants(invocationConstants: constants); }
+        if (callee.Parameters.FirstOrDefault(predicate: parameter => callee.Scope.Locals.ContainsKey(key: parameter.Name)) is { } shadowed) {
+            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(fix: $"Rename the parameter '{shadowed.Name}'", problem: $"A shade function's parameter '{shadowed.Name}' has the name of a value it captures"));
         }
-        return lexical.WithConstants(invocationConstants: constants).WithLocals(lambdaLocals: lexical.Locals);
-    }
-    // The function an expression names, with the scope it was written in: a lambda, or a binding or argument that holds
-    // one; null for anything else.
-    private static (LambdaExpressionNode Function, DocumentScope Scope)? Function(ExpressionNode expression, DocumentScope scope) {
-        for (var hops = 0; (hops < 64); hops++) {
-            switch (expression) {
-                case LambdaExpressionNode function: return (function, scope);
-                case Bound bound: (expression, scope) = (bound.Source, bound.Scope); break;
-                case IdentifierExpressionNode id when !scope.Locals.ContainsKey(key: id.Name) && scope.TryGetExpression(id.Name, out var declared, out var lexical) && (declared is not null):
-                    (expression, scope) = (declared, lexical); break;
-                default: return null;
-            }
-        }
-        return null;
+        return callee.Scope.WithConstants(invocationConstants: constants).WithLocals(lambdaLocals: callee.Scope.Locals);
     }
     // A compile-time reduce over a structural array unrolls into one expression: the running value is the shade
     // expression folded so far and each item enters as its value, so `reduce(range(0, octaves), ...)` lowers to the
@@ -423,12 +409,13 @@ internal sealed class WorldShadeLowering {
         var items = (DocumentLowering.EvaluateValue(RequireStructural(expression: fold.Arguments[0].Value, scope: scope), scope) as JsonArray)
             ?? throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'reduce(range(0, octaves), 0, (sum, i) => ...)'", fix: "Reduce over an array the compiler knows, such as a range of structural numbers", problem: "A shade 'reduce' runs over something that is not an array known when the program is compiled"));
         var running = Expression(fold.Arguments[1].Value, scope, expected);
+        var callee = DocumentLowering.CallableOf(expression: step, scope: scope)!;
 
         foreach (var value in items) {
             var held = new Bound(fold.Arguments[1].Value, scope);
             held.Values.Add(0, running);
             var constants = scope.Constants.With(first: step.Parameters[0], firstValue: held, second: step.Parameters[1], secondValue: Structural.Syntax(value: value));
-            running = Expression(step.Body, Capturing(lexical: scope, constants: constants, parameters: step.Parameters), expected);
+            running = Expression(step.Body, Within(callee: callee, constants: constants), expected);
         }
         return running;
     }

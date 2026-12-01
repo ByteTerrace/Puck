@@ -320,11 +320,14 @@ argument.
 
 ### PUCK042
 
-A lambda is written where no collection function takes one.
+A function is read as a value: a lambda, or a name holding one, is written where a value belongs.
 
 Example: `thickness: x => x * 2`.
 
-Fix: pass the lambda as an argument of one of the builtins that takes one (`map`, `filter`, `reduce`, `flatMap`, `groupBy`, `sort`, `any`, `all`, `count`, `sum`, `scan`, `indexOf`, `find`); the message lists them. A function that reads values only, such as `sine`, takes none.
+Fix: call it (`f(x)`), or pass it to a function or template that calls it, or to one of the builtins that take one
+(`map`, `filter`, `reduce`, `flatMap`, `groupBy`, `sort`, `any`, `all`, `count`, `sum`, `scan`, `indexOf`, `find`); the
+message lists them. A function is inlined where it is called, so a document never holds one
+([passing a function](dsl.md#passing-a-function)). A builtin that reads values only, such as `sine`, takes none.
 
 ### PUCK043
 
