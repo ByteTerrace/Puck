@@ -308,37 +308,35 @@ public sealed partial class WorldRuleHost {
             body.Channels.TryGetOrdinal(name: catalog.Channels[ordinal].Name, ordinal: out var address))
             ? body.ReadChannelScalar(ordinal: address) : FixedQ4816.Zero);
     }
-    // $pointer: — the local seat's pointer ray as its body integrated it that tick, under the occupancy convention
-    // ReadChannelValue sets: an out-of-range or unoccupied seat carries no ray.
-    private SourceRay? ReadPointerRay(int seat) {
+    // $pointer: and board(pointer, …) — a human-occupied body's pointer ray as it integrated it that tick, a local seat's
+    // or a remote peer's, under the occupancy convention ReadChannelValue sets: an out-of-range or unoccupied body carries
+    // no ray.
+    private SourceRay? ReadPointerRay(int bodyIndex) {
         if (
-            (((uint)seat) >= ((uint)Host.Population.LocalSeatCount)) ||
-            !Host.Population.IsHumanOccupied(bodyIndex: seat)
+            (((uint)bodyIndex) >= ((uint)Host.Population.Capacity)) ||
+            !Host.Population.IsHumanOccupied(bodyIndex: bodyIndex)
         ) {
             return null;
         }
 
-        return Host.Body(index: seat)?.ChannelReadComposed.SourceRay;
+        return Host.Body(index: bodyIndex)?.ChannelReadComposed.SourceRay;
     }
-    // $board:engaged|pointer|side: — one local seat at an engageable tabletop: whether its application set names the
-    // tabletop's placement, the cell its pointer ray meets on the playing surface, or the side of the chair nearest its body.
+    // $board:engaged|pointer|side: — one player at an engageable tabletop, the body its reference resolves to (a local
+    // seat, a chair's holder, any body) read through the identity occupying it: whether that identity's set names the
+    // tabletop's placement, the cell its pointer ray meets on the playing surface, or the side of the chair it holds or
+    // stands nearest. A reference that resolves no human-occupied body sits nowhere, points nowhere and has no side.
     private long ReadBoardSeat(BoardSeatOperand operand) {
+        var player = ResolveBodyRef(bodyRef: operand.Body);
+
+        if (!Host.Population.IsHumanOccupied(bodyIndex: player)) {
+            return ((operand.Facet == BoardSeatFacet.Engaged) ? 0L : -1L);
+        }
+
         switch (operand.Facet) {
             case BoardSeatFacet.Engaged:
-                var table = GrantSubject.Placement(id: operand.PlacementId);
-
-                var applications = Host.GrantTable.Applications(principal: Principal.Seat(slot: operand.Seat));
-                for (var index = 0; (index < applications.Count); index++) {
-                    var application = applications[index];
-
-                    if (application.Target == table) {
-                        return 1L;
-                    }
-                }
-
-                return 0L;
+                return (Host.Engagement.Applies(bodyIndex: player, target: GrantSubject.Placement(id: operand.PlacementId)) ? 1L : 0L);
             case BoardSeatFacet.Pointer:
-                return (((ReadPointerRay(seat: operand.Seat) is { } ray) && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var pointerBoard, out var pointerTopology) && WorldTabletopFrame.TryPointerCell(
+                return (((ReadPointerRay(bodyIndex: player) is { } ray) && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var pointerBoard, out var pointerTopology) && WorldTabletopFrame.TryPointerCell(
                     cell: out var cell,
                     ray: in ray,
                     surface: FixedQ4816.FromDouble(pointerBoard.Surface),
@@ -347,12 +345,12 @@ public sealed partial class WorldRuleHost {
                     ? cell
                     : -1L);
             default:
-                // A seat that holds a chair plays from it; one that has not yet sat reads the chair it stands nearest.
-                if (Host.Engagement.HeldChair(bodyIndex: operand.Seat, placementId: operand.PlacementId) is var held and >= 0) {
+                // A player that holds a chair plays from it; one that has not yet sat reads the chair it stands nearest.
+                if (Host.Engagement.HeldChair(bodyIndex: player, placementId: operand.PlacementId) is var held and >= 0) {
                     return held;
                 }
 
-                return ((Host.Body(index: operand.Seat) is { } body && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var seatBoard, out var seatTopology))
+                return ((Host.Body(index: player) is { } body && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var seatBoard, out var seatTopology))
                     ? WorldTabletopFrame.SeatSide(
                         engage: seatBoard,
                         position: body.FixedPosition,
@@ -362,8 +360,8 @@ public sealed partial class WorldRuleHost {
         }
     }
     // $pointer: — one seat's mapped ray, or with "any" the first participant allowed to point at the screen whose ray
-    // lands on its source: the local seats in order, then the live sessions by ordinal, each holding Control over the
-    // screen. A press facet reads that same participant's channel, a session's kept press included.
+    // lands on its source: the human-occupied bodies in index order (the local seats, then admitted remote peers), then
+    // the live sessions by ordinal, each holding Control over the screen. A press facet reads that same participant's channel, a session's kept press included.
     private long ReadPointer(PointerOperand operand) {
         if (operand.Seat != PointerOperand.AnyParticipant) {
             return operand.Read(
@@ -373,20 +371,20 @@ public sealed partial class WorldRuleHost {
                         ordinal: operand.PressChannel
                     )
                     : FixedQ4816.Zero),
-                ray: ReadPointerRay(seat: operand.Seat)
+                ray: ReadPointerRay(bodyIndex: operand.Seat)
             );
         }
 
         var screen = operand.Subject;
 
-        for (var seat = 0; (seat < Host.Population.LocalSeatCount); seat++) {
-            var ray = ReadPointerRay(seat: seat);
+        for (var seat = Host.Population.NextHumanOccupied(from: 0); (seat >= 0); seat = Host.Population.NextHumanOccupied(from: (seat + 1))) {
+            var ray = ReadPointerRay(bodyIndex: seat);
 
             if (
                 operand.Lands(ray: ray) &&
                 Host.GrantTable.Allows(
                 capability: WorldCapability.Control,
-                principal: Principal.Seat(slot: seat),
+                principal: Host.Population.OccupantPrincipal(index: seat),
                 subject: screen
             ).IsAllowed
             ) {

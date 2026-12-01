@@ -575,7 +575,7 @@ public sealed partial class WorldPopulation {
             var body = m_entries[index].Body!;
             var (savesBefore, bytesBefore) = body.RestoreSaves;
 
-            _ = MoveBody(body: body, contactFieldVersion: contactFieldVersion, engageProbeOrdinal: null, index: index, partition: partition, sleepAfterTicks: m_sleepAfterTicks, stepTicks: partition.Steps[at].MotionTicks, tick: tick);
+            MoveBody(body: body, contactFieldVersion: contactFieldVersion, index: index, partition: partition, sleepAfterTicks: m_sleepAfterTicks, stepTicks: partition.Steps[at].MotionTicks, tick: tick);
             var (savesAfter, bytesAfter) = body.RestoreSaves;
 
             partition.Saves += (savesAfter - savesBefore);
@@ -590,16 +590,15 @@ public sealed partial class WorldPopulation {
 
     // One body's move, the same for every body a tick steps (WorldBody.Advance). A forked partition's body reports
     // through the partition's log and steps outside the kit transaction; any other steps inside it, with the body's
-    // passes open on the contact set. Answers whether the step's engage edge fired.
-    private bool MoveBody(KitPartition partition, WorldBody body, int index, ulong tick, ulong stepTicks, ulong sleepAfterTicks, ulong contactFieldVersion, int? engageProbeOrdinal) {
+    // passes open on the contact set.
+    private void MoveBody(KitPartition partition, WorldBody body, int index, ulong tick, ulong stepTicks, ulong sleepAfterTicks, ulong contactFieldVersion) {
         var targets = ReadEffectTargets(entry: m_entries[index], selfIndex: index, self: body.FixedPosition);
-        bool engaged;
 
         body.BindStepLog(log: (partition.Forked ? partition.Log : null));
         MovingBody = body;
         try {
             using (partition.Forked ? default : HoldPasses(index: index)) {
-                engaged = body.Advance(contactFieldVersion: contactFieldVersion, effectTargets: targets, engageProbeOrdinal: engageProbeOrdinal, entityIndex: index, outputs: partition.Outputs,
+                body.Advance(contactFieldVersion: contactFieldVersion, effectTargets: targets, entityIndex: index, outputs: partition.Outputs,
                     scratch: partition.Scratch, sleepAfterTicks: sleepAfterTicks, stepTicks: stepTicks, tick: tick, transactional: !partition.Forked);
             }
         } finally {
@@ -607,6 +606,5 @@ public sealed partial class WorldPopulation {
             body.BindStepLog(log: null);
         }
         RecordFlockMotion(body: body, work: partition.Work);
-        return engaged;
     }
 }

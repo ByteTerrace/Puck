@@ -54,6 +54,29 @@ public sealed partial class WorldBody {
 
     internal void BindStepLog(WorldBodyStepLog? log) => m_stepLog = log;
 
+    // The context button's probe for one tick (ArmEngageProbe) and the tick its rising edge last fired. Both are stamped
+    // with the tick they belong to, so a body nothing armed this tick probes nothing without a reset pass, and neither is
+    // part of the body's continuation: the tick that arms a probe reads its edge back.
+    private ulong m_engageProbeTick;
+    private int m_engageProbeOrdinal;
+    private ulong m_engagedTick;
+
+    /// <summary>Arms the context-sensitive button (the RPG A-button) for this body's step on one tick: the step tests the
+    /// channel for a rising edge against that tick's composed intent before any integration runs, and a fired edge
+    /// diverts the press from the body (<see cref="EngagedOn"/> reports it; the caller performs the engage). A local
+    /// seat's body and a remote peer's are armed alike, whichever pass steps them.</summary>
+    /// <param name="tick">The simulation tick the probe belongs to.</param>
+    /// <param name="ordinal">The body's channel ordinal to test.</param>
+    internal void ArmEngageProbe(ulong tick, int ordinal) {
+        m_engageProbeTick = tick;
+        m_engageProbeOrdinal = ordinal;
+    }
+    /// <summary>Reads whether the probe armed for a tick (<see cref="ArmEngageProbe"/>) fired its rising edge in that
+    /// tick's step.</summary>
+    /// <param name="tick">The simulation tick.</param>
+    /// <returns><see langword="true"/> when the armed channel crossed its threshold that tick.</returns>
+    internal bool EngagedOn(ulong tick) => ((tick != 0UL) && (m_engagedTick == tick));
+
     /// <summary>Advances the body by one exact host-owned simulation step from its single merged intent: a live tape
     /// segment if one is queued, otherwise the tick's submitted intent. The selected program chooses fixed domain
     /// operations while the host retains phase order and the contact point. The producer's observation is admitted
@@ -66,30 +89,28 @@ public sealed partial class WorldBody {
     /// and restores from if its sweep is refused (<see cref="StepScratch"/>).</param>
     /// <param name="outputs">Receives the step's effects, designations and generator firings.</param>
     /// <param name="transactional">Whether the step runs inside the input runtime's kit transaction.</param>
-    /// <param name="engageProbeOrdinal">The context-sensitive-button interception (the RPG A-button): a channel
-    /// ordinal to test for a rising edge against this same tick's composed intent, before any integration runs, or
-    /// <see langword="null"/> for no probe. A fired edge here only reports it; the caller performs the engage.</param>
     /// <param name="entityIndex">The source body's population index.</param>
     /// <param name="effectTargets">The pre-step entity target image.</param>
     /// <param name="sleepAfterTicks">The authored <c>bodies.sleepAfterSeconds</c> idle floor, in engine ticks, this body
     /// sleeps under once cleared with no motion and no incoming intent; 0 never sleeps.</param>
     /// <param name="contactFieldVersion">The population's current <see cref="WorldPopulation.ContactFieldVersion"/>,
     /// folded into this body's own idle bookkeeping so a contact-surface change under it is never mistaken for rest.</param>
-    /// <returns><see langword="true"/> when <paramref name="engageProbeOrdinal"/>'s rising edge fired this tick.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="stepTicks"/> is zero.</exception>
-    internal bool Advance(ulong tick, ulong stepTicks, StepScratch scratch, StepOutputs outputs, bool transactional, int? engageProbeOrdinal, int entityIndex, BodyEffectTargets effectTargets, ulong sleepAfterTicks, ulong contactFieldVersion) {
-        if (!TryBeginStep(engageProbeOrdinal: engageProbeOrdinal, entityIndex: entityIndex, outputs: outputs, scratch: scratch, start: out var start, stepTicks: stepTicks, tick: tick, transactional: transactional)) {
-            return false;
+    internal void Advance(ulong tick, ulong stepTicks, StepScratch scratch, StepOutputs outputs, bool transactional, int entityIndex, BodyEffectTargets effectTargets, ulong sleepAfterTicks, ulong contactFieldVersion) {
+        if (!TryBeginStep(entityIndex: entityIndex, outputs: outputs, scratch: scratch, start: out var start, stepTicks: stepTicks, tick: tick, transactional: transactional)) {
+            return;
         }
         MoveStep(effectTargets: effectTargets, entityIndex: entityIndex, outputs: outputs, start: ref start, stepTicks: stepTicks);
-        return EndStep(contactFieldVersion: contactFieldVersion, outputs: outputs, scratch: scratch, sleepAfterTicks: sleepAfterTicks, start: in start, stepTicks: stepTicks, tick: tick);
+        if (EndStep(contactFieldVersion: contactFieldVersion, outputs: outputs, scratch: scratch, sleepAfterTicks: sleepAfterTicks, start: in start, stepTicks: stepTicks, tick: tick)) {
+            m_engagedTick = tick;
+        }
     }
 
     // The step's first part: captures the body for a refusal, opens the kit transaction when transactional, and
     // resolves the merged intent. False for a body that takes no ordinary step this tick: one that cannot
     // (TakesOrdinaryStep), or one that could not when the tick's input pass ran, whose observation was therefore never
     // admitted.
-    private bool TryBeginStep(ulong tick, ulong stepTicks, StepScratch scratch, StepOutputs outputs, int? engageProbeOrdinal, int entityIndex, bool transactional, out StepStart start) {
+    private bool TryBeginStep(ulong tick, ulong stepTicks, StepScratch scratch, StepOutputs outputs, int entityIndex, bool transactional, out StepStart start) {
         ArgumentOutOfRangeException.ThrowIfZero(value: stepTicks);
         start = default;
         if (m_inputPassTick != tick) {
@@ -142,7 +163,9 @@ public sealed partial class WorldBody {
         // The SAME edge test ProcessLaneActions uses (bit crossing the ordinal's threshold, previous tick's bit clear),
         // computed ahead of integration so a fired edge can preempt it entirely rather than firing a bound action (a
         // jump) the same tick it engages.
-        start.EngageEdge = ((engageProbeOrdinal is { } probeOrdinal)
+        var probeOrdinal = m_engageProbeOrdinal;
+
+        start.EngageEdge = ((m_engageProbeTick == tick)
             && (intent[probeOrdinal] >= m_channelThresholds[probeOrdinal])
             && !Action.PreviousBit[probeOrdinal]);
         start.Intent = intent;

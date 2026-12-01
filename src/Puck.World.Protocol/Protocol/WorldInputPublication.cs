@@ -28,10 +28,26 @@ public static class WorldOwnedRecords {
 }
 /// <summary>One authoritative finite seat/session state cell.</summary>
 public readonly record struct WorldInputSeatState(string Family, string State);
-/// <summary>The authority's source decisions at an input epoch boundary. Source memory is immutable.</summary>
+/// <summary>The authority's source decisions at an input epoch boundary, and what the owner's control applications
+/// engage there, which a client playing the body from another machine binds its input by. Source memory is
+/// immutable.</summary>
+/// <param name="Owner">The input owner.</param>
+/// <param name="Body">The 0-based index of the body the owner drives.</param>
+/// <param name="Generation">The body slot's activation generation.</param>
+/// <param name="Revision">The owner's source-profile revision.</param>
+/// <param name="Epoch">The input epoch.</param>
+/// <param name="Mapping">The admitted input tuple's id.</param>
+/// <param name="Baseline">The channel image at the epoch boundary.</param>
+/// <param name="Sources">The authority's decision for each source.</param>
+/// <param name="Boundary">The switch that opened the epoch.</param>
+/// <param name="SeatStates">The owner's authored seat-mode states.</param>
+/// <param name="Engagement">The owner's engagement context state, one of <see cref="WorldContextFamilies"/>' engagement
+/// states: the context group a client binds the owner's input in.</param>
+/// <param name="DrivesDevice">Whether the owner drives a device (a screen's pad or a tabletop's rules), whose controls
+/// a client submits as pressed rather than rotated into the world.</param>
 public readonly record struct WorldInputPublication(Principal Owner, int Body, int Generation, uint Revision, ulong Epoch,
     ushort Mapping, PlayerIntent Baseline, ReadOnlyMemory<WorldInputSourceState> Sources, WorldInputSwitch Boundary,
-    ReadOnlyMemory<WorldInputSeatState> SeatStates) : IWorldOwnedRecord;
+    ReadOnlyMemory<WorldInputSeatState> SeatStates, string Engagement, bool DrivesDevice) : IWorldOwnedRecord;
 /// <summary>The last input the authority answered for one owner, taken or refused: what tells a client that an input it
 /// sent has had its answer, where an acknowledgement that a submission arrived does not. Disclosed only to its owner.</summary>
 /// <param name="Owner">The input owner.</param>

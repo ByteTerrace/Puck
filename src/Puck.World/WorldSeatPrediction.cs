@@ -149,7 +149,6 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     }
 
     private readonly Seat[] m_seats = [.. Enumerable.Range(start: 0, count: PlayerRoster.MaxSlots).Select(selector: static _ => new Seat())];
-    private readonly bool[] m_edges = new bool[WorldBodiesLimits.LocalSeatCount];
     // The state corrections each part took part in (WorldPopulation.PredictedBodyPartName), then those whose engine tick
     // differed; and the parts a replay check holds the path's tip in while it replays.
     private readonly long[] m_partCorrections = new long[WorldPopulation.PredictedBodyPartCount + 1];
@@ -686,11 +685,8 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             }
             applied = taken;
 
-            m_edges.AsSpan().Clear();
             population.StepBodies(
                 definition: source,
-                engageEdges: m_edges,
-                engageProbeOrdinals: [],
                 regionResistance: seat.Resistance,
                 stepStartEngineTick: engineTick,
                 stepTicks: stepTicks,

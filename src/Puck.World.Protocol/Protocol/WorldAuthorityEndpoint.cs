@@ -152,7 +152,8 @@ public sealed class WorldAuthorityEndpoint : IDisposable {
     public WorldStateMirror FollowState() => m_mirror.FollowState();
     /// <summary>Returns whether this authority holds body <paramref name="index"/>'s participant captured on a device
     /// (a machine screen or a tabletop), whose controls are the seat's own rather than camera-relative movement. An
-    /// authority constructed without the read (a remote one) answers <see langword="false"/>.</summary>
+    /// authority constructed without the read (a remote one) answers <see langword="false"/>; its client reads what it
+    /// published with the body's input instead (<see cref="WorldInputPublication.DrivesDevice"/>).</summary>
     /// <param name="index">The 0-based body index a seat's submission drives.</param>
     /// <returns><see langword="true"/> when the participant drives a device.</returns>
     public bool DrivesDevice(int index) => (m_drivesDevice?.Invoke(arg: index) ?? false);

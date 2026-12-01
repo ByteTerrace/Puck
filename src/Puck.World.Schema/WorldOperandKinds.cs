@@ -264,8 +264,8 @@ public enum PointerFacet : byte {
 /// data.</summary>
 public sealed class PointerOperand : WorldOperandFact {
     /// <summary>The <see cref="Seat"/> value that reads every participant allowed to point at the surface: the first
-    /// local seat, then the first live session by ordinal, that holds <c>Control</c> over the surface's subject and whose
-    /// ray lands on it.</summary>
+    /// human-occupied body by index (the local seats, then admitted remote peers), then the first live session by
+    /// ordinal, that holds <c>Control</c> over the surface's subject and whose ray lands on it.</summary>
     public const int AnyParticipant = -1;
 
     /// <summary>Initializes a new instance of the <see cref="PointerOperand"/> class.</summary>
@@ -442,41 +442,44 @@ public sealed class BoardCellOfOperand : WorldOperandFact {
 }
 /// <summary>What a <see cref="BoardSeatOperand"/> read reports of one seat at an engageable tabletop.</summary>
 public enum BoardSeatFacet : byte {
-    /// <summary><c>1</c> while the seat's control applications name the tabletop's placement, <c>0</c> otherwise.</summary>
+    /// <summary><c>1</c> while the player's control applications name the tabletop's placement, <c>0</c> otherwise.</summary>
     Engaged,
-    /// <summary>The cell the seat's pointer ray meets on the playing surface (<see cref="WorldTabletopFrame.TryPointerCell"/>),
+    /// <summary>The cell the player's pointer ray meets on the playing surface (<see cref="WorldTabletopFrame.TryPointerCell"/>),
     /// or <c>-1</c> for no ray or a ray off the board.</summary>
     Pointer,
-    /// <summary>The side of the board the seat plays from, the edge of the authored chair nearest its body
-    /// (<see cref="WorldTabletopFrame.SeatSide"/>), 0 through 3, or <c>-1</c> for no live body.</summary>
+    /// <summary>The side of the board the player plays from: the chair it holds, or before it sits the edge of the
+    /// authored chair nearest its body (<see cref="WorldTabletopFrame.SeatSide"/>), 0 through 3, or <c>-1</c> for no
+    /// live body.</summary>
     Side,
 }
-/// <summary>One seat at an engageable tabletop (<c>$board:engaged|pointer|side:&lt;row&gt;:&lt;seat&gt;</c>): whether it
-/// sits at the board, the cell it points at, or the side it plays from — the reads a world's own rules turn a seat's
-/// input into play with. Every value derives in fixed point from the document, the seat's application set, its
-/// body's position and its pointer ray.</summary>
+/// <summary>One player at an engageable tabletop (<c>$board:engaged|pointer|side:&lt;row&gt;:&lt;seat&gt;|&lt;bodyRef&gt;</c>):
+/// whether it sits at the board, the cell it points at, or the side it plays from — the reads a world's own rules turn
+/// a player's input into play with. The player is a body, named by a local seat's number or any body reference, a
+/// chair's holder (<see cref="CompiledBodyRefKind.Chair"/>) among them, and is read through the identity that occupies
+/// that body, a local seat's or a remote peer's alike. Every value derives in fixed point from the document, that
+/// identity's application set, the body's position and its pointer ray.</summary>
 public sealed class BoardSeatOperand : WorldOperandFact {
     /// <summary>Initializes a new instance of the <see cref="BoardSeatOperand"/> class.</summary>
     /// <param name="row">The board row the read names.</param>
     /// <param name="placementId">The id of the placement whose board facet carries the row's topology and an
     /// engagement.</param>
-    /// <param name="seat">The zero-based local seat.</param>
+    /// <param name="body">The body that plays.</param>
     /// <param name="facet">The facet the read reports.</param>
-    public BoardSeatOperand(string row, string placementId, int seat, BoardSeatFacet facet) : base(CellKind.Int) {
+    public BoardSeatOperand(string row, string placementId, CompiledBodyRef body, BoardSeatFacet facet) : base(CellKind.Int) {
         Row = row;
         PlacementId = placementId;
-        Seat = seat;
+        Body = body;
         Facet = facet;
     }
 
+    /// <summary>Gets the body that plays.</summary>
+    public CompiledBodyRef Body { get; }
     /// <summary>Gets the facet the read reports.</summary>
     public BoardSeatFacet Facet { get; }
     /// <summary>Gets the id of the placement carrying the tabletop.</summary>
     public string PlacementId { get; }
     /// <summary>Gets the board row the read names.</summary>
     public string Row { get; }
-    /// <summary>Gets the zero-based local seat.</summary>
-    public int Seat { get; }
 }
 /// <summary>A <c>$pair:&lt;bodyRefA&gt;:&lt;bodyRefB&gt;</c> cell key, resolved from the two bodies' indices at evaluation.</summary>
 public sealed class PairKeyFact {

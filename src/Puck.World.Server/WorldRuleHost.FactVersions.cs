@@ -291,16 +291,18 @@ public sealed partial class WorldRuleHost {
 
         switch (payload) {
             // A channel read for the body a sweep binds to $each moves by that body (DeriveChannels). Any other
-            // dynamic reference resolves through state and stays volatile.
+            // reference that resolves through state stays volatile.
             case ChannelOperand channel when TryBodyScope(body: channel.Body, scope: out var channelScope) && (channelScope == FactRead.EachBody):
                 WatchChannel(ordinal: channel.ChannelOrdinal);
                 facts.Add(item: new FactRead(Body: FactRead.EachBody, Source: ChannelSource));
 
                 return true;
-            case ChannelOperand { Body.Kind: not CompiledBodyRefKind.Literal }:
+            case ChannelOperand { Body.Kind: not (CompiledBodyRefKind.Literal or CompiledBodyRefKind.Chair) }:
+            case BoardSeatOperand { Body.Kind: not (CompiledBodyRefKind.Literal or CompiledBodyRefKind.Chair) }:
                 return false;
-            // A seat's channel, its pointer and its place at a board are read for a literal seat: from the image and
-            // ray its body integrated, its application set and its body's position, each versioned by its value.
+            // A player's channel, its pointer and its place at a board are read for a literal seat or a chair's holder:
+            // from the image and ray its body integrated, its identity's application set (the grant table, which also
+            // names the chair's holder) and its body's position, each versioned by its value.
             case ChannelOperand or PointerOperand or BoardSeatOperand:
                 facts.Add(item: new FactRead(Body: WatchValue(fact: bodyOperand, readsInput: true, spelling: bodyOperand.Describe), Source: ValueSource));
 

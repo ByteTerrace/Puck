@@ -74,10 +74,15 @@ public enum CompiledBodyRefKind : byte {
     Binding,
     /// <summary>The body inhabiting a declared placement, or the placement the enclosing <c>forEach</c> key names.</summary>
     Placement,
+    /// <summary>The holder of a tabletop's chair (<c>chair:&lt;boardRow&gt;:&lt;side&gt;</c>): the body whose occupant's
+    /// control application holds that chair's port, a local seat's or a remote peer's alike, or none while it stands
+    /// empty.</summary>
+    Chair,
 }
 /// <summary>One compiled body reference.</summary>
 /// <param name="Kind">How the reference resolves.</param>
-/// <param name="Index">The literal index, the <see cref="BoundKey"/> for a binding, or the placement ordinal.</param>
+/// <param name="Index">The literal index, the <see cref="BoundKey"/> for a binding, the placement ordinal, or a chair's
+/// ordinal (<see cref="WorldTabletopFrame.ChairOrdinal"/>).</param>
 /// <param name="Row">The keyed row for an argmax/argmin or cell read.</param>
 /// <param name="Key">The cell key for a cell read.</param>
 /// <param name="Handle">The compiled handle of <paramref name="Row"/>.</param>

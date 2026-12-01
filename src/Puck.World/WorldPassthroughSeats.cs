@@ -12,15 +12,7 @@ namespace Puck.World;
 /// <param name="link">The link the dissolve is submitted through.</param>
 internal sealed class WorldPassthroughSeats(WorldClient client, PlayerRoster roster, IServerLink link) : IWorldPassthroughSeats {
     /// <inheritdoc/>
-    public WorldScreenPadPointer? PadPointerOf(int screen) {
-        foreach (var row in client.Definition.Screens) {
-            if (row.Index == screen) {
-                return row.Route.PadPointer;
-            }
-        }
-
-        return null;
-    }
+    public WorldScreenPadPointer? PadPointerOf(int screen) => WorldScreen.Find(index: screen, screens: client.Definition.Screens)?.Route.PadPointer;
     /// <inheritdoc/>
     public void Leave(int slot) {
         var principal = roster.PrincipalOf(slot: slot);

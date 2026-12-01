@@ -6355,9 +6355,13 @@ the model.
   `inputChannel(owner, each)` read. Count the idle cost first.
 - [medium] Authored seat-mode possession applies only to local seats.
   `WorldInputRuntime.TrySetPossession` checks the local seat identity before
-  resolving its assigned placement. Federated peer and session input owners
-  need assignments resolved through their admitted identity and route, with
-  the same authority checks.
+  resolving its assigned placement (`PlacementFor(principal.Index)`, a local
+  seat's number). Federated peer and session input owners need assignments
+  resolved through their admitted identity and route, with the same authority
+  checks. The rest of a remote seat's play at a tabletop already matches a
+  local seat's: the context button's probe, the chair reads (`chair:` body
+  references) and the engagement context its client binds in
+  (`WorldInputPublication.Engagement`).
 
 
 - [medium] A seat's intent depends on presentation frames when its view is

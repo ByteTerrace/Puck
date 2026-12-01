@@ -1399,7 +1399,8 @@ public static class WorldBootComposition {
                 grants: server.Grants,
                 anchor: anchor,
                 activeLayout: composer.ActiveLayoutName,
-                screens: server.Definition.Screens
+                screens: server.Definition.Screens,
+                client: client
             );
             haptics.Tick(tick: client.Tick);
             keyLights.Tick();

@@ -577,10 +577,7 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         m_reconcileRemovals.Clear();
 
         foreach (var index in m_slots.Keys) {
-            if (RowOf(
-                rows: screens,
-                screen: index
-            ) is null) {
+            if (WorldScreen.Find(index: index, screens: screens) is null) {
                 m_reconcileRemovals.Add(item: index);
             }
         }

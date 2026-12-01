@@ -311,7 +311,7 @@ author would otherwise paste once per element:
 ```puck
 freecellEmptyCells[$each] = sum(range(0, 4), k => count($"freecellPile{k}Of"[$each]) == 0)
 shapeLegal = any([N, S, E, W], ray => match(chessRayEmpty, lastLegal, ray, cell)[move.to] == move.from)
-local near = first(range(1, seats + 1), s => seatAtSide(cells, s, 0), 0)
+local held = first(range(1, seats + 1), s => board(engaged, cells, s) == 1, 0)
 ```
 
 | Fold | Written out as |

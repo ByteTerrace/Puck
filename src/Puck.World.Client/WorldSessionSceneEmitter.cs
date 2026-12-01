@@ -236,13 +236,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private WorldScreenSource.Text? TextAt(int screen) {
         FollowText();
 
-        for (var index = 0; (index < m_textRows.Count); index++) {
-            if (m_textRows[index].Index == screen) {
-                return (m_textRows[index].Source as WorldScreenSource.Text);
-            }
-        }
-
-        return null;
+        return (WorldScreen.Find(index: screen, screens: m_textRows)?.Source as WorldScreenSource.Text);
     }
     // Follows the destination's delivered definition: its text rows and its font catalog, which every decal rebakes
     // against. A catalog that does not resolve leaves the text blank and says why (TextFault), never stopping the frame.

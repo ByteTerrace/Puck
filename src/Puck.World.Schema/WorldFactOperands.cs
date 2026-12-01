@@ -8,9 +8,10 @@ using WriteKey = Puck.State.Rules.WriteKey;
 namespace Puck.World;
 
 /// <summary>A body a world fact addresses, by ordinal: a literal index, a bound participant, a cell whose value is
-/// the index, the extremum of a keyed row, or a placement's inhabitant.</summary>
+/// the index, the extremum of a keyed row, a placement's inhabitant, or a tabletop chair's holder.</summary>
 /// <param name="Kind">How the reference resolves.</param>
-/// <param name="Index">The literal index, the bound key's ordinal, or the placement ordinal.</param>
+/// <param name="Index">The literal index, the bound key's ordinal, the placement ordinal, or a chair's ordinal
+/// (<see cref="WorldTabletopFrame.ChairOrdinal"/>).</param>
 /// <param name="RowOrdinal">The catalog ordinal of the row a cell or extremum reference reads, or <c>-1</c>.</param>
 /// <param name="Key">The interned cell key a cell reference reads, or the invalid default.</param>
 /// <param name="PlacementOrdinals">The placement ordinal per cell of the enclosing rule's <c>forEach</c> row, for a

@@ -56,8 +56,35 @@ public sealed partial class WorldEngagement {
             target: GrantSubject.Placement(id: placementId)
         ));
     }
-    /// <summary>Lists who sits where at a tabletop, the one walk of its holders: <see cref="TryFreeChair"/> and the
-    /// console read-back both read it.</summary>
+    /// <summary>Reads who holds one chair (<see cref="WorldTabletopFrame.ChairOrdinal"/>): the body whose occupant's
+    /// control application holds the chair's port, a local seat's or a remote peer's alike, through the same walk as
+    /// <see cref="Occupants"/>.</summary>
+    /// <param name="chair">The chair's ordinal.</param>
+    /// <returns>The holder's 0-based body index, or -1 while the chair stands empty or names no placement.</returns>
+    public int ChairHolder(int chair) {
+        var (ordinal, side) = WorldTabletopFrame.OfChairOrdinal(chair: chair);
+        var placements = m_definition().Placements;
+        var holder = -1;
+
+        if (((uint)ordinal) >= ((uint)placements.Count)) {
+            return holder;
+        }
+
+        m_chairScratch.Clear();
+        Occupants(placementId: placements[ordinal].Id, into: m_chairScratch);
+        foreach (var (heldSide, occupant) in m_chairScratch) {
+            if (heldSide == side) {
+                holder = occupant;
+
+                break;
+            }
+        }
+        m_chairScratch.Clear();
+
+        return holder;
+    }
+    /// <summary>Lists who sits where at a tabletop, the one walk of its holders: <see cref="TryFreeChair"/>,
+    /// <see cref="ChairHolder"/> and the console read-back read it.</summary>
     /// <param name="placementId">The tabletop placement's id.</param>
     /// <param name="into">The empty list each held chair's side and its occupant's 0-based body index are added to, in
     /// side order.</param>

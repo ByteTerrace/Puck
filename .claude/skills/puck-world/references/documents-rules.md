@@ -63,7 +63,9 @@ value at every read/firing (effect `key`/`fromKey`, `compareState`
 body-reference token `cell:<row>:<key>` does the same inside
 `$distance:`/`$los:`/`$nearest:`; `placement:<id>` and (over a forEach row
 keyed by placement ids) `placement:$each` name the body inhabiting a
-placement. `$zone:<ordered-zone>:first|last` resolves an endpoint's original
+placement, and `chair:<boardRow>:<side>` the body holding a tabletop's chair (a
+local seat or a remote peer, or none while it stands empty), which `channel` and
+`board(engaged|pointer|side, …)` read a chair's player through. `$zone:<ordered-zone>:first|last` resolves an endpoint's original
 string key from the arena, including an uncommitted transfer inside the
 current journal scope. An empty zone's
 endpoint names no cell: a `compareState` over it never holds (not even

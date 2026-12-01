@@ -939,24 +939,15 @@ public sealed partial class WorldPopulation {
     /// <param name="tick">The explicit simulation tick.</param>
     /// <param name="stepTicks">The exact engine ticks this step advances.</param>
     /// <param name="stepStartEngineTick">The inclusive engine-time boundary at which this authority step begins.</param>
-    /// <param name="engageProbeOrdinals">Per-slot channel ordinal to probe for the context-sensitive-button rising
-    /// edge, sentinel <c>-1</c> for "no probe", or empty for none
-    /// at all — the path a world without route input takes.</param>
-    /// <param name="engageEdges">Receives, per slot, whether that slot's probe ordinal fired a rising edge this tick
-    /// (the caller — <see cref="Puck.World.Server.WorldServer.Step"/> — routes each into
-    /// <see cref="Puck.World.Server.WorldEngagement.Compose"/>). Every entry is written for an active slot; an inactive
-    /// slot is left at the caller's own default (callers pass a freshly zeroed span).</param>
-    public void AdvanceSeats(ulong tick, ulong stepTicks, ulong stepStartEngineTick, ReadOnlySpan<int> engageProbeOrdinals, Span<bool> engageEdges) {
+    public void AdvanceSeats(ulong tick, ulong stepTicks, ulong stepStartEngineTick) {
         for (var slot = 0; (slot < LocalSeatCount); slot++) {
             if (m_entries[slot] is { Active: true, Body: { } body } entry) {
                 EnsureFieldInputs(body: body, index: slot);
                 if (!body.TryBeginOrdinaryAdvance(stepStartEngineTick: stepStartEngineTick)) {
-                    engageEdges[slot] = false;
                     continue;
                 }
                 var localTicks = body.MotionStepTicks(stepTicks);
                 if (localTicks == 0) {
-                    engageEdges[slot] = false;
                     continue;
                 }
                 using (Puck.Hosting.HostFrameWork.Measure(Puck.Hosting.HostFrameWorkPart.TickProducers)) {
@@ -966,13 +957,8 @@ public sealed partial class WorldPopulation {
                     body.AdmitProducerObservation(entityIndex: slot, tick: tick);
                 }
 
-                var probe = ((!engageProbeOrdinals.IsEmpty && (engageProbeOrdinals[slot] >= 0))
-                    ? engageProbeOrdinals[slot]
-                    : (int?)null
-                );
-
                 // A seat never sleeps: it passes no idle floor.
-                engageEdges[slot] = MoveBody(body: body, contactFieldVersion: 0UL, engageProbeOrdinal: probe, index: slot, partition: SerialKit, sleepAfterTicks: 0UL, stepTicks: localTicks, tick: tick);
+                MoveBody(body: body, contactFieldVersion: 0UL, index: slot, partition: SerialKit, sleepAfterTicks: 0UL, stepTicks: localTicks, tick: tick);
             }
         }
     }
@@ -1089,18 +1075,16 @@ public sealed partial class WorldPopulation {
     /// <param name="stepStartEngineTick">The engine-time boundary at the start of the sub-step.</param>
     /// <param name="regionResistance">The travel resistance of each field region this tick, by region index
     /// (<see cref="SampleFieldInputs"/>).</param>
-    /// <param name="engageProbeOrdinals">The seats' engage probe ordinals (<see cref="AdvanceSeats"/>).</param>
-    /// <param name="engageEdges">Receives the seats' engage edges (<see cref="AdvanceSeats"/>).</param>
     /// <param name="jobs">The pool the kit partitions fork across, or <see langword="null"/> to run them on the calling
     /// thread; the result is the same either way.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="stepTicks"/> is zero.</exception>
     /// <exception cref="ArgumentException"><paramref name="regionResistance"/> does not hold one value per field
     /// region.</exception>
-    public void StepBodies(WorldDefinition definition, ulong tick, ulong stepTicks, ulong stepStartEngineTick, ReadOnlySpan<FixedQ4816> regionResistance, ReadOnlySpan<int> engageProbeOrdinals, Span<bool> engageEdges, Puck.Hosting.Jobs.JobPool? jobs = null) {
+    public void StepBodies(WorldDefinition definition, ulong tick, ulong stepTicks, ulong stepStartEngineTick, ReadOnlySpan<FixedQ4816> regionResistance, Puck.Hosting.Jobs.JobPool? jobs = null) {
         PrepareCarriedBodies();
         SampleFieldInputs(regionResistance: regionResistance);
         AdvanceSimulated(definition: definition, jobs: jobs, stepStartEngineTick: stepStartEngineTick, stepTicks: stepTicks, tick: tick);
-        AdvanceSeats(engageEdges: engageEdges, engageProbeOrdinals: engageProbeOrdinals, stepStartEngineTick: stepStartEngineTick, stepTicks: stepTicks, tick: tick);
+        AdvanceSeats(stepStartEngineTick: stepStartEngineTick, stepTicks: stepTicks, tick: tick);
         ResolveTethers();
         UpdateCarriedBodies();
         using (Puck.Hosting.HostFrameWork.Measure(Puck.Hosting.HostFrameWorkPart.TickContact)) { ResolveDynamicContacts(); }
