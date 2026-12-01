@@ -238,7 +238,9 @@ public sealed unsafe class VulkanDeviceCommands {
     /// in.</param>
     /// <param name="rayQueryEnabled">Whether the device was created with ray queries; <see cref="Rays"/> resolves only
     /// then.</param>
-    public VulkanDeviceCommands(nint deviceHandle, VulkanProcResolver procedures, GpuDeviceMemoryWork? memory = null, bool deviceFaultEnabled = false, bool checkpointsEnabled = false, bool drawIndirectCountEnabled = false, bool multiDrawIndirectEnabled = false, VulkanDeviceAddressBindings? addressBindings = null, bool rayQueryEnabled = false) {
+    /// <param name="memoryPriorityEnabled">Whether the device was created with <c>VK_EXT_memory_priority</c> and its
+    /// <c>memoryPriority</c> feature; <see cref="MemoryPriorityEnabled"/> reads it.</param>
+    public VulkanDeviceCommands(nint deviceHandle, VulkanProcResolver procedures, GpuDeviceMemoryWork? memory = null, bool deviceFaultEnabled = false, bool checkpointsEnabled = false, bool drawIndirectCountEnabled = false, bool multiDrawIndirectEnabled = false, VulkanDeviceAddressBindings? addressBindings = null, bool rayQueryEnabled = false, bool memoryPriorityEnabled = false) {
         ArgumentNullException.ThrowIfNull(argument: procedures);
 
         VulkanArgument.RequireHandle(
@@ -255,6 +257,7 @@ public sealed unsafe class VulkanDeviceCommands {
         Timestamps = new VulkanTimestampCommands(deviceHandle: deviceHandle, procedures: procedures);
         Rays = (rayQueryEnabled ? new VulkanRayCommands(deviceHandle: deviceHandle, procedures: procedures) : null);
         Memory = memory;
+        MemoryPriorityEnabled = memoryPriorityEnabled;
         AcquireNextImageKhr = ((delegate* unmanaged[Cdecl]<nint, nint, ulong, nint, nint, out uint, VkResult>)procedures.ResolveOptionalDeviceProc(
             deviceHandle: deviceHandle,
             functionName: "vkAcquireNextImageKHR"u8
@@ -639,6 +642,9 @@ public sealed unsafe class VulkanDeviceCommands {
     /// <summary>Gets the device's memory counts this table's allocations and frees join, device-local and host-visible
     /// alike, or <see langword="null"/> when it counts none.</summary>
     public GpuDeviceMemoryWork? Memory { get; }
+    /// <summary>Gets whether the device was created with <c>VK_EXT_memory_priority</c>, so an allocation chains the priority
+    /// its owner was marked with (<see cref="GpuDeviceMemoryWork.Priorities"/>).</summary>
+    public bool MemoryPriorityEnabled { get; }
     /// <summary>Gets whether the device has been destroyed (<see cref="MarkDestroyed"/>), after which a destroy through
     /// this table calls nothing: a resource its owner releases late, after a device loss tore the device down, no longer
     /// names a live device.</summary>

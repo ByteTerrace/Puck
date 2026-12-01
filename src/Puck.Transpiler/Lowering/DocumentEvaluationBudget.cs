@@ -57,8 +57,8 @@ public sealed class DocumentEvaluationBudget {
     /// <param name="value">The borrowed value.</param>
     /// <param name="span">The expression requesting a copy.</param>
     /// <returns>An independently owned JSON value.</returns>
-    /// <remarks>One walk charges, copies and carries each string's <see cref="NoteWrittenBeside"/> record, visiting the
-    /// nodes in the order <see cref="Adopt"/> charges them, so a refusal names the same node either way.</remarks>
+    /// <remarks>One walk charges, copies and carries each string's <see cref="NoteWrittenBeside"/> record, charging each
+    /// node as <see cref="Measure"/> counts it, so a value costs the same and is refused alike either way.</remarks>
     public JsonNode? Copy(JsonNode? value, SourceSpan span) => CopyCharged(
         depth: 0,
         node: value,
@@ -101,15 +101,73 @@ public sealed class DocumentEvaluationBudget {
     /// <remarks>A value reaches output either way at the same cost to the budget, so whether it had to be copied
     /// never changes what a compilation is allowed to produce.</remarks>
     public JsonNode? Adopt(JsonNode? value, SourceSpan span) {
-        Charge(
-            depth: 0,
-            node: value,
+        Spend(
+            charge: Measure(value: value),
             span: span
         );
         return value;
     }
+    /// <summary>Returns what taking <paramref name="value"/> into output charges (<see cref="Adopt"/>), without charging
+    /// it: one unit a node, and a unit a character of every member name and string. A value derived once and placed in
+    /// many compilations is measured once, and each compilation spends the measure
+    /// (<see cref="Spend(DocumentCharge, SourceSpan)"/>) rather than walking the value again.</summary>
+    /// <param name="value">The value; it is read, and nothing beneath a level at <see cref="DepthLimit"/> is.</param>
+    /// <returns>The charge.</returns>
+    public static DocumentCharge Measure(JsonNode? value) {
+        var work = 0L;
+        var depth = MeasureNode(depth: 0, node: value, work: ref work);
 
-    // Charges one node before anything beneath it: the order Charge and CopyCharged share.
+        return new DocumentCharge(Depth: depth, Work: work);
+    }
+    /// <summary>Charges what placing a measured value costs (<see cref="Measure"/>), as <see cref="Adopt"/> charges the
+    /// value itself.</summary>
+    /// <param name="charge">The measure.</param>
+    /// <param name="span">The expression that places the value.</param>
+    /// <exception cref="DocumentEvaluationException">The value nests <see cref="DepthLimit"/> levels or deeper, or its
+    /// work exceeds what the compilation has left.</exception>
+    public void Spend(DocumentCharge charge, SourceSpan span) {
+        if (charge.Depth >= DepthLimit) {
+            throw new DocumentEvaluationException(
+                "Generated JSON exceeds 64 levels of nesting.",
+                span
+            );
+        }
+        Spend(
+            count: charge.Work,
+            span: span
+        );
+    }
+    // A node's work and everything beneath it, added to `work`; returns the deepest level reached, descending no level at
+    // the limit, since such a value is refused whatever lies under it.
+    private static int MeasureNode(JsonNode? node, int depth, ref long work) {
+        work += 1;
+        if (depth >= DepthLimit) {
+            return depth;
+        }
+        var deepest = depth;
+
+        switch (node) {
+            case JsonArray array:
+                for (var index = 0; (index < array.Count); index++) {
+                    deepest = Math.Max(val1: deepest, val2: MeasureNode(depth: (depth + 1), node: array[index], work: ref work));
+                }
+                break;
+            case JsonObject obj:
+                for (var index = 0; (index < obj.Count); index++) {
+                    var pair = obj.GetAt(index: index);
+
+                    work += pair.Key.Length;
+                    deepest = Math.Max(val1: deepest, val2: MeasureNode(depth: (depth + 1), node: pair.Value, work: ref work));
+                }
+                break;
+            case JsonValue scalar:
+                work += TextLength(scalar: scalar);
+                break;
+        }
+        return deepest;
+    }
+
+    // Charges one node before anything beneath it, as Measure counts it.
     private void ChargeNode(int depth, SourceSpan span) {
         if (depth >= DepthLimit) {
             throw new DocumentEvaluationException(
@@ -122,49 +180,16 @@ public sealed class DocumentEvaluationBudget {
             span: span
         );
     }
-    private void Charge(JsonNode? node, int depth, SourceSpan span) {
-        ChargeNode(depth: depth, span: span);
-        switch (node) {
-            case JsonArray array:
-                for (var index = 0; (index < array.Count); index++) {
-                    Charge(
-                        depth: (depth + 1),
-                        node: array[index],
-                        span: span
-                    );
-                }
-                break;
-            case JsonObject obj:
-                for (var index = 0; (index < obj.Count); index++) {
-                    var pair = obj.GetAt(index: index);
-
-                    Spend(
-                        count: pair.Key.Length,
-                        span: span
-                    );
-                    Charge(
-                        depth: (depth + 1),
-                        node: pair.Value,
-                        span: span
-                    );
-                }
-                break;
-            case JsonValue scalar:
-                ChargeText(scalar: scalar, span: span);
-                break;
-        }
-    }
-    // Asking a number for text boxes it, so only a value that is text is asked.
-    private void ChargeText(JsonValue scalar, SourceSpan span) {
-        if ((scalar.GetValueKind() == JsonValueKind.String) && scalar.TryGetValue<string>(value: out var text)) {
-            Spend(
-                count: text.Length,
-                span: span
-            );
-        }
-    }
-    // Charge and copy in one walk: each node is charged before it is copied and before anything beneath it, so the
-    // charges and any refusal fall exactly where Charge's would.
+    private void ChargeText(JsonValue scalar, SourceSpan span) => Spend(
+        count: TextLength(scalar: scalar),
+        span: span
+    );
+    // A string's length, and zero for any other scalar: asking a number for text boxes it, so only a value that is
+    // text is asked.
+    private static int TextLength(JsonValue scalar) => (((scalar.GetValueKind() == JsonValueKind.String) && scalar.TryGetValue<string>(value: out var text))
+        ? text.Length
+        : 0);
+    // Charge and copy in one walk: each node is charged before it is copied and before anything beneath it.
     private JsonNode? CopyCharged(JsonNode? node, int depth, SourceSpan span) {
         ChargeNode(depth: depth, span: span);
         switch (node) {
@@ -312,6 +337,11 @@ public sealed class DocumentEvaluationBudget {
         public void Dispose() => m_budget.m_depth = m_outer;
     }
 }
+/// <summary>What placing one value in a compilation's output charges its budget
+/// (<see cref="DocumentEvaluationBudget.Measure"/>).</summary>
+/// <param name="Work">The work units: one a node, and one a character of every member name and string.</param>
+/// <param name="Depth">The deepest level the value nests to, its own level being zero.</param>
+public readonly record struct DocumentCharge(long Work, int Depth);
 /// <summary>The refusal a read of a <see cref="DocumentScope.BindRefused"/> binding's value reports.</summary>
 /// <param name="Code">The diagnostic code.</param>
 /// <param name="Message">The refusal, naming the spellings that do read.</param>

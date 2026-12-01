@@ -143,14 +143,10 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
     /// <param name="work">The ledger to count into.</param>
     /// <returns>The scope that ends the attribution.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="work"/> is <see langword="null"/>.</exception>
-    public static Scope Attribute(WorldProjectionWork work) {
+    public static Puck.Abstractions.AmbientScope<WorldProjectionWork?> Attribute(WorldProjectionWork work) {
         ArgumentNullException.ThrowIfNull(argument: work);
 
-        var previous = Attributed.Value;
-
-        Attributed.Value = work;
-
-        return new Scope(previous: previous);
+        return Puck.Abstractions.AmbientScope<WorldProjectionWork?>.Enter(slot: Attributed, value: work);
     }
     /// <summary>Adds <paramref name="amount"/> units of <paramref name="kind"/> into <see cref="Current"/>.</summary>
     /// <param name="kind">One of this ledger's kinds.</param>
@@ -162,19 +158,6 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
             amount: amount,
             kind: kind
         );
-
-    /// <summary>Ends an <see cref="Attribute"/> when disposed.</summary>
-    public readonly struct Scope : IDisposable {
-        private readonly WorldProjectionWork? m_previous;
-
-        internal Scope(WorldProjectionWork? previous) {
-            m_previous = previous;
-        }
-
-        /// <summary>Restores the ledger the flow counted into before the attribution.</summary>
-        public void Dispose() =>
-            Attributed.Value = m_previous;
-    }
 
     // The process ledger sizes itself from Kinds, so it is built only once every kind exists.
     private static class Shared {

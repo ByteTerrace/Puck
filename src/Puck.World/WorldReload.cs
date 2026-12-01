@@ -29,6 +29,11 @@ namespace Puck.World;
 /// <param name="iterations">The edit-loop clock each reload begins a loop on.</param>
 internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerbEchoes echoes, WorldDefinitionSource definitionSource, WorldMachineCatalog machineCatalog, WorldSourceWatch sourceWatch, WorldIterationClock iterations) {
     private const string Verb = "world.reload";
+    // Every reload's reads through the compile input door, counted in the boot ledger as they are made.
+    private static readonly CompileReadMeter ReloadReads = new(
+        countContent: static () => WorldBootWork.Count(kind: WorldBootWork.CompileContentReads),
+        countStamp: static () => WorldBootWork.Count(kind: WorldBootWork.CompileStampReads)
+    );
 
     // Each running row's door, made the first time a reload reaches the row and dropped once the row retires; pump only.
     private readonly Dictionary<WorldInstance, WorldReloadDoor> m_doors = new(comparer: ReferenceEqualityComparer.Instance);
@@ -255,8 +260,9 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
         string reason;
         bool loadedSource;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var stamps = CompileInputs.StampReads;
-        var contents = CompileInputs.ContentReads;
+        // What proving the sources and held compositions cost, counted as this flow reads through the one read door,
+        // so a read the source watch makes meanwhile on another thread is not this reload's.
+        using var metered = CompileInputs.Measure(meter: ReloadReads);
         // The compile and the load ask about the same files: one pass reads each once.
         using var pass = CompileInputs.Pass();
         long compiled;
@@ -272,10 +278,6 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
                 loadedSource = Load(loaded: out loaded, contentHash: out contentHash, reason: out reason);
             }
         }
-        // What proving the sources and held compositions cost, through the one read door. Its counters are
-        // process-wide, so a read another thread makes meanwhile counts here too.
-        WorldBootWork.Count(amount: (CompileInputs.StampReads - stamps), kind: WorldBootWork.CompileStampReads);
-        WorldBootWork.Count(amount: (CompileInputs.ContentReads - contents), kind: WorldBootWork.CompileContentReads);
         if (!loadedSource) { return new WorldSourceRead(ContentHash: string.Empty, Definition: null, Refusal: reason); }
         if (loaded is null) { return new WorldSourceRead(ContentHash: contentHash, Definition: null); }
 

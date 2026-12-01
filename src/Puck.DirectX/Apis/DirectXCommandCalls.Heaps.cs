@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D12;
 using Windows.Win32.System.Com;
@@ -51,6 +52,13 @@ public unsafe partial interface IDirectXCommandCalls {
     /// <param name="heapFirstTile">The heap's first tile of the run, in 64 KiB tiles from its start; ignored when
     /// unmapping.</param>
     void UpdateTileMappings(ID3D12CommandQueue* queue, ID3D12Resource* resource, uint firstTile, uint tileCount, ID3D12Heap* heap, uint heapFirstTile);
+    /// <summary>Asks <c>ID3D12Device1::SetResidencyPriority</c> to keep one heap or committed resource resident at a
+    /// priority when the device is full.</summary>
+    /// <param name="pageable">The <c>ID3D12Heap</c> or <c>ID3D12Resource</c>, which is an <c>ID3D12Pageable</c>.</param>
+    /// <param name="priority">The priority; <see cref="GpuResidencyPriority.Normal"/> is the device's default.</param>
+    /// <returns>Whether the device took the priority; <see langword="false"/> where it implements no
+    /// <c>ID3D12Device1</c> or the call failed.</returns>
+    bool SetResidencyPriority(void* pageable, GpuResidencyPriority priority);
     /// <summary>Releases the caller's reference to a heap.</summary>
     /// <param name="heap">The heap.</param>
     void ReleaseHeap(ID3D12Heap* heap);
@@ -174,6 +182,23 @@ public readonly unsafe partial struct DirectXDeviceCommandCalls {
             &count,
             D3D12_TILE_MAPPING_FLAGS.D3D12_TILE_MAPPING_FLAG_NONE
         );
+    }
+    /// <inheritdoc/>
+    public bool SetResidencyPriority(void* pageable, GpuResidencyPriority priority) {
+        if (((IUnknown*)device)->QueryInterface(ppvObject: out ID3D12Device1* device1).Failed) { return false; }
+
+        try {
+            var objects = ((ID3D12Pageable*)pageable);
+            var value = ((priority == GpuResidencyPriority.High) ? D3D12_RESIDENCY_PRIORITY.D3D12_RESIDENCY_PRIORITY_HIGH : D3D12_RESIDENCY_PRIORITY.D3D12_RESIDENCY_PRIORITY_NORMAL);
+
+            device1->SetResidencyPriority(1U, &objects, &value);
+
+            return true;
+        } catch (COMException) {
+            return false;
+        } finally {
+            _ = ((IUnknown*)device1)->Release();
+        }
     }
     /// <inheritdoc/>
     public void ReleaseHeap(ID3D12Heap* heap) => _ = ((IUnknown*)heap)->Release();

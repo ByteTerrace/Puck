@@ -35,7 +35,8 @@ public sealed class VulkanRenderer(
     IVulkanFramePresenter framePresenter,
     IVulkanCommandBufferRecorder commandBufferRecorder,
     IVulkanPhysicalDeviceApi physicalDeviceApi,
-    Func<IVulkanDeviceContext, GpuDeviceServices> createServices
+    Func<IVulkanDeviceContext, GpuDeviceServices> createServices,
+    GpuDeviceMemoryWork? memory = null
 ) : IDisposable, IVulkanDeviceContext, IGpuDeviceContext {
     /// <summary>The presentation frame-ring depth: how many presented frames may be in flight before
     /// <see cref="WaitForFrameSlot"/> blocks. Each slot owns a full <see cref="VulkanFrameSynchronization"/>
@@ -99,6 +100,12 @@ public sealed class VulkanRenderer(
     private GpuMemoryReading m_memoryReading = GpuMemoryReading.Absent;
 
     private VulkanLogicalDevice? m_memoryReadDevice;
+
+    /// <inheritdoc/>
+    /// <remarks>Recorded in the device's memory counts (<see cref="GpuDeviceMemoryWork.Priorities"/>), which the memory
+    /// arena reads as it makes each block, so the call may precede the device's creation; a device created without
+    /// <c>VK_EXT_memory_priority</c> allocates every block at the default priority.</remarks>
+    void IGpuDeviceContext.PrioritizeMemory(string owner, GpuResidencyPriority priority) => memory?.Priorities.Prefer(owner: owner, priority: priority);
     // The ledger's device refusals as the last refresh read them; a count that moved makes the reading stale.
     private long m_memoryRefusals;
 

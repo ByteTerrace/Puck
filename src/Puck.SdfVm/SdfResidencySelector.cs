@@ -271,7 +271,7 @@ public sealed class SdfResidencySelector {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | grant {grant.Name}={((share == long.MaxValue) ? "unbounded" : $"{share}B")} named={grant.Named}B filled={grant.Filled}B wanted={WantedOf(grant: grant, now: Time.GetTimestamp())}B");
             }
             if (m_region is { } region) {
-                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | region named={m_regionNamed}B region-limit={Bytes(bytes: ((region.LimitBytes == long.MaxValue) ? null : region.LimitBytes))} region-held-limit={Bytes(bytes: ((region.HeldLimitBytes == long.MaxValue) ? null : region.HeldLimitBytes))} region-held={region.Capacity}B region-reserved={region.Reserved}B region-retiring={region.Retiring}B region-spare={m_spare}B");
+                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | region-limit={Bytes(bytes: ((region.LimitBytes == long.MaxValue) ? null : region.LimitBytes))} region-held-limit={Bytes(bytes: ((region.HeldLimitBytes == long.MaxValue) ? null : region.HeldLimitBytes))} region-held={region.Capacity}B region-reserved={region.Reserved}B region-retiring={region.Retiring}B region-spare={m_spare}B");
             }
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" | grants={((usable is null) ? "unbounded" : $"{granted}B")}");
         }

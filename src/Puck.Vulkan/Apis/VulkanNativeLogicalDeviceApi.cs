@@ -213,7 +213,8 @@ public unsafe sealed class VulkanNativeLogicalDeviceApi : IVulkanLogicalDeviceAp
                         multiDrawIndirectEnabled: request.EnabledFeatureIndices.Contains(value: 9u),
                         memory: m_memory,
                         procedures: m_procedures,
-                        rayQueryEnabled: request.ExtensionNames.Contains(value: Factories.VulkanLogicalDeviceFactory.RayQueryExtension)
+                        rayQueryEnabled: request.ExtensionNames.Contains(value: Factories.VulkanLogicalDeviceFactory.RayQueryExtension),
+                        memoryPriorityEnabled: request.ExtensionNames.Contains(value: Factories.VulkanLogicalDeviceFactory.MemoryPriorityExtension)
                     );
                     // The heaps are registered before the device's first counted allocation; its teardown ends them
                     // (VulkanLogicalDevice.Dispose).

@@ -213,11 +213,11 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// install, so rows delivered over deliveries reads the rows each recipient received.</summary>
     public static WorkKind PresentationDeliveries { get; } = Registry.Declare("world.boot.presentation-deliveries", "count", WorkClass.Deterministic);
     /// <summary>Gets the kind counting the file and directory stamps a reload's preparation read through the compile
-    /// input door (<c>Puck.Assets.CompileInputs.StampReads</c>): what proving its sources and held compositions still
-    /// stand cost it.</summary>
+    /// input door, as the reload's own flow reads them (<c>Puck.Assets.CompileInputs.Measure</c>): what proving its
+    /// sources and held compositions still stand cost it.</summary>
     public static WorkKind CompileStampReads { get; } = Registry.Declare("world.boot.compile-stamp-reads", "count", WorkClass.Pacing);
     /// <summary>Gets the kind counting the file contents a reload's preparation read and the directories it listed
-    /// through the compile input door (<c>Puck.Assets.CompileInputs.ContentReads</c>).</summary>
+    /// through the compile input door, as the reload's own flow reads them.</summary>
     public static WorkKind CompileContentReads { get; } = Registry.Declare("world.boot.compile-content-reads", "count", WorkClass.Pacing);
     /// <summary>Gets the kind counting creation and shade rows delivered to local or replica clients.</summary>
     public static WorkKind PresentationRowsDelivered { get; } = Registry.Declare("world.boot.presentation-rows-delivered", "count", WorkClass.Deterministic);
@@ -283,24 +283,15 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// <param name="work">The ledger to count into.</param>
     /// <returns>The scope that ends the attribution.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="work"/> is <see langword="null"/>.</exception>
-    public static Scope Attribute(WorldBootWork work) {
+    public static Puck.Abstractions.AmbientScope<WorldBootWork?> Attribute(WorldBootWork work) {
         ArgumentNullException.ThrowIfNull(argument: work);
 
-        var previous = Attributed.Value;
-
-        Attributed.Value = work;
-
-        return new Scope(previous: previous);
+        return Puck.Abstractions.AmbientScope<WorldBootWork?>.Enter(slot: Attributed, value: work);
     }
     /// <summary>Attributes document and composition work to source compilation until the returned scope ends.
     /// Nested compiles preserve their enclosing attribution.</summary>
     /// <returns>The scope that restores the calling flow's previous compilation attribution.</returns>
-    public static CompilationScope AttributeCompilation() {
-        var previous = Compiling.Value;
-
-        Compiling.Value = true;
-        return new CompilationScope(previous: previous);
-    }
+    public static Puck.Abstractions.AmbientScope<bool> AttributeCompilation() => Puck.Abstractions.AmbientScope<bool>.Enter(slot: Compiling, value: true);
     /// <summary>Counts one unit of <paramref name="kind"/> into <see cref="Current"/>.</summary>
     /// <param name="kind">One of this ledger's kinds.</param>
     /// <exception cref="ArgumentException"><paramref name="kind"/> is not one of <see cref="Kinds"/>.</exception>
@@ -329,28 +320,6 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
             amount: amount,
             kind: kind
         );
-
-    /// <summary>Ends an <see cref="Attribute"/> when disposed.</summary>
-    public readonly struct Scope : IDisposable {
-        private readonly WorldBootWork? m_previous;
-
-        internal Scope(WorldBootWork? previous) {
-            m_previous = previous;
-        }
-
-        /// <summary>Restores the ledger the flow counted into before the attribution.</summary>
-        public void Dispose() =>
-            Attributed.Value = m_previous;
-    }
-    /// <summary>Ends an <see cref="AttributeCompilation"/> when disposed.</summary>
-    public readonly struct CompilationScope : IDisposable {
-        private readonly bool m_previous;
-
-        internal CompilationScope(bool previous) { m_previous = previous; }
-
-        /// <summary>Restores the calling flow's previous compilation attribution.</summary>
-        public void Dispose() => Compiling.Value = m_previous;
-    }
 
     // The process ledger sizes itself from Kinds, so it is built only once every kind exists, whatever order the
     // members are declared in.

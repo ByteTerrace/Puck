@@ -113,6 +113,10 @@ public sealed class GpuDeviceMemoryWork : IWorkCounterSource {
     /// <summary>Gets the kind counting the admitted allocations the device itself refused
     /// (<see cref="GpuMemoryGrant.Refuse"/>).</summary>
     public static WorkKind DeviceRefusalCount { get; } = new(name: "gpu.memory.device-refusals", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the bytes of memory blocks and committed resources created at a residency priority
+    /// above the default and accepted by the device (<see cref="CountPrioritized"/>): zero where no owner is marked
+    /// (<see cref="Priorities"/>) or the device passes no priorities.</summary>
+    public static WorkKind Prioritized { get; } = new(name: "gpu.memory.prioritized", unit: "bytes", workClass: WorkClass.Pacing);
 
     /// <summary>The family of a backend's descriptor heaps, which no caller names.</summary>
     public const string DescriptorHeapFamily = "backend/descriptor-heaps";
@@ -140,6 +144,13 @@ public sealed class GpuDeviceMemoryWork : IWorkCounterSource {
 
     /// <summary>Gets the backend's name.</summary>
     public string Backend { get; }
+    /// <summary>Gets the residency priority each owner's memory is created at, which both backends' block pools read.</summary>
+    public GpuResidencyPriorities Priorities { get; } = new();
+
+    /// <summary>Counts memory the device accepted a residency priority above the default for
+    /// (<see cref="Prioritized"/>).</summary>
+    /// <param name="bytes">The bytes of the block or resource.</param>
+    public void CountPrioritized(long bytes) => m_counts.Add(amount: bytes, kind: Prioritized);
 
     /// <summary>Forwards account pressure to the native pools. Registration does not retain a pool once it
     /// unregisters at device teardown. A ledger without an account has no pressure source.</summary>
@@ -653,7 +664,7 @@ public sealed class GpuDeviceMemoryWork : IWorkCounterSource {
 
     // A nested holder initializes after every kind above, whatever order the members are declared in.
     private static class Counts {
-        internal static readonly WorkKind[] Kinds = [Allocated, Released, Peak, ApertureAllocated, ApertureReleased, AperturePeak, HostVisibleAllocated, HostVisibleReleased, HostVisiblePeak, Allocations, PlacementDisagreements, AdmissionRefusals, OverLimitGrants, DeviceRefusalCount];
+        internal static readonly WorkKind[] Kinds = [Allocated, Released, Peak, ApertureAllocated, ApertureReleased, AperturePeak, HostVisibleAllocated, HostVisibleReleased, HostVisiblePeak, Allocations, PlacementDisagreements, AdmissionRefusals, OverLimitGrants, DeviceRefusalCount, Prioritized];
     }
     // One counted allocation: its size, role and segment row, the family that names it whole, or else the bytes its
     // placements name. Written only under the ledger's lock.

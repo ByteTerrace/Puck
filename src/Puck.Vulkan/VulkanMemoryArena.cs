@@ -34,6 +34,10 @@ public sealed unsafe class VulkanMemoryArena {
     // VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO and VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT (vulkan_core.h, SDK 1.4.363).
     private const uint StructureTypeMemoryAllocateFlagsInfo = 1000060000;
     private const uint MemoryAllocateDeviceAddress = 0x2;
+    // VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT (vulkan_core.h, SDK 1.4.363) and the priority of a block of
+    // GpuResidencyPriority.High, the top of the extension's zero to one range.
+    private const uint StructureTypeMemoryPriorityAllocateInfo = 1000238001;
+    private const float HighAllocationPriority = 1f;
 
     private readonly VulkanDeviceCommands m_device;
 
@@ -41,9 +45,13 @@ public sealed unsafe class VulkanMemoryArena {
     // own lock and write m_blocks, so a pool call made outside this gate would race Owns.
     private readonly Lock m_gate = new();
 
-    private readonly GpuMemoryPool<(uint Type, GpuMemoryRole Role, bool Image), (nint Memory, nint Mapped)> m_pool;
+    // What keeps blocks apart: the memory type, the role, buffers from images, and the allocation priority every resource in
+    // the block was created at, which the block's allocation carries.
+    private readonly record struct BlockKey(uint Type, GpuMemoryRole Role, bool Image, GpuResidencyPriority Priority);
+
+    private readonly GpuMemoryPool<BlockKey, (nint Memory, nint Mapped)> m_pool;
     // The blocks kept for sparse buffers' pages, of PageBlockBytes each.
-    private readonly GpuMemoryPool<(uint Type, GpuMemoryRole Role, bool Image), (nint Memory, nint Mapped)> m_pages;
+    private readonly GpuMemoryPool<BlockKey, (nint Memory, nint Mapped)> m_pages;
     // What sparse buffers let go of behind a binding the queue has yet to run (RetireSparse), by the device timeline's
     // value, and what could not be given a value because the timeline no longer certifies any, which only FreeAll
     // releases. Under the gate.
@@ -71,7 +79,7 @@ public sealed unsafe class VulkanMemoryArena {
     public int Blocks => (m_pool.Blocks + m_pages.Blocks);
 
     // The page blocks of one memory type: device-local buffer memory, which no host mapping reaches.
-    private static (uint Type, GpuMemoryRole Role, bool Image) PageKey(uint memoryTypeIndex) => (memoryTypeIndex, GpuMemoryRole.DeviceLocal, false);
+    private static BlockKey PageKey(uint memoryTypeIndex) => new(Type: memoryTypeIndex, Role: GpuMemoryRole.DeviceLocal, Image: false, Priority: GpuResidencyPriority.Normal);
 
     /// <summary>Gets the bytes of the blocks kept for pages of a memory type that no run of pages holds: device memory
     /// the arena already holds, which only <see cref="PlacePages"/> takes. A block is freed only once every run in it is
@@ -167,7 +175,9 @@ public sealed unsafe class VulkanMemoryArena {
             }
 
             // The bind and its record run inside the pool's lock: a throw from either gives the range back.
-            return m_pool.Place(alignment: alignment, key: (memoryTypeIndex, role, image), payer: family, size: size, bind: placement => {
+            var key = new BlockKey(Type: memoryTypeIndex, Role: role, Image: image, Priority: ((m_device.MemoryPriorityEnabled && (role == GpuMemoryRole.DeviceLocal)) ? (m_device.Memory?.Priorities.Of(family: family) ?? GpuResidencyPriority.Normal) : GpuResidencyPriority.Normal));
+
+            return m_pool.Place(alignment: alignment, key: key, payer: family, size: size, bind: placement => {
                 (image ? m_device.BindImageMemory : m_device.BindBufferMemory)(
                     m_device.Handle,
                     resource,
@@ -249,7 +259,7 @@ public sealed unsafe class VulkanMemoryArena {
 
     // Asks the ledger for a block at its size, allocates it, counts it, and maps it for its life when its memory is
     // host-visible. A block the account or the device refuses is never allocated, and its grant is handed back.
-    private (nint Memory, nint Mapped) Allocate(GpuMemoryBlockRequest<(uint Type, GpuMemoryRole Role, bool Image)> request) {
+    private (nint Memory, nint Mapped) Allocate(GpuMemoryBlockRequest<BlockKey> request) {
         var key = request.Key;
         var bytes = request.Bytes;
         var role = key.Role;
@@ -259,13 +269,23 @@ public sealed unsafe class VulkanMemoryArena {
             Flags = MemoryAllocateDeviceAddress,
             SType = StructureTypeMemoryAllocateFlagsInfo,
         };
+        var chain = ((m_device.Rays is not null) ? ((nint)(&flags)) : 0);
+        // A block of marked memory carries the high priority, above the one half an allocation without it has; the key
+        // names High only where the device was created with the extension (Bind).
+        var priority = new VkMemoryPriorityAllocateInfoExt {
+            PNext = chain,
+            Priority = HighAllocationPriority,
+            SType = StructureTypeMemoryPriorityAllocateInfo,
+        };
         var allocateInfo = new VkMemoryAllocateInfo {
             AllocationSize = bytes,
             MemoryTypeIndex = key.Type,
-            PNext = ((m_device.Rays is not null) ? ((nint)(&flags)) : 0),
+            PNext = ((key.Priority == GpuResidencyPriority.High) ? ((nint)(&priority)) : chain),
             SType = StructureTypeMemoryAllocateInfo,
         };
         var memory = m_device.AllocateCounted(allocateInfo: in allocateInfo, family: null, payer: request.Payer, payerBytes: request.PayerBytes, role: role);
+
+        if (key.Priority == GpuResidencyPriority.High) { m_device.Memory?.CountPrioritized(bytes: checked((long)bytes)); }
 
         var mapped = ((nint)0);
 

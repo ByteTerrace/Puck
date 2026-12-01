@@ -37,9 +37,13 @@ public sealed partial class ShaderPipelineRenderNode {
     /// <summary>Gets the account the instance reserves its replacements in: the process's.</summary>
     public MemoryAccount MemoryAccount { get; init; } = MemoryAccount.Shared;
 
+    // The owner the instance's objects are named under, which its account reservation and its residency priority are
+    // keyed by.
+    private string MemoryOwner => new GpuObjectName(owner: m_name, part: "graph").MemoryOwner();
+
     private MemoryAccount.DeviceReservation Reservation => (m_reservation ??= MemoryAccount.ReserveDevice(
         memoryClass: MemoryClass.Fixed,
-        owner: new GpuObjectName(owner: m_name, part: "graph").MemoryOwner(),
+        owner: MemoryOwner,
         pool: GpuMemorySegments.ExpectedPool(role: GpuMemoryRole.DeviceLocal, unifiedMemory: m_device.MemoryProfile.UnifiedMemory)
     ));
 

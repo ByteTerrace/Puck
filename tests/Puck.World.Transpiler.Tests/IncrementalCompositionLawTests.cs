@@ -8,7 +8,8 @@ namespace Puck.World.Transpiler.Tests;
 // Incremental equals clean: a document recomposed from the layers its last composition held, after an edit, is the
 // document a composition holding nothing composes from the same files, refusals included, over an edit corpus that
 // reaches every way a layer can change (a value, the own body, the basis, a new root member, a null, a collision) and
-// over a one-colour edit in the debug world, where the edit also leaves the root's held compile standing.
+// over edits in the tree's lab, where a colour leaves the root's held compile standing and a library's number recompiles
+// the root alone.
 public sealed class IncrementalCompositionLawTests {
     private sealed record Composition(bool Composed, string? Json, string Hash, string Reason, long Members);
 
@@ -88,8 +89,11 @@ public sealed class IncrementalCompositionLawTests {
 
         Assert.False(condition: refused.Composed);
     }
+    // The tree's lab over a copy of the shipped worlds: an edit to a document it composes at load keeps its root compile,
+    // and an edit to a library it imports recompiles that one source, which serves every document it reads held and is
+    // the compile it would be from nothing.
     [Fact]
-    public void AOneColourEditInTheDebugWorldKeepsTheRootCompileAndRecomposesOnlyWhatItWrites() {
+    public void AnEditInTheTreeLabRecompilesOnlyTheSourceThatReadsIt() {
         using var files = new TemporaryDirectory();
         var worlds = files.PathOf(name: "worlds");
 
@@ -100,33 +104,53 @@ public sealed class IncrementalCompositionLawTests {
             File.Copy(sourceFileName: file, destFileName: target);
         }
 
-        var debug = Path.Combine(path1: worlds, path2: "debug", path3: "debug.puck");
+        var lab = Path.Combine(path1: worlds, path2: "debug", path3: "labs", path4: "tree.puck");
         var session = new WorldCompileSession();
 
-        Assert.True(condition: session.TryCompile(path: debug, compiled: out var before, failure: out var failure), userMessage: failure?.Diagnostics.FormatReport(File.ReadAllText(path: debug)));
+        Assert.True(condition: session.TryCompile(path: lab, compiled: out var before, failure: out var failure), userMessage: failure?.Diagnostics.FormatReport(File.ReadAllText(path: lab)));
 
-        var first = Agree(session: session, root: debug, bytes: before!.Document!);
-        var day = Path.Combine(path1: worlds, path2: "debug", path3: "day.puck");
-        var text = File.ReadAllText(path: day);
+        var first = Agree(session: session, root: lab, bytes: before!.Document!);
 
-        Assert.Contains(expectedSubstring: "moonColor: \"#7088E8\"", actualString: text);
-        File.WriteAllText(path: day, contents: text.Replace(oldValue: "moonColor: \"#7088E8\"", newValue: "moonColor: \"#7088E9\""));
+        void Edit(string path, string from, string to) {
+            var text = File.ReadAllText(path: path);
 
-        var work = new WorldBootWork();
-        WorldCompiledSource? held;
+            Assert.Contains(expectedSubstring: from, actualString: text);
+            File.WriteAllText(path: path, contents: text.Replace(oldValue: from, newValue: to));
+        }
+        (WorldCompiledSource Compiled, WorldBootWork Work) Recompile() {
+            var work = new WorldBootWork();
+            WorldCompiledSource? held;
 
-        using (WorldBootWork.Attribute(work: work)) {
-            Assert.True(condition: session.TryCompile(path: debug, compiled: out held, failure: out failure), userMessage: failure?.Diagnostics.FormatReport(File.ReadAllText(path: debug)));
+            using (WorldBootWork.Attribute(work: work)) {
+                Assert.True(condition: session.TryCompile(path: lab, compiled: out held, failure: out var refused), userMessage: refused?.Diagnostics.FormatReport(File.ReadAllText(path: lab)));
+            }
+            // Whatever it served or compiled again is the compile from nothing.
+            Assert.Equal(expected: WorldCompiledSource.From(compilation: session.CompileFile(allowMultiple: true, cancellationToken: TestContext.Current.CancellationToken, includeTests: false, path: lab)).Document, actual: held!.Document);
+            return (held, work);
         }
 
-        // The root resolves the edited source's name and composes it at load, so its held compile stands, and it is
-        // the compile it would be from nothing.
-        Assert.Equal(expected: 0, actual: work.Read(kind: WorldBootWork.Compiles));
-        Assert.Equal(expected: WorldCompiledSource.From(compilation: session.CompileFile(allowMultiple: true, cancellationToken: TestContext.Current.CancellationToken, includeTests: false, path: debug)).Document, actual: held!.Document);
+        // The lab composes the day at load, so a colour the day writes leaves the root's held compile standing.
+        Edit(from: "moonColor: \"#7088E8\"", path: Path.Combine(path1: worlds, path2: "debug", path3: "day.puck"), to: "moonColor: \"#7088E9\"");
 
-        var edited = Agree(session: session, root: debug, bytes: held.Document!);
+        var (coloured, colourWork) = Recompile();
 
-        Assert.NotEqual(expected: first.Json, actual: edited.Json);
-        Assert.InRange(actual: edited.Members, high: 8, low: 1);
+        Assert.Equal(expected: 0, actual: colourWork.Read(kind: WorldBootWork.Compiles));
+
+        var recoloured = Agree(session: session, root: lab, bytes: coloured.Document!);
+
+        Assert.NotEqual(expected: first.Json, actual: recoloured.Json);
+        Assert.InRange(actual: recoloured.Members, high: 8, low: 1);
+
+        // A number in a library the lab imports recompiles the lab's own source, and only it: its basis, read for its
+        // enums, is served held, and the edited library is the one library parsed again.
+        Edit(from: "let treeDeck = 0.2\n", path: Path.Combine(path1: worlds, path2: "debug", path3: "gallery", path4: "tree.puck"), to: "let treeDeck = 0.25\n");
+
+        var (deeper, deckWork) = Recompile();
+
+        Assert.Equal(expected: 1, actual: deckWork.Read(kind: WorldBootWork.Compiles));
+        Assert.Equal(expected: 2, actual: deckWork.Read(kind: WorldBootWork.PuckParses));
+        Assert.Equal(expected: 1, actual: deckWork.Read(kind: WorldBootWork.PuckCacheHits));
+        Assert.NotEqual(expected: coloured.Document, actual: deeper.Document);
+        Assert.True(condition: Agree(session: session, root: lab, bytes: deeper.Document!).Composed);
     }
 }

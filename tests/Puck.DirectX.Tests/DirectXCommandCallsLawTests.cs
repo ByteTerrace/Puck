@@ -297,5 +297,6 @@ public sealed unsafe class DirectXCommandCallsLawTests {
         public void ReleaseResource(ID3D12Resource* resource) => throw new NotSupportedException();
         public HRESULT Tag(ID3D12Resource* resource, Guid key, long value) => throw new NotSupportedException();
         public bool TryReadTag(ID3D12Resource* resource, Guid key, out long value) => throw new NotSupportedException();
+        public bool SetResidencyPriority(void* pageable, GpuResidencyPriority priority) => throw new NotSupportedException();
     }
 }

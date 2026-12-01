@@ -237,6 +237,13 @@ Machine partner two (the owner's ruling), plus any research and documentation la
 briefs a fresh partner session with the current state, the channel protocol and these limits, and
 launches no partner work until the owner has agreed it.
 
+**A session owns its machine's Worlds** (the owner's ruling). The session leading a machine owns
+every World running on it. A World no live lane is using, including one an earlier session or a
+cleared context left open, is that earlier agent's failure, not someone else's work. The session
+stops it (`puck_world_stop`) as soon as it is found, before it holds the GPU lease or memory admission
+against the work at hand. A lane that finds such a World hands it to its session to stop, rather than
+waiting on it.
+
 **What the lead checks, and when:**
 
 - **Review-only classes early, never gating.** A change in a class

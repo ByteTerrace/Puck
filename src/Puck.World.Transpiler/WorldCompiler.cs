@@ -308,17 +308,23 @@ internal static class WorldCompiler {
         }
         assets?.Validate(diagnostics: diagnostics);
 
+        // Every document the source emits takes its shade programs here, each keeping the rows its uses name.
+        var programs = WorldShadeLowering.ProgramsOf(budget: budget);
+
         if (worlds.Count == 0) {
-            WorldDocumentMembers.Canonicalize(document: loweringResult.Value, sourceMap: sourceMap, diagnostics: diagnostics, basePath: documentDirectory);
+            WorldDocumentMembers.Canonicalize(document: loweringResult.Value, sourceMap: sourceMap, diagnostics: diagnostics, basePath: documentDirectory, programs: programs);
         } else {
             foreach (var world in worlds) {
-                WorldDocumentMembers.Canonicalize(document: world.Json, sourceMap: world.SourceMap, diagnostics: diagnostics, basePath: documentDirectory);
+                WorldDocumentMembers.Canonicalize(document: world.Json, sourceMap: world.SourceMap, diagnostics: diagnostics, basePath: documentDirectory, programs: programs);
             }
         }
-        // A generated test world composes the documents above; it takes their canonical form, and their refusals
-        // were already reported against them.
+        // A generated test world composes the documents above; it and every sibling it boots beside take their canonical
+        // form, and their refusals were already reported against them.
         foreach (var test in testWorlds.Concat(second: worlds.SelectMany(selector: static world => world.TestWorlds)).Distinct()) {
-            WorldDocumentMembers.Canonicalize(document: test.Json, sourceMap: sourceMap, diagnostics: null, basePath: documentDirectory);
+            WorldDocumentMembers.Canonicalize(document: test.Json, sourceMap: sourceMap, diagnostics: null, basePath: documentDirectory, programs: programs);
+            foreach (var sibling in test.Siblings) {
+                WorldDocumentMembers.Canonicalize(document: sibling.Json, sourceMap: sourceMap, diagnostics: null, basePath: documentDirectory, programs: programs);
+            }
 
             if ((sourcePath is not null) && (test.Foreign.Count > 0)) {
                 RefuseUnreachedExpectations(diagnostics: diagnostics, session: session, sourcePath: sourcePath, test: test);

@@ -126,12 +126,19 @@ public sealed class DocumentBindings<TValue> {
     }
 
     // One frame: the first two bindings in fields, since most frames (a lambda's parameters, a loop's item and index)
-    // hold one or two, and any further ones in a dictionary.
+    // hold one or two; the next few (a function's parameters) in a pair of arrays read in order, which costs a function
+    // call no table; and a frame holding more than that (a flattened chain, a document's constants) in a dictionary.
     private sealed class Frame(Frame? parent) {
+        // The most bindings past the first two held in arrays before the frame indexes them.
+        private const int ListedBindings = 8;
+
         private string? m_firstName;
         private TValue m_firstValue = default!;
         private string? m_secondName;
         private TValue m_secondValue = default!;
+        private string[]? m_moreNames;
+        private TValue[]? m_moreValues;
+        private int m_moreCount;
         private Dictionary<string, TValue>? m_more;
         private Frame? m_flattened;
 
@@ -170,6 +177,10 @@ public sealed class DocumentBindings<TValue> {
             if (m_more is not null) {
                 return m_more.TryGetValue(key: name, value: out value!);
             }
+            if (Listed(name: name) is var at and >= 0) {
+                value = m_moreValues![at];
+                return true;
+            }
             value = default!;
             return false;
         }
@@ -178,9 +189,31 @@ public sealed class DocumentBindings<TValue> {
                 (m_firstName, m_firstValue) = (name, value);
             } else if ((m_secondName is null) || string.Equals(a: m_secondName, b: name, comparisonType: StringComparison.Ordinal)) {
                 (m_secondName, m_secondValue) = (name, value);
+            } else if (m_more is not null) {
+                m_more[name] = value;
+            } else if (Listed(name: name) is var at and >= 0) {
+                m_moreValues![at] = value;
+            } else if (m_moreCount < ListedBindings) {
+                if ((m_moreNames is null) || (m_moreCount == m_moreNames.Length)) {
+                    Array.Resize(array: ref m_moreNames, newSize: Math.Min(val1: ListedBindings, val2: Math.Max(val1: 4, val2: (m_moreCount * 2))));
+                    Array.Resize(array: ref m_moreValues, newSize: m_moreNames.Length);
+                }
+                m_moreNames[m_moreCount] = name;
+                m_moreValues![m_moreCount] = value;
+                m_moreCount++;
             } else {
-                (m_more ??= new(comparer: StringComparer.Ordinal))[name] = value;
+                m_more = new(capacity: (m_moreCount + 1), comparer: StringComparer.Ordinal);
+                for (var index = 0; (index < m_moreCount); index++) { m_more[m_moreNames![index]] = m_moreValues![index]; }
+                m_more[name] = value;
+                (m_moreNames, m_moreValues, m_moreCount) = (null, null, 0);
             }
+        }
+        // The index of a binding held in the arrays, or -1.
+        private int Listed(string name) {
+            for (var index = 0; (index < m_moreCount); index++) {
+                if (string.Equals(a: m_moreNames![index], b: name, comparisonType: StringComparison.Ordinal)) { return index; }
+            }
+            return -1;
         }
         private void CopyTo(Frame into) {
             if (m_firstName is not null) {
@@ -188,6 +221,9 @@ public sealed class DocumentBindings<TValue> {
             }
             if (m_secondName is not null) {
                 into.Set(name: m_secondName, value: m_secondValue);
+            }
+            for (var index = 0; (index < m_moreCount); index++) {
+                into.Set(name: m_moreNames![index], value: m_moreValues![index]);
             }
             if (m_more is not null) {
                 foreach (var (name, value) in m_more) {
