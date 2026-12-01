@@ -182,14 +182,18 @@ demand and priority rather than creating executors.
   rung prints a `[memory.step]` line naming the owner, the rung and the room,
   and `host.memory` counts `step-downs` by pool and by reservation with the
   reservations standing below their finest rung (`stepped`).
-- **A bake's answers wait for room.** A mesh bake's readback
-  (`SdfMeshPathBake.ReadbackOwner`) is reserved within the room and never past
-  it: a take the room refuses answers fewer lattices and waits for the answers
-  in flight. With none in flight, its first window is asked as the process's
-  one forced job, so the bake degrades to one window at a time and never
-  stalls or passes the machine's floor. Whether that room is the play bar's
-  (a player's build, `MemoryAccount.SetAuthoringOnPlayBar`) or the machine's
-  less the authoring margin (a developer's), the readback stays within it.
+- **A bake's answers hold their room before its groups do.** A mesh bake's
+  readback (`SdfMeshPathBake.ReadbackOwner`) reserves its whole window
+  (`SdfMeshPathBake.ReadbackBytes`) within the room, or as the process's one
+  forced job, at the take that first promises an answer, and keeps it until
+  the bake reports done or retires. A take asks for that window before it
+  admits any group, so a group's admission never takes the room its answers
+  need, and a take the account refuses admits nothing and waits for room. A
+  readback that was asked for only as answers grew either deadlocked against
+  the admitted groups or was granted past the room, which is why the window
+  stands for the whole bake. Whether the room is the play bar's (a player's
+  build, `MemoryAccount.SetAuthoringOnPlayBar`) or the machine's less the
+  authoring margin (a developer's), the readback stays within it.
 - **The bar is read against what it bounds.** The host bar holds what play
   holds and play's part of the private bytes beyond it
   (`MemoryAdmissionReading.BarHeld`, with its sampled peak `BarPeak`); a

@@ -16,18 +16,16 @@ public sealed partial class SdfMeshPathBake {
 
     // Invariant: every host byte the bake holds for an answer it has not finished with (a batch's copy of its samples, a
     // sample set read in place of a dispatch) is charged to ReadbackOwner within its reservation, so the charge never asks
-    // the account for room and is never refused. The reservation is promised as it is used: it covers the output bytes
-    // granted and not yet freed (m_readbackPending) and what the take in progress has promised and not yet granted
-    // (m_readbackTaking), at the charge their storage makes (ChargeOf), and nothing more. The one door that raises it is
-    // the take (PromiseReadback), which takes a lattice only once its answer is promised and only while the granted bytes
-    // fit ReadbackBytes; the bytes leave m_readbackPending only when their storage is freed (AnsweredSamples.Release, or a
-    // batch that never copied), and every change of either sum settles the reservation to them under m_readbackGate. A
-    // promise is held within the account's room (Owner.TryReserve) and never past it: a rise the room refuses stops the
-    // take, which answers fewer lattices and waits for the answers in flight to give their bytes back. Where it stops:
-    // with no answer of the bake in flight nothing of its own gives room back, so the first window (the take's first
-    // lattice, the smallest window that lets the bake progress) is asked as the process's one forced job
-    // (Owner.TryReserveForced), which the account holds to the bar and the machine's floor and admits for one owner at a
-    // time; the readback hands the allowance on at once (PassForced) and ends it when its last answer ends.
+    // the account for room and is never refused. The reservation is the whole window (ReadbackBytes), held from the take
+    // that first promises an answer until the bake has reported done or been retired and its last answer has ended
+    // (EndReadbackHold, ReleaseReadback); the take grants answers only while the granted bytes (m_readbackPending) and
+    // what it has taken and not granted (m_readbackTaking) fit the window (ReadbackRoom), so every answer lies within it.
+    // The one door that asks the account is the take (PromiseReadback), and it asks before the take admits any group, so
+    // a bake holding an admitted group always holds the room its answers need: a group's admission can never take that
+    // room, and the readback is never granted past the account's room. The window is reserved within the room
+    // (Owner.TryReserve); with no answer in flight, which is whenever the bake holds no window, it is asked as the
+    // process's one forced job (Owner.TryReserveForced), which the account holds to the bar and the machine's floor for
+    // one owner at a time, and handed on at once (PassForced). A take the account refuses admits no group and waits.
     private MemoryAccount.Owner ReadbackOwner => (Volatile.Read(location: ref m_readbackOwner) ?? CreateOwnerOnce(account: HostAccount, owner: ref m_readbackOwner, name: "mesh-bake-readback"));
 
     private MemoryAccount.Owner? m_readbackOwner;
@@ -43,44 +41,40 @@ public sealed partial class SdfMeshPathBake {
         return held;
     }
     // Under m_readbackGate: the output bytes of the batches and probes taken whose storage is not yet freed; the bytes the
-    // take in progress promised and has not granted yet; the reservation ReadbackOwner holds; and whether a refused promise
-    // has been reported since one was last made.
+    // take in progress promised and has not granted yet; whether ReadbackOwner holds the window; whether the bake has
+    // reported done or been retired since it last promised (the window then ends with its last answer); and whether a
+    // refused window has been reported since one was last held.
     private long m_readbackPending;
     private long m_readbackTaking;
-    private long m_readbackPromised;
+    private bool m_readbackHeld;
+    private bool m_readbackIdle;
     private bool m_readbackReported;
-    // Under m_readbackGate: the smallest promise the account refused at the room epoch beside it (PromiseReadback).
-    private long m_readbackRefused = long.MaxValue;
+    // Under m_readbackGate: the room epoch at which the account last refused the window (PromiseReadback).
     private long m_readbackRefusedEpoch = -1L;
     private readonly Lock m_readbackGate = new();
 
     // Promises the readback a take's lattices answer with: the bytes granted, and `taking`, everything the take has taken
-    // or is about to take that is not granted yet. False when the account has no room for the rise, and the take then takes
-    // no lattice past those already promised. Under the gate, on the take.
+    // or is about to take that is not granted yet, which ReadbackRoom keeps within the window. False when the bake holds
+    // no window and the account has no room for one, and the take then takes no lattice. Under the gate, on the take.
     private bool PromiseReadback(long taking) {
         lock (m_readbackGate) {
-            var promise = (m_readbackPending + taking);
-            // The take's first lattice with no answer in flight: nothing of the bake gives room back, so its window is
-            // asked as the forced job when the room refuses it, and passed on once held.
-            var first = ((m_readbackPending == 0L) && (m_readbackTaking == 0L));
-
-            if (promise > m_readbackPromised) {
-                // A promise at least as large as one the account refused, with no room given back since (its room epoch
-                // unmoved), is refused again without asking: a take walks every waiting group, and each would ask.
+            m_readbackIdle = false;
+            if (!m_readbackHeld) {
+                // Refused at this room epoch already: no room has been given back since, and a take walks every waiting
+                // group, each of which would ask again.
                 var epoch = HostAccount.RoomEpoch;
 
-                if ((epoch == m_readbackRefusedEpoch) && (promise >= m_readbackRefused)) { return false; }
-                if (!ReadbackOwner.TryReserve(peak: promise) && !(first && ReadbackOwner.TryReserveForced(peak: promise))) {
-                    m_readbackRefused = (((epoch == m_readbackRefusedEpoch) && (m_readbackRefused < promise)) ? m_readbackRefused : promise);
+                if (epoch == m_readbackRefusedEpoch) { return false; }
+                if (!ReadbackOwner.TryReserve(peak: ReadbackBytes) && !ReadbackOwner.TryReserveForced(peak: ReadbackBytes)) {
                     m_readbackRefusedEpoch = epoch;
-                    if (!m_readbackReported) { SdfMeshBakeReport.ReadbackDeferred(account: HostAccount, residency: Residency, bytes: promise); m_readbackReported = true; }
+                    if (!m_readbackReported) { SdfMeshBakeReport.ReadbackDeferred(account: HostAccount, residency: Residency, bytes: ReadbackBytes); m_readbackReported = true; }
                     m_accounts.ReadbackWaits++;
                     return false;
                 }
+                ReadbackOwner.PassForced();
+                m_readbackHeld = true;
+                m_readbackReported = false;
             }
-            if (first) { ReadbackOwner.PassForced(); }
-            m_readbackReported = false;
-            m_readbackPromised = Math.Max(val1: m_readbackPromised, val2: promise);
             m_readbackTaking = taking;
             return true;
         }
@@ -92,14 +86,20 @@ public sealed partial class SdfMeshPathBake {
             SettleReadback();
         }
     }
-    // Under m_readbackGate: lowers the reservation to the bytes granted and being taken; with none, ends it, and the forced
-    // allowance with it where the readback still holds it.
+    // Lets the window go once the bake has nothing left to answer: when it reports done or is retired, now if no answer
+    // is in flight, else with its last (ReleaseReadback). A take after it holds the window again.
+    private void EndReadbackHold() {
+        lock (m_readbackGate) {
+            m_readbackIdle = true;
+            SettleReadback();
+        }
+    }
+    // Under m_readbackGate: ends the window, and the forced allowance with it where the readback still holds it, once the
+    // bake is idle and no answer is in flight or being taken.
     private void SettleReadback() {
-        var promise = (m_readbackPending + m_readbackTaking);
-
-        if (promise >= m_readbackPromised) { return; }
-        if (promise == 0L) { ReadbackOwner.ReleaseReservation(); } else { _ = ReadbackOwner.TryReserve(peak: promise); }
-        m_readbackPromised = promise;
+        if (!m_readbackHeld || !m_readbackIdle || ((m_readbackPending + m_readbackTaking) != 0L)) { return; }
+        ReadbackOwner.ReleaseReservation();
+        m_readbackHeld = false;
     }
     // The readback bytes the take may still grant: what is left of ReadbackBytes.
     private long ReadbackRoom {
