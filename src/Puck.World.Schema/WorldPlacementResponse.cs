@@ -1,5 +1,4 @@
 using Puck.Abstractions.Documents;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Puck.Maths;
 
@@ -244,10 +243,7 @@ public sealed record WorldPlacementResponse(WorldPlacementResponseCondition When
     internal static bool SameBesidesHolding(WorldPlacement previous, WorldPlacement next) {
         var held = (previous with { Holding = next.Holding });
 
-        if (held.Equals(obj: next)) { return true; }
-        var info = WorldJsonContext.Default.For<WorldPlacement>();
-
-        return JsonSerializer.SerializeToUtf8Bytes(value: held, jsonTypeInfo: info).AsSpan().SequenceEqual(other: JsonSerializer.SerializeToUtf8Bytes(value: next, jsonTypeInfo: info));
+        return (held.Equals(obj: next) || WorldJsonContext.Default.SameForm(left: held, right: next));
     }
     // Folds one moved row into the change so far: a facet anywhere outranks an appearance.
     private static WorldPlacementChange Moved(WorldPlacementChange change, (WorldDefinition Before, WorldDefinition After) definitions, WorldPlacement? previous, WorldPlacement? next, ref bool solid) {

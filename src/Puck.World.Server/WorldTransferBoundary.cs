@@ -210,12 +210,13 @@ public sealed class WorldTransferBoundary {
     /// guest lands under an id it chose and every session of one player lands under one. Its name and colour are the
     /// player's own, shown and never read as proof of who it is. Its speeds, facts and records are not carried: a
     /// world's rules read them, a guest could state any, and the group holds no copy to check them against, so the seat
-    /// moves at this world's kit rates and starts from this world's defaults.</summary>
+    /// moves at this world's kit rates and starts from this world's defaults. Its avatar claim is carried: it names
+    /// content, and this world admits only a module whose content it hashed itself (<see cref="WorldAvatarInstall"/>).</summary>
     /// <param name="sent">The identity projection the guest sent, or <see langword="null"/> for none.</param>
     /// <param name="subject">The subject the host's issuer vouched for.</param>
     /// <returns>The identity the guest lands with, or <see langword="null"/> when it sent none.</returns>
     public static WorldIdentityProjection? GuestIdentity(WorldIdentityProjection? sent, string subject) => ((sent is { } projection)
-        ? new WorldIdentityProjection(ColorHex: projection.ColorHex, Id: subject, MoveSpeed: null, Name: projection.Name, TurnSpeed: null)
+        ? new WorldIdentityProjection(ColorHex: projection.ColorHex, Id: subject, MoveSpeed: null, Name: projection.Name, TurnSpeed: null, Avatar: projection.Avatar)
         : null);
 
     // What a commit member carries that a player's seat may not, or null, in the order a refusal names it.

@@ -418,6 +418,12 @@ public sealed partial class WorldDocument {
                 candidate = (current with { DefaultSeatKitRaw = m.Name });
 
                 return true;
+            // The one door an avatar module's rows enter through, composed against the document as it stands here, so
+            // a module this world decided before adds nothing.
+            case WorldMutation.InstallAvatar m:
+                candidate = WorldAvatarInstall.Install(current: current, module: m.Module).Definition;
+
+                return true;
             // world.assign authors the sequence and its rows; an authored per-body selector stays unless the
             // mutation carries its own.
             case WorldMutation.SetKitAssignment m:

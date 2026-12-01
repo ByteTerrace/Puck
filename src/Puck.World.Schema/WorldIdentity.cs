@@ -22,7 +22,11 @@ namespace Puck.World;
 /// <param name="Records">Only the explicitly identity-owned typed record pools and their dependencies.</param>
 /// <param name="Facts">The identity's facts row (<see cref="WorldIdentityFacts"/>), or <see langword="null"/> when it
 /// carries no fact.</param>
-public readonly record struct WorldIdentityProjection(string Id, string Name, string ColorHex, FixedQ4816? MoveSpeed, FixedQ4816? TurnSpeed, WorldStateSection? Records = null, WorldStateRow? Facts = null);
+/// <param name="Avatar">The content key of the avatar module the identity claims (<see cref="WorldIdentity.Avatar"/>),
+/// or <see langword="null"/> when it claims none. A destination admits the claimed module through its own admit policy
+/// (<see cref="WorldAvatarInstall"/>); a key it cannot resolve to content it verified leaves the body in the world's own
+/// avatar.</param>
+public readonly record struct WorldIdentityProjection(string Id, string Name, string ColorHex, FixedQ4816? MoveSpeed, FixedQ4816? TurnSpeed, WorldStateSection? Records = null, WorldStateRow? Facts = null, string? Avatar = null);
 /// <summary>A live identity backed by one owned <see cref="WorldDefinition"/>.</summary>
 public sealed partial class WorldIdentity {
     private readonly string m_neutralColor;
@@ -107,6 +111,11 @@ public sealed partial class WorldIdentity {
     /// <summary>Gets the claimed deterministic turn speed, or <see langword="null"/> when this identity claims
     /// none.</summary>
     public FixedQ4816? FixedTurnSpeed => m_turnSpeed;
+    /// <summary>Gets the content key of the avatar module this identity claims (<see cref="WorldIdentityDefinition.Avatar"/>),
+    /// or <see langword="null"/> when it claims none. A world's avatar-guarded selectors read it
+    /// (<see cref="WorldRowSelector.Avatar"/>), so a body wears an installed module's rows exactly while its identity
+    /// claims that module.</summary>
+    public string? Avatar { get; private set; }
     /// <summary>Gets the identity-owned private HUD panel.</summary>
     public WorldHudPanel? Hud { get; set; }
     /// <summary>Gets the stable identity/world id.</summary>
@@ -227,6 +236,7 @@ public sealed partial class WorldIdentity {
         WorldIdentityFacts.Validate(row: projection.Facts);
         identity.m_travelRecords = projection.Records;
         identity.m_travelFacts = projection.Facts;
+        identity.Avatar = projection.Avatar;
         return identity;
     }
     /// <summary>Parses a hex color with a fallback.</summary>
@@ -265,7 +275,8 @@ public sealed partial class WorldIdentity {
             MoveSpeed: m_moveSpeed,
             TurnSpeed: m_turnSpeed,
             Records: RecordState,
-            Facts: (Facts ?? EmptyFacts())
+            Facts: (Facts ?? EmptyFacts()),
+            Avatar: Avatar
         );
 
     // The row an identity that has written no fact projects, so its first fact abroad meets its declared name and
@@ -335,6 +346,7 @@ public sealed partial class WorldIdentity {
             document.State,
             identity.TurnSpeedState
         );
+        Avatar = identity.Avatar;
         Bindings = document.BindingOverlays.FirstOrDefault()?.Document;
         Hud = document.Hud.Panels.FirstOrDefault();
         // Control feel travels with the profile exactly as the two layers above do: read off this identity's OWN
