@@ -559,23 +559,23 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
 
 - **Launch.** `agy -p "$(cat <brief>)" --model <slug> --effort <level> --settings
   '{"enableTerminalSandbox":false}' --output-format stream-json`, from a worktree the lead creates
-  outside `.claude/` (`.tmp/wt/<lane>`), writing to the lane log. With the terminal sandbox on no lane
+  at `.claude/worktrees/<lane>`, as for any lane, writing to the lane log. With the terminal sandbox on no lane
   can build ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)). Pass
   no `--mode`: headless flag validation rejects `--mode auto` before sign-in, and the user-level
   `agentMode: "auto"` applies afterwards. Set `DOTNET_CLI_TELEMETRY_OPTOUT=1`, since `dotnet` can die
   reading its telemetry device id. The launch goes in a reviewed script file that takes the lane,
   worktree, model and effort as arguments, because the worktree guard cannot read a
   `"$(cat <brief>)"` argument statically.
-- **The sandbox can stay on.** On Windows, CLI 1.5.20 kept the terminal sandbox on despite
-  `--settings '{"enableTerminalSandbox":false}'`. That held in a trusted worktree outside `.claude/`,
-  with packages restored. Inside the sandbox `dotnet` can neither read the user's NuGet.Config nor
-  write `obj/`. A lane that asks to leave the sandbox is refused by a pre-tool hook whose text tells
-  it to stop, and Antigravity obeys that text and ends the run with its work uncommitted. Until a
-  one-line probe lane (`dotnet build` of one small project) shows it can build, give Antigravity
-  only research, review and documentation briefs. Its code goes unbuilt otherwise: one jam lane
-  landed about 1,250 lines that had never compiled. Each such brief still says to commit as it goes
-  and never ask to leave the sandbox. Put the worktree at the repository root's `.tmp/wt/<lane>`;
-  `.tmp/` inside a worktree under `.claude/` doesn't count.
+- **The sandbox can stay on.** On Windows, CLI 1.5.20 and 1.5.21 ran the terminal sandbox in every
+  headless run, despite `--settings '{"enableTerminalSandbox":false}'` (the CLI logs show
+  `trusted-cli-escape` wiring in runs that built and runs that didn't). Inside it, `dotnet` cannot
+  write `obj/` or read the user's NuGet.Config, even where the sandbox's capability SID holds Modify.
+  Builds worked only when the lane asked to leave the sandbox and the CLI's safety monitor allowed
+  it, which it does unpredictably; a refusal's text tells the lane to stop, and it ends the run with
+  its work uncommitted. Until a one-line probe lane (`dotnet build` of one small project) builds
+  inside the sandbox, give Antigravity research, review and documentation briefs only, each saying
+  to commit as it goes and never to ask to leave the sandbox. One jam lane landed about 1,250 lines
+  that had never compiled.
 - **The log.** `stream-json` writes one NDJSON line per step, so `puck lanes` sees progress through a
   long read phase. The final `result` event's `response` is the hand-back (in PowerShell,
   `Get-Content <log> | Where-Object { $_ -match '"event":"result"' } | ConvertFrom-Json |

@@ -19,8 +19,7 @@ procedures around those rules.
   fixes become a follow-up branch for the next batch, never commits on the author's branch
   ([`review-passes`](../../review-passes/SKILL.md)).
 - Worktrees live under the checkout's git-ignored `.claude/worktrees/<name>`, never at a drive
-  root. A Codex or Antigravity lane's worktree is the exception: the lead creates it outside
-  `.claude/`, at `.tmp/wt/<lane>` ([Antigravity lanes](../SKILL.md#antigravity-lanes)).
+  root, a Codex or Antigravity lane's included (the owner's ruling).
 - Before every push, account for each line the push deletes. After merging the integration tip,
   every line `git diff <integration tip> HEAD` removes must be one you meant to remove: an
   unexplained deletion is someone else's work lost in a merge or squash, and green suites prove only

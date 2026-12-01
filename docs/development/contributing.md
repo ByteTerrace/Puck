@@ -154,7 +154,7 @@ into the repository.
 - **Antigravity.** Install its CLI and sign in with the owner's account. Run
   `agy -p "<brief>" --model <slug> --effort <level> --settings
   '{"enableTerminalSandbox":false}' --output-format stream-json` from a worktree
-  outside `.claude/` that the lead creates (`.tmp/wt/<lane>`), without `--mode`;
+  the lead creates under `.claude/worktrees/<lane>`, without `--mode`;
   with the terminal sandbox on no lane can build. [Orchestration's Antigravity
   section](../../.claude/skills/orchestration/SKILL.md#antigravity-lanes) holds the
   rest of the launch.
