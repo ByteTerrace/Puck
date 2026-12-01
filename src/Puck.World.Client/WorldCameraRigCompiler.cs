@@ -404,6 +404,8 @@ public static class WorldCameraRigCompiler {
                             LeadFieldOfView: ((cut.LeadFieldOfView is { } lead)
                                 ? Scalar(fallback: 0f, field: WorldValueFields.CutLeadFieldOfView, scalar: lead, site: cutSite)
                                 : SdfCameraScalar.FromLiteral(value: 0f)),
+                            Radius: Scalar(fallback: 0f, field: WorldValueFields.CutRadius, scalar: cut.Radius, site: cutSite),
+                            Spread: Scalar(fallback: 0f, field: WorldValueFields.CutSpread, scalar: cut.Spread, site: cutSite),
                             Reach: Scalar(fallback: 0f, field: WorldValueFields.CutReach, scalar: cut.Reach, site: cutSite),
                             Skin: Scalar(fallback: 0f, field: WorldValueFields.CutSkin, scalar: cut.Skin, site: cutSite),
                             Surface: Scalar(fallback: 0f, field: WorldValueFields.CutSurface, scalar: cut.Surface, site: cutSite)

@@ -86,18 +86,20 @@ public sealed partial class SdfWorldTables {
         }
     }
 
-    // The words the program region holds: the program, then the default shade program's code and parameters after its
-    // last vector (PackShadeDefault). The constructor, UploadProgram and PackShadeDefault all size the region by it.
-    private static int ProgramRegionWords(SdfProgram program, SdfShadeProgram? shade) =>
-        checked(program.WordCount + ((shade is null) ? 0 : (shade.Words.Length + shade.ParameterWords.Length)));
+    // The words the program region holds: the program, then the shading tail after its last vector (PackShadePrograms: the
+    // default's code and parameters, the views' own programs and their binding tables). The constructor, UploadProgram and
+    // PackShadePrograms all size the region by it.
+    private static int ProgramRegionWords(SdfProgram program, int tailWords) => checked(program.WordCount + tailWords);
+    // The words a program's code and parameters take in the shading tail.
+    private static int ShadeWords(SdfShadeProgram? shade) => ((shade is null) ? 0 : checked(shade.Words.Length + shade.ParameterWords.Length));
 
     // The one growth path of the program region and the instance capacity the bake's masks are sized by. The region grows
     // without waiting for the device: what it replaces retires after the following upload, which signals only once every
     // earlier view and background job that bound it has finished. A grown region keeps every word it held (GpuRegion.Grow),
     // so no caller writes the program again after growth, and a size past the ring's share of the aperture restages it
     // there. No per-frame allocations.
-    private void EnsureProgramCapacity(SdfProgram program, SdfShadeProgram? shade) {
-        var requiredWords = ProgramRegionWords(program: program, shade: shade);
+    private void EnsureProgramCapacity(SdfProgram program, int tailWords) {
+        var requiredWords = ProgramRegionWords(program: program, tailWords: tailWords);
         if ((requiredWords <= m_programWordCapacity) && (program.Instances.Count <= m_instanceCapacity)) {
             return;
         }

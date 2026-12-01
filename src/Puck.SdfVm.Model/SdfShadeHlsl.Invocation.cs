@@ -14,7 +14,7 @@ public static partial class SdfShadeHlsl {
 uint4 sdfShadeMaterialRange(int material) {
     uint address;
     if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return 0u;
-    uint4 own = asuint(sdfWords[address + 32u]);
+    uint4 own = asuint(sdfWords[sdfShadeBindingRow(material, address)]);
     return own.y != 0u ? own : passGroup.shadeDefault;
 }
 // The interpreter owns every unpublished program and every unprogrammed pixel. Each published permutation owns
@@ -28,8 +28,9 @@ bool sdfShadeOwnsMaterial(int material) {
 #else
     uint address;
     if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return true;
-    uint4 own = asuint(sdfWords[address + 32u]);
-    return own.y != 0u ? asuint(sdfWords[address + 33u]).z == 0u : passGroup.shadeDemand.w == 0.0;
+    uint row = sdfShadeBindingRow(material, address);
+    uint4 own = asuint(sdfWords[row]);
+    return own.y != 0u ? asuint(sdfWords[row + 1u]).z == 0u : passGroup.shadeDemand.w == 0.0;
 #endif
 }
 SdfShadeBinding sdfShadeBinding(int material) {

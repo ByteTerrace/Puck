@@ -180,7 +180,15 @@ turns it off, with the lens on the whole way. `world.view.camera` names the
 held framing (`lens`) and `world.counters world.field-queries` counts the cut's
 walks (`crossings.marched`). Places: `hero` and `rooms-end`. Settled when the
 bake's done line has printed; the cut is judged in motion, on a presented
-burst while the route runs.
+burst while the route runs. The lens clears a cylinder about the line of
+sight, so the floor stays under the player and the walls, and every surface it
+shows wears the standard's `lensSight` look; the body fades from its view as it
+eases in.
+
+[lens-trail.puck](lens-trail.puck) is the same lab with the lens keeping its
+temporal history and trailing what its cut uncovers (`history: Trail`): a
+zoom step dissolves the wall it cuts through, halving its share every 0.15 s,
+instead of removing it at once.
 
 ### Surface
 

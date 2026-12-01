@@ -104,6 +104,15 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     /// <summary>The quality the view renders at. Each view's pass block carries its own, so views of one frame, and of
     /// one residency, render the same scene at different cost. The default is full quality.</summary>
     public SdfViewQuality Quality { get; init; }
+    /// <summary>The view's own shade program, which every surface the view shows wears (<see cref="SdfViewShade"/>), or
+    /// <see langword="null"/>, the default, for a view whose surfaces wear their materials' own.</summary>
+    public SdfViewShade? Shade { get; init; }
+    /// <summary>The trail a temporally resolved view keeps of the surfaces its pixels uncover (<see cref="SdfViewTrail"/>);
+    /// the default keeps none.</summary>
+    public SdfViewTrail Trail { get; init; }
+    /// <summary>The volume about the view's centre ray whose surfaces the view does not draw (<see cref="SdfViewClip"/>);
+    /// the default clips nothing.</summary>
+    public SdfViewClip Clip { get; init; }
     /// <summary>The view's screen fidelity, from 0 to 1, which its pass block carries
     /// (<c>SdfWorldPackage.ScreenFidelity</c>): the share of a screen's own pixels that reaches the view untouched, past
     /// a screen material's treatment (scanlines, subpixel stripes, vignette, glint and edge mask), and past camera bloom and the world's atmosphere. A seat
@@ -128,6 +137,52 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
 /// <param name="SlotCount">The number of slots owned by the stamp; zero disables fading.</param>
 /// <param name="Opacity">The screen coverage, from zero (hidden) to one (solid).</param>
 public readonly record struct SdfStampFade(int FirstSlot, int SlotCount, float Opacity);
+/// <summary>The trail a temporally resolved view keeps (<c>SdfWorldPackage.HistoryTrail</c>): a pixel that uncovers
+/// another surface (one the view's clip uncovered, or one a moving body left) keeps a share of the colour that stood there
+/// and fades it at the trail's half-life, as a deliberate look, where a view with no trail shows the uncovered surface at
+/// once. The default keeps none.</summary>
+/// <param name="Strength">The share, in [0, 1], of the earlier colour an uncovered pixel keeps.</param>
+/// <param name="HalfLifeSeconds">The seconds in which a trail's share halves.</param>
+public readonly record struct SdfViewTrail(float Strength, float HalfLifeSeconds) {
+    // The least share the resolve's trail mark holds (sixty-thirds), below which a trail has ended.
+    private const float LeastShare = (1f / 63f);
+
+    /// <summary>Gets whether the view keeps a trail.</summary>
+    public bool IsKept => ((Strength > 0f) && (HalfLifeSeconds > 0f) && float.IsFinite(f: Strength) && float.IsFinite(f: HalfLifeSeconds));
+
+    /// <summary>Returns the pass-block value of the trail for a render that follows the preceding one by
+    /// <paramref name="seconds"/>: the share an uncovered pixel keeps, and the share of a trail the render keeps; zero
+    /// for a view that keeps none.</summary>
+    /// <param name="seconds">The seconds since the view's preceding render, zero or more.</param>
+    /// <returns>The value.</returns>
+    public System.Numerics.Vector2 ForRender(float seconds) => (IsKept
+        ? new System.Numerics.Vector2(x: Math.Clamp(value: Strength, min: 0f, max: 1f), y: MathF.Pow(x: 2f, y: (-MathF.Max(x: 0f, y: (float.IsFinite(f: seconds) ? seconds : 0f)) / HalfLifeSeconds)))
+        : System.Numerics.Vector2.Zero);
+    /// <summary>Returns the renders a trail lasts on a display paced at a rate: the frames its share takes to fall from
+    /// <see cref="Strength"/> below the least share the resolve holds, at least one; zero for a view that keeps none. A
+    /// view renders through them after a change, so a trail fades out rather than standing part-faded.</summary>
+    /// <param name="displayHertz">The presented frames a second, or zero when it is unknown or unbounded, which counts as
+    /// <see cref="SdfTemporalHistory.RecurringFrames"/> a second.</param>
+    /// <returns>The renders.</returns>
+    public uint Renders(int displayHertz) {
+        if (!IsKept || (Strength <= LeastShare)) { return 0u; }
+
+        var seconds = (HalfLifeSeconds * MathF.Log2(x: (MathF.Min(x: Strength, y: 1f) / LeastShare)));
+        var rate = ((displayHertz > 0) ? displayHertz : SdfTemporalHistory.RecurringFrames);
+
+        return (uint)Math.Clamp(value: Math.Ceiling(a: (seconds * rate)), min: 1d, max: uint.MaxValue);
+    }
+}
+/// <summary>A view's clip (<c>SdfWorldPackage.ViewClip</c>): the volume about the view's centre ray, from its eye to
+/// <paramref name="Depth"/> along the forward axis, whose surfaces the view's opaque mesh raster discards, so what stands
+/// behind them inside the volume is seen and everything outside it (the ground beside the line of sight) draws as usual.
+/// Its radius is <paramref name="Radius"/> at the eye and grows by <paramref name="Spread"/> a unit of depth, so a zero
+/// spread is a cylinder and a zero radius a cone. The default clips nothing.</summary>
+/// <param name="Depth">The volume's depth from the eye along the forward axis, in world units; zero or less clips
+/// nothing.</param>
+/// <param name="Radius">The volume's radius at the eye, in world units.</param>
+/// <param name="Spread">The radius the volume gains a world unit of depth.</param>
+public readonly record struct SdfViewClip(float Depth, float Radius, float Spread);
 /// <summary>A view-local pose overlay: the slots of one stamp read their dynamic-transform rows from another range of
 /// the same table, which holds that stamp posed for this view alone (<c>frame/sdf-mesh-skin.hlsli</c>,
 /// <c>sdfViewPoseSlot</c>). Every reader of the shared rows (the other views, mirrors and portals, the host's anchors and
@@ -609,9 +664,27 @@ public sealed record SdfFrame(
         get => m_settings.ShadeDefault;
         init => m_settings = (m_settings with { ShadeDefault = value });
     }
-    /// <summary>All programs the frame's shading jobs may invoke.</summary>
-    public IEnumerable<SdfShadeProgram> ShadingPrograms => ((ShadeDefault is { } fallback)
-        ? Program.Appearance.ShadingPrograms.Append(element: fallback) : Program.Appearance.ShadingPrograms);
+    /// <summary>All programs the frame's shading jobs may invoke: the palette's, the default, and each program a view of
+    /// the frame binds its materials to (<see cref="ShadeBindingsOf"/>).</summary>
+    public IEnumerable<SdfShadeProgram> ShadingPrograms {
+        get {
+            var programs = ((ShadeDefault is { } fallback)
+                ? Program.Appearance.ShadingPrograms.Append(element: fallback) : Program.Appearance.ShadingPrograms);
+
+            for (var view = 0; (view < Views.Count); view++) {
+                if (ShadeBindingsOf(view: view) is { } bindings) { programs = programs.Concat(second: bindings.Programs); }
+            }
+
+            return programs;
+        }
+    }
+    /// <summary>Returns the program each material wears in a view that carries its own (<see cref="SdfViewSnapshot.Shade"/>),
+    /// or <see langword="null"/> for a view whose materials wear their own, and for every view while the frame shades
+    /// without programs (<see cref="ShadePrograms"/>).</summary>
+    /// <param name="view">The view's index in <see cref="Views"/>; one past the views reads as none.</param>
+    /// <returns>The bindings, or <see langword="null"/>.</returns>
+    public SdfViewShade.Bindings? ShadeBindingsOf(int view) =>
+        ((ShadePrograms && ((uint)view < (uint)Views.Count) && (Views[view].Shade is { } shade)) ? shade.BindingsOf(appearance: Program.Appearance, fallback: ShadeDefault) : null);
     /// <inheritdoc cref="SdfFrameSettings.ShadeDeclared"/>
     public IReadOnlyList<SdfShadeProgram> ShadeDeclared {
         get => m_settings.ShadeDeclared;

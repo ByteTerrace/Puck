@@ -33,6 +33,7 @@ public sealed partial class SdfWorldResidency {
     private readonly Dictionary<string, ShadeBuild> m_shadeBuilds = new(StringComparer.Ordinal);
     private readonly List<SdfShadePipelines> m_shadeRetired = [];
     private (SdfProgram Scene, SdfShadeProgram? Default, bool Enabled, IReadOnlyList<SdfShadeProgram> Declared, SdfKernelSet Kernels)? m_shadeKey;
+    private SdfViewShade.Bindings?[] m_shadeViews = [];
     private SdfShadeProgram[] m_shadeActive = [];
     private HashSet<string> m_shadeActiveIdentities = new(StringComparer.Ordinal);
     private bool m_shadeComplete;
@@ -71,7 +72,7 @@ public sealed partial class SdfWorldResidency {
         }
         var changed = false;
         var key = (frame.Program, frame.ShadeDefault, frame.ShadePrograms, frame.ShadeDeclared, m_kernels);
-        if (m_shadeKey != key) {
+        if ((m_shadeKey != key) | !ShadeViewsStand(frame: frame)) {
             m_shadeKey = key;
             changed = true;
             m_shadeActive = frame.ShadePrograms ? SdfShadeHlsl.Canonical(frame.ShadingPrograms) : [];
@@ -137,6 +138,22 @@ public sealed partial class SdfWorldResidency {
         m_tables!.PublishShadeSelection(frame, m_shadeSelection);
     }
 
+    // Whether every view binds what the active set was last derived with (SdfFrame.ShadeBindingsOf), recording what each
+    // binds now when one does not: a view taking or dropping a program of its own changes the active programs.
+    private bool ShadeViewsStand(SdfFrame frame) {
+        var stands = (m_shadeViews.Length == frame.Views.Count);
+
+        for (var view = 0; (stands && (view < frame.Views.Count)); view++) {
+            stands = ReferenceEquals(objA: m_shadeViews[view], objB: frame.ShadeBindingsOf(view: view));
+        }
+        if (!stands) {
+            m_shadeViews = new SdfViewShade.Bindings?[frame.Views.Count];
+            for (var view = 0; (view < frame.Views.Count); view++) { m_shadeViews[view] = frame.ShadeBindingsOf(view: view); }
+        }
+
+        return stands;
+    }
+
     private void StartShadeBuild(IGpuDeviceContext device, ShadeBuild entry) {
         var catalog = m_pipelines.Catalog;
         var target = LoadedTarget();
@@ -189,6 +206,7 @@ public sealed partial class SdfWorldResidency {
         foreach (var retired in m_shadeRetired) { retired.Dispose(); }
         m_shadeRetired.Clear();
         m_shadeKey = null;
+        m_shadeViews = [];
         m_shadeActive = [];
         m_shadeActiveIdentities.Clear();
         m_shadeComplete = false;

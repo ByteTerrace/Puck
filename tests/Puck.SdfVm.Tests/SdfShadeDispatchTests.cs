@@ -137,7 +137,7 @@ public sealed class SdfShadeDispatchTests {
         Assert.NotEqual(expected: countMid, actual: countFar);
 
         SdfShadeDispatch Plan(SdfShadeDispatch? previous, int selectedLights) =>
-            SdfShadeDispatch.For(previous: previous, frame: frame, width: 1920u, height: 1080u, tableLights: lights.Count, selectedLights: selectedLights, glass: glass, tier: SdfShadeTier.Interpreted, binned: binned);
+            SdfShadeDispatch.For(previous: previous, frame: frame, view: 0, width: 1920u, height: 1080u, tableLights: lights.Count, selectedLights: selectedLights, glass: glass, tier: SdfShadeTier.Interpreted, binned: binned);
 
         // A count within the same walk step keeps the plan; one past it prices the walk it bounds, and city-scale counts
         // clamp to SdfShadeProgram.MaxLightWalk.

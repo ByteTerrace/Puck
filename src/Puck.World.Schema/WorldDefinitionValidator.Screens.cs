@@ -347,6 +347,14 @@ public static partial class WorldDefinitionValidator {
             return;
         }
         ValidateBloom(program.Bloom, (path + ".bloom"), errors);
+        if (program.Trail is { } trail) {
+            if (!float.IsFinite(f: trail.Strength) || (trail.Strength < 0f) || (trail.Strength > 1f)) {
+                errors.Add(item: $"{path}.trail.strength is a share of a colour, from 0 to 1; got {trail.Strength}.");
+            }
+            if (!float.IsFinite(f: trail.HalfLife) || (trail.HalfLife <= 0f)) {
+                errors.Add(item: $"{path}.trail.halfLife is a positive number of seconds; got {trail.HalfLife}.");
+            }
+        }
 
         if (string.IsNullOrWhiteSpace(value: program.Name)) {
             errors.Add(item: $"{path}.name is required.");
@@ -461,6 +469,8 @@ public static partial class WorldDefinitionValidator {
                         (WorldValueFields.CutSkin, cut.Skin),
                         (WorldValueFields.CutReach, cut.Reach),
                         (WorldValueFields.CutHold, cut.Hold),
+                        (WorldValueFields.CutRadius, cut.Radius),
+                        (WorldValueFields.CutSpread, cut.Spread),
                     ]) {
                         JudgeScalar(definition: definition, errors: errors, field: field, path: $"{opPath}.{field.Name}", scalar: scalar);
                     }

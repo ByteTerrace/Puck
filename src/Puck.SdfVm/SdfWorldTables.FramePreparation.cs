@@ -270,7 +270,8 @@ public sealed partial class SdfWorldTables {
         PosedVertices: m_posedVertices,
         ScreenCount: BoundScreenCount(),
         ShadeDefaultFirst: m_shadeDefaultFirst,
-        ShadeDefaultReady: m_shadeDefaultReady
+        ShadeDefaultReady: m_shadeDefaultReady,
+        ShadeViews: m_shadeViewFirsts
     );
 
     // Frames still to prepare with the hit door's bound forced to zero, and whether the frame being prepared is one.
@@ -339,7 +340,7 @@ public sealed partial class SdfWorldTables {
             );
         }
         m_shadowFrame = frame;
-        PackShadeDefault(frame: frame);
+        PackShadePrograms(frame: frame);
 
         if (frame.DynamicTransforms.Count < m_requiredDynamicTransformCapacity) {
             throw new ArgumentException(

@@ -40,6 +40,21 @@
             "$ref": "./common.schema.json#/$defs/WorldCameraHistory",
             "description": "What temporal history the view keeps while this program frames it; absent keeps the view\u0027s own (Kept).",
             "default": null
+          },
+          "trail": {
+            "$ref": "./common.schema.json#/$defs/WorldCameraTrail",
+            "description": "The trail the view leaves while this program frames it with Trail; absent, the view leaves none and keeps its history as Kept does.",
+            "default": null
+          },
+          "shade": {
+            "$ref": "./common.schema.json#/$defs/ShadeReference",
+            "description": "The shade program every surface the view shows wears while this program frames it (a see-through look, a debug view, a photo mode\u0027s grade); absent, each surface wears its own material\u0027s.",
+            "default": null
+          },
+          "shadeMode": {
+            "$ref": "./common.schema.json#/$defs/SdfShadeOverride",
+            "description": "How Shade meets each material\u0027s own program: laid over it (the default, Wrap), or replacing it.",
+            "default": null
           }
         },
         "required": [

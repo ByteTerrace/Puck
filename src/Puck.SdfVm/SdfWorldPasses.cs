@@ -374,7 +374,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
                 ),
                 previousPoses: poses.PreviousPoses,
                 renderHeight: renderHeight,
-                renderWidth: renderWidth
+                renderWidth: renderWidth,
+                time: view.Residency.Frame!.Time
             );
         }
         return entry.Temporal;
@@ -915,8 +916,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     internal SdfShadeDispatch CommitShadePlan(string instance, SdfFrame frame, uint width, uint height, int tableLights, int selectedLights, bool glass = false) {
         var entry = Refresh(instance: instance);
         var residency = entry.View?.Residency;
-        var glassPrograms = (glass ? residency?.Tables?.GlassShadePrograms(frame: frame) : null);
-        var plan = SdfShadeDispatch.For(previous: (glass ? entry.GlassPlan : entry.ShadePlan), frame: frame, glass: glass, height: height, tableLights: tableLights,
+        var view = Math.Min(val1: (entry.View?.View ?? 0), val2: (frame.Views.Count - 1));
+        var glassPrograms = (glass ? residency?.Tables?.GlassShadePrograms(frame: frame, view: view) : null);
+        var plan = SdfShadeDispatch.For(previous: (glass ? entry.GlassPlan : entry.ShadePlan), frame: frame, view: view, glass: glass, height: height, tableLights: tableLights,
             selectedLights: selectedLights, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: (!glass && (residency?.ShadesInBins ?? false)),
             glassPrograms: glassPrograms);
 

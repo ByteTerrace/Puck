@@ -649,7 +649,7 @@ and is reached through a portal on level 3 of the gallery:
   the machinery that puts what someone can actually see first. The engine gets
   a mechanism; the lens is standard-package data on it, a view mode made of:
   - camera ops: zoom and field of view;
-  - a cut placed just past wall *k*, reusing the camera's cutaway;
+  - a cut: a volume about the line of sight cleared to just past wall *k*;
   - a view-level shade override for the see-through look;
   - a field query that finds the *k*-th surface the centre ray crosses.
 
@@ -669,29 +669,13 @@ and is reached through a portal on level 3 of the gallery:
     and entities behind a wall only when the server sends them.
 
   The mechanism stands: the `cut` camera op placed by `WorldViewCut` over
-  `WorldQueryField.Crossings`, a framing row's `look`, a program's `history`,
-  the residency's lead (`SdfFrameContent.AnticipatedViews`), the standard's
-  `seeThroughLens` and the lab with its `lens-run` route. Three pieces remain:
-  - **A view-level shade override**, so the lens's see-through look is an
-    authored shade program its view alone applies to every material. Today a
-    program is a material's, or the world's default (`render.shade`) for the
-    materials that name none, and the pass block binds one default for every
-    view. The door is `sdfShadeMaterialRange` (generated in `SdfShadeHlsl`): a
-    view's own binding, written into its pass block beside `shadeDefault` and
-    packed where `SdfWorldTables` packs the default, answering for every
-    material while the view's mode holds. The lens then names its style in
-    `worlds/standard/lens.puck`.
-  - **A trailing history**, an author's third `history` choice beside `Kept`
-    and `None`: pixels a cut uncovers keep the removed wall's colour and fade
-    it at an authored rate, instead of restarting. It needs a trail mark in
-    the resolve's history surface (`passes/sdf-resolve.comp.hlsl`, where a
-    rejected receiver is decided) so the variance clip spares the trail for its
-    life, and costs one compare and no extra read.
-  - **The body in a first-person framing.** The lens's eye stands ahead of the
-    face behind a near plane, so the head is clipped, but a framing row has no
-    body fade of its own: looking down shows the body. A row's eye inside the
-    first-person hide radius should fade the body as the chase rig's
-    first-person transition does (`WorldCameraViewTransition`).
+  `WorldQueryField.Crossings` as the view's clip volume (`SdfViewClip`), a
+  framing row's `look` (level at rest) and its body fade, a program's
+  `history` (`Kept`, `None` or `Trail`) and its `shade`, the residency's lead
+  (`SdfFrameContent.AnticipatedViews`), the standard's `seeThroughLens` with
+  its `lensSight` look, and the lab with its `lens-run` route and its trailing
+  variant (`worlds/debug/labs/lens-trail.puck`). What remains is the done
+  list above, judged in the lab.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its

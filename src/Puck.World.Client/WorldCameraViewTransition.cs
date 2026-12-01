@@ -74,9 +74,23 @@ public sealed class WorldCameraViewTransition {
         var sightline = Vector3.Normalize(Vector3.Lerp(thirdForward, forward, blend));
         eye = Vector3.Lerp(eye, head, blend);
         target = (eye + sightline);
-        var distance = Vector3.Distance(eye, head);
-        var visible = Math.Clamp((distance - hideRadius) / hideRadius, 0f, 1f);
-        opacity = MathF.Min(opacity, visible * visible * (3f - (2f * visible)));
+        opacity = MathF.Min(opacity, Visibility(eye: eye, head: head, hideRadius: hideRadius));
+    }
+    /// <summary>Returns how much of the body an eye near its head shows: hidden within the hide radius of the head,
+    /// easing to solid at twice it. The one fade of a body by its eye, which the first-person transition and a framing
+    /// that brings the eye into the head both apply.</summary>
+    /// <param name="eye">The eye, in world units.</param>
+    /// <param name="head">The body's first-person eye point, in world units.</param>
+    /// <param name="hideRadius">The radius within which the body is hidden, in world units; zero or less hides nothing.</param>
+    /// <returns>The body's opacity, from zero (hidden) to one (solid).</returns>
+    public static float Visibility(Vector3 eye, Vector3 head, float hideRadius) {
+        if (!(hideRadius > 0f)) {
+            return 1f;
+        }
+
+        var visible = Math.Clamp((Vector3.Distance(eye, head) - hideRadius) / hideRadius, 0f, 1f);
+
+        return (visible * visible * (3f - (2f * visible)));
     }
 
     /// <summary>The view request, transition and automatic hysteresis read-back.</summary>

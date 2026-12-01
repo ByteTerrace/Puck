@@ -175,8 +175,10 @@ public abstract record WorldCameraProgramOp {
     ) : WorldCameraProgramOp;
     /// <summary>
     /// <para>Cuts the view just past the <paramref name="Surface"/>-th surface its centre ray crosses: the seat walks the
-    /// ray from the eye through the static geometry it holds and moves the near plane to the far side of that surface
-    /// plus <paramref name="Skin"/>, so every wall before it is seen through and the geometry beyond draws as usual. The
+    /// ray from the eye through the static geometry it holds and clears a volume about the line of sight, from the eye to
+    /// the far side of that surface plus <paramref name="Skin"/>, <paramref name="Radius"/> wide at the eye and widening
+    /// by <paramref name="Spread"/> a metre, so every wall before it is seen through where it crosses the line of sight
+    /// while the ground beside the line and everything outside the volume draws as usual. The
     /// cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it
     /// takes another wall only when its wall leaves the line (no crossing within <paramref name="Hold"/> of where the
     /// wall stood) or the surface number changes, and every such change eases on the program's
@@ -188,7 +190,7 @@ public abstract record WorldCameraProgramOp {
     /// </summary>
     /// <param name="Surface">The surface the cut lies past, counted from the eye: one is the first wall, rounded to the
     /// nearest whole number.</param>
-    /// <param name="Skin">How far past the surface's far side the near plane lies, so the surface's own back is not
+    /// <param name="Skin">How far past the surface's far side the cleared volume reaches, so the surface's own back is not
     /// drawn edge-on.</param>
     /// <param name="Reach">The farthest the centre ray is walked; a wall beyond it is never cut.</param>
     /// <param name="Hold">How far the focused wall's far side may move along the ray between two frames, past what the
@@ -196,11 +198,17 @@ public abstract record WorldCameraProgramOp {
     /// <param name="LeadFieldOfView">The field of view, in radians, the view is heading to (a zoom's stored target,
     /// <c>.$target</c>), which the residency is asked to make ready with the cut's own goal before the view eases onto
     /// them; absent leads with the drawn field of view.</param>
+    /// <param name="Radius">The cleared volume's radius about the line of sight at the eye, in metres.</param>
+    /// <param name="Spread">The radius the cleared volume gains a metre along the line of sight: zero clears a cylinder,
+    /// and with a zero <paramref name="Radius"/> a positive spread clears a cone whose circle on the screen holds its size
+    /// at every depth.</param>
     public sealed record Cut(
         BindableScalar Surface,
         BindableScalar Skin,
         BindableScalar Reach,
         BindableScalar Hold,
+        BindableScalar Radius,
+        BindableScalar Spread,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BindableScalar? LeadFieldOfView = null
     ) : WorldCameraProgramOp;
     /// <summary>Orbits the eye about its pivot. <paramref name="Yaw"/> and <paramref name="Pitch"/> are live-bindable
@@ -295,7 +303,17 @@ public enum WorldCameraHistory {
     /// passes, with no jitter, resolve history, stationary window, reflection reuse or probe reuse, so nothing is
     /// computed and discarded. Entering and leaving the program changes the view's pass graph.</summary>
     None,
+    /// <summary>The view keeps its temporal history, and a pixel that uncovers another surface (one a cut clears, or one a
+    /// moving body leaves) keeps a share of the colour that stood there and fades it as the program's
+    /// <see cref="WorldCameraProgram.Trail"/> says, a deliberate look, where <see cref="Kept"/> shows the uncovered
+    /// surface at once.</summary>
+    Trail,
 }
+/// <summary>The trail a program that keeps <see cref="WorldCameraHistory.Trail"/> leaves.</summary>
+/// <param name="Strength">The share, from zero to one, of the colour that stood at a pixel the pixel keeps when it
+/// uncovers another surface.</param>
+/// <param name="HalfLife">The seconds in which that share halves.</param>
+public sealed record WorldCameraTrail(float Strength, float HalfLife);
 /// <summary>An authored camera program — the ordered op list a rig resolves through every frame.</summary>
 /// <param name="Name">The stable name a <see cref="WorldCameraProgramOp.Blend"/> op selects this program by.</param>
 /// <param name="Version">The instruction-set version.</param>
@@ -303,12 +321,21 @@ public enum WorldCameraHistory {
 /// <param name="Bloom">The camera's optical scatter override; absent inherits the world.</param>
 /// <param name="History">What temporal history the view keeps while this program frames it; absent keeps the view's
 /// own (<see cref="WorldCameraHistory.Kept"/>).</param>
+/// <param name="Trail">The trail the view leaves while this program frames it with <see cref="WorldCameraHistory.Trail"/>;
+/// absent, the view leaves none and keeps its history as <see cref="WorldCameraHistory.Kept"/> does.</param>
+/// <param name="Shade">The shade program every surface the view shows wears while this program frames it (a
+/// see-through look, a debug view, a photo mode's grade); absent, each surface wears its own material's.</param>
+/// <param name="ShadeMode">How <paramref name="Shade"/> meets each material's own program: laid over it (the default,
+/// <see cref="Puck.SignedDistance.SdfShadeOverride.Wrap"/>), or replacing it.</param>
 public sealed record WorldCameraProgram(
     [property: DocumentText("a camera program name")] string Name,
     [property: DocumentText("a schema or program version")] string Version,
     IReadOnlyList<WorldCameraProgramOp> Operations,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.Hosting.CameraBloom? Bloom = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraHistory? History = null
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraHistory? History = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraTrail? Trail = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.World.Authoring.ShadeReference? Shade = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.SignedDistance.SdfShadeOverride? ShadeMode = null
 ) {
     /// <summary>The supported camera-program instruction-set version.</summary>
     public const string CurrentVersion = "puck.camera.program.v1";

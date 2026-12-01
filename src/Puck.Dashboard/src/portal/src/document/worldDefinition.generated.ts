@@ -4067,6 +4067,8 @@ export type SdfShadeOutput = {
   value: SdfShadeExpressionNonNullable;
 };
 
+export type SdfShadeOverride = "Wrap" | "Replace";
+
 /**
  * A runtime slot's type and initial data. Names bind source references and do not enter program identity.
  */
@@ -6985,7 +6987,7 @@ export type WorldCameraBoom = {
   step: number;
 };
 
-export type WorldCameraHistory = "Kept" | "None";
+export type WorldCameraHistory = "Kept" | "None" | "Trail";
 
 /**
  * An authored camera program — the ordered op list a rig resolves through every frame.
@@ -7011,6 +7013,18 @@ export type WorldCameraProgram = {
    * What temporal history the view keeps while this program frames it; absent keeps the view's own (Kept).
    */
   history?: WorldCameraHistory | null;
+  /**
+   * The trail the view leaves while this program frames it with Trail; absent, the view leaves none and keeps its history as Kept does.
+   */
+  trail?: WorldCameraTrail | null;
+  /**
+   * The shade program every surface the view shows wears while this program frames it (a see-through look, a debug view, a photo mode's grade); absent, each surface wears its own material's.
+   */
+  shade?: ShadeReference;
+  /**
+   * How Shade meets each material's own program: laid over it (the default, Wrap), or replacing it.
+   */
+  shadeMode?: SdfShadeOverride | null;
 };
 
 /**
@@ -7139,7 +7153,7 @@ export type WorldCameraProgramOpClearance = {
 };
 
 /**
- * Cuts the view just past the Surface-th surface its centre ray crosses: the seat walks the ray from the eye through the static geometry it holds and moves the near plane to the far side of that surface plus Skin, so every wall before it is seen through and the geometry beyond draws as usual. The cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it takes another wall only when its wall leaves the line (no crossing within Hold of where the wall stood) or the surface number changes, and every such change eases on the program's Dynamics. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat's camera (its chase rig, a camera mode's program, or a held framing's). Every parameter is a literal or a state.<row>[.<key>] binding. Distances are metres.
+ * Cuts the view just past the Surface-th surface its centre ray crosses: the seat walks the ray from the eye through the static geometry it holds and clears a volume about the line of sight, from the eye to the far side of that surface plus Skin, Radius wide at the eye and widening by Spread a metre, so every wall before it is seen through where it crosses the line of sight while the ground beside the line and everything outside the volume draws as usual. The cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it takes another wall only when its wall leaves the line (no crossing within Hold of where the wall stood) or the surface number changes, and every such change eases on the program's Dynamics. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat's camera (its chase rig, a camera mode's program, or a held framing's). Every parameter is a literal or a state.<row>[.<key>] binding. Distances are metres.
  */
 export type WorldCameraProgramOpCut = {
   $type?: "cut";
@@ -7148,7 +7162,7 @@ export type WorldCameraProgramOpCut = {
    */
   surface: BindableScalar;
   /**
-   * How far past the surface's far side the near plane lies, so the surface's own back is not drawn edge-on.
+   * How far past the surface's far side the cleared volume reaches, so the surface's own back is not drawn edge-on.
    */
   skin: BindableScalar;
   /**
@@ -7159,6 +7173,14 @@ export type WorldCameraProgramOpCut = {
    * How far the focused wall's far side may move along the ray between two frames, past what the eye's own travel explains, and still be the same wall.
    */
   hold: BindableScalar;
+  /**
+   * The cleared volume's radius about the line of sight at the eye, in metres.
+   */
+  radius: BindableScalar;
+  /**
+   * The radius the cleared volume gains a metre along the line of sight: zero clears a cylinder, and with a zero Radius a positive spread clears a cone whose circle on the screen holds its size at every depth.
+   */
+  spread: BindableScalar;
   /**
    * The field of view, in radians, the view is heading to (a zoom's stored target, .$target), which the residency is asked to make ready with the cut's own goal before the view eases onto them; absent leads with the drawn field of view.
    */
@@ -7425,6 +7447,20 @@ export type WorldCameraSubjectWorldPoint = {
    * The world-space position.
    */
   point: DocumentVector3;
+};
+
+/**
+ * The trail a program that keeps Trail leaves.
+ */
+export type WorldCameraTrail = {
+  /**
+   * The share, from zero to one, of the colour that stood at a pixel the pixel keeps when it uncovers another surface.
+   */
+  strength: number;
+  /**
+   * The seconds in which that share halves.
+   */
+  halfLife: number;
 };
 
 /**

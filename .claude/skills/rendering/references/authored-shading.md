@@ -49,10 +49,11 @@ admission (`WorldShadeLowering.Program`): each element lowers into the same
 outputs and parameters in order, a later output replacing an earlier one, and
 while an element lowers its surface reads of `material.*` and `surface.normal`
 resolve to the surface outputs the elements before it wrote
-(`WorldShadeLowering.ReadComposed`). An element may be an admitted program held
+(`SdfShadeComposition.Inherited`). An element may be an admitted program held
 as a value, such as `base.shade` in a function that wraps a row: its canonical
 values expand back into expressions and its parameters take fresh slots
-(`WorldShadeLowering.Import`). So a surface treatment (terrain bands) and a
+(`SdfShadeComposition.Import`, which a view's program laid over a material's at
+run time composes through too, `SdfShadeComposition.Over`). So a surface treatment (terrain bands) and a
 light response (cel) are one program with one identity, and admission prices the
 composition as one. Only the surface phase chains; the light and compose phases
 read the composed surface through `surface.albedo` and its siblings.
@@ -178,8 +179,9 @@ material's binding unstyled (`sdfToonAuthored`), and `sdfShadeHas` reads its lig
 compose and ink phases as omitted. A material with no program inherits `WorldRenderDefaults.Shade`
 (`render.shade`); `world.shade default <program|document>` selects an admitted
 named scene program or restores that document default. `SdfFrameBlock.WriteShadeDefault`
-carries its identity and parameter range; `SdfWorldTables.PackShadeDefault`
-uploads its code and parameters after the scene's appearance words.
+carries its identity and parameter range; `SdfWorldTables.PackShadePrograms`
+uploads its code and parameters after the scene's appearance words, then the
+views' own programs and binding tables ([a view's own program](#a-views-own-program)).
 
 `SdfAppearance.Pack` alone places admitted programs in the appearance tail.
 Its material stride is generated from `MaterialVectorsPerEntry`. Row 32 carries
@@ -250,7 +252,45 @@ phase work over `MaxPhaseWork`; `shade-tier` shows a pixel's tier: grey for no
 program, cyan for a program whose specialization is pending or explicitly
 interpreted, green specialized. There are no quarantined kernels yet.
 
+## A view's own program
+
+A camera program's `shade` (with `shadeMode`, `Wrap` by default) gives every
+view it frames a program of its own (`WorldCameraLook`, `SdfViewSnapshot.Shade`,
+`SdfViewShade`). `SdfViewShade.BindingsOf` derives, once for a palette and
+default, the program each material wears in that view: the view's program laid
+over the material's own (or the default) by `SdfShadeComposition.Over`, the
+same composition a palette row's `shade` list lowers through, or the view's
+program alone under `Replace` and for a material that runs none. A composition
+admission refuses falls back to the view's program alone on that material and
+prints one `world.shaders` line.
+
+The invariants, and what holds each:
+
+- **Each pixel runs one program.** The bindings are whole programs, so the
+  specialized permutations, ownership and binning work unchanged; the views'
+  programs join the frame's active set through `SdfFrame.ShadingPrograms`, and
+  `PrepareShade` reconsiders it whenever any view's bindings change
+  (`ShadeViewsStand`).
+- **A view names a table exactly when it binds its own programs, and the table
+  is the one its frame derives.** `SdfWorldTables.PackShadePrograms` is the one
+  writer of the shading tail and of each view's table vector
+  (`SdfPassValues.ShadeViews`), and repacks whenever the program, the default or
+  any view's bindings changed. The kernels take a material's binding through
+  `sdfShadeBindingRow` alone, which reads the view's table (two vectors a
+  material, `SdfAppearance.WriteShadeBinding`, the layout of rows 32 and 33)
+  when `shadeView` is set and the material's rows otherwise.
+- **A view without a program of its own pays nothing.** The binding row is one
+  uniform select over the same single read; the plan prices a view's own
+  programs alone (`SdfShadeDispatch.For`'s `view`), the edge search runs only
+  for a view whose programs read edges (`SdfFrameBlock.ShadeReadsOf(frame,
+  view)`), and the surface pass signs the view's demand
+  (`SdfViewShade.Bindings.DemandSignature`).
+- **Readiness agrees with the selection.** `PublishShadeSelection` writes each
+  table's readiness words with the materials', and a repack clears the
+  publication so the next one writes them again.
+
 ## Per-program views and glass kernels
+
 
 `SdfShadeKernels.Plan` emits three independent outputs per program: unsplit
 views, glass, and binned views. Each generated include holds one program only;

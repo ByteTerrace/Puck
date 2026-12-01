@@ -63,26 +63,56 @@ public sealed class SdfAppearance {
             var inherits = false;
 
             foreach (var material in m_materials) {
-                var reads = ((material.Flow is null) ? SdfShadeReads.None : SdfShadeReads.Clock);
+                var reads = LayerReads(material: material);
 
-                if (IsWorldLane(lane: material.Weathering?.Lane) || IsWorldLane(lane: material.Flow?.Lane) || IsWorldLane(lane: material.Flow?.CoverageLane)) { reads |= SdfShadeReads.WorldLanes; }
-                if (IsWorldLane(lane: material.EmissiveLane)) { emission |= SdfShadeReads.WorldLanes; }
+                emission |= EmissionReads(material: material);
                 layers |= reads;
-                // A program that omits the surface phase keeps the layers (sdfShadeHas in the views and glass stages), so
-                // it reads what the layers read.
                 if (material.Shade is { } shade) {
-                    authored |= shade.Reads | (shade.Authors(phase: SdfShadePhase.Surface) ? SdfShadeReads.None : reads);
+                    authored |= ProgramReads(program: shade, layers: reads);
                 } else { inherits = true; unshaded |= reads; }
             }
             m_shadeReads = (layers, authored, unshaded, emission, inherits);
         }
         var cached = m_shadeReads.Value;
 
-        var inherited = ((fallback is null) ? cached.Unshaded
-            : (fallback.Reads | (fallback.Authors(phase: SdfShadePhase.Surface) ? SdfShadeReads.None : cached.Unshaded)));
+        var inherited = ((fallback is null) ? cached.Unshaded : ProgramReads(program: fallback, layers: cached.Unshaded));
 
         return cached.Emission | (programs ? cached.Authored | (cached.Inherits ? inherited : SdfShadeReads.None) : cached.Layers);
     }
+    /// <summary>Returns the reads of the palette when each material wears a bound program in place of its own (a view's
+    /// own program, laid over or replacing each material's): every bound program's reads, the layers' reads of each
+    /// material whose bound program omits the surface phase, and the emissive lanes.</summary>
+    /// <param name="bound">The program each material wears, in material order, one per material.</param>
+    /// <returns>The reads.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="bound"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="bound"/> does not hold one program per material.</exception>
+    public SdfShadeReads ResolveShadeReads(IReadOnlyList<SdfShadeProgram> bound) {
+        ArgumentNullException.ThrowIfNull(argument: bound);
+        if (bound.Count != m_materials.Length) {
+            throw new ArgumentException(message: $"A bound palette holds one program a material; got {bound.Count} for {m_materials.Length} materials.", paramName: nameof(bound));
+        }
+
+        var reads = SdfShadeReads.None;
+
+        for (var index = 0; (index < m_materials.Length); index++) {
+            reads |= EmissionReads(material: m_materials[index]) | ProgramReads(program: bound[index], layers: LayerReads(material: m_materials[index]));
+        }
+
+        return reads;
+    }
+    // What a material's layers read: the flow's clock and the world lanes its weathering and flow follow.
+    private static SdfShadeReads LayerReads(SdfMaterial material) {
+        var reads = ((material.Flow is null) ? SdfShadeReads.None : SdfShadeReads.Clock);
+
+        if (IsWorldLane(lane: material.Weathering?.Lane) || IsWorldLane(lane: material.Flow?.Lane) || IsWorldLane(lane: material.Flow?.CoverageLane)) { reads |= SdfShadeReads.WorldLanes; }
+        return reads;
+    }
+    // What a material's emission reads, whatever shades it.
+    private static SdfShadeReads EmissionReads(SdfMaterial material) => (IsWorldLane(lane: material.EmissiveLane) ? SdfShadeReads.WorldLanes : SdfShadeReads.None);
+    // What a program reads over a material whose layers read `layers`: a program that omits the surface phase keeps the
+    // layers (sdfShadeHas in the views and glass stages), so it reads what they read too.
+    private static SdfShadeReads ProgramReads(SdfShadeProgram program, SdfShadeReads layers) =>
+        (program.Reads | (program.Authors(phase: SdfShadePhase.Surface) ? SdfShadeReads.None : layers));
 
     /// <summary>Initializes a new instance of the <see cref="SdfAppearance"/> class from a palette and its screen
     /// surfaces, snapshotted and validated before anything reads them.</summary>
@@ -208,6 +238,45 @@ public sealed class SdfAppearance {
         return checked((((MaterialVectorsPerEntry * materials.Count) + paints) + shades));
     }
 
+    /// <summary>The words a shade binding spans: two vectors (<see cref="WriteShadeBinding"/>).</summary>
+    public const int ShadeBindingWords = (2 * WordsPerVector);
+    /// <summary>Writes a program's range at a vector of the program words, the four words every reader of a shade binding
+    /// takes it by (<c>sdfShadeMaterialRange</c>): its first vector, its vectors, its parameters' first vector and its
+    /// parameter slots.</summary>
+    /// <param name="destination">The four words.</param>
+    /// <param name="first">The program's first vector in the program words; its parameters follow its code.</param>
+    /// <param name="program">The program.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="program"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> holds fewer than four words.</exception>
+    public static void WriteShadeRange(Span<uint> destination, uint first, SdfShadeProgram program) {
+        ArgumentNullException.ThrowIfNull(argument: program);
+        if (destination.Length < WordsPerVector) { throw new ArgumentException(message: "A shade range is four words.", paramName: nameof(destination)); }
+
+        var length = (uint)(program.Words.Length / WordsPerVector);
+
+        destination[0] = first;
+        destination[1] = length;
+        destination[2] = checked(first + length);
+        destination[3] = (uint)program.ParameterLayout.Count;
+    }
+    /// <summary>Writes a material's shade binding, the layout of a material's rows 32 and 33 and of a view's own binding
+    /// table (<c>sdfShadeBindingRow</c>): the program's range (<see cref="WriteShadeRange"/>), then its shadow demand over
+    /// the material's base wrap, its reads, and a readiness word of zero, which the runtime's publication writes.</summary>
+    /// <param name="destination">The binding's <see cref="ShadeBindingWords"/> words.</param>
+    /// <param name="first">The program's first vector in the program words.</param>
+    /// <param name="program">The program the material wears.</param>
+    /// <param name="baseWrap">The material's own wrap, which the demand covers where the program assigns none.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="program"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> holds fewer than <see cref="ShadeBindingWords"/>
+    /// words.</exception>
+    public static void WriteShadeBinding(Span<uint> destination, uint first, SdfShadeProgram program, float baseWrap) {
+        if (destination.Length < ShadeBindingWords) { throw new ArgumentException(message: "A shade binding is two vectors.", paramName: nameof(destination)); }
+        WriteShadeRange(destination: destination, first: first, program: program);
+        destination[4] = BitConverter.SingleToUInt32Bits(value: program.Demand.Cosine(baseWrap: baseWrap));
+        destination[5] = (uint)program.Reads;
+        destination[6] = 0u;
+        destination[7] = 0u;
+    }
     private static int PaintSideVectors(SdfPaint paint) => paint.Shape.Table.Count.CeilingDivide(divisor: WordsPerVector);
     private static bool IsWorldLane(int? lane) => (lane >= SdfLanes.FirstWorld);
     private static SdfMaterial[] Snapshot(IReadOnlyList<SdfMaterial> materials) {
@@ -363,9 +432,7 @@ public sealed class SdfAppearance {
 
                 shade.Words.CopyTo(destination: section[((shadeCursor - materialVector) * WordsPerVector)..]);
                 shade.ParameterWords.CopyTo(destination: section[(((shadeCursor + length) - materialVector) * WordsPerVector)..]);
-                Row(words: section, row: 32, value: new(BitConverter.UInt32BitsToSingle(value: ((uint)shadeCursor)), BitConverter.UInt32BitsToSingle(value: ((uint)length)),
-                    BitConverter.UInt32BitsToSingle(value: ((uint)(shadeCursor + length))), BitConverter.UInt32BitsToSingle(value: ((uint)shade.ParameterLayout.Count))));
-                Row(words: section, row: 33, value: new(shade.Demand.Cosine(baseWrap: m.Wrap), BitConverter.UInt32BitsToSingle(value: ((uint)shade.Reads)), 0, 0));
+                WriteShadeBinding(destination: section.Slice(start: (materialBase + (32 * WordsPerVector)), length: ShadeBindingWords), first: (uint)shadeCursor, program: shade, baseWrap: m.Wrap);
                 shadeCursor = checked(((shadeCursor + length) + (shade.ParameterWords.Length / WordsPerVector)));
             }
             Row(words: section, row: 7, value: new Vector4(w: bleed.Z, x: 0, y: 0, z: bleed.Y));

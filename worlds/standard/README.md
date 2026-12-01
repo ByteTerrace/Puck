@@ -69,8 +69,10 @@ counters ([motion.puck](motion.puck)), so a sideways push strafes round it.
 [lens.puck](lens.puck) is the see-through lens: `seeThroughLens(steps)` declares
 the `lens`, `lensLevel` and `lensFov` rows, the toggle and step channels with a
 page that steps it while it is on, and a seat framing whose first-person program
-cuts its view just past the wall its zoom step names (the camera program's `cut`
-op), narrowing the view a step at a time. Its lab is `../debug/labs/lens.puck`.
+clears a cylinder about its line of sight to just past the wall its zoom step
+names (the camera program's `cut` op), narrowing the view a step at a time, with
+every surface it shows wearing the lens's own look (`lensSight`, the program's
+`shade`). Its lab is `../debug/labs/lens.puck`.
 [marks.puck](marks.puck) is players' marks: `playerMarks(place)` gives a ping the
 group sees and a placed mark kept in the character's `marks` crossing pool
 ([identity.puck](identity.puck)), read back with `record(…)` into rows only the

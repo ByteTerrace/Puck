@@ -34,6 +34,20 @@ public sealed class WorldSeatFramings {
     /// <summary>Gets the response the held row's framing eased on at the last frame: its program's own, or the chase
     /// rig's where it authors none.</summary>
     public SdfCameraDynamics Dynamics { get; private set; }
+    /// <summary>Gets the body's opacity in the seat's own view as the framing leaves it (<see cref="Hide"/>), from hidden
+    /// to solid; one while the eye stands clear of the head.</summary>
+    public float BodyOpacity { get; private set; } = 1f;
+
+    /// <summary>Hides the body in the seat's own view as the framed eye comes into its head, by the one fade of a body by
+    /// its eye (<see cref="WorldCameraViewTransition.Visibility"/>), so a framing whose eye stands at the face (a
+    /// first-person view the player runs about in) shows no body looking down, and fades it back as the framing eases
+    /// out.</summary>
+    /// <param name="eye">The seat camera's eye after the framing blended it, in world units.</param>
+    /// <param name="head">The body's first-person eye point, in world units, or <see langword="null"/> for a body whose
+    /// camera authors none, which hides nothing.</param>
+    /// <param name="hideRadius">The radius within which the body is hidden, in world units.</param>
+    public void Hide(Vector3 eye, Vector3? head, float hideRadius) =>
+        BodyOpacity = (((Weight > 0f) && (head is { } point)) ? WorldCameraViewTransition.Visibility(eye: eye, head: point, hideRadius: hideRadius) : 1f);
 
     /// <summary>Selects the seat's framing for this frame, advances the ease and blends the seat's camera by it.</summary>
     /// <param name="definition">The document the seat is routed to, whose <c>views.framings</c> rows and camera
