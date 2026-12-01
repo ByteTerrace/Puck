@@ -188,6 +188,8 @@ public sealed partial class SdfMeshPathBake {
                 m_holeEpoch++;
                 Volatile.Write(location: ref m_owedGroups, value: 0);
                 Volatile.Write(location: ref m_unshown, value: 0);
+                m_finishedOnce = true;
+                EndAwaited();
                 return;
             }
         }
@@ -211,7 +213,12 @@ public sealed partial class SdfMeshPathBake {
             at = m_prioritySweep.Visited(at: at, boxes: boxes, count: count);
         }
         if (!whole) { m_prioritySweep.Stop(at: at); }
+        // The edit's groups owe the views nothing more once the count holds none (it counts every group whatever share
+        // of them this sweep measured, Prioritized's CountHoles keeping each one's part) and no first detail is owed.
+        if ((Volatile.Read(location: ref m_owedGroups) == 0) && (Volatile.Read(location: ref m_firstDetailsOwed) == 0)) { EndAwaited(); }
     }
+    // Ends the awaited share of the bake's owed work: the edit's or reload's groups have landed (Awaited).
+    private void EndAwaited() => Volatile.Write(location: ref m_awaiting, value: 0);
     // Measures one group, and returns the boxes it read, at least one. A group baking geometry other groups wait on ranks
     // as the most wanted of them, and is in view where any of them is: this bake's followers, then the waiters of any
     // bake holding the library, each of which publishes its own priority for its leader to read.

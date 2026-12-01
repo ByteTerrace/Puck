@@ -462,6 +462,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 // a quality preset or a device profile), never the destination document's: a painting world authors no
                 // device's cost.
                 RayQueries = (Session?.RayQueries ?? m_mirror.Definition.Render.RayQueries),
+                AwaitedWorkShare = (m_mirror.Definition.Render.AwaitedWorkShare ?? 0f),
                 // The distant shadow map's reach, texels and tolerance are a device table's row, so the presenting
                 // session's lever too, as the rays are.
                 DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: ((Session is { } session) ? session.DistantShadows : m_mirror.Definition.Render.DistantShadows)),

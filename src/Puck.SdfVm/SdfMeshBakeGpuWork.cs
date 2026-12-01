@@ -322,6 +322,9 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     }
     /// <inheritdoc/>
     public GpuQueueCategory Category => GpuQueueCategory.Bake;
+    /// <inheritdoc/>
+    /// <remarks>The bake's edit or reload, until its groups land (<see cref="SdfMeshPathBake.Awaited"/>).</remarks>
+    public bool Awaited => m_bake.Awaited;
 
     /// <inheritdoc/>
     public string Describe(object job) {

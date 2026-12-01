@@ -2669,6 +2669,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 RateIntervals = m_settings.RateIntervals,
                 IndirectTier = m_settings.IndirectTier,
                 RayQueries = m_settings.RayQueries,
+                // Off the live definition, as the far distance below: a world.row.set render moves it on the next frame.
+                AwaitedWorkShare = (m_client.Definition.Render.AwaitedWorkShare ?? 0f),
                 IndirectSources = lighting.Indirect.Gains.Sources,
                 IndirectGains = lighting.Indirect.Gains,
                 IndirectBounces = lighting.Indirect.Bounces,

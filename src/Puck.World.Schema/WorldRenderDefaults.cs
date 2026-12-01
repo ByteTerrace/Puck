@@ -241,6 +241,11 @@ public sealed record WorldRenderLane(
 /// <param name="FarProduct">What the world shows of itself to a far viewer (<see cref="WorldFarProduct"/>): the product a
 /// sky view asking for it draws. Declared, the boot world builds it from the start; absent, a product is built with the
 /// defaults only once a sky view asks for it, and a world nothing views from afar builds none.</param>
+/// <param name="AwaitedWorkShare">The share of the frame's own GPU time the background work an author awaits may take
+/// ahead of the next frame: the bakes an edit or a reload owes the views (the changed forms and their first detail), from
+/// the edit until they land, when the owed allowance falls back to its own share. Frames slow while an author waits on an
+/// edit, never in steady play: a boot's arrival and streaming take the ordinary shares. Within [0, 4]; absent or zero
+/// grants nothing past the ordinary owed allowance. Read off the live definition every frame.</param>
 public sealed record WorldRenderDefaults(
     ShadowTier Shadows = ShadowTier.Off,
     bool AmbientOcclusion = false,
@@ -280,8 +285,12 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfAmbientOcclusion? AmbientObscurance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AwaitedWorkShare = null
 ) {
+    /// <summary>The largest <see cref="AwaitedWorkShare"/> the validator admits: four times the frame's own GPU time, past
+    /// which an edit's bake would hold a frame for longer than several of its own.</summary>
+    public const float MaxAwaitedWorkShare = 4f;
     /// <summary>The most world lanes <see cref="Lanes"/> holds (<c>SdfLanes.WorldCount</c>).</summary>
     public const int MaxLanes = SdfLanes.WorldCount;
 

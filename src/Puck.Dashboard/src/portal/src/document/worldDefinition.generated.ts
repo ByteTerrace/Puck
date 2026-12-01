@@ -13368,6 +13368,10 @@ export type WorldRenderDefaults = {
    * The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset's row replaces it. Absent runs Default.
    */
   surface?: SdfSurfaceQuality | null;
+  /**
+   * The share of the frame's own GPU time the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to its own share. Frames slow while an author waits on an edit, never in steady play: a boot's arrival and streaming take the ordinary shares. Within [0, 4]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.
+   */
+  awaitedWorkShare?: number | null;
 };
 
 export type WorldRenderEnvironment = {

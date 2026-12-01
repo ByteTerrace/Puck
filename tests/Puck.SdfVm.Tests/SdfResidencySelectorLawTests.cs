@@ -483,6 +483,12 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: Period, actual: budget.DeadlineRetrySeconds, precision: 12);
         // The work the frame owes is the frame's own: with nothing queued and no hold it is admitted whatever its price.
         Assert.False(condition: budget.OwedAllowance(turn: holder).Queued);
+        // Work an author awaits may take the awaited share of the frame's own GPU time, past the ordinary owed allowance.
+        var ordinary = budget.OwedAllowance(turn: holder).Seconds;
+        var awaited = budget.OwedAllowance(turn: holder, awaitedShare: 0.5).Seconds;
+
+        Assert.True(condition: ((awaited > ordinary) && (awaited >= (0.4 * (25.0 / 1000.0)))), userMessage: $"awaited {awaited}s against ordinary {ordinary}s");
+        Assert.Equal(expected: ordinary, actual: budget.OwedAllowance(turn: holder, awaitedShare: 0.0).Seconds);
 
         // The job past the allowance holds the budget: every other service's job waits, and the credit banks its price
         // at the share's rate, one retry a period, until the holder's take is admitted whatever its price.

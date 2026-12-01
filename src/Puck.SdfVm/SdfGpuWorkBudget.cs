@@ -413,16 +413,22 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// the queue busy: the hold's progress guarantee covers owed work as it does the rest. Safe to read from any
     /// thread.</summary>
     /// <param name="turn">The asking service's turn (<see cref="Join"/>).</param>
+    /// <param name="awaitedShare">The share of the frame's own GPU time (the period's, before any is measured) the owed
+    /// allowance rises to while the asking service's owed work is work an author awaits (<see cref="SdfGpuWork.AwaitedShare"/>);
+    /// zero, or a share under the owed allowance, leaves it as it is.</param>
     /// <returns>The allowance.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="turn"/> is <see langword="null"/>.</exception>
-    public SdfGpuWorkAllowance OwedAllowance(SdfGpuWorkTurn turn) {
+    public SdfGpuWorkAllowance OwedAllowance(SdfGpuWorkTurn turn, double awaitedShare = 0.0) {
         ArgumentNullException.ThrowIfNull(argument: turn);
 
         var now = m_time.GetTimestamp();
 
         lock (m_gate) {
             if (HeldFrom(holder: HolderAt(now: now), turn: turn)) { return Drained; }
-            return ((m_queuedJobs == 0) ? new(Queued: false, Seconds: m_owedFrame) : new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (m_owedFrame - m_ahead))));
+
+            var owed = ((awaitedShare > 0.0) ? Math.Max(val1: m_owedFrame, val2: (awaitedShare * (m_frameMeasured ? m_frameSeconds : m_period))) : m_owedFrame);
+
+            return ((m_queuedJobs == 0) ? new(Queued: false, Seconds: owed) : new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (owed - m_ahead))));
         }
     }
     /// <summary>Gets the GPU time, in seconds, the jobs the frame owes may queue ahead of one frame, as the latest reading

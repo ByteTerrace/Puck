@@ -759,6 +759,11 @@ public sealed record SdfFrame(
         get => m_settings.RayQueries;
         init => m_settings = (m_settings with { RayQueries = value });
     }
+    /// <inheritdoc cref="SdfFrameSettings.AwaitedWorkShare"/>
+    public float AwaitedWorkShare {
+        get => m_settings.AwaitedWorkShare;
+        init => m_settings = (m_settings with { AwaitedWorkShare = value });
+    }
     /// <inheritdoc cref="SdfFrameSettings.IndirectSources"/>
     public SdfIndirectSources IndirectSources {
         get => m_settings.IndirectSources;
