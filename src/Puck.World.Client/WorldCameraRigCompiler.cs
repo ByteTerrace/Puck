@@ -26,6 +26,9 @@ public interface IWorldCameraProgramRig : ISdfCameraRig {
     SdfCameraClearance? Clearance { get; }
     /// <summary>Gets the first-person destination reported by the resolved program.</summary>
     SdfCameraFirstPerson? FirstPerson { get; }
+    /// <summary>Gets the cut through the walls on the centre ray the last resolved program reported, or
+    /// <see langword="null"/> when it authors none.</summary>
+    SdfCameraCut? Cut { get; }
 
     /// <summary>Repoints this rig's document reads at the current live document.</summary>
     /// <param name="definition">The current document.</param>
@@ -393,6 +396,20 @@ public static class WorldCameraRigCompiler {
                         ));
 
                         break;
+                    case WorldCameraProgramOp.Cut cut:
+                        var cutSite = SiteOf(index: index, program: program);
+
+                        operations.Add(item: new SdfCameraOp.Cut(
+                            Hold: Scalar(fallback: 0f, field: WorldValueFields.CutHold, scalar: cut.Hold, site: cutSite),
+                            LeadFieldOfView: ((cut.LeadFieldOfView is { } lead)
+                                ? Scalar(fallback: 0f, field: WorldValueFields.CutLeadFieldOfView, scalar: lead, site: cutSite)
+                                : SdfCameraScalar.FromLiteral(value: 0f)),
+                            Reach: Scalar(fallback: 0f, field: WorldValueFields.CutReach, scalar: cut.Reach, site: cutSite),
+                            Skin: Scalar(fallback: 0f, field: WorldValueFields.CutSkin, scalar: cut.Skin, site: cutSite),
+                            Surface: Scalar(fallback: 0f, field: WorldValueFields.CutSurface, scalar: cut.Surface, site: cutSite)
+                        ));
+
+                        break;
                     case WorldCameraProgramOp.Orbit orbit:
                         operations.Add(item: new SdfCameraOp.Orbit(
                             AppliesLook: (interactive && (orbit.Look ?? true)),
@@ -609,6 +626,7 @@ public static class WorldCameraRigCompiler {
         public WorldStateLease? Reads { get; set; }
         public SdfCameraClearance? Clearance => m_rig.Clearance;
         public SdfCameraFirstPerson? FirstPerson => m_rig.FirstPerson;
+        public SdfCameraCut? Cut => m_rig.Cut;
 
         // One bound operand's presented value: a binding keyed $body through the framed body's reads, anything else
         // through the mirror, an angle's keys along the shorter arc.

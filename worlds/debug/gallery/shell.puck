@@ -378,10 +378,11 @@ function shellFloorPieces(level, flaw, wells = []) = boundsCutAll(
   ),
   concat(galleryStairWells, flawOpenings(level, flaw), wells)
 )
-// The roof: the same plan without the wells and the terrace, the nave closed over between three skylights, each
-// 2.5 m in from the balcony edges. West of the wing the roof starts at the terrace's wall, which stands a wall's
-// thickness south of the nave's edge, so the bridge's piece reaches south to that wall's inner face.
-let skylights = [{ x0: 16, x1: 26 }, { x0: 30, x1: 40 }, { x0: 44, x1: 54 }]
+// The roof: the same plan without the wells and the terrace, the nave closed over between three skylights, each two
+// bays long and 2.5 m in from the balcony edges: one over the tree's crown and one three bays either side of it. West of
+// the wing the roof starts at the terrace's wall, which stands a wall's thickness south of the nave's edge, so the
+// bridge's piece reaches south to that wall's inner face.
+let skylights = map([-3, 0, 3], n => { x0: (bayX((treeBay + n)) - arcadePitch), x1: (bayX((treeBay + n)) + arcadePitch) })
 let skylightSouth = (naveSouth + 2.5)
 let skylightNorth = (naveNorth - 2.5)
 let skylightHalf = ((skylightNorth - skylightSouth) / 2)
@@ -823,7 +824,7 @@ template shellBands(has) {
 // the entrance, `entranceCourt` deep and reaching three tiles past its canopy either side, its kerb open where the way
 // in meets it.
 let forecourtWest = 12
-let forecourtEast = 62
+let forecourtEast = (galleryEast - 0.8)
 let forecourtSouth = -11
 let westCourtWest = (galleryWestOut - entranceCourt)
 let westCourtSouth = ((entranceSouth - entranceCanopyWing) - (3 * galleryTile))
@@ -1097,8 +1098,8 @@ let shellLatticeHeight = ((((galleryStorey * 2) - shellFascia) - galleryFloor[1]
 let shellLatticeTileCells = (galleryTile / toyLatticePitch)
 let shellLatticeBayCells = (galleryBayTiles * shellLatticeTileCells)
 function shellLatticeBays(has) = filter(range(arcadeWestBays, galleryBays), b => ((b != liftBay) or not has.lifts))
-// The bridge's panels: the nave's width in four equal parts.
-let shellBridgePanels = 4
+// The bridge's panels: the nave's width in equal parts, each no wider than a net's sixteen nodes span.
+let shellBridgePanels = 6
 let shellBridgeTiles = (galleryNaveTiles / shellBridgePanels)
 // The strand pairs: a bay's by its index, so the panels across the nave wear one; the half panels' after the last bay's;
 // the bridge's continuing from the half panels round the void's west end.

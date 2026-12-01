@@ -313,6 +313,20 @@ public static class WorldValueFields {
     public static WorldValueField ClearanceRetractionSkin { get; } = new(typeof(WorldCameraProgramOp.Clearance), nameof(WorldCameraProgramOp.Clearance.RetractionSkin), WorldValueDomain.NonNegative);
     /// <summary>A clearance op's sweep start past a shell round an obstructed target, in full-size metres.</summary>
     public static WorldValueField ClearanceObstructedTargetSkin { get; } = new(typeof(WorldCameraProgramOp.Clearance), nameof(WorldCameraProgramOp.Clearance.ObstructedTargetSkin), WorldValueDomain.NonNegative);
+    /// <summary>A cut op's surface, counted from the eye; below one cuts nothing.</summary>
+    public static WorldValueField CutSurface { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.Surface), WorldValueDomain.Finite);
+    /// <summary>A cut op's skin past the surface's far side, in metres.</summary>
+    public static WorldValueField CutSkin { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.Skin), WorldValueDomain.NonNegative);
+    /// <summary>A cut op's reach along the centre ray, in metres.</summary>
+    public static WorldValueField CutReach { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.Reach), WorldValueDomain.Positive);
+    /// <summary>A cut op's hold on its focused wall, in metres.</summary>
+    public static WorldValueField CutHold { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.Hold), WorldValueDomain.NonNegative);
+    /// <summary>A cut op's lead field of view, in radians, within a camera's.</summary>
+    public static WorldValueField CutLeadFieldOfView { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.LeadFieldOfView), new WorldValueDomain(
+        Maximum: MathF.PI,
+        MaximumOpen: true,
+        Minimum: CameraSnapshot.MinFieldOfViewRadians
+    ), Why: "a camera cannot be built outside it");
     /// <summary>A path op's fraction along its curve.</summary>
     public static WorldValueField PathFraction { get; } = new(typeof(WorldCameraProgramOp.Path), nameof(WorldCameraProgramOp.Path.Fraction), WorldValueDomain.Finite);
     /// <summary>A field-of-view op's angle, in radians, from the narrowest a camera is built with to just under a half
@@ -459,6 +473,11 @@ public static class WorldValueFields {
         ClearanceNearMargin,
         ClearanceRetractionSkin,
         ClearanceObstructedTargetSkin,
+        CutSurface,
+        CutSkin,
+        CutReach,
+        CutHold,
+        CutLeadFieldOfView,
         PathFraction,
         FieldOfView,
         BlendWeight,

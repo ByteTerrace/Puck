@@ -244,6 +244,13 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private readonly WorldViewOutputRegions m_outputRegions = new();
     // The frame's views: the presentation's own (m_views), which it places, then the camera views filming the frame.
     private readonly List<SdfViewSnapshot> m_frameViews = new(capacity: PlayerRoster.MaxSlots);
+    // Where the frame's cutting views are heading (SdfFrameContent.AnticipatedViews): a view whose cut or zoom has not
+    // reached its goal, at that goal, so the residency readies what the view is about to reveal before it is drawn.
+    private readonly List<SdfViewSnapshot> m_anticipatedViews = new(capacity: PlayerRoster.MaxSlots);
+    // The temporal history each seat's view keeps this frame, from the program that frames it (WorldCameraProgram.History).
+    private readonly WorldCameraHistory[] m_seatHistory = new WorldCameraHistory[PlayerRoster.MaxSlots];
+    // Each named camera's cut through the walls on its centre ray, by camera name.
+    private readonly Dictionary<string, WorldViewCut> m_namedCameraCuts = new(comparer: StringComparer.Ordinal);
     // The screens the composed frame's seats frame: each seat whose camera has settled on the screen it engaged, that
     // screen, the seat's view in m_views, which renders at native scale, and the matte the root shows of it
     // (WorldScreenFraming.Matte, WorldViewGraphHost.FrameScreen).
@@ -1057,13 +1064,16 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             : chase
         );
 
+        // The seat steers a camera application, and a framing row that asks for it, as it steers its chase: the live look
+        // turns the program's lens.
+        var applicationLook = view.ApplicationLook(
+            bodyOrientation: bodyOrientation,
+            interpolationAlpha: interpolationAlpha,
+            views: views
+        );
+
         if (!ReferenceEquals(objA: rig, objB: chase)) {
-            // The seat steers its camera application as it steers its chase: the live look turns the program's lens.
-            rig.Look = view.ApplicationLook(
-                bodyOrientation: bodyOrientation,
-                interpolationAlpha: interpolationAlpha,
-                views: views
-            );
+            rig.Look = applicationLook;
         }
 
         m_seatCameraRigs[slot] = rig;
@@ -1253,11 +1263,27 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             enabled: (presentedHere && ReferenceEquals(objA: rig, objB: chase)),
             eye: ref eye,
             fieldOfView: ref fieldOfView,
+            look: applicationLook,
             mirror: state,
             reads: seatReads,
             target: ref target
         );
 
+        // The view's cut through the walls on its centre ray: the held framing's while one holds, otherwise the seat's
+        // own program's, walked along the ray the view finally looks down, through the static field of the world the seat
+        // is presented in. History follows the program that frames the view: the framing's once the view stands nearer it.
+        var framingCut = view.Framings.Cut;
+        var cutNear = view.Cut.Apply(
+            cut: (framingCut ?? (presentedHere ? rig.Cut : null)),
+            deltaSeconds: deltaSeconds,
+            dynamics: ((framingCut is not null) ? view.Framings.Dynamics : rig.Dynamics),
+            eye: eye,
+            field: (presentedHere ? m_client.StaticField : null),
+            forward: (target - eye),
+            weight: ((framingCut is not null) ? view.Framings.Weight : 1f)
+        );
+
+        m_seatHistory[slot] = ((((view.Framings.Weight >= 0.5f) ? view.Framings.Program?.History : null) ?? program.History) ?? WorldCameraHistory.Kept);
         view.NotePresented(eye: eye, fieldOfView: fieldOfView, target: target);
 
         // Whether the eye and target are still the ones the clearance placed: nothing after it (a door, a screen, a
@@ -1277,7 +1303,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             Near = MathF.Max(
                 x: MathF.Max(
                     x: MathF.Max(x: near, y: tabletopNear),
-                    y: framingNear
+                    y: MathF.Max(x: framingNear, y: cutNear)
                 ),
                 y: (ownEye
                     ? clearanceNear
@@ -1555,9 +1581,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     // Resolves a named authored camera into a CameraSnapshot framed in `region`: its anchor pose (entity/part/placement/
     // group, or null = world), motion, aim, lens, and group spread. Returns
     // false when the name resolves no camera row (a faulted layout slot renders nothing rather than a bogus view).
-    private bool ResolveNamedCamera(string name, NormalizedRect region, uint width, uint height, float deltaSeconds, out CameraSnapshot camera, out CameraBloom bloom) {
+    private bool ResolveNamedCamera(string name, NormalizedRect region, uint width, uint height, float deltaSeconds, out CameraSnapshot camera, out CameraBloom bloom, out WorldCameraHistory history) {
         camera = default;
         bloom = default;
+        history = WorldCameraHistory.Kept;
 
         WorldCamera? found = null;
         var cameras = m_client.Definition.Cameras;
@@ -1610,15 +1637,48 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         var placed = PlacedExtent(height: height, region: region, width: width);
 
+        if (!m_namedCameraCuts.TryGetValue(key: name, value: out var cut)) {
+            m_namedCameraCuts[name] = cut = new WorldViewCut();
+        }
+        history = (cameraRow.Rig.History ?? WorldCameraHistory.Kept);
         camera = CameraSnapshot.LookAt(
             fieldOfViewRadians: fieldOfView,
             position: eye,
             target: target,
             viewportHeight: placed.Y,
             viewportWidth: placed.X
-        );
+        ) with {
+            Near = cut.Apply(cut: rig.Cut, deltaSeconds: deltaSeconds, dynamics: rig.Dynamics, eye: eye, field: m_client.StaticField, forward: (target - eye), weight: 1f),
+        };
 
         return true;
+    }
+    // A view's quality with the temporal history its program keeps (WorldCameraProgram.History): a program that keeps
+    // none renders the view's non-temporal passes.
+    private static SdfViewQuality KeptQuality(SdfViewQuality quality, WorldCameraHistory history) =>
+        ((history == WorldCameraHistory.None) ? (quality with { Temporal = false }) : quality);
+    // Adds a cutting view's goal to the frame's anticipated views while its cut or zoom is still easing toward it: the same
+    // view at the cut's goal near plane and the field of view it leads with, so its demand stands where the view is going.
+    private void Anticipate(WorldViewCut cut, in SdfViewSnapshot view) {
+        if (cut.Cut is not { } asked) {
+            return;
+        }
+
+        var drawn = view.Camera;
+        var tan = ((asked.LeadFieldOfView > 0f) ? MathF.Tan(x: (0.5f * asked.LeadFieldOfView)) : drawn.TanHalfFieldOfView);
+
+        if (!(tan > 0f) || !float.IsFinite(f: tan) || ((MathF.Abs(x: (tan - drawn.TanHalfFieldOfView)) <= (1e-3f * drawn.TanHalfFieldOfView)) && (MathF.Abs(x: (cut.Goal - cut.Near)) <= 1e-2f))) {
+            return;
+        }
+
+        m_anticipatedViews.Add(item: view with {
+            Camera = new CameraSnapshot(AspectRatio: drawn.AspectRatio, Forward: drawn.Forward, Position: drawn.Position, Right: drawn.Right, TanHalfFieldOfView: tan, Up: drawn.Up) {
+                FrustumOffset = drawn.FrustumOffset,
+                Near = cut.Goal,
+            },
+            Source = cut,
+            CutRevision = 0,
+        });
     }
     // Compiles every named camera's rig with the delivery that changed what it reads, so the first frame a layout or an
     // operator cut shows one (view.override camera <name>) only retargets it. A rig that fails to compile here is left
@@ -2058,6 +2118,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var quality = ViewQuality();
 
         m_views.Clear();
+        m_anticipatedViews.Clear();
         m_engagedViews.Clear();
         BeginRoutedViews();
         Array.Clear(array: m_seatCameraPoses);
@@ -2173,11 +2234,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                     camera: out var namedCamera,
                     deltaSeconds: deltaSeconds,
                     height: height,
+                    history: out var namedHistory,
                     name: cameraName,
                     region: region,
                     width: width
                 )) {
-                    m_views.Add(item: new SdfViewSnapshot(
+                    var namedView = new SdfViewSnapshot(
                         Camera: namedCamera,
                         Region: region
                     ) {
@@ -2185,11 +2247,14 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                         Source = m_namedCameraRigCache[cameraName],
                         Bloom = namedBloom,
                         BloomQuality = m_settings.BloomQuality,
-                        Quality = quality,
+                        Quality = KeptQuality(history: namedHistory, quality: quality),
                         RenderScale = m_settings.RenderCeiling,
                         ResolvedRenderScale = transitionScale,
                         UpscaleSharpness = m_settings.UpscaleSharpness,
-                    });
+                    };
+
+                    m_views.Add(item: namedView);
+                    Anticipate(cut: m_namedCameraCuts[cameraName], view: in namedView);
                     if (!hasSeatViewFallback) {
                         hasSeatViewFallback = true;
                         seatViewFallbackCamera = namedCamera;
@@ -2312,7 +2377,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 Grid = SeatGrid(slot: slot),
                 Bloom = bloom,
                 BloomQuality = m_settings.BloomQuality,
-                Quality = quality,
+                Quality = KeptQuality(history: m_seatHistory[slot], quality: quality),
                 // A matted view renders at native scale whatever the dynamic resolution's floor, so the picture is never
                 // resampled.
                 RenderScale = (matted ? 1f : m_settings.RenderCeiling),
@@ -2329,6 +2394,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 seatView = seatView with { ResolvedRenderScale = (seatView.ResolvedRenderScale * transitionScale) };
             }
             m_views.Add(item: seatView);
+            if (presentedElsewhere is null) {
+                Anticipate(cut: m_roster.Seat(slot: slot)!.View.Cut, view: in seatView);
+            }
             // A seat presented elsewhere keeps its place among the views, so every view keeps its index, and its view
             // is latched into the scene of the world it is presented in, which renders it instead.
             if (m_continuum.PresentedElsewhere(slot: slot) is { } elsewhere) {
@@ -2555,6 +2623,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 MovedTransforms = moved,
                 // The world this frame draws, for the scenes that are second scenes of it (AttachSharedWindow).
                 DemandWorld = this,
+                AnticipatedViews = m_anticipatedViews,
                 TickLocked = TickLocked,
                 ConvergesLighting = LightingConvergence?.Invoke() ?? false,
                 // A tier view's codes: the stamp pool's bodies as its pack this frame rated them, and the screens as the

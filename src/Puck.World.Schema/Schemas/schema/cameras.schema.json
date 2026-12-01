@@ -35,6 +35,11 @@
             "$ref": "./common.schema.json#/$defs/CameraBloom",
             "description": "The camera\u0027s optical scatter override; absent inherits the world.",
             "default": null
+          },
+          "history": {
+            "$ref": "./common.schema.json#/$defs/WorldCameraHistory",
+            "description": "What temporal history the view keeps while this program frames it; absent keeps the view\u0027s own (Kept).",
+            "default": null
           }
         },
         "required": [

@@ -75,6 +75,10 @@ public static class PuckRootCommand {
         var shaders = ShadersCommand.Create();
         shaders.Subcommands.Add(ShadeCompileCommand.Create());
         shaders.Subcommands.Add(ShadeCompileCommand.CreateFunctionMemory());
+        var declarations = DeclarationsCommand.Create();
+        declarations.Subcommands.Add(PuckSymbolsCommand.Create(declarationsOnly: true));
+        var references = ReferencesCommand.Create();
+        references.Subcommands.Add(PuckSymbolsCommand.Create(declarationsOnly: false));
         Command[] verbs = (schemaBootstrap ? [SchemaCommand.Create(clock: clock)] : [
             AffectedCommand.Create(),
             AgentsCommand.Create(),
@@ -91,7 +95,7 @@ public static class PuckRootCommand {
             CartridgesCommand.Create(),
             ChannelCommand.Create(),
             CountersCommand.Create(),
-            DeclarationsCommand.Create(),
+            declarations,
             DepsCommand.Create(),
             DeterminismCommand.Create(),
             DocsCommand.Create(),
@@ -116,7 +120,7 @@ public static class PuckRootCommand {
             PublishCommand.Create(),
             PullRequestCommand.Create(),
             QualifyCommand.Create(),
-            ReferencesCommand.Create(),
+            references,
             ScanCommand.Create(),
             SchemaCommand.Create(clock: clock),
             SearchCommand.Create(),

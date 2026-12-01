@@ -25,6 +25,15 @@ public sealed class WorldSeatFramings {
     public string? Active => m_row?.Id;
     /// <summary>Gets how far the seat's camera stands toward the framing: 0 is its ordinary camera, 1 the framing.</summary>
     public float Weight => m_ease.Weight;
+    /// <summary>Gets the camera program of the row the seat held at its last frame, or <see langword="null"/> when it
+    /// held none.</summary>
+    public WorldCameraProgram? Program => ((m_row is null) ? null : m_program);
+    /// <summary>Gets the cut the held row's program reported at the last frame (<see cref="WorldCameraProgramOp.Cut"/>),
+    /// or <see langword="null"/> when the seat held no row or its program cuts nothing.</summary>
+    public SdfCameraCut? Cut { get; private set; }
+    /// <summary>Gets the response the held row's framing eased on at the last frame: its program's own, or the chase
+    /// rig's where it authors none.</summary>
+    public SdfCameraDynamics Dynamics { get; private set; }
 
     /// <summary>Selects the seat's framing for this frame, advances the ease and blends the seat's camera by it.</summary>
     /// <param name="definition">The document the seat is routed to, whose <c>views.framings</c> rows and camera
@@ -38,6 +47,8 @@ public sealed class WorldSeatFramings {
     /// <param name="anchor">The seat's body pose, the reference a framing program's ops resolve against.</param>
     /// <param name="clock">The frame's camera clock.</param>
     /// <param name="chase">The chase rig's reported dynamics, which time the ease for a program that authors none.</param>
+    /// <param name="look">The seat's live look, which turns a row's program where the row asks for it
+    /// (<see cref="WorldSeatFraming.Look"/>).</param>
     /// <param name="deltaSeconds">The frame step, in seconds.</param>
     /// <param name="eye">The seat camera's eye, blended in place.</param>
     /// <param name="target">The seat camera's target, blended in place.</param>
@@ -45,7 +56,7 @@ public sealed class WorldSeatFramings {
     /// <returns>The camera's near-plane distance, in world units: zero for the seat's own camera, the row's
     /// <see cref="WorldSeatFraming.Near"/> once framed, and the blend between while easing.</returns>
     /// <exception cref="ArgumentNullException">A reference argument is <see langword="null"/>.</exception>
-    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, bool enabled, in SdfAnchor anchor, in SdfCameraClock clock, in SdfCameraDynamics chase, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
+    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, bool enabled, in SdfAnchor anchor, in SdfCameraClock clock, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: mirror);
         ArgumentNullException.ThrowIfNull(argument: reads);
@@ -60,6 +71,8 @@ public sealed class WorldSeatFramings {
         }
 
         if ((row is null) || (m_program is not { } program)) {
+            Cut = null;
+
             return m_ease.Apply(
                 deltaSeconds: deltaSeconds,
                 dynamics: SdfCameraDynamics.None,
@@ -70,15 +83,19 @@ public sealed class WorldSeatFramings {
             );
         }
 
-        var rig = m_rig.Resolve(definition: definition, domains: domains, mirror: mirror, program: program);
+        var rig = m_rig.Resolve(definition: definition, domains: domains, interactive: row.Look, mirror: mirror, program: program);
 
         rig.Reads = reads;
+        rig.Look = (row.Look ? look : default);
 
         var (frameEye, frameTarget, frameFieldOfView) = rig.Resolve(anchor: in anchor, clock: in clock);
 
+        Cut = rig.Cut;
+        Dynamics = (rig.Dynamics.IsLive ? rig.Dynamics : chase);
+
         return m_ease.Apply(
             deltaSeconds: deltaSeconds,
-            dynamics: (rig.Dynamics.IsLive ? rig.Dynamics : chase),
+            dynamics: Dynamics,
             eye: ref eye,
             fieldOfView: ref fieldOfView,
             framing: (frameEye, frameTarget, row.Near, frameFieldOfView),

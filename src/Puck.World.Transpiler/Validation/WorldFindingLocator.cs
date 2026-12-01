@@ -131,6 +131,18 @@ internal sealed class WorldFindingLocator(JsonObject composed, JsonObject? sourc
     }
     private bool IsRoot(string? path) => ((path is null) || ((sourcePath is not null) && PuckPaths.Comparer.Equals(x: PuckPaths.Normalize(path: path), y: PuckPaths.Normalize(path: sourcePath))));
 
+    // A symbol query wants the exact effective origin, even when a same-named row in the root overlays an import.
+    internal static SourceOrigin? OriginOf(JsonNode node, WorldDocumentOrigins origins, string rootPath, SourceMap rootMap) {
+        if (!TryAuthor(documentPath: out var path, documentPointer: out var pointer, node: node, origins: origins)) { return null; }
+
+        var map = PuckPaths.Comparer.Equals(x: PuckPaths.Normalize(path: path), y: PuckPaths.Normalize(path: rootPath))
+            ? rootMap
+            : Compile(path: path)?.Map;
+        if (map?.OriginOf(jsonPointer: pointer) is not { } origin) { return null; }
+
+        return (origin with { SourcePath = (origin.SourcePath ?? path) });
+    }
+
     /// <summary>Returns the finding <paramref name="message"/> reports, placed on the line that authored what
     /// <paramref name="pointer"/> names; <see langword="null"/> when the authoring source acknowledges it with an
     /// <c>allow</c> line.</summary>

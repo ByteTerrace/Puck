@@ -16,7 +16,7 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
     private static readonly CommandForms PlayerCameraAutomaticForms = CommandForms.Of(verb: "player.camera.automatic", "[on|off|auto|toggle]");
     // The keys the default reading keeps: where the rendered camera is and looks, how, the framing row it holds, and what
     // the clearance did to the view.
-    private static readonly string[] CompactKeys = ["tick", "view", "eye", "target", "yaw", "pitch", "fov", "framing", "fade", "clearance", "cutaway"];
+    private static readonly string[] CompactKeys = ["tick", "view", "eye", "target", "yaw", "pitch", "fov", "framing", "fade", "clearance", "cutaway", "cut", "cutNear"];
 
     // The reading `world.view.camera [player] [full|compact|<key>,<key>...]` asks for: the compact set by default,
     // every field for `full`, or the named keys in the order given. A key the seat does not report is named in the
@@ -177,6 +177,14 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
             Add(key: "framing", value: $"{framing}");
             Add(key: "framingWeight", value: $"{framings.Weight:0.###}");
         }
+        // The view's cut, while its program frames one: a fixed run of key=value tokens, as the clearance's is.
+        if (state?.Cut is { Cut: not null } cut) {
+            foreach (var token in cut.Describe().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ')) {
+                var split = token.IndexOf(value: '=');
+
+                fields.Add(item: new(key: token[..split], value: token[(split + 1)..]));
+            }
+        }
 
         return fields;
     }
@@ -297,7 +305,7 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.view.camera",
-            description: $"Echoes a seat's camera: {WorldViewCameraForms.Spelling}, player 1..{PlayerRoster.MaxSlots}; the default reading is tick, view, eye, target, yaw, pitch, fov, framing (while a framing row holds), fade, clearance and cutaway. `full` reads every field (control policy, held free-look state, motion-input state, camera orbit and the last presented eye), and a comma list reads just those keys in the order given; a value holding a space is quoted. tick= is the latest simulation tick the client received, view= first or third, eye= and target= the last framed seat camera's (the one its view renders, after any door, screen, tabletop or framing row moved it) in world metres, yaw= and pitch= degrees, fov= the vertical field of view in degrees of that camera (0 before any frame, as in a headless World), framing= the views.framings row it holds and framingWeight= how far it has eased onto it. full also reads viewSource= player, program or clearance, transition= zero (third) to one (first), autoFirstPerson= the effective preference, room= independent head clearance in full-size metres, dwell= consecutive entry/exit seconds, boomEye= and boomTarget= where the chase eye's arm placed the eye and its target, boom= the placed boom over the authored one, rise= the degrees the boom rose over the body, near= the metres of geometry the near plane cuts away between the eye and the body, fade= zero (solid) to one (hidden), clearance= none (the camera program authors no clearance op), open, shortened, risen or crowded, then the clearance op's parameters as the frame resolved them, full-size: cutaway= true or false, eyeRadius=, surfaceSkin=, maxRise= degrees, minimumBoom=, fadeStart=, fadeEnd=, closeTarget=, closeTargetStart=, closeTargetFull=, nearMargin=, retractionSkin= and obstructedTargetSkin=. The definition follows the seat's current authority route; profile look preferences remain seat-owned across handoff.",
+            description: $"Echoes a seat's camera: {WorldViewCameraForms.Spelling}, player 1..{PlayerRoster.MaxSlots}; the default reading is tick, view, eye, target, yaw, pitch, fov, framing (while a framing row holds), fade, clearance, cutaway, and cut and cutNear (while the view's program cuts). `full` reads every field (control policy, held free-look state, motion-input state, camera orbit and the last presented eye), and a comma list reads just those keys in the order given; a value holding a space is quoted. tick= is the latest simulation tick the client received, view= first or third, eye= and target= the last framed seat camera's (the one its view renders, after any door, screen, tabletop or framing row moved it) in world metres, yaw= and pitch= degrees, fov= the vertical field of view in degrees of that camera (0 before any frame, as in a headless World), framing= the views.framings row it holds and framingWeight= how far it has eased onto it. full also reads viewSource= player, program or clearance, transition= zero (third) to one (first), autoFirstPerson= the effective preference, room= independent head clearance in full-size metres, dwell= consecutive entry/exit seconds, boomEye= and boomTarget= where the chase eye's arm placed the eye and its target, boom= the placed boom over the authored one, rise= the degrees the boom rose over the body, near= the metres of geometry the near plane cuts away between the eye and the body, fade= zero (solid) to one (hidden), clearance= none (the camera program authors no clearance op), open, shortened, risen or crowded, then the clearance op's parameters as the frame resolved them, full-size: cutaway= true or false, eyeRadius=, surfaceSkin=, maxRise= degrees, minimumBoom=, fadeStart=, fadeEnd=, closeTarget=, closeTargetStart=, closeTargetFull=, nearMargin=, retractionSkin= and obstructedTargetSkin=. While the view's program cuts (a cut op), cut= the surface it cuts past, cutNear= the near plane it placed in metres, cutGoal= where the near plane is heading, crossings= the walls the centre ray crossed and focused= the crossing it holds (0 for none). The definition follows the seat's current authority route; profile look preferences remain seat-owned across handoff.",
             forms: WorldViewCameraForms,
             handler: Read,
             routing: CommandRouting.Immediate

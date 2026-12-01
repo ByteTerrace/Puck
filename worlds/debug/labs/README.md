@@ -162,6 +162,26 @@ whole 512-lamp avenue from the west end (`row`), separating near, middle and far
 depth clusters; `view.override camera auto` hands the chase camera back. Places:
 `hero`, `lights-west`, `lights-east`, `lights-row`.
 
+### Lens
+
+[lens.puck](lens.puck): the standard's see-through lens
+([lens.puck](../../standard/lens.puck)) over a run of nested rooms under the
+held noon. Five walls cross the run 6 m apart, each with a doorway at
+alternate ends, and the four rooms between them each hold a pillar in their
+own colour; the third holds a sealed room with a glowing figure inside, which
+only the lens shows.
+
+`body.press lens` turns the lens on and off; while it is on,
+`body.press lensIn` and `body.press lensOut` step the cut a wall deeper or back
+(R and F, or the pad's d-pad up and down, on the lens page). The route
+`lens-run` (`world.benchmark run lens-run`) turns the lens on, runs every
+doorway stepping deeper at the first three rooms, runs back stepping out, and
+turns it off, with the lens on the whole way. `world.view.camera` names the
+held framing (`lens`) and `world.counters world.field-queries` counts the cut's
+walks (`crossings.marched`). Places: `hero` and `rooms-end`. Settled when the
+bake's done line has printed; the cut is judged in motion, on a presented
+burst while the route runs.
+
 ### Surface
 
 [surface.puck](surface.puck): the standard's patterns (fractal noise, ridged

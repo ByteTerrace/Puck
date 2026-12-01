@@ -1,0 +1,171 @@
+// The see-through lens: a view a player turns on and keeps on while running about, whose zoom steps through the walls
+// on the line of sight, one wall a step. A module library: it hands its importers a template and emits no document.
+//
+// The mechanism is the engine's and every choice is authored here:
+//
+//   the view        a seat framing row (`views.framings`) takes the seat's camera while the body's `lens` cell reads 1:
+//                   a first-person eye ahead of the face that the player's own look aims (`look: true`), easing in and
+//                   out on the `lens-ease` response;
+//   the cut         the program's `cut` op moves the near plane just past the wall the zoom step names, counted from
+//                   the eye along the centre ray, and holds that wall while the player runs and turns, so the walls
+//                   before it are seen through; the geometry seen through is the static field, and what stands behind a
+//                   wall draws only as the authority sends it;
+//   the zoom steps  `steps`, one record a step: `fov` the field of view, in radians, the step narrows to; step k cuts
+//                   past wall k. The `lensFov` row eases between them on `lens-zoom`, and the cut leads the residency
+//                   with the row's stored target, so a room a step reveals is made ready before it is drawn;
+//   its look        the program keeps no temporal history (`history: None`): the lens view renders crisp, without
+//                   jitter or reprojection, and skips the resolve's history, the stationary window and reflection and
+//                   probe reuse while it is on, which also means nothing it reveals can smear;
+//   the controls    the `lens` channel toggles it (the standard binds no key to it: `body.press lens` presses it, and a
+//                   world binds it where it wants one); while it is on, the `lens` binding group steps the zoom in and
+//                   out (`lensIn`, `lensOut`) and turns it off again.
+//
+//   import "../standard/lens"
+//   seeThroughLens()
+//
+// The rows, each keyed by body index:
+//
+//   lens       Int, 1 while the body's lens is on
+//   lensLevel  Int, the zoom step, 1 to the number of steps: the wall the cut lies past
+//   lensFov    Fixed, the field of view the step asks for, in radians, eased on `lens-zoom`
+
+// The zoom steps: step 1 looks through the nearest wall at a modest zoom, and each step after narrows the view and cuts
+// one wall deeper, so a deeper room is both revealed and brought closer.
+let lensSteps = [
+  { fov: 0.8 }
+  { fov: 0.55 }
+  { fov: 0.38 }
+  { fov: 0.26 }
+]
+
+// The lens. `seats` sizes the rows' seeded cells (bodies 0 to seats - 1), and a visitor's body takes a cell when it first
+// uses the lens, up to `capacity`. `eyePoint` is the eye in the body's frame (a body faces -Z), a little ahead of the face
+// so the head is behind the near plane; `near` the framing's own near plane, which keeps the head out of view; `skin` how
+// far past a wall's far side the cut lies, `reach` how far along the line of sight walls are counted and `hold` how far a
+// focused wall may move along it between frames and stay focused. `ease` times the framing in and out and each change of
+// wall, `zoom` each change of field of view: `frequency` hertz and `damping` ratio (1 never overshoots).
+template seeThroughLens(steps = lensSteps, seats = 4, capacity = 16, eyePoint = [0, 1.62, -0.28], near = 0.12, skin = 0.08, reach = 60, hold = 0.6, ease = {
+  frequency: 3
+  damping: 1
+}, zoom = { frequency: 2.4, damping: 1 }, toggleKeys = ["keyboard.v", "gamepad.leftStickPress"], inKeys = [
+  "keyboard.r",
+  "gamepad.dpadUp"
+], outKeys = ["keyboard.f", "gamepad.dpadDown"]) {
+  let levels = length(steps)
+
+  channels [
+    { composition: true, name: "lens", shape: Binary }
+    { composition: true, name: "lensIn", shape: Binary }
+    { composition: true, name: "lensOut", shape: Binary }
+  ]
+
+  dynamics [
+    { name: "lens-ease", f: ease.frequency, r: 0, zeta: ease.damping }
+    { name: "lens-zoom", f: zoom.frequency, r: 0, zeta: zoom.damping }
+  ]
+
+  state {
+    world {
+      table lens capacity(capacity) {
+        for s in range(0, seats) {
+          $"{s}" = 0
+        }
+      }
+      table lensLevel capacity(capacity) {
+        for s in range(0, seats) {
+          $"{s}" = 1
+        }
+      }
+      row {
+        name: "lensFov"
+        kind: "Fixed"
+        capacity: capacity
+        dynamics { row: "lens-zoom" }
+        cells: map(range(0, seats), s => { key: $"{s}", value: $"{steps[0].fov}" })
+      }
+    }
+  }
+
+  // A press of the lens channel turns the presser's lens on or off; it comes back on at the step it was left on.
+  rule "lens-toggle" {
+    when channel(each, lens) >= 1
+    mode: Edge
+    forEach: $players
+    lens[$each] = 1 - (lens[$each] ?? 0)
+  }
+
+  // While the lens is on, a press of a step channel moves one wall deeper or one wall back, within the steps.
+  rule "lens-in" {
+    when channel(each, lensIn) >= 1 and (lens[$each] ?? 0) == 1 and (lensLevel[$each] ?? 1) < levels
+    mode: Edge
+    forEach: $players
+    lensLevel[$each] = (lensLevel[$each] ?? 1) + 1
+  }
+  rule "lens-out" {
+    when channel(each, lensOut) >= 1 and (lens[$each] ?? 0) == 1 and (lensLevel[$each] ?? 1) > 1
+    mode: Edge
+    forEach: $players
+    lensLevel[$each] = (lensLevel[$each] ?? 1) - 1
+  }
+
+  // Each step's field of view, written once when the step changes; the row's dynamics ease the view onto it.
+  for (step, index) in steps {
+    rule $"lens-zoom-{index + 1}" {
+      when lensLevel[$each] == (index + 1) and lensFov[$each] != step.fov
+      mode: Level
+      forEach: lensLevel
+      lensFov[$each] = step.fov
+    }
+  }
+
+  // The lens's controls while it is on: its own page over the resting one, which steps the zoom and turns it off.
+  bindingOverlays [
+    {
+      id: "lens"
+      document {
+        version: "puck.input.bindings.v1"
+        modifiers []
+        contexts [
+          { family: "state:lens", state: "1", group: "lens" }
+        ]
+        chords [
+          {
+            chord []
+            group: "lens"
+            page {
+              id: "lens"
+              inherits: "base"
+              label: "Lens"
+              entries [
+                { channel: "lensIn", id: "lensIn", label: "Deeper", scale: 1, sources: inKeys }
+                { channel: "lensOut", id: "lensOut", label: "Shallower", scale: 1, sources: outKeys }
+                { channel: "lens", id: "lens", label: "Lens off", scale: 1, sources: toggleKeys }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+
+  views {
+    framings [
+      { id: "lens", program: "lens-view", when: "state.lens.$body", near: near, look: true }
+    ]
+    programs [
+      {
+        name: "lens-view"
+        version: "puck.camera.program.v1"
+        history: None
+        operations [
+          { $type: "anchor", subject { $type: "reference" } }
+          { $type: "offset", value: eyePoint }
+          lookAt(focusDistance: 8)
+          fieldOfView(fieldOfViewRadians: "state.lensFov.$body")
+          cut(surface: "state.lensLevel.$body", skin: skin, reach: reach, hold: hold, leadFieldOfView: "state.lensFov.$body.$target")
+          dynamics(row: `lens-ease`)
+        ]
+      }
+    ]
+  }
+}

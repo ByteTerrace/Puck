@@ -293,15 +293,23 @@ float sdfOccludersShadow(uint4 mask, float3 position, float3 target, float light
     float slopeWidth = (far * lightSlope);
     uint count = worldOccluderCount();
 
+    // The walk visits the union of the wave's masks, so the occluder it reads is the same in every lane and its record
+    // loads once for the wave, into scalar registers; a lane whose own mask leaves that occluder out passes over it. A
+    // binned views tile is one wave and shares one mask, so the union is every lane's own.
     [loop] for (uint word = 0u; (word < 4u); word++) {
-        uint bits = puckComponent(mask, word);
+        uint own = puckComponent(mask, word);
+        uint bits = WaveActiveBitOr(own);
 
         [loop] while (bits != 0u) {
-            uint index = ((word * 32u) + firstbitlow(bits));
+            uint bit = firstbitlow(bits);
+            uint index = ((word * 32u) + bit);
 
             bits &= (bits - 1u);
             if (index >= count) {
                 break;
+            }
+            if (((own >> bit) & 1u) == 0u) {
+                continue;
             }
 
             // This walk runs inside the light walk, where the views kernels' live state peaks, so the record is read a
