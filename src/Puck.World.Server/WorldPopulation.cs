@@ -239,6 +239,9 @@ public sealed partial class WorldPopulation : IWorldInhabitants {
     // The compiled collision tuning's ContactReach, compiled with the solid consumers: how far past a body's surface a
     // contact-field change can act on it, whichever provider holds the field.
     private FixedQ4816 m_contactReach;
+    // The compiled collision tuning's ContactSkin, compiled with the walkable threshold and handed to every body with it:
+    // the gap every static query keeps, which a rigid body's static volume is inset by (WorldBody.StaticContactVolumes).
+    private FixedQ4816 m_contactSkin;
     // The census of the definition the contact field was last compiled from, measured when read (ContactCensus).
     private WorldContactCensus? m_contactCensus;
     private WorldDefinition? m_censusDefinition;

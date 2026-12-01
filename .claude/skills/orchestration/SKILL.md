@@ -559,14 +559,16 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
   reading its telemetry device id. The launch goes in a reviewed script file that takes the lane,
   worktree, model and effort as arguments, because the worktree guard cannot read a
   `"$(cat <brief>)"` argument statically.
-- **Restore before launch.** The terminal sandbox can stay on despite that setting, and inside it
-  `dotnet` cannot read the user's NuGet.Config. A lane that then asks to leave the sandbox is refused
-  by a pre-tool hook whose text tells it to stop, and Antigravity obeys that text and ends the run
-  with its work uncommitted. So the lead runs `dotnet restore Puck.slnx` in the worktree before
-  launch, and every Antigravity brief says: commit as you go; build one project at a time with
-  `--no-restore`, inside the sandbox; never ask to leave it; and list any project that still won't
-  build under **Verification requests**. A brief that adds a project reference costs a
-  `--force-evaluate` restore of that project's lock file, which the lead runs before relaunching.
+- **The sandbox can stay on.** On Windows, CLI 1.5.20 kept the terminal sandbox on despite
+  `--settings '{"enableTerminalSandbox":false}'`. That held in a trusted worktree outside `.claude/`,
+  with packages restored. Inside the sandbox `dotnet` can neither read the user's NuGet.Config nor
+  write `obj/`. A lane that asks to leave the sandbox is refused by a pre-tool hook whose text tells
+  it to stop, and Antigravity obeys that text and ends the run with its work uncommitted. Until a
+  one-line probe lane (`dotnet build` of one small project) shows it can build, give Antigravity
+  only research, review and documentation briefs. Its code goes unbuilt otherwise: one jam lane
+  landed about 1,250 lines that had never compiled. Each such brief still says to commit as it goes
+  and never ask to leave the sandbox. Put the worktree at the repository root's `.tmp/wt/<lane>`;
+  `.tmp/` inside a worktree under `.claude/` doesn't count.
 - **The log.** `stream-json` writes one NDJSON line per step, so `puck lanes` sees progress through a
   long read phase. The final `result` event's `response` is the hand-back (in PowerShell,
   `Get-Content <log> | Where-Object { $_ -match '"event":"result"' } | ConvertFrom-Json |

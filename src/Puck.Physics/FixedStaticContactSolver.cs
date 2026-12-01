@@ -107,9 +107,9 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
     /// <param name="dynamicCandidates">The colliders of <paramref name="dynamicColliders"/> reachable from the same
     /// region, or the default value to visit every one.</param>
     /// <returns>The number of surfaces written, surfaces past the destination's length unreported; or -1 when a field
-    /// collider lies within the margin and its partition does not narrow the region to one exact analytic collider or
-    /// to none of its solid (<see cref="FixedFieldPartition"/>), since a field certifies contact only inside its own
-    /// band and the margin can reach past it.</returns>
+    /// collider within the margin leaves its certified solve unproved (<see cref="FixedFieldContact.Uncertain"/>), which
+    /// answers nothing a surface could be stated from. A field collider whose partition narrows the region to one exact
+    /// analytic collider (<see cref="FixedFieldPartition"/>) is asked as that collider.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="colliders"/> or <paramref name="dynamicColliders"/> is
     /// <see langword="null"/>.</exception>
     public int CollectContacts(FixedStaticColliderSet colliders, FixedStaticColliderSet dynamicColliders, FixedVector3 position,
@@ -220,20 +220,23 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
                             collider = narrowed;
                             break;
                         }
-                    default: {
-                            return -1;
-                        }
                 }
             }
 
+            // A field collider the region still meets answers by its certified solve, at the same reach an analytic one
+            // is asked at; one the solve leaves unproved answers nothing per surface, so the whole query declines.
             var pushes = collider.TryGetPush(
                 orientation: in orientation,
                 position: position,
                 push: out var push,
                 skin: reach,
-                uncertain: out _,
+                uncertain: out var uncertain,
                 volume: in volume
             );
+
+            if (uncertain) {
+                return -1;
+            }
 
             FixedStaticContactWork.Process.CountQuery(pushed: pushes);
             if (pushes) {

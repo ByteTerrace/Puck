@@ -473,7 +473,7 @@ public sealed partial class ArenaSearch {
             job.TimeSensitive = judge.ReadsTick;
 
             foreach (var ordinal in job.KeyRows) {
-                job.TimeSensitive |= m_arena.Layout[ordinal].HasTraits;
+                job.TimeSensitive |= m_arena.Layout[ordinal].VariesWithTime;
             }
             job.ScoreKeys = ResolveRowKeys(
                 count: job.Seats.Length,

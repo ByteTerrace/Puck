@@ -583,7 +583,16 @@ points), each with its own separation, so a lifted corner is a speculative
 contact rather than a missing one; two boxes take the B face's corners clamped
 onto the A box; a curved body or a kinematic side takes one witness point. The
 substeps and passes re-derive every separation from the displacement the solve
-accumulated, so no geometry query runs inside the solve. A manifold's points
+accumulated, so no geometry query runs inside the solve. A round side (a
+sphere, a capsule's cap) names its core radius on the candidate (`RadiusA`,
+`RadiusB`, from `FixedRigidWitness.CoreRadius`), and the separation follows
+that core's centre (`FixedPairManifoldSlot.TrackedA`, `TrackedB`) rather than
+the material point at the contact, which rolling turns up off the surface: a
+rolling ball keeps its height and its load through the step. A rigid body
+meets static surfaces with its volume inset by the world's contact skin
+(`FixedBodyColliderVolume.Inset`, `WorldBody.StaticContactVolumes`), so the skin
+every static query keeps puts its own surface, not a shell a skin out, on the
+floor; body pairs keep no skin and meet the full volume. A manifold's points
 are solved together (each takes an equal share of what it asks for from the
 same velocities), and restitution likewise, so a flat impact never spins a body
 on visiting order; friction runs in the relax pass only, along two tangents

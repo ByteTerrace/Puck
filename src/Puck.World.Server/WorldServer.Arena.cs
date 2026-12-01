@@ -552,7 +552,7 @@ public sealed partial class WorldServer {
             if (placement.Inhabit is not { FollowsCells: true } inhabit) { continue; }
             foreach (var name in (ReadOnlySpan<string?>)[inhabit.Count?.Row, inhabit.Pool?.Row]) {
                 if ((name is null) || !m_arena.Catalog.TryResolve(lane: StateLane.Document, name: name, handle: out var handle)) { continue; }
-                if (layout[handle.Ordinal].HasTraits) { every = true; }
+                if (layout[handle.Ordinal].VariesWithTime) { every = true; }
                 if (handle.Ordinal < rows.Length) { rows[handle.Ordinal] = true; }
             }
         }

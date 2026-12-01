@@ -339,7 +339,7 @@ public sealed class FixedRigidWorld {
 
                 ++constraints;
                 slot.BaseSeparation = (slot.Separation - FixedVector3.Dot(
-                    left: (slot.AnchorB - slot.AnchorA),
+                    left: (slot.TrackedB - slot.TrackedA),
                     right: slot.Normal
                 ));
 
@@ -574,8 +574,11 @@ public sealed class FixedRigidWorld {
     private (FixedQ4816 Driven, long Relaxed) NormalAsk(FixedRigidManifold manifold, in FixedPairManifoldSlot slot, in FixedSoftConstraint softness, bool useBias) {
         var bodyA = manifold.BodyA!;
         var bodyB = manifold.BodyB!;
-        var rotatedA = bodyA.DeltaRotation.Rotate(vector: slot.AnchorA);
-        var rotatedB = bodyB.DeltaRotation.Rotate(vector: slot.AnchorB);
+        // A round side is followed by its core, not by the material point at the contact: rolling turns that point up
+        // off the surface while the core stays at its height, so following the point would read a gap the step never
+        // opened and let the body sink by it.
+        var rotatedA = bodyA.DeltaRotation.Rotate(vector: slot.TrackedA);
+        var rotatedB = bodyB.DeltaRotation.Rotate(vector: slot.TrackedB);
         var relativeDisplacement = ((bodyB.DeltaPosition + rotatedB) - (bodyA.DeltaPosition + rotatedA));
         var separation = (slot.BaseSeparation + FixedVector3.Dot(
             left: relativeDisplacement,

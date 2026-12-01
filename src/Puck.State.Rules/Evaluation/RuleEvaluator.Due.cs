@@ -3,6 +3,8 @@ namespace Puck.State.Rules;
 public sealed partial class RuleEvaluator {
     private readonly RuleLatch[] m_additionalFamilies;
     private readonly RuleDueList?[] m_dueLists;
+    // The step span each family's due list last walked at.
+    private readonly ulong[] m_dueSteps;
     private readonly List<FactRead> m_movedFacts = [];
 
     // A drain consumes the host feed. Deliver it to every installed pass, including families already visited this tick.
@@ -68,6 +70,12 @@ public sealed partial class RuleEvaluator {
         }
 
         MarkTraced(list: list);
+        // A clock row's wake was converted to a simulation tick at the step's span (ClockWake), so a new span (a rate
+        // change) leaves those wakes naming the wrong ticks: every rule is judged again under the new one.
+        if (m_dueSteps[slot] != stepTicks) {
+            m_dueSteps[slot] = stepTicks;
+            list.MarkAll();
+        }
         list.Wake(tick: m_host.Tick);
         list.Drain();
 

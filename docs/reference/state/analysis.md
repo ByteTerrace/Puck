@@ -165,7 +165,7 @@ same judgement the due list's schedule is built from and charges the line
 - **A tick at rest** is one in which time passes and bodies move, but no state
   cell and no event-like host fact changes. A binding is judged at rest only
   when its judgement reads something that moves with time: `$tick` outside a
-  deadline, a row carrying a value-over-time trait, or a host fact that does
+  deadline, a row that advances or cycles, or a host fact that does
   not rest (`RuleCompileContext.FactRests`). In Puck.World a pose, a distance
   and a pointer move; a region's occupants, a body's channels, fact bits and
   producer stand-down, an input event, a beat, and the population and
@@ -689,10 +689,16 @@ is judged every tick. It is volatile when the judgement:
 - reads `$tick` anywhere but a deadline, or `$search:ply` on a host whose ply
   moves (`IStateReader.SearchPlyIsFixed`);
 - reads a host fact the host advertises no version for, or a host-owned row;
-- reads an ordinal the arena's layout doesn't carry;
-- reads a row whose row or cells declare a value-over-time trait (advance,
-  cycle, dynamics, or a cell behavior), since the live value moves every tick
-  from the same stored bits.
+- reads an ordinal the arena's layout doesn't carry.
+
+A row whose row or cells advance or cycle (`ArenaLayout.VariesWithTime`) is not
+volatile: it is a clock row (`RuleSchedule.ClockRows`). Its read moves from the
+same stored bits only when the clock carries it to a new value, so a verdict
+captured over it stands until the engine tick the row next moves at
+(`StateArena.NextLiveChange`, from `StateAdvance.TryNextChange`; a cycle answers
+the next tick), and the due list wakes the rule then. A row carrying only a
+dynamics trait isn't a clock row at all: a rule reads a dynamics cell's stored
+target, and only a presentation read eases it.
 
 A `$local:` read follows the source local's dependencies transitively, and a
 pattern's token expression and a history read's age are walked too, so a chain

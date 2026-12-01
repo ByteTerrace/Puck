@@ -13,10 +13,12 @@
 // South of it, what moves on its own:
 //
 //   pieces   crates stacked three and four high, which must stand on their bases without sinking, and pucks to knock
-//   ramp     a 20 degree slab with balls let go at its top, which roll down and off it
+//   ramp     two 20 degree slabs facing across a flat, with balls let go at one's top, which roll down it, up the other
+//            and back, losing to rolling resistance and damping until they rest on the flat between
 //   walls    walls 2, 5 and 20 cm thick across a lane, which a body running or flung at them stops at, however thin
 //   screen   a solid screen turned off the world's axes, which collides as the slab it draws, not as its world-axis box
 //
+// A body that falls off the floor's edge stands at the `physics-recovery` spawn again (../../standard/recovery.puck).
 // `debug.go <place>` poses a body at each place, facing its subject. Boot it with
 // `--world worlds/debug/labs/physics.puck`.
 
@@ -30,6 +32,8 @@ import "lab-kit"
 import "../../standard/kits"
 import "../../standard/physics"
 import "../../standard/contact-course"
+import "../../standard/place"
+import "../../standard/recovery"
 
 metadata {
   title: "Physics lab"
@@ -75,6 +79,8 @@ let physicsPiecesZ = 10
 let physicsPucks = 5
 let physicsRampAt = [6, 0, 14]
 let physicsRampAngle = 20
+// The flat between the ramp's foot and the foot of the slab facing it, which the balls come to rest on.
+let physicsTroughFlat = 2
 let physicsBalls = 3
 let physicsWallsAt = [16, 0, 12]
 let physicsWallThicknesses = [0.02, 0.05, 0.2]
@@ -103,10 +109,14 @@ spawnPoints [
   { id: "physics-stairs", position [21, 0, 0], yawDegrees: 0 }
   { id: "physics-drums", position [35.5, 0, 0], yawDegrees: 0 }
   { id: "physics-pieces", position [-8.5, 0, 6], yawDegrees: 180 }
-  { id: "physics-ramp", position [6, 0, 18], yawDegrees: 0 }
+  { id: "physics-ramp", position [6, 0, 21], yawDegrees: 0 }
   { id: "physics-walls", position [16, 0, 17], yawDegrees: 0 }
   { id: "physics-screen", position [-20, 0, 15], yawDegrees: 0 }
+  // Clear of every course and piece, a metre up, so a ball stood here drops onto the floor rather than into it.
+  { id: "physics-recovery", position [2, 1, 6], yawDegrees: 0 }
 ]
+
+fallRecovery(spawn: "physics-recovery", capacity: 8)
 
 commands [
   goCommand(
@@ -137,7 +147,13 @@ prototypes {
       schema: "puck.creation.v2"
       palette: physicsPalette
       for (flight, f) in physicsStairs {
-        stairFlight(name: $"flight-{f}", material: physicsStone, landing: physicsOrange, x: flight.x, riser: flight.riser)
+        stairFlight(
+          name: $"flight-{f}",
+          material: physicsStone,
+          landing: physicsOrange,
+          x: flight.x,
+          riser: flight.riser
+        )
       }
     }
   }
@@ -154,7 +170,13 @@ prototypes {
       name: "physics-ramp"
       schema: "puck.creation.v2"
       palette: physicsPalette
-      slopeRow(material: physicsStone, steep: physicsOrange, angles: [physicsRampAngle], limit: physicsSlopeLimit, width: 4)
+      slopeRow(
+        material: physicsStone,
+        steep: physicsOrange,
+        angles: [physicsRampAngle],
+        limit: physicsSlopeLimit,
+        width: 4
+      )
     }
   }
   prototype "physics-walls" {
@@ -224,6 +246,13 @@ placements {
     position: physicsRampAt
     solid
   }
+  // The same slab turned to face it across the flat, climbing south.
+  placement "physics-ramp-facing" {
+    prototype: "physics-ramp"
+    position [physicsRampAt[0], physicsRampAt[1], (physicsRampAt[2] + physicsTroughFlat)]
+    yawDegrees: 180
+    solid
+  }
   placement "physics-walls" {
     prototype: "physics-walls"
     position: physicsWallsAt
@@ -233,17 +262,34 @@ placements {
   // Each crate starts a hair above the one below it, so the stack settles onto its base rather than starting in contact.
   for stack in physicsStacks {
     for level in range(0, stack.height) {
-      rigidPiece(id: $"physics-crate-{stack.x}-{level}", prototype: "physics-crate", kit: "physicsCrate",
-        at: [stack.x, ((physicsCrate * (level + 0.5)) + (0.01 * (level + 1))), physicsPiecesZ])
+      rigidPiece(
+        id: $"physics-crate-{stack.x}-{level}",
+        prototype: "physics-crate",
+        kit: "physicsCrate",
+        at: [stack.x, ((physicsCrate * (level + 0.5)) + (0.01 * (level + 1))), physicsPiecesZ]
+      )
     }
   }
   for k in range(0, physicsPucks) {
-    rigidPiece(id: $"physics-puck-{k}", prototype: "physics-puck", kit: "physicsPuck", at: [(-2 + (0.8 * k)), 0.08, physicsPiecesZ])
+    rigidPiece(
+      id: $"physics-puck-{k}",
+      prototype: "physics-puck",
+      kit: "physicsPuck",
+      at: [(-2 + (0.8 * k)), 0.08, physicsPiecesZ]
+    )
   }
   // The balls are let go over the ramp's top, a ball's width apart across it, and roll south down it.
   for k in range(0, physicsBalls) {
-    rigidPiece(id: $"physics-ball-{k}", prototype: "physics-ball", kit: "physicsBall",
-      at: [(physicsRampAt[0] + (0.6 * (k - 1))), (slopeTop(physicsRampAngle) + 0.35), (physicsRampAt[2] - (slopeRun(physicsRampAngle) - 0.3))])
+    rigidPiece(
+      id: $"physics-ball-{k}",
+      prototype: "physics-ball",
+      kit: "physicsBall",
+      at: [
+        (physicsRampAt[0] + (0.6 * (k - 1))),
+        (slopeTop(physicsRampAngle) + 0.35),
+        (physicsRampAt[2] - (slopeRun(physicsRampAngle) - 0.3))
+      ]
+    )
   }
 }
 
@@ -254,7 +300,11 @@ screens [
     index: 0
     origin [physicsScreen.x, physicsScreen.y, physicsScreen.z]
     right [cosine(physicsScreen.yaw * 0.017453292519943295), 0, (0 - sine(physicsScreen.yaw * 0.017453292519943295))]
-    up [(0.2 * sine(physicsScreen.yaw * 0.017453292519943295)), 0.98, (0.2 * cosine(physicsScreen.yaw * 0.017453292519943295))]
+    up [
+      (0.2 * sine(physicsScreen.yaw * 0.017453292519943295))
+      0.98,
+      (0.2 * cosine(physicsScreen.yaw * 0.017453292519943295))
+    ]
     halfWidth: physicsScreen.halfWidth
     halfHeight: physicsScreen.halfHeight
     halfDepth: 0.06

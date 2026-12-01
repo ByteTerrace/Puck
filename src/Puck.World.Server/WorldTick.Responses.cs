@@ -287,7 +287,7 @@ public sealed partial class WorldTick {
         public void Observe(StateArena arena, WorldResponseHolding holding) {
             if (rows is null) { return; }
             for (var row = 0; (row < rows.Length); row++) {
-                if (!arena.Catalog.TryResolve(lane: StateLane.Document, name: rows[row], handle: out var handle) || arena.Layout[handle.Ordinal].HasTraits) { return; }
+                if (!arena.Catalog.TryResolve(lane: StateLane.Document, name: rows[row], handle: out var handle) || arena.Layout[handle.Ordinal].VariesWithTime) { return; }
                 m_ordinals[row] = handle.Ordinal;
                 m_versions[row] = arena.RowVersion(rowOrdinal: handle.Ordinal);
             }

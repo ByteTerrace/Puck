@@ -38,8 +38,15 @@ public struct FixedPairManifoldSlot : IManifoldSlot<FixedTwoBodyContact> {
     public int IdleSteps;
     /// <summary>The separation the candidate reported this step.</summary>
     public FixedQ4816 Separation;
-    /// <summary>The separation with both anchors' own normal components removed, so a substep can re-derive the
-    /// current separation from the relative displacement the two bodies have accumulated.</summary>
+    /// <summary>The radius of body A's round core behind the contact point the candidate reported this step
+    /// (<see cref="FixedTwoBodyContact.RadiusA"/>).</summary>
+    public FixedQ4816 RadiusA;
+    /// <summary>The radius of body B's round core behind the contact point the candidate reported this step
+    /// (<see cref="FixedTwoBodyContact.RadiusB"/>).</summary>
+    public FixedQ4816 RadiusB;
+    /// <summary>The separation with both tracked points' own normal components removed, so a substep can re-derive the
+    /// current separation from the relative displacement the two bodies have accumulated. Each side's tracked point is
+    /// its round core's (<see cref="TrackedA"/>, <see cref="TrackedB"/>), the anchor itself for a corner or a face.</summary>
     public FixedQ4816 BaseSeparation;
     /// <summary>The constraint's effective mass raw, at <see cref="FixedRigidScales.EffectiveMass"/>.</summary>
     public long NormalMassRaw;
@@ -83,6 +90,15 @@ public struct FixedPairManifoldSlot : IManifoldSlot<FixedTwoBodyContact> {
     /// <summary>What the slot is doing this step.</summary>
     public FixedPairManifoldSlotDisposition Disposition;
 
+    /// <summary>Gets the point of body A whose motion the solve measures the gap by, relative to A's centre of mass in
+    /// world axes: the centre of A's round core behind the contact point, which a turn about that centre leaves in
+    /// place as the contact point slides over the surface, or the anchor itself where A meets with a corner or a
+    /// face.</summary>
+    public readonly FixedVector3 TrackedA => ((RadiusA == FixedQ4816.Zero) ? AnchorA : (AnchorA - (Normal * RadiusA)));
+    /// <summary>Gets the point of body B whose motion the solve measures the gap by, relative to B's centre of mass in
+    /// world axes: its round core's centre behind the contact point, or the anchor itself.</summary>
+    public readonly FixedVector3 TrackedB => ((RadiusB == FixedQ4816.Zero) ? AnchorB : (AnchorB + (Normal * RadiusB)));
+
     readonly bool IManifoldSlot<FixedTwoBodyContact>.Occupied => Occupied;
     readonly int IManifoldSlot<FixedTwoBodyContact>.IdleSteps => IdleSteps;
     readonly long IManifoldSlot<FixedTwoBodyContact>.NormalImpulseRaw => NormalImpulseRaw;
@@ -99,6 +115,8 @@ public struct FixedPairManifoldSlot : IManifoldSlot<FixedTwoBodyContact> {
         AnchorB = candidate.AnchorB;
         Normal = candidate.Normal;
         Separation = candidate.Separation;
+        RadiusA = candidate.RadiusA;
+        RadiusB = candidate.RadiusB;
         MaxNormalImpulseRaw = 0L;
         IdleSteps = 0;
         Disposition = FixedPairManifoldSlotDisposition.Constraint;

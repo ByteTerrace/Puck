@@ -20,9 +20,6 @@ public enum RuleVolatility : byte {
     /// <summary>The reads include a row the host's own storage serves instead of the arena.</summary>
     HostOwnedRow = 8,
 
-    /// <summary>The reads include a row carrying a value-over-time trait, whose live value moves with the tick.</summary>
-    TraitRow = 16,
-
     /// <summary>The reads include a row the layout does not carry.</summary>
     UnknownRow = 32,
 }
@@ -71,7 +68,7 @@ public enum RowReach : byte {
 /// <param name="Facts">The distinct host facts a judgement reads, in walk order.</param>
 /// <param name="Volatility">Why versions alone cannot prove the reads unchanged; <see cref="RuleVolatility.None"/>
 /// when they can.</param>
-/// <param name="UnprovenRows">The rows that made the schedule volatile — a trait row, a host-owned row, or an
+/// <param name="UnprovenRows">The rows that made the schedule volatile — a host-owned row no version covers, or an
 /// ordinal the layout does not carry — ascending, for the read-back.</param>
 /// <param name="UnversionedFacts">The kinds of the host facts no version names, for the read-back.</param>
 /// <param name="IterationRows">The rows whose version moves when a sweep's binding set changes: the keyed row a sweep
@@ -92,6 +89,11 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     /// <summary>Gets, aligned with <see cref="Rows"/>, the family index of each row the judgement reaches as
     /// <see cref="RowReach.Member"/> alone, and <c>-1</c> for every other row.</summary>
     public int[] MemberIndices { get; init; } = [];
+    /// <summary>Gets the rows of <see cref="Rows"/> whose live read moves with the clocks (an advance or a cycle,
+    /// <see cref="ArenaLayout.VariesWithTime"/>), ascending. Their versions prove a read unchanged only until the
+    /// earliest tick one of them next moves by itself (<see cref="StateArena.NextLiveChange"/>), which a captured
+    /// verdict carries as its wake.</summary>
+    public int[] ClockRows { get; init; } = [];
     /// <summary>Gets a value indicating whether versions alone cannot prove the reads unchanged.</summary>
     public bool Volatile => (Volatility != RuleVolatility.None);
     /// <summary>Gets how many versions one capture of the whole schedule holds: one per row, then one per fact. A binding's
@@ -202,6 +204,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         var reaches = new Dictionary<int, RowReach>();
         var cells = new List<CellAccess>();
         var unproven = new SortedSet<int>();
+        var clockRows = new SortedSet<int>();
         var factRows = new List<CellAccess>();
         var factReads = new List<FactRead>();
         var unversioned = new List<string>();
@@ -245,12 +248,12 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
                 return;
             }
 
-            // A row whose slot or any declared cell carries a value-over-time trait computes a different live value
-            // every tick from the same stored bits, so an unchanged version proves nothing about a read of it; a
-            // host-owned row answers from storage no row version covers.
-            if (layout[ordinal].HasTraits) {
-                volatility |= RuleVolatility.TraitRow;
-                _ = unproven.Add(item: ordinal);
+            // A row whose slot or any declared cell advances or cycles computes a new live value from the same stored
+            // bits as the clocks move, so its version proves a read unchanged only until that next move, which the
+            // verdict carries as its wake (a dynamics trait alone reads its stored target, ArenaLayout.VariesWithTime);
+            // a host-owned row answers from storage no row version covers.
+            if (layout[ordinal].VariesWithTime) {
+                _ = clockRows.Add(item: ordinal);
             }
             if ((((uint)ordinal) < ((uint)descriptors.Count)) && descriptors[ordinal].HostOwned) {
                 var factsBefore = factReads.Count;
@@ -321,6 +324,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             Volatility: volatility
         ) {
             Cells = [.. cells.Where(predicate: cell => seen.Contains(item: cell.RowOrdinal))],
+            ClockRows = [.. clockRows],
             Reaches = [.. seen.Select(selector: ordinal => reaches.GetValueOrDefault(key: ordinal, defaultValue: RowReach.Any))],
             MemberIndices = [.. seen.Select(selector: ordinal => (((reaches.GetValueOrDefault(key: ordinal) & ~RowReach.Members) is RowReach.Member or RowReach.MemberEach) ? members.GetValueOrDefault(key: ordinal, defaultValue: -1) : -1))],
         };
@@ -356,6 +360,11 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         if (Deadline is { } deadline) {
             text.Append(value: $"; wakes at its {RuleFacts.Tick} deadline (gate conjunct {deadline.Token})");
         }
+        if (ClockRows.Length > 0) {
+            text.Append(value: "; wakes when ");
+            AppendRows(reader: reader, rows: ClockRows, text: text);
+            text.Append(value: " next move by themselves");
+        }
         if (!Volatile) {
             return text.Append(value: "; versioned").ToString();
         }
@@ -383,9 +392,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
 
             Reason(reason: ((((uint)row) >= ((uint)reader.Arena.Layout.RowCount))
                 ? $"row {name} is not in the layout"
-                : (reader.Arena.Layout[row].HasTraits
-                    ? $"row {name} carries a trait"
-                    : $"row {name} is host-owned")));
+                : $"row {name} is host-owned"));
         }
 
         return text.ToString();
