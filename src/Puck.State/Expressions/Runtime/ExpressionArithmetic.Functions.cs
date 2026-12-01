@@ -5,7 +5,8 @@ namespace Puck.State;
 public static partial class ExpressionArithmetic {
     // The shell walk z·(z+1)+… over folded components with z = max stays inside a signed 64-bit cell while z ≤
     // 3,037,000,498; a component folds to 2|c| or 2|c| − 1, so a signed component admits this magnitude.
-    private const long MaxPairComponent = 1_518_500_249L;
+    /// <summary>The greatest absolute component magnitude <see cref="TryPair"/> admits without overflowing a signed 64-bit cell.</summary>
+    public const long MaxPairComponent = 1_518_500_249L;
     // All admitted folded pairs fill complete shells through (2·max + 1)² − 1.
     private const ulong MaxPairCode = ((((2UL * MaxPairComponent) + 1UL) * ((2UL * MaxPairComponent) + 1UL)) - 1UL);
     private const long MaxMortonComponent = ((1L << 31) - 1L);
@@ -1009,7 +1010,9 @@ public static partial class ExpressionArithmetic {
     private const int NibbleSlots = 16;
 
     // The zigzag fold 0, −1, 1, −2, 2, … ↦ 0, 1, 2, 3, 4, … lets the shell walk over the naturals pair signed components.
-    private static bool TryPair(long x, long y, out long pair) {
+    /// <summary>Packs two signed integers within <c>[-MaxPairComponent, MaxPairComponent]</c> into one non-negative
+    /// paired code inverted by <c>pairX</c>/<c>pairY</c>.</summary>
+    public static bool TryPair(long x, long y, out long pair) {
         // Shifting the admitted range [−max, max] onto [0, 2·max] makes one unsigned comparison test both ends.
         if (
             (unchecked((ulong)(x + MaxPairComponent)) > (2UL * MaxPairComponent)) ||

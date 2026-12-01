@@ -38,6 +38,10 @@ public static class StateGeneratorDistribution {
                             error = "uniformRange generator requires valid rangeMin <= rangeMax";
                             return false;
                         }
+                        if (StateGenerator.IsSpread(mode: generator.Mode) && (drawCount > 1)) {
+                            error = $"mode '{generator.Mode}' correlates successive draws to guarantee spread; exact marginal odds support drawCount = 1";
+                            return false;
+                        }
 
                         var single = GeneratingFunction.Uniform(minimum: min, maximum: max);
 
@@ -53,8 +57,12 @@ public static class StateGeneratorDistribution {
                             error = "weightedNumeric generator has no outcomes";
                             return false;
                         }
+                        if (StateGenerator.IsSpread(mode: generator.Mode) && (drawCount > 1)) {
+                            error = $"mode '{generator.Mode}' correlates successive draws to guarantee spread; exact marginal odds support drawCount = 1";
+                            return false;
+                        }
 
-                        if (generator.Mode == GeneratorMode.WithReplacement) {
+                        if (!StateGenerator.IsExhausting(mode: generator.Mode)) {
                             var pairs = new (long Value, ulong Weight)[weighted.Count];
 
                             for (var i = 0; (i < weighted.Count); ++i) {

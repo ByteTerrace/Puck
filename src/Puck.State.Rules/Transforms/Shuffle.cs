@@ -46,19 +46,33 @@ public static partial class ArenaTransforms {
 
         var sample = 0L;
 
-        for (var position = (count - 1); (position > 0); position--) {
-            if (!TrySelect(
-                code: TransformRefusal.ShuffleDrawSite,
-                count: (position + 1),
-                draws: ref draws,
-                refusal: out refusal,
-                sample: out sample,
-                selected: out var pick
+        if (StateGenerator.IsSpread(mode: draws.Mode)) {
+            if (!draws.TryNextSpreadOrder(
+                order: order,
+                reason: out var spreadReason,
+                sample: out sample
             )) {
-                return false;
+                return Refuse(
+                    code: TransformRefusal.ShuffleDrawSite,
+                    reason: spreadReason,
+                    refusal: out refusal
+                );
             }
+        } else {
+            for (var position = (count - 1); (position > 0); position--) {
+                if (!TrySelect(
+                    code: TransformRefusal.ShuffleDrawSite,
+                    count: (position + 1),
+                    draws: ref draws,
+                    refusal: out refusal,
+                    sample: out sample,
+                    selected: out var pick
+                )) {
+                    return false;
+                }
 
-            (order[position], order[pick]) = (order[pick], order[position]);
+                (order[position], order[pick]) = (order[pick], order[position]);
+            }
         }
         if (!TryReorder(
             code: TransformRefusal.ShuffleRowShape,
