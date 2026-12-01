@@ -28,7 +28,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // spacing (sdf-views-rate.hlsli) and then what its slots gave up (sdf-world-views-probes.comp.hlsl): in
     // `lights-rounded` the lights a slot's list had no room for, as steps, and in `groups-without-extras` the groups of
     // cells the pool had no room for, as steps, with the extra gathers they asked for, as texels; the reflection pass
-    // counts each mirror ray, as a texel with its reads as steps, by what it answered (SdfWorldPackage.ReflectionOutcomes).
+    // counts each mirror ray, as a texel with its reads as steps, by what it answered, and the pixels it answers from them
+    // with their re-aimed reads (SdfWorldPackage.ReflectionOutcomes).
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_part switch {
         SdfWorldPackage.Parts.Views => m_view.Residency.SkyDetails.Labels,
         SdfWorldPackage.Parts.ViewsProbes => ProbeDetails,
@@ -75,6 +76,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.ViewsProbeHistoryWritten,
         SdfWorldPackage.ViewsReflections,
         SdfWorldPackage.ViewsReflectionsWritten,
+        SdfWorldPackage.ReflectionPixels,
+        SdfWorldPackage.ReflectionPixelsWritten,
         SdfWorldPackage.ReflectionDepth,
         SdfWorldPackage.ReflectionDepthWritten,
         SdfWorldPackage.ReflectionColorWritten,
@@ -830,9 +833,11 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             case SdfWorldPackage.Parts.ViewsReflections: {
                     // Step zero (a group a 32 by 32 block of the history colour, which follows the output extent)
                     // prefilters the preceding frame's history colour into every level of the reflection colour; step one
-                    // (an invocation a cell of the records) traces one mirror ray a cell once every level is written
-                    // (sdf-world-views-reflections.comp.hlsl).
+                    // (an invocation a cell of the records) traces one mirror ray a cell once every level is written; step
+                    // two (an invocation a render pixel) answers each pixel from the cells about it once every record is
+                    // written (sdf-world-views-reflections.comp.hlsl).
                     var colour = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ReflectionColorWritten)].Buffer!;
+                    var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsReflectionsWritten)].Buffer!;
                     var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsReflections);
                     var block = (1u << (int)SdfWorldPackage.ReflectionColorLevels);
 
@@ -849,6 +854,14 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     recorder.Dispatch(commandBufferHandle: commandBuffer,
                         groupCountX: recording.Width.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
                         groupCountY: recording.Height.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), groupCountZ: 1);
+                    recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle,
+                        sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                        destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                    recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: 2u,
+                        pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
+                    recorder.Dispatch(commandBufferHandle: commandBuffer,
+                        groupCountX: recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
+                        groupCountY: recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), groupCountZ: 1);
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsBins: {
@@ -1242,6 +1255,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.Filter => SdfWorldPackage.ViewsFilterRecords,
         SdfWorldPackage.Parts.Probes or SdfWorldPackage.Parts.GlassProbes => SdfWorldPackage.ViewsProbeRecords,
         SdfWorldPackage.Parts.Reflections => SdfWorldPackage.ViewsReflections,
+        SdfWorldPackage.Parts.ReflectionPixels => SdfWorldPackage.ReflectionPixels,
         SdfWorldPackage.Parts.ReflectionDepth => SdfWorldPackage.ReflectionDepth,
         SdfWorldPackage.Parts.ShadeTiles or SdfWorldPackage.Parts.ShadeBinned => SdfWorldPackage.ShadeTiles,
         SdfWorldPackage.Parts.GlassSums => SdfWorldPackage.GlassSums,
@@ -1249,11 +1263,14 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         _ => null,
     };
     // The cell edge of the reflection records among a pass's ports, read from the allocation the graph declares for them
-    // (SdfWorldPackage.ReflectionCellOf), or null where the ports hold none.
+    // (SdfWorldPackage.ReflectionCellOf); one for a pass that reads the per-pixel reflections alone (views), whose answers
+    // are a pixel's each; or null where the ports hold neither.
     private static uint? ReflectionCellOf(string[] names, IReadOnlyList<ShaderPipelineResource> ports) {
         var index = Array.IndexOf(array: names, value: SdfWorldPackage.Parts.Reflections);
 
-        return ((index >= 0) ? SdfWorldPackage.ReflectionCellOf(records: ports[index]) : null);
+        return ((index >= 0)
+            ? SdfWorldPackage.ReflectionCellOf(records: ports[index])
+            : (names.Contains(value: SdfWorldPackage.Parts.ReflectionPixels) ? 1u : null));
     }
     // The member a pass writes a fragment buffer through, or null for one it writes through no member.
     private static string? WrittenMemberOf(string version) => version switch {
@@ -1264,6 +1281,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.Filter => SdfWorldPackage.ViewsFilterRecordsWritten,
         SdfWorldPackage.Parts.Probes or SdfWorldPackage.Parts.GlassProbes => SdfWorldPackage.ViewsProbeRecordsWritten,
         SdfWorldPackage.Parts.Reflections => SdfWorldPackage.ViewsReflectionsWritten,
+        SdfWorldPackage.Parts.ReflectionPixels => SdfWorldPackage.ReflectionPixelsWritten,
         SdfWorldPackage.Parts.ReflectionDepth => SdfWorldPackage.ReflectionDepthWritten,
         SdfWorldPackage.Parts.ReflectionColor => SdfWorldPackage.ReflectionColorWritten,
         SdfWorldPackage.Parts.ShadeTiles or SdfWorldPackage.Parts.ShadeBinned => SdfWorldPackage.ShadeTilesWritten,

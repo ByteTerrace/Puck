@@ -610,6 +610,8 @@ public static partial class SdfWorldPackage {
         // The glass probe lookup's nearest glass faces: the sums' layer lists, through the tiles' slot words.
         Read(element: ShaderValueType.Uint, name: GlassSums),
         Read(element: ShaderValueType.Uint, name: GlassTiles),
+        Read(element: ShaderValueType.Uint2, name: ReflectionPixels),
+        Written(element: ShaderValueType.Uint2, name: ReflectionPixelsWritten),
         .. Tables,
     ];
     /// <summary>Gets the fragment a native view runs as: one view's dispatch set, its scratch retained and counted, its

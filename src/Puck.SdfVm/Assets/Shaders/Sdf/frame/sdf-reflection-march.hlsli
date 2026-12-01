@@ -406,6 +406,62 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
     return -1.0;
 }
 
+// What the preceding frame's history shows of a point a mirror ray reached: `previousPoint` (absolute), where the point
+// stood in the preceding frame, `travelled` metres along the ray from its surface, whose roughness is `roughness`. False
+// where no history is read (none yet, or the point lies outside the preceding view) or the specular lobe's footprint on
+// the history (`radius`, in history pixels) passes `reach`. Otherwise `visible` is the share of the history's read that
+// shows the point rather than an occluder it stood behind (sdfReflectHistoryRead), and where that share is above zero
+// `color` is the history's colour about the point over the lobe's footprint (sdfReflectColorFootprint) with the air's
+// in-scatter the history does not hold, premultiplied by the coverage it shows, at the stored light scale.
+bool sdfReflectRead(float3 previousPoint, float travelled, float roughness, float reach, out float radius, out float visible, out float4 color) {
+    float3 previousRay = (previousPoint - passGroup.previousView[0].xyz);
+    float previousT = length(previousRay);
+    // The history's planes follow the output extent, which the recorder writes for a pass that reads them.
+    uint2 historyDims = passGroup.viewsRate.zw;
+    float2 previousPixel;
+
+    radius = 0.0;
+    visible = 0.0;
+    color = float4(0.0, 0.0, 0.0, 0.0);
+    if ((passGroup.historyFrames == 0u) || (passGroup.previousView[0].w == 0.0) || any(historyDims == 0u) ||
+        !sdfProjectView(passGroup.previousView, previousRay, previousPixel)) {
+        return false;
+    }
+
+    float2 uv = (previousPixel / passGroup.previousView[4].xy);
+
+    if (any(uv < 0.0) || any(uv > 1.0)) {
+        return false;
+    }
+
+    // The lobe's footprint where the ray lands, seen from the preceding camera: GGX's half-width about the mirror
+    // direction is near twice its alpha (the roughness squared), and a history pixel spans the preceding view's pixel
+    // footprint at the point's distance from it. The prefiltered level whose texels span that radius answers it in one
+    // filtered sample, the same every frame.
+    float alpha = (roughness * roughness);
+    float pixelMetres = (((2.0 * passGroup.previousView[1].w) / float(historyDims.y)) * previousT);
+
+    radius = ((2.0 * alpha * travelled) / max(pixelMetres, 1.0e-6));
+    if (radius > reach) {
+        return false;
+    }
+
+    float4 shown;
+
+    visible = sdfReflectHistoryRead((uv * float2(historyDims)), historyDims, previousT, shown);
+    if (visible <= 0.0) {
+        return true;
+    }
+    color = sdfReflectColorFootprint(uv, historyDims, radius, shown);
+
+    // The air between the preceding camera and the point, which the composite added after the history was written.
+    float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
+
+    color.rgb += (sdfReflectInScatter(sdfSampleTransport(saturate(color.a), previousT, passGroup.previousView[0].xyz, previousDirection), previousDirection)
+        * sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
+    return true;
+}
+
 // Traces the mirror ray along `direction` from the surface point `surface` (absolute) with geometric normal `normal`, of
 // the view `rows` holds (sdfCurrentViewRows), `view` and `viewIndex`, and returns what the screen answers of it. The march
 // starts `lift` metres off the surface, a pixel's footprint there, so the surface's own face never hides the ray.
@@ -480,7 +536,11 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
 
         sky = ((sky > 0.0) ? saturate(sky * sdfReflectOpenAt(end, dims)) : 0.0);
         outcome = ((sky > 0.0) ? SDF_REFLECT_OUTCOME_OPEN_SKY : (exhausted ? SDF_REFLECT_OUTCOME_MARCH_EXHAUSTED : SDF_REFLECT_OUTCOME_MARCH_MISSED));
-        return sdfReflectAnswer(float3(0.0, 0.0, 0.0), 0.0, sky);
+
+        SdfReflectAnswer opened = sdfReflectAnswer(float3(0.0, 0.0, 0.0), 0.0, sky);
+
+        opened.travel = ((sky > 0.0) ? SdfReflectTravelSky : 0.0);
+        return opened;
     }
 
     float2 at = (start + (delta * hitShare));
@@ -491,7 +551,6 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     float3 hitPoint = sdfReflectCrossing(rows, origin, direction, sdfPixelSurfacePoint(sdfPixelAt(view, hitPixel, viewIndex), hitVisibility.t),
         hitNormal, hitPixel);
     float3 previousPoint;
-    float2 previousPixel;
 
     // A mirror ray leaves its surface's front side, so it reaches nothing on or behind that surface's tangent plane: a hit
     // there is the march resolving, within an occluder's thickness, onto what the screen shows behind the surface itself,
@@ -502,46 +561,21 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     }
     // An open ray above was answered by the current frame. Only a surface hit needs the preceding camera's colour.
     outcome = SDF_REFLECT_OUTCOME_HIT_UNREAD;
-    if (passGroup.historyFrames == 0u || passGroup.previousView[0].w == 0.0 ||
-        !sdfVisibilityHit(hitVisibility) || (dot(hitNormal, direction) > 0.0) ||
+
+    float travelled = length((hitPoint - rows[0].xyz) - origin);
+    float radius;
+    float visible;
+    float4 sum;
+
+    if (!sdfVisibilityHit(hitVisibility) || (dot(hitNormal, direction) > 0.0) ||
         !sdfPreviousPoint(hitRecord, hitVisibility, hitPoint, previousPoint) ||
-        !sdfProjectView(passGroup.previousView, (previousPoint - passGroup.previousView[0].xyz), previousPixel)) {
+        !sdfReflectRead(previousPoint, travelled, roughness, 3.402823e+38, radius, visible, sum)) {
         return none;
     }
-
-    float2 uv = (previousPixel / passGroup.previousView[4].xy);
-    // The history's planes follow the output extent, which the recorder writes for a pass that reads them.
-    uint2 historyDims = passGroup.viewsRate.zw;
-    float3 previousRay = (previousPoint - passGroup.previousView[0].xyz);
-    float previousT = length(previousRay);
-
-    if (any(uv < 0.0) || any(uv > 1.0) || any(historyDims == 0u)) {
-        return none;
-    }
-
-    float4 shown;
-    float visible = sdfReflectHistoryRead((uv * float2(historyDims)), historyDims, previousT, shown);
-
     if (visible <= 0.0) {
         outcome = SDF_REFLECT_OUTCOME_HISTORY_REJECTED;
         return none;
     }
-
-    // The lobe's footprint where the ray lands, seen from the preceding camera: GGX's half-width about the mirror
-    // direction is near twice its alpha (the roughness squared), and a history pixel spans the preceding view's pixel
-    // footprint at the hit's distance from it. The prefiltered level whose texels span that radius answers it in one
-    // filtered sample, the same every frame.
-    float alpha = (roughness * roughness);
-    float travelled = length((hitPoint - rows[0].xyz) - origin);
-    float pixelMetres = (((2.0 * passGroup.previousView[1].w) / float(historyDims.y)) * previousT);
-    float radius = ((2.0 * alpha * travelled) / max(pixelMetres, 1.0e-6));
-    float4 sum = sdfReflectColorFootprint(uv, historyDims, radius, shown);
-
-    // The air between the preceding camera and the hit, which the composite added after the history was written.
-    float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
-
-    sum.rgb += (sdfReflectInScatter(sdfSampleTransport(saturate(sum.a), previousT, passGroup.previousView[0].xyz, previousDirection), previousDirection)
-        * sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
 
     // The history is premultiplied by coverage: what of the footprint no surface covered is the open sky beyond it.
     float2 edge = (min(at, (dims - at)) / (SdfReflectEdge * min(dims.x, dims.y)));
@@ -560,7 +594,12 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
         return none;
     }
     outcome = SDF_REFLECT_OUTCOME_HIT;
-    return sdfReflectAnswer((sum.rgb / max(sum.a, 1.0e-4)), (confidence * coverage), (confidence * (1.0 - coverage)));
+
+    SdfReflectAnswer answer = sdfReflectAnswer((sum.rgb / max(sum.a, 1.0e-4)), (confidence * coverage), (confidence * (1.0 - coverage)));
+
+    answer.travel = travelled;
+    answer.moved = any(previousPoint != hitPoint);
+    return answer;
 }
 
 #endif
