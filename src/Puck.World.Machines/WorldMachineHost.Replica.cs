@@ -53,7 +53,7 @@ public sealed partial class WorldMachineHost {
         }
 
         var rows = image.Host.Instances.ToDictionary(keySelector: static row => row.Name, comparer: StringComparer.Ordinal);
-        var created = new List<IMachineRuntime>();
+        var created = new List<MachineLease.Running>();
 
         try {
             foreach (var row in image.Instances) {
@@ -77,11 +77,15 @@ public sealed partial class WorldMachineHost {
                         elementSelector: static asset => new PreparedMachineAsset(asset.Path, asset.Image, asset.ContentHash, asset.Image, null, asset.Role, asset.ImageHash),
                         keySelector: static asset => asset.FieldPath
                     );
-                    var runtime = engine.CreateMachine(request: new MachineCreationRequest(Assets: assets, AudioSampleRate: AudioSampleRate, Configuration: configuration));
+                    var running = Start(
+                        absentContent: [],
+                        engine: engine,
+                        generation: checkpoint.Generation,
+                        request: new MachineCreationRequest(Assets: assets, AudioSampleRate: AudioSampleRate, Configuration: configuration)
+                    );
 
-                    created.Add(item: runtime);
-                    ValidateRuntimeOutputs(descriptor: engine.Descriptor, runtime: runtime);
-                    lease = new MachineLease.Running(runtime, checkpoint.Generation, assets);
+                    created.Add(item: running);
+                    lease = running;
                 }
                 m_instances[row.Name] = new MachineInstance(declaration, lease, FrozenDictionary<string, MachineMemoryAddress>.Empty) {
                     ContentSelection = row.ContentSelection,
@@ -96,8 +100,8 @@ public sealed partial class WorldMachineHost {
             });
         } catch {
             m_instances.Clear();
-            foreach (var runtime in created) {
-                runtime.Dispose();
+            foreach (var running in created) {
+                running.Runtime.Dispose();
             }
             throw;
         }

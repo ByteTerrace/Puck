@@ -823,6 +823,12 @@ public sealed partial class WorldMachineHost {
             absentContent: out var absentContent,
             declaredBy: declaration.Name
         );
+        return Start(absentContent: absentContent, engine: engine, generation: generation, request: request);
+    }
+    // Creates a runtime from a prepared request and leases it, or throws why it cannot; a runtime that fails its
+    // provider's descriptor or arrives faulted is disposed before the throw. A declared machine and a copy of another
+    // host's machine (AdoptReplica) both start here.
+    private static MachineLease.Running Start(IMachineEngine engine, MachineCreationRequest request, ulong generation, IReadOnlyList<string> absentContent) {
         var runtime = engine.CreateMachine(request: request);
 
         try {
