@@ -612,6 +612,20 @@ void sdfSurfaceBuildCells(uint2 pixel, uint2 local, uint lane, uint rate, bool h
     GroupMemoryBarrierWithGroupSync();
 }
 
+// The 2x2 cells of a tile's `rate x rate` grid a pixel at `local` within its tile blends, and its bilinear fractions
+// between them: the grid's coordinate of a cell's centre is the cell's index, so a pixel's coordinate is clamped into the
+// tile's cells, never past the last cell's centre to the one before it. The base cell stops one short of the last, so the
+// four cells lie inside the tile; a pixel past the last centre (the tile's last half cell) takes that cell whole through
+// its fraction of one, as the first half cell takes the first. Every reduced-rate read of the surface pass's cells goes
+// through here: the occlusion's blend, and the shadow search's marking and its blend.
+void sdfSurfaceCellFootprint(uint2 local, uint rate, out uint2 baseCell, out float2 frac) {
+    uint cellsAcross = (SDF_SURFACE_TILE_EDGE / rate);
+    float2 grid = clamp((((float2(local) + 0.5) / float(rate)) - 0.5), 0.0, float(cellsAcross - 1u));
+
+    baseCell = min(uint2(floor(grid)), uint2((cellsAcross - 2u), (cellsAcross - 2u)));
+    frac = saturate(grid - float2(baseCell));
+}
+
 float sdfSurfaceCellCompatibility(uint cell, float3 surfacePoint, float3 normal, float invPlaneScale) {
     if (sdfSurfaceCellPixel[cell] == 0xFFFFFFFFu) {
         return 0.0;
@@ -724,10 +738,10 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             GroupMemoryBarrierWithGroupSync();
 
             if (hit) {
-                float maxCoord = float(cellsAcross - 2u);
-                float2 grid = clamp((((float2(local) + 0.5) / float(aoRate)) - 0.5), 0.0, maxCoord);
-                uint2 baseCell = min(uint2(floor(grid)), uint2((cellsAcross - 2u), (cellsAcross - 2u)));
-                float2 frac = saturate(grid - float2(baseCell));
+                uint2 baseCell;
+                float2 frac;
+
+                sdfSurfaceCellFootprint(local, aoRate, baseCell, frac);
                 float invPlaneScale = (1.0 / max((((2.0 * pixelFootprint) * meshHit.t) * float(aoRate)), 1.0e-4));
                 float aoSum = 0.0;
                 float weightSum = 0.0;
@@ -822,10 +836,10 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                         cascadeMeta = (r.cascade | (r.optical << 4u));
                         InterlockedOr(sdfSurfaceFilterFlag, 1u);
                         if (shadowSearchRate > 1u) {
-                            float maxCoord = float(shadowCellsAcross - 2u);
-                            float2 grid = clamp((((float2(local) + 0.5) / float(shadowSearchRate)) - 0.5), 0.0, maxCoord);
-                            uint2 baseCell = min(uint2(floor(grid)), uint2((shadowCellsAcross - 2u), (shadowCellsAcross - 2u)));
+                            uint2 baseCell;
+                            float2 frac;
 
+                            sdfSurfaceCellFootprint(local, shadowSearchRate, baseCell, frac);
                             InterlockedOr(sdfSurfaceCellNeeded[(baseCell.y * shadowCellsAcross) + baseCell.x], 1u);
                             InterlockedOr(sdfSurfaceCellNeeded[(baseCell.y * shadowCellsAcross) + (baseCell.x + 1u)], 1u);
                             InterlockedOr(sdfSurfaceCellNeeded[((baseCell.y + 1u) * shadowCellsAcross) + baseCell.x], 1u);
@@ -887,10 +901,10 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                     float filterTexels = -1.0;
 
                     if (shadowSearchRate > 1u) {
-                        float maxCoord = float(shadowCellsAcross - 2u);
-                        float2 grid = clamp((((float2(local) + 0.5) / float(shadowSearchRate)) - 0.5), 0.0, maxCoord);
-                        uint2 baseCell = min(uint2(floor(grid)), uint2((shadowCellsAcross - 2u), (shadowCellsAcross - 2u)));
-                        float2 frac = saturate(grid - float2(baseCell));
+                        uint2 baseCell;
+                        float2 frac;
+
+                        sdfSurfaceCellFootprint(local, shadowSearchRate, baseCell, frac);
                         float invPlaneScale = (1.0 / max((((2.0 * pixelFootprint) * meshHit.t) * float(shadowSearchRate)), 1.0e-4));
                         float penumbraSum = 0.0;
                         float blockerWeightSum = 0.0;

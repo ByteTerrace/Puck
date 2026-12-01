@@ -146,6 +146,7 @@
 #define SDF_SHADE_TILE_SHARED_LIGHTS        8u
 #define SDF_VIEWS_FILTER_WORDS              4u
 #define SDF_VIEWS_REFLECTION_WORDS          4u
+#define SDF_REFLECTION_PIXEL_WORDS          2u
 #define SDF_REFLECTION_DEPTH_LEVELS         8u
 #define SDF_REFLECTION_DEPTH_GROUP_LEVEL    4u
 #define SDF_REFLECTION_PLANE_WORDS          3u
@@ -335,7 +336,7 @@
 #define SDF_HISTORY_WEIGHT_CAP      8.0
 
 // The reflection pass's ray outcomes (SdfWorldPackage.ReflectionOutcomes): the count, and each outcome's named detail row.
-#define SDF_REFLECT_OUTCOME_COUNT            9u
+#define SDF_REFLECT_OUTCOME_COUNT            10u
 #define SDF_REFLECT_OUTCOME_HIT              0u
 #define SDF_REFLECT_OUTCOME_HISTORY_REJECTED 1u
 #define SDF_REFLECT_OUTCOME_HIT_UNREAD       2u
@@ -345,6 +346,7 @@
 #define SDF_REFLECT_OUTCOME_MARCH_MISSED     6u
 #define SDF_REFLECT_OUTCOME_MARCH_EXHAUSTED  7u
 #define SDF_REFLECT_OUTCOME_UNMARCHED        8u
+#define SDF_REFLECT_OUTCOME_RE_AIMED         9u
 
 // The field view's entries (SdfWorldPackage.FieldEntryRows rows each), the entries a field pass group keeps for its tile, the tile's edge in pixels and the words of the evaluation count past the field colours.
 #define SDF_FIELD_ENTRY_ROWS    4u

@@ -283,7 +283,7 @@ only some pixels need lies in a pool, not in every pixel's record.
 | Indirect light and traced-light visibility | `views-probes` | A slot: blended cubes, the corners' total weight, and the occluded traced lights (`sdf-views-probes.hlsli`) |
 | Lights that reach a sample | `views-filter`, by cluster | A list of light indices a cluster, any count |
 | Shadow visibility | `surface`, after a classification by each layer's block bounds, which the shadow upload reduces (`sdfMeshShadowClass`) | The record's shadow word |
-| The reflected scene on screen | `views-reflections`, in a reflecting temporal view | Four words a cell of one ray: the colour its mirror ray reached in the preceding frame's history colour with the air the composite added there, the shares the screen and the open sky answer, and the representative's tangent plane, by which views blends the cells about a pixel (`passes/sdf-views-reflections.hlsli`) |
+| The reflected scene on screen | `views-reflections`, in a reflecting temporal view | Four words a cell of one ray: the colour its mirror ray reached in the preceding frame's history colour with the air the composite added there, the shares the screen and the open sky answer, how far the ray ran, and the representative's tangent plane, by which the pass's last step answers each pixel from the cells about it, re-aiming each cell's ray along the pixel's own mirror ray (`sdfReflectPixel`), into two words a pixel that views reads (`passes/sdf-views-reflections.hlsli`) |
 | The reflected environment | The environment node | A prefiltered map, one lookup a roughness |
 | Reconstruction's sample (motion, air) | The views pass's epilogue for the air, the surface pass for motion | One record a render pixel; the air is built (`SdfWorldPackage.SampleAir`), motion is step 5 |
 
@@ -605,8 +605,11 @@ pass's cost. Then the time:
    (`reflections { cell: 2 }`), its representative turning through the block's
    pixels, marched through the pyramid pass's nearest-depth chain
    (`frame/sdf-reflection-depth.hlsli`), its hit read as one sample of the
-   prefiltered history colour the pass writes first (`frame/sdf-reflection-color.hlsli`),
-   and blended by views over each pixel on the representative's surface. What is left: the pyramid's coarse levels rarely
+   prefiltered history colour the pass writes first (`frame/sdf-reflection-color.hlsli`);
+   its last step then answers each glossy pixel on the representatives' surfaces by
+   re-aiming the cells about it along the pixel's own mirror ray and reading the history
+   there (`sdfReflectPixel`, one read for the cells that land on one surface), which views
+   reads as one two-word answer. What is left: the pyramid's coarse levels rarely
    skip on a floor, whose own nearer pixels fill the cells beside a ray's path,
    so a ray takes some 28 reads; a march that reads its first levels against the
    ray's own receiver, or a pyramid of the farthest depth beside the nearest for a

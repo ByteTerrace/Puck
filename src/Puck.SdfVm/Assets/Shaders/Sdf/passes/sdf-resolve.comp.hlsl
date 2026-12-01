@@ -634,8 +634,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     result.gathered = ((weightSum > 1.0e-6) && isfinite(weightSum) && all(isfinite(sum)));
     result.current = (result.gathered ? (sum / weightSum) : float4(0.0, 0.0, 0.0, 0.0));
     result.current.a = clamp(result.current.a, coverageMin, coverageMax);
-    // The nearest surface the footprint sees supplies the air its coverage composites with: one surface's, whichever side
-    // of a depth edge the jitter samples, so the air of a still edge stands.
+    // The nearest surface the footprint sees this phase supplies the air its coverage composites with. Across a depth edge
+    // that surface follows the jitter, which moves the edge's samples from one side to the other; a stationary window
+    // holds one air for every phase instead (below).
     result.air = (hit ? sdfResolveAirAt(hitAt, render) : float4(0.0, 0.0, 0.0, 0.0));
     result.aired = hit;
 
@@ -669,16 +670,21 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         if ((storedCode == 0u) || (storedColor != packed)) {
             historyWindowRW[sdfHistoryWindowWord(id, phase, extent)] = packed;
         }
-        // The air word holds the air the window's footprint last saw, from the window's first phase on, so a footprint
-        // that sees no surface this phase composites its window's coverage with it, never with an older window's.
-        if (hit || (storedPhases == 0u)) {
-            uint air = sdfPackWindowAir(result.air);
+        // The air word holds the air of the nearest surface any of the window's phases saw, from its first phase on, and
+        // every phase composites the window's coverage with it: a still edge whose samples the jitter moves between a near
+        // surface and the one behind it composites with one surface's air on every phase, and a footprint that sees no
+        // surface this phase never takes an older window's. The phase that sees the nearest surface writes it again each
+        // period (an equal inverse distance's code), so the word follows that surface's air.
+        uint storedAir = ((storedPhases != 0u) ? historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)] : 0u);
+        uint air = sdfPackWindowAir(result.air);
+        uint nearer = ((1u << SdfWindowAirDistanceBits) - 1u);
 
-            if (historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)] != air) {
+        if ((storedPhases == 0u) || (hit && ((air & nearer) >= (storedAir & nearer)))) {
+            if ((storedPhases == 0u) || (storedAir != air)) {
                 historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)] = air;
             }
         } else {
-            result.air = sdfUnpackWindowAir(historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)]);
+            result.air = sdfUnpackWindowAir(storedAir);
             result.aired = (result.air.y > 0.0);
         }
 

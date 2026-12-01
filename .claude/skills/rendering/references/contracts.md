@@ -1536,16 +1536,28 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   motion; never spread a wide footprint over a few history taps, which shows the hit as
   offset blocks that break up as the camera moves. With it comes the air's in-scatter the composite added there, which the history does not hold
   (`sdfSampleTransport` along the preceding camera's ray to the hit, times the history's coverage there, then `sdfAirFogColor`, `sdfAirHazeColor`). A
-  record is one cell's: colour at the stored scale, the screen and open-sky shares,
-  and the representative's normal and tangent plane; views weighs the 2x2 cells about its
-  pixel by a tent of one cell about each representative and by how nearly that
-  representative lies on its own surface, falling smoothly to nothing at the probe
-  lookup's tolerances (`sdfViewsScreenReflection`); never accept or reject a cell whole,
-  which turns a silhouette into steps of a cell as the representatives take turns. The volume
+  record is one cell's: colour at the stored scale, the screen and open-sky shares, how far
+  the ray ran and whether what it reached moved, and the representative's normal and tangent
+  plane (`frame/sdf-reflection-answer.hlsli`). A pixel weighs the 2x2 cells about it by a
+  tent of one cell about each representative and by how nearly that representative lies on
+  its own surface, falling smoothly to nothing at the probe lookup's tolerances
+  (`sdfViewsReflectionWeigh`); never accept or reject a cell whole, which turns a silhouette
+  into steps of a cell as the representatives take turns. Blending the cells' answers alone
+  is a half-resolution image whose grid moves with the representatives' turn: it stair-steps
+  and crawls in motion, where the resolve cannot keep a reflection's history. So the pass's
+  last step (`sdfReflectPixel`) answers each pixel itself, into `SdfWorldPackage.ReflectionPixels`,
+  which views reads (`sdfViewsScreenRead`): each cell whose ray reached a still surface or the
+  open sky is re-aimed along the pixel's own mirror ray, run as far as the cell's ray ran and
+  slid onto the tangent plane of what the screen shows there (`sdfReflectAimedTravel`), and
+  read from the history at that point (`sdfReflectRead`, the trace's own read), counting by
+  the share of the read that shows the point rather than an occluder before it; a rough lobe
+  (more than `SdfReflectAimedRadius` history pixels) and a moving hit keep the cell's answer.
+  The glass shading pass still blends its own records' cells (`sdfViewsScreenRead` over
+  `sdfReflectionRecordAt`). The volume
   (`sdfViewsReflectionShare`, the sky share it keeps and the radiance it adds) still answers what
   no kept ray reaches, and a view whose
   fragment holds no pass (`passGroup.screenReflections` zero) reflects the volume
-  alone. The light stage reads the records (`sdfViewsScreenRead`) and the probes' share before it
+  alone. The light stage reads the answer (`sdfViewsScreenRead`) and the probes' share before it
   reads the sky: when the sky's total weight in the answer is exactly zero
   (`sdfViewsReflectionReadsSky`: no open-sky share, and the volume keeps none of it or the
   rays answered the whole reflection) `worldEnvironmentReflection` is never evaluated, with no
@@ -1562,7 +1574,8 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   a detail row by what each ray answered (`SdfWorldPackage.ReflectionOutcomes`: `hit`,
   `history-rejected`, `hit-unread`, `faded`, `behind-surface`, `open-sky`,
   `march-missed`, `march-exhausted`, `unmarched`; `sdfReflectAlong` names the outcome at
-  each of its returns). The resolve carries a reflecting pixel's history by its
+  each of its returns), then in `re-aimed` the pixels the last step answered (texels) and
+  its re-aimed history reads (steps). The resolve carries a reflecting pixel's history by its
   receiver's motion, which a reflection does not share; what keeps a stale reflection
   out of it is the neighbourhood box narrowed by variance (`sdfResolveVarianceBox`), which
   holds only while the per-ray answers above stay continuous.
