@@ -22,8 +22,12 @@ public sealed partial class SdfMeshPathBake {
     // the take (PromiseReadback), which takes a lattice only once its answer is promised and only while the granted bytes
     // fit ReadbackBytes; the bytes leave m_readbackPending only when their storage is freed (AnsweredSamples.Release, or a
     // batch that never copied), and every change of either sum settles the reservation to them under m_readbackGate. A
-    // promise is a progress floor (Owner.TryReserveProgress): the groups the account admitted can be answered past the
-    // room they hold themselves, within the host bar.
+    // promise is held within the account's room (Owner.TryReserve) and never past it: a rise the room refuses stops the
+    // take, which answers fewer lattices and waits for the answers in flight to give their bytes back. Where it stops:
+    // with no answer of the bake in flight nothing of its own gives room back, so the first window (the take's first
+    // lattice, the smallest window that lets the bake progress) is asked as the process's one forced job
+    // (Owner.TryReserveForced), which the account holds to the bar and the machine's floor and admits for one owner at a
+    // time; the readback hands the allowance on at once (PassForced) and ends it when its last answer ends.
     private MemoryAccount.Owner ReadbackOwner => (Volatile.Read(location: ref m_readbackOwner) ?? CreateOwnerOnce(account: HostAccount, owner: ref m_readbackOwner, name: "mesh-bake-readback"));
 
     private MemoryAccount.Owner? m_readbackOwner;
@@ -53,12 +57,16 @@ public sealed partial class SdfMeshPathBake {
     private bool PromiseReadback(long taking) {
         lock (m_readbackGate) {
             var promise = (m_readbackPending + taking);
+            // The take's first lattice with no answer in flight: nothing of the bake gives room back, so its window is
+            // asked as the forced job when the room refuses it, and passed on once held.
+            var first = ((m_readbackPending == 0L) && (m_readbackTaking == 0L));
 
-            if ((promise > m_readbackPromised) && !ReadbackOwner.TryReserveProgress(peak: promise)) {
+            if ((promise > m_readbackPromised) && !ReadbackOwner.TryReserve(peak: promise) && !(first && ReadbackOwner.TryReserveForced(peak: promise))) {
                 if (!m_readbackReported) { SdfMeshBakeReport.ReadbackDeferred(account: HostAccount, residency: Residency, bytes: promise); m_readbackReported = true; }
                 m_accounts.ReadbackWaits++;
                 return false;
             }
+            if (first) { ReadbackOwner.PassForced(); }
             m_readbackReported = false;
             m_readbackPromised = Math.Max(val1: m_readbackPromised, val2: promise);
             m_readbackTaking = taking;
@@ -72,12 +80,13 @@ public sealed partial class SdfMeshPathBake {
             SettleReadback();
         }
     }
-    // Under m_readbackGate: lowers the reservation to the bytes granted and being taken.
+    // Under m_readbackGate: lowers the reservation to the bytes granted and being taken; with none, ends it, and the forced
+    // allowance with it where the readback still holds it.
     private void SettleReadback() {
         var promise = (m_readbackPending + m_readbackTaking);
 
         if (promise >= m_readbackPromised) { return; }
-        _ = ReadbackOwner.TryReserve(peak: promise);
+        if (promise == 0L) { ReadbackOwner.ReleaseReservation(); } else { _ = ReadbackOwner.TryReserve(peak: promise); }
         m_readbackPromised = promise;
     }
     // The readback bytes the take may still grant: what is left of ReadbackBytes.
