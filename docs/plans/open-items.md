@@ -671,6 +671,19 @@ and is reached through a portal on level 3 of the gallery:
   its `lensSight` look, and the lab with its `lens-run` route and its trailing
   variant (`worlds/debug/labs/lens-trail.puck`). What remains is the done
   list above, judged in the lab.
+- **Companion lab** (the owner's request: companions brought back properly, with a lab that stresses everything they
+  need): `worlds/debug/labs/companion.puck`, standard imports only, its companion the subject.
+  - **Movement:** following through turns, stairs, jumps and a jetpack climb; idling when the player stops; evading a
+    swing.
+  - **Guiding:** hover, pulse and lead-the-player modes, and the guide as quests, lock-on and marks write it.
+  - **Senses:** interests, threats and sounds.
+  - **Players:** roster switching, and one companion per player with two seats.
+  - **Gadgets it carries:** a flashlight that lights the player's way (`worlds/standard/flashlight.puck`) and a camera
+    whose feed reaches the wrist screen or a HUD output.
+  - **Shared work:** this builds on the camera-subjects lane (cameras that ride moving subjects, the in-world camera
+    operator), so a filming companion is that operator, never a second one.
+  - **Proof:** a running route keeps everything moving at once.
+  - Gallery integration comes in a separate pass.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its
