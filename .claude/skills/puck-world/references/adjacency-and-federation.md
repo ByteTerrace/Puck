@@ -844,8 +844,13 @@ messages; the networking handshake precedes World's own admission policy.
 Desktop boot shares one network owner across the listener, transfers, observations,
 and intent streams; silo activations own their configured peer lifetime.
 
-One application stream carries the whole conversation: the federation wire key
-(`WorldFederationCodec`'s generated wire key, distinct from the interactive peer key), then
+The peer handshake beneath it has already compared the two builds' wire identity
+(`WorldWire.Identity`): a peer of another build is refused there, by name, and
+every dialer stops dialing it (`WorldRemoteAuthority`'s gates, the lane's
+`WireRefusal.IdentityMismatch`), so a transfer to it is a terminal refusal, never
+a retry. One application stream then carries the whole conversation: the
+federation dialect key (`WorldFederationCodec.WireKey`, `PUCKFEDN`, distinct from
+the interactive `PUCKWRLD`), then
 `Challenge`/`Authenticate`/`Authenticated` (reciprocal proofs and the destination namespace), then framed requests in order,
 request-then-response, until `Observe` or `IntentStream` takes the connection
 over and streams on it. There is no second hello and no correlation id.
