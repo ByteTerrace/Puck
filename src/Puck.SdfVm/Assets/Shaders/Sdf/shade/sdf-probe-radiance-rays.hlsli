@@ -21,9 +21,10 @@ uint sdfProbeQuarterTexel(uint index, uint draw) {
     return ((2 * (index % cells)) + (quarter & 1u)) + (SDF_MESH_IRRADIANCE_DEPTH_SIZE * ((2 * (index / cells)) + (quarter >> 1)));
 }
 // A texel's jittered radiance ray for a relight's draw: the octahedral point the R2 point of the texel's own sample count
-// (the draw over the quarters) places inside the texel's cell, so the texel's successive rays cover its cell evenly.
+// (the draw over the quarters), offset per texel by SDF_PROBE_RELIGHT_RADIANCE_STRIDE from index 1, places inside the
+// texel's cell, so each texel's successive rays cover its cell evenly without sharing a correlated offset across texels.
 float3 sdfProbeRadianceDirection(uint texel, uint draw) {
-    uint index = draw / SDF_PROBE_RELIGHT_RADIANCE_QUARTERS;
+    uint index = (draw / SDF_PROBE_RELIGHT_RADIANCE_QUARTERS) + 1u + (texel * SDF_PROBE_RELIGHT_RADIANCE_STRIDE);
     float2 jitter = float2(float(index * PuckR2AlphaX), float(index * PuckR2AlphaY)) * (1.0 / 4294967296.0);
     float2 cell = float2(float(texel % SDF_MESH_IRRADIANCE_DEPTH_SIZE), float(texel / SDF_MESH_IRRADIANCE_DEPTH_SIZE));
 

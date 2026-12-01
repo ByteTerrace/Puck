@@ -32,6 +32,10 @@ public static class SdfMeshProbeRelight {
     /// sample, so the first sample replaces it; a multiple of <see cref="RadianceQuarters"/>, so a full history weighs
     /// every quarter alike.</summary>
     public const int HistoryLimit = 12;
+    /// <summary>The R2 index stride separating neighbouring hit texels' jittered radiance draws
+    /// (<see cref="HistoryLimit"/> over <see cref="RadianceQuarters"/>), so one full correction history draws disjoint
+    /// consecutive R2 points across every texel without sharing a correlated offset.</summary>
+    public const int RadianceStride = (HistoryLimit / RadianceQuarters);
     /// <summary>The flags bit clearing a probe's kept radiance and sky-light corrections without tracing new hits, so a
     /// converging drain's first pass (<c>pass == 0</c>) starts every probe from no correction as a fresh trace does.</summary>
     public const uint ClearCorrectionFlag = 16u;

@@ -99,14 +99,15 @@ public static class SdfMeshProbeDepth {
     }
     /// <summary>Returns a texel's radiance ray for a relight's draw: the octahedral point that the R2 point
     /// (<see cref="LowDiscrepancy.R2AlphaXQ32"/>, <see cref="LowDiscrepancy.R2AlphaYQ32"/>, wrapping at 32 bits) of the
-    /// texel's own draw count, the draw over <see cref="SdfMeshProbeRelight.RadianceQuarters"/>, places inside the
-    /// texel's cell, so the texel's successive rays cover its cell evenly and the depth texel the fixed ray measured still
-    /// holds them. KEEP IN SYNC with sdfProbeRadianceDirection.</summary>
+    /// texel's own draw count, offset per texel by one full-history stride (<c>HistoryLimit / RadianceQuarters</c>) from
+    /// index 1, places inside the texel's cell, so the texel's successive rays cover its cell evenly without sharing a
+    /// correlated offset across texels and the depth texel the fixed ray measured still holds them. KEEP IN SYNC with
+    /// <c>sdfProbeRadianceDirection</c>.</summary>
     /// <param name="texel">The texel.</param>
     /// <param name="draw">The relight's draw.</param>
     /// <returns>The unit ray direction.</returns>
     public static Vector3 RadianceDirection(int texel, uint draw) {
-        var index = (draw / SdfMeshProbeRelight.RadianceQuarters);
+        var index = unchecked(((draw / SdfMeshProbeRelight.RadianceQuarters) + 1u) + (((uint)texel) * SdfMeshProbeRelight.RadianceStride));
         var u = (unchecked(index * LowDiscrepancy.R2AlphaXQ32) * (1.0 / 4294967296.0));
         var v = (unchecked(index * LowDiscrepancy.R2AlphaYQ32) * (1.0 / 4294967296.0));
         var x = (texel % Size);

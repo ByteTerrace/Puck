@@ -35,6 +35,7 @@
 #define SDF_PROBE_RELIGHT_DRAW_SHIFT                 9u
 #define SDF_PROBE_RELIGHT_HISTORY_MASK               15u
 #define SDF_PROBE_RELIGHT_RADIANCE_QUARTERS          4u
+#define SDF_PROBE_RELIGHT_RADIANCE_STRIDE            3u
 #define SDF_PROBE_CONVERGED_SHARE                    0.02
 #define SDF_PROBE_CONVERGED_FLOOR                    0.001
 #define SDF_PROBE_RELIGHT_RESULT_WORDS               366u

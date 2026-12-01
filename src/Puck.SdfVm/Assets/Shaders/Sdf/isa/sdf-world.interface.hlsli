@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/a976240b6f6947a7907eeb8ea6d7506966b1ca54dbeb50f27bda174032dd7b07). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/281f13adbd3ef8401ea37aae504b4033c9cc70ab39100dbb65264fb1e85fc334). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -283,8 +283,8 @@ struct SdfWorldPass {
     [[vk::offset(3516)]] uint _pad3516;
     [[vk::offset(3520)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsaFCE9C5ED : register(b0, space3);
-#define passGroup passGroupIsaFCE9C5ED
+[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsaD3551D1B : register(b0, space3);
+#define passGroup passGroupIsaD3551D1B
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfVisibilityRecordsRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<float> reactivityRW : register(u3, space3);

@@ -2971,8 +2971,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         BeginUnit();
         try { _ = List(ages: null, all: true, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
         var filling = false;
+        var fillPasses = 0;
 
-        for (var pass = 0; (pass < MaxSweeps); pass++) {
+        for (var pass = 0; (filling ? (fillPasses < SdfMeshProbeRelight.HistoryLimit) : (pass < MaxSweeps)); pass++) {
             bool moved;
 
             lock (m_gate) {
@@ -3020,10 +3021,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             bool young;
 
             lock (m_gate) { (moved, young) = (m_sweepMoved, m_sweepYoung); }
+            if (filling) { fillPasses++; }
             if (candidates.Count == 0) { break; }
-            // A drained frame's light carries full correction histories: once the bounce has converged without sampling,
-            // the drain's further passes fill them, and a fill pass's corrections never restart the bounce.
-            if (filling || !(snapshot.Lighting.Feedback && snapshot.Layout.Bounce) || ((pass > 0) && !moved)) {
+            // A drained frame's light carries full correction histories: once the bounce has converged without sampling
+            // (or reached MaxSweeps), the drain's further passes fill them, and a fill pass's corrections never restart
+            // the bounce.
+            if (filling || !(snapshot.Lighting.Feedback && snapshot.Layout.Bounce) || ((pass > 0) && !moved) || (pass == (MaxSweeps - 1))) {
                 if (!young) { break; }
                 filling = true;
             }
