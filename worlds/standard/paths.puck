@@ -204,8 +204,7 @@ function cornerArc(points, i, radius) = (((cornerReach(points, i, radius) < 0.00
 function straightFrom(points, i, radius) = cornerEnd(points, i, radius)
 function straightTo(points, i, radius) = cornerStart(points, (i + 1), radius)
 function straightCount(points, i, radius, longest) = maximum(1, ceiling((vectorLength((straightTo(points, i, radius) -
-  straightFrom(points, i, radius))) /
-  longest)))
+  straightFrom(points, i, radius))) / longest)))
 function straightPoint(points, i, radius, longest, j) = (straightFrom(points, i, radius) +
   ((straightTo(points, i, radius) - straightFrom(points, i, radius)) * (j / straightCount(points, i, radius, longest))))
 function straightPieces(points, i, radius, longest) = map(range(0, straightCount(points, i, radius, longest)), j => {

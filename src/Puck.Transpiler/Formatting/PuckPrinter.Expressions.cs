@@ -49,29 +49,36 @@ public static partial class PuckPrinter {
             return keeps;
         }
         // Whether an operator chain, written on one line with no layout of its author's inside it, is wider than the
-        // line and breaks cleanly with every operand staying on a line of its own. Such a chain breaks after its
+        // line and breaks cleanly with no call operand overflowing a line of its own. Such a chain breaks after its
         // operators, so no group inside it breaks only to keep the chain's first and last lines in the width
-        // (`a and f(` … `) or b`). When an operand would still break even after the chain broke (as in
-        // `count(a, b) == 0`), a second print would read that broken operand as multi-line and drop into Fits, so pass
-        // one defers to Fits directly and reaches a fixed point in one pass.
+        // (`a and f(` … `) or b`). When a call operand would still break even after the chain broke (as in
+        // `count(a, b) == 0`), a second print would read that broken call as multi-line and drop into Fits, so pass
+        // one defers to Fits directly and reaches a fixed point in one pass. An operand that is not a call (another
+        // chain, a conditional) breaks by its own rule and the chain breaks around it as it always has.
         private bool WrapsPastWidth(BinaryExpressionNode binary, int level) {
             if (!Wraps) {
                 return false;
             }
 
             var text = Capture(print: () => Unparenthesized(expression: binary, level: level));
-            var closing = (binary.Parenthesized ? 1 : 0);
+            var parentheses = (binary.Parenthesized ? 2 : 0);
 
-            if ((text.IndexOf(value: '\n') >= 0) || ((Column() + text.Length + closing) <= LineWidth)) {
+            if ((text.IndexOf(value: '\n') >= 0) || (((Column() + text.Length) + parentheses) <= LineWidth)) {
                 return false;
             }
 
             var precedence = Precedence(@operator: binary);
+
             var (operands, _) = FlattenChain(binary: binary);
             var firstColumn = Column();
 
             for (var index = 0; (index < operands.Count); index++) {
                 var operand = operands[index];
+
+                if (operand is not CallExpressionNode) {
+                    continue;
+                }
+
                 var operandLevel = ((index == 0) ? level : (level + 1));
                 var startColumn = ((index == 0) ? firstColumn : (operandLevel * IndentWidth));
                 var parenthesize = ((index == 0)
@@ -80,7 +87,7 @@ public static partial class PuckPrinter {
                 var operandText = Capture(expression: operand, level: operandLevel);
                 var extra = ((parenthesize && !operand.Parenthesized) ? 2 : 0);
 
-                if ((startColumn + operandText.Length + extra) > LineWidth) {
+                if (((startColumn + operandText.Length) + extra) > LineWidth) {
                     return false;
                 }
             }
@@ -681,9 +688,9 @@ public static partial class PuckPrinter {
             m_builder.Append(value: "$\"");
             foreach (var segment in interpolated.Segments) {
                 if (segment is InterpolationSegment.Literal literal) {
-                    PuckStrings.Escape(m_builder, literal.Text.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal));
+                    PuckStrings.Escape(into: m_builder, text: literal.Text.Replace(comparisonType: StringComparison.Ordinal, newValue: "{{", oldValue: "{").Replace(comparisonType: StringComparison.Ordinal, newValue: "}}", oldValue: "}"));
                 } else if (segment is InterpolationSegment.Hole hole) {
-                    m_builder.Append('{').Append(Capture(hole.Expression, level)).Append('}');
+                    m_builder.Append(value: '{').Append(value: Capture(expression: hole.Expression, level: level)).Append(value: '}');
                 }
             }
             m_builder.Append(value: '"');
