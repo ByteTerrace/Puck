@@ -227,8 +227,8 @@ the record; [decision 7](#decision-7-the-seats-own-body)'s restore-and-step chec
 the one place it matters.
 
 **A format's identity, computed.** The checkpoint envelope's version is a number bumped by
-hand (`WorldAuthorityCheckpointCodec.SupportedVersion`), and so is the federation wire's
-(`WorldFederationCodec.WireKey`, whose last digit is the contract's version). The generator can
+hand (`WorldAuthorityCheckpointCodec.SupportedVersion`); the interactive and federation wire keys are already
+computed from the contract's source (`WireIdentityGenerator`). The generator can
 instead emit an
 identity for each record family, computed from the definitions, which two peers compare at the
 handshake and a checkpoint carries in its envelope. A mismatch is then refused by name instead of

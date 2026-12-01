@@ -86,7 +86,7 @@ internal sealed class AmdgpuAdapterTelemetry : IAdapterTelemetry {
 
         var hwmon = (Directory.Exists(path: Path.Combine(path1: chosen, path2: "hwmon")) ? Directory.EnumerateDirectories(path: Path.Combine(path1: chosen, path2: "hwmon"), searchPattern: "hwmon*").FirstOrDefault() : null);
         var cap = ((hwmon is null) ? null : ReadOnce(path: Path.Combine(path1: hwmon, path2: "power1_cap")));
-        var name = ((adapter is { Length: > 0 }) ? adapter : $"amdgpu {ReadText(path: Path.Combine(path1: chosen, path2: "device"))}");
+        var name = ((adapter is { Length: > 0 }) ? adapter : (MarketingName(device: chosen) ?? $"amdgpu {ReadText(path: Path.Combine(path1: chosen, path2: "device"))}"));
 
         telemetry = new AmdgpuAdapterTelemetry(
             device: chosen,
@@ -111,6 +111,37 @@ internal sealed class AmdgpuAdapterTelemetry : IAdapterTelemetry {
 
         return (driver is not null) && (Path.GetFileName(path: driver) == "amdgpu");
     }
+
+    // The product name libdrm's amdgpu.ids database gives a device and revision, which is where the Vulkan driver takes the
+    // name it reports from, so a host reads the adapter's name before any device opens. Lines read
+    // "<device id>, <revision>, <name>"; a line starting with '#' is a comment. Null when no database lists the part.
+    private static string? MarketingName(string device) {
+        var id = ReadText(path: Path.Combine(path1: device, path2: "device"));
+        var revision = ReadText(path: Path.Combine(path1: device, path2: "revision"));
+
+        if ((id is null) || (revision is null)) { return null; }
+
+        id = id.Replace(oldValue: "0x", newValue: string.Empty, comparisonType: StringComparison.OrdinalIgnoreCase);
+        revision = revision.Replace(oldValue: "0x", newValue: string.Empty, comparisonType: StringComparison.OrdinalIgnoreCase);
+        foreach (var database in IdDatabases) {
+            if (!File.Exists(path: database)) { continue; }
+            try {
+                foreach (var line in File.ReadLines(path: database)) {
+                    var parts = line.Split(separator: ',', count: 3, options: StringSplitOptions.TrimEntries);
+
+                    if ((parts.Length == 3) && !line.StartsWith(value: '#') && string.Equals(a: parts[0], b: id, comparisonType: StringComparison.OrdinalIgnoreCase) && string.Equals(a: parts[1], b: revision, comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                        return parts[2];
+                    }
+                }
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                // An unreadable database is as absent as a missing one.
+            }
+        }
+
+        return null;
+    }
+
+    private static readonly string[] IdDatabases = ["/usr/share/libdrm/amdgpu.ids", "/usr/local/share/libdrm/amdgpu.ids", "/opt/amdgpu/share/libdrm/amdgpu.ids"];
 
     private static string? ReadText(string path) {
         try {
