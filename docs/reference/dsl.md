@@ -829,7 +829,11 @@ literals, a fixed rotation and the frame conversions, `lattice` and `cells`; `ce
 cellular search that gives its value. A height that reads `shape`, `lines`, `refract`, `tilt` or a gradient op of its
 point has no derivative and is refused (PUCK126). The lambda captures the values in scope where it is written, a
 document function's parameters included, so `function row(depth) = { shade: relief(q => h(q, depth), 1) }` gives each
-call its own depth; a lambda parameter that shares a captured value's name is refused (PUCK126).
+call its own depth; a lambda parameter that shares a captured value's name is refused (PUCK126). A captured value
+enters the program as a runtime parameter, as a template's runtime argument does, so rows that differ only in such
+values (each bark row's frame, seed and plate size) are one program with one specialized kernel; only a phase `for`'s
+item and index, and a value read where the program's shape needs it (a loop's range, `uint(...)`, a lane selector, an
+element of compile-time data), enter as constants.
 
 Only slope makes relief. `floor`, `step`, `quantize`, a comparison and a cell's id are flat on both sides of their
 jump, so a pattern built from hard steps gets no relief and reads as painted on. Carve an edge by ramping across it:
