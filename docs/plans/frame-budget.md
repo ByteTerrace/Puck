@@ -343,6 +343,89 @@ disagree on needed.
   the frame bar is met by the architecture, never by lowering quality, so no
   table of a bar device turns it on.
 
+### Splitting the shading kernels by phase
+
+Proposed, not built: which kernel it starts with waits on the gallery's per-pass
+timings on the RTX 4070. The question is whether a kernel that carries every
+phase's live state should become several kernels, each with its phase's state,
+handing intermediate records through memory.
+
+What the registers say, from Mesa's ACO compiler (the AMD shader compiler RADV
+uses) on RADV, where six waves need at most 168 VGPRs, and from the specialized
+kernels a World runs once its programs' specializations land (`puck shaders
+specialize --compile --out`, then `kernel-statistics --directory`):
+- **`views-shade`** (the binned views kernel) sits at 180 to 187 pre-scheduling
+  VGPRs for `cel` and `cel+ink`, so four waves. Its ranged light walk starts
+  with 146 VGPRs live and peaks at 187 inside the occluder search. Ablations
+  each leave it above 168: the occluder shadow removed gives 176; compose and
+  ink removed, 175. The whole walk removed gives 132 to 139.
+- **`glass`** sits at 277 with 26 spills in every program. Shading every layer
+  with its own light walk, and carrying nothing from the near interface, gives
+  236 with no spills, so the near-interface reuse state (`near*` in
+  `sdfGlassPixel`) holds every spill.
+
+What occupancy has been measured to buy:
+- On RADV, the unsplit views kernel at six waves against four read 15.5 ms
+  against 16.7 ms (Moth lab, settled, same clock).
+- On the RTX 4070, a light pass of its own (`views-lights`, under Options
+  weighed) walked at the same cost at 128 registers as at 168, and the split
+  read slower because it ran the stage's loads and surface phase twice.
+
+So more occupancy pays on RDNA, where the walk waits on memory, and did not pay
+on that NVIDIA reading.
+
+**`views-shade`: a light pass and a compose pass.** This is the shape already
+measured slower on NVIDIA. It changes only if the surface phase stops running
+twice, which means storing what the second pass needs:
+- the composed albedo, normal and the stamp inputs the compose and ink phases
+  read;
+- 8 to 16 words a program pixel, against the 4-word light record.
+
+At 2560 by 1440, a word a pixel written and read is about 30 MB a frame, about
+0.06 ms of the 4070's bandwidth. Twenty words a pixel is about 1.2 ms, over
+the whole of what the extra waves bought on RADV. Not recommended while the
+walk's cost is its visits.
+
+**`views-shade`: specialize by what a tile's lights need.** This is the
+Puck-native alternative, with no intermediate storage:
+- The filter pass already sorts tiles by whether a pixel runs a program
+  (`views-bins`). Sort them also by what their light list holds: directional
+  lights only, or ranged lights the analytic occluders shadow.
+- Each class runs a kernel compiled without the other classes' branches. The
+  light walk already splits by side (`SdfLightSidesDirectional`), so a
+  directional-only tile's kernel drops the ranged walk, and with it the 146 to
+  187 peak.
+- It costs compile work, times the classes, on every specialization, which
+  the iteration loop pays.
+- It buys occupancy only on tiles without occluder-shadowed ranged lights. A
+  gallery room's lamps reach most tiles, so this pays only if the timings show
+  such tiles are common.
+
+**`glass`: the near interface as its own pass.** The near interface is shaded
+by a kernel of its own, which writes the reuse record a pixel. That record is
+normal, roughness, wrap, specular, five lit colours, incoming light,
+attenuation, linework and analytic occlusion: 22 words, or 12 with the colours
+packed as shared-exponent words. A far-layer kernel reads the record, shades
+the layers behind, and never holds it through a walk.
+- Glass is shaded only in listed glass tiles (`sdfGlassSlots`), so the record
+  lives in the glass slot pool beside the sums (`sdfGlassSumWord`), not a
+  record for every pixel of the view. Its traffic scales with the glass on
+  screen: at a fifth of the screen in glass, 12 words is about 0.15 ms on the
+  4070.
+- The near kernel holds no reuse state; its peak is the 236 measured without
+  it. The far kernel holds no near-layer walk.
+- What it costs is a second dispatch over the glass tiles, and each far layer
+  re-reading its pixel's record.
+- Group-shared memory is no home for the record: glass already uses 8 KB a
+  group, which is what fits eight waves on an RDNA compute unit.
+
+**What decides.** The ranking of passes in the gallery on the RTX 4070 at the
+frame bar. If `views` leads, the measured evidence says the walk's visits
+(their count and their cost) matter more than its registers, and the next
+lever is fewer or cheaper visits, not a split. If `glass-shade` leads, the
+near-interface pass is the better split: the 39 VGPRs it frees are all of
+glass's spills, and its storage is bounded by glass coverage.
+
 ### Reconstruction
 
 A still view must stay as sharp and clean as a supersampled image of its eight
