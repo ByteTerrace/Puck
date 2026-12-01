@@ -18,17 +18,15 @@ standard module the lab, the gallery and any author compose.
 | Shade edit loop | Lead machine, Codex lane | Reverting a shade edit compiles nothing, glass needs are derived per material, and both shading tiers agree |
 | Avatar modules and state solvers | Lead machine, after a lane frees | The module system the plan describes is built as engine machinery; the Moth's suit art waits for the owner's eye |
 
-## Owner calls queued overnight
+## Owner calls, answered
 
-- **The Codex subscription.** Codex hit its usage limit, so the non-Claude lanes on the lead machine run on
-  Antigravity until it resets. Swapping subscriptions is the owner's.
-- **Remote seats at the gallery's stations.** A seat joined from another machine can sit at the board-games lab's
-  tables, because the lab's visitor admission grants Control over its stations
-  (`visitorAdmissionRow(..., controls: gameStationControls(...))`). `gallery-root`'s admission grants visitors
-  Observe only, so remote seats can't sit at the gallery's twelve stations. Granting it is a gallery document
-  change, which waits for the owner to say how.
-- **The two parked lane branches,** `lane/restart-continuity` and `lane/pixel-shade`. Later work supersedes both, but
-  they hold unmerged work, so deleting them is the owner's.
+- **Remote play.** Remote players interact with every feature, against the CPU or another player, so the
+  gallery's visitor admission grants Control over its stations, tables, terminals and machines, as the
+  board-games lab's does (`visitorAdmissionRow(..., controls: gameStationControls(...))`).
+- **The debug world.** Its quarantine is never lifted: it is retired by strangling it slowly, so work reachable only
+  from a debug-world file (the single-seat tables among it) moves to a home that can be validated.
+- **Codex** returns when its quota does; the lanes wait for it rather than routing around it.
+- **The parked lane branches** `lane/restart-continuity` and `lane/pixel-shade` stay on origin.
 
 ## Landed
 
