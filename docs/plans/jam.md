@@ -20,7 +20,10 @@ standard module the lab, the gallery and any author compose.
 
 ## Owner calls queued overnight
 
-None yet.
+- **The Codex subscription.** Codex hit its usage limit (it resets Dec 3), so the non-Claude lanes on the lead machine
+  run on Antigravity meanwhile. Swapping subscriptions is the owner's.
+- **The two parked lane branches,** `lane/restart-continuity` and `lane/pixel-shade`. Later work supersedes both, but
+  they hold unmerged work, so deleting them is the owner's.
 
 ## Landed
 
