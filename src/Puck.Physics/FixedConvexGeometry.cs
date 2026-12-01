@@ -6,7 +6,6 @@ namespace Puck.Physics;
 // the fixed parameter grid and retain endpoints; equal scores choose the first witness deterministically.
 internal static class FixedConvexGeometry {
     private static readonly FixedQ4816 Two = FixedQ4816.FromInteger(value: 2);
-    private static readonly FixedQ4816 Three = FixedQ4816.FromInteger(value: 3);
     private static readonly FixedQ4816 RootTwo = FixedQ4816.Sqrt(value: Two);
 
     internal static FixedVector3 Support(in FixedStaticCollider collider, FixedVector3 direction) {
@@ -51,20 +50,12 @@ internal static class FixedConvexGeometry {
 
         Consider(Slice(c: c, d: d, half: half, r: r, z: high), d, ref best);
         if ((d.Z != FixedQ4816.Zero) && ((d.X != FixedQ4816.Zero) || (d.Y != FixedQ4816.Zero))) {
-            // A convex body's support over its parallel slices is concave in the slice coordinate.
-            for (var i = 0; ((i < 32) && ((high - low) > FixedQ4816.Epsilon)); i++) {
-                var third = ((high - low) / Three);
+            // A convex body's support over its parallel slices is concave in the slice coordinate, so its negation is a
+            // unimodal score the line search narrows; the objective keeps the best slice point it reads.
+            var slices = new SliceSupport(best: best, c: c, d: d, half: half, r: r);
 
-                if (third == FixedQ4816.Zero) { break; }
-                var a = (low + third);
-                var b = (high - third);
-                var pa = Slice(c: c, d: d, half: half, r: r, z: a);
-                var pb = Slice(c: c, d: d, half: half, r: r, z: b);
-
-                Consider(best: ref best, direction: d, point: pa);
-                Consider(best: ref best, direction: d, point: pb);
-                if (FixedVector3.Dot(left: pa, right: d) >= FixedVector3.Dot(left: pb, right: d)) { high = b; } else { low = a; }
-            }
+            _ = FixedLineSearch.Minimize(high: high, low: low, objective: ref slices);
+            best = slices.Best;
         }
         return Signed(direction: direction, point: best);
     }
@@ -129,6 +120,17 @@ internal static class FixedConvexGeometry {
 
     private static FixedVector3 Signed(FixedVector3 point, FixedVector3 direction) => new(
         X: FixedQ4816.CopySign(point.X, direction.X), Y: FixedQ4816.CopySign(point.Y, direction.Y), Z: FixedQ4816.CopySign(point.Z, direction.Z));
+    // A chamfered box's negated support along a direction at one slice depth, keeping the best slice point read.
+    private struct SliceSupport(FixedVector3 half, FixedQ4816 c, FixedQ4816 r, FixedVector3 d, FixedVector3 best) : IFixedLineObjective {
+        public FixedVector3 Best = best;
+
+        public FixedQ4816 Score(FixedQ4816 parameter) {
+            var point = Slice(c: c, d: d, half: half, r: r, z: parameter);
+
+            Consider(best: ref Best, direction: d, point: point);
+            return -FixedVector3.Dot(left: point, right: d);
+        }
+    }
     private static void Consider(FixedVector3 point, FixedVector3 direction, ref FixedVector3 best) {
         if (FixedVector3.Dot(left: point, right: direction) > FixedVector3.Dot(left: best, right: direction)) { best = point; }
     }

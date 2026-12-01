@@ -450,7 +450,9 @@ public sealed class WorldSolidField : IContactField {
                     y: (screen.HalfHeight + solid.Margin),
                     z: (screen.HalfDepth + solid.Margin)
                 ),
-                round: screen.Round,
+                // The drawn slab dilated by the margin rounds its edges by the margin too, as the analytic provider's
+                // collider does (WorldColliderSet.ScreenCollider).
+                round: MathF.Max(x: 0f, y: (screen.Round + solid.Margin)),
                 material: material
             )
                 .ResetPoint();

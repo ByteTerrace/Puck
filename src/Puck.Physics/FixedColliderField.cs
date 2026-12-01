@@ -133,6 +133,8 @@ public static class FixedFieldColliderContact {
     // The raws a computed core point may lie from the exact point of the segment it stands for, past which a clearance box
     // still holds it: one rounding of the axis product and one of the sum, per coordinate.
     private static readonly FixedQ4816 PointSlack = FixedQ4816.FromRawBits(value: 2L);
+    // 1/√2 rounded up on the Q16 grid (0.70710678… × 2¹⁶ = 46340.95…), so a slab's minor half-width never falls short.
+    private static readonly FixedQ4816 InverseRootTwo = FixedQ4816.FromRawBits(value: 46341L);
 
     // One query's reads of a field in its collider's frame, counted, and the bracket width its crossings narrow to.
     private ref struct Sampler(FixedColliderField field, FixedQ4816 width) {
@@ -150,15 +152,37 @@ public static class FixedFieldColliderContact {
                 return false;
             }
 
+            var grow = (reach + PointSlack);
+
+            return Grown(bounds: bounds, lower: FixedVector3.Min(left: from, right: to), spread: new FixedVector3(X: grow, Y: grow, Z: grow),
+                upper: FixedVector3.Max(left: from, right: to));
+        }
+        // Whether three slabs prove the same segment clear where its cube could not: a cube's corners reach past a
+        // surface the reach sphere does not (a slope under a body, whose cube corners dip below it). A point within the
+        // reach of the segment lies within the reach of it along its offset's greatest axis and within reach/√2 along
+        // the other two, so the segment's box grown so, one slab per axis, holds it; all three clear proves it clear. The
+        // vertical slab, the one a body's ground fails, is read first.
+        public bool ClearsBySlabs(FixedVector3 from, FixedVector3 to, FixedQ4816 reach) {
+            if ((Field.Bounds is not { } bounds) || (reach <= FixedQ4816.Zero)) {
+                return false;
+            }
+
+            var lower = FixedVector3.Min(left: from, right: to);
+            var upper = FixedVector3.Max(left: from, right: to);
+            var major = (reach + PointSlack);
+            var minor = (((reach * InverseRootTwo) + FixedQ4816.Epsilon) + PointSlack);
+
+            return (Grown(bounds: bounds, lower: lower, spread: new FixedVector3(X: minor, Y: major, Z: minor), upper: upper) &&
+                Grown(bounds: bounds, lower: lower, spread: new FixedVector3(X: major, Y: minor, Z: minor), upper: upper) &&
+                Grown(bounds: bounds, lower: lower, spread: new FixedVector3(X: minor, Y: minor, Z: major), upper: upper));
+        }
+        // Whether the box [lower − spread, upper + spread] reads above zero everywhere; a box the carrier cannot hold
+        // proves nothing.
+        private bool Grown(IFieldBounds bounds, FixedVector3 lower, FixedVector3 upper, FixedVector3 spread) {
             Bounds++;
 
-            var grow = (reach + PointSlack);
-            var spread = new FixedVector3(X: grow, Y: grow, Z: grow);
-            var lower = new FixedVector3(X: FixedQ4816.Min(x: from.X, y: to.X), Y: FixedQ4816.Min(x: from.Y, y: to.Y), Z: FixedQ4816.Min(x: from.Z, y: to.Z));
-
-            // A box the carrier cannot hold proves nothing.
             return (FixedVector3.TrySubtract(difference: out var least, left: lower, right: spread) &&
-                FixedVector3.TryAdd(left: FixedVector3.Max(left: from, right: to), right: spread, sum: out var most) &&
+                FixedVector3.TryAdd(left: upper, right: spread, sum: out var most) &&
                 bounds.TryDistanceBounds(distance: out var interval, lower: FixedPosition.FromLocal(local: least), upper: FixedPosition.FromLocal(local: most)) &&
                 !interval.IsUnbounded && (interval.Lower > FixedQ4816.Zero));
         }
@@ -477,9 +501,29 @@ public static class FixedFieldColliderContact {
             }
         }
 
-        return (found
+        var answer = (found
             ? Pair(sampler: ref sampler, axis: axis, lower: lower, reach: reach, samples: pieces[..count], seed: other)
             : Unproved);
+
+        if (answer.Outcome != FixedFieldContactOutcome.Unproved) {
+            return answer;
+        }
+
+        // No surface came within the reach, yet the cubes could not prove so: the tighter slabs try each open piece
+        // again, and a core they all clear is clear. Only an unproved answer pays for them.
+        from = lower;
+
+        for (var piece = 0; (piece < count); piece++) {
+            var to = (((piece + 1) == count) ? upper : (lower + (axis * (FixedQ4816.FromInteger(value: (piece + 1L)) / countFixed))));
+
+            if (!proved[piece] && !sampler.ClearsBySlabs(from: from, reach: reach, to: to)) {
+                return Unproved;
+            }
+
+            from = to;
+        }
+
+        return default;
     }
     // The core sample that reads least, the first along the core among equals.
     private static CoreSample Least(scoped ReadOnlySpan<CoreSample> samples) {
@@ -626,7 +670,7 @@ public static class FixedFieldColliderContact {
             distance = -depth;
         } else if (!sampler.TryProject(distance: out distance, limit: ((outer + outer) + Tolerance), local: center, surface: out var surface, value: value) ||
             (!TryUnit(length: out _, unit: out local, vector: (center - surface)) && !sampler.TryDirection(direction: out local, length: out _, local: surface))) {
-            return Unproved;
+            return (sampler.ClearsBySlabs(from: center, reach: outer, to: center) ? default : Unproved);
         }
 
         var normal = collider.Rotation.Rotate(vector: local);
@@ -634,12 +678,13 @@ public static class FixedFieldColliderContact {
             normal: normal, orientation: in orientation, position: position, volume: in volume));
         var penetration = ((support + skin) - distance);
 
-        // A volume resting within a bracket's width past its skin touches the surface it measured; one farther is unproved.
+        // A volume resting within a bracket's width past its skin touches the surface it measured; one farther is clear
+        // when the slabs about its centre prove it, and unproved otherwise.
         return ((penetration > -sampler.Width)
             ? new FixedFieldContact(Distance: distance, Normal: normal,
                 Outcome: ((distance < FixedQ4816.Zero) ? FixedFieldContactOutcome.Embedded : FixedFieldContactOutcome.Contact),
                 Penetration: FixedQ4816.Max(x: FixedQ4816.Zero, y: penetration))
-            : Unproved);
+            : (sampler.ClearsBySlabs(from: center, reach: outer, to: center) ? default : Unproved));
     }
 
     private static FixedFieldContact Unproved => new(Distance: FixedQ4816.Zero, Normal: FixedVector3.Zero, Outcome: FixedFieldContactOutcome.Unproved, Penetration: FixedQ4816.Zero);

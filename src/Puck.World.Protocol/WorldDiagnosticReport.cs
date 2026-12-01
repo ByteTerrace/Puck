@@ -10,8 +10,6 @@ namespace Puck.World;
 /// <param name="Numerical">Fixed-point and transform arithmetic uncertainty.</param>
 /// <param name="BakeHalfDiagonal">Half the rendered bake cell diagonal, when a baked mesh is compared.</param>
 public sealed record WorldDiagnosticBudget(double CollisionMargin, double ContactSkin, double Numerical, double BakeHalfDiagonal = 0) {
-    /// <summary>A shape-derived maximum inward error of a conservative collider. Never permits outward error.</summary>
-    public double ConservativeInset { get; init; }
     /// <summary>The rest band a rigid support settles within past the contact skin
     /// (<c>WorldPopulation.RigidRestBand</c>), in metres; zero for any other body.</summary>
     public double RestBand { get; init; }
@@ -37,7 +35,7 @@ public sealed record WorldDiagnosticIdentity(long Snapshot, ulong Tick, long? Fr
 /// <summary>One causal cluster. This record is shared by text, JSON, log and capture consumers.</summary>
 /// <param name="Id">Stable finding id.</param>
 /// <param name="View">Diagnostic category.</param>
-/// <param name="Severity">red, amber or unknown.</param>
+/// <param name="Severity">red or unknown.</param>
 /// <param name="Source">The effective provider and source.</param>
 /// <param name="Check">Named contract.</param>
 /// <param name="Expected">Expected relation.</param>
@@ -124,7 +122,7 @@ public sealed record WorldDiagnosticReport(long Snapshot, string View, ulong Tic
     });
     /// <summary>A concise severity and coverage summary.</summary>
     /// <returns>The console/banner summary.</returns>
-    public string Summary() => $"{View}: red={Findings.Count(predicate: f => (!f.Resolved && (f.Severity == "red")))} amber={Findings.Count(predicate: f => (!f.Resolved && (f.Severity == "amber")))} unknown={Findings.Count(predicate: f => (!f.Resolved && (f.Severity == "unknown")))} tested={Coverage.Tested}/{Coverage.Eligible} coverage={(Coverage.Complete ? "complete" : "incomplete")}{((Coverage.Excluded.Count > 0) ? $" excluded={string.Join(separator: "; ", values: Coverage.Excluded.Keys)}" : string.Empty)}";
+    public string Summary() => $"{View}: red={Findings.Count(predicate: f => (!f.Resolved && (f.Severity == "red")))} unknown={Findings.Count(predicate: f => (!f.Resolved && (f.Severity == "unknown")))} tested={Coverage.Tested}/{Coverage.Eligible} coverage={(Coverage.Complete ? "complete" : "incomplete")}{((Coverage.Excluded.Count > 0) ? $" excluded={string.Join(separator: "; ", values: Coverage.Excluded.Keys)}" : string.Empty)}";
 }
 /// <summary>Stable cause clustering and witness hysteresis, independent of rendering and analysis scheduling.</summary>
 public sealed class WorldDiagnosticTracker {
@@ -188,7 +186,7 @@ public sealed class WorldDiagnosticTracker {
             }
         }
         return m_causes.Values.Where(predicate: f => (f.View == view)).OrderBy(keySelector: f => f.Resolved)
-            .ThenBy(keySelector: f => ((f.Severity == "red") ? 0 : ((f.Severity == "amber") ? 1 : 2)))
+            .ThenBy(keySelector: f => ((f.Severity == "red") ? 0 : 1))
             .ThenByDescending(keySelector: f => Math.Max(val1: 0, val2: (Math.Abs(value: (f.Observed ?? 0)) - f.Budget.Total)))
             .ThenBy(f => f.Id, StringComparer.Ordinal).ToArray();
     }

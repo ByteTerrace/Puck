@@ -27,4 +27,9 @@ standard module the lab, the gallery and any author compose.
 
 ## Landed
 
-None yet.
+- **Physics and contact** (`jam-physics`): rounded and chamfered cylinders and turned solid screens collide as drawn
+  (`FixedCylinderContact`, `WorldColliderSet.ScreenCollider`, `FixedQuaternion.FromBasis`); an unproved field solve
+  tries three slabs before it gives up, so a body just clear of a slope is proved clear; the contact kernels' two
+  ternary searches are one golden-section `FixedLineSearch`; the standard gains `contact-course.puck`, `rigidPiece`
+  and `stillLooks`, and the physics lab (`worlds/debug/labs/physics.puck`) composes them. Its windowed and headless
+  readings wait for the lead.

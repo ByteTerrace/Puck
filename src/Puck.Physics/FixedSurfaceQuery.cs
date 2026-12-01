@@ -289,8 +289,7 @@ public static class FixedSurfaceQuery {
             collider.Rotation.Rotate(vector: nearest.Normal));
     }
     private static (FixedVector3 Point, FixedVector3 Normal) NearestOnCylinder(in FixedStaticCollider collider, FixedVector3 probe) {
-        var nearest = FixedCylinderContact.Nearest(point: collider.Rotation.RotateInverse(vector: (probe - collider.Center)),
-            radius: collider.Extent.X, halfHeight: collider.Extent.Y);
+        var nearest = FixedCylinderContact.Nearest(cylinder: in collider, point: collider.Rotation.RotateInverse(vector: (probe - collider.Center)));
 
         return ((collider.Center + collider.Rotation.Rotate(vector: nearest.Point)), collider.Rotation.Rotate(vector: nearest.Normal));
     }
