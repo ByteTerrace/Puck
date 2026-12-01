@@ -12,7 +12,7 @@ Every message says what is wrong, where, and how to fix it:
 
 - The first sentence names the problem and the thing involved, in single quotes: `'height' is not a member of ...`.
 - The location is the file, line and column the report prints. A fault in an imported source is reported against that
-  source, with the line that imported it attached.
+  source, with one `imported from` line per enclosing importer beneath it (and every link attached in the editor).
 - The next sentence says how to fix it. Where one exists, it gives the corrected form or a nearest-name suggestion
   (`Did you mean 'height'?`).
 
@@ -247,9 +247,10 @@ own first errors with their file, line and column.
 Example:
 
 ```text
-error PUCK016: The imported source 'shell' does not parse, so the importer cannot tell whether it is a library or a document. It reports:
+worlds/debug/gallery/hall.puck(3,1): error PUCK016: The imported source 'shell' does not parse, so the importer cannot tell whether it is a library or a document. It reports:
   worlds/debug/shell.puck(12,5): error PUCK001: Expected '}' closing block for 'rule', but found 'let'.
   Fix the error in 'worlds/debug/shell.puck' and compile again.
+  imported from worlds/debug/gallery-root.puck(2,1): Imported 'gallery/hall' here.
 ```
 
 Fix: for a missing file, check the name and that the file exists beside the importing source; an import names the file

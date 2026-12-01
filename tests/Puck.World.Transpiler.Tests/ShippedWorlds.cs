@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
@@ -11,7 +12,7 @@ namespace Puck.World.Transpiler.Tests;
 /// a source compiles to. The hand-authored world document corpus and the asset-package sources, with the gates that
 /// enumerated them, are quarantined in <c>experimental/</c> with the documents they read. Three private copies of the
 /// walk could disagree about which documents each gate covers.</remarks>
-internal static class ShippedWorlds {
+internal static partial class ShippedWorlds {
     // A committed source is the largest thing the suite compiles and several gates judge the same compilation, so
     // each source compiles once per run.
     private static readonly ConcurrentDictionary<string, Lazy<WorldCompilation>> Compilations = new(comparer: StringComparer.Ordinal);
@@ -91,8 +92,24 @@ internal static class ShippedWorlds {
     /// <summary>Returns every <c>*.puck</c> world source under the worlds directory, recursively, as forward-slashed
     /// paths relative to it, in ordinal order. A source is selected by its <c>schema:</c>
     /// (<see cref="Composition.WorldSourceIndex.IsWorldSource"/>), so a cartridge source in a package is not one.</summary>
+    /// <remarks>The debug world, and every test world whose <c>basis</c> is <c>"debug"</c>, are left out: the debug
+    /// world is not validated while the gallery composition is the main test (AGENTS.md, "Puck's purpose"), and a gate that
+    /// compiled one would compile it.</remarks>
     /// <returns>The committed source corpus.</returns>
-    public static IEnumerable<string> SourcePaths() => Enumerate(pattern: "*.puck").Where(predicate: static path => Composition.WorldSourceIndex.IsWorldSourceFile(path: PathOf(relativePath: path)));
+    public static IEnumerable<string> SourcePaths() => Enumerate(pattern: "*.puck").Where(predicate: static path => (
+        Composition.WorldSourceIndex.IsWorldSourceFile(path: PathOf(relativePath: path)) &&
+        !IsDebugWorldSource(relativePath: path)
+    ));
+    private static bool IsDebugWorldSource(string relativePath) => (
+        string.Equals(
+            a: relativePath,
+            b: "debug/debug.puck",
+            comparisonType: StringComparison.Ordinal
+        ) ||
+        DebugBasis().IsMatch(input: File.ReadAllText(path: PathOf(relativePath: relativePath)))
+    );
+    [GeneratedRegex(options: RegexOptions.Multiline, pattern: "^basis:\\s*\"debug\"")]
+    private static partial Regex DebugBasis();
     /// <summary>Returns the committed source corpus as xUnit theory data.</summary>
     /// <returns>The source corpus as xUnit theory data.</returns>
     public static TheoryData<string> Sources() => new(values: SourcePaths());

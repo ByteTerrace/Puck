@@ -88,8 +88,9 @@ A document's `schema:` field selects its vocabulary, never the filename.
   `template name(p, q = d) { }` a parametric block (admitting `enum` and
   `export` inside its body); `rule template name(p) { }` a block of rule-body
   statements (locals, `when`, `if`, effects) a rule body calls and splices
-  (`worlds/standard/contexts/tabletop.puck`'s `seatPress`); `import "name" [as alias]`,
-  `export` (and `exports { … }`, whose repeated blocks merge facet lists), and
+  (`worlds/standard/contexts/tabletop.puck`'s `seatPress`); `import "name" [{ a, b }] [as alias]`,
+  `export` (at top level of a library to declare its non-transitive public surface,
+  or with a facet / `exports { … }` on a document, whose repeated blocks merge facet lists), and
   `use m as a(args)` compose modules. An aliased library's template or rule
   template is called as a statement by its qualified name (`m.sized(size: 7)`),
   as its function is in an expression. An import's export surface is explicit,
@@ -249,8 +250,9 @@ A document's `schema:` field selects its vocabulary, never the filename.
   pool's name. `deal count from a to b` reads its count as a value.
 - **Units are checked dimensions.** Suffixes (`m cm mm s ms min h hz deg rad %
   pct lx lm cd nit K`) and compounds written against the digits (`8m/s`,
-  `9.8m/s^2`) give a value a dimension, and `let reach: m = 3` annotates one
-  (a bare number is read in the unit). `DocumentDimensions.CheckField` infers
+  `9.8m/s^2`) give a value a dimension, and `let reach: m = 3`, parameter
+  annotations (`template lift(height: m = 2)`, `function half(span: m): m = ...`)
+  annotate one (a bare number is read in the unit). `DocumentDimensions.CheckField` infers
   each expression a field receives from its syntax (products multiply; sums,
   comparisons, choices and `minimum`/`maximum`/`clamp` must agree; `sine` and
   `cosine` take an angle; a bare number is free; anything else is unknown and

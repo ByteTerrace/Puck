@@ -1,0 +1,21 @@
+// Unit-annotated template and function parameters lower identically to bare values in the canonical unit.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+function half(span: m): m = (span / 2)
+
+template plinth(height: m = 2, rise: cm = 50) {
+  shape Box "plinth" {
+    position [0, rise, 0]
+    scale [half(200cm), height, 1]
+  }
+}
+
+prototypes {
+  prototype "p" {
+    document {
+      schema: "puck.creation.v2"
+      plinth(height: 200cm)
+    }
+  }
+}
