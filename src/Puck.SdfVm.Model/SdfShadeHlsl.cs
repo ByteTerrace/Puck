@@ -146,6 +146,18 @@ public static partial class SdfShadeHlsl {
         text.Append(Invocation).Append("\n#endif\n");
         return text.ToString();
     }
+    // One table owns the four non-signature ops (Constant, Parameter, Input, Component) for both tiers, so the
+    // interpreter and straight-line arms always evaluate them through the same HLSL helpers and never fold constants
+    // differently or disagree on out-of-range scalar lanes.
+    private sealed record SpecialOpArm(SdfShadeOp Op, Func<string, string?, string> Expression);
+
+    private static readonly SpecialOpArm[] SpecialOps = [
+        new(SdfShadeOp.Constant, static (immediate, _) => $"sdfShadeRead(slice, {immediate})"),
+        new(SdfShadeOp.Parameter, static (immediate, _) => $"sdfShadeRead(parameters, {immediate})"),
+        new(SdfShadeOp.Input, static (immediate, _) => $"sdfShadeInput(stamp, {immediate})"),
+        new(SdfShadeOp.Component, static (immediate, operand) => $"sdfShadeComponent({operand}, {immediate})"),
+    ];
+
     // Tier 1. The plain kernels define SDF_SHADE_EMPTY: their binding is constant none, so every program branch of the
     // stages folds away and no interpreter state is allocated.
     private static void Interpreter(Dictionary<SdfShadeOp, List<(SdfShadeType[] Args, SdfShadeType Result)>> signatures, StringBuilder text) {
@@ -172,12 +184,11 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
         uint signature = types.x | (types.y << 4u) | (types.z << 8u) | (types.w << 12u);
         uint4 value = 0u;
         switch (op.x) {
-        case SDF_SHADE_CONSTANT: value = sdfShadeRead(slice, op.w); break;
-        case SDF_SHADE_PARAMETER: value = sdfShadeRead(parameters, op.w); break;
-        case SDF_SHADE_INPUT: value = sdfShadeInput(stamp, op.w); break;
-        case SDF_SHADE_COMPONENT: value.x = op.w == 0u ? a.x : op.w == 1u ? a.y : op.w == 2u ? a.z : op.w == 3u ? a.w : 0u; break;
-
 """);
+        foreach (var special in SpecialOps) {
+            text.Append(value: "        case SDF_SHADE_").Append(value: special.Op.ToString().ToUpperInvariant())
+                .Append(value: ": value = ").Append(value: special.Expression("op.w", "a")).Append(value: "; break;\n");
+        }
         foreach (var (op, variants) in signatures) {
             text.Append(value: "        case SDF_SHADE_").Append(value: op.ToString().ToUpperInvariant()).Append(value: ": switch (signature) {\n");
             foreach (var (args, result) in variants) {
@@ -192,18 +203,14 @@ void sdfShadeInterpret(uint2 slice, uint2 parameters, uint phase, SdfShadeStamp 
         text.Append(value: "        }\n        regs[op.y] = value;\n        sdfShadeWriteOutputs(outputs, op.z >> 8u, value);\n    }\n    sdfWorkShadeOperations += count;\n}\n");
         text.Append(value: """
 uint sdfShadeArm(uint2 slice) { return 0u; }
-bool sdfShadeHas(SdfShadeBinding binding, uint phase) { return binding.range.y != 0u && (phase == 0u || !binding.unstyled) && sdfShadeRead(binding.range.xy, phase).y != 0u; }
-uint sdfShadeReadsOf(SdfShadeBinding binding) { return binding.range.y != 0u ? sdfShadeRead(binding.range.xy, 0u).w : 0u; }
-uint sdfShadeAssigned(SdfShadeBinding binding, uint phase) { return phase != 0u && binding.range.y != 0u ? sdfShadeRead(binding.range.xy, phase).w : 0u; }
+uint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) { return (binding.range.y != 0u && phase < SDF_SHADE_PHASES) ? sdfShadeRead(binding.range.xy, phase) : 0u; }
 SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) { return (SdfShadeCarry)0; }
 void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) {
     sdfShadeInterpret(binding.range.xy, binding.range.zw, phase, stamp, outputs);
 }
 #else
 uint sdfShadeArm(uint2 slice) { return 0u; }
-bool sdfShadeHas(SdfShadeBinding binding, uint phase) { return false; }
-uint sdfShadeReadsOf(SdfShadeBinding binding) { return 0u; }
-uint sdfShadeAssigned(SdfShadeBinding binding, uint phase) { return 0u; }
+uint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) { return 0u; }
 SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) { return (SdfShadeCarry)0; }
 void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) { outputs = (SdfShadeOutputs)0; }
 #endif
@@ -250,22 +257,19 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
                 text.Append(System.Globalization.CultureInfo.InvariantCulture, $"if (all(a == uint4({string.Join(',', words[..4])})) && all(b == uint4({string.Join(',', words[4..])}))) return {arm}u;\n");
             }
         }
-        text.Append(value: "return 0u;\n}\nuint sdfShadeArmPhases(uint arm) {\nswitch (arm) {\n");
+        text.Append(value: "return 0u;\n}\nuint4 sdfShadeHeader(SdfShadeBinding binding, uint phase) {\nswitch (binding.arm) {\n");
         for (var arm = 1; (arm <= programs.Length); arm++) {
-            var mask = 0u;
+            var words = programs[arm - 1].Words;
 
-            for (var phase = 0; (phase < SdfShadeProgram.PhaseCount); phase++) { if (programs[arm - 1].Phases[phase].Count != 0) { mask |= (1u << phase); } }
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {arm}u: return {mask}u;\n");
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {arm}u:\nswitch (phase) {{\n");
+            for (var phase = 0; (phase < SdfShadeProgram.PhaseCount); phase++) {
+                var at = (phase * 4);
+
+                text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {phase}u: return uint4({words[at]}u, {words[at + 1]}u, {words[at + 2]}u, {words[at + 3]}u);\n");
+            }
+            text.Append(value: "default: return 0u;\n}\n");
         }
-        text.Append(value: "default: return 0u;\n}\n}\nuint sdfShadeReadsOf(SdfShadeBinding binding) {\nswitch (binding.arm) {\n");
-        for (var arm = 1; (arm <= programs.Length); arm++) {
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {arm}u: return {((uint)programs[arm - 1].Reads)}u;\n");
-        }
-        text.Append(value: "default: return 0u;\n}\n}\nuint sdfShadeAssigned(SdfShadeBinding binding, uint phase) {\nswitch (binding.arm) {\n");
-        for (var arm = 1; (arm <= programs.Length); arm++) {
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {arm}u: return phase == 1u ? {programs[arm - 1].AssignedOutputs(SdfShadePhase.Light)}u : phase == 2u ? {programs[arm - 1].AssignedOutputs(SdfShadePhase.Compose)}u : 0u;\n");
-        }
-        text.Append(value: "default: return 0u;\n}\n}\nbool sdfShadeHas(SdfShadeBinding binding, uint phase) { return (phase == 0u || !binding.unstyled) && ((sdfShadeArmPhases(binding.arm) >> phase) & 1u) != 0u; }\n");
+        text.Append(value: "default: return 0u;\n}\n}\n");
         text.Append(value: "void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, SdfShadeCarry carry, out SdfShadeOutputs outputs) {\noutputs = (SdfShadeOutputs)0;\nswitch (binding.arm) {\n");
         for (var arm = 1; (arm <= programs.Length); arm++) {
             text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {arm}u:\n");
@@ -357,7 +361,7 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
             var value = values[i];
 
             if ((plan is null) || (carryOnly ? plan.Invariant[i] : (!plan.Invariant[i] || plan.Rematerialized[i]))) {
-                AppendValue(program: program, text: text, value: value);
+                AppendValue(text: text, value: value);
                 operations++;
             } else if (!carryOnly && (Array.IndexOf(array: plan.Carried, value: i) is var slot and >= 0)) {
                 text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(value.Result.Type)} v{i} = {Decode($"carry.c{slot}", value.Result.Type)};\n");
@@ -381,17 +385,13 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"sdfWorkShadeOperations += {operations}u;\n");
         return text.ToString();
     }
-    private static void AppendValue(SdfShadeProgram program, StringBuilder text, SdfShadeInstruction value) {
+    private static void AppendValue(StringBuilder text, SdfShadeInstruction value) {
         var result = value.Result;
         var args = value.Operands.Select(selector: static a => $"v{a.Index}").ToArray();
-        // A constant is folded into the code from the words the interpreter reads, bit for bit.
-        var expression = value.Op switch {
-            SdfShadeOp.Constant => Decode("uint4(" + string.Join(",", program.Words.Slice(checked((int)value.Immediate * 4), 4).ToArray().Select(w => $"{w}u")) + ")", result.Type),
-            SdfShadeOp.Parameter => Decode($"sdfShadeRead(parameters, {value.Immediate}u)", result.Type),
-            SdfShadeOp.Input => Decode($"sdfShadeStampInputs[{value.Immediate}]", result.Type),
-            SdfShadeOp.Component => SdfShadeOps.Width(value.Operands[0].Type) == 1 ? args[0] : $"{args[0]}[{value.Immediate}u]",
-            _ => $"{Function(op: value.Op, types: value.Operands.Select(selector: a => a.Type).ToArray())}(slice, stamp, {value.Immediate}u, {string.Join(", ", args)})",
-        };
+        var special = Array.Find(array: SpecialOps, match: s => (s.Op == value.Op));
+        var expression = (special is not null)
+            ? Decode(value: special.Expression($"{value.Immediate}u", ((args.Length != 0) ? Encode(value: args[0], type: value.Operands[0].Type) : null)), type: result.Type)
+            : $"{Function(op: value.Op, types: value.Operands.Select(selector: a => a.Type).ToArray())}(slice, stamp, {value.Immediate}u, {string.Join(", ", args)})";
 
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(result.Type)} v{result.Index} = {expression};\n");
     }
@@ -416,6 +416,9 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
 uint4 sdfShadeRead(uint2 slice, uint relative) {
     if (relative >= slice.y || !sdfProgramRange(slice.x, slice.y, 1u)) return 0u;
     return asuint(sdfWords[slice.x + relative]);
+}
+uint4 sdfShadeComponent(uint4 a, uint lane) {
+    return uint4(lane == 0u ? a.x : lane == 1u ? a.y : lane == 2u ? a.z : lane == 3u ? a.w : 0u, 0u, 0u, 0u);
 }
 precise float3 sdfShadeToLayer(SdfShadeStamp stamp, float3 v) { return rotatePointByInverseQuaternion(v, sdfShadeStampLayerRotation(stamp)); }
 precise float3 sdfShadeToWorld(SdfShadeStamp stamp, float3 v) { return rotatePointByQuaternion(v, sdfShadeStampLayerRotation(stamp)); }

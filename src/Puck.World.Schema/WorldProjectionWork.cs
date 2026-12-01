@@ -69,6 +69,23 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
     public static WorkKind PrototypeFetches { get; } = Registry.Declare(name: "world.projection.prototype-fetches", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the canonical prototype body bytes delivered by fetches.</summary>
     public static WorkKind PrototypeBytes { get; } = Registry.Declare(name: "world.projection.prototype-bytes", unit: "bytes", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the ticks an authority sealed its machine calls for a stream relaying its
+    /// machines (<c>Server.WorldMachineTape</c>): one per authoritative tick, however many streams read it.</summary>
+    public static WorkKind MachineSteps { get; } = Registry.Declare(name: "world.projection.machine-steps", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting machine images sent to a stream: one each time a recipient starts running the
+    /// world's machines, or starts again after the machines were replaced.</summary>
+    public static WorkKind MachineImages { get; } = Registry.Declare(name: "world.projection.machine-images", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the bytes of the machine images an authority captured, each counted once
+    /// however many recipients share it.</summary>
+    public static WorkKind MachineImageBytes { get; } = Registry.Declare(name: "world.projection.machine-image-bytes", unit: "bytes", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the machine images a client started a copy of another authority's machines
+    /// from.</summary>
+    public static WorkKind MachineImagesAdopted { get; } = Registry.Declare(name: "world.projection.machine-images-adopted", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the machine steps a client replayed from another authority's records.</summary>
+    public static WorkKind MachineStepsReplayed { get; } = Registry.Declare(name: "world.projection.machine-steps-replayed", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the digests on which a client's machines differed from the authority's: an engine
+    /// defect, never expected.</summary>
+    public static WorkKind MachineDigestDifferences { get; } = Registry.Declare(name: "world.projection.machine-digest-differences", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting replica documents sent as manifests (<see cref="WorldDocumentManifest"/>).</summary>
     public static WorkKind Manifests { get; } = Registry.Declare(name: "world.projection.manifests", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the bytes of every manifest sent, the members it carries inline included.</summary>

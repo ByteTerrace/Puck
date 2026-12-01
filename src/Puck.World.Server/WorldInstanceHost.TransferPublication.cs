@@ -325,6 +325,13 @@ public sealed partial class WorldInstanceHost {
                             }
                         );
                         started = routeAuthority;
+                        // The seat presents the world it travelled to, so this process runs that world's machines from
+                        // the inputs its authority relays, over the screens of the world it was delivered.
+                        var replicated = routeAuthority;
+                        routeAuthority.Machines = new WorldMachineReplica(
+                            create: screens => m_machineHostFactory(screens, [], null),
+                            screens: () => replicated.Definition.Screens
+                        );
                         m_remoteAuthorities[routeName] = routeAuthority;
                         RegisterRemoteCustodyPeer(remote: routeAuthority);
                         publishedEndpoint = EndpointFor(

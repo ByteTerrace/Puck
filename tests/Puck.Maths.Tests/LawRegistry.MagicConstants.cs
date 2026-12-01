@@ -106,6 +106,10 @@ internal static partial class LawRegistry {
             id: "bit-words.span-moves-bit-oracle"
         ),
         ClaimCase(
+            claim: Subjects.BitWordsNextScanBitOracle,
+            id: "bit-words.next-scan-bit-oracle"
+        ),
+        ClaimCase(
             claim: Subjects.OccludedFillSlideVsRayWalk,
             id: "occluded-fill.slide-vs-ray-walk"
         ),

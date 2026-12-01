@@ -145,6 +145,65 @@ internal static partial class Subjects {
         return null;
     }
 
+    // Seeded words of one to four 64-bit words, sparse and dense, scanned from every start below zero through past the
+    // span and up to every end, against a bit-by-bit walk of the raw words that calls no BitWords member.
+    public static string? BitWordsNextScanBitOracle() {
+        var random = new Random(Seed: 20261201);
+
+        static bool Raw(ReadOnlySpan<ulong> words, int index) => ((index >= 0) && (index < (words.Length * 64)) && (((words[index / 64] >> (index % 64)) & 1UL) != 0UL));
+
+        for (var length = 1; (length <= 4); length++) {
+            foreach (var density in (int[])[0, 1, 2, 3]) {
+                var words = new ulong[length];
+
+                for (var word = 0; (word < length); word++) {
+                    var bits = (ulong)random.NextInt64() ^ ((ulong)random.Next() << 40);
+
+                    words[word] = density switch {
+                        0 => bits & (bits >> 7) & (bits >> 13),
+                        1 => bits,
+                        2 => bits | (bits << 3) | (bits >> 5),
+                        _ => ((word == (length - 1)) ? 0UL : ulong.MaxValue),
+                    };
+                }
+
+                var span = (length * 64);
+
+                for (var from = -3; (from <= (span + 3)); from++) {
+                    for (var end = (from - 1); (end <= (span + 70)); end += ((end < (span + 2)) ? 1 : 67)) {
+                        var member = -1;
+                        var absent = -1;
+
+                        for (var bit = Math.Max(val1: 0, val2: from); (bit < Math.Min(val1: end, val2: span)); bit++) {
+                            if ((member < 0) && Raw(words: words, index: bit)) { member = bit; }
+                            if ((absent < 0) && !Raw(words: words, index: bit)) { absent = bit; }
+                        }
+                        if (BitWords.NextMember(end: end, from: from, words: words) != member) {
+                            return $"{length} words, density {density}: NextMember from {from} to {end} answers {BitWords.NextMember(end: end, from: from, words: words)}, expected {member}";
+                        }
+                        if (BitWords.NextAbsent(end: end, from: from, words: words) != absent) {
+                            return $"{length} words, density {density}: NextAbsent from {from} to {end} answers {BitWords.NextAbsent(end: end, from: from, words: words)}, expected {absent}";
+                        }
+                    }
+
+                    var unbounded = -1;
+
+                    for (var bit = Math.Max(val1: 0, val2: from); (bit < span); bit++) {
+                        if (Raw(words: words, index: bit)) { unbounded = bit; break; }
+                    }
+                    if (BitWords.NextMember(from: from, words: words) != unbounded) {
+                        return $"{length} words, density {density}: NextMember from {from} answers {BitWords.NextMember(from: from, words: words)}, expected {unbounded}";
+                    }
+                }
+            }
+        }
+        if ((BitWords.NextMember(from: 0, words: []) != -1) || (BitWords.NextAbsent(end: 10, from: 0, words: []) != -1)) {
+            return "an empty span answered a position";
+        }
+
+        return null;
+    }
+
     private static string? BitWordsAgree(ulong high, ulong low) {
         var mask = new UInt128(upper: high, lower: low);
         ReadOnlySpan<ulong> words = [low, high];

@@ -3,7 +3,9 @@ using Puck.Networking;
 namespace Puck.World.Server;
 
 public static partial class WorldAuthorityCheckpointCodec {
-    private static byte[] EncodeMachines(WorldMachineHostCheckpoint section) {
+    // The one encoding of a machine host's checkpoint, which an authority checkpoint and a client's machine image
+    // (WorldMachineRelay) both carry.
+    internal static byte[] EncodeMachines(WorldMachineHostCheckpoint section) {
         var writer = new WireWriter();
 
         writer.WriteUInt64(value: section.Revision);
@@ -102,7 +104,7 @@ public static partial class WorldAuthorityCheckpointCodec {
             Slots: slots
         );
     }
-    private static bool TryDecodeMachines(byte[] bytes, out WorldMachineHostCheckpoint section, out string reason) {
+    internal static bool TryDecodeMachines(byte[] bytes, out WorldMachineHostCheckpoint section, out string reason) {
         if (!TryDecodeSection(
             bytes: bytes,
             name: "machine",

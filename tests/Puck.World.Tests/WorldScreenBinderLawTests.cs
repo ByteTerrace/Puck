@@ -1006,7 +1006,7 @@ public sealed class WorldScreenBinderLawTests {
         }
         public void Publish() => Feed.Publish(
             diagnostics: WorldDiagnosticCopy.Off,
-            machines: WorldPresentationCopy.Machines(held: Feed.Machines, instances: Host),
+            machines: WorldPresentationCopy.Machines(held: Feed.Machines, instances: Host, scratch: []),
             observations: WorldPresentationCopy.Observations(held: Feed.Observations, instances: Host),
             tick: WorldTickRecord.Empty
         );

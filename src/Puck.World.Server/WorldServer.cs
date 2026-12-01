@@ -396,6 +396,26 @@ public sealed partial class WorldServer : IWorldServerHost {
     /// screen-op verb surface's runtime target. Always present (never null): machines are booted and stepped in
     /// every boot shape.</summary>
     public IWorldMachineHost Machines { get { ThrowIfTickPending(); return m_machines; } }
+    /// <summary>Gets the record of every call the tick makes into <see cref="Machines"/>, which a stream relays to a
+    /// client that runs this world's machines from their inputs.</summary>
+    public WorldMachineTape MachineTape { get; } = new();
+    /// <summary>Adds the machine records a stream relaying this world's machines owes its recipient after
+    /// <paramref name="tick"/>: the tick's step record, or, for a stream that starts here or whose epoch ended, an image
+    /// and the steps since it. Call on the tick thread, from the stream's delivery of the tick.</summary>
+    /// <param name="tick">The authoritative tick just completed.</param>
+    /// <param name="epoch">The epoch the stream's recipient holds, or zero for none; set to the epoch it holds after
+    /// these records.</param>
+    /// <param name="records">Adds the records in order.</param>
+    public void RelayMachines(ulong tick, ref ulong epoch, List<byte[]> records) {
+        var step = MachineTape.Seal(definition: m_document.Definition, machines: m_machines, tick: tick);
+
+        if (epoch != MachineTape.Epoch) {
+            MachineTape.Start(machines: m_machines, records: records, tick: tick);
+            epoch = MachineTape.Epoch;
+            return;
+        }
+        records.Add(item: step);
+    }
     /// <summary>Gets or sets an optional durable-journal tap fired with a mutation's own tick and engine tick right
     /// after it is applied and folded into the in-memory undo journal — the same call site, so an entry this tap
     /// sees is exactly the entry a restart's journal-tail replay reapplies. Fires synchronously on the tick thread;

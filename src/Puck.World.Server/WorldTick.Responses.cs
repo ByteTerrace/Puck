@@ -101,11 +101,11 @@ public sealed partial class WorldTick {
                 instance: machine.Name,
                 title: (machine.ContentBy?.Read(arena: Host.Arena, definition: definition, tick: tick, engineTick: CompletedEngineTicks) ?? 0)
             );
-            Host.Machines.GateRunning(
-                attended: ((machine.Attention is not { } attention) || MachineAttended(attention: attention, definition: definition, machine: machine.Name, occupiedRead: ref occupiedRead)),
-                instance: machine.Name,
-                runs: (machine.RunsWhen?.Holds(arena: Host.Arena, definition: definition, tick: tick, engineTick: CompletedEngineTicks) ?? true)
-            );
+            var attended = ((machine.Attention is not { } attention) || MachineAttended(attention: attention, definition: definition, machine: machine.Name, occupiedRead: ref occupiedRead));
+            var runs = (machine.RunsWhen?.Holds(arena: Host.Arena, definition: definition, tick: tick, engineTick: CompletedEngineTicks) ?? true);
+
+            Host.MachineTape.Gate(attended: attended, instance: machine.Name, runs: runs);
+            Host.Machines.GateRunning(attended: attended, instance: machine.Name, runs: runs);
         }
     }
     private void SweepPlacementResponses(ulong tick) {

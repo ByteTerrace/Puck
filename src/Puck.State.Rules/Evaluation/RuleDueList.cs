@@ -430,7 +430,7 @@ internal sealed class RuleDueList {
         (m_epoch == epoch)
     );
     /// <summary>Returns the first due rule at or after <paramref name="from"/>, or -1.</summary>
-    public int NextDue(int from) => NextBit(bits: m_due, from: from);
+    public int NextDue(int from) => BitWords.NextMember(from: from, words: m_due);
     /// <summary>Takes a rule off the list for its visit and records the visit, counting the walks since its last one
     /// into its <see cref="RuleLatch.RuleSpent.Elided"/>.</summary>
     public void BeginVisit(int index) {
@@ -708,7 +708,7 @@ internal sealed class RuleDueList {
     /// <summary>Keeps one binding of a keyed sweep due for next tick: its verdict must be judged again.</summary>
     public void MarkBindingNext(int index, int binding) => SetBinding(binding: binding, index: index);
     /// <summary>Returns the first due snapshot position of a row sweep at or after <paramref name="from"/>, or -1.</summary>
-    public int NextBindingDue(int index, int from) => ((m_bindings[index] is { } bindings) ? NextBit(bits: bindings, from: from) : -1);
+    public int NextBindingDue(int index, int from) => ((m_bindings[index] is { } bindings) ? BitWords.NextMember(from: from, words: bindings) : -1);
     /// <summary>Returns a row sweep's snapshot of the swept row's keys.</summary>
     public RowSnapshot SnapshotOf(int index) => m_snapshots[index]!;
     /// <summary>Returns a family sweep's snapshot of the swept members' bindings.</summary>
@@ -819,20 +819,6 @@ internal sealed class RuleDueList {
         }
 
         return frozen;
-    }
-    private static int NextBit(ulong[] bits, int from) {
-        for (var word = (from >> 6); (word < bits.Length); word++) {
-            var held = bits[word];
-
-            if (word == (from >> 6)) {
-                held &= (ulong.MaxValue << (from & 63));
-            }
-            if (held != 0UL) {
-                return ((word << 6) + System.Numerics.BitOperations.TrailingZeroCount(value: held));
-            }
-        }
-
-        return -1;
     }
     private void MarkReaders<TKey>(Dictionary<TKey, int[]> index, TKey key) where TKey : notnull {
         if (index.TryGetValue(key: key, value: out var readers)) {

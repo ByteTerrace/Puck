@@ -5086,6 +5086,7 @@ public static partial class WorldModelShape {
                 M("runsWhen", typeof(global::Puck.World.WorldPlacementResponseCondition.StateCondition), typeof(global::Puck.World.WorldMachine), "RunsWhen", Read | Write, static value => ((global::Puck.World.WorldMachine)value).RunsWhen),
                 M("contentBy", typeof(global::Puck.World.WorldMachineContentSelector), typeof(global::Puck.World.WorldMachine), "ContentBy", Read | Write, static value => ((global::Puck.World.WorldMachine)value).ContentBy),
                 M("attention", typeof(global::Puck.World.WorldMachineAttention), typeof(global::Puck.World.WorldMachine), "Attention", Read | Write, static value => ((global::Puck.World.WorldMachine)value).Attention),
+                M("remote", typeof(global::Puck.World.WorldMachineRemote), typeof(global::Puck.World.WorldMachine), "Remote", Read | Write, static value => ((global::Puck.World.WorldMachine)value).Remote),
             ],
             []),
         T(typeof(global::Puck.World.WorldMachineAttention), true, JsonTypeInfoKind.Object, null,

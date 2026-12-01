@@ -11063,6 +11063,10 @@ export type WorldMachine = {
    * How far the machine's attention reaches, or null for a machine the host advances on every tick Running and RunsWhen allow, attended or not. A machine that authors one is advanced only on the ticks it is attended (WorldMachineAttention) and is suspended on every other: its clock stops, it keeps its hardware state, and it resumes from that state on the tick it is attended again. The tick decides it beside RunsWhen (Server.WorldTick.GateMachines), from authority state alone, so a replay or a restored checkpoint derives the same ticks: the verdict is never stored. Omitted from the wire when null.
    */
   attention?: WorldMachineAttention | null;
+  /**
+   * How a client presenting the world from another authority is shown the machine: run from its inputs (the default), sent its pictures, or not shown. A client that runs a machine holds its whole memory and every pad input to it, so a machine that keeps a secret in memory is authored as pictures or hidden. Omitted from the wire when it is the default.
+   */
+  remote?: WorldMachineRemote;
 };
 
 export type WorldMachineAttention = {
@@ -11150,6 +11154,8 @@ export type WorldMachineMemory = {
 };
 
 export type WorldMachineMemoryDirection = "Read" | "Write";
+
+export type WorldMachineRemote = "Inputs" | "Pictures" | "Hidden";
 
 export type WorldMarkerRing = {
   /**

@@ -49,6 +49,25 @@
     ]
   },
   {
+    "Id": "bit-words.next-scan-bit-oracle",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.BitWords", "Name": "NextMember" },
+      { "Type": "Puck.Maths.BitWords", "Name": "NextAbsent" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "NextMember and NextAbsent over seeded spans of one to four words at four densities (sparse, random, dense, and full words ending in an empty one), from every start three below zero through three past the span, to every end from one before the start through two past the span and further out, the unbounded NextMember beside them, and an empty span.",
+        "Against": "A bit-by-bit walk of the raw words by index arithmetic, which calls no BitWords member: the least set and the least clear position in the range clipped to zero and the span, else -1.",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
     "Id": "bit-words.span-moves-bit-oracle",
     "Tier": "Default",
     "Members": [

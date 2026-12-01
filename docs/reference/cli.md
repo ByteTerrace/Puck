@@ -3335,10 +3335,15 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   deviation, ticks stepped, collections and pauses, bytes allocated per iteration, the longest span that stepped no tick),
   its `hitches` (the count of iterations whose work passed the budget and the longest 32, each with its tick, the body's last
   sampled position, its phase split and its collections), each GPU pass's mean and maximum (`gpu`: the rolling window mean
-  `world.gpu-timing` prints, sampled every 30 ticks), its `frameThread` parts, and the change across the chapter of each
+  `world.gpu-timing` prints, sampled every 30 ticks), its `frameThread` parts with the bytes each part allocated on the thread
+  that ran it (`partsBytes`, totals over the chapter, which `summary.md` lists per iteration), and the change across the
+  chapter of each
   `world.residency` degradation count, the `render.record`, `gpu.queue`, `gpu`, `sdf`, `world.field-queries`,
-  `world.captures`, `world.disclosure` and `physics.bodies` counters and `host.memory`'s working set, private bytes and
-  ledger peaks (`readings`; a reading the host cannot answer is listed under `unmeasured`). Its `census` is the memory at
+  `world.captures`, `world.disclosure`, `physics.bodies`, `state.rules`, `state.search` and `state.arena` counters (the
+  rules' evaluations, skips, firings and due visits, the search's judged candidates, the arena's work) and
+  `host.memory`'s working set, private bytes and ledger peaks (`readings`; a reading the host cannot answer is listed
+  under `unmeasured`). The measured rule sheet (`world.budget.rules --spent 24`, each rule's visits, evaluations, skips
+  and firings since boot) is kept as its raw answers at both ends in each run's `run.json`, which has no change to take. Its `census` is the memory at
   its end: host private, working set and managed heap against the profile's host bar, the device ledger's peak and its
   memory beyond the ledger against the budget and the profile's device bar, and every residency by name with its groups,
   vertex and region bytes and `content`, the digest of the groups it holds; `duplicates` lists the residencies holding the

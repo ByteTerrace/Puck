@@ -230,6 +230,21 @@
         "additionalProperties": false,
         "default": null,
         "title": "WorldMachineAttention"
+      },
+      "remote": {
+        "description": "How a client presenting the world from another authority is shown the machine: run from its inputs (the default), sent its pictures, or not shown. A client that runs a machine holds its whole memory and every pad input to it, so a machine that keeps a secret in memory is authored as pictures or hidden. Omitted from the wire when it is the default.",
+        "enum": [
+          "Inputs",
+          "Pictures",
+          "Hidden"
+        ],
+        "default": "Inputs",
+        "title": "WorldMachineRemote",
+        "x-enumDescriptions": {
+          "Inputs": "The client runs the machine from the authority\u0027s image and the inputs it is fed.",
+          "Pictures": "The client is sent the machine\u0027s pictures and sound; until that delivery is built, the screen shows its fallback.",
+          "Hidden": "The client is shown nothing of the machine: the screen shows its fallback."
+        }
       }
     },
     "required": [

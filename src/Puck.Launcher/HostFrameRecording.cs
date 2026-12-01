@@ -31,6 +31,8 @@ public struct HostFrameSample {
     public long ProduceBlocked;
     /// <summary>Exclusive work at the named render and tick boundaries, in stopwatch ticks.</summary>
     public HostFrameWorkTimes Parts;
+    /// <summary>The bytes each named part allocated on the thread that ran it.</summary>
+    public HostFrameWorkTimes PartBytes;
     /// <summary>The number of scheduled render nodes.</summary>
     public int ScheduledRenders;
     internal int FirstWorld;

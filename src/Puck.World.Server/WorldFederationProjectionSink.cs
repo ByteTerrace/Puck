@@ -27,9 +27,17 @@ namespace Puck.World.Server;
 /// <param name="hasMoved">Reads, once <paramref name="isCurrent"/> has answered that the route no longer holds, whether
 /// that is because the recipient's traveler moved to another authority, where its stream goes on; or
 /// <see langword="null"/> for a projection that follows no traveler.</param>
+/// <param name="relaysMachines">Whether the stream relays the world's machines to its recipient, which runs them from
+/// their inputs (<see cref="WorldMachineTape"/>): every authoritative tick's calls, sampled or not, behind an image.</param>
 public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     Func<WorldSinkDisclosure> disclosure, Func<bool>? isCurrent = null, Principal? recipient = null, WorldServer? server = null,
-    WorldRecipientView? view = null, WorldStreamLineage? lineage = null, Func<bool>? hasMoved = null) : IWorldDetachableSink, IWorldInterestSink, IWorldWatchingSink {
+    WorldRecipientView? view = null, WorldStreamLineage? lineage = null, Func<bool>? hasMoved = null, bool relaysMachines = false) : IWorldDetachableSink, IWorldInterestSink, IWorldWatchingSink {
+    private readonly IDisposable? m_machineHold = ((relaysMachines && (server is not null) && (tier != WorldDisclosureTier.Frames)) ? server.MachineTape.Watch() : null);
+    private readonly List<byte[]> m_machineRecords = [];
+    // The tape epoch the recipient's copy of the machines holds, zero for none, and the tick it was last relayed: a tick
+    // the stream did not relay (it fell behind, or owed a cut) leaves a gap no record fills, so the copy starts again.
+    private ulong m_machineEpoch;
+    private ulong m_machineTick;
     /// <summary>The maximum encoded records one projection subscriber retains while its wire consumer is behind.</summary>
     public const int PendingDeliveryLimit = 256;
     /// <summary>The retained records at or below which a subscriber that fell behind is caught up: half the queue, so
@@ -446,6 +454,30 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         if (m_sampler.TryProject(atCadence, out var projected, (m_cursor.CutOwed || m_cursor.OwesRows), bodies)) {
             WriteSnapshot(projected, frame);
         }
+        RelayMachines(tick: snapshot.Tick);
+    }
+    // Queues what the recipient's copy of the world's machines owes after this tick: the tick's calls, or an image and
+    // the calls since it when the copy starts, starts again after a gap, or the machines were replaced.
+    private void RelayMachines(ulong tick) {
+        if ((m_machineHold is null) || m_invalidated || m_cursor.CutOwed) {
+            return;
+        }
+        if (tick != (m_machineTick + 1UL)) {
+            m_machineEpoch = 0UL;
+        }
+        m_machineTick = tick;
+        m_machineRecords.Clear();
+        server!.RelayMachines(epoch: ref m_machineEpoch, records: m_machineRecords, tick: tick);
+        foreach (var record in m_machineRecords) {
+            var body = ((WorldFederationCodec.WithinResponseCap(kind: WorldFederationResponse.Machines, length: (WorldFederationCodec.StreamStampBytes + record.Length)))
+                ? record
+                : WorldMachineRelay.EncodeUnavailable(epoch: m_machineEpoch, reason: $"the machines' image is {record.Length} bytes, past what one record carries", tick: tick));
+
+            WriteRecord(WorldFederationResponse.Machines, body);
+        }
+        if (m_behind) {
+            m_machineEpoch = 0UL;
+        }
     }
     // Writes one sampled or primer snapshot as the peer may see it: redacted under the live body policy, its cells and
     // sizes as its view discloses them. A cut the rows or the body policy decided primes the peer alone first, and this
@@ -509,6 +541,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     /// <summary>Releases what the peer's feed holds, its anchor rows included: the peer is gone. Called under the
     /// authority gate once the sink is detached, so no delivery follows it.</summary>
     public void Release() {
+        m_machineHold?.Dispose();
         m_history.Clear();
         m_feed?.Release(); m_cursor.Release(); server?.DetachCursor(cursor: m_cursor, recipient: recipient);
     }

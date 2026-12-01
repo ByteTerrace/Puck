@@ -136,6 +136,9 @@ public enum WorldFederationResponse : byte {
     /// asked serves the stream's next segment. It carries no body, is read by that authority and never reaches the
     /// stream's recipient.</summary>
     ProjectionMoved = 23,
+    /// <summary>A world's machines as their inputs (<see cref="WorldMachineRelay"/>): an image a client starts its copy
+    /// of them from, one authoritative tick's calls into them, or why none can be run.</summary>
+    Machines = 24,
 }
 /// <summary>The stable names a federation authority refuses under. A refusal frame's text always opens with one of
 /// these, so a peer and a read-back can both count refusals by name rather than by sentence.</summary>
@@ -1173,6 +1176,7 @@ public static partial class WorldFederationCodec {
         WorldFederationResponse.ProjectionDelta => ((WireLimits.MaxDocumentBytes + ProjectionDeltaHeaderBytes) + StreamStampBytes),
         WorldFederationResponse.Reservation => MaxFrameBytes,
         WorldFederationResponse.Route => MaxFrameBytes,
+        WorldFederationResponse.Machines => MaxFrameBytes,
         _ => 0,
     };
     /// <summary>Reads one framed request, refusing an undeclared kind or an over-cap body by name.</summary>

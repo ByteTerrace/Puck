@@ -258,7 +258,13 @@ public sealed class CellKeyTable {
             return true;
         }
 
-        return TryResolve(key: out key, name: IndexKeyCache.Get(index: index).AsSpan());
+        // An index past the table (a negative one, a captured piece's -1 square) is spelled on the stack: a read that
+        // misses every tick allocates nothing.
+        Span<char> spelling = stackalloc char[20];
+
+        _ = index.TryFormat(destination: spelling, charsWritten: out var written, provider: System.Globalization.CultureInfo.InvariantCulture);
+
+        return TryResolve(key: out key, name: spelling[..written]);
     }
     /// <summary>Attempts to read the integer a key's name spells in <see cref="CanonicalDecimal"/>, the spelling
     /// <see cref="IndexKeyCache"/> gives an index, without parsing it again: the inverse of
