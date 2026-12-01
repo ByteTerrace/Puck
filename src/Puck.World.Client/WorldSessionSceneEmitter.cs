@@ -693,8 +693,15 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// last ask adopted (<see cref="WorldSessionStampSource.StaticField"/>).</summary>
     /// <param name="wait">Whether to wait for a running build while no field has been published yet, as a pick that must
     /// answer from the first field does.</param>
-    /// <returns>The field, or <see langword="null"/> while the first build runs or after a build that left none.</returns>
+    /// <returns>The field, or <see langword="null"/> before the scene has dressed a frame, while the first build runs, or
+    /// after a build that left none.</returns>
     public WorldQueryField? QueryField(bool wait = false) {
+        // The scene's first program read the placements' live bound values, which the destination's state delivers; until
+        // it has dressed one, a build would find them missing.
+        if (m_lastProgram is null) {
+            return null;
+        }
+
         lock (m_queryFieldGate) {
             m_queryField.Adopt();
             // The revision first: the definition read after it is at least as new.

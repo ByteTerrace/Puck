@@ -190,7 +190,7 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
     }
     // Placement admission isolates unsupported props. A failure in the remaining combined scene still leaves no field; name
     // it so missing surface targets cannot be mistaken for a probe or rig problem.
-    private void ReportUnavailable(ArgumentException exception) => WorldClientDiagnostics.Report(channel: "world.presentation-field", text: $"{m_narrated}unavailable; camera clearance and surface effectors have no query field: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
+    private void ReportUnavailable(Exception exception) => WorldClientDiagnostics.Report(channel: "world.presentation-field", text: $"{m_narrated}unavailable; camera clearance and surface effectors have no query field: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
 
     // The build's pool half: the fixed part, unless one is held (the definition's solid placements that do not respond and
     // its screens, over whatever the caller emitted into the builder), then the responding part, each a program and its
@@ -258,13 +258,15 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             }
 
             return new Build(Excluded: excluded, Field: new WorldQueryField(fixedPart: fixedPart, responding: respondingPart), Refusal: null);
-        } catch (ArgumentException exception) {
+        } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+            // An instruction the contact evaluator does not interpret, or a placement bound to a live value its world has
+            // not delivered.
             return new Build(Excluded: excluded, Field: null, Refusal: exception);
         }
     }
     // A finished build: its field, or the refusal that left none, and the placements it excluded. A build that kept a held
     // fixed part read only the responding part's inputs, which join the fixed part's.
-    private readonly record struct Build(WorldQueryField? Field, ArgumentException? Refusal, List<(WorldPlacement Placement, string Reason)> Excluded) {
+    private readonly record struct Build(WorldQueryField? Field, Exception? Refusal,List<(WorldPlacement Placement, string Reason)> Excluded) {
         public WorldDefinition? Document { get; init; }
         public IReadOnlyList<WorldScreen>? Faces { get; init; }
         public WorldDocumentInputs Inputs { get; init; }
