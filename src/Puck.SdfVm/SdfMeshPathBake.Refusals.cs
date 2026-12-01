@@ -18,12 +18,17 @@ public sealed partial class SdfMeshPathBake {
     // Parks a group's copy into the library that the account refused, to run again as `work` once `bytes` can be
     // reserved; the group waits where it stands, neither offering a lattice nor done. A group the bake no longer holds
     // lets the work go. The copy lands in the library's play storage (a mesh a prewarmed boot decodes into the same
-    // owners), so its room is reserved as play's, apart from the group's authoring workspace.
+    // owners), so its room is reserved as play's, apart from the group's authoring workspace. A parked group's answers are
+    // behind it, so it lets go of its reservation, and of the forced allowance where it still holds it, and its admission
+    // no longer holds the bake's readback window (Group.Parked): a copy waiting for room never holds room or the allowance
+    // that the work which would give room back needs.
     private void Park(Group group, long bytes, HostMemoryRefusedException refused, Action work) {
         using (EnterGate(site: BakeGate.Land)) {
             m_accounts.CopyWaits++;
             if (group.Retired || !GroupList.Holds(group: group)) { return; }
             m_parked.Add(item: (group, bytes, HostAccount.CreateOwner(memoryClass: MemoryClass.Workspace, name: "mesh-bake-copy"), work));
+            group.Memory.ReleaseReservation();
+            group.Parked = true;
         }
         SdfMeshBakeReport.CopyDeferred(account: HostAccount, bytes: bytes, owner: refused.Owner, residency: Residency, selector: group.Selector);
     }
