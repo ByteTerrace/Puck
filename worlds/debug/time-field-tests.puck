@@ -4,7 +4,7 @@
 //
 // Positions are world coordinates with the building at layout.puck's `gallerySite` (9.825, 0, 12.575), on level 1's floor
 // (4.55): the button's middle at (29.5, 13.5) (layout.puck's `timeButtonAt`), a spot off it toward the net at (29.5, 15.5),
-// the five tiles of the north gallery's arc (layout.puck's `timeTiles`) and the front of the south gallery's bay-3 cabinet
+// the five tiles of the north gallery's arc (layout.puck's `timeTiles`, posed by spawn point) and the front of the south gallery's bay-3 cabinet
 // (station `cabinet-south-3`, standing at (24.5, 14.75)) at (24.5, 16.25). The net is the south gallery's bay-4 panel,
 // `gallery-lattice-south-4`.
 //
@@ -26,6 +26,14 @@ grants [
 ]
 
 let timeNet = "gallery-lattice-south-4"
+
+// A spawn point on each of the five tiles, where the layout stands them (`timeTiles`, in the building's frame), so the
+// group puzzle's bodies are posed on the tiles however the hall is sized.
+spawnPoints [
+  for t in timeTiles {
+    { id: t.id, parent: gallery, position: t.at, yawDegrees: 0 }
+  }
+]
 
 state {
   world {
@@ -159,11 +167,11 @@ test "a field cast over the button slows its rise enough to run through" {
 test "five bodies on the tiles unlock Moth Valley, and a field holds a cabinet's unlock open" {
   when {
     ticks 2
-    seat1: body.pose 27.996 4.6 45.453 0 0 0 0
-    seat2: body.pose 28.582 4.6 44.689 0 0 0 1
-    seat3: body.pose 29.5 4.6 44.4 0 0 0 2
-    seat4: body.pose 30.418 4.6 44.689 0 0 0 3
-    seat1: body.pose 31.003 4.6 45.453 0 0 0 701
+    seat1: body.pose spawn:time-tile-0 0
+    seat2: body.pose spawn:time-tile-1 1
+    seat3: body.pose spawn:time-tile-2 2
+    seat4: body.pose spawn:time-tile-3 3
+    seat1: body.pose spawn:time-tile-4 701
     ticks 18
     seat1: body.pose 24.5 4.6 16.25 0 0 0 0
     ticks 5

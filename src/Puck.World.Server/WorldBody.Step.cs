@@ -673,8 +673,10 @@ public sealed partial class WorldBody {
 
             if (phase == 5) {
                 if (!ProposeTimedMove(scratch: ref scratch)) { return; }
+                var proposed = scratch.NextPosition;
                 ResolveProgramContacts(scratch: ref scratch);
                 if (m_sweepRefusal != ContactRefusal.None) { return; }
+                SettleTimedMove(proposed: in proposed, resolved: in scratch.NextPosition);
             }
         }
 

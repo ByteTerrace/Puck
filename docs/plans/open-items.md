@@ -293,18 +293,11 @@ serves instead. A deploy recovers from whatever its predecessor left
 
 ### Failing tests to route
 
-- `climbing-wall-tests.puck`: `climbTopped`, `climbLanded` and `climbFell` fail, so the climber falls instead of
-  topping the wall.
-- `time-field-tests.puck`: `timeProbe.tilesUnlocked`, `tilesTitle` and `fieldedAtTease` fail.
 - `tests/Puck.World.Transpiler.Tests`: about 150 tests fail, among them the construct-table, generated-name,
   clock-spelling, LSP basis, constant-fold and projection laws.
 
-- The `gallery` benchmark route on `gallery-root.puck`: its board-game and painting chapters stop at a wall right after
-  the lift, at `rental-reach-1` (71.40, 4.57, 18.50) heading for (78.15, 4.55, 18.5), and at `rental-return-se`
-  (71.42, 4.57, 19.06). This happens in process and against a remote authority alike.
-
-All four already fail at the head before the foundation jam's merges. Each needs its cause found; delete a test only
-when the behaviour it pins is gone.
+They already fail at the head before the foundation jam's merges. Their cause needs finding; delete a test only when
+the behaviour it pins is gone.
 
 ### Verification debts
 
