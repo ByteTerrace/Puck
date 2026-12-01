@@ -1467,10 +1467,10 @@ laws exercise that boundary.
   buffer, a submission fence, a readback and two timestamps, which its bake
   client (`SdfMeshBakeGpuWork`) fills with one batch a slot (`TryTake`: up to
   `SdfWorldPackage.MeshBakeBatch` lattices, 240, whose rows fill the bake pass
-  block to the portable 16 KiB uniform limit; `MeshBakeMaxSamples` samples,
-  2^21, 32,768 groups of 64, under the 65,535 a dispatch axis allows; and
-  `SdfMeshPathBake.BatchTaps` field evaluations, a gradient sample counting
-  five). A batch is the mask dispatch, the sampler dispatch and the samples'
+  block to the portable 16 KiB uniform limit, and up to `MeshBakeMaxSamples`
+  samples). A budgeted batch also fits the allowance in
+  [priced field work](../../../../docs/rendering/sdf/handbook/frame-rendering.md#what-each-pass-costs).
+  A batch is the mask dispatch, the sampler dispatch and the samples'
   copy back, submitted on its slot's fence; the kernel finds a sample's lattice
   by binary search over their first samples. Each lattice names its output word offset
   and fields in the last word of its fifth row. Box refinement and root searches read

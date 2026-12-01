@@ -254,6 +254,16 @@ public sealed partial class SdfProgram {
         foreach (var segment in segments) {
             if (segment.InstanceIndex < 0) {
                 worldSegmentCount++;
+                WorldInstructionCount += segment.End - segment.Instruction;
+            }
+        }
+        foreach (var instance in m_instances) {
+            if (!instance.Active) { continue; }
+            var length = instance.End - instance.First;
+            ActiveInstanceInstructionCount += length;
+            if (instance.IsDynamic) {
+                m_slotInstructionCounts ??= [];
+                m_slotInstructionCounts[instance.Slot] = m_slotInstructionCounts.GetValueOrDefault(instance.Slot) + length;
             }
         }
 
@@ -523,6 +533,14 @@ public sealed partial class SdfProgram {
     /// past the supplied per-frame transform table. Equals one plus the highest <see cref="SdfOp.TransformDynamic"/>
     /// or dynamic-instance slot, or 0 for a static program.</summary>
     public int RequiredDynamicTransformCapacity { get; }
+    /// <summary>Gets the instruction span of the segments owned by no instance.</summary>
+    public int WorldInstructionCount { get; }
+    /// <summary>Gets the combined instruction spans of all active instances.</summary>
+    public int ActiveInstanceInstructionCount { get; }
+    private readonly Dictionary<int, int>? m_slotInstructionCounts;
+
+    /// <summary>Gets the combined instruction spans of the active instances bound to a slot.</summary>
+    public int SlotInstructionCount(int slot) => m_slotInstructionCounts?.GetValueOrDefault(slot) ?? 0;
     /// <summary>Gets the largest unscaled shape or relief contribution at the root, when there is one. The query
     /// diagnostic in <c>world.budget</c> uses it to name the instruction and instance behind a shortened march step.</summary>
     public SdfStepScaleBinder? StepScaleBinder { get; }

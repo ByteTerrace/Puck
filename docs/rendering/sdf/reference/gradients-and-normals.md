@@ -30,9 +30,10 @@ sample uncovered, and only that sample takes four tetrahedral taps around it
 (`SdfMeshBakeTaps`), through the same call site. The bake's start line names
 the program's ops that do so (`stencil-ops=[…]`). A primitive the formulas do
 not carry (a polygon, a path, a glyph, a sampled region, a sweep) takes four
-taps of itself alone, never of the program. A gradient sample counts
-`SdfMeshBakeRequest.GradientCost` toward the bake's batch and lattice bounds
-(`SdfMeshPathBake.BatchTaps`, `LatticeTaps`). A dynamic group's sample is
+taps of itself alone, never of the program. `SdfMeshBakeRequest.GradientCost`
+weights derivative samples in the
+[bake's field work estimate](../handbook/frame-rendering.md#what-each-pass-costs).
+A dynamic group's sample is
 carried through its slot's transform, and its gradient comes back along the
 group's own axes.
 

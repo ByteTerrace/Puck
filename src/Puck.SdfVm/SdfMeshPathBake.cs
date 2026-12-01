@@ -33,14 +33,16 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
     /// decided here alone.</summary>
     public float TapSpacing => SdfMeshBakeTaps.Spacing(cell: Cell);
     /// <summary>Gets the samples the dispatch writes.</summary>
-    public int Samples => ((Dims.X * Dims.Y) * Dims.Z);
+    public int Samples => Window.Count == 0 ? Dims.X * Dims.Y * Dims.Z : Window.Count;
+    internal (int First, int Count) Window { get; init; }
     // Final grid slabs carry materials even though their description requests gradients for planning.
     internal bool MaterialOnly { get; init; }
     internal bool WithMaterial { get; init; }
     internal bool WithGradient => Gradients && !Points.IsEmpty;
     internal uint OutputMode => WithGradient ? 3u : MaterialOnly ? 2u : WithMaterial || Slab >= 0 ? 1u : 0u;
     /// <summary>Number of bytes occupied by this lattice's output planes.</summary>
-    public int OutputBytes => checked(Samples * sizeof(uint) * (OutputMode switch { 1 => 2, 3 => 4, _ => 1 }));
+    public int OutputBytes => checked(Samples * sizeof(uint) * OutputWordsPerSample);
+    internal int OutputWordsPerSample => OutputMode switch { 1 => 2, 3 => 4, _ => 1 };
 
     /// <summary>Writes the selected fields of one CPU sample into this lattice's output planes.</summary>
     public void WriteSample(Span<byte> output, int local, float value, int material, Vector3 gradient) {
@@ -59,7 +61,9 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
 
     /// <summary>Gets the work the dispatch makes, in field walks of a sample that measures no gradient: one a sample, and
     /// <see cref="GradientCost"/> a sample that measures the gradient.</summary>
-    public int Taps => (Gradients ? (GradientCost * Samples) : Samples);
+    public int Taps => (TapsPerSample * Samples);
+    internal int TapsPerSample => Gradients ? GradientCost : 1;
+    internal int GpuTapsPerSample => WithGradient ? TapsPerSample : 1;
 
     /// <summary>Gets the first plane along Z of its group's final lattice that a slab of it samples, or -1 for any other
     /// lattice. A slab keeps its final lattice's <see cref="Origin"/>: its sample at plane <c>z</c> of its own lies at
@@ -76,6 +80,7 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
 
             return new Vector3(x: point.X, y: point.Y, z: point.Z);
         }
+        local += Window.First;
         if (!Blocks.IsEmpty) {
             var (block, x, y, z) = BlockSample(local: local);
             var corner = Blocks.Span[block];
@@ -113,6 +118,23 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
 
     /// <summary>Gets the point-table rows the lattice reads from its first sample's row: its points, or its blocks.</summary>
     public ReadOnlyMemory<Vector4> TableRows => (Points.IsEmpty ? Blocks : Points);
+
+    // A dispatch window keeps the original grid coordinates. Explicit point and block rows are uploaded only where
+    // the window reads them; for a block window, the grid offset is relative to its first uploaded block.
+    internal SdfMeshBakeRequest SampleWindow(int first, int count) {
+        if (!Points.IsEmpty) { return this with { Points = Points.Slice(first, count), Dims = (count, 1, 1) }; }
+        if (Blocks.IsEmpty) { return this with { Window = (first, count) }; }
+
+        var depth = BlockDepth;
+        var samplesPerBlock = Dims.X * Dims.Y * depth;
+        var firstBlock = first / samplesPerBlock;
+        var blocks = ((first + count - 1) / samplesPerBlock) - firstBlock + 1;
+        return this with {
+            Blocks = Blocks.Slice(firstBlock, blocks),
+            Dims = (Dims.X, Dims.Y, blocks * depth),
+            Window = (first % samplesPerBlock, count),
+        };
+    }
 
     // Which block a block slab's local sample lies in and where within it.
     internal (int Block, int X, int Y, int Z) BlockSample(int local) {
@@ -166,16 +188,8 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
     public int SampledHandles { get; init; }
     /// <summary>Gets the byte length of the packed output of every lattice.</summary>
     public int OutputBytes => Lattices.Sum(static lattice => lattice.OutputBytes);
-    /// <summary>Gets the work the batch's lattices make (<see cref="SdfMeshBakeRequest.Taps"/>), the unit the bake's GPU
-    /// time is measured in.</summary>
-    public long Taps {
-        get {
-            var taps = 0L;
-
-            foreach (var lattice in Lattices) { taps += lattice.Taps; }
-            return taps;
-        }
-    }
+    internal long GpuWork { get; init; }
+    internal long SplitSampleWork { get; init; }
     /// <summary>Gets the words of the batch's sampled table (<see cref="WriteSampledDirectory"/>), at least one.</summary>
     public int SampledWords {
         get {
@@ -330,17 +344,10 @@ public enum SdfMeshBakeTicket {
 /// </summary>
 public sealed partial class SdfMeshPathBake {
     /// <summary>The field evaluations one lattice makes at most: long lattices and point runs are cut into chunks of this
-    /// many evaluations (a gradient sample counts five), a few milliseconds of a current desktop GPU
-    /// (<see cref="NanosecondsPerTap"/>). No lattice's spacing or extent reads it, so the meshes do not depend on it.</summary>
+    /// many evaluations. The GPU may dispatch a lattice in smaller windows.</summary>
     public const int LatticeTaps = 1_000_000;
-    /// <summary>The field evaluations one batch (<see cref="TryTake(SdfProgram?, out SdfMeshBakeBatch?, long)"/>) makes at most, past its first lattice, whatever
-    /// its allowance: what a held frame's own batch takes, which queues no frame behind it. A budgeted batch is cut to
-    /// the frame allowance at the bake's measured rate (<see cref="SdfMeshBakeGpuWork"/>), within this.</summary>
+    /// <summary>The field evaluations in an offline batch, past its first lattice.</summary>
     public const int BatchTaps = (8 * LatticeTaps);
-    /// <summary>The GPU time one field evaluation is estimated to take, in nanoseconds, on a current desktop GPU (the
-    /// debug world's cold bake measures about four on an RTX 4070): what the background GPU work charges a batch before
-    /// its timestamps measure it, and on a queue without timestamps.</summary>
-    public const double NanosecondsPerTap = 4.0;
     /// <summary>The frame, in seconds, a per-frame budget is sized for (<see cref="FrameShares"/>): a 60 Hz frame.</summary>
     public const double ReferenceFrameSeconds = (1.0 / 60.0);
     /// <summary>The most reference frames' shares one frame takes, however long it is.</summary>
@@ -1082,39 +1089,35 @@ public sealed partial class SdfMeshPathBake {
     /// not depend on it.</param>
     /// <returns><see langword="true"/> when the bake takes a lattice.</returns>
     public bool TryTake(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostTaps = BatchTaps) =>
-        TryTake(batch: out batch, field: field, firstFits: false, heldTaps: out _, mostTaps: mostTaps);
-    /// <summary>Takes the lattices of one dispatch as <see cref="TryTake(SdfProgram?, out SdfMeshBakeBatch?, long)"/>
-    /// does, optionally holding its first lattice to <paramref name="mostTaps"/> too.</summary>
-    /// <param name="field">The program whose field the dispatch samples: the tables' uploaded program.</param>
-    /// <param name="batch">The lattices to dispatch and the group each answers.</param>
-    /// <param name="mostTaps">The field evaluations the batch makes at most past its first lattice, and, when
-    /// <paramref name="firstFits"/>, including it; held to <see cref="BatchTaps"/>.</param>
-    /// <param name="firstFits">Whether the first lattice is held to <paramref name="mostTaps"/> too, so a batch past it
-    /// is not taken at all: for background work queued behind other jobs ahead of a frame
-    /// (<see cref="SdfGpuWorkAllowance.Queued"/>), which waits for them rather than overrun the frame's deadline.</param>
-    /// <param name="heldTaps">The evaluations of the first lattice <paramref name="firstFits"/> held back, which the
-    /// next take waits for room for; zero when none was.</param>
-    /// <returns><see langword="true"/> when the bake takes a lattice.</returns>
-    public bool TryTake(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostTaps, bool firstFits, out long heldTaps) =>
-        TryTake(batch: out batch, field: field, firstFits: firstFits, heldTaps: out heldTaps, mostTaps: mostTaps, owedOnly: false);
-    /// <summary>Takes the lattices of one dispatch as
-    /// <see cref="TryTake(SdfProgram?, out SdfMeshBakeBatch?, long, bool, out long)"/> does, from the groups that owe the
-    /// frame alone (<see cref="OwedGroups"/>), under the allowance of the work the frame owes
-    /// (<see cref="SdfGpuWorkBudget.OwedAllowance"/>). A field slice is never owed.</summary>
-    /// <param name="field">The program whose field the dispatch samples: the tables' uploaded program.</param>
-    /// <param name="batch">The lattices to dispatch and the group each answers.</param>
-    /// <param name="mostTaps">The field evaluations the batch makes at most, as the other take reads it.</param>
-    /// <param name="firstFits">Whether the first lattice is held to <paramref name="mostTaps"/> too.</param>
-    /// <param name="heldTaps">The evaluations of the first lattice <paramref name="firstFits"/> held back; zero when none
-    /// was.</param>
-    /// <returns><see langword="true"/> when the bake takes a lattice.</returns>
-    public bool TryTakeOwed(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostTaps, bool firstFits, out long heldTaps) {
-        if (OwedGroups == 0) {
+        TryTake(field, out batch, new TakeLimit(Math.Clamp(mostTaps, 1L, BatchTaps)), owedOnly: false, out _);
+
+    // GPU takes price a dispatch in instruction work. A first lattice past the allowance is taken alone, with
+    // SplitSampleWork set so the client can dispatch windows of it under this and later allowances.
+    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, out long heldWork) {
+        if (owedOnly && OwedGroups == 0) {
             batch = null;
-            heldTaps = 0L;
+            heldWork = 0L;
             return false;
         }
-        return TryTake(batch: out batch, field: field, firstFits: firstFits, heldTaps: out heldTaps, mostTaps: mostTaps, owedOnly: true);
+        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit), owedOnly, out heldWork);
+    }
+
+    // Allow for the interpreter's per-sample setup even on an empty span. The prior prices these units at 4 ns.
+    internal const int SampleSetupWork = 16;
+
+    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true) {
+        public long PerSample(in SdfMeshBakeRequest request, int instructions) => Gpu
+            ? ((long)SampleSetupWork + instructions) * request.GpuTapsPerSample
+            : request.TapsPerSample;
+
+        public bool Admits(long used, long work, long perSample, out long held) {
+            held = 0L;
+            if (used + work <= Most) { return true; }
+            if (used != 0 || !CanSplit) { return false; }
+            if (!Queued || perSample <= Most) { return true; }
+            held = perSample;
+            return false;
+        }
     }
     /// <summary>Gets how many groups owed the frame as of the latest prepared frame: an arrival's work, which a boot, a
     /// world reached through a portal and a form edit start with: a group still bringing its first mesh with nothing of
@@ -1140,10 +1143,23 @@ public sealed partial class SdfMeshPathBake {
     private static bool OwesFrame(Group group) => (!group.Done && !group.Retired && (group.Leader is null) && (group.Joined is null) &&
         ((group.Shown is null) || group.FirstDetail || (group.InView && (group.Replaces is { } drawn) && ((drawn.Tier - group.Tier) >= SdfMeshTier.OwedRungs))));
 
-    private bool TryTake(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostTaps, bool firstFits, out long heldTaps, bool owedOnly) {
+    // A partly sampled lattice keeps its original field and ticket until the whole answer is available.
+    internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, out bool owed) {
+        using (EnterFrameGate(site: BakeGate.Take)) {
+            owed = false;
+            if (!ReferenceEquals(field, m_program)) { return false; }
+            if (batch.Tickets[0] is Group group) {
+                owed = OwesFrame(group) && !Dormant(group);
+                return !group.Retired;
+            }
+            var slice = (SliceTicket)batch.Tickets[0];
+            return ReferenceEquals(slice.Slice, m_slice) && slice.Generation == slice.Slice.Generation;
+        }
+    }
+
+    private bool TryTake(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork) {
         batch = null;
-        heldTaps = 0L;
-        mostTaps = Math.Clamp(value: mostTaps, min: (firstFits ? 0L : 1L), max: BatchTaps);
+        heldWork = 0L;
         // Room the account gave back since a worker last ran the refinement queue's door (a residency's tables let go, the
         // caches trimmed) starts its head here, off the gate, and so does a forced allowance the take passed on.
         Refinement.Start();
@@ -1151,15 +1167,15 @@ public sealed partial class SdfMeshPathBake {
         var forcedPassed = false;
 
         try {
-            return TakeUnderGate(field: field, batch: out batch, mostTaps: mostTaps, firstFits: firstFits, heldTaps: out heldTaps, owedOnly: owedOnly, forcedPassed: ref forcedPassed);
+            return TakeUnderGate(field, out batch, limit, owedOnly, out heldWork, ref forcedPassed);
         } finally {
             if (forcedPassed) { Refinement.Start(); }
         }
     }
     // The take under the bake's gate; `forcedPassed` says whether it passed the forced allowance on.
-    private bool TakeUnderGate(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostTaps, bool firstFits, out long heldTaps, bool owedOnly, ref bool forcedPassed) {
+    private bool TakeUnderGate(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork, ref bool forcedPassed) {
         batch = null;
-        heldTaps = 0L;
+        heldWork = 0L;
         using (EnterFrameGate(site: BakeGate.Take)) {
             if ((field is null) || !ReferenceEquals(objA: field, objB: m_program)) { return false; }
             // Work that finishes from here on offers the next take.
@@ -1178,7 +1194,8 @@ public sealed partial class SdfMeshPathBake {
             m_takenKeys.Clear();
             m_takenSampled.Clear();
             var samples = 0;
-            var taps = 0;
+            var work = 0L;
+            var splitSampleWork = 0L;
             // The readback bytes the batch's lattices take, granted with the batch (SdfMeshPathBake.Readback).
             var readback = 0L;
             var from = DoneThrough();
@@ -1191,9 +1208,10 @@ public sealed partial class SdfMeshPathBake {
             // A slice's lattices come first, within the same batch, so a long bake never holds a diagnostic back; it owes
             // the frame no hole, so an owed take leaves it to the next.
             while (!owedOnly && (m_slice is { } slice) && (lattices.Count < SdfWorldPackage.MeshBakeBatch)) {
-                if (slice.Take(instances: (m_program?.Instances.Count ?? 0), ticket: out var lattice, worldSelector: SdfMeshBakeGroup.WorldSelector) is not { } next) { break; }
-                if (((lattices.Count > 0) || firstFits) && (((taps + next.Taps) > mostTaps) || ((samples + next.Samples) > SdfWorldPackage.MeshBakeMaxSamples))) {
-                    if (lattices.Count == 0) { heldTaps = next.Taps; }
+                if (slice.Take(instances: field.Instances.Count, ticket: out var lattice, worldSelector: SdfMeshBakeGroup.WorldSelector) is not { } next) { break; }
+                var perSample = limit.PerSample(in next, next.Selector == SdfMeshBakeGroup.WorldSelector ? field.WorldInstructionCount : field.ActiveInstanceInstructionCount);
+                var nextWork = perSample * next.Samples;
+                if (!limit.Admits(work, nextWork, perSample, out heldWork) || samples + next.Samples > SdfWorldPackage.MeshBakeMaxSamples) {
                     slice.Return(ticket: lattice);
                     break;
                 }
@@ -1202,7 +1220,8 @@ public sealed partial class SdfMeshPathBake {
                     break;
                 }
                 samples += next.Samples;
-                taps += next.Taps;
+                work += nextWork;
+                if (limit.Gpu && nextWork > limit.Most) { splitSampleWork = perSample; }
                 readback += next.OutputBytes;
                 lattices.Add(item: next);
                 tickets.Add(item: new SliceTicket(Generation: slice.Generation, Lattice: lattice, Slice: slice));
@@ -1273,10 +1292,12 @@ public sealed partial class SdfMeshPathBake {
                 }
                 // Only sampled values consume the fixed readback budget. Saved poses follow the sample points
                 // in a growable input table; charging them here strands a full 65-cubed lattice forever.
-                // A batch's first lattice is taken unless it must fit too, and no lattice holds more than LatticeTaps.
-                if (((lattices.Count > 0) || firstFits) && ((taps + next.Taps) > mostTaps)) {
-                    if (lattices.Count == 0) { heldTaps = next.Taps; }
+                var perSample = limit.PerSample(in next, group.FieldInstructions);
+                var nextWork = perSample * next.Samples;
+                if (!limit.Admits(work, nextWork, perSample, out var held)) {
+                    heldWork = held == 0 ? heldWork : held;
                     stop = 1;
+                    if (work == 0 && !limit.CanSplit) { continue; }
                     break;
                 }
                 // A lattice whose answer the readback has no room left for, under ReadbackBytes or in the account, waits
@@ -1345,7 +1366,8 @@ public sealed partial class SdfMeshPathBake {
                 group.InFlight = true;
                 group.TakenSamples += next.Samples;
                 samples += next.Samples;
-                taps += next.Taps;
+                work += nextWork;
+                if (limit.Gpu && nextWork > limit.Most) { splitSampleWork = perSample; }
                 readback += next.OutputBytes;
                 lattices.Add(item: next);
                 tickets.Add(item: group);
@@ -1381,7 +1403,9 @@ public sealed partial class SdfMeshPathBake {
                 Poses = [.. m_takenPoses],
                 Keeps = [.. m_takenKeys],
                 Sampled = sampled,
-                SampledHandles = (m_program?.SampledFields.Count ?? 0),
+                SampledHandles = field.SampledFields.Count,
+                GpuWork = limit.Gpu ? work : 0L,
+                SplitSampleWork = splitSampleWork,
             };
             m_accounts.Batches++;
             Library.Cache.Add(amount: batch.Lattices.Length, kind: SdfMeshCache.Dispatches);

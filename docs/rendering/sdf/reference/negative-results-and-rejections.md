@@ -38,8 +38,8 @@ No shading view performs per-pixel field marching; only the field views' debug
 pass evaluates the field per pixel. That does not reject region-local
 pruning for CPU surface queries or baking: those still pay to evaluate the
 field. Their pruning must preserve exact fixed-point answers and certified
-bounds. `SdfMeshPathBake.BatchTaps` and the background work's GPU share budget bake work; they do not make each
-field evaluation cheap.
+bounds. Use the [background work counters](../handbook/frame-rendering.md#what-each-pass-costs)
+to measure the cost of field evaluation during a bake.
 
 ## Coverage rasterizers as geometry
 

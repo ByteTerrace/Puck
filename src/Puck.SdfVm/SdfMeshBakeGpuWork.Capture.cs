@@ -173,8 +173,6 @@ internal sealed partial class SdfMeshBakeGpuWork {
                 handler: $"captured '{capture.Path}': lattices={batch.Lattices.Length} answered={answered} samples={batch.Samples} groups={capture.Groups} bytes={new FileInfo(fileName: capture.Path).Length}"));
         } catch (Exception exception) {
             m_captureArm?.Finish(outcome: $"capture to '{capture.Path}' failed: {exception.GetType().Name}: {exception.Message}");
-        } finally {
-            capture.Dispose();
         }
     }
 }

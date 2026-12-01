@@ -477,13 +477,9 @@ waits on round trips.
   CPU: about twenty round trips. A quiet cold bake has medians of 60.6 s on
   Direct3D 12 and 64.7 s on Vulkan with about 4 s of GPU work in a busy span
   of 68 s.
-- *Constants that remain fixed.* Every client now cuts its budgeted jobs to
-  the live frame allowance (steps 1 and 2 below). Mesh uploads still run at
-  one byte rate (`SdfGpuWork.UploadBytesPerSecond`) that assumes a 60 Hz
-  display, and a bake lattice, at most `SdfMeshPathBake.LatticeTaps`
-  evaluations (about 4 ms at the bake's prior rate), is never split, so a
-  batch whose first lattice is costlier than a small allowance still runs
-  long; `world.residency`'s `over-allowance` counts those jobs.
+- *Constants that remain fixed.* Mesh uploads run at one byte rate
+  (`SdfGpuWork.UploadBytesPerSecond`) that assumes a 60 Hz display. Clients
+  size budgeted GPU jobs to the live frame allowance.
 
 **Why the headroom rule comes first.** Raising the share or the slot count does
 nothing while the work waits on round trips. Shipped systems hold update cost
@@ -554,14 +550,10 @@ Six steps run in order:
      the reading on the benchmark route is owed. Admitting jobs against the
      deadline bounds what background work can cost a frame; it does not make
      the promise hold when the frame is over for long.
-2. **Cut bake jobs to the live frame allowance.** Built: a budgeted batch's
-   evaluations past its first lattice are cut to the allowance at the bake's
-   measured rate (`SdfMeshBakeGpuWork`), which follows the mean
-   (`SdfGpuWorkRate`'s `rise`), since a batch mixes groups whose evaluations
-   differ in cost and a rate that rose to the costliest batch at once shrank
-   every batch after it. A held frame's batch takes up to
-   `SdfMeshPathBake.BatchTaps`. Still open: a lattice is never split, and the
-   cold bake in play needs measuring against the bar
+2. **Cut bake jobs to the live frame allowance.** The bake prices samples by
+   the selected field's instruction spans and partitions oversized lattices
+   into consecutive dispatch windows. See [what each pass costs](../rendering/sdf/handbook/frame-rendering.md#what-each-pass-costs).
+   The cold bake in play still needs measuring against the bar
    ([bake proportional to change](open-items.md#bake-proportional-to-change)).
 3. **Finish multi-job probe pipelining and per-frame grants.** Built: multiple
    probe jobs in flight with one commit per batch (`SdfMeshProbeGpuWork.Run`,

@@ -50,7 +50,8 @@ void sdfBakeSample(uint sample, uint count) {
     uint first = originRow.w;
     uint4 dims = passGroup.meshBakeLattices[rowBase + 2u];
     uint local = sample - first;
-    if (local >= dims.x * dims.y * dims.z) { return; }
+    uint samples = dims.z;
+    if (local >= samples) { return; }
 
     // Mode 3 is a points lattice that measures gradients: the gradient kernel's alone.
     uint mode = dims.w & 3u;
@@ -61,6 +62,8 @@ void sdfBakeSample(uint sample, uint count) {
 #endif
 
     uint4 cellRow = passGroup.meshBakeLattices[rowBase + 1u];
+    uint4 glyphs = passGroup.meshBakeLattices[rowBase + 4u];
+    uint gridSample = local + (glyphs.z >> 1u);
     float3 cell = asfloat(cellRow.xyz);
     float3 position;
     if (mode >= 2u) {
@@ -70,26 +73,25 @@ void sdfBakeSample(uint sample, uint count) {
         // the point table (from the lattice's first sample) at its low corner on the final lattice's grid.
         uint depth = (dims.w & 0xFFFFu) >> 2u;
         uint perBlock = dims.x * dims.y * depth;
-        uint block = local / perBlock;
-        uint within = local - block * perBlock;
+        uint block = gridSample / perBlock;
+        uint within = gridSample - block * perBlock;
         float3 corner = sdfMeshBakePoints[first + block].xyz;
         uint3 grid = uint3(within % dims.x, (within / dims.x) % dims.y, within / (dims.x * dims.y));
         position = origin + (corner + float3(grid)) * cell;
     } else {
         // A slab shares the final lattice's origin. Its packed first plane places it on that grid.
         uint plane = (dims.w & 0xFFFFu) >> 2u;
-        uint3 grid = uint3(local % dims.x, (local / dims.x) % dims.y, local / (dims.x * dims.y) + plane);
+        uint3 grid = uint3(gridSample % dims.x, (gridSample / dims.x) % dims.y, gridSample / (dims.x * dims.y) + plane);
         position = origin + float3(grid) * cell;
     }
 
     uint4 poses = passGroup.meshBakeLattices[rowBase + 3u];
-    uint4 glyphs = passGroup.meshBakeLattices[rowBase + 4u];
     sdfGlyphCell = asfloat(glyphs.x);
     sdfGlyphStroke = asfloat(glyphs.y);
     sdfBakePoseBase = poses.x;
     sdfBakePoseFirst = poses.y;
     sdfBakePoseCount = poses.z;
-    sdfBakeLivePoses = ((glyphs.z & 0x7FFFFFFFu) != 0u);
+    sdfBakeLivePoses = ((glyphs.z & 1u) != 0u);
     // Only the world selector samples segments outside every instance.
     sdfMapOmitWorldSegments = (cellRow.w != 0x80000000u);
 
@@ -104,7 +106,6 @@ void sdfBakeSample(uint sample, uint count) {
     uint maskBase = worldInstanceMaskBase(lattice);
     uint outputMode = glyphs.w & 3u;
     uint outputBase = glyphs.w >> 2u;
-    uint samples = dims.x * dims.y * dims.z;
     uint word = outputBase + local;
     sdfProgramLayout = sdfLoadProgramLayout();
 #ifdef SDF_FIELD_DUAL
