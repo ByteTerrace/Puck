@@ -65,7 +65,9 @@ public sealed class SdfFrameBlockLawTests {
     private static readonly string[] ZeroValues = [ShaderFrameInterface.Extent, SdfWorldPackage.ViewBase, SdfWorldPackage.PreviousView,
         // This fixture reads neither clock, lanes nor edges; the targeted read-flag law covers their nonzero cases.
         SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.InkEdges,
-        SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
+        SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
+        // The fixture's view carries no clip, and keeps no trail, which the recorder's temporal values carry.
+        SdfWorldPackage.ViewClip, SdfWorldPackage.HistoryTrail,
         // The bins pass alone reads the widths, and its recorder writes them from the frame's plan just before it dispatches
         // (SdfFrameBlock.WriteShadeBins).
         SdfWorldPackage.ShadeBinWidths,

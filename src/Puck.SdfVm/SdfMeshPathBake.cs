@@ -1143,11 +1143,12 @@ public sealed partial class SdfMeshPathBake {
     private static bool OwesFrame(Group group) => (!group.Done && !group.Retired && (group.Leader is null) && (group.Joined is null) &&
         ((group.Shown is null) || group.FirstDetail || (group.InView && (group.Replaces is { } drawn) && ((drawn.Tier - group.Tier) >= SdfMeshTier.OwedRungs))));
 
-    // A partly sampled lattice keeps its original field and ticket until the whole answer is available.
+    // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
+    // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
     internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, out bool owed) {
         using (EnterFrameGate(site: BakeGate.Take)) {
             owed = false;
-            if (!ReferenceEquals(field, m_program)) { return false; }
+            if (!field.SharesField(other: m_program)) { return false; }
             if (batch.Tickets[0] is Group group) {
                 owed = OwesFrame(group) && !Dormant(group);
                 return !group.Retired;
@@ -1490,9 +1491,14 @@ public sealed partial class SdfMeshPathBake {
         // A batch abandoned before its samples were copied gives back the readback bytes its take granted it; a copy
         // already made gives them back itself when it is freed.
         ReleaseReadback(bytes: batch.TakeReadback());
+
+        var returned = false;
+
         using (EnterGate(site: BakeGate.Ticket)) {
-            for (var index = 0; (index < batch.Tickets.Length); index++) { _ = MoveTicket(batch: batch, index: index, to: SdfMeshBakeTicket.Returned, sampled: sampled); }
+            for (var index = 0; (index < batch.Tickets.Length); index++) { returned |= MoveTicket(batch: batch, index: index, to: SdfMeshBakeTicket.Returned, sampled: sampled); }
         }
+        // A returned lattice is offered again, which a background service resting since it was taken learns only here.
+        if (returned) { Offer(); }
     }
     /// <summary>Answers a dispatched batch with the samples its readback copied, each lattice its own slice: each group's
     /// lattice is decoded on the calling thread and answered on the bake's workers. A lattice answered or returned already
@@ -1657,7 +1663,7 @@ public sealed partial class SdfMeshPathBake {
     // lattice, and a points lattice answers its stage. Each handler works on the group's own storage outside the gate,
     // where only the group's one running job reads it, and takes the gate only to publish the group's next step.
     private void AnswerGroup(Group group, in SdfMeshBakeRequest request, Answer answer) {
-        var answered = Stopwatch.GetTimestamp();
+        var answered = SdfMeshBakeReport.StageStart.Now();
         var values = answer.Values;
         var materials = answer.Materials;
 
@@ -2618,7 +2624,7 @@ public sealed partial class SdfMeshPathBake {
     // refused, and narrows the group's reservation to what it now holds: the trials of the choice are gone, and the
     // refinement's door reserves the rest. On the worker that answered the last slab, off the gate.
     private void PlanRefinement(Group group, FinalLattice final) {
-        var started = Stopwatch.GetTimestamp();
+        var started = SdfMeshBakeReport.StageStart.Now();
 
         try {
             var lattice = final.Lattice;
@@ -2655,7 +2661,7 @@ public sealed partial class SdfMeshPathBake {
         var final = refinement.Final;
         ReadOnlyMemory<Vector4> points = default;
         var refusal = final.PlanRefusal;
-        var started = Stopwatch.GetTimestamp();
+        var started = SdfMeshBakeReport.StageStart.Now();
 
         if (refusal is null) {
             try {
@@ -2814,7 +2820,7 @@ public sealed partial class SdfMeshPathBake {
     }
     private void ChooseCrossings(Group group, FinalLattice final) {
         var refined = (final.Stage == FinalStage.Refinement);
-        var started = Stopwatch.GetTimestamp();
+        var started = SdfMeshBakeReport.StageStart.Now();
         var points = ChooseCrossingPoints(final: final);
 
         Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: final.Sampled!.Refinement, Measured: final.Sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Crossings);
@@ -2846,7 +2852,7 @@ public sealed partial class SdfMeshPathBake {
         group.DiagnosticCell = lattice.ContourCell;
         RefinementObserver?.Invoke(arg1: group.Selector, arg2: lattice.RefinementMap());
         SdfContour? contour = null;
-        var started = Stopwatch.GetTimestamp();
+        var started = SdfMeshBakeReport.StageStart.Now();
 
         try {
             contour = lattice.Contour(products: group.ContourProducts);
@@ -3006,7 +3012,7 @@ public sealed partial class SdfMeshPathBake {
     // Splits a group's contour at its creases, then queues the first round of points its materials are sampled at
     // (SdfMeshMaterialCut).
     private void Split(Group group) {
-        var started = Stopwatch.GetTimestamp();
+        var started = SdfMeshBakeReport.StageStart.Now();
 
         var contour = group.Contour!.Finished(allocator: group.Allocator, cell: group.DiagnosticCell, workspace: group.Memory);
         // A group every point of whose field reads its one material samples none: its cut meshes every quad in it.
@@ -3156,7 +3162,7 @@ public sealed partial class SdfMeshPathBake {
     // Hands a round's materials to the group's cut, then queues its next round, or meshes the group once none is left.
     private void Advance(Group group) {
         var cut = group.Cut!;
-        var started = Stopwatch.GetTimestamp();
+        var started = SdfMeshBakeReport.StageStart.Now();
 
         cut.Answer(materials: RoundMaterials(group: group));
         group.PointDecided.Resize(length: 0, clear: false, preserve: false);
@@ -3169,7 +3175,7 @@ public sealed partial class SdfMeshPathBake {
     // Builds a group's mesh from its contour, cut along its material boundaries.
     private void Build(Group group) {
         SdfMesh? mesh = null;
-        var started = Stopwatch.GetTimestamp();
+        var started = SdfMeshBakeReport.StageStart.Now();
 
         try {
             mesh = group.Cut!.Build(products: group.MeshProducts);
@@ -3209,7 +3215,7 @@ public sealed partial class SdfMeshPathBake {
 
         if (mesh is not null) {
             var contoured = mesh.TriangleCount;
-            var started = Stopwatch.GetTimestamp();
+            var started = SdfMeshBakeReport.StageStart.Now();
 
             mesh = SimplificationStage.Run(mesh, group.Dynamic, group.Glass, group.Instances, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly);
             merged = (contoured - mesh.TriangleCount);
@@ -3225,7 +3231,7 @@ public sealed partial class SdfMeshPathBake {
     // until the group can reserve them again (ResumeParked), and is published then: the group never fails for it.
     private void PublishMesh(Group group, SdfMesh? mesh, int merged) {
         if (mesh is not null) {
-            var started = Stopwatch.GetTimestamp();
+            var started = SdfMeshBakeReport.StageStart.Now();
             var baked = mesh;
 
             _ = group.Memory.TryReserve(peak: group.Memory.Bytes);

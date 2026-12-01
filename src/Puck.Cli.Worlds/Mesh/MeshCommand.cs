@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 
-using Puck.Cli.Host;
+using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance.Baking;

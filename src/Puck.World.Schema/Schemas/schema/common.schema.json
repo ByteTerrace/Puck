@@ -4693,7 +4693,7 @@
       "title": "WorldCameraProgramOpClearance"
     },
     "WorldCameraProgramOpCut": {
-      "description": "Cuts the view just past the Surface-th surface its centre ray crosses: the seat walks the ray from the eye through the static geometry it holds and moves the near plane to the far side of that surface plus Skin, so every wall before it is seen through and the geometry beyond draws as usual. The cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it takes another wall only when its wall leaves the line (no crossing within Hold of where the wall stood) or the surface number changes, and every such change eases on the program\u0027s Dynamics. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat\u0027s camera (its chase rig, a camera mode\u0027s program, or a held framing\u0027s). Every parameter is a literal or a state.\u003Crow\u003E[.\u003Ckey\u003E] binding. Distances are metres.",
+      "description": "Cuts the view just past the Surface-th surface its centre ray crosses: the seat walks the ray from the eye through the static geometry it holds and clears a volume about the line of sight, from the eye to the far side of that surface plus Skin, Radius wide at the eye and widening by Spread a metre, so every wall before it is seen through where it crosses the line of sight while the ground beside the line and everything outside the volume draws as usual. The cut holds the wall it focuses while the ray still crosses that wall, so running and turning keep it steady: it takes another wall only when its wall leaves the line (no crossing within Hold of where the wall stood) or the surface number changes, and every such change eases on the program\u0027s Dynamics. With fewer surfaces on the line than asked for, it cuts past the last one; with none, or a surface number below one, it cuts nothing. The geometry seen through is the static field the client holds; what stands behind a wall draws only as the authority discloses it. At most one per program; read by a seat\u0027s camera (its chase rig, a camera mode\u0027s program, or a held framing\u0027s). Every parameter is a literal or a state.\u003Crow\u003E[.\u003Ckey\u003E] binding. Distances are metres.",
       "properties": {
         "$type": {
           "const": "cut"
@@ -4704,7 +4704,7 @@
         },
         "skin": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "How far past the surface\u0027s far side the near plane lies, so the surface\u0027s own back is not drawn edge-on."
+          "description": "How far past the surface\u0027s far side the cleared volume reaches, so the surface\u0027s own back is not drawn edge-on."
         },
         "reach": {
           "$ref": "#/$defs/BindableScalar",
@@ -4713,6 +4713,14 @@
         "hold": {
           "$ref": "#/$defs/BindableScalar",
           "description": "How far the focused wall\u0027s far side may move along the ray between two frames, past what the eye\u0027s own travel explains, and still be the same wall."
+        },
+        "radius": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "The cleared volume\u0027s radius about the line of sight at the eye, in metres."
+        },
+        "spread": {
+          "$ref": "#/$defs/BindableScalar",
+          "description": "The radius the cleared volume gains a metre along the line of sight: zero clears a cylinder, and with a zero Radius a positive spread clears a cone whose circle on the screen holds its size at every depth."
         },
         "leadFieldOfView": {
           "$ref": "#/$defs/BindableScalar",
@@ -4731,7 +4739,9 @@
         "surface",
         "skin",
         "reach",
-        "hold"
+        "hold",
+        "radius",
+        "spread"
       ],
       "additionalProperties": false,
       "title": "WorldCameraProgramOpCut"
@@ -4798,12 +4808,49 @@
       "enum": [
         "Kept",
         "None",
+        "Trail",
         null
       ],
       "title": "WorldCameraHistory",
       "x-enumDescriptions": {
         "Kept": "The view keeps its temporal history: it jitters and resolves its samples over frames, and a pixel a cut uncovers starts its history afresh, because every history read is validated against the surface the pixel shows now.",
-        "None": "The view keeps no temporal history while the program frames it: it renders its view\u0027s non-temporal passes, with no jitter, resolve history, stationary window, reflection reuse or probe reuse, so nothing is computed and discarded. Entering and leaving the program changes the view\u0027s pass graph."
+        "None": "The view keeps no temporal history while the program frames it: it renders its view\u0027s non-temporal passes, with no jitter, resolve history, stationary window, reflection reuse or probe reuse, so nothing is computed and discarded. Entering and leaving the program changes the view\u0027s pass graph.",
+        "Trail": "The view keeps its temporal history, and a pixel that uncovers another surface (one a cut clears, or one a moving body leaves) keeps a share of the colour that stood there and fades it as the program\u0027s Trail says, a deliberate look, where Kept shows the uncovered surface at once."
+      }
+    },
+    "WorldCameraTrail": {
+      "description": "The trail a program that keeps Trail leaves.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "strength": {
+          "description": "The share, from zero to one, of the colour that stood at a pixel the pixel keeps when it uncovers another surface.",
+          "type": "number"
+        },
+        "halfLife": {
+          "description": "The seconds in which that share halves.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "strength",
+        "halfLife"
+      ],
+      "additionalProperties": false,
+      "title": "WorldCameraTrail"
+    },
+    "SdfShadeOverride": {
+      "enum": [
+        "Wrap",
+        "Replace",
+        null
+      ],
+      "title": "SdfShadeOverride",
+      "x-enumDescriptions": {
+        "Wrap": "The surface\u0027s own program runs under the laid program (Over): each output the laid program writes replaces the same output of the surface\u0027s, and its surface phase reads what the surface\u0027s wrote as its material, so a surface keeps its pattern and takes the laid light, composition or ink.",
+        "Replace": "The laid program alone shades every surface, over each material\u0027s own values, whatever program the material names."
       }
     },
     "WorldAnchorNonNullable": {
@@ -14512,6 +14559,21 @@
         "history": {
           "$ref": "#/$defs/WorldCameraHistory",
           "description": "What temporal history the view keeps while this program frames it; absent keeps the view\u0027s own (Kept).",
+          "default": null
+        },
+        "trail": {
+          "$ref": "#/$defs/WorldCameraTrail",
+          "description": "The trail the view leaves while this program frames it with Trail; absent, the view leaves none and keeps its history as Kept does.",
+          "default": null
+        },
+        "shade": {
+          "$ref": "#/$defs/ShadeReference",
+          "description": "The shade program every surface the view shows wears while this program frames it (a see-through look, a debug view, a photo mode\u0027s grade); absent, each surface wears its own material\u0027s.",
+          "default": null
+        },
+        "shadeMode": {
+          "$ref": "#/$defs/SdfShadeOverride",
+          "description": "How Shade meets each material\u0027s own program: laid over it (the default, Wrap), or replacing it.",
           "default": null
         }
       },

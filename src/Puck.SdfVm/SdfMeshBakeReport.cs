@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;
@@ -19,10 +20,10 @@ internal static class SdfMeshBakeReport {
     /// <summary>The first groups a start line names.</summary>
     public const int NamedMost = 8;
 
-    /// <summary>The thread seconds past which one group's stage is reported as slow.</summary>
+    /// <summary>The elapsed seconds past which one group's stage is reported as slow.</summary>
     private const double SlowStageSeconds = 2.0;
 
-    /// <summary>The bake's CPU stages, whose summed thread time the done line reports.</summary>
+    /// <summary>The bake's CPU stages, whose summed wall time and thread work the done line reports.</summary>
     public enum Stage {
         Answer,
         Prepare,
@@ -86,6 +87,15 @@ internal static class SdfMeshBakeReport {
     /// <param name="Mesh">The mesh it drew, or <see langword="null"/>.</param>
     /// <param name="Outcome">Why it holds no mesh, when it does not.</param>
     public readonly record struct Finished(int Selector, SdfMesh? Mesh, string? Outcome);
+    /// <summary>Where one stage began on its thread: the wall clock and the thread's CPU time
+    /// (<see cref="ThreadCycles"/>), which <see cref="Accounts.Add"/> subtracts from the stage's end.</summary>
+    /// <param name="Wall">The <see cref="Stopwatch"/> timestamp.</param>
+    /// <param name="Cpu">The thread's CPU time so far, or null when unavailable.</param>
+    public readonly record struct StageStart(long Wall, TimeSpan? Cpu) {
+        /// <summary>Returns where a stage beginning now on the calling thread begins.</summary>
+        /// <returns>The start.</returns>
+        public static StageStart Now() => new(Wall: Stopwatch.GetTimestamp(), Cpu: ThreadCycles.CpuTime());
+    }
     /// <summary>The counters the done line reports. A bake clears them as a new bake starts; the threads that count
     /// into them each own a field, or add through <see cref="Interlocked"/> (the stage ticks).</summary>
     public sealed class Accounts {
@@ -93,8 +103,11 @@ internal static class SdfMeshBakeReport {
         /// lattice's fine samples, crossing rounds and gradients, the field check's vertices, material points and skin
         /// points.</summary>
         public readonly long[] KindSamples = new long[8];
-        /// <summary>Stopwatch ticks each stage spent, summed over the threads that ran it.</summary>
+        /// <summary>Stopwatch ticks each stage spent, summed over the threads that ran it: its wall time, waits and
+        /// preemption included.</summary>
         public readonly long[] StageTicks = new long[Enum.GetValues<Stage>().Length];
+        private readonly long[] m_stageCpuTicks = new long[Enum.GetValues<Stage>().Length];
+        private readonly bool[] m_stageCpuUnavailable = new bool[Enum.GetValues<Stage>().Length];
         /// <summary>Each gate site's entries, the Stopwatch ticks it waited for the gate and held it, and its longest
         /// hold; written under the gate.</summary>
         public readonly long[] GateEntries = new long[GateSites];
@@ -182,6 +195,8 @@ internal static class SdfMeshBakeReport {
         /// <summary>Clears every counter for a new bake.</summary>
         public void Clear() {
             Array.Clear(array: StageTicks);
+            Array.Clear(array: m_stageCpuTicks);
+            Array.Clear(array: m_stageCpuUnavailable);
             Array.Clear(array: KindSamples);
             Takes = IdleTakes = Batches = StopTaps = StopSamples = StopBatch = StopDrained = StopReadback = 0;
             ReadbackWaits = RefinementWaits = CopyWaits = Readmissions = 0;
@@ -229,14 +244,22 @@ internal static class SdfMeshBakeReport {
             FrameGateWaitMax = Math.Max(val1: FrameGateWaitMax, val2: waited);
             FrameGateWaitsSlow += ((waited > (Stopwatch.Frequency / 1000)) ? 1 : 0);
         }
-        /// <summary>Adds the time since a timestamp to a stage's account.</summary>
+        /// <summary>Adds a stage that began on the calling thread to its account: the wall time and the thread's work since
+        /// it began.</summary>
         /// <param name="stage">The stage.</param>
-        /// <param name="since">The Stopwatch timestamp the stage began at.</param>
-        /// <returns>The ticks the stage took.</returns>
-        public long Add(Stage stage, long since) {
-            var ticks = (Stopwatch.GetTimestamp() - since);
+        /// <param name="since">Where the stage began, on this thread.</param>
+        /// <returns>The Stopwatch ticks the stage took.</returns>
+        public long Add(Stage stage, StageStart since) {
+            var cpu = (ThreadCycles.CpuTime() - since.Cpu);
+            var ticks = (Stopwatch.GetTimestamp() - since.Wall);
+            var index = (int)stage;
 
-            _ = Interlocked.Add(location1: ref StageTicks[((int)stage)], value: ticks);
+            if (cpu is { } elapsed) {
+                _ = Interlocked.Add(location1: ref m_stageCpuTicks[index], value: elapsed.Ticks);
+            } else {
+                Volatile.Write(location: ref m_stageCpuUnavailable[index], value: true);
+            }
+            _ = Interlocked.Add(location1: ref StageTicks[index], value: ticks);
 
             return ticks;
         }
@@ -246,11 +269,20 @@ internal static class SdfMeshBakeReport {
             handler: $"checkpoints=[sampling:{SampleHits}/{SampleMisses},contouring:{ContourHits}/{ContourMisses},simplification:{SimplifyHits}/{SimplifyMisses}]");
 
         internal string Describe(Func<string>? dispatches) {
-            var stages = string.Join(separator: ",", values: Enum.GetValues<Stage>().Select(selector: stage => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{stage.ToString().ToLowerInvariant()}:{(Interlocked.Read(location: ref StageTicks[((int)stage)]) / ((double)Stopwatch.Frequency)):0.0}")));
+            // Pair each stage's elapsed and CPU seconds over the same work intervals, summed over workers.
+            var stages = string.Join(separator: ",", values: Enum.GetValues<Stage>().Select(selector: stage => {
+                var index = (int)stage;
+                var wall = (Interlocked.Read(location: ref StageTicks[index]) / (double)Stopwatch.Frequency);
+                var cpu = (Volatile.Read(location: ref m_stageCpuUnavailable[index])
+                    ? "unavailable"
+                    : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{TimeSpan.FromTicks(value: Interlocked.Read(location: ref m_stageCpuTicks[index])).TotalSeconds:0.00}s"));
+
+                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{stage.ToString().ToLowerInvariant()}:wall={wall:0.00}s/cpu={cpu}");
+            }));
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] bound=[lattices:{BoundLattices},refused:{BoundRefused},walks:{BoundWalks},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] cpu=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions}] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] bound=[lattices:{BoundLattices},refused:{BoundRefused},walks:{BoundWalks},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions}] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] tail={PoolTailSeconds():0.0}s");
         }
         // Each gate site entered: its entries, the milliseconds it waited and held in all, and its longest hold.
         private string DescribeGate() {

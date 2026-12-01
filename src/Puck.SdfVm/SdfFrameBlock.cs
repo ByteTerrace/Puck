@@ -19,11 +19,20 @@ namespace Puck.SdfVm;
 /// <param name="Field">The field views the field pass and the composite read, all zero for none.</param>
 /// <param name="Lights">The lights the tables packed (<see cref="SdfWorldTables.Lights"/>: the frame's lights and its
 /// screens' face lights), or <see langword="null"/> for the frame's own.</param>
-/// <param name="ShadeDefaultReady">Whether the default program has a published straight-line permutation.</param>
+/// <param name="ShadeDefaultReady">The readiness bits of the default program's published straight-line permutation
+/// (<see cref="SdfShadeKernels.ReadyOf"/>), zero for none.</param>
 /// <param name="FrameLightCount">The count of the frame's own lights before face lights, or <see langword="null"/> for <c>frame.Lights.Count</c>.</param>
 /// <param name="PosedVertices">The vertices one pose set of the posed vertices holds (<see cref="SdfWorldTables.PosedVertices"/>),
 /// which a view's set starts at that many times its set (<see cref="SdfPoseOverlay.SetOf"/>).</param>
-public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, bool ShadeDefaultReady = false, uint? FrameLightCount = null, uint PosedVertices = 0);
+/// <param name="ShadeViews">The first vector of the binding table each view of the frame wears, by view, zero for a view
+/// that wears its materials' own (<see cref="SdfViewShade"/>), or <see langword="null"/> for none; a new list whenever the
+/// tables repack it.</param>
+public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null) {
+    /// <summary>Returns the first vector of the binding table a view wears (<c>SdfWorldPackage.ShadeView</c>).</summary>
+    /// <param name="view">The view's index in the frame.</param>
+    /// <returns>The vector, or zero for a view that wears its materials' own.</returns>
+    public uint ShadeViewOf(int view) => (((ShadeViews is { } views) && ((uint)view < (uint)views.Count)) ? views[view] : 0u);
+}
 /// <summary>
 /// Writes what one view's passes read of a frame into an <c>sdf.world</c> pass block: the world values, the view's camera,
 /// the frame's levers, its light count and shadow slots, and its curvature shading, each at the offset the generated
@@ -96,6 +105,9 @@ public static partial class SdfFrameBlock {
     private static readonly int WorldLanes = Offset(member: SdfWorldPackage.WorldLanes);
     private static readonly int MeshDraws = Offset(member: SdfWorldPackage.MeshDraws);
     private static readonly int NearDistance = Offset(member: SdfWorldPackage.NearDistance);
+    private static readonly int ViewClip = Offset(member: SdfWorldPackage.ViewClip);
+    private static readonly int ShadeView = Offset(member: SdfWorldPackage.ShadeView);
+    private static readonly int HistoryTrail = Offset(member: SdfWorldPackage.HistoryTrail);
     private static readonly int ScreenCount = Offset(member: SdfWorldPackage.ScreenCount);
     private static readonly int StampFade = Offset(member: SdfWorldPackage.StampFade);
     private static readonly int PoseOverlay = Offset(member: SdfWorldPackage.PoseOverlay);
@@ -135,7 +147,7 @@ public static partial class SdfFrameBlock {
         block.Clear();
         Write(block: block, tables: tables, frame: frame, view: view, width: width, height: height, occluderMask: occluderMask);
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
-        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving);
+        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         foreach (var copy in copies) {
             block.Slice(length: copy.Length, start: copy.Source).CopyTo(destination: passBlock.Slice(length: copy.Length, start: copy.Destination));
@@ -157,12 +169,16 @@ public static partial class SdfFrameBlock {
     /// <param name="temporal">Whether the view runs the temporal fragment (<see cref="SdfWorldPackage.TemporalFragment"/>).</param>
     /// <param name="moved">Whether the view settles from a change that moved only draws it shows
     /// (<see cref="SdfTemporalHistory.Moving"/>).</param>
-    public static void WriteTemporal(Span<byte> block, Vector2 jitter, uint historyFrames, bool temporal, bool moved = false) {
+    /// <param name="trail">The view's trail for this render (<see cref="SdfTemporalHistory.TrailOf"/>), zero for none;
+    /// a view that resolves no history keeps none.</param>
+    public static void WriteTemporal(Span<byte> block, Vector2 jitter, uint historyFrames, bool temporal, bool moved = false, Vector2 trail = default) {
         WriteSingle(block: block, offset: Jitter, value: jitter.X);
         WriteSingle(block: block, offset: (Jitter + sizeof(float)), value: jitter.Y);
         WriteUInt32(block: block, offset: HistoryFrames, value: historyFrames);
         WriteUInt32(block: block, offset: Temporal, value: (temporal ? 1u : 0u));
         WriteUInt32(block: block, offset: TemporalMoved, value: ((temporal && moved) ? 1u : 0u));
+        WriteSingle(block: block, offset: HistoryTrail, value: (temporal ? trail.X : 0f));
+        WriteSingle(block: block, offset: (HistoryTrail + sizeof(float)), value: (temporal ? trail.Y : 0f));
     }
     /// <summary>Writes the preceding render's camera, lens and jitter for visibility reprojection: position and
     /// validity, right and tangent, up and aspect, forward, the render extent and the jitter in render pixels, then the
@@ -280,6 +296,9 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: FrustumOffset, value: camera.FrustumOffset.X);
         WriteSingle(block: block, offset: (FrustumOffset + sizeof(float)), value: camera.FrustumOffset.Y);
         WriteSingle(block: block, offset: NearDistance, value: camera.Near);
+        WriteVector4(block: block, offset: ViewClip, value: ((snapshot.Clip.Depth > 0f)
+            ? new Vector4(x: snapshot.Clip.Depth, y: MathF.Max(x: 0f, y: snapshot.Clip.Radius), z: snapshot.Clip.Spread, w: 0f)
+            : Vector4.Zero));
         WriteSingle(block: block, offset: FarDistance, value: frame.FarDistance);
         WriteUInt32(block: block, offset: DebugMode, value: ((uint)tables.DebugMode));
         WriteVector4(block: block, offset: DebugOptions, value: new Vector4(x: tables.DebugOptions.Tolerance, y: (tables.DebugOptions.Bodies ? 1f : 0f), z: tables.DebugOptions.Band, w: 0f));
@@ -313,7 +332,9 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: LightScale, value: (tables.Exposures?.LightScaleOf(view: view) ?? 1f));
         WriteFlag(block, Offset(SdfWorldPackage.ShadePrograms), frame.ShadePrograms);
         WriteShadeDefault(block, tables.ShadeDefaultFirst, frame.ShadeDefault);
-        WriteSingle(block, Offset(SdfWorldPackage.ShadeDemand) + 12, tables.ShadeDefaultReady ? 1f : 0f);
+        // The bits as a float, exact at their few small values; the kernels read them back with uint().
+        WriteSingle(block, Offset(SdfWorldPackage.ShadeDemand) + 12, tables.ShadeDefaultReady);
+        WriteUInt32(block: block, offset: ShadeView, value: (frame.ShadePrograms ? tables.ShadeViewOf(view: view) : 0u));
         WriteSingle(block: block, offset: ToonMode, value: frame.Toon.Mode);
         // One unit for a line's width, the display pixel: a view shown at its own output spans one over its render
         // grid, and a view rendered into an image apart from the output (a window fitted to its glass, a camera filmed
@@ -322,7 +343,7 @@ public static partial class SdfFrameBlock {
             ? (snapshot.DemandHeight / height)
             : ((float)(1d / snapshot.RenderGrid))));
         WriteSingle(block: block, offset: (DisplayPixels + sizeof(float)), value: snapshot.DemandHeight);
-        WriteFlag(block: block, offset: InkEdges, value: ((frame.Program.Appearance.ResolveShadeReads(frame.ShadePrograms, frame.ShadeDefault) & SdfShadeReads.Edges) != 0));
+        WriteFlag(block: block, offset: InkEdges, value: ((ShadeReadsOf(frame: frame, view: view) & SdfShadeReads.Edges) != 0));
         // How much of its own exposure the view applies to the light it shaded: all of it for a view shown as it is, the
         // window share for one a window shows, and none for a sky layer's geometry, which its consumer's sky composes
         // in nits beside its own layers and exposes with them (SdfWorldPasses' Converts).
@@ -399,14 +420,29 @@ public static partial class SdfFrameBlock {
     }
 
 
+    // What a view's shading reads: its own bindings' where it binds its materials a program of its own, else the palette's
+    // under the frame's default. A view decides its own edge search by it, so only a view whose programs draw ink searches.
+    internal static SdfShadeReads ShadeReadsOf(SdfFrame frame, int view) => ((frame.ShadeBindingsOf(view: view) is { } bindings)
+        ? bindings.Reads
+        : frame.Program.Appearance.ResolveShadeReads(frame.ShadePrograms, frame.ShadeDefault));
+    // What any view of the frame reads: the values one frame carries for every view (its clock and world lanes) follow it.
+    internal static SdfShadeReads ShadeReadsOf(SdfFrame frame) {
+        var reads = frame.Program.Appearance.ResolveShadeReads(frame.ShadePrograms, frame.ShadeDefault);
+
+        for (var view = 0; (view < frame.Views.Count); view++) {
+            if (frame.ShadeBindingsOf(view: view) is { } bindings) { reads |= bindings.Reads; }
+        }
+
+        return reads;
+    }
     // The flow layer's clock at the frame's presented tick (SdfFlow.Clock): the one value the flow layer's phase enters the
     // kernels through. Zero for a program with no flow, so its views stand while nothing else changes.
     internal static float FlowClockOf(SdfFrame frame) =>
-        (((frame.Program.Appearance.ResolveShadeReads(frame.ShadePrograms, frame.ShadeDefault) & SdfShadeReads.Clock) != 0) ? SdfFlow.Clock(seconds: frame.Clock.Integrate(modulus: SdfFlow.ClockPeriodSeconds, ratePerSecond: 1d)) : 0f);
+        (((ShadeReadsOf(frame: frame) & SdfShadeReads.Clock) != 0) ? SdfFlow.Clock(seconds: frame.Clock.Integrate(modulus: SdfFlow.ClockPeriodSeconds, ratePerSecond: 1d)) : 0f);
     // The world's render lanes (SdfFrame.WorldLanes): the one value a world lane enters the kernels through. Zero for a
     // frame whose program materials and volumes read none, so its views stand while the world's state moves.
     internal static Vector4 WorldLanesOf(SdfFrame frame) {
-        if ((frame.Program.Appearance.ResolveShadeReads(frame.ShadePrograms, frame.ShadeDefault) & SdfShadeReads.WorldLanes) != 0) { return frame.WorldLanes; }
+        if ((ShadeReadsOf(frame: frame) & SdfShadeReads.WorldLanes) != 0) { return frame.WorldLanes; }
         foreach (var volume in frame.Volumes) {
             if (volume.IntensityLane >= SdfLanes.FirstWorld) { return frame.WorldLanes; }
         }

@@ -2,7 +2,7 @@
 // draws it). A module library: it hands its importers lets and functions and emits no document.
 //
 // Positions are in the building's own frame, metres: x runs east from the hall's old west face (the west wall now stands at `galleryWestOut`, -3.75), z north
-// from the south wall's outer face (0 .. 36.85), y up from the ground. The building's rows are placed under one root
+// from the south wall's outer face (0 .. 46.85), y up from the ground. The building's rows are placed under one root
 // placement, `gallery` (building.puck), so a world stands the building by giving that row a frame: a position, a turn
 // and a uniform scale (../../standard/frame.puck); the yaw of a row here is the row's own, with yaw 0 facing -z (south)
 // and yaw 180 facing +z, as a placement's does.
@@ -111,15 +111,16 @@ let galleryParapet = 19.1
 let galleryWall = 0.3
 
 // The grid. The hall's floor is a whole number of 1.25 m tiles, and every dimension of the plan is a count of them:
-// along x, thirteen arcade bays of four tiles and the last pier's tile (53 tiles); along z, six tiles of aisle, the
-// nave's seventeen and six more (29 tiles). Tile (i, j) counts from the south-west corner of the walls' inner faces, so
+// along x, fifteen arcade bays of four tiles and the last pier's tile (61 tiles); along z, six tiles of aisle, the
+// nave's twenty-five and six more (37 tiles). Tile (i, j) counts from the south-west corner of the walls' inner faces, so
 // a wall's inner face always lies on a tile's edge, and the piers, displays and furniture stand on tile centres. The
-// floor's tile paint, the ceiling's coffers, the piers and the displays all share this one module.
+// floor's tile paint, the ceiling's coffers, the piers and the displays all share this one module. The bay count is odd
+// so the tree stands in a middle bay, and the nave's tile count odd so it has a middle row.
 let galleryTile = 1.25
-let galleryBays = 13
+let galleryBays = 15
 let galleryBayTiles = 4
 let galleryAisleTiles = 6
-let galleryNaveTiles = 17
+let galleryNaveTiles = 25
 let gridTilesX = ((galleryBays * galleryBayTiles) + 1)
 let gridTilesZ = ((2 * galleryAisleTiles) + galleryNaveTiles)
 // The grid's south-west corner in the plan's frame. The plan's x 0 is the hall's old west face, three tiles east of
@@ -138,18 +139,22 @@ function bayX(b) = tileX(((galleryBayTiles * b) + (galleryBayTiles / 2)))
 let arcadeXs = map(range(0, (galleryBays + 1)), b => pierX(b))
 let arcadePitch = (galleryBayTiles * galleryTile)
 // The bays alternate: the odd ones are the showcase's, each holding a pair of displays across the nave (six bays, twelve
-// stations), and the even ones are for rest, each holding a bench against each long wall (seven bays).
-let showcaseBays = map(range(0, ((galleryBays - 1) / 2)), n => ((2 * n) + 1))
+// stations), and the even ones are for rest, each holding a bench against each long wall (eight bays). The tree's bay,
+// the middle one, holds no displays, and the even bays either side of it hold none either, so the tree stands in a
+// clearing three bays long across the whole nave.
+let treeBay = ((galleryBays - 1) / 2)
+let showcaseBays = filter(map(range(0, ((galleryBays - 1) / 2)), n => ((2 * n) + 1)), b => (b != treeBay))
 let restBays = map(range(0, ((galleryBays + 1) / 2)), n => (2 * n))
 // The rows: each long wall's first tile row, the arcades' rows (a pier's tile, behind each balcony edge), and the two
-// showcase rows, mirrored about the nave's centre row.
+// showcase rows, `showcaseInset` tiles in from each balcony edge and so mirrored about the nave's centre row.
 let wallRowSouth = 0
 let wallRowNorth = (gridTilesZ - 1)
 let arcadeRowSouth = (galleryAisleTiles - 1)
 let arcadeRowNorth = (galleryAisleTiles + galleryNaveTiles)
 let naveRowMid = ((gridTilesZ - 1) / 2)
-let showcaseRowSouth = (naveRowMid - 5)
-let showcaseRowNorth = (naveRowMid + 5)
+let showcaseInset = 3
+let showcaseRowSouth = (galleryAisleTiles + showcaseInset)
+let showcaseRowNorth = (wallRowNorth - showcaseRowSouth)
 // The hall's edges in metres, for the documents that build walls and floors from them: the nave's balcony edges, its
 // west end (the void starts at the fourth pier; the bridge spans the three bays west of it), and the walls' inner faces.
 let naveSouth = tileEdgeZ(galleryAisleTiles)
@@ -255,7 +260,10 @@ let wingSouth = -4
 let wingLevel = 2
 let archZ = -3.4
 let archSpan = 3.75
-let archXs = map(range(0, 7), i => (15 + ((2 * archSpan) * i)))
+let archXs = galleryRun(15, (galleryEast - 2.8), (2 * archSpan))
+// Points `pitch` metres apart from `from`, as many as fit up to `last`: a run of arches or window bays along a face, which
+// grows with the hall.
+function galleryRun(from, last, pitch) = map(range(0, (floor(((last - from) / pitch)) + 1)), i => (from + (pitch * i)))
 
 // The glass lifts (the owner's ruling): two cars at the nave's east end, flanking the climbing wall, each in a glass
 // shaft standing in the void against a balcony edge in the last arcade bay, its landing door opening onto that edge's
@@ -327,7 +335,7 @@ function liftLandingYaw(car) = ((car.yaw + 180) % 360)
 // gallery (180 faces +z, 0 faces -z), and `wall` the face's plane along z. Level 3 leaves these faces bare: no window,
 // switch, bench or planter stands in them.
 let galleryPortalLevel = 3
-let galleryPortalBayList = [5, 6, 7, 8, 9, 10]
+let galleryPortalBayList = map(range(0, 6), i => ((treeBay - 2) + i))
 let galleryPortalBays = concat(
   map(galleryPortalBayList, b => {
     side: "south"
@@ -371,13 +379,14 @@ let tallBayTiers = [{ level: 0, stained: false }, { level: 2, stained: true }]
 // terrace takes level 3's), level 1's along the old lobby and the painting wing, and the projecting wing's on levels 2
 // and 3, which stand in its own south face. Level 3 keeps its outer faces' portal bays bare (`galleryPortalBays`).
 let southBaysWest = [4, 8, 12]
-let southBaysEast = map(range(0, 10), i => (19.5 + (4 * i)))
+// Each run ends a fixed distance short of the east wall, so a longer hall adds bays at the east end.
+let southBaysEast = galleryRun(19.5, (galleryEast - 7.3), 4)
 function wingBays(level) = filter(
-  map(range(0, 11), i => (15.5 + (4 * i))),
+  galleryRun(15.5, (galleryEast - 7.3), 4),
   at => ((level != galleryPortalLevel) or galleryPortalClear(at))
 )
 function northBays(level) = filter(
-  map(range(0, 15), i => (2 + (4 * i))),
+  galleryRun(2, (galleryEast - 4.8), 4),
   at => ((level != galleryPortalLevel) or galleryPortalClear(at))
 )
 // The end faces' bays. A corner stair's window stands on the middle of its well (`stairBay`), so the stair climbs past
@@ -398,16 +407,17 @@ let eastBays = concat(
   map(range(1, 4), k => [stairBay("south-east"), stairBay("north-east")])
 )
 
-// The painting wing: level 0's south aisle from x 30 to the east wall. Three fins stand out from
-// the south wall, each 4.2 m long: at x 30, at x 44.3, and against the west side of the south-east stair's well, which
-// fills the wing's last bay, so the east court ends at that fin.
-let courtWest = 30
-let courtFin = 44.3
+// The painting wing: level 0's south aisle from `courtWest` to the east wall, measured back from the east wall's inner
+// face so the wing keeps its courts' sizes however long the hall. Three fins stand out from the south wall, each 4.2 m
+// long: at `courtWest`, at `courtFin`, and against the west side of the south-east stair's well, which fills the wing's
+// last bay, so the east court ends at that fin.
+let courtWest = (galleryEast - 32.8)
+let courtFin = (galleryEast - 18.5)
 let courtStairFin = (galleryStair("south-east").well.x0 - galleryWall)
 let courtFinLength = 4.2
 // The paintings that hang on the painting wing's south wall, as the centre of each along it (paintings.puck hangs them;
 // the floor's furniture keeps clear of their doors).
-let courtWallDoors = [34.4, 38, 41.6, 48.5, 52.5]
+let courtWallDoors = map([28.4, 24.8, 21.2, 14.3, 10.3], back => (galleryEast - back))
 
 // The flaw's route (flaw.puck): the corners of one closed polyline in the building's frame, metres, which the flaw
 // follows with each corner rounded (look.puck's `lookFlaw.bend`). It is one loop that rises through the building and
@@ -423,7 +433,8 @@ let courtWallDoors = [34.4, 38, 41.6, 48.5, 52.5]
 //     branch's walking line to the trunk (the exit)
 //   and spirals down the trunk inlaid in the tree's walkway, along the middle of its treads, to its source
 //
-// It keeps clear of the corner stair bays (0 and 12), the fall's well (bay 11) and the bridge. Every slab it passes
+// It keeps clear of the corner stair bays (the first and last), the fall's well (the bay before the last) and the
+// bridge. Every slab it passes
 // through in a gallery is opened and collared (`flawCrossings`); the nave has no slabs.
 // The flaw is the `flaw` module, which no floor enables while the owner has it tabled behind simpler work: its route, look
 // and lights stay authored here and in flaw.puck, and a floor that names it restores the tube, its collars, its slab
@@ -431,7 +442,7 @@ let courtWallDoors = [34.4, 38, 41.6, 48.5, 52.5]
 let flawDrop = 0.6
 function flawRun(level) = (galleryCeiling[level] - flawDrop)
 let flawFrom = 2
-let flawTo = 10
+let flawTo = (galleryBays - 3)
 let flawArcadeZ = tileZ((arcadeRowSouth - 1))
 let flawWallZ = tileZ((wallRowSouth + 1))
 // One storey's snake along the south gallery's ceiling, from pier `a` to pier `b` (either way): a corner on each pier's
@@ -504,8 +515,8 @@ let displayExhibitLift = 0.3
 // Level 1's toybox (toybox.puck): twelve Humble Gaming Deck stations, six on each gallery, mirrored about the nave so
 // each north station stands across the void from its south twin. Along each gallery, in bays 2, 3, 5, 6, 7 and 8, a
 // living-room television set and a two-player arcade cabinet alternate. The plan keeps clear of the corner bays and the
-// walls beside them (0 and 12: the corner stairs, the lifts' landings and the handhelds' corners to come), bay 4, and
-// bay 11, which stays empty. A cabinet
+// walls beside them (the first and last: the corner stairs, the lifts' landings and the handhelds' corners to come), bay
+// 4 (the time puzzles), and the east bays the net, the little house and the bay before the lifts hold. A cabinet
 // stands on a gallery's second tile row in from its wall, as a television set's stand does, so a set's rug and
 // beanbags reach no nearer than 2.8 m to the balcony edge; each faces the nave, a south one +z (yaw 180), a north one -z
 // (yaw 0). `look` is the colourway a station wears (look.puck's lookCabinets and lookTelevisions) and `cartridge` the
@@ -615,13 +626,14 @@ let stewardReach = 1.5
 function stewardFacing(s) = rotatePoint(rotate([0, 1, 0], s.yaw), [0, 0, -1])
 function stewardSlate(s) = ([s.x, galleryFloor[0], s.z] + (stewardFacing(s) * stewardSlateOut))
 
-// The little house (mouse-house.puck): a toy house standing free on level 1's north gallery in bay 10, its front toward
+// The little house (mouse-house.puck): a toy house standing free on level 1's north gallery in the third bay from the
+// east end, its front toward
 // the nave (-z), whose door only a body the toybox has made small fits through, and inside it the cake that grants the
 // full-size pass. Its door admits the visitor up to `admits` of its full size, with `room` to spare (the standard's
 // sizedDoorway). Points in it are given in its own frame (x across its front, y up from level 1's floor, z from front
 // to back), stood in the building's plan by `mouseHousePlan` and in the world by `mouseHousePointIn` (the debug world's,
 // `mouseHousePoint`).
-let mouseHouse = { x: bayX(10), z: tileZ((wallRowNorth - 2)), width: 1.8, depth: 1.4, admits: 0.2, room: 1.4 }
+let mouseHouse = { x: bayX((galleryBays - 3)), z: tileZ((wallRowNorth - 2)), width: 1.8, depth: 1.4, admits: 0.2, room: 1.4 }
 function mouseHousePlan(p) = [(mouseHouse.x + p[0]), (galleryFloor[toyboxLevel] + p[1]), (mouseHouse.z + p[2])]
 function mouseHousePointIn(frame, p) = galleryAt(frame, mouseHousePlan(p))
 function mouseHousePoint(p) = mouseHousePointIn(galleryFrame, p)
@@ -645,11 +657,10 @@ let toyLatticeBar = 0.025
 // Moth 0.105 m across). The strands up stand about 0.48 m apart, so an opening is about 0.44 m tall, with a third to
 // spare over the suited Moth's 0.31 m at Alice's size. No sill crosses the opening, so she walks straight through.
 let toyLatticeNet = { strand: 0.04, across: 0.42, up: 0.48 }
-// The rope net the benchmark climbs and `debug.go rope-net` stands a body before: the north edge's net in bay 9
-// (gallery.md "The lattice"). Kept clear of the toybox's stairs, lifts, stations and house and of every tree branch's
-// landing: bay 9 has none of them, standing between the tree's gate (bay 8) and the little house (bay 10), its aisle
-// open to walk up to the net from.
-let toyLatticeNetBay = 9
+// The rope net the benchmark climbs and `debug.go rope-net` stands a body before: the north edge's net in the bay west of
+// the little house (gallery.md "The lattice"). Kept clear of the toybox's stairs, lifts, stations and house and of every
+// tree branch's landing, its aisle open to walk up to the net from.
+let toyLatticeNetBay = (galleryBays - 4)
 
 // The play floor's time puzzles (time-puzzles.puck, gallery.md "The time puzzles"), in bay 4, which the toybox leaves
 // clear on both galleries: the solo puzzle on the south gallery, the group puzzle on the north.
@@ -726,22 +737,25 @@ function toyboxTitleOf(file) = (indexOf(toyboxShipped, file) + 1)
 let toyboxLocalFirst = (length(toyboxShipped) + 1)
 let toyboxMothValley = toyboxTitleOf("moth-valley.hgd.puck")
 
-// The central tree (tree.puck): a giant tree at the hall's exact centre, bay 6 (the middle rest bay) on the nave's
-// centre row, its trunk filling the nine tiles a display's pad does. A spiral of treads climbs its trunk, and two
-// branches reach each of levels 1 to 3, one to each balcony edge: level 1's to the magic barrier in its bay's arch, and
-// levels 2 and 3's each through a doorway in its bay's balustrade (shell.puck).
+// The central tree (tree.puck): a giant tree at the hall's exact centre, the middle bay (`treeBay`, above) on the nave's
+// centre row, in a clearing three bays long. A spiral of treads climbs its trunk, and two branches reach each of levels 1
+// to 3, one to each balcony edge: level 1's to the magic barrier in its bay's arch, and levels 2 and 3's each through a
+// doorway in its bay's balustrade (shell.puck).
 // Each branch lands at its own place along its edge (`x` in each `treeLimbs` row), so the canopy reaches out across the
 // hall instead of every branch meeting the trunk's bay: a symmetric asymmetry, each level's pair a half turn of the
 // other about the tree (one lands west of the trunk on one side, the other as far east on the other), and the levels
 // alternating which side reaches west, so the canopy spirals.
-let treeBay = 6
 let treeX = bayX(treeBay)
 let treeZ = naveMid
+// The tree's footprint on the grid, in tiles: the trunk's radius at the floor and the walkway's rim. Every other plan
+// dimension of the tree derives from these and the tile, so the tree grows or shrinks on the grid by these two counts.
+let treeBaseTiles = 2
+let treeRimTiles = 4
 // The trunk: a taper `base` metres in radius at the floor that would close `apex` metres up, ending at `top` inside the
 // canopy. Its treads climb from `treeTreadStart` degrees round it (from +x toward +z in the plan, so the first stands just
 // south of east, facing the hall's long axis), one every `treeTreadStep` degrees and `treeTreadRise` metres, a storey a
 // turn in risers under the Moth's 0.3 m step.
-let treeTrunk = { base: 2.1, apex: 34, top: 17.1 }
+let treeTrunk = { base: (treeBaseTiles * galleryTile), apex: 34, top: 17.1 }
 let treeTreadStart = -12
 let treeTreadStep = 18
 let treeTreadRise = 0.225
@@ -750,31 +764,31 @@ let treeTreadRise = 0.225
 // walks it `treeWalkRadius` from the axis, clear of the bark's strands and of the guard. Each riser is a radial line half a
 // step either side of its tread's bearing (limbs.puck's spiralTreads), so a tread's walkable top spans its whole step at
 // every radius, and a board is `treeTreadThickness` thick, more than a riser, so each riser is closed under the next.
-let treeRim = 4
-let treeWalkRadius = 3.05
+let treeRim = (treeRimTiles * galleryTile)
+let treeWalkRadius = ((treeTrunk.base + treeRim) / 2)
 let treeTreadThickness = 0.32
 // Where a branch leaves the spiral, its tread opens onto a level timber pad from `treePadFrom` metres from the axis (just
 // past a walker on the spiral, so the pad never raises the tread before it under her feet) out to `treePadReach`,
 // `treePadWidth` wide; the branch's deck leaves from the pad's outer edge.
-let treePadFrom = 3.55
-let treePadReach = 5.6
+let treePadFrom = (treeWalkRadius + 0.5)
+let treePadReach = (treeRim + 1.6)
 let treePadWidth = 2.8
 // The branches: each leaves the spiral from a tread's pad and walks out to its level's edge, a pair to each level, the
 // pairs turning round the trunk as they climb, so the canopy turns too; a level's south branch leaves from below its
-// floor and rises to it, its north branch from higher and falls to it. Level 1's pads stand between the four displays
-// round the trunk (bays 5 and 7 on both showcase rows), whose exhibits stand taller than a pad over the hall's floor.
+// floor and rises to it, its north branch from higher and falls to it. Level 1's branches cross the clearing and pass
+// over the showcase rows beyond it, whose exhibits stand taller than a pad over the hall's floor.
 // Each branch's tread is the one whose bearing points within about 25 degrees of its landing, so its deck leaves the
 // pad nearly straight on: a deck that leaves sideways crosses its own pad and the walk across it, and one that turns
 // back passes over the treads below. A
 // branch's deck ends at its balcony's edge, its top flush with the floor, and the walk goes on `treeOverhang` metres onto
 // the balcony (`treeDoorOverhang` through a doorway).
 let treeLimbs = [
-  { level: 1, side: "south", tread: 16, x: bayX(6) }
-  { level: 1, side: "north", tread: 24, x: bayX(8) }
-  { level: 2, side: "south", tread: 38, x: bayX(8) }
-  { level: 2, side: "north", tread: 48, x: bayX(4) }
-  { level: 3, side: "south", tread: 54, x: bayX(5) }
-  { level: 3, side: "north", tread: 64, x: bayX(7) }
+  { level: 1, side: "south", tread: 16, x: bayX(treeBay) }
+  { level: 1, side: "north", tread: 24, x: bayX((treeBay + 2)) }
+  { level: 2, side: "south", tread: 38, x: bayX((treeBay + 2)) }
+  { level: 2, side: "north", tread: 48, x: bayX((treeBay - 2)) }
+  { level: 3, side: "south", tread: 54, x: bayX((treeBay - 1)) }
+  { level: 3, side: "north", tread: 64, x: bayX((treeBay + 1)) }
 ]
 // Where a level's branch lands on one side, and the arcade bay that x stands in.
 function treeLanding(level, side) = filter(treeLimbs, b => ((b.level == level) and (b.side == side)))[0].x

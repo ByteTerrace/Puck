@@ -2,23 +2,25 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Puck.Maths;
+using Puck.SdfVm;
 using Puck.SdfVm.Views;
 using Puck.SignedDistance.Queries;
 
 namespace Puck.World.Client;
 
 /// <summary>
-/// <para>Places one seat view's cut (<see cref="SdfCameraCut"/>, a camera program's <c>cut</c> op): walks the view's
-/// centre ray through the static field the client holds (<see cref="WorldQueryField.Crossings"/>), focuses the wall the
-/// program asks for and returns the near-plane distance just past that wall's far side, so the walls before it are seen
-/// through.</para>
+/// <para>Places one view's cut (<see cref="SdfCameraCut"/>, a camera program's <c>cut</c> op): walks the view's centre
+/// ray through the static field the client holds (<see cref="WorldQueryField.Crossings"/>), focuses the wall the
+/// program asks for and returns the view's clip (<see cref="SdfViewClip"/>): the volume about the line of sight, from the
+/// eye to just past that wall's far side, whose surfaces the view does not draw, so the walls before it are seen through
+/// where they cross the line of sight and the ground beside it stays.</para>
 /// <para>The focus holds its wall. Once a wall is focused, each frame's crossings are matched against where that wall's
 /// far side should now stand along the ray, given how far the eye moved along it, and the wall stays focused while a
 /// crossing stands within the cut's hold of that point: running toward it or turning through a few degrees keeps the cut
-/// on the same wall, and the near plane tracks that wall exactly. The focus takes another wall only when its wall leaves
-/// the line (no crossing within the hold), when the program asks for another surface, or when a wall the focus fell short
-/// of comes onto the line; each such change moves the goal, and the near plane eases from where it stood to the new goal
-/// on the program's dynamics (<see cref="WorldFramingEase.Shift"/>), so no change cuts.</para>
+/// on the same wall, and the clip's depth tracks that wall exactly. The focus takes another wall only when its wall
+/// leaves the line (no crossing within the hold), when the program asks for another surface, or when a wall the focus
+/// fell short of comes onto the line; each such change moves the goal, and the depth eases from where it stood to the
+/// new goal on the program's dynamics (<see cref="WorldFramingEase.Shift"/>), so no change cuts.</para>
 /// <para>Presentation only: the field is the static geometry the client was delivered, so a cut sees through walls and
 /// never discloses an entity the authority has not sent; nothing here feeds the simulation.</para>
 /// </summary>
@@ -39,17 +41,18 @@ public sealed class WorldViewCut {
     // Whether this frame changed the focus, so the goal's move is eased rather than tracked.
     private bool m_refocused;
 
-    /// <summary>Gets the near-plane distance, in metres from the eye, the latest frame placed: zero with no cut.</summary>
-    public float Near { get; private set; }
-    /// <summary>Gets the near-plane distance, in metres, the latest frame's cut is heading to: the focused wall's far side
-    /// plus the skin, before the ease, scaled by the cut's weight.</summary>
+    /// <summary>Gets the clip's depth, in metres from the eye along the view's forward axis, the latest frame placed: zero
+    /// with no cut.</summary>
+    public float Depth { get; private set; }
+    /// <summary>Gets the depth, in metres, the latest frame's cut is heading to: the focused wall's far side plus the skin,
+    /// before the ease, scaled by the cut's weight.</summary>
     public float Goal { get; private set; }
     /// <summary>Gets how many crossings the latest walk found.</summary>
     public int Crossings { get; private set; }
     /// <summary>Gets the latest frame's cut as the program reported it, or <see langword="null"/> with none.</summary>
     public SdfCameraCut? Cut { get; private set; }
 
-    /// <summary>Places this frame's cut and returns its near-plane distance.</summary>
+    /// <summary>Places this frame's cut and returns the view's clip.</summary>
     /// <param name="field">The static field the centre ray is walked through, or <see langword="null"/> for none, which
     /// cuts nothing.</param>
     /// <param name="eye">The view's eye, in world units.</param>
@@ -59,8 +62,9 @@ public sealed class WorldViewCut {
     /// scales by it, so a cut eases in and out with the framing that carries it.</param>
     /// <param name="dynamics">The response a change of focus eases on; <see cref="SdfCameraDynamics.None"/> cuts.</param>
     /// <param name="deltaSeconds">The frame step, in seconds.</param>
-    /// <returns>The near-plane distance, in metres from the eye along the view's forward axis.</returns>
-    public float Apply(WorldQueryField? field, Vector3 eye, Vector3 forward, SdfCameraCut? cut, float weight, in SdfCameraDynamics dynamics, float deltaSeconds) {
+    /// <returns>The view's clip: the cut's depth from the eye along the view's forward axis and its radius and spread, or
+    /// the default, which clips nothing, with no cut.</returns>
+    public SdfViewClip Apply(WorldQueryField? field, Vector3 eye, Vector3 forward, SdfCameraCut? cut, float weight, in SdfCameraDynamics dynamics, float deltaSeconds) {
         var goal = 0f;
         var length = forward.Length();
 
@@ -85,14 +89,16 @@ public sealed class WorldViewCut {
             m_refocused = false;
         }
         Goal = goal;
-        Near = MathF.Max(x: 0f, y: (goal + m_ease.Step(deltaSeconds: deltaSeconds, dynamics: in dynamics, goal: 0f)));
+        Depth = MathF.Max(x: 0f, y: (goal + m_ease.Step(deltaSeconds: deltaSeconds, dynamics: in dynamics, goal: 0f)));
 
-        return Near;
+        return ((Depth > 0f) && (cut is { } placed))
+            ? new SdfViewClip(Depth: Depth, Radius: MathF.Max(x: 0f, y: placed.Radius), Spread: MathF.Max(x: 0f, y: placed.Spread))
+            : default;
     }
     /// <summary>Returns the latest frame's cut in one line, for the seat camera's read-back.</summary>
     /// <returns>The line.</returns>
     public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"cut={(Cut?.Surface ?? 0)} cutNear={Near:0.###} cutGoal={Goal:0.###} crossings={Crossings} focused={(m_focused ? (m_index + 1) : 0)}");
+        handler: $"cut={(Cut?.Surface ?? 0)} cutDepth={Depth:0.###} cutGoal={Goal:0.###} crossings={Crossings} focused={(m_focused ? (m_index + 1) : 0)}");
 
     // The far side, in metres along the ray, of the wall the cut focuses this frame, or null for none: the held wall
     // where a crossing still stands within the hold of where it should, else the asked surface (or the last wall the ray

@@ -4,18 +4,26 @@
 // The mechanism is the engine's and every choice is authored here:
 //
 //   the view        a seat framing row (`views.framings`) takes the seat's camera while the body's `lens` cell reads 1:
-//                   a first-person eye ahead of the face that the player's own look aims (`look: true`), easing in and
-//                   out on the `lens-ease` response;
-//   the cut         the program's `cut` op moves the near plane just past the wall the zoom step names, counted from
+//                   a first-person eye at the face that the player's own look aims (`look: true`, level until the
+//                   player looks up or down), easing in and out on the `lens-ease` response; the eye stands inside the
+//                   body's first-person hide radius, so the body fades from the lens's view as it eases in;
+//   the cut         the program's `cut` op clears a volume about the line of sight, `radius` wide at the eye and
+//                   widening by `spread` a metre, from the eye to just past the wall the zoom step names, counted from
 //                   the eye along the centre ray, and holds that wall while the player runs and turns, so the walls
-//                   before it are seen through; the geometry seen through is the static field, and what stands behind a
-//                   wall draws only as the authority sends it;
+//                   before it are seen through where they cross the line of sight while the floor and everything beside
+//                   the line stay; the geometry seen through is the static field, and what stands behind a wall draws
+//                   only as the authority sends it;
 //   the zoom steps  `steps`, one record a step: `fov` the field of view, in radians, the step narrows to; step k cuts
 //                   past wall k. The `lensFov` row eases between them on `lens-zoom`, and the cut leads the residency
 //                   with the row's stored target, so a room a step reveals is made ready before it is drawn;
-//   its look        the program keeps no temporal history (`history: None`): the lens view renders crisp, without
-//                   jitter or reprojection, and skips the resolve's history, the stationary window and reflection and
-//                   probe reuse while it is on, which also means nothing it reveals can smear;
+//   its look        every surface the lens shows wears `lensSight` laid over its own program (`shadeMode: Wrap`): it
+//                   keeps its pattern and its light, washed toward a cold monochrome of itself, with a glowing rim where
+//                   it turns from the eye and a bright line on its silhouettes and creases, so what lies past the cut
+//                   reads as seen through rather than as the room's own lighting. The program keeps no temporal history
+//                   (`history: None`): the lens view renders crisp, without jitter or reprojection, and skips the
+//                   resolve's history, the stationary window and reflection and probe reuse while it is on, which also
+//                   means nothing it reveals can smear (a world that wants the revealed walls to linger names
+//                   `history: Trail` with a `trail` over this program, as the lens lab's trail variant does);
 //   the controls    the `lens` channel toggles it (the standard binds no key to it: `body.press lens` presses it, and a
 //                   world binds it where it wants one); while it is on, the `lens` binding group steps the zoom in and
 //                   out (`lensIn`, `lensOut`) and turns it off again.
@@ -29,6 +37,40 @@
 //   lensLevel  Int, the zoom step, 1 to the number of steps: the wall the cut lies past
 //   lensFov    Fixed, the field of view the step asks for, in radians, eased on `lens-zoom`
 
+import "ink"
+
+// The lens's see-through look, laid over a surface's own program. Its compose phase takes the light the surface's own
+// program gave it and washes `wash` of it toward `tint` times its brightness, dims it to `fill`, and adds `glow` where
+// the surface turns away from the eye (`rimPower` the falloff from the silhouette inward); its ink phase draws `lineTint`
+// on silhouettes and creases, `weight` metres wide held between `thin` and `bold` display pixels. The glow and the line
+// are display colours (divided by the view's exposure), so they read alike in a bright room and a dark one.
+shade template lensSight(tint, wash, fill, glow, rimPower, lineTint, weight, thin, bold) {
+  compose {
+    let lit = surface.albedo * (compose.radiance + compose.indirect) + compose.environment + compose.specular + compose.rim
+    let level = dot(lit, [0.2126, 0.7152, 0.0722])
+    let ghost = mix(lit, tint * level, wash) * fill
+    let rim = pow(1 - abs(dot(surface.normal, surface.rayDirection)), rimPower)
+    color: max(ghost * compose.attenuation * compose.adaptation + glow * (rim / max(compose.exposure, 0.000001)), 0) +
+      surface.albedo * surface.emissive
+  }
+  ink {
+    color: lineTint / max(ink.exposure, 0.000001)
+    coverage: inkEdges(inkWidth(weight, thin, bold), inkPresence(weight, thin), 1, 1, 1, 0, 0.5, 0.4)
+  }
+}
+// The standard lens's look: a cold blue-white ghost of each surface, its silhouettes lit like an outline on a screen.
+let lensLook = lensSight(
+  tint: [0.55, 0.82, 1],
+  wash: 0.72,
+  fill: 0.8,
+  glow: [0.18, 0.55, 0.75],
+  rimPower: 2.5,
+  lineTint: [0.62, 0.95, 1],
+  weight: 0.02,
+  thin: 1,
+  bold: 2.5
+)
+
 // The zoom steps: step 1 looks through the nearest wall at a modest zoom, and each step after narrows the view and cuts
 // one wall deeper, so a deeper room is both revealed and brought closer.
 let lensSteps = [
@@ -39,12 +81,16 @@ let lensSteps = [
 ]
 
 // The lens. `seats` sizes the rows' seeded cells (bodies 0 to seats - 1), and a visitor's body takes a cell when it first
-// uses the lens, up to `capacity`. `eyePoint` is the eye in the body's frame (a body faces -Z), a little ahead of the face
-// so the head is behind the near plane; `near` the framing's own near plane, which keeps the head out of view; `skin` how
-// far past a wall's far side the cut lies, `reach` how far along the line of sight walls are counted and `hold` how far a
-// focused wall may move along it between frames and stay focused. `ease` times the framing in and out and each change of
-// wall, `zoom` each change of field of view: `frequency` hertz and `damping` ratio (1 never overshoots).
-template seeThroughLens(steps = lensSteps, seats = 4, capacity = 16, eyePoint = [0, 1.62, -0.28], near = 0.12, skin = 0.08, reach = 60, hold = 0.6, ease = {
+// uses the lens, up to `capacity`. `eyePoint` is the eye in the body's frame (a body faces -Z), at the face and within
+// the standard chase camera's first-person hide radius of its head, so the body fades out of the lens's view; `near` the
+// framing's own near plane, which keeps the head out of view while it fades; `skin` how far past a wall's far side the cut
+// reaches, `radius` and `spread` the cleared volume's radius at the eye and its widening a metre (a cylinder a little
+// narrower than eye height, so the floor stays), `reach` how far along the line of sight walls are counted and `hold`
+// how far a focused wall may move along it between frames and stay focused. `look` is the shade program every surface
+// the lens shows wears and `shadeMode` whether it is laid over each surface's own (`Wrap`) or replaces it (`Replace`).
+// `ease` times the framing in and out and each change of wall, `zoom` each change of field of view: `frequency` hertz and
+// `damping` ratio (1 never overshoots).
+template seeThroughLens(steps = lensSteps, seats = 4, capacity = 16, eyePoint = [0, 1.66, -0.12], near = 0.12, skin = 0.08, radius = 1.1, spread = 0.02, reach = 60, hold = 0.6, look = lensLook, shadeMode = "Wrap", ease = {
   frequency: 3
   damping: 1
 }, zoom = { frequency: 2.4, damping: 1 }, toggleKeys = ["keyboard.v", "gamepad.leftStickPress"], inKeys = [
@@ -157,12 +203,22 @@ template seeThroughLens(steps = lensSteps, seats = 4, capacity = 16, eyePoint = 
         name: "lens-view"
         version: "puck.camera.program.v1"
         history: None
+        shade: look
+        shadeMode: shadeMode
         operations [
           { $type: "anchor", subject { $type: "reference" } }
           { $type: "offset", value: eyePoint }
           lookAt(focusDistance: 8)
           fieldOfView(fieldOfViewRadians: "state.lensFov.$body")
-          cut(surface: "state.lensLevel.$body", skin: skin, reach: reach, hold: hold, leadFieldOfView: "state.lensFov.$body.$target")
+          cut(
+            surface: "state.lensLevel.$body",
+            skin: skin,
+            radius: radius,
+            spread: spread,
+            reach: reach,
+            hold: hold,
+            leadFieldOfView: "state.lensFov.$body.$target"
+          )
           dynamics(row: `lens-ease`)
         ]
       }

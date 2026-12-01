@@ -17,10 +17,10 @@ internal sealed class ConsoleOutputFilter {
 
     private readonly string[]? m_fields;
     private readonly int? m_maxBytes;
-    private readonly string? m_match;
+    private readonly string[]? m_match;
     private readonly (int First, int Last)[]? m_ranges;
 
-    private ConsoleOutputFilter(string[]? fields, int? maxBytes, string? match, (int First, int Last)[]? ranges) {
+    private ConsoleOutputFilter(string[]? fields, int? maxBytes, string[]? match, (int First, int Last)[]? ranges) {
         m_fields = fields;
         m_maxBytes = maxBytes;
         m_match = match;
@@ -30,10 +30,17 @@ internal sealed class ConsoleOutputFilter {
     /// <summary>Gets whether any selection or cap is set.</summary>
     internal bool Active => ((m_fields is not null) || (m_maxBytes is not null) || (m_match is not null) || (m_ranges is not null));
 
+    private static bool Matches(string text, string[] terms) {
+        foreach (var term in terms) {
+            if (text.Contains(value: term, comparisonType: StringComparison.OrdinalIgnoreCase)) { return true; }
+        }
+        return false;
+    }
+
     /// <summary>Builds a filter from a call's arguments.</summary>
     /// <param name="fields">The field names to keep: keys of a <c>key=value</c> line, or property names anywhere in JSON output; <see langword="null"/> keeps every field.</param>
     /// <param name="lines">The one-based line ranges to keep, such as <c>1-20,40,60-</c>; <see langword="null"/> keeps every line.</param>
-    /// <param name="match">The text a kept line contains, ignoring case; <see langword="null"/> keeps every line.</param>
+    /// <param name="match">Case-insensitive literal alternatives separated by <c>|</c>, or null to keep every line.</param>
     /// <param name="maxBytes">The most UTF-8 bytes each answer keeps; <see langword="null"/> applies no cap.</param>
     /// <param name="refusal">The name of the invalid argument, or <see langword="null"/> when the filter is valid.</param>
     /// <returns>The filter, or <see langword="null"/> when an argument is invalid.</returns>
@@ -42,14 +49,15 @@ internal sealed class ConsoleOutputFilter {
         (int First, int Last)[]? ranges = null;
 
         if (fields is { Length: 0 } || (fields?.Any(predicate: static field => string.IsNullOrWhiteSpace(value: field)) == true)) { refusal = "fields"; return null; }
-        if (match is { Length: 0 }) { refusal = "match"; return null; }
+        var terms = match?.Split(separator: '|');
+        if (terms is not null && Array.Exists(array: terms, match: static term => term.Length == 0)) { refusal = "match"; return null; }
         if (maxBytes is < MinimumBytes) { refusal = "maxBytes"; return null; }
         if (lines is not null) {
             ranges = ParseRanges(lines: lines);
             if (ranges is null) { refusal = "lines"; return null; }
         }
 
-        return new(fields: fields, maxBytes: maxBytes, match: match, ranges: ranges);
+        return new(fields: fields, maxBytes: maxBytes, match: terms, ranges: ranges);
     }
 
     /// <summary>Applies the filter to a console result: its output, or each line answer of a script. A refused answer is
@@ -165,7 +173,7 @@ internal sealed class ConsoleOutputFilter {
             var item = array[index];
 
             if (((m_ranges is not null) && !m_ranges.Any(range => ((number >= range.First) && (number <= range.Last)))) ||
-                ((m_match is not null) && ((item?.ToJsonString() ?? string.Empty).IndexOf(value: m_match, comparisonType: StringComparison.OrdinalIgnoreCase) < 0))) {
+                ((m_match is not null) && !Matches(text: (item?.ToJsonString() ?? string.Empty), terms: m_match))) {
                 dropped++;
 
                 continue;
@@ -225,7 +233,7 @@ internal sealed class ConsoleOutputFilter {
             var number = (index + 1);
 
             if ((m_ranges is not null) && !m_ranges.Any(range => ((number >= range.First) && (number <= range.Last)))) { continue; }
-            if ((m_match is not null) && (all[index].IndexOf(value: m_match, comparisonType: StringComparison.OrdinalIgnoreCase) < 0)) { continue; }
+            if ((m_match is not null) && !Matches(text: all[index], terms: m_match)) { continue; }
             kept.Add(item: all[index]);
         }
 

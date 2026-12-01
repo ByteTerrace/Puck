@@ -644,7 +644,7 @@ and is reached through a portal on level 3 of the gallery:
   the machinery that puts what someone can actually see first. The engine gets
   a mechanism; the lens is standard-package data on it, a view mode made of:
   - camera ops: zoom and field of view;
-  - a cut placed just past wall *k*, reusing the camera's cutaway;
+  - a cut: a volume about the line of sight cleared to just past wall *k*;
   - a view-level shade override for the see-through look;
   - a field query that finds the *k*-th surface the centre ray crosses.
 
@@ -664,29 +664,40 @@ and is reached through a portal on level 3 of the gallery:
     and entities behind a wall only when the server sends them.
 
   The mechanism stands: the `cut` camera op placed by `WorldViewCut` over
-  `WorldQueryField.Crossings`, a framing row's `look`, a program's `history`,
-  the residency's lead (`SdfFrameContent.AnticipatedViews`), the standard's
-  `seeThroughLens` and the lab with its `lens-run` route. Three pieces remain:
-  - **A view-level shade override**, so the lens's see-through look is an
-    authored shade program its view alone applies to every material. Today a
-    program is a material's, or the world's default (`render.shade`) for the
-    materials that name none, and the pass block binds one default for every
-    view. The door is `sdfShadeMaterialRange` (generated in `SdfShadeHlsl`): a
-    view's own binding, written into its pass block beside `shadeDefault` and
-    packed where `SdfWorldTables` packs the default, answering for every
-    material while the view's mode holds. The lens then names its style in
-    `worlds/standard/lens.puck`.
-  - **A trailing history**, an author's third `history` choice beside `Kept`
-    and `None`: pixels a cut uncovers keep the removed wall's colour and fade
-    it at an authored rate, instead of restarting. It needs a trail mark in
-    the resolve's history surface (`passes/sdf-resolve.comp.hlsl`, where a
-    rejected receiver is decided) so the variance clip spares the trail for its
-    life, and costs one compare and no extra read.
-  - **The body in a first-person framing.** The lens's eye stands ahead of the
-    face behind a near plane, so the head is clipped, but a framing row has no
-    body fade of its own: looking down shows the body. A row's eye inside the
-    first-person hide radius should fade the body as the chase rig's
-    first-person transition does (`WorldCameraViewTransition`).
+  `WorldQueryField.Crossings` as the view's clip volume (`SdfViewClip`), a
+  framing row's `look` (level at rest) and its body fade, a program's
+  `history` (`Kept`, `None` or `Trail`) and its `shade`, the residency's lead
+  (`SdfFrameContent.AnticipatedViews`), the standard's `seeThroughLens` with
+  its `lensSight` look, and the lab with its `lens-run` route and its trailing
+  variant (`worlds/debug/labs/lens-trail.puck`). What remains is the done
+  list above, judged in the lab.
+- **Companion lab** (the owner's request: companions brought back properly, with a lab that stresses everything they
+  need): `worlds/debug/labs/companion.puck`, standard imports only, its companion the subject.
+  - **Movement:** following through turns, stairs, jumps and a jetpack climb; idling when the player stops; evading a
+    swing.
+  - **Guiding:** hover, pulse and lead-the-player modes, and the guide as quests, lock-on and marks write it.
+  - **Senses:** interests, threats and sounds.
+  - **Players:** roster switching, and one companion per player with two seats.
+  - **Gadgets it carries:** a flashlight that lights the player's way (`worlds/standard/flashlight.puck`) and a camera
+    whose feed reaches the wrist screen or a HUD output.
+  - **Shared work:** this builds on the camera-subjects lane (cameras that ride moving subjects, the in-world camera
+    operator), so a filming companion is that operator, never a second one.
+  - **Proof:** a running route keeps everything moving at once, including a long, continuous guided flight with the
+    camera chasing the companion: the lab's own version of the gallery fly-through below.
+- **Diegetic benchmark walkthroughs in the gallery** (the owner's request, the gallery integration the owner described):
+  the walkthroughs the benchmark relies on become things the world does, not a camera an instrument drives. There are
+  two routes, each played and measured as a benchmark route is today:
+  - **The player's route** goes around the gallery and exercises its interactions: lifts, the climbing wall, terminals,
+    the button and its net, seats, the toybox, the portals' mirrors.
+  - **The companion's fly-through** is a long, continuous flight past the gallery's most interesting and stressful
+    visual places (glass, reflections, the tree, the lit screens, the far views, the nets), with the camera chasing
+    the companion. It's tuned for covering the most visual stress per second, not for interaction.
+
+  Each route keeps the benchmark's instruments: frame statistics, conditions, the settled stamp, and counted work by
+  chapter. It builds on the companion lab, the camera-subjects lane (the camera riding a moving subject, the in-world
+  operator) and the cinematic shot (eased paths and timelines), and comes after them. Its look and feel draw on a
+  companion leading a player through a place in one unbroken shot, in Puck's own way, never a recreation of another
+  game's scene.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its

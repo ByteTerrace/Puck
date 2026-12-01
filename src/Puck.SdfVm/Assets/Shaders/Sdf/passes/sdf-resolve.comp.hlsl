@@ -12,7 +12,8 @@
 //   saw no surface, the camera's rotation alone;
 // - the history at the moved position is rejected when the receiver the history surface there names matches no 3x3 tap's
 //   identity within SdfHistoryDepthTolerance of its ray distance; the pixel then shows this frame's samples and its history
-//   restarts from them;
+//   restarts from them, unless the view keeps a trail, when it keeps a share of the colour that stood there and fades it
+//   render by render (the trail, in sdfResolveTemporal);
 // - surviving history is clipped to the 3x3's YCoCg box narrowed to its mean within a multiple of its deviation
 //   (sdfResolveVarianceBox) and to its coverage box, its weight lowered by the reactivity, and joined by
 //   this frame's samples; until a full sample's weight is gathered the spatial path shows through, and a reactive pixel
@@ -380,6 +381,9 @@ struct SdfResolveTemporalResult {
     // Whether the pixel's footprint stands still with a valid, unreactive sample this frame, the condition a stationary
     // window, the opaque one or the glass one (sdfResolveGlassWindow), keeps its phases under.
     bool stationary;
+    // Whether the pixel trails (passGroup.historyTrail): it shows its mean whole, and writes the trail mark with the share
+    // of the earlier surface left as its total.
+    bool trail;
 };
 
 // The temporal path: this frame's 3x3 samples joined by the history the pixel's motion reaches.
@@ -469,7 +473,12 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
 
     result.accepted = false;
     result.complete = false;
+    result.trail = false;
     uint pixelIndex = ((id.y * extent.x) + id.x);
+    // Whether the motion reached a history texel, and whether that texel trails and with what share left.
+    bool reached = false;
+    bool historyTrailed = false;
+    float historyTrailShare = 0.0;
     uint historyPixel = pixelIndex;
     float2 historyPosition = float2(0.0, 0.0);
     float historyWeightGathered = 0.0;
@@ -526,6 +535,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                     ((historyGeneration != 0u) && (sdfHistoryIdentityGeneration(historyIdentity) == historyGeneration)));
 
                 historyWeightGathered = sdfHistoryWeightOf(historyReceiver);
+                reached = true;
+                historyTrailed = sdfHistoryTrailOf(historyReceiver);
+                historyTrailShare = sdfHistoryTrailShareOf(historyReceiver);
                 [branch] if (historyAlive) {
                     [unroll] for (uint tap = 0u; tap < 9u; tap++) {
                         bool matches = ((identities[tap] == 0u)
@@ -542,6 +554,32 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             }
         }
     }
+
+    // The trail (passGroup.historyTrail, SdfViewTrail), in a view that keeps one: a pixel whose history the receiver check
+    // rejects (a surface the view's clip or a moved body uncovered) keeps x of the colour that stood there rather than
+    // restarting, and a trailing pixel keeps y of what it carried each render. The trail's history is never clipped to
+    // this frame's neighbourhood, since keeping what the neighbourhood no longer holds is its point, and it never enters the
+    // stationary window. Once the share left falls below the mark's least step the pixel resolves as any other. A view that
+    // keeps no trail pays this one compare and reads nothing more.
+    float trailShare = 0.0;
+    float trailLeft = 0.0;
+
+    [branch] if ((passGroup.historyTrail.x > 0.0) && reached && (reactive <= 0.0)) {
+        if (!result.accepted && (historyTrailed || (historyWeightGathered > 0.0))) {
+            trailShare = passGroup.historyTrail.x;
+            trailLeft = trailShare;
+        } else if (result.accepted && historyTrailed) {
+            trailShare = passGroup.historyTrail.y;
+            trailLeft = (historyTrailShare * passGroup.historyTrail.y);
+            // The share sat in the weight bits; the trail's end restarts the gathered weight from this frame's samples.
+            historyWeightGathered = 0.0;
+        }
+        if ((trailLeft * float(SdfHistoryWeightMask)) < 0.5) {
+            trailShare = 0.0;
+            trailLeft = 0.0;
+        }
+    }
+    result.trail = (trailShare > 0.0);
 
     // Stationary receivers retain one bounded window, not an ever older history. This also follows changes in lighting:
     // every phase is replaced within a period, without clamping its other phases to a neighborhood that jitter moved.
@@ -571,7 +609,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         }
     }
     // The window is this pixel's own, updated in place: it carries over only while the history comes from this pixel.
-    bool stationary = ((footprintStill || (result.accepted && (travel <= SdfResolveStillTravel) && (reactive <= 0.0))) && (historyPixel == pixelIndex));
+    bool stationary = (!result.trail && (footprintStill || (result.accepted && (travel <= SdfResolveStillTravel) && (reactive <= 0.0))) && (historyPixel == pixelIndex));
     // Keep the receiver that carries a stationary window while the footprint still sees it. Picking the nearest tap anew
     // every phase can switch to a thin adjoining surface that the following phase misses entirely, rejecting a valid
     // window at an otherwise stationary edge.
@@ -683,13 +721,17 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         // reprojected history.
         float historyWeight = 0.0;
         float4 history = float4(0.0, 0.0, 0.0, 0.0);
+        float4 previous = float4(0.0, 0.0, 0.0, 0.0);
 
-        if (result.accepted) {
-            float4 previous = sdfHistoryAt(historyPosition, extent);
+        if (result.accepted || result.trail) {
+            previous = sdfHistoryAt(historyPosition, extent);
 
             // Clipping infinity can produce NaN, and even zero history weight cannot remove it (NaN * 0 is NaN).
-            result.accepted = all(isfinite(previous));
-            if (result.accepted) {
+            bool finite = all(isfinite(previous));
+
+            result.accepted = (result.accepted && finite);
+            result.trail = (result.trail && finite);
+            if (result.accepted && !result.trail) {
                 float3 clipMin = boxMin;
                 float3 clipMax = boxMax;
 
@@ -701,8 +743,15 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 );
             }
         }
-        result.total = (historyWeight + weightSum);
-        result.accumulated = (((history * historyWeight) + sum) / max(result.total, 1.0e-6));
+        if (result.trail) {
+            // The trail's colour, its share of what the history carried laid over this frame's samples; its total is the
+            // share left, which the receiver word holds under the trail mark.
+            result.accumulated = lerp(result.current, previous, trailShare);
+            result.total = (trailLeft * SDF_HISTORY_WEIGHT_CAP);
+        } else {
+            result.total = (historyWeight + weightSum);
+            result.accumulated = (((history * historyWeight) + sum) / max(result.total, 1.0e-6));
+        }
     }
     // The working history is half-float. A non-finite current sample contributes no reusable history, and a finite
     // reconstruction must remain representable when stored, so one bright transient cannot poison later frames.
@@ -716,7 +765,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // Use the same neighborhood and motion acceptance that reconstructed this pixel. A moving receiver needs accumulated
     // weight; a stationary one must have completed its jitter window.
     result.rate = 0u;
-    if ((passGroup.viewsRate.x > 1u) && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
+    if ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
         (result.complete || ((travel > SdfResolveStillTravel) && (historyWeightGathered >= 1.0)))) {
         float tolerance = max(0.001, (0.06 * boxMax.x));
         bool smooth = all((boxMax - boxMin) <= tolerance);
@@ -960,6 +1009,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         history.air = float4(0.0, 0.0, 0.0, 0.0);
         history.aired = false;
         history.stationary = false;
+        history.trail = false;
         if (temporal) {
             history = sdfResolveTemporal(id, extent, render, jitter, airDirection);
         }
@@ -971,7 +1021,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         // switch a whole reactive screen between the two filters frame by frame), and it takes it on the unjittered grid, as
         // a view with no temporal path does: a screen reads its image along the unjittered ray, so that sample holds still.
         // Reactivity is the pixel's own sample's, so a jittered edge beside a screen keeps its history.
-        float shown = (history.accepted ? ((history.complete ? 1.0 : saturate(history.total)) * (1.0 - history.reactive)) : 0.0);
+        float shown = (history.trail ? 1.0 : (history.accepted ? ((history.complete ? 1.0 : saturate(history.total)) * (1.0 - history.reactive)) : 0.0));
         bool still = (unjittered || (history.reactive > 0.0));
         float4 resolved = history.accumulated;
         float4 air = history.air;
@@ -1009,7 +1059,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
             if (temporal) {
                 historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryIdentityWord, extent)] = history.identity;
                 historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryReceiverWord, extent)] =
-                    sdfHistoryPackReceiver(history.distance, (reusable ? history.total : 0.0), history.generation, history.rate);
+                    sdfHistoryPackReceiver(history.distance, (reusable ? history.total : 0.0), history.generation, history.rate, (reusable && history.trail));
                 historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryPhasesWord, extent)] = (reusable ? history.phases : 0u);
             }
         }

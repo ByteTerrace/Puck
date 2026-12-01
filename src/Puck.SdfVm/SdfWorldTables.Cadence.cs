@@ -74,7 +74,7 @@ public sealed partial class SdfWorldTables {
         SdfWorldPackage.GeometryOnly, SdfWorldPackage.FieldPlane, SdfWorldPackage.FieldStyle, SdfWorldPackage.FieldScope, SdfWorldPackage.DebugOptions,
     ]);
     private static readonly (int Offset, int Length)[] LightingValues = Members(members: [
-        SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
+        SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
         SdfWorldPackage.ToonMode, SdfWorldPackage.DisplayPixels, SdfWorldPackage.InkEdges,
         SdfWorldPackage.ScreenStandby, SdfWorldPackage.AmbientObscurance,
         SdfWorldPackage.LightCount, SdfWorldPackage.FrameLightCount, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.DisableScreenLights, SdfWorldPackage.IndirectSources,
@@ -392,6 +392,8 @@ public sealed partial class SdfWorldTables {
                     hash.AddBits(value: shade.Demand.MaxTiltRadians);
                     hash.Add(value: shade.Demand.EverySide ? 1u : 0u);
                 }
+                // A view that binds its materials a program of its own queries the cascades by that program's demand.
+                hash.Add(value: (frame.ShadeBindingsOf(view: view)?.DemandSignature ?? 0UL));
                 break;
             // The glass shading pass lights the glass and reads the lit image; the clear and the glass raster are
             // geometry alone, one signature, so a standing raster never accumulates onto a clear it did not see. The glass

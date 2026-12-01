@@ -184,8 +184,9 @@ public sealed class WorldSeatViewState {
         lock (m_gate) { return m_viewTransition.Automatic(control: control, feel: feel); }
     }
 
-    /// <summary>Gets the last clearance frame's opacity for the body's stamp in this seat's own view.</summary>
-    public float BodyOpacity { get { lock (m_gate) { return m_clearance.BodyOpacity; } } }
+    /// <summary>Gets the last frame's opacity for the body's stamp in this seat's own view: the lesser of what the chase
+    /// eye's clearance and first-person transition left and what a held framing left (<see cref="WorldSeatFramings.Hide"/>).</summary>
+    public float BodyOpacity { get { lock (m_gate) { return MathF.Min(x: m_clearance.BodyOpacity, y: Framings.BodyOpacity); } } }
 
     // The rig's authored pitch, for the live-pitch clamp: a BOUND pitch has no single authored value, so the clamp
     // is taken about the rest angle.
@@ -480,8 +481,11 @@ public sealed class WorldSeatViewState {
     /// <param name="views">The routed world's views section.</param>
     /// <param name="bodyOrientation">The perceived body's orientation.</param>
     /// <param name="interpolationAlpha">How far the frame sits between the last two fixed ticks, in <c>[0, 1]</c>.</param>
+    /// <param name="level">Whether the look's pitch is the seat's live pitch alone, level at rest, leaving out the seat
+    /// rig's authored pitch, which is its boom's elevation above the body: a framing row the player aims from the face
+    /// (<see cref="WorldSeatFraming.Look"/>) looks level until the player looks up or down.</param>
     /// <returns>The look sample.</returns>
-    public SdfCameraLook ApplicationLook(WorldViewDefaults views, Quaternion bodyOrientation, float interpolationAlpha) {
+    public SdfCameraLook ApplicationLook(WorldViewDefaults views, Quaternion bodyOrientation, float interpolationAlpha, bool level = false) {
         views = Framing(views: views);
 
         ArgumentNullException.ThrowIfNull(argument: views);
@@ -490,7 +494,7 @@ public sealed class WorldSeatViewState {
 
         return WorldSeatCameraResolver.Look(
             bodyOrientation: bodyOrientation,
-            livePitch: (AuthoredPitch(views: views) + pitch),
+            livePitch: ((level ? 0f : AuthoredPitch(views: views)) + pitch),
             liveYaw: yaw,
             yawReference: views.SeatControl.YawReference
         );

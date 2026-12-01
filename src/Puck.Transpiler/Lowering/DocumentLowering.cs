@@ -58,10 +58,11 @@ public static partial class DocumentLowering {
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The key a unit on the value is classified by.</param>
     /// <param name="owned">Whether the caller alone holds the result.</param>
+    /// <param name="requireBinding">Whether a standalone bare name must resolve to a value.</param>
     /// <returns>The value, or <see langword="null"/> for a null literal or an unrecognized expression.</returns>
     /// <remarks>An expression entered for another field than the one being evaluated (the value a field receives, not
     /// a part of it) has its dimension checked first, once (<see cref="DocumentDimensions.CheckField"/>).</remarks>
-    internal static JsonNode? Evaluate(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned) {
+    internal static JsonNode? Evaluate(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding = false) {
         ArgumentNullException.ThrowIfNull(expr);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -74,12 +75,16 @@ public static partial class DocumentLowering {
         (EvaluatingField, EvaluatedField) = (true, fieldKey);
 
         try {
-            return EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, scope: scope);
+            return EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, requireBinding: requireBinding, scope: scope);
         } finally {
             (EvaluatingField, EvaluatedField) = (outerInField, outerField);
         }
     }
-    private static JsonNode? EvaluateInField(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned) {
+    /// <summary>Evaluates a standalone author query. A bare name without a binding is an error in this position.</summary>
+    public static JsonNode? EvaluateQuery(ExpressionNode expression, DocumentScope scope) =>
+        Evaluate(expr: expression, fieldKey: null, owned: out _, requireBinding: true, scope: scope);
+
+    private static JsonNode? EvaluateInField(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding) {
         using var evaluation = scope.Budget.Enter(span: expr.Span);
 
         owned = false;
@@ -225,6 +230,10 @@ public static partial class DocumentLowering {
                 }
                 if (scope.TryQualify(qualified: out var instanceName, reference: ident.Name)) {
                     return JsonValue.Create(value: instanceName);
+                }
+                if (requireBinding) {
+                    scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"'{ident.Name}' has no compile-time binding in scope.", span: ident.Span);
+                    return null;
                 }
 
                 return JsonValue.Create(value: ident.Name);
@@ -702,7 +711,7 @@ public static partial class DocumentLowering {
                 using var sourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: functionSource);
                 try {
                     return EvaluateValue(expr: function.Body, fieldKey: fieldKey, scope: scope.WithLocals(lambdaLocals: locals));
-                } catch (DocumentEvaluationException error) when (!error.SourceAttributed && (functionSource is not null)) {
+                } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
                     throw error.WithSource(related: useSite, sourcePath: functionSource);
                 }
             },

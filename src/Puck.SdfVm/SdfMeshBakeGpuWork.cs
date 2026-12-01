@@ -279,7 +279,12 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
                 window?.Owner.Cancel(m_bake, sampled: true);
                 throw;
             } finally {
-                if (window is not null) { window.Owner.Busy = false; }
+                // A window answered part of its lattice: the rest is this client's work outside a frame, so the service,
+                // which rested while the window was busy, is woken to take it (SdfGpuWork's quiescence invariant).
+                if (window is not null) {
+                    window.Owner.Busy = false;
+                    m_tables.GpuWork.Wake();
+                }
                 readback.Release();
             }
             if (samples is not null) { m_bake.Complete(batch: batch, samples: samples); }

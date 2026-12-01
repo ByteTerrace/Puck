@@ -63,24 +63,44 @@ function treeForkTip(b, i) = limbForkTip(
 // its fork.
 let treeKnots = [{ at: 0.27, side: -1, size: 0.5 }, { at: 0.8, side: 1, size: 0.38 }]
 
-// The buttress roots, each a fin that leaves the trunk `top` metres up at plan bearing `angle` and flares out and down to
-// the floor `reach` metres from the bark, concave like a root spreading its load. They stand where the walkway above them
+// The buttress roots, each a fin that leaves the trunk `top` metres up at plan bearing `angle` and flares out and down, diving
+// under the floor `reach` metres from the bark, concave like a root spreading its load. They stand where the walkway above them
 // has already climbed well past their tops, and one flanks the walkway's foot, so the way in reads between a root and the
 // first riser.
-let treeRootRows = [
-  { angle: 125, top: 0.75, reach: 2.6 }
-  { angle: 175, top: 1, reach: 3 }
-  { angle: 222, top: 1.25, reach: 3.3 }
-  { angle: 268, top: 1.3, reach: 3.5 }
-  { angle: 305, top: 0.9, reach: 3.1 }
-]
-let treeRootWidth = [1.1, 0.35]
+// Each fin climbs the trunk to `treeRootClear` metres under the first turn's tread at its bearing. Reaches and widths
+// are fractions of the trunk's radius at the floor, so the roots grow with it.
+let treeRootClear = 0.5
+function treeRootTop(angle) = (treeTreadTop(((angle - treeTreadStart) / treeTreadStep)) - treeRootClear)
+let treeRootRows = map(
+  [{ angle: 125, reach: 1.24 }, { angle: 175, reach: 1.43 }, { angle: 222, reach: 1.57 }, { angle: 268, reach: 1.67 }, { angle: 305, reach: 1.48 }],
+  root => { angle: root.angle, top: treeRootTop(root.angle), reach: (root.reach * treeTrunk.base) }
+)
+let treeRootWidth = (treeTrunk.base * [0.35, 0.12])
+// The trunk's foot swells `out` metres past its radius at the floor and dies back into the taper `height` metres up,
+// clear of a body on the walkway's walking line.
+let treeFlare = { out: (0.32 * treeTrunk.base), height: 3 }
 // The trunk's contact core and drawn taper: drums stacked to the trunk's top, blended into one smooth taper.
 let treeCoreCount = 28
+// The trunk's carved ridges: noise cells per metre across and up the trunk (long up it), and how far a ridge stands
+// proud of a furrow, metres.
+let treeCarve = { frequency [1.2, 0.25, 1.2], amplitude: 0.05 }
+// The drawn taper's trapezoid: centred `offset` from the axis, `half` wide each side at the foot, so its outer edge runs
+// from the trunk's radius at the floor to its radius at the top; its inner edge stays inside the drums.
+let treeTaper = (let offset = (0.4 * treeTrunk.base) in
+let half = (treeTrunk.base - offset) in
+{ offset: offset, half: half, taper: ((trunkRadius(treeTrunk.base, treeTrunk.apex, treeTrunk.top) - offset) / half) })
 // The trunk's strands (limbs.puck's braidedTrunk): five stems winding a little under half a turn up the taper, standing
 // a little proud of it so its silhouette reads as grown strands with crevices between them, and no further than the
-// walkway's walking radius leaves room for.
-let treeStems = { count: 5, segments: 4, turn: 160, out [1.5, 0.72], radius [0.72, 0.36], bow: 0.1, smooth: 0.1 }
+// walkway's walking radius leaves room for. Offsets and radii are fractions of the trunk's radius at the floor.
+let treeStems = {
+  count: 5
+  segments: 4
+  turn: 160
+  out: (treeTrunk.base * [0.71, 0.34])
+  radius: (treeTrunk.base * [0.34, 0.17])
+  bow: 0.1
+  smooth: 0.1
+}
 // Shelf fungus brackets every `treeFungusEvery`-th tread; burls swell the bark between the spiral's turns at
 // golden-angle bearings.
 let treeFungusEvery = 5
@@ -204,12 +224,22 @@ let treeLeaf = 0
 let treeTwig = 1
 // The bark's plates, [along, across, across] metres: broad on the trunk, finer on the branches and finest on the
 // canopy's boughs and twigs, as a stem's plates shrink with its girth.
-let treeTrunkPlates = [0.95, 0.2, 0.2]
-let treeBranchPlates = [0.6, 0.11, 0.11]
-let treeTwigPlates = [0.28, 0.05, 0.05]
+let treeTrunkPlates = [1.6, 0.6, 0.6]
+let treeBranchPlates = [0.9, 0.3, 0.3]
+// The trunk's bark is old all over: its carving curves far tighter than its girth, so only a crease tighter than this
+// (1/m) reads as young bark.
+let treeTrunkYoung = 40
+let treeTwigPlates = [0.45, 0.12, 0.12]
 // The trunk's ridges: thin strands winding with the stems over the taper (braidedTrunk), so its outline is fluted and
 // ridged as an old trunk's is, under the plates the bark draws.
-let treeRidges = { count: 13, segments: 4, out [2.02, 1.0], radius [0.2, 0.1], bow: 0.04, smooth: 0.12 }
+let treeRidges = {
+  count: 13
+  segments: 4
+  out: (treeTrunk.base * [0.96, 0.48])
+  radius: (treeTrunk.base * [0.095, 0.048])
+  bow: 0.04
+  smooth: 0.12
+}
 // Where the spiral's radial grain (wood.puck's grainAxial) has its one seam: on a riser, so no board shows it.
 let treeGrainSeam = (((((treeTreadStart + treeAuthorTurn) + 180) - (treeTreadStep / 2)) * pi) / 180)
 // The families of leafy clump (look.puck's lookTree.foliage) and the creation each is.
@@ -219,7 +249,9 @@ function treeClump(family) = $"gallery-tree-clump-{family}"
 function treeForkFamily(i) = (((i % 3) == 2) ? "blossom" : "crown")
 // Bark (wood.puck's barkSurface) whose grain runs along `frame` (limbs.puck's barkAlong, barkUpright), twisting `twist`
 // radians a metre about the trunk's axis, in plates `plates` metres.
-function treeBarkSurface(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5) = galleryCel(barkSurface(
+// Painted gouache over carved ridges, with no ink: moss in the furrows and toward the foot, and no lichen.
+let treeBarkStyle = { toon: 0, moss: 0.35, lichen: 0 }
+function treeBarkSurface(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5, ageHeight = 0, flareHeight = 0, youngCurvature = 4) = galleryCel(barkSurface(
   color,
   under,
   lookTree.barkCrest,
@@ -228,9 +260,16 @@ function treeBarkSurface(color, under, seed, frame, plates, twist = 0, mossHeigh
   seed,
   plates,
   frame,
-  depth: (0.25 * plates[1]),
+  depth: (0.08 * plates[1]),
+  furrow: 0.3,
   twist: twist,
-  mossHeight: mossHeight
+  mossHeight: mossHeight,
+  mossCover: treeBarkStyle.moss,
+  lichenCover: treeBarkStyle.lichen,
+  ageHeight: ageHeight,
+  youngCurvature: youngCurvature,
+  flareHeight: flareHeight,
+  toon: treeBarkStyle.toon
 ))
 // Timber (wood.puck's timberSurface) of `color`, worn toward lookTree.worn.
 function treeTimberSurface(color, seed, mode = 0, frame = [0, 0, 0, 1], wear = 0, path = [0, 0], polish = 0, roughness = 0.6) = galleryCel(timberSurface(
@@ -358,7 +397,7 @@ template galleryTree(frame) {
         contact: Shapes
         palette: concat(
           [
-            treeBarkSurface(lookTree.bark, lookTree.barkUnder, 6113, barkUpright, treeTrunkPlates, lookTree.twist)
+            treeBarkSurface(lookTree.bark, lookTree.barkUnder, 6113, barkUpright, treeTrunkPlates, lookTree.twist, ageHeight: 14, flareHeight: 2.2, youngCurvature: treeTrunkYoung)
             // The treads and pads: grain out from the trunk as their boards run, scuffed most along the line a walker
             // takes round the spiral.
             treeTimberSurface(lookTree.deck, 6114, mode: 1, wear: 0.9, path: [treeWalkRadius, 0.9])
@@ -401,17 +440,33 @@ template galleryTree(frame) {
         // instance every bake sample walks. The bark's texture is its grain (treeBarkSurface) and its form the strands,
         // burls, knots and forks below.
         //
-        // The trunk: drums blended into one taper, which it collides as, a stack of cylinders a little inside the drawn
-        // taper, under the braided strands that stand proud of it.
+        // The trunk: a stack of drums a little inside the drawn taper, which a body collides with, under the braided
+        // strands that stand proud of it.
         trunkCore(
           label: "trunk",
           base: treeTrunk.base,
           apex: treeTrunk.apex,
           top: treeTrunk.top,
           count: treeCoreCount,
-          material: treeBark,
-          smooth: 0.4
+          material: treeBark
         )
+        // The drawn taper: a trapezoid revolved about the axis whose outer edge is the taper itself, over the drums,
+        // which lie inside it. Drums blended smooth into one another swell at every seam. Its bark is carved into it:
+        // noise stretched up the trunk raises long ridges between furrows (`treeCarve`), drawn only, so a body
+        // collides with the smooth drums.
+        shape Prism "taper" {
+          detail: true
+          material: treeBark
+          lift: Revolve
+          taper: treeTaper.taper
+          displace {
+            noise: true
+            frequency: treeCarve.frequency
+            amplitude: treeCarve.amplitude
+          }
+          position [0, (treeTrunk.top / 2), 0]
+          scale [treeTaper.half, (treeTrunk.top / 2), treeTaper.offset]
+        }
         braidedTrunk(
           label: "stem",
           count: treeStems.count,
@@ -443,14 +498,23 @@ template galleryTree(frame) {
             label: $"root-{i}",
             a: polarPoint((treeTrunk.base - 0.3), (root.angle + treeAuthorTurn), root.top),
             b: polarPoint((treeTrunk.base + (0.3 * root.reach)), (root.angle + treeAuthorTurn), (0.32 * root.top)),
-            c: polarPoint((treeTrunk.base + root.reach), (root.angle + treeAuthorTurn), 0.03),
+            c: polarPoint((treeTrunk.base + root.reach), (root.angle + treeAuthorTurn), -0.8),
             width: treeRootWidth,
-            thickness: [(root.top + 0.5), 0.28],
+            thickness: [(root.top + 0.9), 0.15],
             material: treeBark,
             segments: 5,
-            exponent: 2.3,
-            smooth: 0.4
+            exponent: 2,
+            smooth: 0.8
           )
+        }
+        // The flare: the trunk swelling into the floor all round, so the roots rise out of one spreading foot.
+        shape Superellipsoid "flare" {
+          material: treeBark
+          exponent: 2
+          position [0, 0, 0]
+          scale [(treeTrunk.base + treeFlare.out), treeFlare.height, (treeTrunk.base + treeFlare.out)]
+          blend: SmoothUnion
+          smooth: 0.6
         }
         // Burls between the spiral's turns, spread up the trunk from its second turn, each two metres under the tread
         // above it at a bearing the Weyl sequence wanders.

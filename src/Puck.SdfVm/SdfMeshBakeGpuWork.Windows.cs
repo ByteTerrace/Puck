@@ -17,9 +17,11 @@ internal sealed partial class SdfMeshBakeGpuWork {
         TryResume(ref m_owedSampling, field, work, queued, owed, ref held) ??
         TryResume(ref m_backgroundSampling, field, work, queued, owed, ref held);
 
+    // A program that shares the lattice's field (SdfProgram.SharesField: an edit to appearance or shading alone) samples
+    // what the windows already answered sampled, so the lattice resumes under it; only another field cancels it.
     private BakeWindow? TryResume(ref Sampling? pending, SdfProgram field, long work, bool queued, bool owed, ref long held) {
         if (pending is null || pending.Busy) { return null; }
-        if (pending.Finished || !ReferenceEquals(field, pending.Field) || !m_bake.CanResume(pending.LogicalBatch, field, out var owesFrame)) {
+        if (pending.Finished || !field.SharesField(other: pending.Field) || !m_bake.CanResume(pending.LogicalBatch, field, out var owesFrame)) {
             pending.Cancel(m_bake, sampled: pending.HasSamples);
             pending = null;
             return null;

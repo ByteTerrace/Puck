@@ -109,6 +109,15 @@ public sealed class SdfTemporalHistory {
     /// while a held frame renders again under the motion view, whether its latest completed render had one.</summary>
     public bool HasPreviousView => (m_holding ? m_standing.HasPreviousView : m_hasPreviousView);
 
+    // The presentation times of the prepared render and of the latest completed one, which a trail fades between.
+    private float m_time;
+    private float m_renderedTime;
+
+    /// <summary>Returns a view's trail for the prepared render (<see cref="SdfViewTrail.ForRender"/>): faded for the time
+    /// since the instance's latest completed render, or not at all before its first.</summary>
+    /// <param name="trail">The view's trail.</param>
+    /// <returns>The pass-block value, zero for a view that keeps none.</returns>
+    public Vector2 TrailOf(SdfViewTrail trail) => trail.ForRender(seconds: (m_rendered ? (m_time - m_renderedTime) : 0f));
     /// <summary>Gets the epoch the latest render was prepared in.</summary>
     public SdfTemporalEpoch Epoch => m_epoch;
     /// <summary>Gets the number of preceding samples in the current epoch.</summary>
@@ -145,10 +154,13 @@ public sealed class SdfTemporalHistory {
     /// Under the motion view, while the tables still hold the poses its latest completed render read
     /// (<see cref="SdfWorldTables.HoldsFrame"/>), the render reads that render's previous view and commits nothing, so
     /// every render of the held frame shows the motion it was presented with.</param>
-    public void Prepare(SdfTemporalEpoch epoch, CameraSnapshot camera, long previousPoses, long currentPoses, uint renderWidth = 0, uint renderHeight = 0, int? counted = null, bool held = false) {
+    /// <param name="time">The presentation time of the frame the render draws, in seconds (<see cref="SdfFrame.Time"/>),
+    /// which times a trail's fade from the instance's preceding render (<see cref="TrailOf"/>).</param>
+    public void Prepare(SdfTemporalEpoch epoch, CameraSnapshot camera, long previousPoses, long currentPoses, uint renderWidth = 0, uint renderHeight = 0, int? counted = null, bool held = false, float time = 0f) {
         var width = ((renderWidth == 0) ? epoch.Width : renderWidth);
         var height = ((renderHeight == 0) ? epoch.Height : renderHeight);
 
+        m_time = time;
         if ((m_currentView.Width != width) || (m_currentView.Height != height)) {
             Changed();
         }
@@ -200,9 +212,11 @@ public sealed class SdfTemporalHistory {
     /// how recently the last one came by (<see cref="RecurringSeconds"/>).</param>
     /// <param name="displayHertz">The presented frames a second the host paces the display at, or zero when it is unknown
     /// or unbounded, which counts <see cref="RecurringSeconds"/> in frames (<see cref="RecurringFramesAt"/>).</param>
-    public void Changed(bool moved = false, long frame = 0L, int displayHertz = 0) {
+    /// <param name="lingers">The renders a trail the change can leave takes to fade (<see cref="SdfViewTrail.Renders"/>):
+    /// the view renders at least as many before it stands, so a trail never stands part-faded.</param>
+    public void Changed(bool moved = false, long frame = 0L, int displayHertz = 0, uint lingers = 0U) {
         var owed = ((m_settled < m_settling) ? (m_settling - m_settled) : 0U);
-        var needs = (moved ? MovedRenders : SdfWorldPackage.TemporalPeriod);
+        var needs = Math.Max(val1: (moved ? MovedRenders : SdfWorldPackage.TemporalPeriod), val2: lingers);
 
         m_settlingMoved = (moved && ((owed == 0U) || m_settlingMoved) && (owed <= needs));
         m_settling = Math.Max(val1: owed, val2: needs);
@@ -243,6 +257,7 @@ public sealed class SdfTemporalHistory {
             PreviousView: PreviousView
         );
         m_rendered = true;
+        m_renderedTime = m_time;
         m_renderedPoses = m_poses;
         m_previousView = m_currentView;
         m_hasPreviousView = true;

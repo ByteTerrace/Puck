@@ -100,19 +100,19 @@ wall's outer face, y up from the ground. The debug world stands the building
 at `gallerySite`.
 
 ```text
-  z 36.85 +-------------------------------------------------------------------+
+  z 46.85 +-------------------------------------------------------------------+
           | (@) |  north aisle (level 0) and north gallery (1 to 3)     | Z  |
           | NW  |  displays                                             | NE |
-  z 29    |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]Go-|
-          |  bridge |                                                     W |
-  ======> |  on     |   NAVE: a void from level 0's floor to the skylights,  C |
- entrance |  1 to 3 |   the tree at its centre, the climbing wall (C) on     C |
-  ======> |         |   the east wall between its tall bays (W)              W |
+  z 39.05 |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]Go-|
+          |  bridge |                    .-----------.                    W |
+  ======> |  on     |   NAVE: a void     | clearing  |  to the skylights, C |
+ entrance |  1 to 3 |   from level 0's   |  (tree)   |  the climbing wall C |
+  ======> |         |   floor            '-----------'  (C), tall bays (W)W |
   z  7.8  |- o ----- o ---- o ---- o ---- o ---- o ---- o ---- o --[ L ]Go-|
           | Z  |  west hall          |  painting wing (level 0)        | (@) |
           | SW |                     |  board game room (2)            | SE  |
   z  0    +----+---------------------+---------------------------------+-----+
-          x -3.75             12.8 wing over the south forecourt     57.8 63.1
+          x -3.75             12.8 wing over the south forecourt     67.8 73.1
 ```
 
 `Z` is a switchback stair and `(@)` a spiral stair, one in each corner of the
@@ -122,15 +122,15 @@ either side.
 
 | What | Where | Size |
 |---|---|---|
-| Footprint | x -3.75 to 63.1, z 0 to 36.85 | walls 0.3 m thick |
+| Footprint | x -3.75 to 73.1, z 0 to 46.85 | walls 0.3 m thick |
 | Storeys | level k's floor top at 4.5k + 0.05 | slab 0.3 m, ceiling 4.2 m over the floor, roof at 18.05 |
-| Nave | x 12.2 to the east wall, z 7.8 to 29.05 | 21 m wide, 50.6 m long, open from level 0 to three skylights |
+| Nave | x 12.2 to the east wall, z 7.8 to 39.05 | 31.25 m wide, 60.6 m long, open from level 0 to three skylights, the middle one over the tree; the tree's bay and one either side hold no displays, a clearing three bays long across the nave |
 | Arcades | piers every 5 m, 0.4 m behind each balcony edge | a branched pier on every level, 4.2 m tall, one wide bay between each pair |
 | Balcony edges | round the nave's void on levels 1 to 3 | level 1: a toy lattice from floor to fascia ([the lattice](#the-lattice)); levels 2 and 3: glass balustrade, brass rail 1.1 m up, one run a bay from pier foot to pier foot and one across the bridge ([the balustrades](#the-balustrades)). A doorway opens each bay where [the central tree](#the-central-tree)'s branches land on levels 2 and 3; the lifts' shafts close the last bay of each edge |
-| Stairs | one in each corner of the aisles, in the end bays (0 and 12), every one serving every storey: switchbacks south-west and north-east, spirals south-east and north-west, so the plan reads the same turned half round | eighteen 0.25 m risers a storey, but for the two storeys either side of level 1, whose risers grow finer toward it (see "The size of level 1"). Both forms fill 4 by 4 tiles (5 by 5 m) and arrive on the aisle's tile row in front of the arcade, clear of its end pier. A switchback has two 2.4 m flights of eight 0.47 m treads either side of a spine and a 1.25 m half landing against the long wall. A spiral climbs one turn a storey round a 0.5 m newel, its treads 0.52 m deep 1.5 m out; each floor rails its well but where the stair arrives |
+| Stairs | one in each corner of the aisles, in the end bays (0 and 14), every one serving every storey: switchbacks south-west and north-east, spirals south-east and north-west, so the plan reads the same turned half round | eighteen 0.25 m risers a storey, but for the two storeys either side of level 1, whose risers grow finer toward it (see "The size of level 1"). Both forms fill 4 by 4 tiles (5 by 5 m) and arrive on the aisle's tile row in front of the arcade, clear of its end pier. A switchback has two 2.4 m flights of eight 0.47 m treads either side of a spine and a 1.25 m half landing against the long wall. A spiral climbs one turn a storey round a 0.5 m newel, its treads 0.52 m deep 1.5 m out; each floor rails its well but where the stair arrives |
 | Lifts | two glazed shafts (`galleryLifts`), one at each balcony edge where the last arcade bay meets the east facade | the shaft fills the east wall opening and the car boards through a landing door at every level |
 | Entrance | x -3.75 in the west wall, across the nave's middle five tiles | 6.25 m wide, 3.4 m high under the bridge, a teal portal and a lettered canopy on two columns over the west forecourt |
-| Projecting wing | x 12.8 to 63.1, levels 2 and 3, 4 m south of the wall | on seven arches 7.5 m apart over the south forecourt |
+| Projecting wing | x 12.8 to 73.1, levels 2 and 3, 4 m south of the wall | on eight arches 7.5 m apart over the south forecourt |
 | Terrace | x -3.75 to 12.8, z 0 to 7.5, off level 3 | the roof of the west wing's south aisle; the south-west stair arrives on it inside a guarded well. Its north wall stands on the south arcade's line, a doorway to the bridge in the middle of each of the arcade's first two bays, and its east wall holds one to the south gallery |
 | Window bays | one every 4 m along a face, but level 3's portal bays | opening 3.2 by 3.1 m, sill 0.6 m; the nave's end wall holds a 3.2 by 7.3 m bay of clear glass through levels 0 and 1 and one of stained glass through levels 2 and 3 either side of the climbing wall, each midway between the wall and a lift's shaft |
 | Display stations | the nave's two lines, 4.5 m in from each balcony edge, and along the middle of each gallery | a display plinth 2.5 m wide with its cap 1.05 m up, staged 12 m or more apart on a cream pad |
@@ -363,7 +363,7 @@ the deck on the stand's shelf with a pad cabled to each of its two ports lying
 on a rug, and two beanbags behind the pads
 ([architecture.puck](../standard/architecture.puck)). The plan leaves the
 corner bays and the walls beside them clear (the corner stairs and the lifts'
-landings), bay 4, and bay 11.
+landings), bay 4, and the east bays from the net's to the lifts'.
 
 The ball bounces on its own with no one playing, so the screens move with the
 floor empty. A deck runs while someone stands within 40 m of its screen on the
@@ -458,7 +458,7 @@ neon, the cool one a step lighter so the two sets hold equal weight. The pairs
 step by bay along each edge, the same at each north and south pair as the
 piers' pastels are, and continue round the bridge.
 
-`debug.go rope-net` stands a body before the net of the north edge's bay 9
+`debug.go rope-net` stands a body before the net of the north edge's bay 11
 (layout.puck's `toyLatticeNetBay`); `world.nets` reads every net's nodes,
 deflection, holders and leaners; `world.benchmark run net-climb` plays a climb
 there, and the [climbing lab](labs/README.md#climbing) holds a copy of a panel,
@@ -629,10 +629,14 @@ advanced-brick titles are not on the rack yet; their devices swap by hand
 The owner's ruling: a giant, natural tree grows at the hall's exact centre, a
 diegetic tutorial that teaches players they can climb and then walk its
 branches to the other floors. [gallery/tree.puck](gallery/tree.puck) grows it
-on tile (26, 14), bay 6 on the nave's centre row (layout.puck's `treeX`,
-`treeZ`), as two creations on one spot:
+on tile (30, 18), bay 7 on the nave's centre row (layout.puck's `treeX`,
+`treeZ`), in a clearing three bays long that no display stands in. Its plan is
+counted in tiles: `treeBaseTiles` is the trunk's radius at the floor and
+`treeRimTiles` the walkway's rim, and every other dimension of the walkway and
+its pads derives from those two, so the tree grows on the grid by them. It
+stands as two creations on one spot:
 
-- `gallery-tree`, solid: a tapering trunk 4.2 m across at the floor, braided
+- `gallery-tree`, solid: a tapering trunk 5 m across at the floor, braided
   strands standing a little proud of it, five buttress roots that flare from
   low on the trunk to the floor, a timber walkway spiralling up it on bark
   brackets (shelf fungus under every fifth tread) with burls between the
@@ -687,9 +691,10 @@ on tile (26, 14), bay 6 on the nave's centre row (layout.puck's `treeX`,
 **Climbing it.** The treads start on the trunk's east side, just south of
 east, and climb a storey a turn: one every 18 degrees, each 0.225 m above the
 last, under the Moth's 0.3 m step (`treeTreadStart`, `treeTreadStep`,
-`treeTreadRise`). Each is a board out to a rim 4 m from the trunk's axis
+`treeTreadRise`). Each is a board out to a rim 5 m from the trunk's axis
 (`treeRim`), its risers radial, so its top spans its whole step at every
-radius, and a body walks the spiral 3.05 m from the axis (`treeWalkRadius`).
+radius, and a body walks the spiral midway between the trunk's foot and the rim
+(`treeWalkRadius`).
 The way in is the floor between the first riser and a root that flanks it.
 The tree's lab, [labs/tree.puck](labs/tree.puck) (document id `lab-tree`),
 holds the tree with just the floor and the balcony landings its branches
@@ -1323,7 +1328,7 @@ step keys move the mark rather than the body.
 
 ### The little house
 
-A toy house stands free on level 1's north gallery in bay 10, its front toward
+A toy house stands free on level 1's north gallery in bay 12, its front toward
 the nave ([gallery/mouse-house.puck](gallery/mouse-house.puck), placed by
 layout.puck's `mouseHouse`). Its front door is a mouse door: the standard's
 `sizedDoorway` (architecture.puck), an opening sized for the Moth's capsule at

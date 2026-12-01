@@ -118,9 +118,9 @@ function trunkRadius(base, apex, y) = (base * (1 - (y / apex)))
 
 // A conical trunk's contact core: `count` stacked cylinders from the foot to `top`, each as wide as the taper at its own
 // top less `inset`, so the stack collides as analytic cylinders inside the taper (its ledges are a twentieth of a step
-// at most). With `smooth` the drums blend into one another, so the stack draws as a smooth taper while it collides as
-// the hard stack, a little inside what is drawn.
-template trunkCore(label, base, apex, top, count, material, inset = 0.02, smooth = 0) {
+// at most). Draw the smooth taper over it as a drawn-only shape: drums blended smooth into one another swell into a
+// ring at every seam.
+template trunkCore(label, base, apex, top, count, material, inset = 0.02) {
   for i in range(0, count) {
     let y0 = ((top * i) / count)
     let y1 = ((top * (i + 1)) / count)
@@ -128,8 +128,6 @@ template trunkCore(label, base, apex, top, count, material, inset = 0.02, smooth
       position [0, ((y0 + y1) / 2), 0]
       scale [(trunkRadius(base, apex, y1) - inset), ((y1 - y0) / 2), (trunkRadius(base, apex, y1) - inset)]
       material: material
-      blend: SmoothUnion
-      smooth: smooth
     }
   }
 }

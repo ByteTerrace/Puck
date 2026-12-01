@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/cac4e9b4889fd4d4112ae11322d3433e92c072b356289cf21a75a6599deda924). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/d1bd84c84e7e2f71bf4bd1c23864933882970226a70ac76851a3a7da95bc319a). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -195,9 +195,8 @@ struct SdfResolvePass {
     [[vk::offset(300)]] uint _pad300;
     [[vk::offset(304)]] float3 gridWorldPitch;
     [[vk::offset(316)]] uint historyFrames;
-    [[vk::offset(320)]] uint2 imageExtent;
-    [[vk::offset(328)]] uint _pad328;
-    [[vk::offset(332)]] uint _pad332;
+    [[vk::offset(320)]] float2 historyTrail;
+    [[vk::offset(328)]] uint2 imageExtent;
     [[vk::offset(336)]] float4 indirectApply;
     [[vk::offset(352)]] float indirectContact;
     [[vk::offset(356)]] uint _pad356;
@@ -248,8 +247,8 @@ struct SdfResolvePass {
     [[vk::offset(3232)]] float4 shadeDemand;
     [[vk::offset(3248)]] uint4 shadeIdentity[2];
     [[vk::offset(3280)]] uint shadePrograms;
-    [[vk::offset(3284)]] uint shadowFadeCount;
-    [[vk::offset(3288)]] uint _pad3288;
+    [[vk::offset(3284)]] uint shadeView;
+    [[vk::offset(3288)]] uint shadowFadeCount;
     [[vk::offset(3292)]] uint _pad3292;
     [[vk::offset(3296)]] int4 shadowRoles;
     [[vk::offset(3312)]] uint shadowSlotCount;
@@ -272,23 +271,24 @@ struct SdfResolvePass {
     [[vk::offset(3412)]] uint viewBase;
     [[vk::offset(3416)]] uint _pad3416;
     [[vk::offset(3420)]] uint _pad3420;
-    [[vk::offset(3424)]] float3 viewForward;
-    [[vk::offset(3436)]] uint _pad3436;
-    [[vk::offset(3440)]] float3 viewPosition;
+    [[vk::offset(3424)]] float4 viewClip;
+    [[vk::offset(3440)]] float3 viewForward;
     [[vk::offset(3452)]] uint _pad3452;
-    [[vk::offset(3456)]] float3 viewRight;
+    [[vk::offset(3456)]] float3 viewPosition;
     [[vk::offset(3468)]] uint _pad3468;
-    [[vk::offset(3472)]] float3 viewUp;
-    [[vk::offset(3484)]] uint viewportCount;
-    [[vk::offset(3488)]] uint4 viewsRate;
-    [[vk::offset(3504)]] uint workCounterRow;
-    [[vk::offset(3508)]] uint workCounterRowDetail;
-    [[vk::offset(3512)]] uint _pad3512;
-    [[vk::offset(3516)]] uint _pad3516;
-    [[vk::offset(3520)]] float4 worldLanes;
+    [[vk::offset(3472)]] float3 viewRight;
+    [[vk::offset(3484)]] uint _pad3484;
+    [[vk::offset(3488)]] float3 viewUp;
+    [[vk::offset(3500)]] uint viewportCount;
+    [[vk::offset(3504)]] uint4 viewsRate;
+    [[vk::offset(3520)]] uint workCounterRow;
+    [[vk::offset(3524)]] uint workCounterRowDetail;
+    [[vk::offset(3528)]] uint _pad3528;
+    [[vk::offset(3532)]] uint _pad3532;
+    [[vk::offset(3536)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa9F20C505 : register(b0, space3);
-#define passGroup passGroupIsa9F20C505
+[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsaC13B937F : register(b0, space3);
+#define passGroup passGroupIsaC13B937F
 [[vk::binding(1, 3)]] Texture2D<float4> currentColor : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t3, space3);

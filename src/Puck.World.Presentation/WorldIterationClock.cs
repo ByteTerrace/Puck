@@ -104,10 +104,8 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         public long? Lit { get; set; }
         // The bake readiness's frame count when the frame stage held: the mark the meshes stage measures from.
         public long ContentMark { get; set; }
-        // The irradiance volume's lighting matches and captures when the frame stage held: the marks the lit stage
-        // measures from.
+        // The irradiance volume's lighting matches when the frame stage held: the mark the lit stage measures from.
         public long LightingMark { get; set; }
-        public int CaptureMark { get; set; }
         // The stopwatch ticks the lit stage waited on each irradiance settling term (SdfMeshSettling's bits, lowest first)
         // from the frame stage until the lit stage held; null before the frame stage. Frames on which several terms held
         // count toward each.
@@ -320,7 +318,6 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
             loop.Frame = now;
             loop.ContentMark = bakes.Frames;
             loop.LightingMark = residency.MeshIrradiance.LightingMatches;
-            loop.CaptureMark = residency.MeshIrradiance.LightingCaptures;
             loop.LitWaits = new long[SettlingTerms];
         } else if ((loop.Lit is null) && (loop.LitWaits is { } waits)) {
             var settling = (uint)residency.MeshIrradiance.SettlingNow;
@@ -348,15 +345,11 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         if (report) { Console.Error.WriteLine(value: $"[world.iteration] {Line(loop: loop, probe: probe)}"); }
     }
 
-    // The lighting captures after the frame stage that mark a lighting changing every frame (a day clock): then the volume
-    // is lit once its relight keeps within its age bound (SdfMeshIrradiance.Converged); a lighting that came to rest after
-    // the edit is lit only once the volume settles.
-    private const int MovingCaptures = 8;
-
     // Whether the volume shows the loop's light: it answered a frame after the one that carried the edit, so it captured
-    // the edit's lighting, and it settled, or under a lighting still moving since, its relight keeps within its age bound.
+    // the edit's lighting, and it converged (SdfMeshIrradiance.Converged: settled, or under a lighting that changes every
+    // frame, its relight keeps within its age bound), the same answer the settled stamp reads (MeasurementPending).
     private static bool Lit(Loop loop, SdfMeshIrradiance volume) =>
-        (volume.LightingMatches > loop.LightingMark) && (!volume.Settling || (volume.Converged && ((volume.LightingCaptures - loop.CaptureMark) >= MovingCaptures)));
+        (volume.LightingMatches > loop.LightingMark) && volume.Converged;
 
     // Whether the frame carries the loop's edit: a document past the one installed when it began (any delivered document
     // for the boot), a kernel batch installed since, for a live state edit a tick collected after the one it began at, or for

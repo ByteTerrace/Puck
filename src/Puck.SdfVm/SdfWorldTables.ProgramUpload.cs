@@ -30,8 +30,8 @@ public sealed partial class SdfWorldTables {
         EnsureDynamicTransformCapacity(program.RequiredDynamicTransformCapacity);
 
         // The program words go through their region like every other table, so a frame in flight keeps reading the words
-        // its slot was sent. The region keeps room for the default shade program the tables last packed after it.
-        EnsureProgramCapacity(program: program, shade: m_shadeDefault);
+        // its slot was sent. The region keeps room for the shading tail the tables last packed after it.
+        EnsureProgramCapacity(program: program, tailWords: m_shadeTailWords);
 
         if (
             (delta is { } known) &&

@@ -86,10 +86,7 @@ internal sealed class WorldShadeLowering {
             lowering.Program(expression: expression, scope: scope);
             if (scope.Diagnostics.HasErrors) { return null; }
             var name = ((lowering.m_names.Count > 0) ? string.Join(separator: '+', values: lowering.m_names) : "inline");
-            var definition = new SdfShadeDefinition(name, lowering.m_parameters,
-                lowering.m_outputs.OrderBy(keySelector: p => p.Key.Item1).ThenBy(p => p.Key.Item2, StringComparer.Ordinal)
-                    .Select(selector: p => new SdfShadeOutput(p.Key.Item1, p.Key.Item2, p.Value)).ToArray());
-            var program = SdfShadeProgram.Compile(definition: definition);
+            var program = SdfShadeProgram.Compile(definition: SdfShadeComposition.Definition(name: name, outputs: lowering.m_outputs, parameters: lowering.m_parameters));
             var key = ShadeReference.KeyOf(definition: program.Definition);
 
             if (!compilation.Programs.ContainsKey(key: key)) {
@@ -165,8 +162,7 @@ internal sealed class WorldShadeLowering {
             var enclosing = m_inherited;
 
             foreach (var element in composed.Elements) {
-                m_inherited = m_outputs.Where(predicate: o => (o.Key.Item1 == SdfShadePhase.Surface))
-                    .ToDictionary(keySelector: o => o.Key.Item2, elementSelector: o => o.Value, comparer: StringComparer.Ordinal);
+                m_inherited = SdfShadeComposition.SurfaceOutputs(outputs: m_outputs);
                 Program(expression: element, scope: scope, optional: true);
             }
             m_inherited = enclosing;
@@ -211,45 +207,13 @@ internal sealed class WorldShadeLowering {
         throw new SdfShadeException(code: "PUCK126",
             message: DiagnosticText.Compose(example: "'shade: terrain(...)' or 'shade { surface { ... } }'", fix: "Write a call to a shade template, a block of 'surface', 'light' and 'compose' phases, an admitted program, or a list of them", problem: "This 'shade' is none of the forms a shade takes"));
     }
-    // Lowers an admitted program's canonical definition into this one: each named value expands into the expression it
-    // names (shared, so the compiler still lowers it once), its parameters take fresh slots, and its surface reads see
-    // what earlier elements of a composition wrote, as a template's do.
+    // Lowers an admitted program's canonical definition into this one (SdfShadeComposition.Import), its surface reads
+    // seeing what earlier elements of a composition wrote, as a template's do.
     private void Import(SdfShadeDefinition definition) {
-        var renamed = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
-        var values = new Dictionary<(SdfShadePhase, string), SdfShadeExpression>();
-
         m_names.Add(item: definition.Name);
-        foreach (var parameter in definition.Parameters) {
-            var name = $"p{m_parameters.Count}";
-
-            renamed.Add(key: parameter.Name, value: name);
-            m_parameters.Add(item: parameter with { Name = name });
-        }
-        foreach (var value in (definition.Values ?? [])) { values[(value.Phase, value.Name)] = Expand(expression: value.Value, phase: value.Phase); }
-        foreach (var output in definition.Outputs) { m_outputs[(output.Phase, output.Name)] = Expand(expression: output.Value, phase: output.Phase); }
-
-        SdfShadeExpression Expand(SdfShadeExpression expression, SdfShadePhase phase) => expression.Op switch {
-            "value" => (values.GetValueOrDefault(key: (phase, (expression.Name ?? "")))
-                ?? throw new SdfShadeException(code: "PUCK128", message: DiagnosticText.Compose(fix: $"Declare it with 'let {expression.Name} = ...' earlier in the phase, or check the spelling", problem: $"The shade value '{expression.Name}' is not defined in the {phase} phase"))),
-            "parameter" => expression with {
-                Name = (renamed.GetValueOrDefault(key: (expression.Name ?? ""))
-                    ?? throw new SdfShadeException(code: "PUCK128", message: DiagnosticText.Compose(fix: "Declare the parameter in the shade template's parameter list, or check the spelling", problem: $"The shade parameter '{expression.Name}' is not defined"))),
-            },
-            "input" => (ReadComposed(name: (expression.Name ?? ""), phase: phase) ?? expression),
-            _ => ((expression.Arguments is { Count: > 0 } arguments)
-                ? expression with { Arguments = arguments.Select(selector: a => Expand(expression: a, phase: phase)).ToArray() } : expression),
-        };
+        SdfShadeComposition.Import(definition: definition, inherited: m_inherited, outputs: m_outputs, parameters: m_parameters);
     }
-    // What a composed element's surface phase reads for a material member or the surface normal: the output an earlier
-    // element wrote, or null where none did (the material's own value). Only the surface phase layers this way; the light
-    // and compose phases read the composed surface through `surface.albedo` and its siblings.
-    private SdfShadeExpression? ReadComposed(string name, SdfShadePhase? phase) {
-        if ((m_inherited is not { } prior) || (phase != SdfShadePhase.Surface)) { return null; }
-        var member = (name.StartsWith(value: "material.", comparisonType: StringComparison.Ordinal) ? name["material.".Length..]
-            : ((name == "surface.normal") ? "normal" : null));
-
-        return ((member is not null) && prior.TryGetValue(key: member, value: out var written)) ? written : null;
-    }
+    private SdfShadeExpression? ReadComposed(string name, SdfShadePhase? phase) => SdfShadeComposition.Inherited(inherited: m_inherited, name: name, phase: phase);
     private ExpressionNode BindParameter(TemplateParameterNode parameter, ExpressionNode value, DocumentScope caller) {
         // A function passed to a template (the height a relief differentiates) is bound as written, in the caller's scope.
         if (Function(expression: value, scope: caller) is not null) { return new Bound(value, caller); }

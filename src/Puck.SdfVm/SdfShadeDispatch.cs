@@ -19,9 +19,12 @@ public sealed class SdfShadeDispatch {
     // The key that decides whether an existing plan stands for the next call to For/ForEngine without replanning. A plan
     // prices the scene's shading programs alone, so it keys on the scene's appearance, which holds them, never on the
     // program: a plan a view keeps while it stops rendering must not keep a replaced program's words alive.
-    private readonly struct PlanKey(SdfAppearance? scene, SdfShadeProgram? fallback, bool enabled, uint width, uint height, uint lights, bool glass, bool glassNarrowed, bool binned, SdfShadeTier tier) : IEquatable<PlanKey> {
+    // A view that binds its materials a program of its own (SdfViewShade) prices its bindings' programs alone, and keys on
+    // them in place of the palette.
+    private readonly struct PlanKey(SdfAppearance? scene, SdfShadeProgram? fallback, bool enabled, uint width, uint height, uint lights, bool glass, bool glassNarrowed, bool binned, SdfShadeTier tier, SdfViewShade.Bindings? bindings = null) : IEquatable<PlanKey> {
         public readonly SdfAppearance? Scene = scene;
         public readonly SdfShadeProgram? Fallback = fallback;
+        public readonly SdfViewShade.Bindings? Bindings = bindings;
         public readonly uint Width = width;
         public readonly uint Height = height;
         public readonly uint Lights = lights;
@@ -34,6 +37,7 @@ public sealed class SdfShadeDispatch {
         public bool Equals(PlanKey other) =>
             ReferenceEquals(objA: Scene, objB: other.Scene) &&
             ReferenceEquals(objA: Fallback, objB: other.Fallback) &&
+            ReferenceEquals(objA: Bindings, objB: other.Bindings) &&
             (Width == other.Width) &&
             (Height == other.Height) &&
             (Lights == other.Lights) &&
@@ -102,6 +106,8 @@ public sealed class SdfShadeDispatch {
     /// of <see cref="WalkStep"/>.</summary>
     /// <param name="previous">The prior plan to reuse on a key match, or <see langword="null"/>.</param>
     /// <param name="frame">The frame being shaded.</param>
+    /// <param name="view">The shaded view's index in the frame, whose own bindings (<see cref="SdfFrame.ShadeBindingsOf"/>)
+    /// are what its pixels run where it carries a program of its own.</param>
     /// <param name="width">The extent's width, in pixels.</param>
     /// <param name="height">The extent's height, in pixels.</param>
     /// <param name="tableLights">The lights the shaded table holds (<see cref="SdfWorldTables.Lights"/>).</param>
@@ -112,7 +118,7 @@ public sealed class SdfShadeDispatch {
     /// <param name="glassPrograms">The narrowed list of shading programs referenced by glass materials, or <see langword="null"/> to price the full scene list.</param>
     /// <returns>The standing or newly built plan.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
-    public static SdfShadeDispatch For(SdfShadeDispatch? previous, SdfFrame frame, uint width, uint height, int tableLights, int selectedLights, bool glass, SdfShadeTier tier, bool binned = false, IReadOnlyList<SdfShadeProgram>? glassPrograms = null) {
+    public static SdfShadeDispatch For(SdfShadeDispatch? previous, SdfFrame frame, int view, uint width, uint height, int tableLights, int selectedLights, bool glass, SdfShadeTier tier, bool binned = false, IReadOnlyList<SdfShadeProgram>? glassPrograms = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
         // A pixel whose glass interfaces use different programs stays on the interpreter. Its work must remain
@@ -121,7 +127,9 @@ public sealed class SdfShadeDispatch {
 
         var lights = WalkBound(selectedLights: selectedLights, tableLights: tableLights);
         var glassNarrowed = (glass && (glassPrograms is not null));
+        var bindings = frame.ShadeBindingsOf(view: view);
         var key = new PlanKey(
+            bindings: bindings,
             binned: binned,
             enabled: frame.ShadePrograms,
             fallback: frame.ShadeDefault,
@@ -139,8 +147,9 @@ public sealed class SdfShadeDispatch {
         }
 
         var usePrograms = (frame.ShadePrograms && (tier != SdfShadeTier.Neutral));
-        var appearancePrograms = (usePrograms ? (glassNarrowed ? glassPrograms! : frame.Program.Appearance.ShadingPrograms) : []);
-        var fallback = ((usePrograms && !glassNarrowed) ? frame.ShadeDefault : null);
+        // A view's own bindings hold every program its pixels run, the default's composition included.
+        var appearancePrograms = (usePrograms ? (glassNarrowed ? glassPrograms! : (bindings?.Programs ?? frame.Program.Appearance.ShadingPrograms)) : []);
+        var fallback = ((usePrograms && !glassNarrowed && (bindings is null)) ? frame.ShadeDefault : null);
         var hasPrograms = ((appearancePrograms.Count != 0) || (fallback is not null));
         var straight = (tier == SdfShadeTier.Straight);
         var (pixelWork, identities) = PriceList(appearancePrograms: appearancePrograms, fallback: fallback, lights: lights, straight: straight);

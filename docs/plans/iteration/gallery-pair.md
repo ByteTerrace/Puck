@@ -97,8 +97,6 @@ Measured on the gallery root, warm, with `world.watch on` (`world.iteration` per
   `galleryFill.hold` cell drives `render.exposure.hold`), a reload that changes any cell of `galleryFill` re-seeds the
   whole row (`WorldDocument.NameReloadEdit` works by row), so carrying the live value of each cell whose seed did not
   change is the fix.
-- **`world.view.camera` reports the seat's chase camera**, not an active camera override, so it can't confirm what
-  the window shows.
 - **A static view is never still.** With the camera, lighting and exposure held, about 9% of pixels change every
   frame (peaks of 184 levels), which makes small edits harder to judge by comparing frames.
 - **A C# edit costs a full restart:** a build of `Puck.World`, a boot, and the bakes settling (about 17 s from boot

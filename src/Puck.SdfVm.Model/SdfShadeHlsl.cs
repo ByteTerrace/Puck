@@ -9,6 +9,15 @@ public static partial class SdfShadeHlsl {
     /// <summary>The generated include alongside the field ISA.</summary>
     public const string FileName = "sdf-shade.hlsli";
 
+    /// <summary>The readiness bit of the unsplit views kernel: a material's readiness word (material row 33's z, the
+    /// default program's <c>shadeDemand.w</c>) carries it when its program's published unit holds that kernel's
+    /// specialization, so the interpreter of that kernel leaves the material's pixels to it.</summary>
+    public const uint ReadyViews = 1u;
+    /// <summary>The readiness bit of the glass shading kernel (<see cref="ReadyViews"/>).</summary>
+    public const uint ReadyGlass = 2u;
+    /// <summary>The readiness bit of the binned views kernel (<see cref="ReadyViews"/>).</summary>
+    public const uint ReadyViewsBinned = 4u;
+
     /// <summary>Generates declarations, the slice reader, shared typed op bodies and the interpreter. A kernel that
     /// defines <c>SDF_SHADE_EMPTY</c> before including it (the plain views and glass kernels) compiles with no
     /// interpreter and no program state: every binding folds to none.</summary>
@@ -59,6 +68,9 @@ public static partial class SdfShadeHlsl {
             text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_MASK {mask}u\n");
         }
         text.Append("#define SDF_SHADE_IDENTITY_VECTOR ").Append(SdfShadeProgram.IdentityVector).Append("u\n");
+        text.Append("#define SDF_SHADE_READY_VIEWS ").Append(ReadyViews).Append("u\n");
+        text.Append("#define SDF_SHADE_READY_GLASS ").Append(ReadyGlass).Append("u\n");
+        text.Append("#define SDF_SHADE_READY_VIEWS_BINNED ").Append(ReadyViewsBinned).Append("u\n");
         text.Append("#define SDF_SHADE_READ_PAINT ").Append((uint)SdfShadeReads.PaintCoverage).Append("u\n");
         text.Append("#define SDF_SHADE_READ_PROBE_SHARE ").Append((uint)SdfShadeReads.ProbeShare).Append("u\n");
         text.Append("#define SDF_SHADE_READ_EDGES ").Append((uint)SdfShadeReads.Edges).Append("u\n");

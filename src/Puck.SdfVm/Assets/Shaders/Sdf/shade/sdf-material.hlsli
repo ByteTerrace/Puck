@@ -97,6 +97,16 @@ bool sdfMaterialBase(int material, out uint materialBase) {
     materialBase = SDF_PROGRAM_MATERIAL_OFFSET(header) + SDF_MATERIAL_VECTORS_PER_ENTRY * (uint)material;
     return true;
 }
+// The vector a material's shade binding starts at: its program's range, then its shadow demand, reads and readiness
+// (SdfAppearance.Pack's rows 32 and 33). A view that binds every material a program of its own (passGroup.shadeView,
+// SdfViewShade) holds those two rows a material in its own table; every other view reads the material's. One uniform
+// select, and the same reads either way. The sky environment's screen emission reads materials with a pass block that
+// holds no shading values, and never a binding.
+#ifndef PUCK_SHADER_INTERFACE_SDF_SKY_ENVIRONMENT
+uint sdfShadeBindingRow(int material, uint materialBase) {
+    return (passGroup.shadeView != 0u) ? (passGroup.shadeView + (2u * (uint)material)) : (materialBase + 32u);
+}
+#endif
 // A material's wrap share alone (row 2's y), zero for a material the table does not hold: the surface pass reads it to
 // know how far past the terminator the material's diffuse response reaches.
 #ifdef SDF_SURFACE_PASS
@@ -105,8 +115,9 @@ float sdfMaterialShadowDemand(int material) {
 
     if (!sdfMaterialBase(material, materialBase)) return 0.0;
     float demand = -asfloat(sdfWords[materialBase + 2u]).y;
-    if (passGroup.shadePrograms != 0u && asuint(sdfWords[materialBase + 32u]).y != 0u)
-        demand = asfloat(sdfWords[materialBase + 33u]).x;
+    uint binding = sdfShadeBindingRow(material, materialBase);
+    if (passGroup.shadePrograms != 0u && asuint(sdfWords[binding]).y != 0u)
+        demand = asfloat(sdfWords[binding + 1u]).x;
     else if (passGroup.shadePrograms != 0u && passGroup.shadeDefault.y != 0u) {
         float4 envelope = passGroup.shadeDemand;
         demand = envelope.z != 0.0 ? -1.0 : -sin(min(1.5707963267948966, asin(saturate(max(-demand, envelope.x))) + envelope.y));

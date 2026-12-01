@@ -118,17 +118,19 @@ public abstract record SdfCameraOp {
         SdfCameraScalar MinimumBoom, SdfCameraScalar FadeStart, SdfCameraScalar FadeEnd, Vector3? CloseTargetOffset,
         SdfCameraScalar CloseTargetStartFraction, SdfCameraScalar CloseTargetFullFraction, SdfCameraScalar NearMargin,
         SdfCameraScalar RetractionSkin, SdfCameraScalar ObstructedTargetSkin) : SdfCameraOp;
-    /// <summary>Reports where the view's near plane cuts through the walls on its centre ray, resolved as
-    /// <see cref="SdfCameraPose.Cut"/>. It never moves the resolved pose: finding the surfaces is the caller's, which
-    /// alone holds the geometry.</summary>
+    /// <summary>Reports how the view clears the walls on its centre ray (a volume about the line of sight, cleared to past
+    /// a counted surface), resolved as <see cref="SdfCameraPose.Cut"/>. It never moves the resolved pose: finding the
+    /// surfaces is the caller's, which alone holds the geometry.</summary>
     /// <param name="Surface">The surface the cut lies past, counted from the eye; below one cuts nothing.</param>
-    /// <param name="Skin">How far past the surface's far side the near plane lies, in metres.</param>
+    /// <param name="Skin">How far past the surface's far side the cleared volume reaches, in metres.</param>
     /// <param name="Reach">The farthest the centre ray is walked, in metres.</param>
     /// <param name="Hold">How far the focused wall may move along the ray between frames and still be held, in
     /// metres.</param>
+    /// <param name="Radius">The cleared volume's radius about the line of sight at the eye, in metres.</param>
+    /// <param name="Spread">The radius the cleared volume gains a metre along the line of sight.</param>
     /// <param name="LeadFieldOfView">The field of view the view is heading to, in radians; zero or less leads with the
     /// drawn one.</param>
-    public sealed record Cut(SdfCameraScalar Surface, SdfCameraScalar Skin, SdfCameraScalar Reach, SdfCameraScalar Hold, SdfCameraScalar LeadFieldOfView) : SdfCameraOp;
+    public sealed record Cut(SdfCameraScalar Surface, SdfCameraScalar Skin, SdfCameraScalar Reach, SdfCameraScalar Hold, SdfCameraScalar Radius, SdfCameraScalar Spread, SdfCameraScalar LeadFieldOfView) : SdfCameraOp;
     /// <summary>Places the eye by orbiting the current subject's pose.</summary>
     /// <param name="Distance">The orbit distance.</param>
     /// <param name="Yaw">The orbit heading in radians.</param>
@@ -264,12 +266,14 @@ public readonly record struct SdfCameraPose(Vector3 Eye, Vector3 Target, float F
 }
 /// <summary>One frame's resolved <see cref="SdfCameraOp.Cut"/>: every parameter a number.</summary>
 /// <param name="Surface">The surface the cut lies past, counted from the eye; zero cuts nothing.</param>
-/// <param name="Skin">How far past the surface's far side the near plane lies, in metres.</param>
+/// <param name="Skin">How far past the surface's far side the cleared volume reaches, in metres.</param>
 /// <param name="Reach">The farthest the centre ray is walked, in metres.</param>
 /// <param name="Hold">How far the focused wall may move along the ray between frames and still be held, in metres.</param>
 /// <param name="LeadFieldOfView">The field of view the view is heading to, in radians, or zero to lead with the drawn
 /// one.</param>
-public readonly record struct SdfCameraCut(int Surface, float Skin, float Reach, float Hold, float LeadFieldOfView);
+/// <param name="Radius">The cleared volume's radius about the line of sight at the eye, in metres.</param>
+/// <param name="Spread">The radius the cleared volume gains a metre along the line of sight.</param>
+public readonly record struct SdfCameraCut(int Surface, float Skin, float Reach, float Hold, float LeadFieldOfView, float Radius = 0f, float Spread = 0f);
 /// <summary>A first-person eye point in the reference body's local axes at full size, with its authored request
 /// and transition parameters. The host applies the body's presented pose and live scale.</summary>
 public readonly record struct SdfCameraFirstPerson(Vector3 EyePoint, bool Active, float TransitionSeconds, float HideRadius);
@@ -426,6 +430,8 @@ public static class SdfCameraProgramEvaluator {
                     cut = new SdfCameraCut(
                         Hold: cutOp.Hold.Resolve(scalars: scalars),
                         LeadFieldOfView: cutOp.LeadFieldOfView.Resolve(scalars: scalars),
+                        Radius: cutOp.Radius.Resolve(scalars: scalars),
+                        Spread: cutOp.Spread.Resolve(scalars: scalars),
                         Reach: cutOp.Reach.Resolve(scalars: scalars),
                         Skin: cutOp.Skin.Resolve(scalars: scalars),
                         Surface: ((float.IsFinite(f: surface) && (surface >= 0.5f)) ? ((int)MathF.Min(x: MathF.Round(x: surface), y: int.MaxValue)) : 0)

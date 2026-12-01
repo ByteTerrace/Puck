@@ -2,9 +2,23 @@
 
 [`benchmark.puck`](benchmark.puck) is an optional HUD panel imported by the
 debug world. `world.benchmark overlay on|off|auto` shows it on demand, hides
-it, or shows it during a run. It authors the interval/work plots, budget
-reference, chapter, tick and current figures over generic presentation
+it, or shows it during a run, and `route.play <route> quiet` plays a route with
+it hidden for that run, for a recording. It authors the interval/work plots,
+budget reference, chapter, tick and current figures over generic presentation
 readings; importing worlds can override its `benchmark` panel by id.
+
+[cinematic.puck](cinematic.puck) is a camera move for a recording or a cutscene:
+`cinematicShot(name, command, keys, hold, move, settle)` takes eye and
+look-target keys in world coordinates, holds the first and last exactly, and
+fits one cubic Bézier to the eyes and one to the targets of the keys between by
+least squares ([paths.puck](paths.puck)'s `cubicFit`, its `stiffness` pulling
+toward the straight line),
+so a rough of the move shapes it without its stutter. The shot holds the first
+key `hold` seconds, moves both curves over `move` seconds eased in and out, and
+holds the last key, on a state clock it declares (`<name>Time`). It is a seat
+framing shown while `<name>Shown` is 1: `<command>` plays it from the start and
+`<command>.stop` hands the view back, and a route plays it with the same lines.
+Its lab is [`../debug/labs/cinematic.puck`](../debug/labs/cinematic.puck).
 
 [machines.puck](machines.puck) writes a hosted machine's row for each engine Puck
 ships (`brickMachine`, `advancedBrickMachine`, `deckMachine`), each engine's
@@ -69,8 +83,10 @@ counters ([motion.puck](motion.puck)), so a sideways push strafes round it.
 [lens.puck](lens.puck) is the see-through lens: `seeThroughLens(steps)` declares
 the `lens`, `lensLevel` and `lensFov` rows, the toggle and step channels with a
 page that steps it while it is on, and a seat framing whose first-person program
-cuts its view just past the wall its zoom step names (the camera program's `cut`
-op), narrowing the view a step at a time. Its lab is `../debug/labs/lens.puck`.
+clears a cylinder about its line of sight to just past the wall its zoom step
+names (the camera program's `cut` op), narrowing the view a step at a time, with
+every surface it shows wearing the lens's own look (`lensSight`, the program's
+`shade`). Its lab is `../debug/labs/lens.puck`.
 [marks.puck](marks.puck) is players' marks: `playerMarks(place)` gives a ping the
 group sees and a placed mark kept in the character's `marks` crossing pool
 ([identity.puck](identity.puck)), read back with `record(…)` into rows only the

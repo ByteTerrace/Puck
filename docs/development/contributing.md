@@ -763,6 +763,14 @@ only one whose line coverage CI counts) and how to select one law are in
 [maths-laws](../../.claude/skills/maths-laws/SKILL.md#run-a-tier), which also
 says that only the lead runs a suite.
 
+To run one xUnit test with Microsoft.Testing.Platform, use `--project` to select
+the suite and `--filter-method` to select the fully qualified test method. Use
+`--filter-class` for a class or `--filter-trait Name=Value` for a trait.
+
+```text
+dotnet test --project tests/Puck.Abstractions.Tests -c Release --filter-method "Puck.Abstractions.Tests.AbstractionsContractTests.NormalizedInputAndCameraRejectNonFiniteValues"
+```
+
 ### Device laws
 
 A test class that opens a hardware GPU device carries
@@ -883,7 +891,7 @@ nothing to do with the change under test.
 ```powershell
 dotnet build src/Puck.World.Browser -c Release -nodeReuse:false
 dotnet build tests/Puck.World.Browser.Tests -c Release -nodeReuse:false
-dotnet test tests/Puck.World.Browser.Tests -c Release --no-build
+dotnet test --project tests/Puck.World.Browser.Tests -c Release --no-build
 dotnet publish src/Puck.World.Browser -c Release -nodeReuse:false
 ```
 

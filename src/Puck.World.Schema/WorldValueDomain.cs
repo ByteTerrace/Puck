@@ -321,6 +321,10 @@ public static class WorldValueFields {
     public static WorldValueField CutReach { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.Reach), WorldValueDomain.Positive);
     /// <summary>A cut op's hold on its focused wall, in metres.</summary>
     public static WorldValueField CutHold { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.Hold), WorldValueDomain.NonNegative);
+    /// <summary>A cut op's cleared radius about the line of sight at the eye, in metres.</summary>
+    public static WorldValueField CutRadius { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.Radius), WorldValueDomain.NonNegative);
+    /// <summary>A cut op's cleared radius gained a metre along the line of sight.</summary>
+    public static WorldValueField CutSpread { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.Spread), WorldValueDomain.NonNegative);
     /// <summary>A cut op's lead field of view, in radians, within a camera's.</summary>
     public static WorldValueField CutLeadFieldOfView { get; } = new(typeof(WorldCameraProgramOp.Cut), nameof(WorldCameraProgramOp.Cut.LeadFieldOfView), new WorldValueDomain(
         Maximum: MathF.PI,
@@ -477,6 +481,8 @@ public static class WorldValueFields {
         CutSkin,
         CutReach,
         CutHold,
+        CutRadius,
+        CutSpread,
         CutLeadFieldOfView,
         PathFraction,
         FieldOfView,

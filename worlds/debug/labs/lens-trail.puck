@@ -1,0 +1,21 @@
+// The see-through lens's lab (lens.puck) with the lens trailing: the lens view keeps its temporal history and every
+// surface its clip uncovers keeps a share of the wall that stood there, fading it at the trail's half-life, so a zoom
+// step dissolves the wall it cuts through rather than removing it at once. Everything else is the lens lab's: its rooms,
+// its places and its `lens-run` route. Boot it with `--world worlds/debug/labs/lens-trail.puck`.
+//
+// Its document id is `lab-lens-trail`.
+
+schema: "puck.world.definition.v1"
+basis: "lens"
+documentId: "lab-lens-trail"
+
+metadata {
+  title: "See-through lens lab, trailing"
+  description: "The lens lab's nested rooms, with the lens's revealed walls trailing as they fade."
+}
+
+views {
+  programs [
+    { name: "lens-view", history: Trail, trail { strength: 0.7, halfLife: 0.15 } }
+  ]
+}

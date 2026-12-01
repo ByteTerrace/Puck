@@ -3,9 +3,12 @@
 import "gallery/layout"
 import "gallery/shell"
 import "gallery/lift-route"
+import "../standard/cinematic"
 
 let westBridge = bayX(1)
-let eastAisle = bayX((liftBay - 1))
+let westRest = bayX(2)
+// The rest bay west of the showcase bay beside the lifts: no display stands in it on any floor.
+let eastAisle = bayX((liftBay - 2))
 let northAisle = (arcadeNorth + galleryTile)
 let southAisle = (arcadeSouth - galleryTile)
 let southTables = tileZ(1)
@@ -21,8 +24,12 @@ let northLift = galleryLifts[0]
 let southLift = galleryLifts[1]
 let firstPerson = { $type: "line", text: "player.camera.view first" }
 
-function walkTo(x, level, z, pace = "walk", within = 0.35) =
-  goTo(galleryWorld(x, galleryFloor[level], z), pace, within, true)
+function walkTo(x, level, z, pace = "walk", within = 0.35) = goTo(
+  galleryWorld(x, galleryFloor[level], z),
+  pace,
+  within,
+  true
+)
 
 function quickStop(name, spawn, steps) = {
   name: name
@@ -40,12 +47,6 @@ spawnPoints [
     yawDegrees: 270
   }
   {
-    id: "gallery-net-button"
-    parent: gallery
-    position [(timeButtonAt[0] - 2.5), galleryFloor[toyboxLevel], (timeButtonAt[2] + 2)]
-    yawDegrees: 309
-  }
-  {
     id: "gallery-arcade"
     parent: gallery
     position [arcadeStart, galleryFloor[toyboxLevel], southAisle]
@@ -53,8 +54,30 @@ spawnPoints [
   }
 ]
 
-// Seat 1 can set the gallery's existing sky clock for the quick route's night leg.
-grants [{ capability: Edit, grantee: "seat1", subject: "state:day" }]
+// The net-button shot for the showcase recording: a dolly from beside the solo time puzzle onto its floor button while
+// the look pans across the net. Its eye and look keys are read from a first-person take, measured from the button, so
+// the shot follows the layout; the middle keys are that take's rough of the path and pan, which the shot fits rather
+// than passes through. The body starts and ends where the take's did, standing on the button at the end.
+let netButtonAt = galleryAt(galleryFrame, timeButtonAt)
+let netShotStart = netButtonAt + [-1.98, 0.02, 0.31]
+let netShotEnd = netButtonAt + [0.41, -0.04, 0.04]
+let netShotLook = netButtonAt + [0.378, 1.655, 0.817]
+
+cinematicShot(name: "netShot", command: "gallery.netshot", keys: [
+  { eye: netButtonAt + [-2.066, 1.74, 0.103], target: netButtonAt + [-1.687, 1.741, 1.029] }
+  { eye: netButtonAt + [-1.876, 1.74, 0.101], target: null }
+  { eye: netButtonAt + [-1.701, 1.74, -0.063], target: null }
+  { eye: netButtonAt + [-1.107, 1.74, -0.111], target: netButtonAt + [-0.88, 1.709, 0.862] }
+  { eye: netButtonAt + [-0.679, 1.74, -0.089], target: netButtonAt + [-0.526, 1.698, 0.898] }
+  { eye: netButtonAt + [0.425, 1.68, -0.182], target: netShotLook }
+])
+
+// Seat 1 can set the gallery's existing sky clock for the quick route's night leg, and play the net-button shot.
+grants [
+  { capability: Edit, grantee: "seat1", subject: "state:day" }
+  { capability: Edit, grantee: "seat1", subject: "state:netShotTime" }
+  { capability: Edit, grantee: "seat1", subject: "state:netShotShown" }
+]
 
 routes [
   {
@@ -67,10 +90,10 @@ routes [
           { $type: "pose", spawn: gallery }
           firstPerson
           walkTo(entranceInside[0], 0, naveMid)
-          walkTo(westBridge, 0, naveMid)
-          walkTo(westBridge, 0, northAisle)
+          // North along a rest bay, which holds no displays across the nave.
+          walkTo(westRest, 0, naveMid)
+          walkTo(westRest, 0, northAisle)
           walkTo(eastAisle, 0, northAisle)
-          // Between the east showcase bays and the foot of the climbing wall, west of the two cores.
           walkTo(eastAisle, 0, naveMid)
           face(270, 2)
           walkTo(eastAisle, 0, (naveSouth + (2 * galleryTile)))
@@ -86,6 +109,8 @@ routes [
       }
       {
         name: "toybox and barrier glass"
+        // Two lengths of the level-1 gallery and a lift ride: longer than the default 120 s.
+        timeoutSeconds: 180
         steps: concat(
           rideLift(northLift, 0, 1, "walk", callSeconds: 0.75, doorsSeconds: 0.8, aisle: liftAisle),
           [
@@ -144,7 +169,7 @@ routes [
       quickStop("tree barrier glass", "gallery-barrier", [
         walkTo(barrierX, toyboxLevel, northAisle, "run", 0.15)
         face(0, 3)
-        walkTo(bayX(9), toyboxLevel, northAisle, "run")
+        walkTo((barrierX + arcadePitch), toyboxLevel, northAisle, "run")
       ])
       quickStop("twelve board-game stations", "boardroom", [
         walkTo(bayX(galleryGameBays[0]), gameStationLevel, southTables)
@@ -160,22 +185,29 @@ routes [
       ])
     ]
   }
-  // A short shot for a recording: walk onto the solo time puzzle's floor button, turn to its net and watch it open.
+  // The net-button shot for a recording (`route.play net-button quiet`): the shot holds a second, dollies two seconds
+  // and settles, while the body walks onto the button and opens the net.
   {
     name: "net-button"
     program: "walker"
     chapters [
-      quickStop("the net button", "gallery-net-button", [
-        // Long enough for a net a previous take opened to close again.
-        stand(3)
-        walkTo(timeButtonAt[0], toyboxLevel, timeButtonAt[2], "walk", 0.15)
-        // The net stands at the balcony's edge 7.72 m north of the button (layout.puck); the eye rests on its middle.
-        {
-          $type: "rest"
-          seconds: 8
-          lookAt: galleryWorld(timeButtonAt[0], (galleryFloor[toyboxLevel] + 1.4), (timeButtonAt[2] + 7.72))
-        }
-      ])
+      {
+        name: "the net button"
+        steps [
+          { $type: "pose", point: netShotStart, yawDegrees: 202 }
+          firstPerson
+          // Long enough for a net a previous take opened to close again.
+          stand(3)
+          { $type: "line", text: "gallery.netshot" }
+          // The body sets off 0.8 s into the move, so it reaches the button about when the eye does.
+          stand(1.8)
+          goTo(netShotEnd, "walk", 0.15, true)
+          // The seat's own look turns to where the shot ends, so handing the view back moves nothing.
+          { $type: "rest", seconds: 4, lookAt: netShotLook }
+          { $type: "line", text: "gallery.netshot.stop" }
+          stand(1)
+        ]
+      }
     ]
   }
 ]

@@ -62,38 +62,51 @@ public sealed partial class WorldRenderSettings {
 
         return DeclaredShadeSets.GetValue(definition: definition, derive: static definition => DeclaredShadesOf(definition: definition));
     }
-    // The set reads the creations, the field regions and render.shade alone, so a definition a mutation replaced that
-    // still holds the same three objects holds the same list, whose identity the renderer's specialization keys on.
+    // The set reads the creations, the field regions, render.shade and the camera programs alone, so a definition a
+    // mutation replaced that still holds the same four objects holds the same list, whose identity the renderer's
+    // specialization keys on. A camera program's own shade joins it as the program a view replaces its materials' with;
+    // its compositions over each material's are composed as a view first wears them (SdfViewShade).
     private static IReadOnlyList<SdfShadeProgram> DeclaredShadesOf(WorldDefinition definition) {
         var entry = DeclaredShadeInputs.GetValue(key: definition.Creations, derive: static _ => new DeclaredShadeEntry());
         var regions = definition.FieldRegions;
         var shade = definition.Render.Shade;
+        var views = definition.ViewsRaw;
+        var cameras = definition.Cameras;
 
         lock (entry) {
             if (
                 (entry.Programs is { } held) &&
                 ReferenceEquals(objA: entry.Regions, objB: regions) &&
-                ReferenceEquals(objA: entry.Shade, objB: shade)
+                ReferenceEquals(objA: entry.Shade, objB: shade) &&
+                ReferenceEquals(objA: entry.Views, objB: views) &&
+                ReferenceEquals(objA: entry.Cameras, objB: cameras)
             ) {
                 return held;
             }
 
             var programs = SdfShadeHlsl.Canonical(
                 programs: DeclaredShadeMaterials(definition: definition).Select(selector: static material => material.Program)
-                    .Concat(second: ((CompileShade(shade) is { } fallback) ? [fallback] : [])));
+                    .Concat(second: ((CompileShade(shade) is { } fallback) ? [fallback] : []))
+                    .Concat(second: WorldCameraPrograms.Declared(definition: definition)
+                        .Select(selector: static declared => (declared.Program.Shade is null) ? null : Puck.World.Client.WorldCameraLook.ShadeOf(program: declared.Program)?.Program)
+                        .OfType<SdfShadeProgram>()));
 
             entry.Regions = regions;
             entry.Shade = shade;
+            entry.Views = views;
+            entry.Cameras = cameras;
             entry.Programs = programs;
 
             return programs;
         }
     }
-    // The programs derived for one creation list, with the other two inputs they were derived under.
+    // The programs derived for one creation list, with the other inputs they were derived under.
     private sealed class DeclaredShadeEntry {
         public IReadOnlyList<SdfShadeProgram>? Programs;
         public object? Regions;
         public object? Shade;
+        public object? Views;
+        public object? Cameras;
     }
 
     /// <summary>Resolves the live override or a world's own default and inventories its named material programs.</summary>

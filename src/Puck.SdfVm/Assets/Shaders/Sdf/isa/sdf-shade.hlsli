@@ -12,6 +12,9 @@
 #define SDF_SHADE_LIGHT_SIDES [loop]
 #endif
 #define SDF_SHADE_IDENTITY_VECTOR 5u
+#define SDF_SHADE_READY_VIEWS 1u
+#define SDF_SHADE_READY_GLASS 2u
+#define SDF_SHADE_READY_VIEWS_BINNED 4u
 #define SDF_SHADE_READ_PAINT 2048u
 #define SDF_SHADE_READ_PROBE_SHARE 4096u
 #define SDF_SHADE_READ_EDGES 8192u
@@ -910,12 +913,14 @@ void sdfShadeExecute(SdfShadeBinding binding, uint phase, SdfShadeStamp stamp, S
 uint4 sdfShadeMaterialRange(int material) {
     uint address;
     if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return 0u;
-    uint4 own = asuint(sdfWords[address + 32u]);
+    uint4 own = asuint(sdfWords[sdfShadeBindingRow(material, address)]);
     return own.y != 0u ? own : passGroup.shadeDefault;
 }
-// The interpreter owns every unpublished program and every unprogrammed pixel. Each published permutation owns
-// only its own identity. The host writes readiness into material row 33.z in the same ring slot as the bindings.
-bool sdfShadeOwnsMaterial(int material) {
+// The interpreter owns every unprogrammed pixel and every program no published permutation of the calling kernel holds
+// (`ready`, the kernel's SDF_SHADE_READY_* bit). Each published permutation owns only its own identity. The host writes
+// readiness, one bit a kernel its program's unit holds, into material row 33.z in the same ring slot as the bindings, and
+// the default program's into shadeDemand.w.
+bool sdfShadeOwnsMaterial(int material, uint ready) {
 #ifdef SDF_SHADE_EMPTY
     return true;
 #elif SDF_SHADE_ARMS != 0u
@@ -924,8 +929,9 @@ bool sdfShadeOwnsMaterial(int material) {
 #else
     uint address;
     if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return true;
-    uint4 own = asuint(sdfWords[address + 32u]);
-    return own.y != 0u ? asuint(sdfWords[address + 33u]).z == 0u : passGroup.shadeDemand.w == 0.0;
+    uint row = sdfShadeBindingRow(material, address);
+    uint4 own = asuint(sdfWords[row]);
+    return ((own.y != 0u ? asuint(sdfWords[row + 1u]).z : uint(passGroup.shadeDemand.w)) & ready) == 0u;
 #endif
 }
 SdfShadeBinding sdfShadeBinding(int material) {

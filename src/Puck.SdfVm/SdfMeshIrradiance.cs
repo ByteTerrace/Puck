@@ -910,16 +910,22 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         return ((SettlingTerms(names: names) != SdfMeshSettling.None) ? string.Join(separator: ',', values: names) : "none");
     }
-    /// <summary>Names what keeps this irradiance volume from being at rest for measurement: every active settling term
-    /// (<see cref="SettlingNow"/>) and any background history fill running or owed; <see langword="null"/> when at
-    /// rest. Safe to read from any thread.</summary>
-    /// <returns>The active terms separated by <c>,</c>, or <see langword="null"/>.</returns>
+    /// <summary>Names what keeps this irradiance volume from being at rest for measurement, or <see langword="null"/> when
+    /// at rest: converged as <see cref="Converged"/> answers it, the answer the edit loop's <c>lit</c> stage reads too, and
+    /// with no settling term holding, no background history fill running or owed. Under a lighting that changes every
+    /// frame (a day clock) the relight never stops and the history fill, which runs only when nothing is owed, never runs,
+    /// so the volume is at rest once it converges under that lighting; until then the answer names the settling terms and,
+    /// with its geometry settled, whether its relight has yet to close a cycle or fell behind its age bound. Safe to read
+    /// from any thread.</summary>
+    /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
     public string? MeasurementPending() {
         lock (m_gate) {
             var names = new List<string>();
 
-            _ = SettlingTerms(names: names);
-            if (m_filling && (m_worker is { IsCompleted: false })) {
+            if (SettlingTerms(names: names) != SdfMeshSettling.None) {
+                if (ConvergedTerms) { return null; }
+                if (MovingLighting && !GeometrySettling) { names.Add(item: ((m_cycleStart == 0L) ? "moving-no-relight-cycle" : "moving-relight-behind")); }
+            } else if (m_filling && (m_worker is { IsCompleted: false })) {
                 names.Add(item: "history-fill");
             } else if (m_historyOwed) {
                 names.Add(item: "history-fill-owed");
@@ -940,7 +946,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     /// <summary>Gets whether the volume's light has converged for the lighting it is given: it is not settling at all
-    /// (<see cref="Settling"/>), or, under a lighting that changes every frame (a moving sun, a keyed sky), its geometry is
+    /// (<see cref="Settling"/>), or, under a lighting that changes every frame (a moving sun, a keyed sky: a run of captures
+    /// with no frame finding the lighting unchanged between them), its geometry is
     /// settled (no scene build, trace or window refill owed and every traced probe written) and the latest relight cycle
     /// kept every level's oldest probe within its age bound, so the light it shows trails the lighting by no more than
     /// the budget allows. <see langword="false"/> before a relight cycle has been measured under a changing lighting.</summary>
@@ -952,7 +959,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     // Converged's terms; under the gate.
-    private bool ConvergedTerms => ((SettlingTerms(names: null) == SdfMeshSettling.None) || (!GeometrySettling && (m_cycleStart != 0L) && !m_behind));
+    private bool ConvergedTerms => ((SettlingTerms(names: null) == SdfMeshSettling.None) || (MovingLighting && !GeometrySettling && (m_cycleStart != 0L) && !m_behind));
 
     // Whether the latest relight cycle (Measure) found a level whose oldest probe exceeds its age bound.
     private bool m_behind;
@@ -2450,6 +2457,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         if ((key == m_lightingKey) && sameSky && (m_lighting is not null)) {
             Interlocked.Increment(location: ref m_lightingMatches);
+            m_movingCaptures = 0;
             return;
         }
         if (!frame.ConvergesLighting && (m_lighting is not null) && (Time.GetElapsedTime(startingTimestamp: m_lightingCheckedAt) < LightingInterval)) { return; }
@@ -2476,7 +2484,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_lightingSky = skyBlock;
         m_skyLayers.CopyTo(array: m_lightingSkyLayers, index: 0);
         Interlocked.Increment(location: ref m_lightingMatches);
-        if (skyOnly && captured.SkyMatches(other: m_lighting!, exact: (frame.ConvergesLighting || grid.Enabled))) { return; }
+        if (skyOnly && captured.SkyMatches(other: m_lighting!, exact: (frame.ConvergesLighting || grid.Enabled))) {
+            m_movingCaptures = 0;
+            return;
+        }
+        m_movingCaptures++;
         Volatile.Write(location: ref m_lightingVersion, value: (m_lightingVersion + 1));
         m_lighting = captured;
         m_versionTimes = AppendOnlyWindows.Append(end: ref m_versionEnd, item: captured.CapturedAt, least: MaxVersionTimes, storage: ref m_versionStorage, window: m_versionTimes);
@@ -2487,6 +2499,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Owe();
     }
     private long m_lightingMatches;
+    // The lightings captured in a row with no frame finding its lighting unchanged between them: the lighting changes every
+    // frame (a day clock) once MovingCaptures are, and a frame whose lighting matches the captured one ends the run.
+    private int m_movingCaptures;
+    // The captures in a row (m_movingCaptures) that mark a lighting changing every frame, under which the volume is
+    // converged once its relight keeps within its age bound rather than once nothing is left to relight (Converged).
+    private const int MovingCaptures = 8;
+    private bool MovingLighting => (m_movingCaptures >= MovingCaptures);
     /// <summary>Gets how many staged frames the volume's lighting answered: each frame whose lighting it had captured
     /// already, or captured then. A frame whose changed lighting waits for the capture interval is not counted, so a
     /// count past one read at a frame that carried an edit says the volume holds the lighting of that edit or a later one.

@@ -60,6 +60,16 @@ public static partial class SdfWorldPackage {
     /// (<c>SdfTemporalHistory.Moving</c>): the resolve then restarts the window and the history of a still pixel whose
     /// phase changed, which a shadow or a body the draws carried across it leaves (<c>uint</c>).</summary>
     public const string TemporalMoved = "temporalMoved";
+    /// <summary>The pass-group value holding a trailing view's trail (<c>SdfViewTrail</c>): x the share of the surface that
+    /// stood at a pixel the resolve keeps when the pixel uncovers another, zero for a view that keeps no trail, and y the
+    /// share of a trail one render keeps, from the trail's half-life and the time since the view's preceding render
+    /// (<c>float2</c>). The instance's temporal values, written after the frame values, so no signature reads it.</summary>
+    public const string HistoryTrail = "historyTrail";
+    /// <summary>The pass-group value holding the view's clip (<c>SdfViewClip</c>): the volume about the view's centre ray
+    /// whose surfaces the mesh raster discards, x its depth along the forward axis from the eye, zero for a view that
+    /// clips nothing, y its radius at the eye and z the radius it gains a unit of depth, in world units
+    /// (<c>float4</c>).</summary>
+    public const string ViewClip = "viewClip";
     /// <summary>The pass-group value holding the forward distance of the view camera's own near plane, in world units,
     /// zero for a camera whose image begins at its eye (<c>float</c>).</summary>
     public const string NearDistance = "nearDistance";
@@ -100,6 +110,11 @@ public static partial class SdfWorldPackage {
     public const string ShadePrograms = "shadePrograms";
     /// <summary>The world default's owned code and runtime-parameter ranges in the appearance words.</summary>
     public const string ShadeDefault = "shadeDefault";
+    /// <summary>The first vector of the view's own shade bindings in the appearance words (<c>SdfViewShade</c>): two
+    /// vectors a material, standing for the material's rows 32 and 33 (its program's range, then its shadow demand, reads
+    /// and readiness), so every surface the view shows wears the program the view binds it to; zero for a view that wears
+    /// its materials' own (<c>uint</c>).</summary>
+    public const string ShadeView = "shadeView";
     /// <summary>The world default's canonical 256-bit identity, carried as two uint4 rows.</summary>
     public const string ShadeIdentity = "shadeIdentity";
     /// <summary>The default's conservative shadow demand, including unassigned base wrap.</summary>
@@ -392,8 +407,10 @@ public static partial class SdfWorldPackage {
         Value(name: HistoryFrames, type: ShaderValueType.Uint),
         Value(name: Temporal, type: ShaderValueType.Uint),
         Value(name: TemporalMoved, type: ShaderValueType.Uint),
+        Value(name: HistoryTrail, type: ShaderValueType.Float2),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: 6, name: PreviousView, type: ShaderValueType.Float4),
         Value(name: NearDistance, type: ShaderValueType.Float),
+        Value(name: ViewClip, type: ShaderValueType.Float4),
         Value(name: FarDistance, type: ShaderValueType.Float),
         Value(name: DebugMode, type: ShaderValueType.Uint),
         Value(name: DebugOptions, type: ShaderValueType.Float4),
@@ -405,6 +422,7 @@ public static partial class SdfWorldPackage {
         Value(name: LightScale, type: ShaderValueType.Float),
         Value(name: ShadePrograms, type: ShaderValueType.Uint),
         Value(name: ShadeDefault, type: ShaderValueType.Uint4),
+        Value(name: ShadeView, type: ShaderValueType.Uint),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, name: ShadeIdentity, type: ShaderValueType.Uint4, length: 2),
         Value(name: ShadeDemand, type: ShaderValueType.Float4),
         Value(name: ShadeBinWidths, type: ShaderValueType.Uint4),

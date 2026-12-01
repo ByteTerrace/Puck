@@ -77,7 +77,8 @@ public sealed partial class SdfWorldPasses {
             entry.SurfaceSignature = signature;
             entry.SurfaceMotionless = motionless;
             entry.SurfaceShadows = shadows;
-            entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz);
+            entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz,
+                lingers: frame.Views[Math.Min(val1: view.View, val2: (frame.Views.Count - 1))].Trail.Renders(displayHertz: displayHertz));
         }
     }
 

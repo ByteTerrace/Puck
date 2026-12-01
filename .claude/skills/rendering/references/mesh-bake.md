@@ -39,10 +39,14 @@ For timing, `bench startup --bake` pins those clocks with `--paused --lockstep`.
 Lighting convergence can delay the readiness barrier after the bakes finish;
 allow for it in `--timeout-seconds`. Its per-sample `timeline.log` keeps
 the observed timestamp and stream of every stage/job line. Read those spans beside
-a sampled thread-time trace; the `cpu` stage totals are summed worker elapsed time,
-including waits and suspension, not processor time. With a worker per logical
-processor sharing cores they overstate what a stage costs alone, and they swing with
-whatever else runs. Attach `dotnet-trace collect -p <World pid> --profile
+a sampled thread-time trace. In the done line's `stages=[…]`, each stage reports
+`wall` and `cpu` in seconds, both summed across the workers that ran that stage.
+Parallel stages can accumulate more worker seconds than the bake's elapsed time.
+The wall total includes waits and suspension. The CPU total uses the operating
+system's per-thread CPU clock (`GetThreadTimes` on Windows and
+`CLOCK_THREAD_CPUTIME_ID` on Linux). If wall time grows while CPU time holds
+steady, the extra time was spent waiting. Small readings are subject to the
+clock's accounting granularity. Attach `dotnet-trace collect -p <World pid> --profile
 dotnet-sampled-thread-time` during the bake and count only `CPU_TIME` leaves: it
 splits the World's processor time across stages and the work beside the bake (the
 desktop capture's readback scaling, the frame). A CPU change to `Land` is measured

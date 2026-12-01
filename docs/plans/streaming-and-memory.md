@@ -2738,7 +2738,7 @@ does not raise it; what it removes is waiting: an answer reaches the workers
 when its job completes and a lattice is taken when it is ready, in place of
 a frame later each, and admission keeps the workers fed. What decides it: the
 done line's `idle` takes fall as a share of `takes`, `per-take` `waiting`
-falls, the `cpu=[…]` stage totals stand, and the interval falls by the time
+falls, the CPU seconds in `stages=[…]` hold steady, and the interval falls by the time
 the workers stood idle. If `budget-holds` now dominates the takes, the share
 is what holds the minute, and raising it while a boot has nothing worth
 protecting is a call on the frame during a cold boot.
