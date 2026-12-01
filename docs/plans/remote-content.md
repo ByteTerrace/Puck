@@ -1158,7 +1158,9 @@ its picture needs.
    the host checkpoint, each machine's configuration and its prepared assets).
    The client's `WorldMachineReplica` builds a machine host from the image
    (`WorldMachineHost.AdoptReplica`), replays each step through the same host
-   calls, compares digests, and publishes its presentation into the frame's
+   calls on its own serial worker rather than the frame thread (a client
+   behind the stream replays a backlog as long as the ticks it covers),
+   compares digests, and publishes its presentation into the frame's
    machine table under the remote authority's name, where the screen binder
    already resolves a routed world's machine screens. An epoch ends where the
    machines change outside a step (a link, a screen op, a machine operation, a

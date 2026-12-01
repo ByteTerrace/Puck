@@ -218,6 +218,32 @@ public sealed class HostFrameRecording {
 
         return result;
     }
+    /// <summary>The least a part takes in one iteration for <see cref="AppendNamedParts"/> to name it.</summary>
+    public const double NamedPartMilliseconds = 0.5;
+    /// <summary>Appends, in part order, each part of one iteration that took at least
+    /// <see cref="NamedPartMilliseconds"/> as its lower-case name and milliseconds, the one spelling every per-iteration
+    /// reading of frame-thread work shares (a slow iteration's line in host.frames, a row of a benchmark's
+    /// frames.csv).</summary>
+    /// <param name="builder">The builder appended to.</param>
+    /// <param name="parts">The iteration's parts, in stopwatch ticks.</param>
+    /// <param name="separator">What goes between two named parts.</param>
+    /// <returns>Whether any part was named.</returns>
+    public static bool AppendNamedParts(System.Text.StringBuilder builder, in HostFrameWorkTimes parts, string separator) {
+        ArgumentNullException.ThrowIfNull(argument: builder);
+
+        var named = false;
+
+        for (var part = 0; (part < (int)HostFrameWorkPart.Count); part++) {
+            var milliseconds = WorkMilliseconds(ticks: parts[part]);
+
+            if (milliseconds < NamedPartMilliseconds) { continue; }
+            if (named) { builder.Append(value: separator); }
+            builder.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{((HostFrameWorkPart)part).ToString().ToLowerInvariant()} {milliseconds:0.00}");
+            named = true;
+        }
+
+        return named;
+    }
     /// <summary>Reads the statistics of a span of the recording.</summary>
     /// <param name="from">The first iteration.</param>
     /// <param name="to">The end of the span, exclusive.</param>

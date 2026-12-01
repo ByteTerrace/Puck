@@ -78,6 +78,9 @@ public enum HostFrameWorkPart {
     TickHostPost,
     /// <summary>Copies what the frame reads of the authorities into the values the presentation publishes.</summary>
     TickPresentation,
+    /// <summary>Runs the console lines a control phase drains, apart from the work those lines reach through another
+    /// named part.</summary>
+    Console,
     /// <summary>The number of named parts.</summary>
     Count
 }
