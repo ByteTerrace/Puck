@@ -1,4 +1,4 @@
-using System.Collections;
+using Puck.Maths;
 
 namespace Puck.State;
 
@@ -12,9 +12,10 @@ public sealed partial class ArenaSearch {
 
     // Cache only the current shape/token for each open position. Child writes and rewinds leave the parent's
     // cached position intact. A new scope (including replay) discards whatever previously occupied its depth.
+    // The occupied cells and the cells a token's rays reach, one bit a cell in 64-bit words (BitWords).
     private sealed class MoveReach(int cells) {
-        public readonly BitArray Occupied = new(cells);
-        public readonly BitArray Targets = new(cells);
+        public readonly ulong[] Occupied = new ulong[BitWords.WordsFor(members: cells)];
+        public readonly ulong[] Targets = new ulong[BitWords.WordsFor(members: cells)];
         public int Shape;
         public int Token = -1;
     }
@@ -319,7 +320,7 @@ public sealed partial class ArenaSearch {
                         (candidateIndex == from) ||
                         (shape.Moves is { } moves && (moves.Length == 0 ||
                             (uint)candidateIndex >= plan.CellCount ||
-                            !ReachFor(job, shapeIndex, moves, token, (int)from)[candidateIndex]))
+                            !BitWords.Contains(index: candidateIndex, words: ReachFor(job, shapeIndex, moves, token, (int)from))))
                     ) {
                         return false;
                     }
@@ -420,7 +421,7 @@ public sealed partial class ArenaSearch {
                 return false;
         }
     }
-    private BitArray ReachFor(Job job, int shapeIndex, SearchMovePlan[] moves, int token, int from) {
+    private ulong[] ReachFor(Job job, int shapeIndex, SearchMovePlan[] moves, int token, int from) {
         var plan = job.Plan;
         var reach = job.Reach![m_openScopes] ??= new MoveReach(plan.CellCount);
         if (reach.Token == token && reach.Shape == shapeIndex) {
@@ -429,16 +430,16 @@ public sealed partial class ArenaSearch {
         // Read the open position after its judge or chance writes. Every ray excludes its origin, so a bit for
         // any token at another cell is enough, even when several tokens share a cell.
         if (reach.Token < 0) {
-            reach.Occupied.SetAll(false);
+            Array.Clear(array: reach.Occupied);
             for (var index = 0; index < job.TokenCount; index++) {
                 if (TryNumberAt(rowOrdinal: plan.TokensOrdinal, position: index, value: out var standing) && standing >= 0 && standing < plan.CellCount) {
-                    reach.Occupied[(int)standing] = true;
+                    BitWords.Add(index: (int)standing, words: reach.Occupied);
                 }
             }
         }
         reach.Shape = shapeIndex;
         reach.Token = token;
-        reach.Targets.SetAll(false);
+        Array.Clear(array: reach.Targets);
         job.PreparedReach = true;
 
         var topology = plan.Topology!;
@@ -481,8 +482,8 @@ public sealed partial class ArenaSearch {
                     ) || (cell == from)) {
                         break;
                     }
-                    reach.Targets[cell] = true;
-                    if (reach.Occupied[cell]) {
+                    BitWords.Add(index: cell, words: reach.Targets);
+                    if (BitWords.Contains(index: cell, words: reach.Occupied)) {
                         break;
                     }
                 }

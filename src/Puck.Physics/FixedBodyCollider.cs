@@ -38,6 +38,32 @@ public readonly record struct FixedBodyColliderVolume(
         HalfExtents = (HalfExtents * scale),
         Radius = (Radius * scale),
     });
+    /// <summary>Returns the volume inset by <paramref name="depth"/>: the volume whose shell <paramref name="depth"/> out
+    /// is this one, exactly for a sphere and a capsule (the radius shrinks), with a box's edges and corners rounded by the
+    /// depth and an ellipsoid's surface followed approximately (each half-extent shrinks). A solver that keeps a contact
+    /// skin of that depth between a body and a surface rests the inset volume's shell, this volume, on the surface. Each
+    /// length gives up at most half of itself, so a part thinner than twice the depth keeps half its thickness and the
+    /// rest of the skin stands it off.</summary>
+    /// <param name="depth">The inset, in metres, non-negative.</param>
+    /// <returns>The inset volume, its centre, endpoint and orientation kept.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="depth"/> is negative.</exception>
+    public FixedBodyColliderVolume Inset(FixedQ4816 depth) {
+        ArgumentOutOfRangeException.ThrowIfLessThan(value: depth, other: FixedQ4816.Zero);
+
+        return (Kind switch {
+            FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule => (this with { Radius = Shrink(length: Radius, depth: depth) }),
+            _ => (this with {
+                HalfExtents = new FixedVector3(
+                    X: Shrink(length: HalfExtents.X, depth: depth),
+                    Y: Shrink(length: HalfExtents.Y, depth: depth),
+                    Z: Shrink(length: HalfExtents.Z, depth: depth)
+                ),
+            }),
+        });
+
+        static FixedQ4816 Shrink(FixedQ4816 length, FixedQ4816 depth) =>
+            (length - FixedQ4816.Min(x: depth, y: (length / FixedQ4816.FromInteger(value: 2L))));
+    }
     /// <summary>Creates a sphere volume.</summary>
     /// <param name="center">The body-local center, in metres.</param>
     /// <param name="radius">The radius, in metres.</param>

@@ -48,7 +48,10 @@ public sealed partial class WorldPopulation {
         InputCatalog = WorldInputCatalog.For(definition: definition);
         m_channels = InputCatalog.DefaultMapping.Channels;
         m_bodyUpPolicy = WorldBodyUpPolicyCompiler.Compile(collision: definition.Collision);
-        m_walkableThreshold = FixedWorldCollision.Compile(collision: definition.Collision).GroundedThreshold;
+        var collisionTuning = FixedWorldCollision.Compile(collision: definition.Collision);
+
+        m_walkableThreshold = collisionTuning.GroundedThreshold;
+        m_contactSkin = FixedQ4816.Max(x: collisionTuning.ContactSkin, y: FixedQ4816.Zero);
         m_bodyContactPolicy = definition.Collision.BodyContacts;
         m_rigidContactPolicy = RigidContactPolicy.FromAuthored(policy: m_bodyContactPolicy);
         m_rigidVelocityCeiling = WorldFacePortalPolicy.SpeedCeiling(definition: definition);
@@ -676,7 +679,7 @@ public sealed partial class WorldPopulation {
                 body.SetContactConfiguration(
                     field: m_contactField,
                     upPolicy: m_bodyUpPolicy,
-                    walkableThreshold: m_walkableThreshold
+                    walkableThreshold: m_walkableThreshold, contactSkin: m_contactSkin
                 );
                 body.SetGravityField(field: m_gravityField);
             }
@@ -845,7 +848,7 @@ public sealed partial class WorldPopulation {
             body.SetContactConfiguration(
                 field: m_contactField,
                 upPolicy: m_bodyUpPolicy,
-                walkableThreshold: m_walkableThreshold
+                walkableThreshold: m_walkableThreshold, contactSkin: m_contactSkin
             );
             body.SetGravityField(field: m_gravityField);
         }

@@ -36,13 +36,25 @@ standard module the lab, the gallery and any author compose.
   `timers.puck` (a lapsing flag, which can hold a body's drive, and a repeating timer with a cue), which marks' ping
   now uses, and the rules lab (`worlds/debug/labs/rules.puck`) composes ordering, a capped sweep, a fixpoint group,
   the timers and a drive hold. `puck test --reproduce` passes on the rules lab, board-games-stress and chess-tests.
+- **State solvers** (`jam-solvers`): a rule reading a row that only eases (a dynamics trait) is no longer judged every
+  tick, since a rule reads the stored target; a rule reading an advancing clock stands until the clock's read value
+  next moves (`StateAdvance.TryNextChange`), so the standard's `camera-on-wall`, `menu-read`, `boot-boost-off` and
+  `lab-sky-hold` rest between changes. The search's move reach is word bitsets over `BitWords` instead of
+  `BitArray`. The verification runs wait for the lead.
 - **Physics and contact** (`jam-physics`): rounded and chamfered cylinders and turned solid screens collide as drawn
   (`FixedCylinderContact`, `WorldColliderSet.ScreenCollider`, `FixedQuaternion.FromBasis`); an unproved field solve
   tries three slabs before it gives up, so a body just clear of a slope is proved clear; the contact kernels' two
   ternary searches are one golden-section `FixedLineSearch`; the standard gains `contact-course.puck`, `rigidPiece`
   and `stillLooks`, and the physics lab (`worlds/debug/labs/physics.puck`) composes them. Headless, the Moth stands on
-  every low drum's top whatever its rim. In the same lab the rolled balls leave the floor and fall without bound, and a
-  4-high crate stack settles 2 cm, both briefed to the physics continuation.
+  every low drum's top whatever its rim.
+- **Physics and contact** (`jam-physics-2`): a round side is followed by its core in the rigid solve, so a rolling ball
+  keeps its height and load through a step (it read airborne on half its ticks); a rigid body meets static surfaces with
+  its volume inset by the contact skin, so its drawn surface rests on the floor rather than 2 cm above it (the crate
+  stack's "2 cm" was that, and its load sharing holds within the rest band); a rigid body answers per surface over a
+  field collider instead of sweeping; `body.where` reads a rigid body's velocity. A fallen body comes back through the
+  standard's `recovery.puck` (the valley's depths, extracted), and the lab's balls roll in a trough instead of off the
+  floor's edge, which its authored rolling lever and damping were never meant to stop. The capsule collider law's
+  stale v1 frame is fixed. Lab readings and the joint constraint wait for the lead.
 - **Client/server** (Steam Machine partner): `puck benchmark serve` stages a pair across a LAN and `--pair-bundle`
   joins it; the stager adds only the arrival kinds a world lacks; the Steam Machine has a device profile (60 fps at
   1920 by 1080, 6 GiB device and 8 GiB host); the wire key derives from the protocol's source. A Steam Machine seat

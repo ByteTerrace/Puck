@@ -197,7 +197,7 @@ public sealed partial class WorldBody {
     /// <c>[body.where: body:{N} pos=(x.xx, y.yy, z.zz) yaw=ddd° pitch=ddd° roll=ddd° facts=grounded|holdingunwalkable
     /// home=(x.xx, y.yy, z.zz) scale=s.ss vel=(x.xx, y.yy, z.zz) com=(x.xx, y.yy, z.zz)]</c>. One format always.
     /// <c>vel=</c> is the body's authoritative velocity in metres per second: its planar velocity's x and z around
-    /// its vertical velocity. A grounded entity keeps a
+    /// its vertical velocity, or a rigid body's world velocity. A grounded entity keeps a
     /// canonical level orientation — <c>pitch=0 roll=0</c> — while <c>y</c> is its resolved ground foot point
     /// (<c>0.00</c> on the flat plane, following the contact field where solids lift it). <c>facts=</c> is
     /// <see cref="Facts"/> spelled lower-case and <c>|</c>-joined in bit order (<c>none</c> when empty), the same
@@ -217,11 +217,13 @@ public sealed partial class WorldBody {
         var (yaw, pitch, roll) = EulerRadians();
         var home = m_home.ToVector3();
         var position = m_position.ToVector3();
-        var planarVelocity = ((m_planarVelocity + m_overlayVelocity) + m_ballisticTangent).ToVector3();
+        // A rigid body moves by its rigid velocity alone; the kit channels do not move it.
+        var (planarVelocity, verticalVelocity) = (IsRigid
+            ? (m_rigidVelocity.ToVector3(), (double)m_rigidVelocity.Y)
+            : (((m_planarVelocity + m_overlayVelocity) + m_ballisticTangent).ToVector3(), (double)m_verticalVelocity));
         var timerSuffix = string.Join(separator: ",", values: m_actionStateDefinitions.Select(selector: (definition, slot) => (definition, slot))
             .Where(predicate: item => (item.definition.Kind == ActionStateKind.Timer))
             .Select(selector: item => FormattableString.Invariant(formattable: $"{item.definition.Name}:{((double)FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: StateTimer(slot: item.slot))):0.###}")));
-        var verticalVelocity = ((double)m_verticalVelocity);
         var scale = ((double)m_scale);
         var com = (IsRigid
             ? RigidCenterOfMass.ToVector3()
@@ -803,11 +805,14 @@ public sealed partial class WorldBody {
     /// <param name="upPolicy">The body-frame policy compiled from the live world's contact requirements.</param>
     /// <param name="walkableThreshold">The compiled <c>cos(collision.maxSlopeDegrees)</c> a surface normal's
     /// alignment with the body's up axis must clear to read as ground.</param>
+    /// <param name="contactSkin">The compiled <c>collision.contactSkin</c>, non-negative: the gap every static query keeps,
+    /// which a rigid body's static volume is inset by (<see cref="StaticContactVolumes"/>).</param>
     /// <param name="wake">Whether a rigid body whose field reference changes wakes; <see langword="false"/> only when the
     /// new field differs from the old one solely where this body cannot reach.</param>
-    internal void SetContactConfiguration(IContactField? field, WorldBodyUpPolicy upPolicy, FixedQ4816 walkableThreshold, bool wake = true) {
+    internal void SetContactConfiguration(IContactField? field, WorldBodyUpPolicy upPolicy, FixedQ4816 walkableThreshold, FixedQ4816 contactSkin, bool wake = true) {
         AdoptContactField(field: field, wake: wake);
         SetWalkableThreshold(threshold: walkableThreshold);
+        m_contactSkin = contactSkin;
 
         if (m_upPolicy != upPolicy) {
             // A policy transition invalidates the authority that produced the held axis. Snap to the new ambient

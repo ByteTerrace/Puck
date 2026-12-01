@@ -298,6 +298,36 @@ public sealed partial class WorldScreenBinder {
                 _ = builder.Append(value: $" text-fault {fault}");
             }
             AppendMachineScreens(builder: builder, definition: definition, machines: MachinesOf(world: endpoint.Authority));
+            AppendSessionScreens(builder: builder, definition: definition, world: endpoint.Identity);
+        }
+    }
+    // Each session screen of a world this host draws nothing of, and the session its authority relayed for it:
+    // `<index>:<destination> relayed` when the presentation would draw it, the session's destination as the relay names
+    // it, and otherwise the reason it shows nothing in parentheses.
+    private void AppendSessionScreens(System.Text.StringBuilder builder, WorldDefinition definition, string world) {
+        var any = false;
+
+        void Append(int index, WorldScreenSource.Session declared) {
+            _ = builder.Append(value: (any ? " " : " session-screens "));
+            any = true;
+            var hosted = Observations.Screen(owner: world, screen: index);
+            var destination = (hosted?.Source ?? declared).Destination;
+            var shown = ((hosted is null)
+                ? " (the authority relays no session for it)"
+                : ((hosted.Refusal is { } refusal) ? $" ({refusal})" : ((hosted.Observation is null) ? " (not observed)" : " relayed")));
+
+            _ = builder.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{index}:{destination}{shown}");
+        }
+
+        foreach (var screen in definition.Screens) {
+            if (screen.Source is WorldScreenSource.Session declared) {
+                Append(declared: declared, index: screen.Index);
+            }
+        }
+        foreach (var row in WorldFaceCatalog.For(definition: definition).Rows) {
+            if ((row.ScreenIndex >= 0) && (row.Source is WorldScreenSource.Session declared)) {
+                Append(declared: declared, index: row.ScreenIndex);
+            }
         }
     }
     // Each machine screen of a world this host draws nothing of, and whether the copy of its machines this process runs

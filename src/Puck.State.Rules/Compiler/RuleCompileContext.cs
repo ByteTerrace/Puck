@@ -143,7 +143,7 @@ public class RuleCompileContext : IRuleCostContext {
         return ValueBounds.Exactly(values: values);
     }
     /// <summary>Returns whether a row holds still on a tick in which no rule or host writes it: a document row with
-    /// no value-over-time trait on it or its cells, stored by the arena. It is the test a schedule applies to a row
+    /// no advance or cycle on it or its cells (<see cref="ArenaLayout.VariesWithTime"/>), stored by the arena. It is the test a schedule applies to a row
     /// it names (<see cref="RuleSchedule.Build"/>), read from declarations.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns><see langword="true"/> when the row rests.</returns>
@@ -159,7 +159,7 @@ public class RuleCompileContext : IRuleCostContext {
                     (descriptor.Lane == StateLane.Document) &&
                     !descriptor.HostOwned &&
                     (((uint)descriptor.LaneOrdinal) < ((uint)rows.Count)) &&
-                    !ArenaLayout.HasTraits(row: rows[descriptor.LaneOrdinal])
+                    !ArenaLayout.VariesWithTime(row: rows[descriptor.LaneOrdinal])
                 );
             }
             m_rowRests = rests;

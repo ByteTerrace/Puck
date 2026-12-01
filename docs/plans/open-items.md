@@ -291,6 +291,17 @@ serves instead. A deploy recovers from whatever its predecessor left
 5. [Delivery](#delivery-launcher-and-ci) holds what to check on the deployed
    worker afterwards.
 
+### Failing tests to route
+
+- `climbing-wall-tests.puck`: `climbTopped`, `climbLanded` and `climbFell` fail, so the climber falls instead of
+  topping the wall.
+- `time-field-tests.puck`: `timeProbe.tilesUnlocked`, `tilesTitle` and `fieldedAtTease` fail.
+- `tests/Puck.World.Transpiler.Tests`: about 150 tests fail, among them the construct-table, generated-name,
+  clock-spelling, LSP basis, constant-fold and projection laws.
+
+All three already fail at the head before the foundation jam's merges. Each needs its cause found; delete a test only
+when the behaviour it pins is gone.
+
 ### Verification debts
 
 Windowed checks lanes asked for and nobody has run. Run them in one bulk
@@ -3537,18 +3548,17 @@ left worse, then the valley sectors' buried colliders.
 
 ### Rigid bodies and physics
 
-Owner: physics lane · ordinary · Next: per-surface contacts over a field
-collider, then the lifecycle lows as one pass.
+Owner: physics lane · ordinary · Next: the joint constraint, then the
+lifecycle lows as one pass.
 
 - [low · unconfirmed] A field lattice's travel resistance may stand stale
   when lattices reinstall without the population rebuilding. Reinstall a lattice under a
   walking body and read its path.
-- [medium] A rigid body near a field collider generates its contacts by sweep:
-  `FixedStaticContactSolver.CollectContacts` declines when a field collider
-  lies within the step's reach, and `WorldBody.ProbeRigidSurface` sweeps the
-  predicted motion. The game tables carry relief, so a knocked Go stone costs
-  dozens of queries a tick. Answer per surface over a field collider; done
-  when the Go knock scene counts about one exact query per candidate pair.
+- [low] A rigid piece thinner than two contact skins (a Go stone under the
+  standard's 2 cm skin) still stands part of the skin off a static surface:
+  `FixedBodyColliderVolume.Inset` gives up at most half of each length.
+  Answer it where the skin is chosen (a skin per body family, or one sized to
+  the smallest piece a world places), not by insetting further.
 - [medium] The SDF field counters still count through the shared atomic
   `WorkCounterSet` on per-query paths: `SdfFieldEvaluator.PointWork`
   (`PointEvaluations` and `PointInstructions` per point walk,
@@ -3571,9 +3581,6 @@ collider, then the lifecycle lows as one pass.
   and never becomes a second solver. Check: a two-body hinge and a chain of
   eight hold their anchor error under a bound across ticks, the replay hash
   holds across two runs, and a chain at rest parks as one island.
-- [low] A stack's base under more than about two bodies' load can settle below
-  the rest band. Build three-high and four-high stack scenes, read the base's
-  penetration and fix the solver's load sharing.
 - [low] A non-rigid sleeper still wakes on every `ContactFieldVersion` move
   (`WorldBody.TryDeferSleepingAdvance`); only parked rigid islands take the
   local wake. No live world enables non-rigid sleep yet.

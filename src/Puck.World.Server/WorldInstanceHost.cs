@@ -172,6 +172,27 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             }
         }
     }
+    /// <summary>Adds, for each authority another process runs that a local seat is routed to
+    /// (<see cref="AddRemoteSeatEndpoints"/>), the endpoint this process presents its world through and what that
+    /// authority last relayed of its screens' sessions (<see cref="WorldRemoteAuthority.Sessions"/>). Call on the
+    /// pump.</summary>
+    /// <param name="into">Receives each world whose authority has relayed a table.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="into"/> is <see langword="null"/>.</exception>
+    public void RemoteSessions(List<(WorldAuthorityEndpoint Endpoint, IReadOnlyList<WorldRelayedSession> Sessions)> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+        m_remoteSessionEndpoints.Clear();
+        AddRemoteSeatEndpoints(endpoints: m_remoteSessionEndpoints);
+        foreach (var endpoint in m_remoteSessionEndpoints) {
+            foreach (var remote in m_remoteAuthorities.Values) {
+                if ((remote.Sessions is { } sessions) && string.Equals(a: remote.Authority, b: endpoint.Authority, comparisonType: StringComparison.Ordinal)) {
+                    into.Add(item: (endpoint, sessions));
+                    break;
+                }
+            }
+        }
+    }
+    // The endpoints RemoteSessions walks, reused so a steady collect allocates none.
+    private readonly List<WorldAuthorityEndpoint> m_remoteSessionEndpoints = [];
     /// <summary>Describes the copy of a remote world's machines this process runs, by the authority identity its
     /// deliveries are stamped with (<see cref="WorldMachineReplica.Describe"/>), or <see langword="null"/> when it runs
     /// none.</summary>

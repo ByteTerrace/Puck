@@ -287,6 +287,10 @@ public sealed partial class WorldInstanceHost {
         var layers = new Dictionary<(string Owner, string Layer), WorldObservationSession>();
 
         foreach (var (owner, sessions) in m_screenSessions) {
+            // Each world's own sites, which a stream presenting that world on another authority relays (WorldSessionRelay).
+            if (m_instances.TryGetValue(key: owner, value: out var instance)) {
+                instance.Server.ObservingSites = [.. sessions.Rows.Values];
+            }
             foreach (var (site, session) in sessions.Rows) {
                 switch (site) {
                     case WorldObservationSite.Screen screen:
@@ -425,6 +429,9 @@ public sealed partial class WorldInstanceHost {
 
         foreach (var (_, session) in sessions.Rows) {
             CloseScreenSession(session: session);
+        }
+        if (m_instances.TryGetValue(key: owner, value: out var instance)) {
+            instance.Server.ObservingSites = [];
         }
 
         PublishScreenSessions();

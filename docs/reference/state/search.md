@@ -498,8 +498,9 @@ each walk through an `ArenaHeadroomWatch` and keeps what it saw in the job's
 is an input; `world.search` prints both.
 
 A job is **time-sensitive** when its judge rules or score read `$tick`
-(`IArenaSearchJudge.ReadsTick`), or when any row its position key covers has a
-value-over-time trait. A time-sensitive job folds the simulation tick and engine
+(`IArenaSearchJudge.ReadsTick`), or when any row its position key covers advances
+or cycles (`ArenaLayout.VariesWithTime`; a dynamics trait alone reads its stored
+target). A time-sensitive job folds the simulation tick and engine
 tick into its stamp and its position keys, and restarts when either changes.
 Every other job keeps its progress across ticks, so an ordinary search doesn't
 start over when only the clock has advanced.

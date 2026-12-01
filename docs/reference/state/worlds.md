@@ -162,8 +162,9 @@ Puck.World extends the rule compiler the way any host does (see
   `y` or `z`) of the body's live position in metres, as fixed point, and `0`
   for a reference resolving to no live body; any other axis is refused with
   `WorldRuleRefusal.BodyPositionMalformed`. A gate over it with a `pose`
-  effect recovers a body that falls out of the world, as the debug world's
-  `fall-recovery` rule does for every live body through `forEach: $bodies`.
+  effect recovers a body that falls out of the world, as the debug valley's
+  `fall-recovery` rule does over the standard's depths
+  (`worlds/standard/recovery.puck`), choosing the spawn by where the body fell.
   `kinematics(each, stepUps)` reads one of the witnesses the body's own
   contact phase keeps (`WorldKinematicsWitness`, named as
   `WorldKinematicsVocabulary` spells them): a count as an integer, a time in

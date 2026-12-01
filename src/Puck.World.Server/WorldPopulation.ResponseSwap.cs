@@ -102,7 +102,7 @@ public sealed partial class WorldPopulation {
                 body.SetContactConfiguration(
                     field: m_contactField,
                     upPolicy: m_bodyUpPolicy,
-                    walkableThreshold: m_walkableThreshold,
+                    walkableThreshold: m_walkableThreshold, contactSkin: m_contactSkin,
                     wake: ((reach is not { } changed) || FieldChangeReaches(box: in changed.Box, body: body, margin: changed.Margin))
                 );
             }

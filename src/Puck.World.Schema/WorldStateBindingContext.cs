@@ -52,27 +52,6 @@ public static class WorldStateBindingContext {
         }
     }
 
-    // Whether any cell of the row reads differently from one tick to the next with no write in between — an advance
-    // or a cycle on the row or on any cell. A control context must change only through explicit state writes.
-    private static bool Advances(WorldStateRow row) {
-        if (
-            (row.Advance is not null) ||
-            (row.Cycle is not null)
-        ) {
-            return true;
-        }
-
-        foreach (var cell in (row.Cells ?? [])) {
-            if (
-                (cell?.Advance is not null) ||
-                (cell?.Cycle is not null)
-            ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     /// <summary>Formats one row value using the same author-facing spelling as state mutation and read-back
     /// surfaces.</summary>
@@ -169,7 +148,7 @@ public static class WorldStateBindingContext {
 
         if (
             (row is null) ||
-            Advances(row: row)
+            ArenaLayout.VariesWithTime(row: row)
         ) {
             row = null;
 
@@ -210,7 +189,8 @@ public static class WorldStateBindingContext {
 
                 continue;
             }
-            if (Advances(row: row)) {
+            // A control context must change only through explicit state writes.
+            if (ArenaLayout.VariesWithTime(row: row)) {
                 errors.Add(item: $"contexts row {index} names family \"{context.Family}\", whose row advances or turns with the tick; control contexts must change through explicit state writes");
 
                 continue;
