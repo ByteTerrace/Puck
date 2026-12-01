@@ -5,7 +5,8 @@ using Puck.Abstractions.Jobs;
 namespace Puck.World;
 
 /// <summary>
-/// Compiles the engine's own methods ahead of their first call, on one background thread at the lowest priority, so
+/// Compiles the engine's own methods ahead of their first call, on one background thread (HostThreadClass.Background, the
+/// lowest a thread that runs managed code takes, since a garbage collection waits for it), so
 /// a rendering World's frame never waits for the JIT the first time a body crosses a portal or an addon writes a row.
 /// A ReadyToRun-published World carries most of that code compiled already and prepares it at little cost; an
 /// ordinary build carries IL, whose first call of each method otherwise compiles it on the thread that makes it. A
@@ -16,7 +17,7 @@ public static class WorldCodeWarmer {
     private const BindingFlags Declared = (BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
 
     /// <summary>Starts preparing every method of an assembly and of the <c>Puck</c> assemblies it references, directly or
-    /// through one another (<see cref="PuckClosure"/>), on a background thread at the lowest priority (<see cref="Run"/>).</summary>
+    /// through one another (<see cref="PuckClosure"/>), on a background thread (<see cref="Run"/>).</summary>
     /// <param name="entry">The assembly whose <c>Puck</c> references are prepared, with it.</param>
     /// <param name="error">Where the summary line is written.</param>
     /// <returns>The started thread.</returns>
@@ -26,7 +27,7 @@ public static class WorldCodeWarmer {
         ArgumentNullException.ThrowIfNull(argument: entry);
         ArgumentNullException.ThrowIfNull(argument: error);
 
-        return HostThreads.Start(start: () => Run(assemblies: () => PuckClosure(entry: entry), error: error), name: "Puck.World Code Warmer", threadClass: HostThreadClass.Idle);
+        return HostThreads.Start(start: () => Run(assemblies: () => PuckClosure(entry: entry), error: error), name: "Puck.World Code Warmer", threadClass: HostThreadClass.Background);
     }
     /// <summary>Prepares the methods of the assemblies a source names (<see cref="Prepare"/>) and writes one line on
     /// <paramref name="error"/>: how many it prepared and how long that took, or why it stopped. A warmer that stops

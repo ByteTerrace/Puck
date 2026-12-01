@@ -16,21 +16,20 @@ public enum HostThreadClass {
     /// shares the processors evenly with <see cref="Background"/> work, since a bake standing below the machines loses
     /// them and takes more than twice as long cold.</summary>
     Machine,
-    /// <summary>Work that only needs to finish eventually, which the frame never waits on: mesh bakes, decodes, loads.</summary>
+    /// <summary>Work that only needs to finish eventually, which the frame never waits on: mesh bakes, decodes, loads,
+    /// warming code ahead of its first call. It is the lowest class a thread that runs managed code takes: every
+    /// garbage collection waits for each such thread to reach a safe point, and one the machine's other work keeps from
+    /// running holds the whole process's pause, so no class sits below it.</summary>
     Background,
-    /// <summary>Work that should take only time nothing else wants: warming code ahead of its first call.</summary>
-    Idle,
 }
 
 /// <summary>Starts threads in a <see cref="HostThreadClass"/> on the host's own scheduler. On Windows the class is the
 /// thread's priority; on Linux, where .NET applies no thread priority, the thread sets its own nice value and policy as it
-/// starts: <c>SCHED_IDLE</c> for <see cref="HostThreadClass.Idle"/>, <c>SCHED_BATCH</c> at nice 10 for
-/// <see cref="HostThreadClass.Background"/>, nice 10 for <see cref="HostThreadClass.Machine"/>, and the default for the
-/// rest. Only lowering is ever asked of the host, which needs no privilege, so the frame keeps its lead by everything else
+/// starts: <c>SCHED_BATCH</c> at nice 10 for <see cref="HostThreadClass.Background"/>, nice 10 for
+/// <see cref="HostThreadClass.Machine"/>, and the default for the rest. Only lowering is ever asked of the host, which needs no privilege, so the frame keeps its lead by everything else
 /// standing back rather than by its own raise.</summary>
 public static partial class HostThreads {
     private const int SchedBatch = 3;
-    private const int SchedIdle = 5;
     private const int PrioProcess = 0;
 
     /// <summary>Creates an unstarted thread that runs in a class.</summary>
@@ -48,6 +47,8 @@ public static partial class HostThreads {
 
         var thread = new Thread(start: () => {
             ApplyToCurrent(threadClass: threadClass);
+            // The runtime's events name a thread by its operating-system id; the registry names it back (CollectorWatch).
+            Puck.Abstractions.Counting.RuntimeEvents.NameCurrentThread(name: name);
             start();
         }) {
             IsBackground = isBackground,
@@ -82,7 +83,6 @@ public static partial class HostThreads {
         HostThreadClass.Frame => ThreadPriority.Highest,
         HostThreadClass.Forked => ThreadPriority.AboveNormal,
         HostThreadClass.Machine or HostThreadClass.Background => ThreadPriority.BelowNormal,
-        HostThreadClass.Idle => ThreadPriority.Lowest,
         _ => ThreadPriority.Normal,
     };
 
@@ -94,7 +94,6 @@ public static partial class HostThreads {
         if (!OperatingSystem.IsLinux()) { return; }
 
         var (policy, nice) = threadClass switch {
-            HostThreadClass.Idle => (SchedIdle, 19),
             HostThreadClass.Background => (SchedBatch, 10),
             HostThreadClass.Machine => (-1, 10),
             _ => (-1, 0),

@@ -80,32 +80,32 @@ public static class SdfMeshPlanarMerge {
         var materials = flattening.TriangleMaterials;
         var members = mesh.VertexMembers;
         var cosine = MathF.Cos(x: float.DegreesToRadians(degrees: degrees));
-        var faces = new Vector3[triangles];
-        var edges = new Dictionary<(int, int), (int First, int Second, int Count)>();
+        // The flattening's tables are native scratch, so a bake's flattening of every level gives the collector nothing.
+        using var scope = new RentedScope();
+        var faces = scope.Buffer<Vector3>(length: triangles);
+        // The triangle across each half-edge (corner k of a triangle names its edge from corner k to the next), or -1
+        // where a number of triangles other than two share that edge: the half-edges sorted by their edge's key pair up
+        // the edges two triangles share.
+        var across = scope.Buffer<int>(length: (3 * triangles));
 
+        PairEdges(across: across.GetSpan(), indices: indices.Span, scope: scope);
         for (var triangle = 0; (triangle < triangles); triangle++) {
-            var (a, b, c) = (((int)indices.Span[(3 * triangle)]), ((int)indices.Span[((3 * triangle) + 1)]), ((int)indices.Span[((3 * triangle) + 2)]));
-
-            faces[triangle] = SdfMeshAudit.FaceNormal(a: positions.Span[a], b: positions.Span[b], c: positions.Span[c]);
-            foreach (var (first, second) in ((ReadOnlySpan<(int, int)>)[(a, b), (b, c), (c, a)])) {
-                var key = ((first < second) ? (first, second) : (second, first));
-
-                edges[key] = (edges.TryGetValue(key: key, value: out var held) ? (held.First, triangle, (held.Count + 1)) : (triangle, -1, 1));
-            }
+            faces[triangle] = SdfMeshAudit.FaceNormal(a: positions.Span[((int)indices.Span[(3 * triangle)])], b: positions.Span[((int)indices.Span[((3 * triangle) + 1)])], c: positions.Span[((int)indices.Span[((3 * triangle) + 2)])]);
         }
 
         // A position belongs to one region at most, all its vertices (a crease's copies) moving together, so no edge the
         // vertices at one position share opens.
         var site = mesh.Sites();
 
-        var regionOf = new int[triangles];
-        var siteRegion = new int[positions.Length];
+        var regionOf = scope.Buffer<int>(length: triangles);
+        var siteRegion = scope.Buffer<int>(length: positions.Length);
         var planes = new List<(Vector3 Normal, double Offset)>();
-        var claimedSites = new List<int>();
-        var queue = new Queue<int>();
+        var claimedSites = scope.RentList<int>();
+        // The region's breadth-first frontier: a triangle joins a region once, so it is queued once.
+        var queue = scope.Buffer<int>(length: triangles);
 
-        Array.Fill(array: regionOf, value: -1);
-        Array.Fill(array: siteRegion, value: -1);
+        regionOf.GetSpan().Fill(value: -1);
+        siteRegion.GetSpan().Fill(value: -1);
 
         // A triangle joins a region when its face and each vertex face along the plane, each vertex lies near it, and no
         // vertex's position belongs to another region.
@@ -137,13 +137,12 @@ public static class SdfMeshPlanarMerge {
 
             if (!Fits(material: material, member: member, normal: normal, offset: offset, region: region, triangle: seed)) { continue; }
 
-            var held = new List<int>();
-            var siteMark = claimedSites.Count;
+            var (taken, read) = (0, 0);
+            var siteMark = claimedSites.Length;
 
             void Take(int triangle) {
                 regionOf[triangle] = region;
-                held.Add(item: triangle);
-                queue.Enqueue(item: triangle);
+                queue[taken++] = triangle;
                 for (var corner = 0; (corner < 3); corner++) {
                     var vertex = ((int)indices.Span[((3 * triangle) + corner)]);
 
@@ -155,21 +154,20 @@ public static class SdfMeshPlanarMerge {
             }
 
             Take(triangle: seed);
-            while (queue.TryDequeue(result: out var triangle)) {
-                var (a, b, c) = (((int)indices.Span[(3 * triangle)]), ((int)indices.Span[((3 * triangle) + 1)]), ((int)indices.Span[((3 * triangle) + 2)]));
+            while (read < taken) {
+                var triangle = queue[read++];
 
-                foreach (var (first, second) in ((ReadOnlySpan<(int, int)>)[(a, b), (b, c), (c, a)])) {
-                    var edge = edges[((first < second) ? (first, second) : (second, first))];
-                    var other = ((edge.First == triangle) ? edge.Second : edge.First);
+                for (var corner = 0; (corner < 3); corner++) {
+                    var other = across[((3 * triangle) + corner)];
 
-                    if ((edge.Count == 2) && (other >= 0) && Fits(material: material, member: member, normal: normal, offset: offset, region: region, triangle: other)) { Take(triangle: other); }
+                    if ((other >= 0) && Fits(material: material, member: member, normal: normal, offset: offset, region: region, triangle: other)) { Take(triangle: other); }
                 }
             }
             // A lone triangle merges with nothing: it keeps its own vertices and leaves them to another region.
-            if (held.Count < 2) {
+            if (taken < 2) {
                 regionOf[seed] = -2;
-                for (var at = siteMark; (at < claimedSites.Count); at++) { siteRegion[claimedSites[at]] = -1; }
-                claimedSites.RemoveRange(index: siteMark, count: (claimedSites.Count - siteMark));
+                for (var at = siteMark; (at < claimedSites.Length); at++) { siteRegion[claimedSites[at]] = -1; }
+                claimedSites.Resize(length: siteMark, clear: false);
                 continue;
             }
             planes.Add(item: (normal, offset));
@@ -771,6 +769,35 @@ public static class SdfMeshPlanarMerge {
         return ExactOrient(ax: ax, ay: ay, bx: bx, by: by, cx: cx, cy: cy);
     }
 
+    // Writes, for each half-edge of an indexed triangle list (corner k of a triangle names its edge from corner k to the
+    // next), the triangle across that edge when exactly two half-edges share it, whichever their directions, and -1
+    // otherwise: the half-edges sorted by their unordered edge's packed key run together, and a run of two pairs. The
+    // sort's scratch is the scope's.
+    private static void PairEdges(ReadOnlySpan<uint> indices, Span<int> across, RentedScope scope) {
+        var halves = indices.Length;
+        var keys = scope.Buffer<long>(length: halves).GetSpan()[..halves];
+        var order = scope.Buffer<int>(length: halves).GetSpan()[..halves];
+
+        for (var half = 0; (half < halves); half++) {
+            var from = indices[half];
+            var to = indices[(((half % 3) == 2) ? (half - 2) : (half + 1))];
+
+            keys[half] = PackedIntPair.Pack(high: ((int)Math.Min(val1: from, val2: to)), low: ((int)Math.Max(val1: from, val2: to)));
+            order[half] = half;
+        }
+        across.Fill(value: -1);
+        keys.Sort(items: order);
+        for (var run = 0; (run < halves);) {
+            var end = (run + 1);
+
+            while ((end < halves) && (keys[end] == keys[run])) { end++; }
+            if ((end - run) == 2) {
+                across[order[run]] = (order[(run + 1)] / 3);
+                across[order[(run + 1)]] = (order[run] / 3);
+            }
+            run = end;
+        }
+    }
     // Whether d lies certainly inside the circle through a, b and c, which wind counter-clockwise; false where rounding
     // leaves it in doubt, cocircular points included.
     private static bool InCircle(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy) {

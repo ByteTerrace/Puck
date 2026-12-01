@@ -805,6 +805,8 @@ public sealed class MemoryAccount {
             lock (m_gate) {
                 // The machine turning short asks the caches to give back once, as a limit falling under a pool does.
                 if (low && !m_lowMemory) { m_pressure = 1; }
+                // More free memory than the last reading may be room a refused caller can take now.
+                if ((available is { } more) && ((m_available is not { } before) || (more > before))) { _ = Interlocked.Increment(location: ref m_roomEpoch); }
                 m_lowMemory = low;
                 m_available = available;
                 // Do not credit an allocation that raced the sample as if it were already in that reading.
@@ -1044,8 +1046,17 @@ public sealed class MemoryAccount {
 
         return state.RefusedLimit;
     }
-    // Wakes the owners waiting for room; called with the account's lock held or not, never the reverse.
+    /// <summary>Gets a count that moves whenever the account may have room it did not have: an owner gave bytes back, or
+    /// a reading found the machine with more free memory than the one before. A caller that was refused and retries on
+    /// its own (rather than waiting on the account) retries once it moves, never on a timer alone. Safe to read from
+    /// any thread.</summary>
+    public long RoomEpoch => Interlocked.Read(location: ref m_roomEpoch);
+    private long m_roomEpoch;
+
+    // Wakes the owners waiting for room, and moves the room epoch; called with the account's lock held or not, never the
+    // reverse.
     private void SignalRoom() {
+        _ = Interlocked.Increment(location: ref m_roomEpoch);
         if (Volatile.Read(location: ref m_roomWaiters) == 0) { return; }
         lock (m_room) { Monitor.PulseAll(obj: m_room); }
     }

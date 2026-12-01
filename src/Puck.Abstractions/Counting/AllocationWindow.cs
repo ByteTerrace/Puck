@@ -1,7 +1,6 @@
 using Puck.Maths;
 using System.Runtime;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Puck.Abstractions.Counting;
@@ -118,7 +117,7 @@ public static class AllocationWindow {
     // waits for the dispatch thread to deliver what was sampled, and returns the types sampled on this thread, most
     // bytes first.
     private static IReadOnlyList<AllocationSample> Diagnose(Action window, long least) {
-        var thread = CurrentOsThreadId();
+        var thread = RuntimeEvents.CurrentOsThreadId();
         var listener = new Samples();
         using var subscription = CollectorWatch.Subscribe(sample: listener.Add);
         var runs = ((int)Math.Clamp(
@@ -134,30 +133,6 @@ public static class AllocationWindow {
         listener.Drain();
 
         return listener.Sampled(thread: thread);
-    }
-    // The calling thread's operating-system id, which AllocationSampled's OSThreadId carries; zero where the platform
-    // offers no cheap read, which disables the filter.
-    private static long CurrentOsThreadId() {
-        try {
-            if (OperatingSystem.IsWindows()) {
-                return NativeThread.GetCurrentThreadIdWindows();
-            }
-
-            if (OperatingSystem.IsLinux()) {
-                return NativeThread.GetCurrentThreadIdLinux();
-            }
-        } catch (Exception exception) when ((exception is DllNotFoundException or EntryPointNotFoundException)) {
-            // A C library without gettid (glibc before 2.30) leaves the diagnosis unfiltered.
-        }
-
-        return 0L;
-    }
-
-    private static class NativeThread {
-        [DllImport(dllName: "kernel32", EntryPoint = "GetCurrentThreadId")]
-        public static extern uint GetCurrentThreadIdWindows();
-        [DllImport(dllName: "libc", EntryPoint = "gettid")]
-        public static extern int GetCurrentThreadIdLinux();
     }
     // The allocations the runtime sampled while a diagnosis ran, as the process's one runtime listener hands them over
     // (CollectorWatch.Subscribe) on its dispatch thread.

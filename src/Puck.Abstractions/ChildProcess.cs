@@ -97,6 +97,8 @@ public static class ChildProcess {
     /// <param name="clock">The clock the timeout runs on; system time when it is <see langword="null"/>.</param>
     /// <param name="cancellationToken">The token that cancels the run.</param>
     /// <param name="environment">Explicit child environment overrides; null values remove inherited variables.</param>
+    /// <param name="priority">The priority class the child runs at once started, or <see langword="null"/> for the one it
+    /// inherits. A child that exits first, or one the host refuses the change for, keeps its own.</param>
     /// <returns>The exit code and both captured texts. The texts hold everything the child wrote. A process that
     /// inherited its streams contributes through the final buffer snapshot after <see cref="ExitDrainGrace"/> on
     /// <paramref name="clock"/>, and never holds the run open. A timeout kills the whole tree, drains both streams, and
@@ -104,7 +106,7 @@ public static class ChildProcess {
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled. A token already
     /// cancelled starts nothing; one cancelled during the run first kills the whole tree and drains both streams.</exception>
     /// <exception cref="InvalidOperationException">The child could not be started.</exception>
-    public static async Task<ChildProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, string? workingDirectory = null, bool capture = true, string? input = null, TimeSpan? timeout = null, TimeProvider? clock = null, CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string?>? environment = null) {
+    public static async Task<ChildProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, string? workingDirectory = null, bool capture = true, string? input = null, TimeSpan? timeout = null, TimeProvider? clock = null, CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string?>? environment = null, ProcessPriorityClass? priority = null) {
         cancellationToken.ThrowIfCancellationRequested();
 
         // A child that does not capture shares the caller's console. Given a hidden console of its own instead, a tool
@@ -128,6 +130,10 @@ public static class ChildProcess {
         }
         var runClock = (clock ?? TimeProvider.System);
         using var process = (Process.Start(startInfo: info) ?? throw new InvalidOperationException(message: $"Cannot start {fileName}."));
+        // A child that has already exited, or one the host refuses the change for, runs as it started.
+        if (priority is { } lowered) {
+            try { process.PriorityClass = lowered; } catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        }
         // Process.Dispose leaves streams that callers accessed open. Close stdin's handle even when a cancelled
         // write bypasses StreamWriter.Close; disposing its buffer would otherwise try to flush into a dead child.
         using var inputStream = ((input is not null) ? process.StandardInput.BaseStream : null);

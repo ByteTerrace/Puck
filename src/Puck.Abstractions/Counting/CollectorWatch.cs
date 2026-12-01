@@ -186,8 +186,12 @@ public static class CollectorWatch {
                         break;
                     case RuntimeEvents.AllocationSampledEventId:
                         if (RuntimeEvents.Field(eventData: eventData, name: "TypeName") is string name) {
-                            // Each sample stands for about one sampling distance of allocation, whatever its own size.
-                            m_types[name] = (m_types.GetValueOrDefault(key: name) + Math.Max(val1: (long)Field(eventData: eventData, name: "ObjectSize"), val2: RuntimeEvents.SamplingDistanceBytes));
+                            // Each sample stands for about one sampling distance of allocation, whatever its own size, and
+                            // is kept under its type and the kind of thread that made it (its registered name less any
+                            // worker index), so a type a reading names also names who allocates it.
+                            var key = string.Concat(str0: name, str1: "@", str2: ThreadKind(name: RuntimeEvents.ThreadNameOf(osThreadId: eventData.OSThreadId)));
+
+                            m_types[key] = (m_types.GetValueOrDefault(key: key) + Math.Max(val1: (long)Field(eventData: eventData, name: "ObjectSize"), val2: RuntimeEvents.SamplingDistanceBytes));
                         }
                         break;
                 }
@@ -203,6 +207,8 @@ public static class CollectorWatch {
 
             foreach (var subscriber in subscribers) { subscriber(arg1: eventData.OSThreadId, arg2: sampled, arg3: bytes); }
         }
+        // A thread's name less a trailing worker index ("Puck mesh bake worker 3" reads "Puck mesh bake worker").
+        private static string ThreadKind(string name) => name.TrimEnd(trimChars: "0123456789 ".ToCharArray());
         // A numeric payload field, zero where the event carries none.
         private static ulong Field(EventWrittenEventArgs eventData, string name) =>
             ((RuntimeEvents.Field(eventData: eventData, name: name) is { } value) ? Convert.ToUInt64(value: value, provider: CultureInfo.InvariantCulture) : 0UL);

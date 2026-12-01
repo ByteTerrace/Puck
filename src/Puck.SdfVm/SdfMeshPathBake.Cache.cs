@@ -140,23 +140,30 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // The groups whose load the account had no room for, each with the time its next read is due (Reload). Under the gate.
-    private readonly List<(Group Group, long Due)> m_reloads = [];
+    // The groups whose load the account had no room for, each with when it was declined, when its next read is due
+    // whatever the account does, and the account's room epoch then (Reload). Under the gate.
+    private readonly List<(Group Group, long At, long Due, long Room)> m_reloads = [];
 
-    // The longest a declined load waits before it is read again, in seconds; the wait doubles from one second.
+    // The longest a declined load waits before it is read again with no room returned, in seconds; the wait doubles from
+    // one second. A load is read again sooner, a second after it was declined, once the account may have room again
+    // (MemoryAccount.RoomEpoch): room an owner gave back or the machine freed is taken when it comes, not half a minute
+    // after.
     private const int MostReloadSeconds = 32;
+    private const int LeastReloadSeconds = 1;
 
-    // Holds a group whose stored entry the account had no room to read, to read it again after a wait that doubles each
-    // time in a row, so a short account costs a read a group every half minute at most rather than a worker spinning on
-    // it. The group stays held meanwhile, offering no lattice. On the pool.
+    // Holds a group whose stored entry the account had no room to read, to read it again once the account may have room
+    // (a second at least after the decline), or after a wait that doubles each time in a row when no room comes, so a
+    // short account costs a read a group a second at most rather than a worker spinning on it. The group stays held
+    // meanwhile, offering no lattice. On the pool.
     private void Reload(Group group) {
         using (EnterGate(site: SdfMeshBakeReport.Gate.Load)) {
             if (group.Retired || !GroupList.Holds(group: group)) { return; }
 
             var seconds = Math.Min(val1: MostReloadSeconds, val2: (1 << Math.Min(val1: group.LoadRetries, val2: 5)));
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
 
             group.LoadRetries++;
-            m_reloads.Add(item: (group, (System.Diagnostics.Stopwatch.GetTimestamp() + (seconds * System.Diagnostics.Stopwatch.Frequency))));
+            m_reloads.Add(item: (group, now, (now + (seconds * System.Diagnostics.Stopwatch.Frequency)), HostAccount.RoomEpoch));
         }
     }
     // Ends a tier's replacement whose stored mesh the account had no room to read: it is done with nothing of its own,
@@ -186,11 +193,14 @@ public sealed partial class SdfMeshPathBake {
         if (m_reloads.Count == 0) { return; }
 
         var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var room = HostAccount.RoomEpoch;
+        var least = (LeastReloadSeconds * System.Diagnostics.Stopwatch.Frequency);
 
         for (var at = (m_reloads.Count - 1); (at >= 0); at--) {
-            var (group, due) = m_reloads[at];
+            var (group, declined, due, then) = m_reloads[at];
+            var ready = ((now >= due) || ((room != then) && ((now - declined) >= least)));
 
-            if (!group.Retired && GroupList.Holds(group: group) && (now < due)) { continue; }
+            if (!group.Retired && GroupList.Holds(group: group) && !ready) { continue; }
             m_reloads.RemoveAt(index: at);
             if (!group.Retired && GroupList.Holds(group: group)) { ScheduleLoad(group: group); }
         }

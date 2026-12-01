@@ -149,6 +149,15 @@ Code the post makes worth revisiting is filed in the
   lines in a precompiled build are code the image lacks (generics over another
   bubble's types, `UnsafeAccessor` externs, IL stubs); the Tier1 family is
   tier-up. `DOTNET_ReadyToRun=0` shows what the images save.
+- **A long pause that is all suspension is a starved thread, not a heap.**
+  Every collection waits for each thread running managed code to reach a safe
+  point, so one the machine keeps from running (a thread below its peers while
+  child compilers or drivers hold every core) holds the whole process, up to
+  Windows' starvation boost of a few seconds. `CollectorWatch` splits each
+  pause (`managed=[... collector:[suspend, work ...]]` on the bake's done
+  line). `HostThreadClass.Background` is the lowest class a managed thread
+  takes, and tool child processes run below normal
+  (`ChildProcess.RunAsync`'s `priority`).
 - **A runtime or SDK change moves the baseline.** Startup, gen0 pauses,
   delegate and comparer allocations and several waits shift with the runtime
   alone. Rebuild the base commit on the new SDK before comparing, and read

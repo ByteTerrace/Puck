@@ -48,6 +48,27 @@ public sealed class SdfMeshPlanarMergeLawTests {
         }
     }
     [Fact]
+    public void FlatteningAWavyGridGrowsOneRegionAcrossItsSharedEdgesOntoOnePlane() {
+        var positions = new List<Vector3>();
+        var normals = new List<Vector3>();
+        var indices = new List<uint>();
+
+        // Every vertex a hair off the plane z = 0, within the distance the flattening may move it; each normal along +z.
+        Grid(indices: indices, material: static (_, _) => 0u, normal: static (_, _) => Vector3.UnitZ, normals: normals,
+            point: static (x, y) => new Vector3(x: (x * Cell), y: (y * Cell), z: (0.001f * (((x + y) % 2) - 0.5f))), positions: positions);
+
+        var mesh = new SdfMesh(indices: indices.ToArray(), normals: normals.ToArray(), positions: positions.ToArray()) { BakeCell = new Vector3(value: Cell) };
+        var flat = SdfMeshPlanarMerge.Flatten(degrees: 2f, distance: 0.05f, mesh: mesh);
+        var moved = flat.Positions.ToArray();
+        var corners = flat.Indices.ToArray();
+        // The plane of the first triangle, which its region's every vertex was moved onto.
+        var normal = Vector3.Normalize(value: Vector3.Cross(vector1: (moved[corners[1]] - moved[corners[0]]), vector2: (moved[corners[2]] - moved[corners[0]])));
+
+        // One region reached every triangle across the grid's shared edges: every vertex lies on its one plane.
+        Assert.All(collection: moved, action: point => Assert.True(condition: (MathF.Abs(x: Vector3.Dot(vector1: normal, vector2: (point - moved[corners[0]]))) < 1e-5f), userMessage: $"{point} lies off the region's plane"));
+        Assert.Equal(expected: mesh.TriangleCount, actual: flat.TriangleCount);
+    }
+    [Fact]
     public void AVertexAnUnmergedNeighbourNamesStays() {
         var cube = Cube(jitter: true, kink: true);
         var merged = SdfMeshPlanarMerge.Merge(mesh: cube);
