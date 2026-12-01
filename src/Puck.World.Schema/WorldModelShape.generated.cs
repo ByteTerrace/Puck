@@ -7579,6 +7579,8 @@ public static partial class WorldModelShape {
             [],
             [
                 M("yawDegrees", typeof(global::System.Double), typeof(global::Puck.World.WorldTabletopSeat), "YawDegrees", Read | Write | Required, static value => ((global::Puck.World.WorldTabletopSeat)value).YawDegrees),
+                M("setback", typeof(global::System.Nullable<global::System.Double>), typeof(global::Puck.World.WorldTabletopSeat), "Setback", Read | Write, static value => ((global::Puck.World.WorldTabletopSeat)value).Setback),
+                M("height", typeof(global::System.Nullable<global::System.Double>), typeof(global::Puck.World.WorldTabletopSeat), "Height", Read | Write, static value => ((global::Puck.World.WorldTabletopSeat)value).Height),
             ],
             []),
         T(typeof(global::Puck.World.WorldTargetRegister), true, JsonTypeInfoKind.Object, null,

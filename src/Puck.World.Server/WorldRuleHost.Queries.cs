@@ -347,6 +347,11 @@ public sealed partial class WorldRuleHost {
                     ? cell
                     : -1L);
             default:
+                // A seat that holds a chair plays from it; one that has not yet sat reads the chair it stands nearest.
+                if (Host.Engagement.HeldChair(bodyIndex: operand.Seat, placementId: operand.PlacementId) is var held and >= 0) {
+                    return held;
+                }
+
                 return ((Host.Body(index: operand.Seat) is { } body && WorldTabletopFrame.TryFind(Host.Definition, operand.PlacementId, out var seatBoard, out var seatTopology))
                     ? WorldTabletopFrame.SeatSide(
                         engage: seatBoard,

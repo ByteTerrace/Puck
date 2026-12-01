@@ -41,7 +41,46 @@ public sealed class WorldTabletopCommandModule(IWorldConsoleAuthority authority)
         }
         _ = text.Append(value: '}');
     }
-    private static string Describe(WorldStateReadView view, string? filter) {
+    // The chairs a board authors and who holds each, as `chairs={side:body|free,…}` in the board's own side numbering.
+    private static void AppendChairs(StringBuilder text, WorldTabletopEngage? engage, WorldEngagement engagement, string placementId) {
+        if (engage?.Seats is not { Count: > 0 } seats) {
+            return;
+        }
+
+        var occupants = engagement.Occupants(placementId: placementId);
+
+        _ = text.Append(value: " chairs={");
+
+        for (var index = 0; (index < seats.Count); index++) {
+            if (!WorldTabletopFrame.TrySideOfYaw(side: out var side, yawDegrees: seats[index].YawDegrees)) {
+                continue;
+            }
+
+            if (index > 0) {
+                _ = text.Append(value: ',');
+            }
+
+            _ = text.Append(value: side).Append(value: ':');
+
+            var held = false;
+
+            foreach (var occupant in occupants) {
+                if (occupant.Side == side) {
+                    _ = text.Append(value: "body").Append(value: occupant.Body);
+                    held = true;
+
+                    break;
+                }
+            }
+
+            if (!held) {
+                _ = text.Append(value: "free");
+            }
+        }
+
+        _ = text.Append(value: '}');
+    }
+    private static string Describe(WorldStateReadView view, string? filter, WorldEngagement engagement) {
         var definition = view.Definition;
         var echo = CommandEcho.Open(verb: "world.tabletop");
         var matched = 0;
@@ -96,6 +135,12 @@ public sealed class WorldTabletopCommandModule(IWorldConsoleAuthority authority)
             AppendCells(
                 label: "occupancy",
                 row: occupancy,
+                text: text
+            );
+            AppendChairs(
+                engage: board.Engage,
+                engagement: engagement,
+                placementId: placement.Id,
                 text: text
             );
 
@@ -185,7 +230,12 @@ public sealed class WorldTabletopCommandModule(IWorldConsoleAuthority authority)
                     return error;
                 }
 
+                if (!authority.TryResolveServer(context: context, error: out var serverError, server: out var server, verb: "world.tabletop")) {
+                    return serverError;
+                }
+
                 return new CommandResult(Output: Describe(
+                    engagement: server.Engagement,
                     filter: ((args.Count == 1)
                         ? args[0].ToString()
                         : null),
