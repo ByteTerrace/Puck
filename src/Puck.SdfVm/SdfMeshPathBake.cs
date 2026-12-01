@@ -3364,7 +3364,6 @@ public sealed partial class SdfMeshPathBake {
         // residency, and the next one rents the same scratch. The process account trims the pool under pressure
         // (MemoryAccount.TrimCaches), which is what bounds the memory it holds.
         SdfMeshBakeReport.Done(accounts: m_accounts, dispatches: DispatchReport, groups: [.. m_groups.Select(selector: static group => new SdfMeshBakeReport.Finished(Mesh: group.Mesh, Outcome: group.Outcome, Selector: group.Selector))], residency: Residency, residencyId: ResidencyId, seconds: m_seconds);
-        EndReadbackHold();
     }
 
     // How far off the surface, in the contour's finest cells, an unpinned vertex may lie and stay where the contour put it

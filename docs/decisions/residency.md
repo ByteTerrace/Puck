@@ -185,13 +185,13 @@ demand and priority rather than creating executors.
 - **A bake's answers hold their room before its groups do.** A mesh bake's
   readback (`SdfMeshPathBake.ReadbackOwner`) reserves its whole window
   (`SdfMeshPathBake.ReadbackBytes`) within the room, or as the process's one
-  forced job, at the take that first promises an answer, and keeps it until
-  the bake reports done or retires. A take asks for that window before it
-  admits any group, so a group's admission never takes the room its answers
-  need, and a take the account refuses admits nothing and waits for room. A
-  readback that was asked for only as answers grew either deadlocked against
-  the admitted groups or was granted past the room, which is why the window
-  stands for the whole bake. Whether the room is the play bar's (a player's
+  forced job, at the take that first promises an answer, and keeps it while
+  any of the bake's groups is admitted or any answer is in flight. A take asks
+  for that window before it admits any group, so a group's admission never
+  takes the room its answers need, and a take the account refuses admits
+  nothing and waits for room. A readback asked for only as its answers grew
+  either deadlocked against the admitted groups, which held the room, or had
+  to be granted past the room. Whether the room is the play bar's (a player's
   build, `MemoryAccount.SetAuthoringOnPlayBar`) or the machine's less the
   authoring margin (a developer's), the readback stays within it.
 - **The bar is read against what it bounds.** The host bar holds what play

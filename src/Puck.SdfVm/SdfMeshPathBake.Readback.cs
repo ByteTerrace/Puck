@@ -17,8 +17,8 @@ public sealed partial class SdfMeshPathBake {
     // Invariant: every host byte the bake holds for an answer it has not finished with (a batch's copy of its samples, a
     // sample set read in place of a dispatch) is charged to ReadbackOwner within its reservation, so the charge never asks
     // the account for room and is never refused. The reservation is the whole window (ReadbackBytes), held from the take
-    // that first promises an answer until the bake has reported done or been retired and its last answer has ended
-    // (EndReadbackHold, ReleaseReadback); the take grants answers only while the granted bytes (m_readbackPending) and
+    // that first promises an answer for as long as any group is admitted or any answer is in flight, or until the bake
+    // is retired (SettleReadback, RetireReadback); the take grants answers only while the granted bytes (m_readbackPending) and
     // what it has taken and not granted (m_readbackTaking) fit the window (ReadbackRoom), so every answer lies within it.
     // The one door that asks the account is the take (PromiseReadback), and it asks before the take admits any group, so
     // a bake holding an admitted group always holds the room its answers need: a group's admission can never take that
@@ -41,13 +41,13 @@ public sealed partial class SdfMeshPathBake {
         return held;
     }
     // Under m_readbackGate: the output bytes of the batches and probes taken whose storage is not yet freed; the bytes the
-    // take in progress promised and has not granted yet; whether ReadbackOwner holds the window; whether the bake has
-    // reported done or been retired since it last promised (the window then ends with its last answer); and whether a
-    // refused window has been reported since one was last held.
+    // take in progress promised and has not granted yet; whether ReadbackOwner holds the window; whether the bake is
+    // retired (the window then ends with its last answer, whatever its groups still count); and whether a refused window
+    // has been reported since one was last held.
     private long m_readbackPending;
     private long m_readbackTaking;
     private bool m_readbackHeld;
-    private bool m_readbackIdle;
+    private bool m_readbackRetired;
     private bool m_readbackReported;
     // Under m_readbackGate: the room epoch at which the account last refused the window (PromiseReadback).
     private long m_readbackRefusedEpoch = -1L;
@@ -58,7 +58,6 @@ public sealed partial class SdfMeshPathBake {
     // no window and the account has no room for one, and the take then takes no lattice. Under the gate, on the take.
     private bool PromiseReadback(long taking) {
         lock (m_readbackGate) {
-            m_readbackIdle = false;
             if (!m_readbackHeld) {
                 // Refused at this room epoch already: no room has been given back since, and a take walks every waiting
                 // group, each of which would ask again.
@@ -86,18 +85,19 @@ public sealed partial class SdfMeshPathBake {
             SettleReadback();
         }
     }
-    // Lets the window go once the bake has nothing left to answer: when it reports done or is retired, now if no answer
-    // is in flight, else with its last (ReleaseReadback). A take after it holds the window again.
-    private void EndReadbackHold() {
+    // Lets the window go as the bake is retired: now if no answer is in flight, else with its last (ReleaseReadback).
+    private void RetireReadback() {
         lock (m_readbackGate) {
-            m_readbackIdle = true;
+            m_readbackRetired = true;
             SettleReadback();
         }
     }
-    // Under m_readbackGate: ends the window, and the forced allowance with it where the readback still holds it, once the
-    // bake is idle and no answer is in flight or being taken.
+    // Under m_readbackGate: ends the window, and the forced allowance with it where the readback still holds it, once no
+    // answer is in flight or being taken and no group is admitted (GroupTally), so none holds room its answers would need;
+    // a later take holds the window again before it admits one.
     private void SettleReadback() {
-        if (!m_readbackHeld || !m_readbackIdle || ((m_readbackPending + m_readbackTaking) != 0L)) { return; }
+        if (!m_readbackHeld || ((m_readbackPending + m_readbackTaking) != 0L)) { return; }
+        if (!m_readbackRetired && (m_tally.Read().Admitted > 0)) { return; }
         ReadbackOwner.ReleaseReservation();
         m_readbackHeld = false;
     }
