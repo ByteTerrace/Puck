@@ -789,23 +789,27 @@ public static partial class DocumentLowering {
     }
 
     // A call of a function at compile time: the body evaluated in its scope with each parameter bound to its argument
-    // (BodyScope).
+    // (BodyScope), through the door that serves a call kept from an earlier evaluation with the same arguments.
     private static JsonNode? CallFunction(CallExpressionNode call, DocumentCallable callee, string? fieldKey, DocumentScope scope) {
-        // The frames binding the parameters are the call's own, so they are made after `since`.
-        var since = DocumentBindingSerials.Peek();
-
-        if (BodyScope(call: call, callee: callee, scope: scope) is not { } body) {
+        if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
+            (BindArguments(bind: null, bound: bound, builtinName: null, call: call, callee: callee, functions: out var functions, scope: scope) is not { } values)) {
             return null;
         }
-        return InlineCall(call, callee, scope, () => DocumentKeptEvaluations.Call(
-            body: body,
+        return DocumentKeptEvaluations.Call(
+            arguments: ((functions is null) ? values : null),
             callee: callee,
             caller: scope,
-            evaluate: () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body),
-            fieldKey: fieldKey,
-            since: since
-        ), null);
+            evaluate: () => {
+                var body = BodyOf(bind: null, bound: bound, call: call, callee: callee, functions: functions, scope: scope, values: values);
+
+                return InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), null);
+            },
+            fieldKey: fieldKey
+        );
     }
+    // Whether `function` is being expanded where `scope` reads (ExpandFunction): a call of it there would recur.
+    internal static bool IsExpanding(DocumentScope scope, SyntaxNode function) =>
+        ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is HashSet<SyntaxNode> calling) && calling.Contains(item: function));
 
     /// <summary>Gets the position the value being lowered fills, in the vocabulary's own terms.</summary>
     /// <param name="scope">The lowering scope.</param>
@@ -1810,11 +1814,9 @@ public static partial class DocumentLowering {
 
         if (!target.ContainsKey(propertyName: key)) {
             target[key] = value;
-            DocumentKeptEvaluations.Why($"assign size {(target.Count switch { <= 4 => "<=4", <= 8 => "<=8", <= 16 => "<=16", <= 64 => "<=64", _ => ">64 " + key })}");
 
             return;
         }
-        DocumentKeptEvaluations.Why($"assign merge {path} {target[key]?.GetType().Name}");
 
         switch (target[key], value) {
             case (JsonArray existingArray, JsonArray addition):

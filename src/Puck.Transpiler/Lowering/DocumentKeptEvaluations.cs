@@ -134,17 +134,37 @@ public sealed class DocumentKeptEvaluations {
 
     // What one evaluation in flight records: a frame per kept evaluation, nested as they nest, and a barrier frame for a
     // binding's own evaluation, which reads for itself and is read as a value.
-    private sealed class Recorder(Recorder? parent, bool barrier, long since, int work) {
-        public Recorder? Parent { get; } = parent;
-        public bool Barrier { get; } = barrier;
-        public long Since { get; } = since;
-        public int Work { get; } = work;
+    // Each thread keeps the recorders its evaluations finished with, so a recording allocates its collections once.
+    private sealed class Recorder {
+        private const int MostSpare = 64;
+        [ThreadStatic]
+        private static Stack<Recorder>? Spare;
+
+        public Recorder? Parent { get; private set; }
+        public bool Barrier { get; private set; }
+        public long Since { get; private set; }
+        public int Work { get; private set; }
         public int Excluded { get; set; }
         public bool Tainted { get; set; }
         public List<Found> Reads { get; } = [];
         public HashSet<(ReadKind Kind, string Name, string? Field, object? Position)> Seen { get; } = [];
         public HashSet<SyntaxNode> ExpandedNodes { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         public HashSet<UInt128> ExpandedDigests { get; } = [];
+
+        public static Recorder Rent(Recorder? parent, bool barrier, long since, int work) {
+            var recorder = (((Spare is { Count: > 0 } spare) ? spare.Pop() : null) ?? new Recorder());
+
+            (recorder.Parent, recorder.Barrier, recorder.Since, recorder.Work, recorder.Excluded, recorder.Tainted) = (parent, barrier, since, work, 0, false);
+            return recorder;
+        }
+        public static void Return(Recorder recorder) {
+            recorder.Parent = null;
+            recorder.Reads.Clear();
+            recorder.Seen.Clear();
+            recorder.ExpandedNodes.Clear();
+            recorder.ExpandedDigests.Clear();
+            if ((Spare ??= new()).Count < MostSpare) { Spare.Push(item: recorder); }
+        }
     }
 
     [ThreadStatic]
@@ -155,15 +175,11 @@ public sealed class DocumentKeptEvaluations {
 
     /// <summary>Marks every evaluation being recorded on this thread as one that read something its record cannot
     /// hold, so it is not kept.</summary>
-    internal static void Taint([System.Runtime.CompilerServices.CallerFilePath] string file = "", [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) {
-        if (Top is { Barrier: false } top && !top.Tainted) { Why($"taint {Path.GetFileName(file)}:{line}"); }
+    internal static void Taint() {
         for (var frame = Top; (frame is { Barrier: false }); frame = frame.Parent) {
             frame.Tainted = true;
         }
     }
-    /// <summary>SCRATCH.</summary>
-    public static readonly ConcurrentDictionary<string, int> WhyCounts = new();
-    internal static void Why(string reason) => WhyCounts.AddOrUpdate(reason, 1, static (_, n) => n + 1);
     /// <summary>Notes a lookup of a name: what it found, or that it found nothing, in a frame each evaluation being
     /// recorded did not make, is one of its reads.</summary>
     internal static void NoteBinding(string name, bool found, DocumentBindingRole role, long serial, object? value) {
@@ -173,7 +189,6 @@ public sealed class DocumentKeptEvaluations {
             }
             // A local the evaluation did not bind is a value it captured, which nothing keyed it by.
             if (role == DocumentBindingRole.Local) {
-                if (!frame.Tainted) { Why("local " + name); }
                 frame.Tainted = true;
                 continue;
             }
@@ -191,7 +206,6 @@ public sealed class DocumentKeptEvaluations {
         for (var frame = Top; (frame is { Barrier: false }); frame = frame.Parent) {
             // A binding the evaluation made evaluates in a scope its record never reads again.
             if (DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since)) {
-                if (!frame.Tainted) { Why("internal binding " + name); }
                 frame.Tainted = true;
                 continue;
             }
@@ -215,7 +229,7 @@ public sealed class DocumentKeptEvaluations {
     /// <returns>The scope that ends the binding's evaluation.</returns>
     internal static BindingScope Bind(DocumentEvaluationBudget budget) {
         if (Top is null) { return default; }
-        Top = new Recorder(barrier: true, parent: Top, since: 0, work: budget.Work);
+        Top = Recorder.Rent(barrier: true, parent: Top, since: 0, work: budget.Work);
         return new BindingScope(budget: budget);
     }
     /// <summary>A binding's evaluation begun by <see cref="Bind"/>.</summary>
@@ -226,6 +240,7 @@ public sealed class DocumentKeptEvaluations {
             var spent = (budget.Work - barrier.Work);
 
             Top = barrier.Parent;
+            Recorder.Return(recorder: barrier);
             for (var frame = Top; (frame is { Barrier: false }); frame = frame.Parent) {
                 frame.Excluded += spent;
             }
@@ -237,33 +252,25 @@ public sealed class DocumentKeptEvaluations {
     /// declared inside a template) is evaluated as it stands. The body's evaluation never writes the source map under
     /// the caller's value: the body is not what the caller wrote there.</summary>
     /// <param name="callee">The function.</param>
-    /// <param name="body">The scope the body evaluates in, its parameters bound.</param>
+    /// <param name="arguments">The value of each parameter in order, or <see langword="null"/> when one binds a
+    /// function.</param>
     /// <param name="caller">The scope the call stands in.</param>
     /// <param name="fieldKey">The field the call's value fills.</param>
-    /// <param name="evaluate">The body's evaluation.</param>
-    /// <param name="since">The serial the first frame binding the call's parameters took or would take
-    /// (<see cref="DocumentBindingSerials.Peek"/> before they were bound): the call's own bindings are those made since.</param>
+    /// <param name="evaluate">The call's evaluation: its parameters bound, its body inlined.</param>
     /// <returns>The call's value, borrowed.</returns>
-    internal static JsonNode? Call(DocumentCallable callee, DocumentScope body, DocumentScope caller, string? fieldKey, Func<JsonNode?> evaluate, long since) {
-        using var cleared = DocumentLowering.ClearValueLocation(scope: body);
+    internal static JsonNode? Call(DocumentCallable callee, JsonNode?[]? arguments, DocumentScope caller, string? fieldKey, Func<JsonNode?> evaluate) {
+        var scope = callee.Scope;
+        using var cleared = DocumentLowering.ClearValueLocation(scope: scope);
 
-        if ((body.Budget.Kept is not { } kept) ||
-            callee.Captures ||
-            (callee.Builtin is not null) ||
-            (callee.Declaration is not FunctionExpressionNode declaration) ||
-            !ReferenceEquals(objA: body.Constants, objB: callee.Scope.Constants) ||
-            !callee.Scope.ReadsDocumentConstants) {
-            Why($"call-refused captures={callee.Captures} fn={callee.Declaration is FunctionExpressionNode} same={ReferenceEquals(body.Constants, callee.Scope.Constants)} doc={callee.Scope.ReadsDocumentConstants}");
+        if ((arguments is null) || (scope.Budget.Kept is not { } kept) || callee.Captures || (callee.Builtin is not null) ||
+            (callee.Declaration is not FunctionExpressionNode declaration) || !scope.ReadsDocumentConstants) {
             return evaluate();
         }
-        var arguments = new JsonNode?[callee.Parameters.Count];
-
-        for (var index = 0; (index < arguments.Length); index++) {
-            if (!body.Locals.TryGetValue(key: callee.Parameters[index].Name, value: out arguments[index])) {
-                return evaluate();
-            }
+        // A call of a function already being expanded is the recursion its evaluation refuses.
+        if (DocumentLowering.IsExpanding(function: declaration, scope: caller)) {
+            return evaluate();
         }
-        return kept.Through(arguments: arguments, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, kind: 'F', position: DocumentLowering.MemberContext(scope: body), scope: body, since: since);
+        return kept.Through(arguments: arguments, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, kind: 'F', position: DocumentLowering.MemberContext(scope: scope), scope: scope);
     }
     /// <summary>Evaluates a document-level binding's value through the door, at no position or at
     /// <paramref name="position"/>: served from a kept evaluation that still stands, or evaluated and kept. A binding
@@ -277,13 +284,14 @@ public sealed class DocumentKeptEvaluations {
     /// <returns>The binding's value, borrowed.</returns>
     internal static JsonNode? Binding(ExpressionNode expression, DocumentScope lexical, string? fieldKey, object? position, Func<JsonNode?> evaluate) {
         if ((lexical.Budget.Kept is not { } kept) || !lexical.ReadsDocumentConstants || !lexical.Locals.IsEmpty || DocumentLowering.HasValueLocation(scope: lexical)) {
-            Why($"binding-refused doc={lexical.ReadsDocumentConstants} locals={lexical.Locals.IsEmpty} loc={DocumentLowering.HasValueLocation(lexical)} pos={position is not null}");
             return evaluate();
         }
-        return kept.Through(arguments: [], calling: lexical, declaration: expression, evaluate: evaluate, fieldKey: fieldKey, kind: ((position is null) ? 'L' : 'P'), position: position, scope: lexical, since: DocumentBindingSerials.Peek());
+        return kept.Through(arguments: [], calling: lexical, declaration: expression, evaluate: evaluate, fieldKey: fieldKey, kind: ((position is null) ? 'L' : 'P'), position: position, scope: lexical);
     }
 
-    private JsonNode? Through(char kind, ExpressionNode declaration, DocumentScope scope, DocumentScope calling, string? fieldKey, object? position, JsonNode?[] arguments, Func<JsonNode?> evaluate, long since) {
+    // The door: a record of this evaluation that still stands is served; otherwise the evaluation runs, recorded, and is
+    // kept. `scope` is where the declaration's names resolve, `calling` where the call stands (its expansions).
+    private JsonNode? Through(char kind, ExpressionNode declaration, DocumentScope scope, DocumentScope calling, string? fieldKey, object? position, JsonNode?[] arguments, Func<JsonNode?> evaluate) {
         var budget = scope.Budget;
 
         if (!scope.Vocabulary.KeepsAt(context: position) || (Digests.Of(node: declaration) is not { } declared)) {
@@ -297,19 +305,30 @@ public sealed class DocumentKeptEvaluations {
         if (m_kept.TryGetValue(key: key, value: out var variants)) {
             foreach (var variant in variants) {
                 if (Stands(budget: budget, calling: calling, kept: variant, scope: scope)) {
-                    Why("served");
-                    return Serve(budget: budget, kept: variant);
+                    return Serve(budget: budget, declaration: ((kind == 'F') ? declaration : null), kept: variant);
                 }
             }
-            Why("stale");
         }
-        return Record(budget: budget, declared: declared, evaluate: evaluate, key: key, scope: scope, since: since, variants: variants);
+        return Record(budget: budget, declared: declared, evaluate: evaluate, key: key, scope: scope, variants: variants);
+    }
+
+    // One hasher a thread reuses for keys and one for values, so keying a call allocates none.
+    [ThreadStatic]
+    private static XxHash128? KeyHasher;
+    [ThreadStatic]
+    private static XxHash128? ValueHasher;
+
+    private static XxHash128 Fresh(ref XxHash128? held) {
+        var hash = (held ??= new XxHash128());
+
+        hash.Reset();
+        return hash;
     }
 
     private static Key KeyOf(char kind, UInt128 declared, DocumentScope scope, DocumentEvaluationBudget budget, string? fieldKey, object? position, JsonNode?[] arguments) {
-        var hash = new XxHash128();
+        var hash = Fresh(held: ref KeyHasher);
 
-        AppendText(hash: hash, text: kind.ToString());
+        AppendKind(hash: hash, kind: kind);
         AppendDigest(digest: declared, hash: hash);
         AppendText(hash: hash, text: fieldKey);
         AppendText(hash: hash, text: (DocumentLowering.EntersOwnField(fieldKey: fieldKey) ? "=" : "~"));
@@ -366,12 +385,13 @@ public sealed class DocumentKeptEvaluations {
         }
         return budget.HasRoomFor(work: kept.Work, nesting: kept.Nesting, expansion: kept.Expansion);
     }
-    // A served record charges what its evaluation charged, tells every evaluation it stands inside what it expanded,
-    // and answers a copy of its value carrying the records the value carried.
-    private static JsonNode? Serve(Kept kept, DocumentEvaluationBudget budget) {
+    // A served record charges what its evaluation charged, tells every evaluation it stands inside what it expanded (a
+    // served call, the function itself too), and answers a copy of its value carrying the records the value carried.
+    private static JsonNode? Serve(Kept kept, DocumentEvaluationBudget budget, SyntaxNode? declaration) {
         budget.Replay(work: kept.Work, nesting: kept.Nesting, expansion: kept.Expansion);
         for (var frame = Top; (frame is { Barrier: false }); frame = frame.Parent) {
             frame.ExpandedDigests.UnionWith(other: kept.Expanded);
+            if (declaration is not null) { frame.ExpandedNodes.Add(item: declaration); }
         }
         var value = kept.Value?.DeepClone();
 
@@ -402,9 +422,10 @@ public sealed class DocumentKeptEvaluations {
         return value;
     }
 
-    private JsonNode? Record(Key key, UInt128 declared, DocumentScope scope, DocumentEvaluationBudget budget, Kept[]? variants, Func<JsonNode?> evaluate, long since) {
+    private JsonNode? Record(Key key, UInt128 declared, DocumentScope scope, DocumentEvaluationBudget budget, Kept[]? variants, Func<JsonNode?> evaluate) {
         var reported = scope.Diagnostics.Reported;
-        var frame = new Recorder(barrier: false, parent: Top, since: since, work: budget.Work);
+        // Every frame made from here on (a call's parameters, its lambdas' and loops' locals) is the evaluation's own.
+        var frame = Recorder.Rent(barrier: false, parent: Top, since: DocumentBindingSerials.Peek(), work: budget.Work);
         var depths = budget.BeginPeaks();
         JsonNode? value;
 
@@ -414,6 +435,7 @@ public sealed class DocumentKeptEvaluations {
         } catch {
             Top = frame.Parent;
             budget.EndPeaks(start: depths);
+            Recorder.Return(recorder: frame);
             // An evaluation that failed inside one being recorded leaves that one's record without what followed.
             Taint();
             throw;
@@ -426,25 +448,22 @@ public sealed class DocumentKeptEvaluations {
             outer.ExpandedDigests.UnionWith(other: frame.ExpandedDigests);
         }
         if (frame.Tainted || (scope.Diagnostics.Reported != reported)) {
-            Why(frame.Tainted ? $"tainted {key.Position}" : "diagnostic");
+            Recorder.Return(recorder: frame);
             return value;
         }
         if (work < MinimumWork) {
-            Why("small");
             _ = m_small.AddOrUpdate(key: declared, addValue: 1, updateValueFactory: static (_, run) => (run + 1));
+            Recorder.Return(recorder: frame);
             return value;
         }
         if (m_small.ContainsKey(key: declared)) { _ = m_small.TryRemove(key: declared, value: out _); }
-        Why("recorded");
-        var keptNow = Keep(budget: budget, frame: frame, value: value, work: work, nesting: nesting, expansion: expansion);
-
-        if (keptNow is null) { Why("keep-failed"); }
-        if (keptNow is { } kept) {
+        if (Keep(budget: budget, frame: frame, value: value, work: work, nesting: nesting, expansion: expansion) is { } kept) {
             var held = ((variants is null) ? [kept] : (Kept[])[kept, .. variants.Take(count: (MostVariants - 1))]);
 
             m_kept.Set(key: key, value: held);
             budget.CountKept();
         }
+        Recorder.Return(recorder: frame);
         return value;
     }
     // The record of a finished evaluation: its reads as digests, what it expanded, and a copy of its value with the
@@ -518,7 +537,7 @@ public sealed class DocumentKeptEvaluations {
         var held = budget.KeptDigests;
 
         if (!held.TryGetValue(key: node, value: out var digest)) {
-            var hash = new XxHash128();
+            var hash = Fresh(held: ref ValueHasher);
 
             AppendValue(budget: budget, hash: hash, node: node);
             held[node] = digest = hash.GetCurrentHashAsUInt128();
@@ -596,6 +615,7 @@ public sealed class DocumentKeptEvaluations {
                 break;
         }
     }
+    private static void AppendKind(XxHash128 hash, char kind) => hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<char>(reference: in kind)));
     private static void AppendCount(XxHash128 hash, int count) => hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in count)));
     private static void AppendDigest(XxHash128 hash, UInt128 digest) => hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<UInt128>(reference: in digest)));
     // Text, length first, so two texts never run together; null apart from every text.
