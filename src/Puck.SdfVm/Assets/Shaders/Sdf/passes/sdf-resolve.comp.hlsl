@@ -48,8 +48,8 @@
 // phase, and its coverage, are the phase's nibble of the history surface's phases word (frame/sdf-history-surface.hlsli),
 // which the pixel's own history carries from frame to frame. A phase's coverage and color are each held once at their
 // own precision, and the window's premultiplied color is their product, so its color and its coverage agree exactly. The
-// last word holds the air of the nearest surface the footprint last saw (sdfPackWindowAir), which a footprint that sees
-// no surface this phase still composites its window's coverage with. Every phase weighs one eighth: the window is the
+// last two words hold one sample's air (sdfPackSampleAir's packing), which every phase composites its window's coverage
+// with (sdfResolveTemporal). Every phase weighs one eighth: the window is the
 // mean of its phases' gathers, each the Gaussian-weighted mean of its nine samples, so it holds the supersampled image of
 // the eight phases and its sum is invariant when the jitter repeats; an exponential mean capped at one period instead
 // keeps favoring the latest phase, and clipping to its neighborhood destroys unsighted features. A complete window is
@@ -59,8 +59,8 @@
 // writes; a pixel whose history comes from elsewhere restarts its window at this frame's phase, and the phases its
 // phases word leaves out are never read.
 static const uint SdfWindowAirWord = SDF_TEMPORAL_PERIOD;
-#if SDF_HISTORY_WINDOW_WORDS != (SDF_TEMPORAL_PERIOD + 1)
-#error The stationary window holds a word a phase and the air word.
+#if SDF_HISTORY_WINDOW_WORDS != (SDF_TEMPORAL_PERIOD + 2)
+#error The stationary window holds a word a phase and the air's two words.
 #endif
 // The falloff of the Gaussian a sample is weighted by, over its squared distance in output pixels from the output
 // pixel's center: 1 / (2 * 0.35^2), a reconstruction about as wide as one output pixel's box.
@@ -81,20 +81,18 @@ uint2 sdfResolveClamp(int2 pixel, uint2 dims) {
 uint sdfHistoryWindowWord(uint3 id, uint word, uint2 extent) {
     return sdfHistoryWord(((id.y * extent.x) + id.x), word, extent);
 }
-// The window's air word: a surface's in-scatter weights and its scaled inverse distance per unit of coverage, as the
-// sample air holds them (sdfPackSampleAir): the inverse distance in twelve bits (Shared/half-code.hlsli, a relative 2^-7),
-// then the fog's weight in eight, the haze's in six and the medium's in six. A zero inverse distance is no surface. It is
-// read only where the footprint sees no surface this phase, so its rounding never reaches a pixel whose own samples hit
-// one.
-static const uint SdfWindowAirDistanceBits = 12u;
-uint sdfPackWindowAir(float4 air) {
-    return (puckHalfCode(air.y, SdfWindowAirDistanceBits) | ((uint)round(saturate(air.x) * 255.0) << 12u) |
-        ((uint)round(saturate(air.z) * 63.0) << 20u) | ((uint)round(saturate(air.w) * 63.0) << 26u));
+// Whether this frame is the turn of the invocation at `id`'s group of 8x8 pixels, one frame of each period, the same jitter
+// phase every period: the frame its windows are summed in full and their air refreshed. The turn is the group's, never
+// the pixel's, so a wave takes one path; groups take theirs on different frames, so no frame sums every window.
+bool sdfResolveWindowTurn(uint3 id) {
+    uint2 group = (id.xy / 8u);
+
+    return ((((passGroup.historyFrames + group.x) + (3u * group.y)) % SDF_TEMPORAL_PERIOD) == 0u);
 }
-float4 sdfUnpackWindowAir(uint packed) {
-    return float4((float((packed >> 12u) & 0xFFu) / 255.0), puckHalfDecode((packed & 0xFFFu), SdfWindowAirDistanceBits),
-        (float((packed >> 20u) & 0x3Fu) / 63.0), (float(packed >> 26u) / 63.0));
-}
+// How far, as a share of its scaled inverse distance, a phase's nearest surface may lie from the window's air and still be
+// the surface the air is of: a still surface's nearest tap moves with the jitter by a pixel's footprint, which at a
+// grazing angle changes its distance by a percent or so, while the two sides of a depth edge lie far further apart.
+static const float SdfResolveAirSurface = 0.02;
 
 float3 sdfToYCoCg(float3 color) {
     return float3(
@@ -670,23 +668,28 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         if ((storedCode == 0u) || (storedColor != packed)) {
             historyWindowRW[sdfHistoryWindowWord(id, phase, extent)] = packed;
         }
-        // The air word holds the air of the nearest surface any of the window's phases saw, from its first phase on, and
-        // every phase composites the window's coverage with it: a still edge whose samples the jitter moves between a near
-        // surface and the one behind it composites with one surface's air on every phase, and a footprint that sees no
-        // surface this phase never takes an older window's. The phase that sees the nearest surface writes it again each
-        // period (an equal inverse distance's code), so the word follows that surface's air.
-        uint storedAir = ((storedPhases != 0u) ? historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)] : 0u);
-        uint air = sdfPackWindowAir(result.air);
-        uint nearer = ((1u << SdfWindowAirDistanceBits) - 1u);
+        // The air words hold one sample's air for the window, as the sample air packs it, and every phase composites the
+        // window's coverage with it: phases whose nearest taps differ (the two sides of a still depth edge, or one
+        // surface's taps at the jitter's offsets) composite alike, at the sample's own precision. The window's first phase
+        // writes it; a phase that sees a surface nearer than the air's by more than SdfResolveAirSurface replaces it, so an
+        // edge keeps its near surface's air; and once a period the group's turn (sdfResolveWindowTurn) writes its phase's
+        // air where that is of the air's surface, so the words follow that surface's air and stand still while it does.
+        uint2 storedAir = ((storedPhases != 0u)
+            ? uint2(historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)], historyWindowRW[sdfHistoryWindowWord(id, (SdfWindowAirWord + 1u), extent)])
+            : uint2(0u, 0u));
+        uint2 air = sdfPackTransport(result.air);
+        float storedInverse = sdfUnpackTransport(storedAir).y;
+        float inverse = sdfUnpackTransport(air).y;
+        bool nearer = (inverse > (storedInverse * (1.0 + SdfResolveAirSurface)));
+        bool alike = (abs(inverse - storedInverse) <= (SdfResolveAirSurface * storedInverse));
+        bool writes = ((storedPhases == 0u) || (hit && (nearer || (alike && sdfResolveWindowTurn(id)))));
 
-        if ((storedPhases == 0u) || (hit && ((air & nearer) >= (storedAir & nearer)))) {
-            if ((storedPhases == 0u) || (storedAir != air)) {
-                historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)] = air;
-            }
-        } else {
-            result.air = sdfUnpackWindowAir(storedAir);
-            result.aired = (result.air.y > 0.0);
+        if (writes && ((storedPhases == 0u) || any(storedAir != air))) {
+            historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)] = air.x;
+            historyWindowRW[sdfHistoryWindowWord(id, (SdfWindowAirWord + 1u), extent)] = air.y;
         }
+        result.air = sdfUnpackTransport(writes ? air : storedAir);
+        result.aired = (result.air.y > 0.0);
 
         // The window's mean: its coverage the phases' codes summed, exact; its premultiplied color the mean of each
         // phase's coverage times its color. A window that was complete before this frame keeps that mean, stored at this
@@ -701,8 +704,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         //   differ, and a turn that differed by pixel would put a summing lane in nearly every wave.
         result.complete = sdfHistoryPhasesComplete(result.phases);
         if (result.complete) {
-            uint2 group = (id.xy / 8u);
-            bool turn = ((((passGroup.historyFrames + group.x) + (3u * group.y)) % SDF_TEMPORAL_PERIOD) == 0u);
+            bool turn = sdfResolveWindowTurn(id);
             float coverage = (float(sdfHistoryCoverageSteps(result.phases)) / float(SDF_TEMPORAL_PERIOD * SDF_HISTORY_COVERAGE_STEPS));
 
             [branch] if (sdfHistoryPhasesComplete(storedPhases) && !turn) {
