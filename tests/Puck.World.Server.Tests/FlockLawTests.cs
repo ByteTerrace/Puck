@@ -50,9 +50,7 @@ public sealed class FlockLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: Principal.Seat(slot: slot),
             Slot: slot,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         var body = fixture.Server.Body(index: slot)!;
 
         body.Pose(

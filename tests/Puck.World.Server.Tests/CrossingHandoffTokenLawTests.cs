@@ -62,9 +62,7 @@ public sealed class CrossingHandoffTokenLawTests {
         Assert.True(condition: destination.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
         var request = Reservation(epoch: 0, transferId: 31);
         var reservation = destination.ReserveTransfer(request: request);
 

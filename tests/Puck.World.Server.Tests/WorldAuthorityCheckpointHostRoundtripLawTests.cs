@@ -433,9 +433,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripLawTests {
         Assert.True(condition: restartedA.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
         Assert.True(condition: restartedA.Server.ExecuteAuthorityOperation(operation: () => restartedA.Server.Population.TryAdmitRemotePeerAt(
             slot: PeerSlot,
             source: IntentSource.Live,

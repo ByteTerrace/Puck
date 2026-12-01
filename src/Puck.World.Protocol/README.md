@@ -79,9 +79,7 @@ the command router to the wire; `GrantSubjectKind.Region`/`Seat` and
 `WorldGrant.EventBudget` are the world-events feed's grant vocabulary, both
 untrusted-principal-only), `ChannelPolicy.cs` (in Schema: the reach and
 consent masks the co-driving fold consumes), `SessionRequest.cs` (join/leave/
-profile/population, with a `WireProtocolKey` checked against
-`WorldProtocol.WireProtocolKey`, the interactive dialect's name—a mismatched
-client is rejected in the reply, never silently admitted), `WorldSnapshot.cs` (the per-tick pose
+profile/population), `WorldSnapshot.cs` (the per-tick pose
 delivery—poses flow OUT only—and `WorldObserverDisclosureEvaluation`, the
 per-observer disclosure-policy evaluation over a live `EntitySnapshot`),
 `WorldComposition.cs` and `WorldSessionLever.cs` (the composition and
@@ -118,8 +116,7 @@ refused like any other undeclared value. `WorldFrameCodec.cs` wraps a leaf as li
 and bytes return a `WorldCodecRefusal` name. Loopback always round-trips
 through that frame. `Puck.World.Server`'s `WorldFederationCodec` is the
 second surface built on `Puck.Networking`'s reader/writer. The dialect key
-`WorldProtocol.WireProtocolKey` is checked by `WorldHelloDoor` and echoed by
-`Join`; it is deliberately unrelated to replay-tape magic and guest-ABI pins.
+`WorldProtocol.WireProtocolKey` is checked by `WorldHelloDoor`; it is deliberately unrelated to replay-tape magic and guest-ABI pins.
 `WorldServerEvent.cs` declares the server-authored peer admission/disconnect
 records; they are ordered events, never client submission payloads.
 

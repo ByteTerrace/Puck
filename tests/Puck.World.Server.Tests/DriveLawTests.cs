@@ -466,9 +466,7 @@ public sealed class DriveLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var intent = default(PlayerIntent)
@@ -521,9 +519,7 @@ public sealed class DriveLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var lines = new string[240];

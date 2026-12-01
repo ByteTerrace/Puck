@@ -115,7 +115,7 @@ public sealed class WorldInstanceHostTwoRowTransferLawTests {
         host.Admit(row: source.Instance);
         host.Admit(row: destination.Instance);
         Assert.True(condition: source.Server.ApplySession(request: new SessionRequest.Join(
-            IdentityName: null, Principal: Principal.Seat(slot: 0), Slot: 0, WireProtocolKey: WorldProtocol.WireProtocolKey
+            IdentityName: null, Principal: Principal.Seat(slot: 0), Slot: 0
         )).Accepted);
         var seatMobility = source.Server.Population.ReadMobility(authority: source.Server.AuthorityIdentity, index: 0);
         var original = Arrive(transferId: 1);
@@ -227,9 +227,7 @@ public sealed class WorldInstanceHostTwoRowTransferLawTests {
         Assert.True(condition: rowA.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            Slot: 0        )).Accepted);
 
         _ = host.EnqueueTransfer(
             actingPrincipal: Principal.Console,

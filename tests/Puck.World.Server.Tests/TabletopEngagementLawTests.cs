@@ -121,9 +121,7 @@ public sealed class TabletopEngagementLawTests {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
         fixture.Server.Body(index: 0)!.Pose(
             pitchRadians: 0f,
             rollRadians: 0f,

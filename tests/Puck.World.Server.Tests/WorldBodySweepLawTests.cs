@@ -47,9 +47,7 @@ public sealed class WorldBodySweepLawTests {
             Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
                 Principal: actor,
                 Slot: actor.Index,
-                IdentityName: null,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                IdentityName: null            )).Accepted);
         }
 
         Pose(fixture: fixture, index: 0, y: -60f);

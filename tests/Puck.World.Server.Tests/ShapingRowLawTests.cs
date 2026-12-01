@@ -212,9 +212,7 @@ public sealed class ShapingRowLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var lines = new string[ticks];
@@ -254,9 +252,7 @@ public sealed class ShapingRowLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var lines = new string[ticks];
@@ -397,9 +393,7 @@ public sealed class ShapingRowLawTests {
             Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
                 Principal: actor,
                 Slot: actor.Index,
-                IdentityName: null,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                IdentityName: null            )).Accepted);
 
             var body = fixture.Server.Body(index: actor.Index)!;
 
@@ -461,9 +455,7 @@ public sealed class ShapingRowLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
 
@@ -506,9 +498,7 @@ public sealed class ShapingRowLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
 
@@ -544,9 +534,7 @@ public sealed class ShapingRowLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var step = SecondOrderDynamics.Create(

@@ -188,9 +188,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             Assert.True(condition: boot.Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: 0),
-                Slot: 0,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: 0            )).Accepted);
             _ = seats.OccupySeat(profile: null, slot: 0);
             client.JoinRemote(
                 authority: endpoint,

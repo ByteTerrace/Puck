@@ -249,9 +249,7 @@ public sealed class InPlacePortalCrossingLawTests {
             Assert.True(condition: Server.ApplySession(request: new SessionRequest.Join(
                 IdentityName: null,
                 Principal: Principal.Seat(slot: 0),
-                Slot: 0,
-                WireProtocolKey: WorldProtocol.WireProtocolKey
-            )).Accepted);
+                Slot: 0            )).Accepted);
         }
 
         public WorldInstanceHost Host { get; }

@@ -541,9 +541,7 @@ public sealed class IdentityFactsLawTests(ITestOutputHelper output) {
         var reply = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: identity,
             Principal: Seat,
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
 
         Assert.True(
             condition: reply.Accepted,

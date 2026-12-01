@@ -153,9 +153,7 @@ public sealed class WorldSliceCommandModuleLawTests {
         Assert.True(condition: row.Server.ApplySession(request: new Puck.World.Protocol.SessionRequest.Join(
             Principal: Principal.Seat(slot: 0),
             Slot: 0,
-            IdentityName: null,
-            WireProtocolKey: Puck.World.Protocol.WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
         row.Server.Body(index: 0)!.Pose(x: 2f, y: 0f, z: 0.5f, yawRadians: 0f, pitchRadians: 0f, rollRadians: 0f);
         // The nearest spawn point with a placement resolves, so the line reaches the renderer check.
         Assert.StartsWith(expectedStartString: "[world.slice: no renderer", actualString: registry.Submit(line: "world.slice.save near y offset 1.2").Output, comparisonType: StringComparison.Ordinal);

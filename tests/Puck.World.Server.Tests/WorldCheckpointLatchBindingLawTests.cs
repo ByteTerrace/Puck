@@ -116,9 +116,7 @@ public sealed class WorldCheckpointLatchBindingLawTests : IDisposable {
         _ = fixture.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: 0),
-            Slot: 0,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: 0        ));
         _ = fixture.Server.Population.SetSimulatedCount(count: 2);
 
         for (var tick = 0; (tick < 8); tick++) {

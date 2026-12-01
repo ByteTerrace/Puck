@@ -46,15 +46,11 @@ public sealed class DynamicBodyContactLawTests(ITestOutputHelper output) {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             left,
             left.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             right,
             right.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
         return fixture;
     }
 

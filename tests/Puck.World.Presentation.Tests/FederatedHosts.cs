@@ -281,9 +281,7 @@ internal sealed class FederatedHosts : IDisposable {
         var reply = SourceRow.Server.ApplySession(request: new SessionRequest.Join(
             IdentityName: null,
             Principal: Principal.Seat(slot: slot),
-            Slot: slot,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        ));
+            Slot: slot        ));
 
         if (!reply.Accepted) {
             throw new InvalidOperationException(message: $"seat {slot} did not join the source ({reply})");

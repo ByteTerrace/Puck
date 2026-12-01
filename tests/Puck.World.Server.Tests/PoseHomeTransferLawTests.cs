@@ -31,9 +31,7 @@ public sealed class PoseHomeTransferLawTests {
     private static void Join(HostRow row, int slot) => Assert.True(condition: row.Server.ApplySession(request: new SessionRequest.Join(
         IdentityName: null,
         Principal: Principal.Seat(slot: slot),
-        Slot: slot,
-        WireProtocolKey: WorldProtocol.WireProtocolKey
-    )).Accepted);
+        Slot: slot    )).Accepted);
     private static WorldEntityAddress Address(HostRow row, int slot) => new(
         Authority: row.Server.AuthorityIdentity,
         Index: slot,

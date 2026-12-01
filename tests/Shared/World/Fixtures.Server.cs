@@ -423,9 +423,7 @@ internal sealed class WorldFixture : IDisposable {
         Assert.True(condition: Server.ApplySession(request: new SessionRequest.Join(
             Principal: actor,
             Slot: actor.Index,
-            IdentityName: null,
-            WireProtocolKey: WorldProtocol.WireProtocolKey
-        )).Accepted);
+            IdentityName: null        )).Accepted);
 
         return Server.Body(index: actor.Index)!;
     }

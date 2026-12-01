@@ -85,9 +85,7 @@ public sealed class HighSpeedGroundContactLawTests {
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
             actor,
             actor.Index,
-            null,
-            WorldProtocol.WireProtocolKey
-        )).Accepted);
+            null        )).Accepted);
 
         var body = fixture.Server.Body(index: actor.Index)!;
         var trajectory = new WorldContinuumTrajectory(
@@ -207,9 +205,7 @@ public sealed class HighSpeedGroundContactLawTests {
             Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
                 actor,
                 actor.Index,
-                null,
-                WorldProtocol.WireProtocolKey
-            )).Accepted);
+                null            )).Accepted);
         }
 
         var standing = fixture.Server.Body(index: 0)!;
@@ -333,9 +329,7 @@ public sealed class HighSpeedGroundContactLawTests {
             Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
                 actor,
                 actor.Index,
-                null,
-                WorldProtocol.WireProtocolKey
-            )).Accepted);
+                null            )).Accepted);
             fixture.Server.Body(index: actor.Index)!.Pose(
                 pitchRadians: 0f,
                 rollRadians: 0f,

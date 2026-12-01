@@ -159,7 +159,7 @@ public sealed class ReplayStartRestoreLawTests {
         host.Admit(row: target.Instance);
         for (var slot = 0; (slot < 2); slot++) {
             Assert.True(condition: source.Server.ApplySession(request: new SessionRequest.Join(
-                Principal: Principal.Seat(slot: slot), Slot: slot, IdentityName: null, WireProtocolKey: WorldProtocol.WireProtocolKey)).Accepted);
+                Principal: Principal.Seat(slot: slot), Slot: slot, IdentityName: null)).Accepted);
         }
         var tape = new WorldReplayTape(source.Server, source.Server.Profiles, ((LoopbackTransport)source.Instance.Link),
             [], Fixtures.MachineHostFactory, static (_, _) => new NullAddonHost(), new WorldStateRoot(path: directory.RootPath));

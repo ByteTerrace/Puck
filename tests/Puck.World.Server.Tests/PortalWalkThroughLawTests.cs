@@ -254,9 +254,7 @@ public sealed class PortalWalkThroughLawTests {
                 Assert.True(condition: rowAServer.ApplySession(request: new SessionRequest.Join(
                     IdentityName: null,
                     Principal: seat,
-                    Slot: seat.Index,
-                    WireProtocolKey: WorldProtocol.WireProtocolKey
-                )).Accepted);
+                    Slot: seat.Index                )).Accepted);
             }
 
             var walker = traveller switch {
