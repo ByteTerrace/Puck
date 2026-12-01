@@ -706,6 +706,28 @@ and is reached through a portal on level 3 of the gallery:
   operator) and the cinematic shot (eased paths and timelines), and comes after them. Its look and feel draw on a
   companion leading a player through a place in one unbroken shot, in Puck's own way, never a recreation of another
   game's scene.
+- **Companion fly-throughs players can switch on** (the owner's request, after the authored gallery fly-through): each
+  time a player enters a major place, their companion may fly through it and map it out. Each tour is varied and
+  semi-random, so each player's companion feels its own, and it always reads as cinematic.
+  - **Authored points of interest:** the place's authors mark the points. Each carries an approach direction, a move
+    (orbit, rise past, sweep along) and a speed and dwell.
+  - **Ordering for flow:** the order follows the flow of the whole tour, not nearest-first. Height changes come in long
+    sweeping phases, the turning direction stays consistent, and the tour never backtracks.
+  - **Variety:** a seeded, persisted `Puck.Maths` stream picks which points, which way round and the small offsets, so
+    tours vary deterministically.
+  - **Paths through the field:** the path between points keeps a clearance from the field, its line of sight is tested
+    through the field, and it's fitted with the cinematic shot's cubics.
+  - **Judged offline:** look critics score many generated tours, and each place's shot bounds are tuned until the worst
+    tour is still good.
+  - **Risks:** streaming ahead of a fast flight, and holding the frame bar.
+- **Local content outside a worktree:** a World booted from a worktree finds only shipped homebrew, because
+  `toyboxLibrary` reads the checkout's untracked `roms/`, which only the main checkout holds. Make the local content
+  folder one per-user setting that every checkout reads.
+- **`world.placements` prints a placement's scale as a type name** (`Puck.Assets.Documents.DocumentScalar`), because
+  the scalar has no `ToString`.
+- **Curvature-driven paint draws per triangle:** `surface.curvature` is constant across a triangle (the gradient of
+  linearly interpolated normals). So paint driven by curvature draws triangle-shaped patches: barkFace's collar and
+  age, and weathering's `edge`. A smooth curvature, from the field or interpolated per vertex, fixes all of them.
 - **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its
@@ -4555,6 +4577,20 @@ lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
+- [medium] A component read is spelled two ways, and the two don't lower alike. The 2060 partner traced this in
+  the source; it's not run yet.
+  - A shade member (`wide.y`) folds only when its target is itself an index or a member
+    (`WorldShadeLowering`'s member arm). So `wide.y` over a five-element list is refused while `wide[1]` folds.
+  - A cartridge operand is the reverse: `CallsFunction` folds `SourceAccess` but has no `SourceIndex` arm, so
+    `v[0]` becomes a state read of row `v`.
+  - Document values agree, but the same component read is written four times in `DocumentLowering`.
+  - Fix: read `t.x` as `t[0]` once and take the index path everywhere.
+  - Add both spellings to the spelling-equivalence corpus.
+- [medium] A broken import's diagnostic names only the leaf. `PushSource` records the importer
+  (`ModuleResolver`), but `Diagnostic.Format` and `DiagnosticBag.FormatReport` never print `Related`, so
+  `puck compile` and `puck lint` show only the leaf (the language server shows the importer). `Related` also
+  holds one hop. Make it a chain that `PushSource` links, and print one `imported from` line per link.
+
 - [medium] The cost pairs two documents cannot share (static placements
   against one creation, `wall - opening` against its box tiling, a mirrored
   pair against a `symmetry` fold, union shape order, `x += 3` against
@@ -4888,6 +4924,26 @@ iteration is the first fundamental (the owner's ruling) · Next:
 (narrow validation), read through `world.iteration`. The packet also covers
 what a shading edit still allocates and a reboot for an edit outside
 `PuckHotReload`.
+
+Shade-specialization findings from the 2060 partner, traced in the source but not run:
+
+- [medium] Reverting a shade edit recompiles it. A retired program's units are disposed (`PrepareShade`), so a
+  revert repeats reflection and pipeline creation, and the program shades interpreted meanwhile. Fix: park retired
+  units in a bounded least-recently-used table keyed by `SdfShadeKernels.Identity`, and publish a parked unit at
+  once.
+- [medium] Glass needs can go stale and are all-or-nothing.
+  - `GlassShadeIdentities` returns null when any host draw is glass, so every program gets the glass kernel.
+  - `PrepareShade`'s key and its change test leave out host draws.
+  - The glass-material walk is written twice.
+  - Fix: derive the identities from the host glass draws' own materials, never null, as one cached derivation.
+- [medium] The interpreted and specialized tiers can disagree.
+  - A component at lane 1 or above of a scalar reads 0 when interpreted (`SdfShadeHlsl`'s interpreter arm), but
+    reads the scalar itself when specialized.
+  - The specialized arm writes constants as literals the compiler may fold differently.
+  - Its stage hooks read data the interpreter reads from header words.
+  - `ShadeTierEquivalenceTests` covers only tree-lab programs, through a hand-written copy.
+  - Fix: generate both tiers' constant, parameter, input and component arms from one table. Then check with a
+    pinned-exposure still in each tier.
 
 The loop is an author's and a developer's, so it is built and timed on the
 lead machine in the lead's quiet window. A player install never builds the
