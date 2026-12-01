@@ -32,6 +32,7 @@ public sealed class WorldOverlayFacts : IOverlayPredicateEvaluator {
     private readonly WorldSpeechClock m_speech;
     private readonly WorldCreationInstances m_stamps;
     private readonly Func<WorldWheelFeed?> m_wheel;
+    private readonly Func<int, OverlayPredicate, bool> m_evaluateFact;
 
     private readonly ulong[] m_lastHeldTick = new ulong[(PlayerRoster.MaxSlots * FactCount)];
     private readonly ulong[] m_seenInputTick = new ulong[PlayerRoster.MaxSlots];
@@ -58,6 +59,7 @@ public sealed class WorldOverlayFacts : IOverlayPredicateEvaluator {
         m_seatBindings = seatBindings;
         m_router = router;
         m_wheel = wheel;
+        m_evaluateFact = EvaluateFact;
         m_pointer = pointer;
         m_consoles = consoles;
         m_readings = readings;
@@ -323,10 +325,10 @@ public sealed class WorldOverlayFacts : IOverlayPredicateEvaluator {
     /// <summary>Evaluates a predicate for one local seat; a <see langword="null"/> predicate is true.</summary>
     /// <param name="slot">The 0-based local seat.</param>
     /// <param name="predicate">The predicate, or <see langword="null"/>.</param>
-    public bool Evaluate(int slot, OverlayPredicate? predicate) {
+    public bool Evaluate(int slot, OverlayPredicate? predicate) => OverlayPredicateLogic.Evaluate(slot: slot, predicate: predicate, fact: m_evaluateFact);
+
+    private bool EvaluateFact(int slot, OverlayPredicate predicate) {
         switch (predicate) {
-            case null:
-                return true;
             case OverlayPredicate.Now now:
                 return Holds(
                     fact: now.Fact,
@@ -339,40 +341,6 @@ public sealed class WorldOverlayFacts : IOverlayPredicateEvaluator {
                     fadeSeconds: recently.FadeSeconds,
                     slot: slot,
                     windowSeconds: recently.WindowSeconds
-                );
-            // Indexed, since the lists are interfaces and a foreach over one boxes its enumerator for each predicate every frame.
-            case OverlayPredicate.All all: {
-                    var inners = (all.Predicates ?? []);
-
-                    for (var index = 0; (index < inners.Count); index++) {
-                        if (!Evaluate(
-                            predicate: inners[index],
-                            slot: slot
-                        )) {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                }
-            case OverlayPredicate.Any any: {
-                    var inners = (any.Predicates ?? []);
-
-                    for (var index = 0; (index < inners.Count); index++) {
-                        if (Evaluate(
-                            predicate: inners[index],
-                            slot: slot
-                        )) {
-                            return true;
-                        }
-                    }
-
-                    return false;
-                }
-            case OverlayPredicate.Not not:
-                return !Evaluate(
-                    predicate: not.Predicate,
-                    slot: slot
                 );
             case OverlayPredicate.Speaking speaking:
                 return (SpeakingPresence(

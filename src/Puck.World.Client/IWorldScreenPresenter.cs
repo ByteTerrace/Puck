@@ -28,10 +28,9 @@ public interface IWorldScreenPresenter {
     /// <param name="screens">The mutated screen list (the live definition's screens).</param>
     /// <param name="materials">The live definition's screen materials, which the screens name.</param>
     void ReconcileScreens(IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreenMaterial> materials);
-    /// <summary>Hands the binder a captured frame's packed transforms and simulation tick, once the frame is captured.</summary>
+    /// <summary>Hands the binder a captured frame's packed transforms.</summary>
     /// <param name="transforms">This frame's packed dynamic transforms, identical to the main engine's.</param>
-    /// <param name="authoritativeTick">The latest authoritative simulation tick available to presentation.</param>
-    void PresentFrame(DynamicTransform[] transforms, ulong authoritativeTick);
+    void PresentFrame(DynamicTransform[] transforms);
     /// <summary>Adds each camera view's view to the frame the presentation dresses, after its own views: a camera view is
     /// a view of the world's frame, framed by its registration's camera this frame, so it renders from the world's
     /// residency. Called from the dress, once the frame's transforms are packed and its own views are latched.</summary>

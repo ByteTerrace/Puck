@@ -15,7 +15,7 @@ namespace Puck.World.Client;
 /// Presentation only: nothing here feeds the simulation.
 /// </summary>
 public sealed class WorldSeatFramings {
-    private readonly WorldEasedFraming m_ease = new();
+    private readonly WorldEasedFraming m_ease = new(preserveLookOnRelease: true);
     private readonly WorldCameraRigCompiler.Cache m_rig = new();
     private WorldDefinition? m_definition;
     private WorldCameraProgram? m_program;
@@ -49,15 +49,27 @@ public sealed class WorldSeatFramings {
     public void Hide(Vector3 eye, Vector3? head, float hideRadius) =>
         BodyOpacity = (((Weight > 0f) && (head is { } point)) ? WorldCameraViewTransition.Visibility(eye: eye, head: point, hideRadius: hideRadius) : 1f);
 
-    /// <summary>Selects the seat's framing for this frame, advances the ease and blends the seat's camera by it.</summary>
+    // Select before resolving the chase so it uses the released framing's look on that same frame.
+    internal Vector3? Select(WorldDefinition definition, WorldStateLease reads, bool enabled) {
+        var wasFramed = (m_program is not null);
+        var row = (enabled ? HoldingRow(definition: definition, reads: reads) : null);
+
+        if (!ReferenceEquals(objA: row, objB: m_row) || !ReferenceEquals(objA: definition, objB: m_definition)) {
+            m_row = row;
+            m_definition = definition;
+            m_program = ((row is null) ? null : WorldCameraPrograms.Find(definition: definition, name: row.Program));
+        }
+
+        return ((enabled && wasFramed && (m_program is null)) ? m_ease.HeldDirection : null);
+    }
+
+    /// <summary>Advances the ease and blends the seat's camera by the selected framing.</summary>
     /// <param name="definition">The document the seat is routed to, whose <c>views.framings</c> rows and camera
     /// programs these are; a document that authors no row only eases back from the last framing held.</param>
     /// <param name="mirror">The routed authority's state mirror, which the programs' bound operands read.</param>
     /// <param name="reads">The seat's reads of that mirror, bound to the seat's body, which each row's
     /// <see cref="WorldSeatFraming.When"/> reads through.</param>
     /// <param name="domains">The guard the compiled programs map their bound operands through.</param>
-    /// <param name="enabled">Whether a row may hold this frame; <see langword="false"/> eases back to the seat's
-    /// camera.</param>
     /// <param name="anchor">The seat's body pose, the reference a framing program's ops resolve against.</param>
     /// <param name="anchors">The seat's resolver a framing program's subjects are read through.</param>
     /// <param name="clock">The frame's camera clock.</param>
@@ -71,21 +83,13 @@ public sealed class WorldSeatFramings {
     /// <returns>The camera's near-plane distance, in world units: zero for the seat's own camera, the row's
     /// <see cref="WorldSeatFraming.Near"/> once framed, and the blend between while easing.</returns>
     /// <exception cref="ArgumentNullException">A reference argument is <see langword="null"/>.</exception>
-    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, bool enabled, in SdfAnchor anchor, WorldAnchorResolver anchors, in SdfCameraClock clock, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
+    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, in SdfAnchor anchor, WorldAnchorResolver anchors, in SdfCameraClock clock, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: mirror);
         ArgumentNullException.ThrowIfNull(argument: reads);
         ArgumentNullException.ThrowIfNull(argument: domains);
 
-        var row = (enabled ? Select(definition: definition, reads: reads) : null);
-
-        if (!ReferenceEquals(objA: row, objB: m_row) || !ReferenceEquals(objA: definition, objB: m_definition)) {
-            m_row = row;
-            m_definition = definition;
-            m_program = ((row is null) ? null : WorldCameraPrograms.Find(definition: definition, name: row.Program));
-        }
-
-        if ((row is null) || (m_program is not { } program)) {
+        if ((m_row is not { } row) || (m_program is not { } program)) {
             Cut = null;
 
             return m_ease.Apply(
@@ -119,7 +123,7 @@ public sealed class WorldSeatFramings {
     }
 
     // The first row, in document order, whose condition reads positive for the seat.
-    private static WorldSeatFraming? Select(WorldDefinition definition, WorldStateLease reads) {
+    private static WorldSeatFraming? HoldingRow(WorldDefinition definition, WorldStateLease reads) {
         if (definition.ViewsRaw?.Framings is not { Count: > 0 } rows) {
             return null;
         }
