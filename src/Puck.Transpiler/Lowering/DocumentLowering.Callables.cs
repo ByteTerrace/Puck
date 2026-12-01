@@ -201,7 +201,7 @@ public static partial class DocumentLowering {
             var parameter = formal.Name;
             var argument = ((bound[at] >= 0) ? call.Arguments[bound[at]].Value : formal.DefaultValue!);
             var written = ((bound[at] >= 0) ? scope : callee.Scope);
-            ExpressionNode annotated = ((formal.Unit is { } paramUnit)
+            var annotated = ((formal.Unit is { } paramUnit)
                 ? new UnitAnnotationNode(
                     Column: argument.Column,
                     Length: argument.Length,

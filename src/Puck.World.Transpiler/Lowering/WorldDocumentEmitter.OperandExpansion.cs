@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Parsing;
 using Syntax = Puck.State.ExpressionSpelling;
 
 namespace Puck.World.Transpiler.Lowering;

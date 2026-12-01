@@ -2276,7 +2276,7 @@ public static partial class DocumentLowering {
                     if (!ValidateModuleArgument(parameter: param, scope: argScope, value: boundValue)) {
                         yield break;
                     }
-                    ExpressionNode boundArgument = boundValue;
+                    var boundArgument = boundValue;
 
                     if (param.Unit is { } paramUnit) {
                         var annotated = new UnitAnnotationNode(

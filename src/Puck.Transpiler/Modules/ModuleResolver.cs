@@ -169,7 +169,7 @@ public static class ModuleResolver {
                     directory: (Path.GetDirectoryName(path: childPath) ?? ""),
                     document: childDoc
                 );
-                IEnumerable<string> brought = ((import.Names.Count > 0)
+                var brought = ((import.Names.Count > 0)
                     ? childExported.Where(predicate: name => import.Names.Contains(value: name, comparer: StringComparer.Ordinal))
                     : childExported);
 
