@@ -230,62 +230,210 @@ public sealed class MemoryAdmissionLawTests {
         Assert.True(condition: (account.ReadAdmission(pool: PhysicalMemory.Device).Limit!.Value > (6L * Gibibyte)));
         Assert.True(condition: region.TryReserve(peak: Mebibyte));
     }
-    // Free memory at the authoring margin: authoring has no room, and the forced job and progress floors share the gap to
-    // the headroom (384 MiB on a 4 GiB machine). Refinements are forced heads that narrow and pass the allowance on; a
-    // refined group's readback is a progress floor in the same gap.
+    // Free memory at the authoring margin: authoring has no room, and the forced job and what it hands on share the gap to
+    // the headroom (384 MiB on a 4 GiB machine). Each bake forces its readback window and the one group it admits with
+    // nothing else of it admitted, and hands both on uncapped; refinements are forced heads that narrow and hand the
+    // allowance on under the passed total's cap.
     [Fact]
-    public void AForcedHeadLeavesTheReadbackItsWindowAndPassedReservationsStayUnderOneForcedJob() {
+    public void TwoBakesForcedWindowsAndFirstGroupsLeaveTheAllowanceToEachOthersRefinements() {
         const long Readback = (64L * Mebibyte);
         var account = new MemoryAccount(availablePhysicalBytes: static () => (512L * Mebibyte), clock: static () => 1L, installedPhysicalBytes: (4L * Gibibyte), reclaim: static () => { });
 
         Assert.Equal(expected: ((128L * Mebibyte), (512L * Mebibyte)), actual: (account.Headroom, account.AuthoringMargin));
 
-        MemoryAccount.Owner Group(string name) => account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: name);
-        using var first = Group(name: "first");
-        using var second = Group(name: "second");
-        using var third = Group(name: "third");
-        using var fourth = Group(name: "fourth");
-        using var fifth = Group(name: "fifth");
-        using var readback = Group(name: "readback");
+        MemoryAccount.Owner Authoring(string name) => account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: name);
+        using var windowA = Authoring(name: "a-readback");
+        using var windowB = Authoring(name: "b-readback");
+        using var windowC = Authoring(name: "c-readback");
+        using var groupA = Authoring(name: "a-group");
+        using var groupB = Authoring(name: "b-group");
+        using var groupC = Authoring(name: "c-group");
         MemoryAdmissionReading Host() => account.ReadAdmission(pool: PhysicalMemory.Host);
 
-        // The first head finds no room, is forced with a readback's window beside it, narrows to what it measured and
-        // passes the allowance on: its narrowed reservation stands past the room in the passed total.
-        Assert.False(condition: first.TryReserve(peak: (200L * Mebibyte)));
-        Assert.True(condition: first.TryReserveForced(peak: (200L * Mebibyte), spare: Readback));
-        Assert.True(condition: first.TryReserve(peak: (50L * Mebibyte)));
-        first.PassForced();
-        Assert.Equal(expected: (0L, (50L * Mebibyte)), actual: (Host().Forced, Host().Passed));
-        Assert.True(condition: second.TryReserveForced(peak: (200L * Mebibyte), spare: Readback));
-        Assert.True(condition: second.TryReserve(peak: (50L * Mebibyte)));
-        second.PassForced();
-        Assert.Equal(expected: (0L, (100L * Mebibyte)), actual: (Host().Forced, Host().Passed));
-        // The refined groups' first readback window, with no answer in flight, is the forced job in the gap; the next
-        // head waits for the allowance until the readback ends.
-        Assert.False(condition: readback.TryReserve(peak: Readback));
-        Assert.True(condition: readback.TryReserveForced(peak: Readback));
-        Assert.False(condition: third.TryReserveForced(peak: (200L * Mebibyte), spare: Readback));
-        readback.ReleaseReservation();
-        Assert.True(condition: third.TryReserveForced(peak: (200L * Mebibyte), spare: Readback));
-        Assert.True(condition: third.TryReserve(peak: (60L * Mebibyte)));
-        third.PassForced();
-        Assert.Equal(expected: (160L * Mebibyte), actual: Host().Passed);
-        // A pass that would take the passed total past the largest forced grant keeps the allowance: no other head is
-        // forced, and the reading names what stands past the room.
-        Assert.True(condition: fourth.TryReserveForced(peak: (100L * Mebibyte), spare: Readback));
-        Assert.True(condition: fourth.TryReserve(peak: (60L * Mebibyte)));
-        fourth.PassForced();
-        Assert.Equal(expected: ((100L * Mebibyte), (160L * Mebibyte)), actual: (Host().Forced, Host().Passed));
-        Assert.False(condition: fifth.TryReserveForced(peak: (10L * Mebibyte)));
-        // A passed group done leaves the waiting pass room: the allowance passes on by itself.
-        first.ReleaseReservation();
-        Assert.Equal(expected: (0L, (170L * Mebibyte)), actual: (Host().Forced, Host().Passed));
-        Assert.True(condition: fifth.TryReserveForced(peak: (10L * Mebibyte)));
-        fifth.ReleaseReservation();
-        second.ReleaseReservation();
-        third.ReleaseReservation();
-        fourth.ReleaseReservation();
+        // Each bake's take forces its window, then its first group, and hands each on at once. Under the cap a window's
+        // pass would set, the group's pass would cross it, and the group would keep the allowance from every refinement
+        // queued ahead of its own.
+        foreach (var (window, group) in new[] { (windowA, groupA), (windowB, groupB) }) {
+            Assert.False(condition: window.TryReserve(peak: Readback));
+            Assert.True(condition: window.TryReserveForced(peak: Readback));
+            window.PassForced(finishes: true);
+            Assert.True(condition: group.TryReserveForced(peak: (30L * Mebibyte)));
+            group.PassForced(finishes: true);
+            Assert.Equal(expected: (0L, false), actual: (Host().Forced, group.HoldsForced));
+        }
+        Assert.Equal(expected: (188L * Mebibyte), actual: Host().Passed);
+        // Bake B's refinement reaches the queue's head first and is forced, taking back what its admission handed on; it
+        // narrows and hands the allowance on under the cap, and bake A's refinement is forced in turn.
+        Assert.True(condition: groupB.TryReserveForced(peak: (100L * Mebibyte)));
+        Assert.Equal(expected: ((100L * Mebibyte), (158L * Mebibyte)), actual: (Host().Forced, Host().Passed));
+        Assert.True(condition: groupB.TryReserve(peak: (40L * Mebibyte)));
+        groupB.PassForced();
+        Assert.Equal(expected: (0L, (198L * Mebibyte)), actual: (Host().Forced, Host().Passed));
+        Assert.True(condition: groupA.TryReserveForced(peak: (100L * Mebibyte)));
+        Assert.True(condition: groupA.TryReserve(peak: (50L * Mebibyte)));
+        groupA.PassForced();
+        Assert.Equal(expected: (0L, (218L * Mebibyte)), actual: (Host().Forced, Host().Passed));
+        // A refinement whose pass would take the capped total past the largest forced grant keeps the allowance: no other
+        // step is forced, a third bake's window included, until passed refinements end.
+        Assert.True(condition: groupC.TryReserveForced(peak: (150L * Mebibyte)));
+        Assert.True(condition: groupC.TryReserve(peak: (120L * Mebibyte)));
+        groupC.PassForced();
+        Assert.Equal(expected: ((150L * Mebibyte), (218L * Mebibyte), true), actual: (Host().Forced, Host().Passed, groupC.HoldsForced));
+        Assert.False(condition: windowC.TryReserveForced(peak: Readback));
+        groupB.ReleaseReservation();
+        Assert.True(condition: groupC.HoldsForced);
+        // The last passed refinement ending leaves the waiting pass room: the allowance passes on by itself.
+        groupA.ReleaseReservation();
+        Assert.Equal(expected: (0L, (248L * Mebibyte), false), actual: (Host().Forced, Host().Passed, groupC.HoldsForced));
+        Assert.True(condition: windowC.TryReserveForced(peak: Readback));
+        windowC.PassForced(finishes: true);
+        foreach (var owner in new[] { windowA, windowB, windowC, groupC }) { owner.ReleaseReservation(); }
         Assert.Equal(expected: (0L, 0L, 0L), actual: (Host().Forced, Host().Passed, Host().AuthoringPromised));
+    }
+    // A holder kept past the cap hands the allowance on as soon as room comes back, without being asked again; one that
+    // took a new forced step meanwhile asks again before it does.
+    [Fact]
+    public void AHolderKeptPastTheCapHandsOnWhenRoomComesBackUnlessItWasForcedAgain() {
+        var now = 1L;
+        var free = (512L * Mebibyte);
+        var account = new MemoryAccount(availablePhysicalBytes: () => free, clock: () => now, installedPhysicalBytes: (4L * Gibibyte), reclaim: static () => { });
+
+        MemoryAccount.Owner Authoring(string name) => account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: name);
+        using var first = Authoring(name: "first");
+        using var second = Authoring(name: "second");
+        using var third = Authoring(name: "third");
+        MemoryAdmissionReading Read(long freeBytes) {
+            free = freeBytes;
+            now += MemoryAccount.AvailableInterval;
+            return account.ReadAdmission(pool: PhysicalMemory.Host);
+        }
+
+        Assert.True(condition: first.TryReserveForced(peak: (200L * Mebibyte)));
+        Assert.True(condition: first.TryReserve(peak: (100L * Mebibyte)));
+        first.PassForced();
+        Assert.True(condition: second.TryReserveForced(peak: (150L * Mebibyte)));
+        Assert.True(condition: second.TryReserve(peak: (120L * Mebibyte)));
+        second.PassForced();
+        Assert.True(condition: second.HoldsForced);
+        // The machine frees memory: the reading that sees it signals room, and the waiting pass runs.
+        Assert.Equal(expected: 0L, actual: Read(freeBytes: (2L * Gibibyte)).Forced);
+        Assert.False(condition: second.HoldsForced);
+        // Short again, a third holder is kept past the cap, then takes a new forced step: the room coming back hands
+        // nothing on for it until it asks.
+        _ = Read(freeBytes: (512L * Mebibyte));
+        Assert.True(condition: third.TryReserveForced(peak: (150L * Mebibyte)));
+        Assert.True(condition: third.TryReserve(peak: (120L * Mebibyte)));
+        third.PassForced();
+        Assert.True(condition: third.HoldsForced);
+        Assert.True(condition: third.TryReserveForced(peak: (150L * Mebibyte)));
+        Assert.Equal(expected: (150L * Mebibyte), actual: Read(freeBytes: (2L * Gibibyte)).Forced);
+        third.PassForced();
+        Assert.False(condition: third.HoldsForced);
+    }
+    // A caller refused on its own retries when the room epoch moves, so every change that may give room moves it.
+    [Fact]
+    public void TheRoomEpochMovesAtEveryChangeThatMayGiveRoom() {
+        var now = 1L;
+        var low = false;
+        var reclaims = 0;
+        var free = (8L * Gibibyte);
+        var account = new MemoryAccount(availablePhysicalBytes: () => free, clock: () => now, installedPhysicalBytes: (64L * Gibibyte), lowMemorySignaled: () => low, reclaim: () => reclaims++);
+        using var play = account.CreateOwner(memoryClass: MemoryClass.Workspace, name: "play");
+        using var bake = account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "bake");
+
+        void Moves(string change, Action act) {
+            var before = account.RoomEpoch;
+
+            act();
+            Assert.True(condition: (account.RoomEpoch > before), userMessage: change);
+        }
+        void Read() {
+            now += MemoryAccount.AvailableInterval;
+            _ = account.ReadAdmission(pool: PhysicalMemory.Host);
+        }
+
+        Read();
+        Moves(change: "a host budget", act: () => account.SetBudget(bytes: (16L * Gibibyte)));
+        Moves(change: "a device budget", act: () => account.SetBudget(bytes: Gibibyte, pool: PhysicalMemory.Device));
+        Moves(change: "a host bar", act: () => account.SetHostBar(bytes: (16L * Gibibyte)));
+        Moves(change: "a device bar", act: () => account.SetDeviceBar(bytes: Gibibyte));
+        Moves(change: "authoring held to the play bar", act: () => account.SetAuthoringOnPlayBar(onPlayBar: false));
+        // The low-memory signal clearing with the free memory unchanged.
+        low = true;
+        Read();
+        low = false;
+        Moves(change: "low memory cleared", act: Read);
+        // The free memory unchanged while the pool holds more: the measured limit counts what the pool held at the reading.
+        play.Change(backing: MemoryBacking.Managed, bytes: Gibibyte);
+        Moves(change: "the measured limit rose with what the pool holds", act: Read);
+        // A reclaim's collection finishing after the reclaim returned: here the reclaim is the host's, which shows
+        // nothing, so its wait bounds it.
+        free = Gibibyte;
+        Read();
+        Assert.False(condition: bake.TryReserve(peak: (2L * Gibibyte)));
+        Assert.Equal(expected: 1, actual: reclaims);
+        Moves(change: "a reclaim's collection ended", act: () => now += MemoryAccount.ReclaimInterval);
+
+        var settled = account.RoomEpoch;
+
+        Assert.Equal(expected: settled, actual: account.RoomEpoch);
+        play.Change(backing: MemoryBacking.Managed, bytes: -Gibibyte);
+    }
+    // A reservation's grant drawn and not yet named by a resource stays the reservation's: the same peak, or a lower one,
+    // asks no room, and the ladder holds its rung.
+    [Fact]
+    public void AGrantDrawnFromAReservationLeavesItsPeakAdmittedAndItsRungHeld() {
+        var (account, ledger, segments) = Discrete();
+
+        Budget(account: account, localBudget: (8L * Gibibyte), segments: segments, serial: 1UL);
+        account.SetBudget(bytes: (100L * Mebibyte), pool: PhysicalMemory.Device);
+
+        using var lighting = account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: "law.ladder", pool: PhysicalMemory.Device);
+
+        Assert.Equal(expected: 0, actual: lighting.ReserveRung(peaks: [(100L * Mebibyte), (20L * Mebibyte)]));
+        Assert.True(condition: ledger.TryAdmit(bytes: (60L * Mebibyte), device: Device, family: "law.ladder/table", grant: out var grant, payer: "law.ladder/table", payerBytes: (60L * Mebibyte), role: GpuMemoryRole.DeviceLocal, segment: GpuMemorySegments.DirectXLocal));
+        Assert.Equal(expected: 0, actual: lighting.ReserveRung(peaks: [(100L * Mebibyte), (20L * Mebibyte)]));
+        Assert.True(condition: lighting.TryReserve(peak: (100L * Mebibyte)));
+        Assert.True(condition: lighting.TryReserve(peak: (80L * Mebibyte)));
+        ledger.CountAllocated(allocation: 0x30, grant: grant);
+        Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: PhysicalMemory.Device).OverLimit);
+    }
+    // A ladder's room counts only what a step down gave back; its rungs fall from the finest to the floor; the rung held
+    // is known by its key however the ladder changes; and a plain reservation leaves the ladder.
+    [Fact]
+    public void ALadderStepsByWhatAStepDownGaveBackAndKnowsItsRungByKey() {
+        var (account, ledger, segments) = Discrete();
+        long Mebibytes(long count) => (count * Mebibyte);
+        MemoryReservationReading Owner() => Assert.Single(collection: account.ReadReservations(), predicate: static reading => (reading.Owner == "law.ladder"));
+
+        Budget(account: account, localBudget: (8L * Gibibyte), segments: segments, serial: 1UL);
+        account.SetBudget(bytes: Gibibyte, pool: PhysicalMemory.Device);
+
+        using var lighting = account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: "law.ladder", pool: PhysicalMemory.Device);
+
+        Assert.Throws<ArgumentException>(testCode: () => lighting.ReserveRung(peaks: [Mebibytes(count: 100), Mebibytes(count: 200)]));
+        // Resources larger than the rung they were sized for hold the pool as a reservation does: a pool they push past
+        // its limit steps the ladder down rather than reading their excess as room a step down gave back.
+        long[] keys = [1L, 2L, 3L];
+        Assert.Equal(expected: 0, actual: lighting.ReserveRung(keys: keys, peaks: [Mebibytes(count: 500), Mebibytes(count: 250), Mebibytes(count: 60)]));
+        Assert.True(condition: Allocate(allocation: 0x40, bytes: Mebibytes(count: 600), family: "law.ladder/table", ledger: ledger));
+        account.SetBudget(bytes: Mebibytes(count: 550), pool: PhysicalMemory.Device);
+        Assert.Equal(expected: 1, actual: lighting.ReserveRung(keys: keys, peaks: [Mebibytes(count: 500), Mebibytes(count: 250), Mebibytes(count: 60)]));
+        // What the step down gave back counts as room while the resources hold it, so the rung stands.
+        Assert.Equal(expected: 1, actual: lighting.ReserveRung(keys: keys, peaks: [Mebibytes(count: 500), Mebibytes(count: 250), Mebibytes(count: 60)]));
+        Assert.True(condition: ledger.CountReleased(allocation: 0x40, device: Device));
+        Assert.True(condition: Allocate(allocation: 0x41, bytes: Mebibytes(count: 250), family: "law.ladder/table", ledger: ledger));
+        // The ladder loses its finest rung and its held layout grows by 20 MiB with 30 MiB of room: the held layout is
+        // found by its key, so its own growth is no step up and asks its rise once.
+        account.SetBudget(bytes: Mebibytes(count: 280), pool: PhysicalMemory.Device);
+        Assert.Equal(expected: 0, actual: lighting.ReserveRung(keys: [2L, 3L], peaks: [Mebibytes(count: 270), Mebibytes(count: 80)]));
+        Assert.Equal(expected: (Mebibytes(count: 270), 0), actual: (Owner().Peak, Owner().Stepped));
+        // The ladder gains its finest rung back with room for it once but not twice: the held layout stands.
+        account.SetBudget(bytes: Mebibytes(count: 600), pool: PhysicalMemory.Device);
+        Assert.Equal(expected: 1, actual: lighting.ReserveRung(keys: keys, peaks: [Mebibytes(count: 520), Mebibytes(count: 270), Mebibytes(count: 80)]));
+        // A plain reservation leaves the ladder: no rung is held below the finest.
+        Assert.True(condition: lighting.TryReserve(peak: Mebibytes(count: 270)));
+        Assert.Equal(expected: (0, 0), actual: (lighting.Rung, Owner().Stepped));
     }
     [Fact]
     public void OneForcedJobIsAdmittedAtATimeAcrossEveryOwner() {

@@ -170,7 +170,14 @@ demand and priority rather than creating executors.
   A rung counts its change from the peak held, so a pool that a limit, a bar
   or another owner's floor pushes over steps the holder down until the pool
   is back under it; a finer rung is taken back only when the room holds its
-  rise twice, so a holder never steps up into its next step down. The order
+  rise twice, so a holder never steps up into its next step down. A ladder's
+  peaks fall from its finest rung to its floor, and the rung held is found by
+  the key its holder names it with (the irradiance volume names a layout by its
+  table), so a ladder that gains or loses rungs still knows which are finer.
+  The room a rung is weighed against counts only the bytes an earlier step down
+  gave back that the resources still hold, never what they hold past their
+  reservation for another reason. A plain reservation of the same holder
+  leaves its ladder. The order
   follows the classes: elastic detail, workspace and caches are refused
   first, then each laddered fixed owner steps down a rung at a time as it
   next reserves, and the floors alone pass the limit. The irradiance volume is
@@ -185,15 +192,48 @@ demand and priority rather than creating executors.
 - **A bake's answers hold their room before its groups do.** A mesh bake's
   readback (`SdfMeshPathBake.ReadbackOwner`) reserves its whole window
   (`SdfMeshPathBake.ReadbackBytes`) within the room, or as the process's one
-  forced job, at the take that first promises an answer, and keeps it while
-  any of the bake's groups is admitted or any answer is in flight. A take asks
-  for that window before it admits any group, so a group's admission never
-  takes the room its answers need, and a take the account refuses admits
-  nothing and waits for room. A readback asked for only as its answers grew
-  either deadlocked against the admitted groups, which held the room, or had
-  to be granted past the room. Whether the room is the play bar's (a player's
-  build, `MemoryAccount.SetAuthoringOnPlayBar`) or the machine's less the
-  authoring margin (a developer's), the readback stays within it.
+  forced job, at the take that first promises an answer. It keeps the window
+  while any of the bake's groups holds an admission or any answer is in flight,
+  and lets it go exactly when neither remains. The bake's group tally keeps the
+  window beside the admissions under one lock and settles it at every change
+  of either. A group counts from its admission until it is done, retired,
+  readmitted or parked, whether or not it is listed, so a restart that unlists
+  every group never reads as none. A parked copy's answers are behind it, so
+  its group lets go of its reservation and the window gives way to the copy's
+  room. A take asks for the window before it admits any group, so a group's
+  admission never takes the room its answers need, and a take the account
+  refuses admits nothing and waits for the room epoch to move. A readback
+  asked for only as its answers grew either deadlocked against the admitted
+  groups, which held the room, or had to be granted past the room. Whether the
+  room is the play bar's (a player's build,
+  `MemoryAccount.SetAuthoringOnPlayBar`) or the machine's less the authoring
+  margin (a developer's), the readback stays within it.
+- **The forced allowance is never kept by a holder that waits on another
+  forced step.** One owner in the process holds the forced allowance
+  (`MemoryAccount.Owner.TryReserveForced`) and hands it on when its step holds
+  what it needs (`PassForced`). The part past the room of the reservations
+  that handed it on (the passed total) is capped at the largest forced grant
+  among them, and a holder whose pass would cross the cap keeps the allowance
+  until passed reservations narrow, end, or the room comes back. The account
+  runs the pass again on every room signal. A holder kept that way must be one
+  whose remaining work asks the allowance for nothing, or the queue of forced
+  steps deadlocks. A bake's readback window, forced and then passed under the
+  cap, pinned the allowance while the refinements its own groups needed waited
+  for it. Three answers were weighed: exempting only the window (two bakes'
+  forced first admissions still pinned it against each other's refinements),
+  re-running the pass whenever room changes (no room may come back), and
+  letting the door start a holder's refinement out of order (it fixes the
+  queue but leaves a pinned window in place). The answer taken is that a
+  forced step whose caller holds one of it at a time passes uncapped
+  (`PassForced(finishes: true)`). A bake's window and the one group it admits
+  with nothing else of it admitted are such steps. Their part past the room
+  joins a total of its own, counted wherever the pool's standing past its room
+  is read, and is bounded by the forced job's own limits, the host bar and the
+  machine's floor. Only a refinement passes under the cap, and a refinement
+  kept past it is past its refinement: its rounds, contour and landing ask the
+  allowance for nothing, and a park lets it go, so it ends whatever waits. An
+  owner forced again takes back the part its earlier step handed on, so no
+  byte stands in both its forced peak and a passed total.
 - **The bar is read against what it bounds.** The host bar holds what play
   holds and play's part of the private bytes beyond it
   (`MemoryAdmissionReading.BarHeld`, with its sampled peak `BarPeak`); a

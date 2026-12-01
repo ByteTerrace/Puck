@@ -107,7 +107,13 @@ public static class MeshCpuBake {
 
                 _ = dresser.Dress(frame: frame);
                 if (bake.TryTake(batch: out var batch, field: bake.Program)) {
-                    bake.Complete(batch: batch, samples: Answer(batch: batch, evaluations: evaluations, fields: fields, readers: readers, taps: taps));
+                    // A batch no answer completed gives back what its take granted, whatever threw.
+                    try {
+                        bake.Complete(batch: batch, samples: Answer(batch: batch, evaluations: evaluations, fields: fields, readers: readers, taps: taps));
+                    } catch {
+                        bake.Abandon(batch: batch);
+                        throw;
+                    }
                     continue;
                 }
                 if (!bake.Pending) { break; }

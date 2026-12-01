@@ -45,23 +45,29 @@ public sealed class SdfLightingHold : IDisposable {
     /// <summary>Reserves the finest of the lighting's layouts the pool has room for, each its table and caches with the
     /// trace words every layout shares, and the coarsest the floor (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>).
     /// A disposed hold reserves nothing and answers the finest layout.</summary>
-    /// <param name="layouts">The layouts' table and cache bytes, finest first and the floor last.</param>
+    /// <param name="layouts">The layouts' table and cache bytes, finest first and the floor last, none larger than the
+    /// one before it, each table naming its layout.</param>
     /// <param name="traceBytes">The bytes of the trace words the standing static meshes need.</param>
     /// <returns>The layout held: an index into <paramref name="layouts"/>.</returns>
-    /// <exception cref="ArgumentException"><paramref name="layouts"/> is empty, or a part is negative.</exception>
+    /// <exception cref="ArgumentException"><paramref name="layouts"/> is empty, a part is negative, or a layout is larger
+    /// than the one before it.</exception>
     public int Reserve(ReadOnlySpan<(long Table, long Cache)> layouts, long traceBytes) {
         if (layouts.IsEmpty) { throw new ArgumentException(message: "The lighting holds at least its floor's layout.", paramName: nameof(layouts)); }
         ArgumentOutOfRangeException.ThrowIfNegative(value: traceBytes);
         if (m_disposed) { return 0; }
 
         Span<long> peaks = stackalloc long[layouts.Length];
+        // A layout is named by its table, which its tier and levels alone size: the trace words every layout shares move
+        // each rung's peak, never which layout it is.
+        Span<long> keys = stackalloc long[layouts.Length];
 
         for (var at = 0; (at < layouts.Length); at++) {
             if ((layouts[at].Table < 0L) || (layouts[at].Cache < 0L)) { throw new ArgumentException(message: "A layout's parts are at least zero.", paramName: nameof(layouts)); }
             peaks[at] = checked((layouts[at].Table + layouts[at].Cache) + traceBytes);
+            keys[at] = layouts[at].Table;
         }
 
-        var held = m_device.ReserveRung(peaks: peaks);
+        var held = m_device.ReserveRung(keys: keys, peaks: peaks);
 
         TableBytes = layouts[held].Table;
         CacheBytes = layouts[held].Cache;

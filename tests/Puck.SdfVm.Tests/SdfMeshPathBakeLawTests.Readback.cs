@@ -1,0 +1,127 @@
+using System.Numerics;
+using Puck.Hosting.Jobs;
+using Puck.Testing;
+using Xunit;
+
+namespace Puck.SdfVm.Tests;
+
+public sealed partial class SdfMeshPathBakeLawTests {
+    // The bake's readback window: held while a group's admission holds it or an answer is in flight, and let go exactly
+    // when neither remains (SdfMeshPathBake.Readback.cs, GroupTally). Each law gives the bake an account of its own, so
+    // its owners' reservations read the window and the admissions directly.
+
+    // A restart takes every group out of the list before it puts the kept ones back. An answer given back in that gap
+    // (a reader thread's ReleaseReadback; here the plan's tier function, which runs in it) must not read the gap as "no
+    // group admitted": the kept group is still admitted once the restart ends, and still needs its window.
+    [Fact]
+    public void AnAnswerGivenBackWhileARestartPlansLeavesTheKeptGroupItsWindow() {
+        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30));
+        // The second shape bakes with the first (Program); the second program adds a third, a group of its own, and keeps
+        // the first group.
+        Shape[] before = [
+            new(Center: new Vector3(x: 8f, y: 0.5f, z: 0f), Half: new Vector3(value: 0.5f), Rotation: Quaternion.Identity, Material: 0),
+            new(Center: new Vector3(x: 8.4f, y: 1.1f, z: 0f), Half: new Vector3(value: 0.1f), Rotation: Quaternion.Identity, Material: 1),
+        ];
+        Shape[] after = [before[0], before[1], new(Center: new Vector3(x: -8f, y: 0.5f, z: 0f), Half: new Vector3(value: 0.25f), Rotation: Quaternion.Identity, Material: 0)];
+        SdfMeshBakeBatch? inFlight = null;
+        SdfMeshPathBake? bake = null;
+        var armed = false;
+        var gaveBack = false;
+
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account,
+            Residency = "readback-restart",
+            PlannedTier = _ => {
+                // The first plan of the second program gives the held batch back from inside the restart.
+                if (armed && !gaveBack && (inFlight is { } batch)) {
+                    gaveBack = true;
+                    bake!.Abandon(batch: batch);
+                }
+                return 0;
+            },
+        });
+        bake = run.Bake;
+
+        var (first, firstMaterials) = Program(shapes: before);
+        var firstFrame = new SdfFrame(Program: first, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+
+        inFlight = TakeAdmittingBatch(bake: bake, dresser: run.Dresser, frame: firstFrame, materials: firstMaterials, shapes: before);
+        Assert.Equal(expected: SdfMeshPathBake.ReadbackBytes, actual: ReadbackReserved(account: account));
+
+        var (second, secondMaterials) = Program(shapes: after);
+        var secondFrame = new SdfFrame(Program: second, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+
+        armed = true;
+        _ = run.Dresser.Dress(frame: secondFrame);
+        armed = false;
+        Assert.True(condition: gaveBack, userMessage: "the restart planned no group");
+        // The kept group still holds its admission, so the bake still holds its window, though no answer is in flight.
+        Assert.Contains(collection: account.ReadOwners().Owners, filter: static owner => ((owner.Name == "mesh-bake-group") && (owner.ReservationPeak > 0L)));
+        Assert.Equal(expected: SdfMeshPathBake.ReadbackBytes, actual: ReadbackReserved(account: account));
+
+        DriveWithoutTakingWhileWorking(bake: bake, dresser: run.Dresser, frame: secondFrame, materials: secondMaterials, shapes: after);
+        Assert.Equal(expected: 0L, actual: ReadbackReserved(account: account));
+    }
+    // The last group to land lets the window go as it lands, with no take after it: a bake that settles holds nothing
+    // for answers it will never ask.
+    [Fact]
+    public void TheWindowGoesWithTheLastGroupToLandWithoutAnotherTake() {
+        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30));
+        Shape[] shapes = [new(Center: new Vector3(x: 2f, y: 0.5f, z: 0f), Half: new Vector3(value: 0.5f), Rotation: Quaternion.Identity, Material: 0)];
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { HostAccount = account, PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "readback-landing" });
+        var (program, materials) = Program(shapes: shapes);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
+
+        DriveWithoutTakingWhileWorking(bake: run.Bake, dresser: run.Dresser, frame: frame, materials: materials, shapes: shapes);
+        Assert.Equal(expected: 0L, actual: ReadbackReserved(account: account));
+        Assert.DoesNotContain(collection: account.ReadOwners().Owners, filter: static owner => ((owner.Name == "mesh-bake-group") && (owner.ReservationPeak > 0L)));
+    }
+
+    // The bytes the bake's readback owner reserves now: its window, or zero.
+    private static long ReadbackReserved(MemoryAccount account) {
+        foreach (var owner in account.ReadOwners().Owners) {
+            if (owner.Name == "mesh-bake-readback") { return owner.ReservationPeak; }
+        }
+        return 0L;
+    }
+    // Answers the bake's batches until a take admits a group (a batch holding a slab of a final lattice), and returns that
+    // batch unanswered.
+    private static SdfMeshBakeBatch TakeAdmittingBatch(SdfMeshPathBake bake, SdfMeshDresser dresser, SdfFrame frame, int[] materials, Shape[] shapes) {
+        SdfMeshBakeBatch? admitting = null;
+
+        TestLiveness.Until(reason: bake.Describe, step: () => {
+            var seen = SdfMeshPathBake.Progress;
+
+            _ = dresser.Dress(frame: frame);
+            if (bake.WorkingGroups > 0) {
+                _ = SdfMeshPathBake.WaitForProgress(since: seen, timeout: TimeSpan.FromMilliseconds(milliseconds: 250));
+                return false;
+            }
+            if (!bake.TryTake(batch: out var batch, field: bake.Program)) { return false; }
+            if (batch.Lattices.Any(predicate: static lattice => (lattice.Slab >= 0))) {
+                admitting = batch;
+                return true;
+            }
+            bake.Complete(batch: batch, samples: Answer(batch: batch, materials: materials, shapes: shapes));
+            return false;
+        });
+
+        return admitting!;
+    }
+    // Answers the bake until it owes nothing, taking nothing while a group's stage runs on the pool, so the last group's
+    // landing (a stage) is what settles the bake, with no take after it.
+    private static void DriveWithoutTakingWhileWorking(SdfMeshPathBake bake, SdfMeshDresser dresser, SdfFrame frame, int[] materials, Shape[] shapes) =>
+        TestLiveness.Until(reason: bake.Describe, step: () => {
+            var seen = SdfMeshPathBake.Progress;
+
+            _ = dresser.Dress(frame: frame);
+            if (bake.WorkingGroups > 0) {
+                _ = SdfMeshPathBake.WaitForProgress(since: seen, timeout: TimeSpan.FromMilliseconds(milliseconds: 250));
+                return !bake.Pending;
+            }
+            if (bake.TryTake(batch: out var batch, field: bake.Program)) {
+                bake.Complete(batch: batch, samples: Answer(batch: batch, materials: materials, shapes: shapes));
+            }
+            return !bake.Pending;
+        });
+}

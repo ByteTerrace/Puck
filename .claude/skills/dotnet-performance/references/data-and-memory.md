@@ -333,17 +333,15 @@ pressure like the forced job and never past the largest forced grant among the
 passed owners and the holder's: a pass that would exceed it waits, the holder
 keeping the allowance. Work that finishes an admitted group comes before
 starting one: no group is admitted while a refinement waits for room
-(`[sdf.mesh-bake] refinement deferred`); the refinement door forces no head while
-any bake's latest take found the account refusing an admitted group's readback,
-and a forced head leaves one whole readback (`SdfMeshPathBake.ReadbackBytes`)
-under the machine's floor (`TryReserveForced`'s `spare`); and a take offers an
+(`[sdf.mesh-bake] refinement deferred`); and a take offers an
 admitted group's lattice first within its view class, though never ahead of a
 lattice the frame owes, taking no starting group's once an admitted one in view
 or owed finds no readback room. A bake's readback reserves its whole window
-within the room (or as the forced job) before its take admits any group, and
-holds it while any group is admitted or any answer is in flight
-(`SdfMeshPathBake.PromiseReadback`, `SettleReadback`), so admitted groups never
-hold the room their answers need. The forced job still leaves the machine
+(`SdfMeshPathBake.ReadbackBytes`) within the room (or as the forced job, handed
+on at once) before its take admits any group, and holds it while any group's
+admission holds it or any answer is in flight, letting it go exactly when
+neither remains (`SdfMeshPathBake.PromiseReadback`, the bake's `GroupTally`), so
+admitted groups never hold the room their answers need. The forced job still leaves the machine
 its floor (`MemoryAccount.FitsMachine`:
 nothing while the system signals low memory, nothing past its free physical
 memory less the headroom), so on a machine with little free memory a bake

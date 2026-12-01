@@ -109,8 +109,9 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// <summary>Gets the owner of the most recent refusal in this pool.</summary>
     public string? LastRefusedOwner { get; init; }
     /// <summary>Gets the bytes past the room that owners which handed the forced allowance on still reserve
-    /// (<see cref="MemoryAccount.Owner.PassForced"/>), never more than the largest forced grant among them and the
-    /// holder's; host memory only.</summary>
+    /// (<see cref="MemoryAccount.Owner.PassForced()"/>), never more than the largest forced grant among them and the
+    /// holder's, with what finishing reservations passed on (<see cref="MemoryAccount.Owner.PassForced(bool)"/>), which no
+    /// cap holds; host memory only.</summary>
     public long Passed { get; init; }
     /// <summary>Gets who took the pool's over-limit grants (<see cref="OverLimitGrants"/>), most bytes first: the
     /// device family or host owner each grant was charged to, with its grants and bytes over the account's life.</summary>

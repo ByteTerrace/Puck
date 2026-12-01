@@ -188,6 +188,10 @@ public sealed class MemoryAccount {
     // reservations stand past the room by no more than two forced jobs' worth. Zero cap while nothing is passed.
     private long m_passedBytes;
     private long m_passedCap;
+    // The bytes past the room that owners which handed the allowance on uncapped still reserve (Owner.PassForced(bool)):
+    // counted with the passed total wherever the pool's standing past its room is read, and outside its cap, so such an
+    // owner never keeps the allowance. Its callers bound it, each holding one such reservation at a time.
+    private long m_finishingBytes;
     // Whether an admission was refused or a limit fell under what its pool holds since the last trim, and when that
     // trim ran.
     private int m_pressure;
@@ -288,6 +292,11 @@ public sealed class MemoryAccount {
     private long m_reclaimAt;
     private long m_reclaimAllocated;
     private long m_reclaims;
+    // Whether the collection the last reclaim started has yet to show finished (NoteReclaimed), with the collector's
+    // index and full collections counted when it started.
+    private int m_reclaimOutstanding;
+    private long m_reclaimIndex;
+    private int m_reclaimCollections;
 
     /// <summary>Gets how many times authoring work that found the machine without room made the process give back what
     /// it holds and no longer uses: the collector's dead and uncommitted heap and the native allocator's unused pages
@@ -315,6 +324,9 @@ public sealed class MemoryAccount {
             m_pressure = 1;
         }
         _ = Interlocked.Increment(location: ref m_reclaims);
+        Volatile.Write(location: ref m_reclaimIndex, value: GC.GetGCMemoryInfo(kind: GCKind.Any).Index);
+        Volatile.Write(location: ref m_reclaimCollections, value: GC.CollectionCount(generation: GC.MaxGeneration));
+        Volatile.Write(location: ref m_reclaimOutstanding, value: 1);
         m_reclaim();
         ReclaimRequested?.Invoke();
         // The reading taken before the reclaim says nothing of the room it made.
@@ -407,6 +419,7 @@ public sealed class MemoryAccount {
             }
             RefreshAvailable();
         }
+        SignalRoom();
         if (lowered) { TrimCaches(); }
     }
     /// <summary>Sets whether authoring owners (<see cref="MemoryAllowance.Authoring"/>) count as play: a player's build
@@ -418,6 +431,7 @@ public sealed class MemoryAccount {
             m_authoringOnPlayBar = onPlayBar;
             NotePressure(pool: PhysicalMemory.Host);
         }
+        SignalRoom();
     }
     /// <summary>Sets or clears the authored device-memory bar of a profile: a play budget, as the host's is
     /// (<see cref="SetHostBar"/>). The device pool's limit under a bar is the bar less the larger of a tenth of it and
@@ -438,6 +452,7 @@ public sealed class MemoryAccount {
             state.BudgetOverride = null;
             lowered = ((LimitOf(pool: PhysicalMemory.Device) is { } after) && ((before is not { } was) || (after < was)));
         }
+        SignalRoom();
         if (lowered) { TrimCaches(); }
     }
     /// <summary>Lowers a pool's budget, or restores the value it derives. The budget is a cap, never a raise: the host
@@ -465,6 +480,7 @@ public sealed class MemoryAccount {
                 lowered = ((LimitOf(pool: pool) is { } after) && ((before is not { } was) || (after < was)));
             }
         }
+        SignalRoom();
         if (lowered) { TrimCaches(); }
     }
     /// <summary>Reads all categories atomically.</summary>
@@ -807,14 +823,19 @@ public sealed class MemoryAccount {
             lock (m_gate) {
                 // The machine turning short asks the caches to give back once, as a limit falling under a pool does.
                 if (low && !m_lowMemory) { m_pressure = 1; }
-                // More free memory than the last reading may be room a refused caller can take now.
-                if ((available is { } more) && ((m_available is not { } before) || (more > before))) { _ = Interlocked.Increment(location: ref m_roomEpoch); }
+                // Do not credit an allocation that raced the sample as if it were already in that reading.
+                var held = Math.Min(heldBefore, HeldOf(PhysicalMemory.Host));
+                // A measured limit (MeasuredLimit) above the last one, or a low-memory signal that cleared, may be room a
+                // refused caller can take now.
+                var more = ((available is { } read) && ((m_available is not { } before) || (read.AddSaturating(right: held) > before.AddSaturating(right: m_availableHeld))));
+                var cleared = (m_lowMemory && !low);
+
                 m_lowMemory = low;
                 m_available = available;
-                // Do not credit an allocation that raced the sample as if it were already in that reading.
-                m_availableHeld = Math.Min(heldBefore, HeldOf(PhysicalMemory.Host));
+                m_availableHeld = held;
                 Volatile.Write(location: ref m_availableAt, value: Math.Max(val1: 1L, val2: now));
                 NotePressure(pool: PhysicalMemory.Host);
+                if (more || cleared) { SignalRoom(); }
             }
             if ((m_hostBar is not null) && (Interlocked.Exchange(location1: ref m_beyondReading, value: 1) == 0)) { m_beyondReads.Enqueue(item: this); }
         }
@@ -1060,19 +1081,43 @@ public sealed class MemoryAccount {
 
         return state.RefusedLimit;
     }
-    /// <summary>Gets a count that moves whenever the account may have room it did not have: an owner gave bytes back, or
-    /// a reading found the machine with more free memory than the one before. A caller that was refused and retries on
-    /// its own (rather than waiting on the account) retries once it moves, never on a timer alone. Safe to read from
-    /// any thread.</summary>
-    public long RoomEpoch => Interlocked.Read(location: ref m_roomEpoch);
+    /// <summary>Gets a count that moves whenever the account may have room it did not have: an owner gave bytes back, a
+    /// budget or bar changed, a reading found the machine's measured limit higher than the one before or its low-memory
+    /// signal cleared, or the collection a reclaim started (<see cref="Reclaims"/>) finished. A caller that was refused
+    /// and retries on its own (rather than waiting on the account) retries once it moves, never on a timer alone. Safe to
+    /// read from any thread.</summary>
+    public long RoomEpoch {
+        get {
+            NoteReclaimed();
+            return Interlocked.Read(location: ref m_roomEpoch);
+        }
+    }
     private long m_roomEpoch;
 
-    // Wakes the owners waiting for room, and moves the room epoch; called with the account's lock held or not, never the
-    // reverse.
+    // Wakes the owners waiting for room, hands the forced allowance on for a holder waiting for room to do so, and moves
+    // the room epoch; called with the account's lock held or not, never the reverse.
     private void SignalRoom() {
         _ = Interlocked.Increment(location: ref m_roomEpoch);
+        if (Volatile.Read(location: ref m_forced) is { PassWanted: true }) {
+            lock (m_gate) { TryPassForced(); }
+        }
         if (Volatile.Read(location: ref m_roomWaiters) == 0) { return; }
         lock (m_room) { Monitor.PulseAll(obj: m_room); }
+    }
+    // Moves the room epoch once the collection the last reclaim started has finished, which frees what the reclaim was
+    // for after the reclaim itself returned: a background collection runs on while the refused caller carries on, so the
+    // reading the reclaim took cannot see it. A collection-count move alone is the cheap gate before the collector's
+    // record is read; a reclaim whose collection never shows (a reclaim the host replaced) ends after ReclaimInterval.
+    private void NoteReclaimed() {
+        if (Volatile.Read(location: ref m_reclaimOutstanding) == 0) { return; }
+
+        var finished = ((m_clock() - Volatile.Read(location: ref m_reclaimAt)) >= ReclaimInterval) ||
+            ((GC.CollectionCount(generation: GC.MaxGeneration) != Volatile.Read(location: ref m_reclaimCollections)) &&
+             (Math.Max(val1: GC.GetGCMemoryInfo(kind: GCKind.Background).Index, val2: GC.GetGCMemoryInfo(kind: GCKind.FullBlocking).Index) > Volatile.Read(location: ref m_reclaimIndex)));
+
+        if (!finished || (Interlocked.Exchange(location1: ref m_reclaimOutstanding, value: 0) == 0)) { return; }
+        Volatile.Write(location: ref m_availableAt, value: 0L);
+        SignalRoom();
     }
     // Under m_gate: the entry of the owner a family belongs to.
     private FamilyEntry FamilyOf(PhysicalMemory pool, string family) {
@@ -1153,7 +1198,7 @@ public sealed class MemoryAccount {
             AuthoringOnPlayBar = (host && m_authoringOnPlayBar),
             AuthoringPromised = (host ? AuthoringPromised : 0L),
             LastRefusedOwner = state.LastRefusedOwner,
-            Passed = (host ? m_passedBytes : 0L),
+            Passed = (host ? (m_passedBytes + m_finishingBytes) : 0L),
             AuthoringRoom = (host ? (m_authoringOnPlayBar ? 0L : Math.Max(val1: 0L, val2: AuthoringRoomLocked())) : null),
             OverLimitTakers = [.. state.OverLimitBy
                 .Select(selector: static taker => new MemoryOverLimitTaker(Bytes: taker.Value.Bytes, Grants: taker.Value.Grants, Taker: taker.Key))
@@ -1202,34 +1247,44 @@ public sealed class MemoryAccount {
         state.PressureOver = over;
     }
     // Under m_gate: hands the forced allowance on for a holder that asked to (Owner.PassForced) once its reservation past
-    // the room fits under the passed total's cap, the largest forced grant among the passed owners and the holder's. The
-    // part past the room is what the pool stands past its room beyond the passed total already, at most the holder's
-    // reservation. The one place an owner joins the passed total.
+    // the room fits under the passed total's cap, the largest forced grant among the passed owners and the holder's; a
+    // finishing reservation hands it on at once, its part counted apart from the cap. The part past the room is what the
+    // pool stands past its room beyond the passed and finishing totals already, at most the holder's reservation. The one
+    // place an owner joins either total.
     private void TryPassForced() {
         if (m_forced is not { PassWanted: true } holder) { return; }
 
         var room = (Apart(allowance: holder.Allowance) ? AuthoringRoomLocked() : RoomOf(pool: PhysicalMemory.Host));
-        var past = ((room is { } left) ? Math.Clamp(value: ((-left) - m_passedBytes), min: 0L, max: holder.ReservationPeakLocked) : 0L);
-        var cap = Math.Max(val1: m_passedCap, val2: m_forcedBytes);
+        var past = ((room is { } left) ? Math.Clamp(value: (((-left) - m_passedBytes) - m_finishingBytes), min: 0L, max: holder.ReservationPeakLocked) : 0L);
 
-        if ((m_passedBytes + past) > cap) { return; }
-        if (past > 0L) {
-            m_passedBytes += past;
-            m_passedCap = cap;
+        if (holder.Finishes) {
+            m_finishingBytes += past;
+        } else {
+            var cap = Math.Max(val1: m_passedCap, val2: m_forcedBytes);
+
+            if ((m_passedBytes + past) > cap) { return; }
+            if (past > 0L) {
+                m_passedBytes += past;
+                m_passedCap = cap;
+            }
         }
         holder.MovePassed(bytes: past, pass: true);
     }
-    // Under m_gate: lets go of bytes of the passed total an owner stood for, as its reservation narrows or ends, and hands
-    // the allowance on for a holder waiting for that room.
+    // Under m_gate: lets go of bytes of the passed or finishing total an owner stood for, as its reservation narrows or
+    // ends, and hands the allowance on for a holder waiting for that room.
     private void Unpass(Owner owner, long bytes) {
         owner.MovePassed(bytes: -bytes, pass: false);
-        m_passedBytes -= bytes;
-        if (m_passedBytes == 0L) { m_passedCap = 0L; }
+        if (owner.Finishes) {
+            m_finishingBytes -= bytes;
+        } else {
+            m_passedBytes -= bytes;
+            if (m_passedBytes == 0L) { m_passedCap = 0L; }
+        }
         TryPassForced();
     }
     // Under m_gate: what a pool stands past its room by the forced allowance's leave: the holder's forced peak and the
-    // reservations passed on; host memory only.
-    private long ForcedPastRoom(PhysicalMemory pool) => ((pool == PhysicalMemory.Host) ? (((m_forced is not null) ? m_forcedBytes : 0L) + m_passedBytes) : 0L);
+    // reservations passed on, finishing ones included; host memory only.
+    private long ForcedPastRoom(PhysicalMemory pool) => ((pool == PhysicalMemory.Host) ? ((((m_forced is not null) ? m_forcedBytes : 0L) + m_passedBytes) + m_finishingBytes) : 0L);
     // Under m_gate: keeps the most a pool has held at once.
     private void RaisePeak(PhysicalMemory pool) {
         var state = m_pools[((int)pool)];
@@ -1421,6 +1476,9 @@ public sealed class MemoryAccount {
         // forced allowance, asked to hand it on and waits for the passed total to leave it room (PassForced).
         private long m_passed;
         private bool m_passWanted;
+        // Whether the owner hands the allowance on as a finishing reservation (PassForced(bool)), its part in the
+        // finishing total rather than the passed one.
+        private bool m_finishes;
 
         /// <summary>Gets the owner for diagnostics.</summary>
         public string Name { get; }
@@ -1511,8 +1569,7 @@ public sealed class MemoryAccount {
         // The one door of TryReserve and TryReserveForced: a reservation within the pool's room; for the forced job,
         // within the host bar whatever the room, one owner at a time, and still held to the machine's floor
         // (FitsMachine). No other reservation passes the room. An authoring owner the machine's room refuses makes the
-        // process give back what it no longer uses and asks once more (ReclaimForAuthoring). Past the room, a forced rise
-        // must also leave `spare` bytes under the machine's floor and the host bar.
+        // process give back what it no longer uses and asks once more (ReclaimForAuthoring).
         private bool Reserve(long peak, bool forced, long spare = 0L) => (ReserveOnce(forced: forced, peak: peak, spare: spare) ||
             ((m_allowance == MemoryAllowance.Authoring) && m_account.ReclaimForAuthoring() && ReserveOnce(forced: forced, peak: peak, spare: spare)));
         private bool ReserveOnce(long peak, bool forced, long spare) {
@@ -1530,10 +1587,11 @@ public sealed class MemoryAccount {
 
                 if (pastRoom && (!forced || !m_account.FitsMachine(extra: floor) || !m_account.FitsHostBar(allowance: m_allowance, extra: floor, pool: PhysicalMemory.Host))) { return RefusePeak(peak); }
                 if (forced) {
-                    if (m_account.m_forced is null) {
-                        m_account.m_forcedJobs++;
-                        m_passWanted = false;
-                    }
+                    if (m_account.m_forced is null) { m_account.m_forcedJobs++; }
+                    // A forced step asked again is a new step: a pass the owner asked for before is not what it holds, and
+                    // the part an earlier step handed on is this step's forced peak now, never counted twice.
+                    m_passWanted = false;
+                    if (m_passed > 0L) { m_account.Unpass(bytes: m_passed, owner: this); }
                     m_account.m_forced = this;
                     m_account.m_forcedBytes = peak;
                 }
@@ -1556,21 +1614,19 @@ public sealed class MemoryAccount {
         /// the system signals low memory or past the machine's free physical memory less the headroom, and an authoring
         /// owner refused there makes the process give back what it no longer uses and asks once more, as
         /// <see cref="TryReserve(long)"/> does. One owner in the
-        /// process holds the allowance at a time, from this call until it hands the allowance on (<see cref="PassForced"/>),
+        /// process holds the allowance at a time, from this call until it hands the allowance on (<see cref="PassForced()"/>),
         /// its reservation is released (<see cref="ReleaseReservation"/>) or it is disposed; the bytes forced are counted
-        /// (<see cref="MemoryAdmissionReading.Forced"/>).</summary>
+        /// (<see cref="MemoryAdmissionReading.Forced"/>). An owner that holds the allowance and asks again takes a new
+        /// forced step: a pass it waited on is withdrawn, and the part an earlier step of its passed on is its forced
+        /// peak's again.</summary>
         /// <param name="peak">The most bytes the owner's storage holds at once while the work runs.</param>
-        /// <param name="spare">The bytes the rise must still leave under the machine's floor and the host bar, for work
-        /// that finishes what the account already admitted and asks for room after this job (a bake's readback); zero
-        /// for none.</param>
         /// <returns><see langword="true"/> when the reservation is held; <see langword="false"/> when another owner holds
-        /// the forced allowance, or the requested peak and <paramref name="spare"/>, with what the owners hold and are
-        /// promised, exceed the host bar or the machine's floor.</returns>
-        /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> or <paramref name="spare"/> is
-        /// negative.</exception>
+        /// the forced allowance, or the requested peak, with what the owners hold and are promised, exceeds the host bar
+        /// or the machine's floor.</returns>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> is negative.</exception>
         /// <exception cref="ObjectDisposedException">The owner is disposed.</exception>
         /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
-        public bool TryReserveForced(long peak, long spare = 0L) => Reserve(peak: peak, forced: true, spare: spare);
+        public bool TryReserveForced(long peak) => Reserve(peak: peak, forced: true);
         /// <summary>Releases the future promise after work ends, and the forced allowance if the owner holds it; any
         /// still-owned storage remains accounted.</summary>
         public void ReleaseReservation() {
@@ -1588,12 +1644,28 @@ public sealed class MemoryAccount {
         /// the passed owners and the holder's: while it would, the owner keeps the allowance and hands it on as soon as
         /// passed reservations narrow or end enough to leave it room. Nothing when the owner does not hold the allowance,
         /// or is disposed.</summary>
-        public void PassForced() {
+        public void PassForced() => PassForced(finishes: false);
+        /// <summary>Hands the process's forced allowance on, keeping the owner's reservation, as <see cref="PassForced()"/>
+        /// does; a finishing reservation hands it on at once whatever the passed total holds.</summary>
+        /// <param name="finishes">Whether the reservation's part past the room is counted apart from the passed total's
+        /// cap, so the owner never keeps the allowance waiting on passed reservations whose work may need it: for a
+        /// reservation its caller holds one of at a time (a bake's readback window, which its admitted work's answers
+        /// need, and the one group a bake admits with nothing else of it admitted), which only the forced reservation's
+        /// own bounds (the host bar, the machine's floor) hold. The owner's part leaves the total it joined as its
+        /// reservation narrows or ends, or as it is forced again.</param>
+        public void PassForced(bool finishes) {
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 if (!ReferenceEquals(objA: m_account.m_forced, objB: this)) { return; }
+                m_finishes = finishes;
                 m_passWanted = true;
                 m_account.TryPassForced();
+            }
+        }
+        /// <summary>Gets whether the owner holds the process's forced allowance now (<see cref="TryReserveForced"/>).</summary>
+        public bool HoldsForced {
+            get {
+                lock (m_account.m_gate) { return ReferenceEquals(objA: m_account.m_forced, objB: this); }
             }
         }
         // Under the account's lock: the one place the forced allowance leaves its holder.
@@ -1613,6 +1685,7 @@ public sealed class MemoryAccount {
         }
         // Under the account's lock.
         internal bool PassWanted => m_passWanted;
+        internal bool Finishes => m_finishes;
         internal long ReservationPeakLocked => m_reservationPeak;
         /// <summary>Reserves the owner's simultaneous peak for transient work that holds nothing else, waiting for room
         /// when the pool has none: it is admitted when the reservation fits (<see cref="TryReserve(long)"/>) or, with no other
@@ -1842,14 +1915,19 @@ public sealed class MemoryAccount {
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 ObjectDisposedException.ThrowIf(condition: m_closed, instance: this);
-                return ReserveLocked(floor: floor, peak: peak);
+                if (!ReserveLocked(floor: floor, peak: peak)) { return false; }
+                // A peak reserved apart from a ladder leaves the ladder: no rung is held and nothing is given back.
+                SetRung(rung: 0, key: null);
+                m_givenBack = 0L;
+                return true;
             }
         }
         // Under the account's lock: the one place a reservation's peak and floor move. Within its floor a reservation holds
         // what the holder cannot run without and is never refused; past the floor it gives way, and the bar and the pool's
-        // room both count (AdmitPastLimit).
+        // room both count (AdmitPastLimit). The extra is the rise of the owner's promise (FamilyEntry.Promise, which grants
+        // drawn and not yet named still hold), so a peak no higher than the one held never asks for room.
         private bool ReserveLocked(long peak, long floor) {
-            var extra = (Math.Max(val1: 0L, val2: ((m_entry.Peak + (peak - m_peak)) - m_entry.Held)) - m_entry.Promise);
+            var extra = (Math.Max(val1: 0L, val2: (((m_entry.Peak + (peak - m_peak)) - m_entry.Held) - m_entry.Pending)) - m_entry.Promise);
 
             if ((!m_account.FitsHostBar(extra: extra, pool: m_entry.Pool) || !m_account.Fits(extra: extra, pool: m_entry.Pool)) &&
                 !m_account.AdmitPastLimit(bytes: extra, givesWay: (peak > floor), pool: m_entry.Pool, promise: true, taker: Owner)) {
@@ -1862,9 +1940,13 @@ public sealed class MemoryAccount {
             return true;
         }
 
-        // The rung of its ladder the reservation holds: 0, the finest, until ReserveRung first runs. Under the account's
-        // lock.
+        // The rung of its ladder the reservation holds, 0 (the finest) until ReserveRung first runs, and the key that names
+        // it (ReserveRung's keys), null while no ladder is held. Under the account's lock.
         private int m_rung;
+        private long? m_rungKey;
+        // The bytes a step down gave back that the owner's resources still hold, which the ladder's next rung counts as
+        // room until the resources release them (ReserveRung). Under the account's lock.
+        private long m_givenBack;
 
         /// <summary>Gets the rung of its ladder the reservation holds (<see cref="ReserveRung"/>): zero for the finest,
         /// and zero where no ladder was reserved.</summary>
@@ -1876,23 +1958,30 @@ public sealed class MemoryAccount {
 
         /// <summary>Reserves the finest rung of a holder's ladder the pool has room for: the one door through which fixed
         /// storage that can be made coarser (a lighting volume's tier and levels) steps down instead of reading over its
-        /// pool's limit. A rung fits when the change from the peak held now, less what the owner's resources hold past its
-        /// reservations (bytes a step down already gave back that the resources have not released yet), fits the pool's
-        /// room and the authored host bar; a rung finer than the one held fits only when the room holds its rise twice, so
-        /// a holder does not step up into a step down. The last rung is the floor, reserved whatever the pool holds and
-        /// read over the limit when nothing coarser is left, as <see cref="TryReserve"/> reserves a floor. The rung held
-        /// stands until the next call; the holder sizes its storage to it. Each change of rung prints one
-        /// <c>[memory.step]</c> line, and each step down is counted
-        /// (<see cref="MemoryAdmissionReading.StepDowns"/>, <see cref="MemoryReservationReading.StepDowns"/>).</summary>
+        /// pool's limit. A rung fits when the change from the peak held now fits the pool's room, with the bytes an earlier
+        /// step down gave back that the owner's resources have not released yet, and the authored host bar; a rung finer
+        /// than the one held fits only when that room holds its rise twice, so a holder does not step up into a step down.
+        /// The rung held is found in the ladder by its key, so a ladder that gains or loses rungs between calls still
+        /// knows which of its rungs are finer. The last rung is the floor, reserved whatever the pool holds and read over
+        /// the limit when nothing coarser is left, as <see cref="TryReserve"/> reserves a floor. The rung held stands until
+        /// the next call; the holder sizes its storage to it. Each change of rung prints one <c>[memory.step]</c> line, and
+        /// each step down is counted (<see cref="MemoryAdmissionReading.StepDowns"/>,
+        /// <see cref="MemoryReservationReading.StepDowns"/>).</summary>
         /// <param name="peaks">The rungs' peaks, in bytes, finest first and the floor last, each the most bytes the
-        /// holder's resources hold at once at that rung.</param>
+        /// holder's resources hold at once at that rung and none above the rung before it.</param>
+        /// <param name="keys">The rungs' keys, one a rung, each naming its rung's layout whatever else its peak counts
+        /// (a lighting layout's table bytes); empty names each rung by its peak.</param>
         /// <returns>The rung reserved: an index into <paramref name="peaks"/>.</returns>
-        /// <exception cref="ArgumentException"><paramref name="peaks"/> is empty or holds a negative peak.</exception>
+        /// <exception cref="ArgumentException"><paramref name="peaks"/> is empty, holds a negative peak or a peak above
+        /// the one before it, or <paramref name="keys"/> is neither empty nor as long as <paramref name="peaks"/>.</exception>
         /// <exception cref="ObjectDisposedException">The reservation is disposed.</exception>
-        public int ReserveRung(ReadOnlySpan<long> peaks) {
+        public int ReserveRung(ReadOnlySpan<long> peaks, ReadOnlySpan<long> keys = default) {
             if (peaks.IsEmpty) { throw new ArgumentException(message: "A ladder holds at least its floor.", paramName: nameof(peaks)); }
-            foreach (var peak in peaks) {
-                if (peak < 0L) { throw new ArgumentException(message: "A rung's peak is at least zero.", paramName: nameof(peaks)); }
+            if (!keys.IsEmpty && (keys.Length != peaks.Length)) { throw new ArgumentException(message: "A ladder's keys name each of its rungs.", paramName: nameof(keys)); }
+            for (var at = 0; (at < peaks.Length); at++) {
+                if (peaks[at] < 0L) { throw new ArgumentException(message: "A rung's peak is at least zero.", paramName: nameof(peaks)); }
+                // A coarser rung that held more would be refused room a finer one was given, or pass the limit as no floor may.
+                if ((at > 0) && (peaks[at] > peaks[(at - 1)])) { throw new ArgumentException(message: "A ladder's peaks fall from its finest rung to its floor.", paramName: nameof(peaks)); }
             }
             m_account.RefreshAvailable();
 
@@ -1902,11 +1991,15 @@ public sealed class MemoryAccount {
 
             lock (m_account.m_gate) {
                 ObjectDisposedException.ThrowIf(condition: m_closed, instance: this);
-                from = m_rung;
+                from = HeldRungOf(keys: keys, peaks: peaks);
                 rung = (peaks.Length - 1);
                 room = m_account.RoomOf(pool: m_entry.Pool);
-                // What the owner's resources hold past its reservations is already given back by an earlier step down.
-                var spare = ((room is { } left) ? (left + Math.Max(val1: 0L, val2: (m_entry.Held - m_entry.Peak))) : long.MaxValue);
+                // What the resources hold past the owner's reservations counts as room only up to what a step down gave
+                // back: the rest (a resource larger than its estimate) holds the pool as surely as a reservation does.
+                m_givenBack = Math.Min(val1: m_givenBack, val2: Math.Max(val1: 0L, val2: (m_entry.Held - m_entry.Peak)));
+
+                var spare = ((room is { } left) ? (left + m_givenBack) : long.MaxValue);
+                var before = m_peak;
 
                 for (var at = 0; (at < (peaks.Length - 1)); at++) {
                     var change = (peaks[at] - m_peak);
@@ -1922,17 +2015,39 @@ public sealed class MemoryAccount {
                     rung = (peaks.Length - 1);
                     _ = ReserveLocked(floor: peaks[^1], peak: peaks[rung]);
                 }
-                m_entry.Stepped += (((rung > 0) ? 1 : 0) - ((m_rung > 0) ? 1 : 0));
                 if (rung > from) {
                     m_entry.StepDowns++;
                     m_account.m_pools[((int)m_entry.Pool)].StepDowns++;
                 }
-                m_rung = rung;
+                // A smaller peak gives back what the resources hold past it, until they release it.
+                if (m_peak < before) { m_givenBack = Math.Min(val1: (m_givenBack + (before - m_peak)), val2: Math.Max(val1: 0L, val2: (m_entry.Held - m_entry.Peak))); }
+                SetRung(key: (keys.IsEmpty ? peaks[rung] : keys[rung]), rung: rung);
             }
             if (rung != from) {
                 Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[memory.step] owner={Owner} pool={((m_entry.Pool == PhysicalMemory.Device) ? "device" : "host")} rung={rung}/{(peaks.Length - 1)} from={from} peak={peaks[rung]} floor={peaks[^1]} room={(room?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "none")}"));
             }
             return rung;
+        }
+        // Under the account's lock: the index in a ladder of the rung the reservation holds: the rung its key names, else
+        // the first rung no larger than the peak held, else the floor; the finest while no ladder is held.
+        private int HeldRungOf(ReadOnlySpan<long> peaks, ReadOnlySpan<long> keys) {
+            if (m_rungKey is not { } held) { return 0; }
+
+            var named = (keys.IsEmpty ? peaks : keys);
+
+            for (var at = 0; (at < named.Length); at++) {
+                if (named[at] == held) { return at; }
+            }
+            for (var at = 0; (at < peaks.Length); at++) {
+                if (peaks[at] <= m_peak) { return at; }
+            }
+            return (peaks.Length - 1);
+        }
+        // Under the account's lock: moves the rung held, keeping the owner's count of reservations below their finest.
+        private void SetRung(int rung, long? key) {
+            m_entry.Stepped += (((rung > 0) ? 1 : 0) - ((m_rung > 0) ? 1 : 0));
+            m_rung = rung;
+            m_rungKey = key;
         }
         /// <summary>States how many of the bytes the holder's resources hold belong to objects it has replaced and
         /// released to their last readers: they stay held until their fences pass, and the pool's reading names them
@@ -1953,8 +2068,8 @@ public sealed class MemoryAccount {
                 m_account.ChangeFamily(entry: m_entry, held: 0L, peak: -m_peak);
                 m_account.m_pools[((int)m_entry.Pool)].Retiring -= m_retiring;
                 m_entry.Floor -= m_floor;
-                if (m_rung > 0) { m_entry.Stepped--; }
-                m_rung = 0;
+                SetRung(key: null, rung: 0);
+                m_givenBack = 0L;
                 m_floor = 0;
                 m_peak = 0;
                 m_retiring = 0;

@@ -1,4 +1,5 @@
 using Puck.Abstractions.Gpu;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 using System.Collections;
 
@@ -170,7 +171,7 @@ public sealed partial class SdfMeshPathBake {
     // the one place it moves a count or a set: it replaces the group's recorded contribution with the present one under
     // the tally's lock, so a count is exactly the sum of the groups' recorded contributions whatever order or thread the
     // changes arrive in. Every setter of a state the contribution reads settles the group (Group.Done, Listed, InFlight,
-    // Contouring, Admitted, Next and the admission stamp); a state read there that gained a setter without one would
+    // Contouring, Admitted, Retired, Parked, Next and the admission stamp); a state read there that gained a setter without one would
     // leave its group's contribution stale until its next change.
     //
     // The groups that hold a lattice are two sets, the ready (a lattice any take may dispatch) and the wanting (a first
@@ -178,6 +179,14 @@ public sealed partial class SdfMeshPathBake {
     // group's place in it (Group.OfferedAt) so a group joins and leaves in constant time. A take walks these and no
     // other group: a bake with no group holding a lattice takes nothing and walks nothing, and one whose admissions are
     // closed never reads the wanting.
+    //
+    // Invariant: a bake holding an admitted group or an answer in flight holds its readback window, and lets it go exactly
+    // when neither remains. Enforced here, the one place both move: the window's state (held, the bytes granted and the
+    // bytes the take in progress promised) lives under the tally's lock beside the count of the groups whose admission
+    // holds it (Holding: admitted, not done, retired or parked, listed or not, so a restart that takes every group out of
+    // the list and puts the kept ones back never reads as none), and every change of either settles the window under that
+    // lock (SettleWindow). Only a take, under the bake's gate, opens the window (SdfMeshPathBake.PromiseReadback), before
+    // it admits any group or grants any answer.
     private sealed class GroupTally {
         private const int Flying = 1;
         private const int Working = 2;
@@ -185,6 +194,7 @@ public sealed partial class SdfMeshPathBake {
         private const int Awaiting = 8;
         private const int Offering = 16;
         private const int Wanting = 32;
+        private const int Holding = 64;
 
         private readonly List<Group> m_ready = [];
         private readonly List<Group> m_wanting = [];
@@ -194,6 +204,14 @@ public sealed partial class SdfMeshPathBake {
         private int m_awaiting;
         private int m_flying;
         private int m_working;
+        private int m_holding;
+        // The readback window: the owner holding it while it is held, the output bytes of the batches and probes granted
+        // whose storage is not yet freed, the bytes the take in progress promised and has not granted, and whether the
+        // bake is retired, after which no group's admission holds it.
+        private MemoryAccount.Owner? m_window;
+        private long m_pending;
+        private long m_taking;
+        private bool m_retired;
 
         // The counts; `Offering` is every group holding a lattice, the ready and the wanting.
         public (int Flying, int Working, int Admitted, int Awaiting, int Offering) Read() {
@@ -208,12 +226,14 @@ public sealed partial class SdfMeshPathBake {
                 if (includeWanting) { wanting.AddRange(collection: m_wanting); }
             }
         }
-        public static int Of(bool done, bool listed, bool inFlight, bool contouring, bool admitted, bool awaiting, bool hasNext, bool firstSlab) {
-            if (!listed || done) { return 0; }
+        public static int Of(bool done, bool listed, bool inFlight, bool contouring, bool admitted, bool awaiting, bool hasNext, bool firstSlab, bool retired, bool parked) {
+            var holds = ((admitted && !done && !retired && !parked) ? Holding : 0);
+
+            if (!listed || done) { return holds; }
 
             var offers = (hasNext && !inFlight && !contouring);
 
-            return ((inFlight ? Flying : 0) | (contouring ? Working : 0) | (admitted ? Admitted : 0) | (awaiting ? Awaiting : 0) | (offers ? ((firstSlab && !admitted) ? Wanting : Offering) : 0));
+            return (holds | (inFlight ? Flying : 0) | (contouring ? Working : 0) | (admitted ? Admitted : 0) | (awaiting ? Awaiting : 0) | (offers ? ((firstSlab && !admitted) ? Wanting : Offering) : 0));
         }
         public void Settle(Group group) {
             lock (m_gate) {
@@ -224,6 +244,7 @@ public sealed partial class SdfMeshPathBake {
                 Move(bits: before, group: group, sign: -1);
                 Move(bits: now, group: group, sign: 1);
                 group.Tallied = now;
+                SettleWindow();
             }
         }
         private void Move(int bits, Group group, int sign) {
@@ -231,8 +252,67 @@ public sealed partial class SdfMeshPathBake {
             if ((bits & Working) != 0) { m_working += sign; }
             if ((bits & Admitted) != 0) { m_admitted += sign; }
             if ((bits & Awaiting) != 0) { m_awaiting += sign; }
+            if ((bits & Holding) != 0) { m_holding += sign; }
             if ((bits & Offering) != 0) { Offer(group: group, list: m_ready, sign: sign); }
             if ((bits & Wanting) != 0) { Offer(group: group, list: m_wanting, sign: sign); }
+        }
+
+        // Promises a held window to the take in progress: `taking` is everything it has taken or is about to take that is
+        // not granted yet. False when no window is held, which the take then opens (Open).
+        public bool Promise(long taking) {
+            lock (m_gate) {
+                if (m_window is null) { return false; }
+                m_taking = taking;
+                return true;
+            }
+        }
+        // Records the window the take opened, holding `owner`'s reservation of it, and promises it `taking`.
+        public void Open(MemoryAccount.Owner owner, long taking) {
+            lock (m_gate) {
+                m_window = owner;
+                m_taking = taking;
+            }
+        }
+        // Grants a batch or probe its output bytes, which its take promised.
+        public void Grant(long bytes) {
+            lock (m_gate) {
+                m_pending += bytes;
+                m_taking = Math.Max(val1: 0L, val2: (m_taking - bytes));
+            }
+        }
+        // Gives back the output bytes a batch or probe was granted.
+        public void Release(long bytes) {
+            lock (m_gate) {
+                m_pending -= bytes;
+                SettleWindow();
+            }
+        }
+        // Ends a take: what it promised and did not grant is promised no longer.
+        public void EndTake() {
+            lock (m_gate) {
+                m_taking = 0L;
+                SettleWindow();
+            }
+        }
+        // Retires the window with its bake: it ends with the last answer in flight, whatever admissions still count.
+        public void Retire() {
+            lock (m_gate) {
+                m_retired = true;
+                SettleWindow();
+            }
+        }
+        // The readback bytes a take may still grant: what is left of ReadbackBytes.
+        public long ReadbackRoom {
+            get {
+                lock (m_gate) { return (ReadbackBytes - m_pending); }
+            }
+        }
+        // Under m_gate: lets the window go, and the forced allowance with it where the readback still holds it, once no
+        // answer is in flight or promised and no group's admission holds it.
+        private void SettleWindow() {
+            if ((m_window is not { } window) || (m_pending != 0L) || (m_taking != 0L) || (!m_retired && (m_holding > 0))) { return; }
+            m_window = null;
+            window.ReleaseReservation();
         }
         // Puts the group in a set or takes it out, the last member filling its place.
         private static void Offer(Group group, List<Group> list, int sign) {
