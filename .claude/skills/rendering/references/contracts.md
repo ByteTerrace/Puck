@@ -1591,7 +1591,12 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   its re-aimed history reads (steps). The resolve carries a reflecting pixel's history by its
   receiver's motion, which a reflection does not share; what keeps a stale reflection
   out of it is the neighbourhood box narrowed by variance (`sdfResolveVarianceBox`), which
-  holds only while the per-ray answers above stay continuous.
+  holds only while the per-ray answers above stay continuous. A pixel without a complete
+  stationary window blends its taps and its history each weighed by one over one plus its
+  brightness on the display (`sdfResolveBrightnessWeight`, the stored light carried by the
+  view's `exposure` over its `lightScale`), so an edge's bright samples do not carry the mean
+  as the jitter moves them; its gathered weight still counts them whole, and a complete window
+  stays the exact mean of its phases.
 - **Glass is a material, a group and a pass, never a blend.** A palette slot's
   `glass` (`SdfGlass`, material row 21) makes its shapes bake into groups of
   their own (`SdfMeshBakeGroup.Glass`; the stampers emit them as instances
@@ -1796,12 +1801,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   change it settles again over a period (`SdfTemporalHistory.Changed`), or over
   `SdfTemporalHistory.MovedRenders` when only draws it shows moved (the views
   signature without its motion scope's revision stood, `PassSignature`'s
-  `motionless`) or only the shadow layers it reads changed
+  `motionless`), only those draws and the lights table changed (a light that moved
+  or changed its output, whether or not its own draw is in view: `PassSignature`'s
+  `lightless`, which leaves the lights table out as well) or only the shadow layers it reads changed
   (`SdfWorldShadows.ContentRevisionOf`, a caster moving in view or out of
   it; a layer only other views read leaves it standing): the resolve carries each moved pixel's reprojected history,
   restarts a disoccluded one, and while `passGroup.temporalMoved` is set
   restarts the window and history of a still pixel whose phase changed past
-  `SdfResolvePhaseChange` (a shadow or a body the draws carried across it), so
+  `SdfResolvePhaseChange` (a shadow, a body or a light's pool carried across it), so
   an occasional pose step costs two renders, not a period. Standing is for
   stillness, not for the gaps between the steps of a motion: a moved change
   that comes within `SdfTemporalHistory.RecurringSeconds` of the last (after a

@@ -8,16 +8,17 @@ public sealed partial class SdfMeshPathBake {
     // A narrow air space between flat parallel faces is independent of the rounding of either operand. Its supported
     // face interval supplies a refinement request even when all eight coarse samples have the same sign. The request
     // never edits the field: a third operand that fills the gap will still answer solid on the fine lattice.
-    private static int AddGapRegions(SdfMeshBakeGroup group, Vector3 cell, List<SdfLatticeRegion> regions, float tierCell) {
-        if (group.Boxes.Count < 2) { return 0; }
+    private static void AddGapRegions(SdfMeshBakeGroup group, Vector3 cell, List<SdfLatticeRegion> regions, float tierCell) {
+        if (group.Boxes.Count < 2) { return; }
 
-        var coarse = float.Max(cell.X, float.Max(cell.Y, cell.Z));
-        if (tierCell >= coarse) { return 0; }
-
-        var factor = 0;
         foreach (var oriented in group.Boxes.GroupBy(static box => box.Rotation)) {
             var rotation = oriented.Key;
             var inverse = Quaternion.Conjugate(rotation);
+            var projectedCell = VectorFunctions.OrientedHalfExtent(
+                axisX: Vector3.Transform(Vector3.UnitX, inverse),
+                axisY: Vector3.Transform(Vector3.UnitY, inverse),
+                axisZ: Vector3.Transform(Vector3.UnitZ, inverse),
+                halfExtent: cell);
             var boxes = oriented.Select(box => {
                 var center = Vector3.Transform(box.Center, inverse);
                 return (Low: center - box.Half, High: center + box.Half, box.Round);
@@ -25,6 +26,9 @@ public sealed partial class SdfMeshPathBake {
             if (boxes.Length < 2) { continue; }
 
             for (var axis = 0; axis < 3; axis++) {
+                var coarse = projectedCell[axis];
+                if (tierCell >= coarse) { continue; }
+
                 var direction = axis;
                 Array.Sort(boxes, (a, b) => a.Low[direction].CompareTo(b.Low[direction]));
                 var u = (axis + 1) % 3;
@@ -51,16 +55,14 @@ public sealed partial class SdfMeshPathBake {
                         var half = (high - low) * 0.5f;
                         var box = SdfMeshBox.Turned(Vector3.Zero, half, rotation, center);
                         var reach = box.AxisHalf;
-                        // Half the width bounds the projected step even on a diagonal. Keep the requested split
-                        // separate from the admitted split so an audit can report where the lattice ran out of room.
-                        var split = (int)MathF.Ceiling(coarse / (width * 0.5f));
+                        // Rounding a point on the median plane to the nearest grid point moves it by at most half
+                        // a fine cell's projected width. Require that width to be strictly smaller than the gap.
+                        var split = checked((int)MathF.Floor(coarse / width) + 1);
 
                         regions.Add(new SdfLatticeRegion(center - reach, center + reach, split) { Gap = (center, half, rotation) });
-                        factor = Math.Max(factor, Math.Min(split, MaxDetailRefinement));
                     }
                 }
             }
         }
-        return factor;
     }
 }

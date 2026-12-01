@@ -63,7 +63,8 @@ public sealed partial class SdfWorldPasses {
             scopeLighting: LightingOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables),
             part: SdfWorldPackage.Parts.Views,
             view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)),
-            motionless: out var motionless
+            motionless: out var motionless,
+            lightless: out var lightless
         );
         var shadows = tables.ShadowContentRevisionOf(view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)));
         var rescaled = (entry.RenderedScale != entry.CurrentScale);
@@ -71,11 +72,16 @@ public sealed partial class SdfWorldPasses {
         if ((entry.SurfaceSignature != signature) || (entry.SurfaceShadows != shadows) || rescaled) {
             // A change the motion scope's revision alone carries moved draws the view shows and nothing else, which the
             // history reprojects pixel by pixel; a shadow a caster moved, in view or out of it, changes the pixels it
-            // crosses as a moved draw does, which the resolve's phase restart takes back from the old shadow.
-            var moved = (!rescaled && (entry.SurfaceSignature is not null) && (entry.SurfaceMotionless == motionless));
+            // crosses as a moved draw does, which the resolve's phase restart takes back from the old shadow; and a light
+            // that moved or changed its output (the lights table, with or beside those draws) changes the pixels it
+            // reaches the same way, whether or not its own draw is in view or moves, so a pool that crosses a still
+            // view's pixels restarts each one it changed rather than fading a copy of where it stood over a period.
+            var moved = (!rescaled && (entry.SurfaceSignature is not null) &&
+                ((entry.SurfaceMotionless == motionless) || (entry.SurfaceLightless == lightless)));
 
             entry.SurfaceSignature = signature;
             entry.SurfaceMotionless = motionless;
+            entry.SurfaceLightless = lightless;
             entry.SurfaceShadows = shadows;
             entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz,
                 lingers: frame.Views[Math.Min(val1: view.View, val2: (frame.Views.Count - 1))].Trail.Renders(displayHertz: displayHertz));
@@ -89,6 +95,8 @@ public sealed partial class SdfWorldPasses {
         public ulong? SurfaceSignature { get; set; }
         // The views pass's signature without its motion scope's revision, as of SurfaceSignature.
         public ulong SurfaceMotionless { get; set; }
+        // The views pass's signature without its motion scope's revision or the lights table, as of SurfaceSignature.
+        public ulong SurfaceLightless { get; set; }
         // What the view read of the shadow layers as of SurfaceSignature (SdfWorldTables.ShadowContentRevisionOf).
         public long SurfaceShadows { get; set; }
         public long CadenceFrame { get; set; } = -1;

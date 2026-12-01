@@ -63,7 +63,10 @@ public sealed partial class SdfWorldTables {
     // The tables' signature without the residency's poses and draw records, which a view's scopes stand for instead.
     private ulong m_tablesStillSignature;
     private ulong m_geometrySignature;
+    // What the shading passes read of the tables besides the lights table and its grid, which m_lightsRevision holds apart,
+    // so a pass's identity can be compared with its lights left out (PassSignature's `lightless`).
     private ulong m_lightingSignature;
+    private ulong m_lightsRevision;
     private ulong m_shadowSignature;
     // The live program's material wraps (SdfMaterial.Wrap), which the surface pass reads (WrapSignatureOf).
     private ulong m_wrapSignature;
@@ -325,21 +328,23 @@ public sealed partial class SdfWorldTables {
     /// which stands for the screens' emission the pass can show; folded by the passes that shade.</param>
     /// <returns>The pass group's input identity.</returns>
     public ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting = 0L) =>
-        PassSignature(frame: frame, view: view, part: part, motion: motion, scopeLighting: scopeLighting, motionless: out _, still: false);
-    /// <summary>Returns a pass's input identity (<see cref="PassSignature(SdfFrame, int, string, long, long)"/>), and the
-    /// identity it would have with its motion scope's revision left out: equal across two frames whose only change the
-    /// pass can show is a draw or slot its scope keeps moving.</summary>
+        PassSignature(frame: frame, view: view, part: part, motion: motion, scopeLighting: scopeLighting, motionless: out _, lightless: out _, still: false);
+    /// <summary>Returns a pass's input identity (<see cref="PassSignature(SdfFrame, int, string, long, long)"/>), the
+    /// identity it would have with its motion scope's revision left out, equal across two frames whose only change the
+    /// pass can show is a draw or slot its scope keeps moving, and the identity with the lights table left out too, equal
+    /// across two frames whose only changes are those draws and the lights (a light that moved, or whose output changed).</summary>
     /// <param name="frame">The packed frame.</param>
     /// <param name="view">The view index.</param>
     /// <param name="part">The fragment pass name.</param>
     /// <param name="motion">The revision of the pass's motion scope.</param>
     /// <param name="scopeLighting">The lighting revision of the pass's motion scope.</param>
     /// <param name="motionless">Receives the identity without <paramref name="motion"/>.</param>
+    /// <param name="lightless">Receives the identity without <paramref name="motion"/> and the lights table.</param>
     /// <returns>The pass group's input identity.</returns>
-    public ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless) =>
-        PassSignature(frame: frame, view: view, part: part, motion: motion, scopeLighting: scopeLighting, motionless: out motionless, still: true);
+    public ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless, out ulong lightless) =>
+        PassSignature(frame: frame, view: view, part: part, motion: motion, scopeLighting: scopeLighting, motionless: out motionless, lightless: out lightless, still: true);
 
-    private ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless, bool still) {
+    private ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless, out ulong lightless, bool still) {
         SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Signatures);
         var inputs = InputsOf(frame: frame, view: view);
         var lighting = Fnv1aHash.Create();
@@ -351,6 +356,9 @@ public sealed partial class SdfWorldTables {
         lighting.Add(value: unchecked((ulong)scopeLighting));
         lighting.Add(value: m_shadowSignature);
         lighting.Add(value: inputs.Lighting);
+        var unlit = lighting;
+
+        lighting.Add(value: m_lightsRevision);
         var shadow = Fnv1aHash.Create();
 
         shadow.Add(value: m_shadowSignature);
@@ -366,6 +374,7 @@ public sealed partial class SdfWorldTables {
 
         geometry.Add(value: unchecked((ulong)motion));
         motionless = (still ? ComposeSignature(frame: frame, view: view, part: part, inputs: inputs, lighting: lighting.Value, shadow: shadow.Value, geometry: unmoved.Value) : 0UL);
+        lightless = (still ? ComposeSignature(frame: frame, view: view, part: part, inputs: inputs, lighting: unlit.Value, shadow: shadow.Value, geometry: unmoved.Value) : 0UL);
         return ComposeSignature(frame: frame, view: view, part: part, inputs: inputs, lighting: lighting.Value, shadow: shadow.Value, geometry: geometry.Value);
     }
     // A pass's identity from its parts: the geometry first, then what the part reads of the shadows and the lighting.
@@ -642,8 +651,6 @@ public sealed partial class SdfWorldTables {
         lighting.Add(value: BoundScreenCount());
         lighting.Add(value: screenSurfaces);
         lighting.Add(value: screenMappings);
-        lighting.Add(value: lights);
-        lighting.Add(value: lightGrid);
         lighting.Add(value: handoffs);
         // The views and glass shading gather the irradiance volume, which a publication rewrites behind one binding.
         lighting.Add(value: unchecked((ulong)m_meshIrradianceRevision));
@@ -668,6 +675,12 @@ public sealed partial class SdfWorldTables {
             lighting.Add(values: MemoryMarshal.AsBytes(span: axes));
         }
         m_lightingSignature = lighting.Value;
+
+        var lightTables = Fnv1aHash.Create();
+
+        lightTables.Add(value: lights);
+        lightTables.Add(value: lightGrid);
+        m_lightsRevision = lightTables.Value;
 
         var shadow = Fnv1aHash.Create();
 

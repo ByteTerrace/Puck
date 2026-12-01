@@ -144,19 +144,20 @@ public sealed partial class SdfWorldResidency {
             }
         }
 
-        // Visible programs get the first wave; other active programs follow, then unused declarations. Demand is
-        // reconsidered while a wave is pending so turning the camera changes the next wave's order.
+        // Every active program starts at once, visible ones first: the compile turnstile (ShaderCompileTurns) already bounds
+        // how many tools run together, so holding the rest back for the slowest compile of an earlier wave only leaves
+        // cores idle while the interpreter shades. Unused declarations, which only warm the cache, start once no active
+        // program's build is queued or pending; demand is reconsidered meanwhile, so a declaration the camera turns to
+        // joins the active set.
         if (changed && m_shadeBuilds.Values.Any(e => !e.Started)) {
-            var queued = m_shadeBuilds.Values.Where(e => !e.Started).ToArray();
             var visible = m_tables!.VisibleShadePrograms(frame);
             int Priority(ShadeBuild entry) => visible.Contains(entry.Request.Programs[0].Identity) ? 0 : m_shadeActiveIdentities.Contains(entry.Request.Programs[0].Identity) ? 1 : 2;
-            var next = queued.Min(Priority);
-            if (!m_shadeBuilds.Values.Any(e => e.Build.IsPending && Priority(e) < next)) {
-                foreach (var entry in queued.Where(e => Priority(e) == next)) {
-                    entry.Started = true;
-                    StartShadeBuild(device, entry);
-                    changed = true;
-                }
+            var queued = m_shadeBuilds.Values.Where(e => !e.Started).OrderBy(Priority).ToArray();
+            var activeWaits = queued.Any(e => Priority(e) < 2) || m_shadeBuilds.Values.Any(e => e.Build.IsPending && Priority(e) < 2);
+            foreach (var entry in queued.Where(e => (Priority(e) < 2) || !activeWaits)) {
+                entry.Started = true;
+                StartShadeBuild(device, entry);
+                changed = true;
             }
         }
 

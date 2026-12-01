@@ -1,0 +1,39 @@
+// CPU mesh audit fixture. The third box gives the two boards a roughly 120 mm coarse grid.
+// Audit at --eye 0,0,-6.7 to match the ridge's viewing distance.
+schema: "puck.world.definition.v1"
+documentId: "displace-contour-probe"
+
+prototypes {
+  prototype "ridge" {
+    document {
+      schema: "puck.creation.v2"
+      name: "ridge"
+      shapes [
+        {
+          name: "ridge"
+          type: "Prism"
+          scale [1.25, 3, 1.25]
+          taper: 0.7
+          lift: "Revolve"
+          displace { noise: true, frequency [2.2, 0.3, 2.2], amplitude: 0.14 }
+        }
+      ]
+    }
+  }
+  prototype "boards" {
+    document {
+      schema: "puck.creation.v2"
+      name: "boards"
+      shapes [
+        { name: "board-a", type: "Box", scale [0.25, 0.04, 1], position [-0.255, 0, 0], rounding: 0.005 },
+        { name: "board-b", type: "Box", scale [0.25, 0.04, 1], position [0.255, 0, 0], rounding: 0.005 },
+        { name: "extent", type: "Box", scale [4, 4, 4], position [7, 6, 7] }
+      ]
+    }
+  }
+}
+
+placements {
+  placement "ridge" { prototype: "ridge", position [0, 0, 0] }
+  placement "boards" { prototype: "boards", position [8, 0, 0] }
+}
