@@ -1,4 +1,5 @@
 using Puck.Confinement;
+using System.CommandLine;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -70,9 +71,11 @@ public static partial class BenchmarkCommand {
         /// <param name="issued">Whether the pair's client signs in through the authority's issuer, as a hosted world's
         /// player does, rather than sharing the authority's key: the authority runs an issuer with the engine's account
         /// sign-in, and the staged document pins no key, so only the issuer's vouching admits the client.</param>
+        /// <param name="listen">The endpoint the pair's authority binds, such as <c>0.0.0.0:7825</c> for a pair across a
+        /// network; null picks a free loopback port.</param>
         /// <returns>The staged world, whose disposal removes the delta it wrote beside the world's entry.</returns>
         /// <exception cref="InvalidOperationException">The world's package names no entry this verb can stage over.</exception>
-        public static RemotePair Stage(string directory, string world, int seats = 1, bool pair = true, bool issued = false) {
+        public static RemotePair Stage(string directory, string world, int seats = 1, bool pair = true, bool issued = false, string? listen = null) {
             _ = Directory.CreateDirectory(path: directory);
 
             if (!CliWorldDocuments.TryLoad(path: world, definition: out var basisDefinition, fullPath: out var full, reason: out var reason)) {
@@ -80,7 +83,7 @@ public static partial class BenchmarkCommand {
             }
 
             var identity = CanaryCommand.GenerateFederationIdentity();
-            var endpoint = string.Create(provider: CultureInfo.InvariantCulture, handler: $"127.0.0.1:{CanaryCommand.GetFreeLoopbackPort()}");
+            var endpoint = (listen ?? string.Create(provider: CultureInfo.InvariantCulture, handler: $"127.0.0.1:{CanaryCommand.GetFreeLoopbackPort()}"));
             var key = Path.Combine(path1: directory, path2: "federation.key");
             var basis = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: full));
             var document = Path.Combine(path1: Path.GetDirectoryName(path: full)!, path2: $".benchmark-pair-{Guid.NewGuid():N}{WorldDocumentName.SourceSuffix}");
@@ -125,17 +128,24 @@ public static partial class BenchmarkCommand {
                 }
 
                 var entries = new List<WorldAdmissionEntry>(collection: (basisDefinition.Admission ?? []));
-                var hasVisitorAdmission = entries.Any(predicate: static entry =>
+                // Each arrival kind is admitted by one federated row: a world that authors one (the gallery root authors
+                // only its session row) keeps it, and the pair adds the kinds it lacks.
+                var admitsVisitor = entries.Any(predicate: static entry =>
                     (entry.Mode == WorldAdmissionTrustMode.FederatedAuthority) &&
                     entry.AdmitsArrival(kind: WorldAdmissionArrival.Visitor));
+                var admitsSession = entries.Any(predicate: static entry =>
+                    (entry.Mode == WorldAdmissionTrustMode.FederatedAuthority) &&
+                    entry.AdmitsArrival(kind: WorldAdmissionArrival.Session));
 
-                if (!hasVisitorAdmission) {
+                if (!admitsSession) {
                     entries.Add(item: new WorldAdmissionEntry(
                         Domain: WorldAdmissionEntry.AnyAuthority,
                         Mode: WorldAdmissionTrustMode.FederatedAuthority,
                         Grants: [new WorldAdmissionGrant(Capability: WorldCapability.Observe, Subject: GrantSubject.All, Budget: 64)],
                         Disclosure: WorldDisclosureTier.Replica,
                         Admits: WorldAdmissionArrival.Session));
+                }
+                if (!admitsVisitor) {
                     entries.Add(item: new WorldAdmissionEntry(
                         Domain: WorldAdmissionEntry.AnyAuthority,
                         Mode: WorldAdmissionTrustMode.FederatedAuthority,
@@ -174,6 +184,29 @@ public static partial class BenchmarkCommand {
             }
             return new RemotePair(Document: document, Endpoint: (pair ? endpoint : string.Empty), KeyFile: (pair ? key : string.Empty), Namespace: proved);
         }
+
+        /// <summary>Stages the client half of a pair an authority on another machine serves (`serve`): the
+        /// bundle's delta beside this machine's copy of the world, which it names as its basis, with the bundle's key.</summary>
+        /// <param name="bundle">The directory `serve` wrote, copied to this machine.</param>
+        /// <param name="world">This machine's copy of the world the authority serves.</param>
+        /// <returns>The staged pair, with no endpoint: the caller names where the authority is reached.</returns>
+        public static RemotePair Join(string bundle, string world) {
+            var key = Path.Combine(path1: bundle, path2: "federation.key");
+            var source = Path.Combine(path1: bundle, path2: BundleDelta);
+            var manifest = Path.Combine(path1: bundle, path2: BundleManifest);
+
+            if (!File.Exists(path: key) || !File.Exists(path: source) || !File.Exists(path: manifest)) {
+                throw new InvalidOperationException(message: $"{PuckPaths.Normalize(path: bundle)} is not a pair bundle: it needs {BundleManifest}, {BundleDelta} and federation.key, as `{Verb} serve` writes them");
+            }
+
+            var proved = ((JsonNode.Parse(json: File.ReadAllText(path: manifest)) as JsonObject)?["namespace"]?.GetValue<string>()) ?? throw new InvalidDataException(message: $"{PuckPaths.Normalize(path: manifest)} names no namespace");
+            var document = Path.Combine(path1: Path.GetDirectoryName(path: Path.GetFullPath(path: world))!, path2: $".benchmark-pair-{Guid.NewGuid():N}{WorldDocumentName.SourceSuffix}");
+
+            File.Copy(sourceFileName: source, destFileName: document);
+
+            return new RemotePair(Document: document, Endpoint: string.Empty, KeyFile: key, Namespace: proved);
+        }
+
         // Writes the issuing pair's two configurations: the authority's issuer (a fresh root and one account the engine's
         // account sign-in lists) and the client's sign-in as that account, pinned to the authority's transport key.
         private static (string IssuerFile, string AuthenticationFile) StageIssuer(string directory, string transportKey) {
@@ -201,6 +234,47 @@ public static partial class BenchmarkCommand {
             });
             return (issuerFile, authenticationFile);
         }
+    }
+
+    private const string BundleDelta = "pair.puck";
+    private const string BundleManifest = "pair.json";
+
+    // Serves a pair's authority to another machine: stages the world as RemotePair.Stage does, binding the given address,
+    // writes the client's half into the bundle directory (its delta, its manifest and the shared key) and keeps the headless
+    // authority up until the wait ends or the verb is interrupted.
+    private static int Serve(Option<string> worldOption, Option<string> listenOption, Option<string> bundleOption, Option<int> seatsOption, Option<int> timeoutOption, ParseResult parse, CancellationToken token) {
+        var root = RepositoryPaths.RequireRoot();
+        var world = Path.GetFullPath(path: parse.GetValue(worldOption)!);
+        var listen = parse.GetValue(listenOption)!;
+        var bundle = Path.GetFullPath(path: parse.GetValue(bundleOption)!);
+        var seconds = parse.GetValue(timeoutOption);
+
+        if (!System.Net.IPEndPoint.TryParse(s: listen, result: out var endpoint)) {
+            return CliExit.Refuse($"{Verb} serve", "--listen", $"'{listen}' is not an ip:port.");
+        }
+
+        var directory = Path.GetFullPath(path: Path.Combine(path1: "artifacts/benchmark", path2: Guid.NewGuid().ToString(format: "N")));
+
+        _ = Directory.CreateDirectory(path: directory);
+
+        if (!WorldLaunch.TryResolve(Verb, root, directory, null, false, out var build, out var error)) {
+            return CliExit.Refuse($"{Verb} serve", "build", error);
+        }
+
+        using var held = build;
+        using var pair = RemotePair.Stage(directory: bundle, world: world, seats: parse.GetValue(seatsOption), listen: listen);
+
+        File.Copy(sourceFileName: pair.Document, destFileName: Path.Combine(path1: bundle, path2: BundleDelta), overwrite: true);
+        CliFiles.WriteJson(path: Path.Combine(path1: bundle, path2: BundleManifest), value: new JsonObject { ["namespace"] = pair.Namespace, ["listen"] = listen });
+
+        using var budget = new SuiteBudget(TimeSpan.FromSeconds(seconds: seconds), token);
+        using var authority = BootAuthority(build: build, budget: budget, directory: Path.Combine(path1: directory, path2: "authority"), pair: pair, allowanceSeconds: seconds, jitter: PeerJitter.None);
+
+        Console.WriteLine(value: $"{Verb} serve: the authority for {PuckPaths.Normalize(path: world)} listens on {endpoint} for {seconds} s; its logs are in {PuckPaths.Normalize(path: directory)}");
+        Console.WriteLine(value: $"{Verb} serve: copy {PuckPaths.Normalize(path: bundle)} to the client machine, then there run: puck {Verb} --world <its copy of the world> --remote <this machine's address>:{endpoint.Port} --pair-bundle <the copy> --route <route>");
+        _ = budget.Token.WaitHandle.WaitOne();
+
+        return CliExit.Success;
     }
 
     // Boots the pair's authority, headless and listening, and waits until it has bound its endpoint. It outlives the

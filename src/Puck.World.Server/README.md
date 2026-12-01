@@ -2066,7 +2066,7 @@ Public observation and prototype fetch require an explicit federated-authority
 disclosure row. A public observation stream ends when that admission policy changes.
 
 The same listener routes a second dialect off the first eight bytes:
-`WorldFederationCodec.WireKey` opens an authority-to-authority connection
+`WorldFederationCodec`'s generated wire key opens an authority-to-authority connection
 instead of a player connection. That connection is a persistent authenticated
 lane—reciprocal challenge/proof once (`Puck.Networking.IAuthenticator`), then framed requests
 in order, request-then-response, until `Observe` or `IntentStream` takes it
