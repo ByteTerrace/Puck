@@ -1797,14 +1797,10 @@ What an arrival and a hand-over still cost the frame:
   of the arrival (store loads, tier hand-overs, the trace scene rebuilt over
   them), which `world.wait bakes` and `world.wait residency` do not wait for.
   Attribute it with a `dotnet-trace` of the frame thread on arrival.
-- [medium] A bake batch in play is cut to the live frame allowance at the
-  bake's mean-following rate (`SdfMeshBakeGpuWork`), but a lattice is never
-  split, so a first lattice of up to `SdfMeshPathBake.LatticeTaps` evaluations
-  taken with nothing queued still runs past a small allowance (`over-allowance`);
-  while other jobs are queued it waits for them. Whether allowance-sized
-  batches keep enough groups in flight for a cold arrival in play is not
-  measured (a cut at a rate that rose to the costliest batch left a third of
-  the groups in flight). Measure a cold arrival in play against the bar.
+- [medium] Measure a cold arrival in play with the bake's instruction-weighted
+  pricing and sample windows. During the arrival, record the longest bake job,
+  its estimate, the bake's `estimate-error` counters and the time the view owes
+  its floor. Use the cold `gallery-quick` route to judge frame stalls.
 - [medium] Vulkan's frame interval under load: its p99 sits above the bar at
   every stop in windows whose busiest frame worked under 16.7 ms, with frames
   that worked a few milliseconds and then waited in the pacer

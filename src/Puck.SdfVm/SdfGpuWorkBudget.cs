@@ -811,9 +811,9 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// <param name="inFlight">The wall time, in seconds, between the job's submission and its answer.</param>
     /// <returns>The seconds the job is charged in the estimate's place.</returns>
     public double SettleGpu(in SdfGpuWorkCharge charge, double estimate, double measured, double inFlight) =>
-        SettleGpu(in charge, estimate, measured, inFlight, out _);
+        SettleGpuTimestamp(in charge, estimate, measured, inFlight, out _);
 
-    internal double SettleGpu(in SdfGpuWorkCharge charge, double estimate, double measured, double inFlight, out bool clamped) {
+    internal double SettleGpuTimestamp(in SdfGpuWorkCharge charge, double estimate, double measured, double inFlight, out bool clamped) {
         var seconds = MeasuredWithin(clamped: out clamped, estimate: estimate, inFlight: inFlight, measured: measured);
 
         lock (m_gate) {

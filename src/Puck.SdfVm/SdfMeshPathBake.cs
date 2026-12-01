@@ -61,7 +61,9 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
 
     /// <summary>Gets the work the dispatch makes, in field walks of a sample that measures no gradient: one a sample, and
     /// <see cref="GradientCost"/> a sample that measures the gradient.</summary>
-    public int Taps => (Gradients ? (GradientCost * Samples) : Samples);
+    public int Taps => (TapsPerSample * Samples);
+    internal int TapsPerSample => Gradients ? GradientCost : 1;
+    internal int GpuTapsPerSample => WithGradient ? TapsPerSample : 1;
 
     /// <summary>Gets the first plane along Z of its group's final lattice that a slab of it samples, or -1 for any other
     /// lattice. A slab keeps its final lattice's <see cref="Origin"/>: its sample at plane <c>z</c> of its own lies at
@@ -1091,27 +1093,27 @@ public sealed partial class SdfMeshPathBake {
 
     // GPU takes price a dispatch in instruction work. A first lattice past the allowance is taken alone, with
     // SplitSampleWork set so the client can dispatch windows of it under this and later allowances.
-    internal bool TryTakeGpu(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, out long heldWork) {
+    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, out long heldWork) {
         if (owedOnly && OwedGroups == 0) {
             batch = null;
             heldWork = 0L;
             return false;
         }
-        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued), owedOnly, out heldWork);
+        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit), owedOnly, out heldWork);
     }
 
     // Allow for the interpreter's per-sample setup even on an empty span. The prior prices these units at 4 ns.
     internal const int SampleSetupWork = 16;
 
-    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false) {
+    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true) {
         public long PerSample(in SdfMeshBakeRequest request, int instructions) => Gpu
-            ? ((long)SampleSetupWork + instructions) * (request.WithGradient ? SdfMeshBakeRequest.GradientCost : 1)
-            : (request.Gradients ? SdfMeshBakeRequest.GradientCost : 1);
+            ? ((long)SampleSetupWork + instructions) * request.GpuTapsPerSample
+            : request.TapsPerSample;
 
         public bool Admits(long used, long work, long perSample, out long held) {
             held = 0L;
             if (used + work <= Most) { return true; }
-            if (used != 0) { return false; }
+            if (used != 0 || !CanSplit) { return false; }
             if (!Queued || perSample <= Most) { return true; }
             held = perSample;
             return false;
@@ -1295,6 +1297,7 @@ public sealed partial class SdfMeshPathBake {
                 if (!limit.Admits(work, nextWork, perSample, out var held)) {
                     heldWork = held == 0 ? heldWork : held;
                     stop = 1;
+                    if (work == 0 && !limit.CanSplit) { continue; }
                     break;
                 }
                 // A lattice whose answer the readback has no room left for, under ReadbackBytes or in the account, waits
@@ -1400,7 +1403,7 @@ public sealed partial class SdfMeshPathBake {
                 Poses = [.. m_takenPoses],
                 Keeps = [.. m_takenKeys],
                 Sampled = sampled,
-                SampledHandles = (m_program?.SampledFields.Count ?? 0),
+                SampledHandles = field.SampledFields.Count,
                 GpuWork = limit.Gpu ? work : 0L,
                 SplitSampleWork = splitSampleWork,
             };

@@ -130,29 +130,16 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
         var mostWork = allowance.UnitsWithin(most: long.MaxValue, rate: m_rate);
         var held = 0L;
-        if (TryResume(field, mostWork, allowance.Queued, owed, ref held) is { } window) {
-            job = window;
-            estimatedSeconds = m_rate.SecondsOf(window.Batch.GpuWork);
-            return true;
+        job = TryResume(field, mostWork, allowance.Queued, owed, ref held);
+        if (job is null) {
+            ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
+            if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, out var heldWork)) {
+                estimatedSeconds = m_rate.SecondsOf(heldWork == 0 ? held : heldWork);
+                return false;
+            }
+            job = batch.SplitSampleWork == 0L ? batch : (pending = new Sampling(field, batch)).Take(mostWork);
         }
-        ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
-        if (pending is not null) {
-            estimatedSeconds = m_rate.SecondsOf(held);
-            return false;
-        }
-        if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, out var heldWork)) {
-            estimatedSeconds = m_rate.SecondsOf(heldWork == 0 ? held : heldWork);
-            return false;
-        }
-        if (batch.SplitSampleWork == 0L) {
-            job = batch;
-            estimatedSeconds = m_rate.SecondsOf(batch.GpuWork);
-            return true;
-        }
-        pending = new Sampling(field, batch);
-        window = pending.Take(mostWork);
-        job = window;
-        estimatedSeconds = m_rate.SecondsOf(window.Batch.GpuWork);
+        estimatedSeconds = m_rate.SecondsOf(DispatchOf(job).GpuWork);
         return true;
     }
     /// <inheritdoc/>
@@ -257,7 +244,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// releases the slot as soon as they are copied, and decodes the batch there, each lattice's answer queued on the
     /// bake's pool ahead of its stages; a batch whose samples could not be read goes back to its groups.</remarks>
     public void Complete(object job, SdfGpuWorkReadback readback) {
-        if (readback.GpuSeconds is { } seconds) {
+        if (readback.Measured && readback.GpuSeconds is { } seconds) {
             m_rate.Observe(DispatchOf(job).GpuWork, seconds, readback.EstimatedSeconds);
         }
         Readers.Enqueue(item: () => Read(job, readback));

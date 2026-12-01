@@ -28,9 +28,10 @@ public static class SdfMeshBakeBlock {
     /// and sampler read beside the extent the node writes: the live program's instance-mask width, the pass's rows of the
     /// work counters, and the lattices one bake dispatch samples and the instances each selects,
     /// <see cref="SdfWorldPackage.MeshBakeLatticeRows"/> rows a lattice (<see cref="SdfWorldPackage.MeshBakeLattices"/>),
-    /// the lattices' samples back to back; the fourth names the point table entry its group's poses start at, their first
+    /// the lattices' samples back to back. The third row carries the grid width, height, and dispatch sample count.
+    /// The fourth names the point table entry its group's poses start at, their first
     /// slot and how many slots they cover (<see cref="SdfMeshBakeBatch.Poses"/>), and the fifth its glyphs' thickening
-    /// (<see cref="SdfMeshBakeRequest.Glyphs"/>).</summary>
+    /// (<see cref="SdfMeshBakeRequest.Glyphs"/>), the grid window offset and the output layout.</summary>
     /// <param name="block">The bake's pass block, at least <see cref="SizeBytes"/> bytes.</param>
     /// <param name="batch">The batch.</param>
     /// <param name="instanceMaskWordCount">The live program's instance-mask width, in words
