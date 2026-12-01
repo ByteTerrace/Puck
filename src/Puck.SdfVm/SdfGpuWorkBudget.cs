@@ -413,9 +413,11 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     /// the queue busy: the hold's progress guarantee covers owed work as it does the rest. Safe to read from any
     /// thread.</summary>
     /// <param name="turn">The asking service's turn (<see cref="Join"/>).</param>
-    /// <param name="awaitedShare">The share of the frame's own GPU time (the period's, before any is measured) the owed
-    /// allowance rises to while the asking service's owed work is work an author awaits (<see cref="SdfGpuWork.AwaitedShare"/>);
-    /// zero, or a share under the owed allowance, leaves it as it is.</param>
+    /// <param name="awaitedShare">The share of the frame's idle GPU time (what its own submissions at the adapter's highest
+    /// clock leave of the period short of <see cref="HeadroomShare"/>; the period's, before any frame is measured) the
+    /// owed allowance rises to while the asking service's owed work is work an author awaits
+    /// (<see cref="SdfGpuWork.AwaitedShare"/>), so awaited work fills the frame's idle time and never stretches it past
+    /// its period; zero, a frame with no idle time, or a share under the owed allowance leaves it as it is.</param>
     /// <returns>The allowance.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="turn"/> is <see langword="null"/>.</exception>
     public SdfGpuWorkAllowance OwedAllowance(SdfGpuWorkTurn turn, double awaitedShare = 0.0) {
@@ -426,7 +428,7 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
         lock (m_gate) {
             if (HeldFrom(holder: HolderAt(now: now), turn: turn)) { return Drained; }
 
-            var owed = ((awaitedShare > 0.0) ? Math.Max(val1: m_owedFrame, val2: (awaitedShare * (m_frameMeasured ? m_frameSeconds : m_period))) : m_owedFrame);
+            var owed = ((awaitedShare > 0.0) ? Math.Max(val1: m_owedFrame, val2: AwaitedSecondsOf(awaitedShare: awaitedShare)) : m_owedFrame);
 
             return ((m_queuedJobs == 0) ? new(Queued: false, Seconds: owed) : new(Queued: true, Seconds: Math.Max(val1: 0.0, val2: (owed - m_ahead))));
         }
@@ -465,6 +467,10 @@ public sealed class SdfGpuWorkBudget(TimeProvider? time = null) {
     // What a frame whose own submissions take `frameSeconds` leaves of its period short of HeadroomShare: the one
     // figure the share (ShareOf) and the owed ceiling (OwedCeilingOf) bound; NaN for a NaN input.
     private static double IdleSecondsOf(double periodSeconds, double frameSeconds) => (((1.0 - HeadroomShare) * periodSeconds) - Math.Max(val1: 0.0, val2: frameSeconds));
+    // Under the gate: the share of the frame's idle time awaited work may take (OwedAllowance), from the frames' own time
+    // at the adapter's highest clock, as the owed ceiling reads it.
+    private double AwaitedSecondsOf(double awaitedShare) =>
+        (awaitedShare * Math.Max(val1: 0.0, val2: (m_frameMeasured ? IdleSecondsOf(frameSeconds: (m_frameSeconds * m_clockShare), periodSeconds: m_period) : m_period)));
     // One reading's step of the owed allowance's control law (OwedAllowance), under the gate: falls at once on a missed
     // refresh behind owed work or a frame newly judged missed behind background work, holds after a fall, and otherwise
     // rises, between the floor and the ceiling.

@@ -1,9 +1,11 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Numerics;
 using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
+using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
 
 namespace Puck.SdfVm;
 
@@ -40,6 +42,13 @@ public sealed partial class SdfMeshPathBake {
     // past the interval reading may cost for the group to go on asking (Classify).
     private const int AffineTrialWalks = 64;
     private const int AffineWalksPerSettle = 32;
+    // The walks a lattice's bounds take before judging whether they pay for the sampling they save (Classify).
+    private const int BoundTrialWalks = 64;
+
+    /// <summary>Gets or sets the measured GPU rate of the bake's sampling, which prices a sample its bounds would skip
+    /// against the walks that skip it: set by the bake's GPU client; <see langword="null"/> for a bake that samples on the
+    /// CPU, where a walk costs a few samples and the bounds always pay.</summary>
+    internal SdfGpuWorkRate? SampleRate { get; set; }
     // The resources a group's GPU field reads that its CPU field cannot see.
     private const SdfFieldResource BoundUnseen = (SdfFieldResource.GlyphAtlas | SdfFieldResource.SampledHandle | SdfFieldResource.SlotLanes);
 
@@ -218,6 +227,7 @@ public sealed partial class SdfMeshPathBake {
     // surface. The program is read under a claim of the job's own, and only while the bake still meshes the field the job
     // was queued for; a field adopted since leaves the lattice unbounded, as a moved field does below.
     private void Bound(Group group, FinalLattice? final, in SdfMeshBakeRequest request, long field) {
+        var started = SdfMeshBakeReport.StageStart.Now();
         SdfFieldEvaluator? evaluator = null;
 
         if ((group.BoundField is { } held) && (group.BoundFieldVersion == field)) {
@@ -228,9 +238,15 @@ public sealed partial class SdfMeshPathBake {
         var walks = 0L;
         var affineWalks = 0L;
         var affineSettled = 0L;
-        var blocks = ((evaluator is null) ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, lattice: (final?.Lattice ?? request), trial: group.AffineTrial, walks: out walks));
+        var pricedOut = false;
+        var lattice = (final?.Lattice ?? request);
+        // What one sample of the lattice costs the GPU, at the measured rate of the work units a take prices it in
+        // (TakeLimit.PerSample).
+        var sampleSeconds = ((SampleRate is { } rate) ? (rate.SecondsPerUnit * (((long)SampleSetupWork + group.FieldInstructions) * lattice.GpuTapsPerSample)) : double.PositiveInfinity);
+        var blocks = ((evaluator is null) ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, lattice: lattice, pricedOut: out pricedOut, sampleSeconds: sampleSeconds, trial: group.AffineTrial, walks: out walks));
         var empty = (blocks is { Sampled: 0 });
 
+        Account(detail: new(Count: ((int)Math.Min(val1: walks, val2: int.MaxValue)), Dims: lattice.Dims, Factor: null, Measured: null), group: group, since: started, stage: BakeStage.Bound);
         // Only the group's one running job reads or writes its trial.
         group.AffineTrial = ((group.AffineTrial.Walks + affineWalks), (group.AffineTrial.Settled + affineSettled));
 
@@ -244,6 +260,7 @@ public sealed partial class SdfMeshPathBake {
             m_accounts.BoundWalks += walks;
             m_accounts.BoundAffineWalks += affineWalks;
             m_accounts.BoundAffineSettled += affineSettled;
+            if (pricedOut) { m_accounts.BoundPricedOut++; }
             // A field adopted since the bounds' program was read may have moved the surface: the lattice samples whole.
             var bounded = ((blocks is not null) && (Volatile.Read(location: ref m_field) == field));
 
@@ -280,7 +297,13 @@ public sealed partial class SdfMeshPathBake {
     // interval walks, so a group asks it only while it pays (AffinePays): past AffineTrialWalks, while one affine walk in
     // AffineWalksPerSettle settles a box the interval left, the group's walks counted across its lattices (the trial
     // passed in). Both readings are certified, so the choice moves only the work, never which blocks may skip.
-    private static LatticeBlocks Classify(SdfFieldEvaluator evaluator, in SdfMeshBakeRequest lattice, (long Walks, long Settled) trial, out long walks, out long affineWalks, out long affineSettled) {
+    //
+    // The walks themselves are priced the same way: past BoundTrialWalks, a lattice goes on walking only while the samples
+    // its walks have skipped would have cost the GPU (`sampleSeconds` each) at least the time the walks took, and every box
+    // not yet settled when they stop paying is sampled. A field whose interval walk costs thousands of samples' GPU time
+    // (a large tree's excerpt) skips too few samples a walk to pay. Sampling a block is always correct (the invariant
+    // above), so stopping moves only the work, never the mesh.
+    private static LatticeBlocks Classify(SdfFieldEvaluator evaluator, in SdfMeshBakeRequest lattice, (long Walks, long Settled) trial, double sampleSeconds, out long walks, out long affineWalks, out long affineSettled, out bool pricedOut) {
         var blocks = new LatticeBlocks(dims: lattice.Dims);
         var (origin, cell) = (lattice.Origin, lattice.Cell);
         var band = (BoundBandDiagonals * cell.Length());
@@ -290,6 +313,12 @@ public sealed partial class SdfMeshPathBake {
         var count = 0L;
         var affineCount = 0L;
         var affineWins = 0L;
+        var skipped = 0L;
+        var stopped = false;
+        var began = Stopwatch.GetTimestamp();
+
+        bool Pays() => (double.IsPositiveInfinity(d: sampleSeconds) || (count < BoundTrialWalks) ||
+            ((skipped * sampleSeconds) >= Stopwatch.GetElapsedTime(startingTimestamp: began).TotalSeconds));
 
         // The nearer end of an enclosure that clears the band, or NaN where it may hold the surface.
         float FillOf(FixedInterval bounds) {
@@ -309,8 +338,9 @@ public sealed partial class SdfMeshPathBake {
             var (lowCorner, highCorner) = (SdfMeshAudit.Fixed(point: low), SdfMeshAudit.Fixed(point: high));
             var fill = float.NaN;
 
-            count++;
-            if (evaluator.TryDistanceBounds(distance: out var bounds, instructionsWalked: out _, lower: lowCorner, reading: SdfBoundsReading.Interval, upper: highCorner)) {
+            stopped |= !Pays();
+            if (!stopped) { count++; }
+            if (!stopped && evaluator.TryDistanceBounds(distance: out var bounds, instructionsWalked: out _, lower: lowCorner, reading: SdfBoundsReading.Interval, upper: highCorner)) {
                 fill = FillOf(bounds: bounds);
                 var loose = (bounds.IsUnbounded || ((((double)bounds.Upper) - ((double)bounds.Lower)) > (high - low).Length()));
 
@@ -322,7 +352,7 @@ public sealed partial class SdfMeshPathBake {
                     }
                 }
             }
-            if (float.IsNaN(f: fill) && !last) { return false; }
+            if (float.IsNaN(f: fill) && !last && !stopped) { return false; }
             for (var z = from.Z; (z < to.Z); z++) {
                 for (var y = from.Y; (y < to.Y); y++) {
                     for (var x = from.X; (x < to.X); x++) {
@@ -330,9 +360,13 @@ public sealed partial class SdfMeshPathBake {
                     }
                 }
             }
-            if (float.IsNaN(f: fill)) { blocks.Sampled++; }
+
+            var settled = (((to.X - from.X) * (to.Y - from.Y)) * (to.Z - from.Z));
+
+            if (float.IsNaN(f: fill)) { blocks.Sampled += settled; } else { skipped += ((long)settled * blocks.PerBlock); }
             return true;
         });
+        pricedOut = stopped;
         walks = count;
         affineWalks = affineCount;
         affineSettled = affineWins;

@@ -78,6 +78,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         m_tables = tables;
         m_bake = bake;
         m_captureArm = capture;
+        bake.SampleRate = m_rate;
         m_gpu = tables.Gpu;
 
         using var scope = new GpuCreationScope();
@@ -263,6 +264,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     public void Complete(object job, SdfGpuWorkReadback readback) {
         if (readback.Measured && readback.GpuSeconds is { } seconds) {
             m_rate.Observe(DispatchOf(job).GpuWork, seconds, readback.EstimatedSeconds);
+            m_bake.NoteGpu(seconds: seconds);
         }
         Readers.Enqueue(item: () => Read(job, readback));
     }
@@ -274,6 +276,8 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     private void Read(object job, SdfGpuWorkReadback readback) {
         var batch = DispatchOf(job);
         var window = job as BakeWindow;
+        // Whether a window's settling is still this reader's: Answer settles it from the moment it is called.
+        var unsettled = (window is not null);
         SdfMeshPathBake.AnsweredSamples? samples = null;
 
         try {
@@ -290,18 +294,17 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
                 if (window is null) {
                     samples = m_bake.CopySamples(batch: batch, fill: static (destination, source) => source.Read(destination: destination), length: readback.Length, state: readback);
                 } else {
-                    window.Owner.Answer(m_bake, batch.Lattices[0], readback);
+                    unsettled = false;
+                    window.Owner.Answer(m_bake, window, readback);
                 }
             } catch {
-                window?.Owner.Cancel(m_bake, sampled: true);
+                if (unsettled) { window!.Owner.Fail(m_bake); }
                 throw;
             } finally {
-                // A window answered part of its lattice: the rest is this client's work outside a frame, so the service,
-                // which rested while the window was busy, is woken to take it (SdfGpuWork's quiescence invariant).
-                if (window is not null) {
-                    window.Owner.Busy = false;
-                    m_tables.GpuWork.Wake();
-                }
+                // A window answered part of its lattice: what is left of it is this client's work outside a frame, so the
+                // service, which may have rested with every window taken, is woken to take it (SdfGpuWork's quiescence
+                // invariant).
+                if (window is not null) { m_tables.GpuWork.Wake(); }
                 readback.Release();
             }
             if (samples is not null) { m_bake.Complete(batch: batch, samples: samples); }
@@ -317,7 +320,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     public void Abandon(object job) {
         var batch = DispatchOf(job);
         AbandonCapture(batch: batch);
-        if (job is BakeWindow window) { window.Owner.Busy = false; }
+        if (job is BakeWindow window) { window.Owner.Return(m_bake, window); }
         else { m_bake.Abandon(batch: batch); }
     }
     /// <inheritdoc/>
@@ -348,8 +351,8 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     public void Dispose() {
         if (m_disposed) { return; }
         m_disposed = true;
-        m_owedSampling?.Cancel(m_bake, sampled: m_owedSampling.HasSamples);
-        m_backgroundSampling?.Cancel(m_bake, sampled: m_backgroundSampling.HasSamples);
+        m_owedSampling?.Dispose(m_bake);
+        m_backgroundSampling?.Dispose(m_bake);
         foreach (var slot in m_slots) { slot.Block.Dispose(); }
         m_counters.Dispose();
         m_frameBlock.Dispose();

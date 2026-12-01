@@ -431,8 +431,8 @@ public sealed class SdfGpuWork : IDisposable {
 
     private int m_nextClient;
 
-    /// <summary>Gets or sets the share of the frame's own GPU time the work an author awaits may take ahead of the next
-    /// frame while some client owes it (<see cref="ISdfGpuWorkClient.Awaited"/>), from the frame's settings
+    /// <summary>Gets or sets the share of the frame's idle GPU time (<see cref="SdfGpuWorkBudget.OwedAllowance"/>) the work
+    /// an author awaits may take ahead of the next frame while some client owes it (<see cref="ISdfGpuWorkClient.Awaited"/>), from the frame's settings
     /// (<see cref="SdfFrameSettings.AwaitedWorkShare"/>); zero grants nothing past the ordinary owed allowance. Set on the
     /// frame thread each frame.</summary>
     public float AwaitedShare { get; set; }

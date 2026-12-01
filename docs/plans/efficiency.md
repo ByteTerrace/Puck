@@ -124,7 +124,7 @@ the success line alone. What it did next, and what is left:
 A cold debug-world CPU bake does not fit a shared machine's memory (the host
 account defers admission past five gigabytes of machine limit), so the
 debug-world reading is the lead's: a cold windowed bake on each backend, reading
-`kinds=[…]` and `bound=[lattices,refused,walks,affine-walks,affine-settled,skipped]`
+`kinds=[…]` and `bound=[lattices,refused,priced-out,walks,affine-walks,affine-settled,skipped]`
 on the done line.
 
 **The affine reading.** The box walk can carry affine forms beside its

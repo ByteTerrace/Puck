@@ -1,7 +1,6 @@
 using Puck.Hosting;
 using Puck.SdfVm;
 using Puck.SignedDistance;
-using Puck.World.Authoring;
 
 namespace Puck.World;
 
@@ -239,14 +238,6 @@ public sealed partial class WorldRenderSettings {
     /// <summary>Gets the session's lever for nested worlds; <see langword="null"/> shows each world's styles as
     /// authored.</summary>
     public bool? ToonOverride => m_toonOverride;
-    /// <summary>Resolves a world's default cel style under the live lever.</summary>
-    /// <param name="render">The current world render settings.</param>
-    /// <returns>The world's default style, suppressed while <see cref="Toon"/> is false.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="render"/> is <see langword="null"/>.</exception>
-    public SdfToon ResolveToon(WorldRenderDefaults render) {
-        ArgumentNullException.ThrowIfNull(render);
-        return ToonStyleDocument.ResolveDefault(toon: render.Toon, shown: m_toonOverride);
-    }
     /// <summary>Returns a world's display transform (<c>render.tone</c>), or the neutral one when it authors none.</summary>
     /// <param name="render">The world's render settings.</param>
     /// <returns>The display transform.</returns>
