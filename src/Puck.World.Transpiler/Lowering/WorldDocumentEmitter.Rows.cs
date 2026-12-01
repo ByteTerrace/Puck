@@ -341,6 +341,10 @@ public static partial class WorldDocumentEmitter {
             rowObj.Remove(propertyName: "prototype");
             if (!rowObj.ContainsKey(propertyName: "prototypeId")) {
                 rowObj["prototypeId"] = prototypeNode.DeepClone();
+                var map = scope.SourceMap;
+                if (map?.OriginOf(jsonPointer: DocumentJsonPointer.Child(name: "prototype", pointer: scope.CurrentPointer)) is { } origin) {
+                    map.Register(jsonPointer: DocumentJsonPointer.Child(name: "prototypeId", pointer: scope.CurrentPointer), origin: origin);
+                }
             }
         }
 
